@@ -4,6 +4,7 @@ vi.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' } }))
 vi.mock('expo-application', () => ({}))
 vi.mock('expo-device', () => ({}))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
+vi.mock('./android-connection', () => ({}))
 vi.mock('./storage', () => ({ saveSettings: vi.fn() }))
 vi.mock('./push', () => ({ forgetPush: vi.fn(), onPushChanged: () => () => {}, stopPush: vi.fn(), syncPush: vi.fn() }))
 

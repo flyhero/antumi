@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Alert, Linking, StyleSheet, Switch, Text, View } from 'react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
-import { BatteryCharging, Bell, Download, Fingerprint, Info, Laptop, LogOut, RefreshCw, Shield } from 'lucide-react-native'
+import { BatteryCharging, Bell, Download, Fingerprint, Info, Laptop, LogOut, RefreshCw, Shield, Wifi, WifiOff } from 'lucide-react-native'
+import { backgroundService } from '../android-connection'
 import { ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
 import { pop, reset } from '../navigation'
-import { computerOf, forget, pushTurnedOff, pushTurnedOn, setLock, useSession } from '../session'
+import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setLock, startBackgroundConnection, useSession } from '../session'
 import { openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
 import { radius, type, useTheme } from '../theme'
 import { checkNow, currentVersion, useUpdate, type Update } from '../updates'
@@ -60,8 +61,12 @@ function PushGroup() {
 export function SettingsScreen({ app }: { app: boolean }) {
   const theme = useTheme()
   const settings = useSession((s) => s.settings)
+  const status = useSession((s) => s.status)
+  const background = useSession((s) => s.backgroundState)
   const current = useSession(computerOf)
   const computer = app ? null : current
+  const backgroundText = background === 'running' ? t('backgroundRunning') : background === 'starting' ? t('backgroundStarting')
+    : background === 'failed' ? t('backgroundFailed') : computer && !computer.paused ? t('backgroundStopped') : null
   const [lockable, setLockable] = useState<boolean | null>(null)
   const [checked, setChecked] = useState<Update | null | 'checking' | 'none' | 'failed'>(null)
   // One the daily check found shows here before anything is checked by hand.
@@ -94,11 +99,25 @@ export function SettingsScreen({ app }: { app: boolean }) {
           trailing={<Switch value={settings.lock} disabled={!lockable} onValueChange={(lock) => void setLock(lock)} trackColor={{ true: theme.accent, false: theme.sunken }} thumbColor="#FFFFFF" />} />
       </ListGroup>
       {pushAvailable() ? <PushGroup /> : null}
+      {backgroundService.available ? (
+        <ListGroup>
+          <ListRow leading={<RowIcon icon={Wifi} />} title={t('backgroundConnection')} subtitle={settings.backgroundConnection ? backgroundText : null} chevron={false}
+            trailing={<Switch accessibilityLabel={t('backgroundConnection')} value={settings.backgroundConnection} onValueChange={(enabled) => void setBackgroundConnection(enabled)} trackColor={{ true: theme.accent, false: theme.sunken }} />} />
+          {settings.backgroundConnection && computer && !computer.paused && (background === 'stopped' || background === 'failed') ? (
+            <ListRow title={t('startBackground')} onPress={startBackgroundConnection} chevron={false} />
+          ) : null}
+        </ListGroup>
+      ) : null}
       {computer ? (
         <ListGroup title={t('thisComputer')}>
           <ListRow leading={<RowIcon icon={Laptop} />} title={computer.name} subtitle={computer.hosts.join(' · ')} chevron={false} />
           <ListRow leading={<RowIcon icon={Shield} />} title={t('access')} chevron={false}
             trailing={<Text style={[type.secondary, { color: theme.textMuted }]}>{computer.access === 'operate' ? t('accessOperate') : t('accessView')}</Text>} />
+          {status === 'revoked' ? null : status === 'disconnected' ? (
+            <ListRow leading={<RowIcon icon={Wifi} />} title={t('reconnect')} onPress={() => void connect(computer.key)} chevron={false} />
+          ) : (
+            <ListRow leading={<RowIcon icon={WifiOff} />} title={t('disconnect')} onPress={() => void disconnect()} chevron={false} />
+          )}
           <ListRow leading={<RowIcon icon={LogOut} tone="danger" />} title={t('forget')} chevron={false} onPress={unpair} />
         </ListGroup>
       ) : null}

@@ -530,6 +530,9 @@ importers:
       '@types/ws':
         specifier: 'catalog:'
         version: 8.18.1
+      marked:
+        specifier: 18.2.0
+        version: 18.2.0
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

@@ -102,23 +102,40 @@ export function base64UrlEncode(bytes: Uint8Array): string {
 
 export class Base64Error extends Error {}
 
-// Reads base64url, and standard base64 with padding, as protocol's decoder does.
+// Each character's six bits, for base64url and standard base64 alike; -1 for any other.
+const SIXES: Int8Array = ((): Int8Array => {
+  const table = new Int8Array(128).fill(-1)
+  for (let i = 0; i < B64.length; i++) table[B64.charCodeAt(i)] = i
+  table['+'.charCodeAt(0)] = 62
+  table['/'.charCodeAt(0)] = 63
+  return table
+})()
+
+// Reads base64url, and standard base64 with padding, as protocol's decoder does. Sized up front:
+// an image comes as half a megabyte of it at a time.
 export function base64UrlDecode(text: string): Uint8Array {
-  const clean = text.replace(/=+$/, '')
-  const out: number[] = []
+  let end = text.length
+  while (end > 0 && text.charCodeAt(end - 1) === 61) end -= 1
+  const out = new Uint8Array(Math.floor((end * 6) / 8))
+  let at = 0
   let buffer = 0
   let bits = 0
-  for (let i = 0; i < clean.length; i++) {
-    const ch = clean[i]
-    let value = B64.indexOf(ch)
-    if (value < 0) value = ch === '+' ? 62 : ch === '/' ? 63 : -1
+  for (let i = 0; i < end; i++) {
+    const code = text.charCodeAt(i)
+    const value = code < 128 ? SIXES[code] : -1
     if (value < 0) throw new Base64Error('not base64')
-    buffer = (buffer << 6) | value
+    buffer = ((buffer << 6) | value) & 0xffffff
     bits += 6
     if (bits >= 8) {
       bits -= 8
-      out.push((buffer >> bits) & 0xff)
+      out[at] = (buffer >> bits) & 0xff
+      at += 1
     }
   }
-  return new Uint8Array(out)
+  return at === out.length ? out : out.subarray(0, at)
+}
+
+// Standard base64, as core sends attachment bytes.
+export function base64Decode(text: string): Uint8Array {
+  return base64UrlDecode(text)
 }

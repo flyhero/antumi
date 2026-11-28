@@ -153,10 +153,6 @@
       "value": "确认码 %s"
     },
     {
-      "name": "images_on_computer",
-      "value": "%d 张图片，在电脑上查看"
-    },
-    {
       "name": "restore_message",
       "value": "恢复到输入框"
     },
@@ -827,6 +823,26 @@
     {
       "name": "mode_codearts_bypass",
       "value": "全部放行"
+    },
+    {
+      "name": "chat_image",
+      "value": "聊天图片"
+    },
+    {
+      "name": "image_unavailable",
+      "value": "图片读不到，点一下重试"
+    },
+    {
+      "name": "saved_to_photos",
+      "value": "已存到图库"
+    },
+    {
+      "name": "save_to_photos_failed",
+      "value": "没能存到图库"
+    },
+    {
+      "name": "close",
+      "value": "关闭"
     }
   ]
 }

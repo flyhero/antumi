@@ -1,11 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { ChatView, Delivery, Session } from '../session/session';
-import { ChatDiff, ChatItem, QuestionEntry, QuestionOption, Queued, StageState, Todo, ToolCall, latestState, openRequest } from '../model/chat';
+import { ChatDiff, ChatImage, ChatItem, QuestionEntry, QuestionOption, Queued, StageState, Todo, ToolCall, latestState, openRequest } from '../model/chat';
 import { ChatRow, chatRows } from '../model/chat-rows';
 import { CONTEXT_COMPACTED, decisionText, diffCounts, exitCode, isPlanApproval, modeName, readableNotice, resolutionText, runSummary,
   toolLabel, toolStatus, turnText, usageLimitText } from '../model/chat-text';
 import { Conversation, agentName, conversationWorking, isCommandRequest, relativePath, where } from '../model/conversation';
 import { sessionFor } from '../common/SessionPage';
+import { MarkdownView } from '../common/MarkdownView';
+import { ChatImageView } from '../common/ChatImageView';
 import { say } from '../model/words';
 import { Palette, Radius, Space } from '../common/Theme';
 
@@ -189,9 +191,13 @@ struct ChatPage {
         .backgroundColor(Palette.userBubble)
         .constraintSize({ maxWidth: '86%' })
       if (item.images.length > 0) {
-        Text($r('app.string.images_on_computer', item.images.length))
-          .fontSize(12)
-          .fontColor(Palette.text3)
+        Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
+          ForEach(item.images, (picture: ChatImage) => {
+            ChatImageView({ picture: picture, longSide: 120, session: this.live() })
+              .margin({ left: Space.xs, bottom: Space.xs })
+          }, (picture: ChatImage) => picture.id)
+        }
+        .width('100%')
       }
       if (this.delivery(item) !== null) {
         Row({ space: Space.sm }) {
@@ -289,6 +295,15 @@ struct ChatPage {
             .backgroundColor(Palette.codeBg)
             .width('100%')
         }, (diff: ChatDiff, index: number) => `${index}:${diff.path}`)
+        if (tool.images.length > 0) {
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(tool.images, (picture: ChatImage) => {
+              ChatImageView({ picture: picture, longSide: 160, session: this.live() })
+                .margin({ right: Space.xs, bottom: Space.xs })
+            }, (picture: ChatImage) => picture.id)
+          }
+          .width('100%')
+        }
         if (tool.output !== null) {
           Text(tool.output.length > 4000 ? `${tool.output.slice(0, 4000)}…` : tool.output)
             .fontSize(12)
@@ -358,12 +373,7 @@ struct ChatPage {
     if (item.kind === 'user') {
       this.UserBubble(item)
     } else if (item.kind === 'assistant') {
-      Text(item.text)
-        .fontSize(16)
-        .lineHeight(24)
-        .fontColor(Palette.text)
-        .copyOption(CopyOptions.LocalDevice)
-        .width('100%')
+      MarkdownView({ text: item.text })
     } else if (item.kind === 'reasoning') {
       Column({ space: Space.xs }) {
         Text(`${say('thinking')} ${this.open === item.id ? '▾' : '▸'}`)
@@ -513,14 +523,13 @@ struct ChatPage {
             .fontColor(Palette.text)
             .width('100%')
           if (isPlanApproval(item) && item.approval!.detail !== null) {
-            Text(item.approval!.detail!)
-              .fontSize(14)
-              .lineHeight(21)
-              .fontColor(Palette.text)
-              .padding(Space.md)
-              .borderRadius(Radius.md)
-              .backgroundColor(Palette.codeBg)
-              .width('100%')
+            Column() {
+              MarkdownView({ text: item.approval!.detail! })
+            }
+            .padding(Space.md)
+            .borderRadius(Radius.md)
+            .backgroundColor(Palette.codeBg)
+            .width('100%')
           } else if (isCommandRequest(item.approval!.tool)) {
             Text(relativePath(item.approval!.title, this.roots()))
               .fontSize(13)

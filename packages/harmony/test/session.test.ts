@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { ChatItem, Conversation, RpcParams } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
+import { Rejection } from '../../core/src/rejection'
 import { Session, type SessionStore } from '../entry/src/main/ets/session/session'
 import { conversationWaiting, listed } from '../entry/src/main/ets/model/conversation'
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
@@ -13,6 +14,9 @@ import { STRINGS, useResourceWords } from './words'
 
 const ID = '6a1b9c52-3f0e-4d6a-9b7e-2c8d4e5f6a7b'
 const STAGE = '0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f'
+// A picture a little over two chunks long, every byte value in it.
+const PICTURE = Uint8Array.from({ length: 512 * 1024 * 2 + 1000 }, (_, index) => (index * 7 + 3) % 256)
+const PICTURE_ID = `${'ab'.repeat(32)}.png`
 
 function conversation(change: Partial<Conversation> = {}): Conversation {
   return {
@@ -67,6 +71,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
   let held: Conversation
   let sent: RpcParams<'conversations.send'>[]
   let answered: RpcParams<'conversations.respond'>[]
+  let reads: number[]
   const sessions: Session[] = []
 
   function session(store: SessionStore = new MemoryStore()): Session {
@@ -90,6 +95,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     held = conversation()
     sent = []
     answered = []
+    reads = []
     const implemented: Partial<RpcHandlers> = {
       'conversations.list': () => [held],
       'conversations.watchChat': () => ({ items: ITEMS, before: null }),
@@ -105,6 +111,15 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
       'conversations.continue': () => {
         held = conversation({ sessionId: 'session-2' })
         return held
+      },
+      'attachments.stat': ({ id }) => {
+        if (id !== PICTURE_ID) throw new Rejection('not-found')
+        return { id, mime: 'image/png', size: PICTURE.length, width: 640, height: 480 }
+      },
+      'attachments.read': ({ id, offset, length }) => {
+        if (id !== PICTURE_ID) throw new Rejection('not-found')
+        reads.push(offset)
+        return { data: Buffer.from(PICTURE.subarray(offset, offset + length)).toString('base64') }
       }
     }
     computer = await startComputer(implemented)
@@ -199,6 +214,17 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     computer.mobile.revoke(phone.welcome!.deviceId)
     await until(() => (phone.status === 'revoked' ? true : undefined))
     expect(phone.conversations.size).toBe(0)
+  })
+
+  it('reads a chat image in chunks, once, and gives none for one the computer does not have', async () => {
+    const phone = session()
+    await paired(phone)
+    const [first, again] = await Promise.all([phone.image(PICTURE_ID), phone.image(PICTURE_ID)])
+    expect(first).toMatchObject({ mime: 'image/png', width: 640, height: 480 })
+    expect(Buffer.from(first!.bytes).equals(Buffer.from(PICTURE))).toBe(true)
+    expect(again).toBe(first)
+    expect(reads).toEqual([0, 512 * 1024, 1024 * 1024])
+    expect(await phone.image(`${'cd'.repeat(32)}.png`)).toBeNull()
   })
 
   it('tells a pairing code from anything else', async () => {

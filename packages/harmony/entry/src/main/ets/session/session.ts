@@ -1,4 +1,4 @@
-import { base64UrlDecode, base64UrlEncode } from '../link/bytes'
+import { base64Decode, base64UrlDecode, base64UrlEncode, concatBytes } from '../link/bytes'
 import { MobileConnectError, computerUrls, connectMobile } from '../link/connector'
 import type { MobileConnection } from '../link/connector'
 import { isRecord, recordOrNull, textOrNull } from '../link/json'
@@ -109,6 +109,7 @@ export class Session {
   private readonly watched: Set<string> = new Set<string>()
   private readonly listeners: Set<() => void> = new Set<() => void>()
   private readonly outgoing: Map<string, Promise<void>> = new Map<string, Promise<void>>()
+  private readonly images: Map<string, Promise<ImageBytes | null>> = new Map<string, Promise<ImageBytes | null>>()
 
   constructor(platform: SessionPlatform) {
     this.platform = platform
@@ -615,11 +616,57 @@ export class Session {
     return items.concat(local)
   }
 
+  // A chat image's bytes, read from core in chunks; null when the computer cannot give it.
+  image(id: string): Promise<ImageBytes | null> {
+    const known = this.images.get(id)
+    if (known !== undefined) return known
+    const loading = this.readImage(id).catch((): null => {
+      this.images.delete(id)
+      return null
+    })
+    this.images.set(id, loading)
+    return loading
+  }
+
+  private async readImage(id: string): Promise<ImageBytes | null> {
+    const rpc = this.rpc
+    if (rpc === null) throw new Error('offline')
+    const info = recordOrNull(await rpc.call('attachments.stat', { id: id }))
+    if (info === null) return null
+    const size = info['size']
+    const width = info['width']
+    const height = info['height']
+    const mime = textOrNull(info['mime'])
+    if (typeof size !== 'number' || typeof width !== 'number' || typeof height !== 'number' || mime === null) return null
+    if (size <= 0 || size > MAX_IMAGE_BYTES) return null
+    const parts: Uint8Array[] = []
+    for (let offset = 0; offset < size; offset += ATTACHMENT_CHUNK_BYTES) {
+      const chunk = recordOrNull(await rpc.call('attachments.read', { id: id, offset: offset, length: Math.min(ATTACHMENT_CHUNK_BYTES, size - offset) }))
+      const data = chunk === null ? null : textOrNull(chunk['data'])
+      if (data === null) return null
+      parts.push(base64Decode(data))
+    }
+    const bytes = concatBytes(parts)
+    if (bytes.length !== size) return null
+    return { mime: mime, width: width, height: height, bytes: bytes }
+  }
+
   delivery(id: string, itemId: string): Delivery | null {
     const messages = this.deliveries.get(id) ?? []
     return messages.find((each: Delivery) => `u:${each.ref}` === itemId) ?? null
   }
 }
+
+// An image from core's attachment store: its bytes and what they are. Kept while the app runs.
+export interface ImageBytes {
+  mime: string
+  width: number
+  height: number
+  bytes: Uint8Array
+}
+
+const ATTACHMENT_CHUNK_BYTES = 512 * 1024
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 // The key a row of a list is drawn under: a new one whenever what it shows changes.
 export function itemKey(item: ChatItem): string {

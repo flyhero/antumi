@@ -101,11 +101,16 @@ export const MobilePushUrl = z.string().trim().url().max(500).refine((url) => /^
 
 // A phone's push endpoint from its UnifiedPush distributor, with the Web Push keys (RFC 8291,
 // base64url) its pushes are encrypted to.
-export const MobilePushSubscription = z.object({
+export const MobileWebPushSubscription = z.object({
   endpoint: MobilePushUrl,
   p256dh: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/),
   auth: z.string().regex(/^[A-Za-z0-9_-]{16,32}$/)
 })
+export type MobileWebPushSubscription = z.infer<typeof MobileWebPushSubscription>
+// A HarmonyOS phone's Push Kit token, which core pushes to through Huawei with the user's own
+// service account (docs/MOBILE.md, 鸿蒙推送).
+export const MobileHarmonyPushSubscription = z.object({ harmony: z.string().regex(/^[A-Za-z0-9._:+/=-]{16,512}$/) })
+export const MobilePushSubscription = z.union([MobileWebPushSubscription, MobileHarmonyPushSubscription])
 export type MobilePushSubscription = z.infer<typeof MobilePushSubscription>
 
 // What an encrypted push carries, read by the phone's native code: which computer and

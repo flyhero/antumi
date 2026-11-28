@@ -20,6 +20,7 @@ import {
   type MobilePushPayload,
   type MobilePushSubscription,
   type MobileRelaySetup,
+  type MobileWebPushSubscription,
   type MobileStatus
 } from '@antumi/protocol'
 import { generateKeyPair, keyPairFromPrivate, mobileDeviceId, type NoiseKeyPair } from '@antumi/protocol/mobile'
@@ -31,6 +32,7 @@ import { MobileRelay, type RelayDeps } from './mobile-relay'
 import type { MobileSettings, MobileStore } from './mobile-store'
 import { Rejection } from './rejection'
 import { encryptWebPush, generateVapidKey, vapidAuthorization, vapidKeyFromJwk, type VapidKey } from './web-push'
+import { harmonyNotifyId, type HarmonyPushSender } from './harmony-push'
 import type { Connection } from './rpc-server'
 
 // The phone link's control side (docs/MOBILE.md): settings, the computer's key, pairing, paired
@@ -92,6 +94,8 @@ export type MobileServiceOptions = {
   post?: (url: string, body: string, click: string | null) => Promise<void>
   // An encrypted push to a phone's own endpoint; the push service's HTTP status.
   webPush?: (endpoint: string, headers: Record<string, string>, body: Uint8Array) => Promise<number>
+  // Pushes to HarmonyOS phones through Huawei, when the user gave core a service account for it.
+  harmonyPush?: HarmonyPushSender | null
   relay?: Partial<RelayDeps>
 }
 
@@ -291,6 +295,11 @@ export class MobileService {
     return this.notify()
   }
 
+  // Whether a HarmonyOS phone may hand in its Push Kit token (the mobile-push-harmony feature).
+  pushesToHarmony(): boolean {
+    return Boolean(this.options.harmonyPush)
+  }
+
   // A phone's own pushes: the key its endpoint is registered with, then the endpoint itself.
   async pushKey(connection: Connection): Promise<{ key: string }> {
     if (!connection.mobile) throw new Rejection('mobile-only', 'only a phone registers for pushes')
@@ -300,6 +309,7 @@ export class MobileService {
   setPush(connection: Connection, subscription: MobilePushSubscription | null): void {
     const deviceId = connection.mobile?.deviceId
     if (!deviceId) throw new Rejection('mobile-only', 'only a phone registers for pushes')
+    if (subscription && 'harmony' in subscription && !this.options.harmonyPush) throw new Rejection('mobile-push-unsupported', 'this computer has no Huawei push account')
     if (subscription) this.save({ ...this.settings, subscriptions: { ...this.settings.subscriptions, [deviceId]: subscription } })
     else this.dropSubscription(deviceId)
     this.notify()
@@ -365,11 +375,34 @@ export class MobileService {
     // A phone's own endpoint gets the title as well: only that phone can read it.
     if (this.key && phones.length) {
       const payload: MobilePushPayload = { v: 1, c: base64Url.encode(this.key.publicKey), id: conversation.id, alert, title: conversation.title.slice(0, 200) }
-      for (const [deviceId, subscription] of phones) void this.webPush(deviceId, subscription, payload)
+      for (const [deviceId, subscription] of phones) {
+        if ('harmony' in subscription) void this.harmonyPush(deviceId, subscription.harmony, payload, click)
+        else void this.webPush(deviceId, subscription, payload)
+      }
     }
   }
 
-  private async webPush(deviceId: string, subscription: MobilePushSubscription, payload: MobilePushPayload): Promise<void> {
+  // Huawei shows the notice itself, so it carries the words, in Chinese as the ntfy push does;
+  // Huawei's servers see the title, as with any app's push through it.
+  private async harmonyPush(deviceId: string, token: string, payload: MobilePushPayload, click: string | null): Promise<void> {
+    const send = this.options.harmonyPush
+    if (!send) return
+    try {
+      const body = payload.alert === 'waiting' ? '在等你确认或回答' : payload.alert === 'crashed' ? 'Agent 意外退出了' : payload.alert === 'finishedAsking' ? '本轮结束，留了一个问题' : '本轮结束了'
+      const result = await send(token, { title: payload.title || 'Antumi', body, open: click, replaces: harmonyNotifyId(payload.id) })
+      if (result === 'gone') {
+        const current = this.settings.subscriptions[deviceId]
+        if (current && 'harmony' in current && current.harmony === token) {
+          this.dropSubscription(deviceId)
+          this.notify()
+        }
+      }
+    } catch (error) {
+      console.error('[antumi-core] phone push failed:', error instanceof Error ? error.message : error)
+    }
+  }
+
+  private async webPush(deviceId: string, subscription: MobileWebPushSubscription, payload: MobilePushPayload): Promise<void> {
     try {
       const vapid = await this.loadVapid()
       const body = encryptWebPush(new TextEncoder().encode(JSON.stringify(payload)), subscription.p256dh, subscription.auth)
@@ -377,7 +410,8 @@ export class MobileService {
       const status = await (this.options.webPush ?? defaultWebPush)(subscription.endpoint, headers, body)
       // Gone for good: the phone unregistered, or its distributor dropped the endpoint.
       if (status === 404 || status === 410) {
-        if (this.settings.subscriptions[deviceId]?.endpoint === subscription.endpoint) {
+        const current = this.settings.subscriptions[deviceId]
+        if (current && 'endpoint' in current && current.endpoint === subscription.endpoint) {
           this.dropSubscription(deviceId)
           this.notify()
         }

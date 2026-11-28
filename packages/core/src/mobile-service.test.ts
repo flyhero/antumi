@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { base64Url, decodeChatLink, decodePairingCode, type Conversation, type MobilePushSubscription } from '@antumi/protocol'
 import type { CoreToGateway } from './gateway-ipc'
 import { MobileService, type GatewayLauncher } from './mobile-service'
+import type { HarmonyNotice } from './harmony-push'
 import { MobileStore } from './mobile-store'
 import type { Connection } from './rpc-server'
 import { TaskStore } from './task-store'
@@ -50,6 +51,8 @@ describe('MobileService', () => {
   let posts: { url: string; body: string; click: string | null }[]
   let pushes: { endpoint: string; headers: Record<string, string>; body: Uint8Array }[]
   let pushStatus: number
+  let harmony: { token: string; notice: HarmonyNotice }[]
+  let harmonyAnswer: 'sent' | 'gone'
   let launches: number
   let sent: CoreToGateway[]
   let service: MobileService
@@ -61,6 +64,8 @@ describe('MobileService', () => {
     posts = []
     pushes = []
     pushStatus = 201
+    harmony = []
+    harmonyAnswer = 'sent'
     launches = 0
     sent = []
     const launch: GatewayLauncher = (onMessage) => {
@@ -72,6 +77,7 @@ describe('MobileService', () => {
       dir: path.join(dir, 'mobile'), connections: () => [], changed() {}, launch,
       addresses: async () => ['192.168.1.2'], post: async (url, body, click) => { posts.push({ url, body, click }) },
       webPush: async (endpoint, headers, body) => { pushes.push({ endpoint, headers, body }); return pushStatus },
+      harmonyPush: async (token, notice) => { harmony.push({ token, notice }); return harmonyAnswer },
       relay: { obtain: async () => '/bin/wireproxy', launch: () => ({ stop() {} }), probe: async () => null, port: async () => 40000 }
     })
   })
@@ -188,6 +194,44 @@ describe('MobileService', () => {
     service.conversationChanged(conversation({ turn: 'awaiting', request: { requestId: 'r9', kind: 'question', tool: null, title: 'Which?', decisions: [], open: 1 } }), () => false)
     await vi.waitFor(() => expect(service.status().devices).toMatchObject([{ id: 'd1', push: false }]))
     expect(store.settings().subscriptions).toEqual({})
+  })
+
+  it('pushes to a HarmonyOS phone through Huawei, worded, opening the conversation, until its token is gone', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const computer = decodePairingCode((await service.beginPairing()).uri)!.key
+    store.add({ id: 'd1', name: 'HarmonyOS phone', platform: 'other', publicKey: 'pk1', access: 'view', pairedAt: 1 })
+    store.add({ id: 'd2', name: 'Pixel', platform: 'android', publicKey: 'pk2', access: 'view', pairedAt: 1 })
+    service.setPush(phone('d1'), { harmony: 'MAMzLg-harmony-token-1' })
+    const receiver = pushReceiver('https://ntfy.example/upAbc')
+    service.setPush(phone('d2'), receiver.subscription)
+    expect(service.status().devices).toMatchObject([{ id: 'd1', push: true }, { id: 'd2', push: true }])
+    const waiting = conversation({ turn: 'awaiting', request: { requestId: 'r1', kind: 'approval', tool: 'Bash', title: 'rm -rf build', decisions: ['allow', 'deny'], open: 1 } })
+    service.conversationChanged(conversation({ turn: 'running' }), () => false)
+    service.conversationChanged(waiting, () => false)
+    await vi.waitFor(() => expect(harmony).toHaveLength(1))
+    await vi.waitFor(() => expect(pushes).toHaveLength(1))
+    expect(harmony[0]!.token).toBe('MAMzLg-harmony-token-1')
+    expect(harmony[0]!.notice).toMatchObject({ title: 'Fix the export', body: '在等你确认或回答' })
+    expect(decodeChatLink(harmony[0]!.notice.open!)).toEqual({ computer, conversation: waiting.id })
+    expect(JSON.stringify(harmony[0]!.notice)).not.toContain('rm -rf')
+    // Huawei will never take this token again: it goes, the other phone's endpoint stays.
+    harmonyAnswer = 'gone'
+    service.conversationChanged(conversation({ turn: 'running' }), () => false)
+    service.conversationChanged(conversation({ turn: 'idle' }), () => false)
+    await vi.waitFor(() => expect(service.status().devices).toMatchObject([{ id: 'd1', push: false }, { id: 'd2', push: true }]))
+    expect(Object.keys(store.settings().subscriptions)).toEqual(['d2'])
+  })
+
+  it('takes a HarmonyOS token only with a Huawei account to push with', () => {
+    const plain = new MobileService(store, { dir: path.join(dir, 'mobile-plain'), connections: () => [], changed() {} })
+    store.add({ id: 'd1', name: 'HarmonyOS phone', platform: 'other', publicKey: 'pk1', access: 'view', pairedAt: 1 })
+    expect(plain.pushesToHarmony()).toBe(false)
+    expect(service.pushesToHarmony()).toBe(true)
+    expect(() => plain.setPush(phone('d1'), { harmony: 'MAMzLg-harmony-token-1' })).toThrow(/Huawei/)
+    expect(store.settings().subscriptions).toEqual({})
+    plain.stop()
   })
 
   it('forgets a revoked phone\'s endpoint', () => {

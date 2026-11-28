@@ -99,6 +99,7 @@ import { timestampConsole } from './log-timestamps'
 import { useSystemProxy } from './system-proxy'
 import { MobileStore } from './mobile-store'
 import { MobileService } from './mobile-service'
+import { harmonyPushSender, readHarmonyPushAccount } from './harmony-push'
 import { gitTopLevel } from './workspace'
 import { ChannelStore } from './channel-store'
 import { ChannelService } from './channel-service'
@@ -152,10 +153,13 @@ const sourceOwnersChanged = (): void => {
   queueMicrotask(() => { sourceOwnersDue = false; sourceUpdates?.changed() })
 }
 let server: RpcServer | null = null
+// The user's own Huawei service account, for pushes to HarmonyOS phones; read once at start.
+const harmonyAccount = readHarmonyPushAccount(path.join(paths.home, 'mobile', 'harmony-push.json'))
 const mobile = new MobileService(mobileStore, {
   dir: path.join(paths.home, 'mobile'),
   connections: () => server?.connections ?? [],
-  changed: (status) => server?.broadcast('mobile.changed', { status })
+  changed: (status) => server?.broadcast('mobile.changed', { status }),
+  harmonyPush: harmonyAccount ? harmonyPushSender(harmonyAccount) : null
 })
 // Whether a task is a team's, whose members the phone is told of only when held up.
 const inSquad = (taskId: string) => {

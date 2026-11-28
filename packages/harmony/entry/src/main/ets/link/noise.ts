@@ -1,3 +1,4 @@
+import { concatBytes, utf8Encode } from './bytes'
 import { blake2s, hmacBlake2s } from './crypto/blake2s'
 import { AeadError, aeadDecrypt, aeadEncrypt } from './crypto/chacha20poly1305'
 import { X25519Error, x25519, x25519PublicKey } from './crypto/x25519'
@@ -30,18 +31,6 @@ export function keyPairFromPrivate(privateKey: Uint8Array): NoiseKeyPair {
 
 export function generateKeyPair(random: RandomBytes): NoiseKeyPair {
   return keyPairFromPrivate(random(32))
-}
-
-function concat(parts: Uint8Array[]): Uint8Array {
-  let length = 0
-  for (const part of parts) length += part.length
-  const out = new Uint8Array(length)
-  let offset = 0
-  for (const part of parts) {
-    out.set(part, offset)
-    offset += part.length
-  }
-  return out
 }
 
 function hkdf(chainingKey: Uint8Array, ikm: Uint8Array, outputs: number): Uint8Array[] {
@@ -120,8 +109,8 @@ class SymmetricState {
   h: Uint8Array
 
   constructor(protocolName: string) {
-    const name = utf8(protocolName)
-    this.h = name.length <= HASH_LEN ? concat([name, new Uint8Array(HASH_LEN - name.length)]) : blake2s(name)
+    const name = utf8Encode(protocolName)
+    this.h = name.length <= HASH_LEN ? concatBytes([name, new Uint8Array(HASH_LEN - name.length)]) : blake2s(name)
     this.ck = this.h
   }
 
@@ -241,7 +230,7 @@ export class NoiseHandshake {
       }
     }
     parts.push(this.symmetric.encryptAndHash(payload))
-    const message = concat(parts)
+    const message = concatBytes(parts)
     if (message.length > NOISE_MAX_MESSAGE) throw new NoiseError('handshake message too long')
     this.advance()
     return message
@@ -318,24 +307,4 @@ export class NoiseHandshake {
       this.transport = this.options.initiator ? { send: states[0], receive: states[1] } : { send: states[1], receive: states[0] }
     }
   }
-}
-
-// UTF-8 without TextEncoder, which ArkTS reaches through util rather than as a global.
-export function utf8(text: string): Uint8Array {
-  const out: number[] = []
-  for (let i = 0; i < text.length; i++) {
-    let code = text.charCodeAt(i)
-    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      const low = text.charCodeAt(i + 1)
-      if (low >= 0xdc00 && low <= 0xdfff) {
-        code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00)
-        i += 1
-      }
-    }
-    if (code < 0x80) out.push(code)
-    else if (code < 0x800) out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f))
-    else if (code < 0x10000) out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
-    else out.push(0xf0 | (code >> 18), 0x80 | ((code >> 12) & 0x3f), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f))
-  }
-  return new Uint8Array(out)
 }

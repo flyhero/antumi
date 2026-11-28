@@ -13,7 +13,9 @@
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@types/node": "catalog:",
+    "@types/ws": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "ws": "catalog:"
   }
 }

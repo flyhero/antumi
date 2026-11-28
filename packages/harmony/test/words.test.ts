@@ -25,7 +25,7 @@ const built = [...source.matchAll(/\bsay(?:IfKnown)?\(`([a-z_]+)\$\{/g)].map((ma
 describe('the HarmonyOS app\'s words', () => {
   it('has every word the code asks for', () => {
     expect([...asked].filter((name) => !STRINGS.has(name))).toEqual([])
-    expect(built.sort()).toEqual(['effort_', 'mode_', 'tool_', 'tool_'])
+    expect(built.sort()).toEqual(['effort_', 'mode_', 'task_status_', 'tool_', 'tool_'])
   })
 
   it('uses every word it has, apart from the system\'s own', () => {

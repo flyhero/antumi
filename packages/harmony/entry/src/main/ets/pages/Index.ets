@@ -7,6 +7,7 @@ import { sessionFor, statusText } from '../common/SessionPage';
 import { Palette, Radius, Space } from '../common/Theme';
 import { QuotaStrip } from '../common/QuotaView';
 import { askToUnlock } from '../platform/AppLock';
+import { confirmTap, tap } from '../platform/Haptics';
 
 interface Groups {
   waiting: Conversation[];
@@ -75,6 +76,7 @@ struct Index {
   }
 
   private open(conversation: Conversation): void {
+    tap();
     this.pathStack.pushPathByName('chat', conversation.id);
   }
 
@@ -92,6 +94,7 @@ struct Index {
   private async answer(conversation: Conversation, decision: string): Promise<void> {
     const request = conversation.request;
     if (request === null) return;
+    confirmTap();
     this.busy = `${conversation.id}:${decision}`;
     await this.live().respond(conversation.id, request.requestId, decision, null, null, null);
     this.busy = '';
@@ -132,6 +135,7 @@ struct Index {
           this.MenuButton($r('sys.symbol.plus'), $r('app.string.new_conversation'), () => this.pathStack.pushPathByName('new', ''))
         }
         this.MenuButton($r('sys.symbol.arrow_clockwise'), $r('app.string.refresh'), () => this.reconnect())
+        this.MenuButton($r('sys.symbol.checkmark_square_on_square'), $r('app.string.tasks'), () => this.pathStack.pushPathByName('tasks', ''))
         this.MenuButton($r('sys.symbol.list_bullet'), $r('app.string.switch_computer'), () => this.pathStack.pushPathByName('computers', ''))
         this.MenuButton($r('sys.symbol.gearshape'), $r('app.string.settings'), () => this.pathStack.pushPathByName('settings', ''))
       }

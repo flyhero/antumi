@@ -1,11 +1,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AgentUsage, ChatItem, Conversation, Environment, ModelProvider, RpcParams } from '@antumi/protocol'
+import type { AgentUsage, ChatItem, Conversation, Environment, ModelProvider, RpcParams, Task } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Rejection } from '../../core/src/rejection'
 import { Session, type SessionStore } from '../entry/src/main/ets/session/session'
 import { conversationWaiting, listed } from '../entry/src/main/ets/model/conversation'
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
 import { percentText, providerServes, resetText, tightestWindow, usedText } from '../entry/src/main/ets/model/usage'
+import { canCancel, canMarkDone, startBlocker, startMode } from '../entry/src/main/ets/model/task'
+import { createHash } from 'node:crypto'
 import { until } from '../../core/src/fake-connection'
 import { HELLO, dropSockets, nodeSocket, random, startComputer, type TestComputer } from './fixture'
 import { STRINGS, useResourceWords } from './words'
@@ -44,6 +46,18 @@ const USAGE: AgentUsage = {
     { kind: 'weekly', model: null, usedPercent: 81, windowMinutes: 10_080, resetsAt: Date.now() + 3 * 86_400_000 },
     { kind: 'weekly', model: 'Opus', usedPercent: 97, windowMinutes: 10_080, resetsAt: Date.now() + 3 * 86_400_000 }
   ]
+}
+
+function repo(path: string): Task['repos'][number] {
+  return { path, worktreePath: null, branch: null, startRef: null, start: null }
+}
+
+function task(change: Partial<Task> = {}): Task {
+  return {
+    id: 'task-1', title: 't', slug: null, details: '', status: 'pending', repos: [repo('/Users/me/web')], dependsOn: [], agent: 'claude',
+    derivedFrom: null, abandonReason: null, attempts: [], source: null, sourceSnapshot: null, images: [], awaitingInput: false,
+    conversationId: null, plan: null, launch: {}, createdAt: 1, updatedAt: 2, ...change
+  }
 }
 
 function conversation(change: Partial<Conversation> = {}): Conversation {
@@ -90,6 +104,15 @@ class MemoryStore implements SessionStore {
   write(name: string, value: string) {
     this.files.set(name, value)
   }
+  readFile(name: string) {
+    return this.files.get(`file:${name}`) ?? null
+  }
+  writeFile(name: string, value: string) {
+    this.files.set(`file:${name}`, value)
+  }
+  deleteFile(name: string) {
+    this.files.delete(`file:${name}`)
+  }
 }
 
 describe('the HarmonyOS app\'s session against the real gateway', () => {
@@ -102,6 +125,9 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
   let reads: number[]
   let switched: Array<string | null>
   let steps: string[]
+  let tasks: Task[]
+  let created: RpcParams<'tasks.create'>[]
+  let upload: { size: number; chunks: Array<{ offset: number; bytes: Buffer }> } | null
   let catalogs: string[]
   const sessions: Session[] = []
 
@@ -129,6 +155,9 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     reads = []
     switched = []
     steps = []
+    tasks = [task({ id: 'task-1', title: 'Ship the phone app', status: 'pending', launch: { permissionMode: 'acceptEdits' } }), task({ id: 'task-2', title: 'Write docs', status: 'review', dependsOn: [] })]
+    upload = null
+    created = []
     catalogs = []
     const implemented: Partial<RpcHandlers> = {
       'conversations.list': () => [held],
@@ -171,6 +200,43 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
         steps.push(`handoff ${JSON.stringify(params)}`)
         held = conversation({ agent: params.agent })
         return held
+      },
+      'tasks.list': () => tasks,
+      'tasks.create': (params) => {
+        created.push(params)
+        const made = task({ id: 'task-new', title: params.title, details: params.details ?? '', repos: (params.repos ?? []).map((path) => repo(path)), agent: params.agent ?? null })
+        tasks.push(made)
+        return made
+      },
+      'tasks.start': (params) => {
+        steps.push(`task.start ${JSON.stringify(params)}`)
+        return task({ ...tasks[0]!, status: 'running', conversationId: ID })
+      },
+      'tasks.move': (params) => {
+        steps.push(`task.move ${JSON.stringify(params)}`)
+        return task({ ...tasks[0]!, status: 'done' })
+      },
+      'tasks.cancel': (params) => {
+        steps.push(`task.cancel ${JSON.stringify(params)}`)
+        return task({ ...tasks[0]!, status: 'abandoned' })
+      },
+      'conversations.sendQueued': (params) => {
+        steps.push(`sendQueued ${params.ref}`)
+        return { ok: true }
+      },
+      'attachments.begin': ({ size }) => {
+        upload = { size, chunks: [] }
+        return { uploadId: 'up-1' }
+      },
+      'attachments.append': ({ uploadId, offset, data }) => {
+        if (uploadId !== 'up-1' || upload === null) throw new Rejection('no-upload')
+        upload.chunks.push({ offset, bytes: Buffer.from(data, 'base64') })
+        return { ok: true }
+      },
+      'attachments.commit': () => {
+        const whole = Buffer.concat(upload!.chunks.map((chunk) => chunk.bytes))
+        if (whole.length !== upload!.size) throw new Rejection('size-mismatch')
+        return { id: `${createHash('sha256').update(whole).digest('hex')}.jpg`, mime: 'image/jpeg', size: whole.length, width: 800, height: 600 }
       },
       'attachments.stat': ({ id }) => {
         if (id !== PICTURE_ID) throw new Rejection('not-found')
@@ -401,6 +467,74 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(await phone.handOff(ID, { agent: 'codex', note: 'go on', stopRunning: true, permissionMode: 'ask', modelProvider: null, model: null, effort: null })).toBe(true)
     expect(steps).toEqual([`handoff ${JSON.stringify({ id: ID, agent: 'codex', note: 'go on', stopRunning: true, allowBypass: true, permissionMode: 'ask', model: null, effort: null })}`])
     expect(phone.conversations.get(ID)?.agent).toBe('codex')
+  })
+
+  it('shows the task board, follows its changes, and starts, finishes, cancels and creates tasks', async () => {
+    const phone = session()
+    await paired(phone)
+    await until(() => (phone.tasks.size === 2 ? true : undefined))
+    const first = phone.tasks.get('task-1')!
+    expect(startBlocker(first, phone.tasks)).toBeNull()
+    expect(startMode(first, phone.tasks)).toBe('acceptEdits')
+    // A task that builds on one not yet accepted only plans.
+    const dependent = { ...first, dependsOn: ['task-2'] }
+    expect(startMode(dependent, phone.tasks)).toBe('plan')
+    expect(startBlocker({ ...dependent, conversationId: ID }, phone.tasks)).toBe('planning')
+    expect(startBlocker({ ...first, repos: [] }, phone.tasks)).toBe('missing-repo')
+    expect(canMarkDone(phone.tasks.get('task-2')!)).toBe(true)
+    expect(canCancel({ ...first, status: 'done' })).toBe(false)
+    expect(await phone.startTask('task-1', 'acceptEdits')).toMatchObject({ status: 'running', conversationId: ID })
+    expect(await phone.finishTask('task-1')).toMatchObject({ status: 'done' })
+    expect(await phone.cancelTask('task-1')).toMatchObject({ status: 'abandoned' })
+    const made = await phone.createTask({ title: 'New one', details: '', repos: ['/Users/me/web'], agent: 'codex', modelProvider: null, model: 'gpt', effort: null })
+    expect(made).toMatchObject({ id: 'task-new', title: 'New one', agent: 'codex' })
+    expect(steps).toEqual([
+      `task.start ${JSON.stringify({ id: 'task-1', allowBypass: true, permissionMode: 'acceptEdits' })}`,
+      `task.move ${JSON.stringify({ id: 'task-1', status: 'done' })}`,
+      `task.cancel ${JSON.stringify({ id: 'task-1' })}`
+    ])
+    expect(created).toEqual([{ title: 'New one', repos: ['/Users/me/web'], agent: 'codex', launch: { modelProvider: null, model: 'gpt', effort: null } }])
+    computer.server.broadcast('tasks.changed', { task: task({ id: 'task-3', title: 'From the computer' }) })
+    await until(() => (phone.tasks.has('task-3') ? true : undefined))
+    computer.server.broadcast('tasks.deleted', { id: 'task-3' })
+    await until(() => (!phone.tasks.has('task-3') ? true : undefined))
+  })
+
+  it('uploads a picture in chunks and sends it with a message, and lets a held message go', async () => {
+    const phone = session()
+    await paired(phone)
+    const bytes = Uint8Array.from({ length: 512 * 1024 + 4321 }, (_, index) => (index * 31 + 7) % 256)
+    const image = await phone.uploadImage(bytes, 800, 600)
+    expect(upload!.chunks.map((chunk) => chunk.offset)).toEqual([0, 512 * 1024])
+    expect(image).toEqual({ id: `${createHash('sha256').update(bytes).digest('hex')}.jpg`, width: 800, height: 600 })
+    phone.submit(ID, '', [image!])
+    await until(() => (sent.length === 1 ? true : undefined))
+    expect(sent[0]).toMatchObject({ id: ID, text: '', images: [image!.id] })
+    // The local copy shows the picture until the chat holds the message.
+    expect(phone.chatItems(ID).at(-1)?.images).toEqual([image])
+    await phone.releaseQueued(ID, 'queued-ref')
+    expect(steps).toContain('sendQueued queued-ref')
+  })
+
+  it('keeps the list and the chats opened lately for reading offline, and drops them when forgotten', async () => {
+    const store = new MemoryStore()
+    const phone = session(store)
+    await paired(phone)
+    await phone.watch(ID)
+    const key = phone.current!
+    await until(() => (store.files.has(`file:cache-${key.slice(0, 43)}.json`) ? true : undefined), 3_000)
+    phone.close()
+    // Another start, with the computer gone: what was kept shows at once.
+    await computer.close()
+    const offline = session(store)
+    await until(() => (offline.conversations.size > 0 ? true : undefined))
+    expect(offline.conversations.get(ID)?.title).toBe('Fix the login page')
+    expect(offline.chatItems(ID).map((item) => item.kind)).toEqual(['user', 'assistant', 'tool', 'approval', 'state'])
+    expect(offline.chats.get(ID)?.truncated).toBe(true)
+    offline.forget(key)
+    expect(store.files.has(`file:cache-${key.slice(0, 43)}.json`)).toBe(false)
+    // The suite's own computer is closed above; start another for afterEach to close.
+    computer = await startComputer({})
   })
 
   it('tells a pairing code from anything else', async () => {

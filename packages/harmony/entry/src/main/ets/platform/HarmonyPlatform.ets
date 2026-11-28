@@ -3,6 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { bundleManager, common } from '@kit.AbilityKit';
+import { fileIo } from '@kit.CoreFileKit';
 import { utf8Decode, utf8Encode } from '../link/bytes';
 import { MobileHello } from '../link/pairing';
 import { Session, SessionPlatform, SessionStore } from '../session/session';
@@ -16,9 +17,48 @@ const NOT_FOUND = 24000002;
 // the Android app keeps them in the Keystore.
 class HarmonyStore implements SessionStore {
   private readonly files: preferences.Preferences;
+  private readonly dir: string;
 
   constructor(context: common.UIAbilityContext) {
     this.files = preferences.getPreferencesSync(context, { name: 'antumi' });
+    this.dir = context.filesDir;
+  }
+
+  readFile(name: string): string | null {
+    const path = `${this.dir}/${name}`;
+    try {
+      if (!fileIo.accessSync(path)) return null;
+      return fileIo.readTextSync(path);
+    } catch (error) {
+      console.error(`[antumi] read ${name} failed: ${JSON.stringify(error)}`);
+      return null;
+    }
+  }
+
+  // Written beside and moved over, so a crash halfway leaves the old one whole.
+  writeFile(name: string, value: string): void {
+    const path = `${this.dir}/${name}`;
+    const partial = `${path}.partial`;
+    try {
+      const file = fileIo.openSync(partial, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      try {
+        fileIo.writeSync(file.fd, value);
+      } finally {
+        fileIo.closeSync(file);
+      }
+      fileIo.renameSync(partial, path);
+    } catch (error) {
+      console.error(`[antumi] write ${name} failed: ${JSON.stringify(error)}`);
+    }
+  }
+
+  deleteFile(name: string): void {
+    const path = `${this.dir}/${name}`;
+    try {
+      if (fileIo.accessSync(path)) fileIo.unlinkSync(path);
+    } catch (error) {
+      console.error(`[antumi] delete ${name} failed: ${JSON.stringify(error)}`);
+    }
   }
 
   private alias(name: string): Uint8Array {

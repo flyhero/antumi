@@ -8,6 +8,8 @@ import { Conversation, agentName, conversationWorking, handOffable, isCommandReq
 import { sessionFor } from '../common/SessionPage';
 import { MarkdownView } from '../common/MarkdownView';
 import { ChatImageView } from '../common/ChatImageView';
+import { pickPhotos, PickedPhoto } from '../platform/PhotoPicker';
+import { confirmTap, tap } from '../platform/Haptics';
 import { ModelProvider, agentTakesProviders, effortName, providerServes } from '../model/usage';
 import { say } from '../model/words';
 import { Palette, Radius, Space } from '../common/Theme';
@@ -35,6 +37,9 @@ export function ChatBuilder(name: string, param: Object) {
 struct ChatPage {
   @State version: number = 0;
   @State draft: string = '';
+  // Pictures already uploaded for the message being written, and how many are still going up.
+  @State draftImages: ChatImage[] = [];
+  @State uploading: number = 0;
   @State busy: string = '';
   @State open: string = '';
   @State planMode: string = '';
@@ -115,15 +120,43 @@ struct ChatPage {
     return conversation === null ? [] : conversation.projectPaths;
   }
 
+  private hasDraft(): boolean {
+    return (this.draft.trim().length > 0 || this.draftImages.length > 0) && this.uploading === 0;
+  }
+
   private send(): void {
-    const session = this.live();
-    if (session === null || this.draft.trim().length === 0) return;
-    session.submit(this.conversationId, this.draft);
+    if (!this.hasDraft()) return;
+    confirmTap();
+    this.live().submit(this.conversationId, this.draft, this.draftImages);
     this.draft = '';
+    this.draftImages = [];
     this.scroller.scrollEdge(Edge.Bottom);
   }
 
+  // Up to ten pictures a message, as core takes; each goes up as soon as it is picked.
+  private async addPhotos(): Promise<void> {
+    tap();
+    const room = 10 - this.draftImages.length;
+    if (room <= 0) return;
+    const photos = await pickPhotos(room);
+    for (const photo of photos) {
+      this.uploading += 1;
+      this.upload(photo);
+    }
+  }
+
+  private async upload(photo: PickedPhoto): Promise<void> {
+    const uploaded = await this.live().uploadImage(photo.bytes, photo.width, photo.height);
+    this.uploading -= 1;
+    if (uploaded !== null) this.draftImages = this.draftImages.concat([uploaded]);
+  }
+
+  private removeImage(id: string): void {
+    this.draftImages = this.draftImages.filter((each: ChatImage) => each.id !== id);
+  }
+
   private async answer(item: ChatItem, option: AnswerOption): Promise<void> {
+    confirmTap();
     const session = this.live();
     const approval = item.approval;
     if (session === null || approval === null) return;
@@ -241,8 +274,11 @@ struct ChatPage {
               .fontSize(12)
               .fontColor(Palette.accent)
               .onClick(() => {
-                const text = this.live().takeBack(this.conversationId, this.delivery(item)!.ref);
-                if (text !== null) this.draft = this.draft.length > 0 ? `${this.draft}\n${text}` : text;
+                const message = this.live().takeBack(this.conversationId, this.delivery(item)!.ref);
+                if (message === null) return;
+                this.draft = this.draft.length > 0 && message.text.length > 0 ? `${this.draft}\n${message.text}` : this.draft + message.text;
+                const held = new Set<string>(this.draftImages.map((each: ChatImage) => each.id));
+                this.draftImages = this.draftImages.concat(message.images.filter((each: ChatImage) => !held.has(each.id)));
               })
           }
         }
@@ -977,19 +1013,76 @@ struct ChatPage {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
+              if (entry.held) {
+                Text($r('app.string.send_now'))
+                  .fontSize(13)
+                  .fontColor(Palette.accent)
+                  .onClick(() => {
+                    confirmTap();
+                    this.live().releaseQueued(this.conversationId, entry.ref);
+                  })
+              }
               Text($r('app.string.cancel'))
                 .fontSize(13)
                 .fontColor(Palette.accent)
                 .onClick(() => {
+                  tap();
                   this.live().cancelQueued(this.conversationId, entry.ref);
                 })
             }
             .width('100%')
-          }, (entry: Queued) => entry.ref)
+          }, (entry: Queued) => `${entry.ref}:${entry.held}`)
+        }
+        .width('100%')
+      }
+      if (this.draftImages.length > 0 || this.uploading > 0) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.draftImages, (picture: ChatImage) => {
+            Stack({ alignContent: Alignment.TopEnd }) {
+              ChatImageView({ picture: picture, longSide: 56, session: this.live() })
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.xmark'))
+                  .fontSize(10)
+                  .fontColor([Palette.bg])
+              }
+              .width(20)
+              .height(20)
+              .backgroundColor(Palette.text)
+              .accessibilityText($r('app.string.remove_image'))
+              .onClick(() => this.removeImage(picture.id))
+            }
+            .margin({ right: Space.sm, bottom: Space.xs })
+          }, (picture: ChatImage) => picture.id)
+          if (this.uploading > 0) {
+            Column() {
+              LoadingProgress()
+                .width(24)
+                .height(24)
+                .color(Palette.textMuted)
+            }
+            .width(56)
+            .height(56)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(Radius.md)
+            .backgroundColor(Palette.raised)
+            .accessibilityText($r('app.string.uploading'))
+          }
         }
         .width('100%')
       }
       Row({ space: Space.sm }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(18)
+            .fontColor([Palette.text])
+        }
+        .width(36)
+        .height(36)
+        .backgroundColor(Palette.raised)
+        .accessibilityText($r('app.string.add_image'))
+        .onClick(() => {
+          this.addPhotos();
+        })
         TextArea({ text: this.draft, placeholder: this.working() ? $r('app.string.queue_placeholder') : $r('app.string.message_placeholder') })
           .fontSize(16)
           .fontColor(Palette.text)
@@ -999,7 +1092,7 @@ struct ChatPage {
           .onChange((value: string) => {
             this.draft = value;
           })
-        if (this.working() && this.draft.trim().length === 0) {
+        if (this.working() && this.draft.trim().length === 0 && this.draftImages.length === 0) {
           Button() {
             SymbolGlyph($r('sys.symbol.square_fill'))
               .fontSize(14)
@@ -1010,19 +1103,20 @@ struct ChatPage {
           .backgroundColor(Palette.text)
           .accessibilityText($r('app.string.stop'))
           .onClick(() => {
+            confirmTap();
             this.live().interrupt(this.conversationId);
           })
         } else {
           Button() {
             SymbolGlyph($r('sys.symbol.arrow_up'))
               .fontSize(18)
-              .fontColor([this.draft.trim().length > 0 ? Palette.accentText : Palette.text3])
+              .fontColor([this.hasDraft() ? Palette.accentText : Palette.text3])
           }
           .width(38)
           .height(38)
           .accessibilityText($r('app.string.send'))
-          .enabled(this.draft.trim().length > 0)
-          .backgroundColor(this.draft.trim().length > 0 ? Palette.accent : Palette.sunken)
+          .enabled(this.hasDraft())
+          .backgroundColor(this.hasDraft() ? Palette.accent : Palette.sunken)
           .onClick(() => this.send())
         }
       }

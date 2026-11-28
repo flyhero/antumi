@@ -1131,6 +1131,138 @@
     {
       "name": "hand_off_action",
       "value": "换个 Agent 接着做"
+    },
+    {
+      "name": "tasks",
+      "value": "任务"
+    },
+    {
+      "name": "new_task",
+      "value": "新建任务"
+    },
+    {
+      "name": "no_tasks",
+      "value": "没有任务"
+    },
+    {
+      "name": "task",
+      "value": "任务"
+    },
+    {
+      "name": "task_gone",
+      "value": "这个任务已被删除"
+    },
+    {
+      "name": "task_status_pending",
+      "value": "待开始"
+    },
+    {
+      "name": "task_status_running",
+      "value": "进行中"
+    },
+    {
+      "name": "task_status_review",
+      "value": "待验收"
+    },
+    {
+      "name": "task_status_done",
+      "value": "完成"
+    },
+    {
+      "name": "task_status_abandoned",
+      "value": "已放弃"
+    },
+    {
+      "name": "start_planning",
+      "value": "开始规划"
+    },
+    {
+      "name": "start_analysis",
+      "value": "开始分析"
+    },
+    {
+      "name": "execute_directly",
+      "value": "直接执行"
+    },
+    {
+      "name": "needs_repo",
+      "value": "在电脑上给这个任务选好项目后才能开始。"
+    },
+    {
+      "name": "needs_agent",
+      "value": "在电脑上指定执行者后才能开始。"
+    },
+    {
+      "name": "needs_dependencies",
+      "value": "依赖的任务验收后才能开始。"
+    },
+    {
+      "name": "planning_waits",
+      "value": "依赖的任务验收后才能执行，现在可以在会话里继续规划。"
+    },
+    {
+      "name": "open_conversation",
+      "value": "打开会话"
+    },
+    {
+      "name": "accept",
+      "value": "接受"
+    },
+    {
+      "name": "mark_done",
+      "value": "标记完成"
+    },
+    {
+      "name": "cancel_task",
+      "value": "取消任务"
+    },
+    {
+      "name": "cancel_task_confirm",
+      "value": "取消任务「%1$s」？%2$s聊天记录和 worktree 都保留，可以在电脑上重新打开。"
+    },
+    {
+      "name": "agent_will_stop",
+      "value": "Agent 会停下，"
+    },
+    {
+      "name": "task_title_placeholder",
+      "value": "要做什么？一句话就够"
+    },
+    {
+      "name": "task_details_placeholder",
+      "value": "补充详情（可选，支持 Markdown）"
+    },
+    {
+      "name": "create_task",
+      "value": "创建任务"
+    },
+    {
+      "name": "assignee",
+      "value": "执行者"
+    },
+    {
+      "name": "project",
+      "value": "项目"
+    },
+    {
+      "name": "also_projects",
+      "value": "还有 %s"
+    },
+    {
+      "name": "add_image",
+      "value": "添加图片"
+    },
+    {
+      "name": "remove_image",
+      "value": "移除图片"
+    },
+    {
+      "name": "uploading",
+      "value": "正在上传"
+    },
+    {
+      "name": "send_now",
+      "value": "现在发送"
     }
   ]
 }

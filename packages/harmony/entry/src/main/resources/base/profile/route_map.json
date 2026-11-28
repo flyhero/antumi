@@ -29,6 +29,21 @@
       "name": "handoff",
       "pageSourceFile": "src/main/ets/pages/Handoff.ets",
       "buildFunction": "HandoffBuilder"
+    },
+    {
+      "name": "tasks",
+      "pageSourceFile": "src/main/ets/pages/Tasks.ets",
+      "buildFunction": "TasksBuilder"
+    },
+    {
+      "name": "task",
+      "pageSourceFile": "src/main/ets/pages/TaskDetail.ets",
+      "buildFunction": "TaskBuilder"
+    },
+    {
+      "name": "newTask",
+      "pageSourceFile": "src/main/ets/pages/NewTask.ets",
+      "buildFunction": "NewTaskBuilder"
     }
   ]
 }

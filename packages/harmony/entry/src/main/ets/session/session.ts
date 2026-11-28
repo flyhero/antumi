@@ -1,4 +1,4 @@
-import { base64Decode, base64UrlDecode, base64UrlEncode, concatBytes } from '../link/bytes'
+import { base64Decode, base64Encode, base64UrlDecode, base64UrlEncode, concatBytes } from '../link/bytes'
 import { MobileConnectError, computerUrls, connectMobile } from '../link/connector'
 import type { MobileConnection } from '../link/connector'
 import { isRecord, recordOrNull, textOrNull } from '../link/json'
@@ -10,10 +10,12 @@ import type { MobileHello, Welcome } from '../link/pairing'
 import { RpcClient, RpcError } from '../link/rpc'
 import type { SocketFactory } from '../link/socket'
 import { appendChatText, chatItemKey, mergeChatItems, parseChatItems, prependChatItems, replaceChatStage } from '../model/chat'
-import type { ChatItem } from '../model/chat'
+import type { ChatImage, ChatItem } from '../model/chat'
 import { parseConversation } from '../model/conversation'
 import { USAGE_WINDOW_KINDS, parseProvider, parseUsage } from '../model/usage'
 import { isGit, parseCatalog, readyAgents } from '../model/start'
+import { parseTask } from '../model/task'
+import type { Task } from '../model/task'
 import type { StartModel } from '../model/start'
 import type { AgentUsage, ModelProvider } from '../model/usage'
 import type { Conversation } from '../model/conversation'
@@ -38,6 +40,7 @@ export interface ChatView {
 export interface Delivery {
   ref: string
   text: string
+  images: ChatImage[]
   at: number
   // sending, sent or failed
   phase: string
@@ -51,6 +54,10 @@ export interface SessionStore {
   writeSecret(name: string, value: string): void
   read(name: string): string | null
   write(name: string, value: string): void
+  // The app's own files, for what it keeps of each computer to read while offline.
+  readFile(name: string): string | null
+  writeFile(name: string, value: string): void
+  deleteFile(name: string): void
 }
 
 export interface SessionPlatform {
@@ -94,6 +101,7 @@ export class Session {
   status: LinkStatus = 'idle'
   welcome: Welcome | null = null
   conversations: Map<string, Conversation> = new Map<string, Conversation>()
+  tasks: Map<string, Task> = new Map<string, Task>()
   chats: Map<string, ChatView> = new Map<string, ChatView>()
   deliveries: Map<string, Delivery[]> = new Map<string, Delivery[]>()
   // The computer's model providers (no keys) and each agent's usage limits; usage null until read.
@@ -117,6 +125,8 @@ export class Session {
   // Bumped whenever the link is dropped or replaced: a connect that finishes after it is stale.
   private generation: number = 0
   private readonly watched: Set<string> = new Set<string>()
+  private opened: string[] = []
+  private cacheTimer: ReturnType<typeof setTimeout> | null = null
   private readonly listeners: Set<() => void> = new Set<() => void>()
   private readonly outgoing: Map<string, Promise<void>> = new Map<string, Promise<void>>()
   private readonly images: Map<string, Promise<ImageBytes | null>> = new Map<string, Promise<ImageBytes | null>>()
@@ -135,6 +145,7 @@ export class Session {
 
   private changed(): void {
     this.version += 1
+    if (this.status === 'online') this.saveCacheSoon()
     this.listeners.forEach((listener: () => void) => {
       try {
         listener()
@@ -246,6 +257,7 @@ export class Session {
 
   private clearHeld(): void {
     this.welcome = null
+    this.tasks = new Map<string, Task>()
     this.providers = []
     this.usage = null
     this.conversations = new Map<string, Conversation>()
@@ -266,6 +278,8 @@ export class Session {
     if (switching) {
       this.clearHeld()
       this.watched.clear()
+      this.opened = []
+      this.showCached(computerKey)
     }
     this.changed()
     try {
@@ -291,6 +305,7 @@ export class Session {
   }
 
   private revoked(): void {
+    if (this.current !== null) this.platform.store.deleteFile(cacheName(this.current))
     this.status = 'revoked'
     this.clearHeld()
     this.changed()
@@ -352,6 +367,18 @@ export class Session {
       this.chats.set(id, { items: appendChatText(chat.items, textOrNull(params['stageId']), itemId, append), before: chat.before, truncated: chat.truncated })
       this.changed()
     })
+    rpc.on('tasks.changed', (params: JsonValue) => {
+      const task = isRecord(params) ? parseTask(params['task']) : null
+      if (task === null) return
+      this.tasks.set(task.id, task)
+      this.changed()
+    })
+    rpc.on('tasks.deleted', (params: JsonValue) => {
+      const id = isRecord(params) ? textOrNull(params['id']) : null
+      if (id === null) return
+      this.tasks.delete(id)
+      this.changed()
+    })
     rpc.on('usage.changed', (params: JsonValue) => {
       const usage = isRecord(params) ? parseUsage(params['usage']) : null
       if (usage === null) return
@@ -405,6 +432,17 @@ export class Session {
       }
       this.conversations = conversations
       this.changed()
+      const tasks = await rpc.call('tasks.list', {})
+      if (this.rpc !== rpc) return
+      const held = new Map<string, Task>()
+      if (Array.isArray(tasks)) {
+        for (const raw of tasks) {
+          const task = parseTask(raw)
+          if (task !== null) held.set(task.id, task)
+        }
+      }
+      this.tasks = held
+      this.changed()
       const loads: Promise<void>[] = []
       this.watched.forEach((id: string) => loads.push(this.loadChat(id)))
       await Promise.all(loads)
@@ -451,6 +489,44 @@ export class Session {
     if (changed === null) return
     this.conversations.set(id, changed)
     this.changed()
+  }
+
+  private saveCacheSoon(): void {
+    if (this.cacheTimer !== null) clearTimeout(this.cacheTimer)
+    this.cacheTimer = setTimeout(() => {
+      this.cacheTimer = null
+      this.writeCache()
+    }, 1000)
+  }
+
+  // The list and the last few chats opened, with their latest items, for reading while offline.
+  private writeCache(): void {
+    const current = this.current
+    if (current === null || this.status === 'revoked') return
+    const conversations: Conversation[] = []
+    this.conversations.forEach((conversation: Conversation) => conversations.push(conversation))
+    const chats: CachedChat[] = []
+    for (const id of this.opened.slice(-CACHED_CHATS)) {
+      const chat = this.chats.get(id)
+      if (chat !== undefined) chats.push({ id: id, items: chat.items.slice(-CACHED_ITEMS) })
+    }
+    try {
+      this.platform.store.writeFile(cacheName(current), JSON.stringify({ v: 1, conversations: conversations, chats: chats }))
+    } catch (error) {
+      console.error(`[antumi] cache not saved: ${String(error)}`)
+    }
+  }
+
+  private showCached(computerKey: string): void {
+    const saved = this.platform.store.readFile(cacheName(computerKey))
+    if (saved === null) return
+    const cache = readCache(saved)
+    if (cache === null || this.current !== computerKey) return
+    for (const conversation of cache.conversations) this.conversations.set(conversation.id, conversation)
+    for (const chat of cache.chats) {
+      this.chats.set(chat.id, { items: chat.items, before: null, truncated: true })
+      this.opened.push(chat.id)
+    }
   }
 
   // Projects the computer opened lately, the only ones a phone may start in.
@@ -544,6 +620,64 @@ export class Session {
     return this.canOperate() && this.welcome !== null && this.welcome.features.indexOf('mobile-handoff') >= 0
   }
 
+  private keepTask(value: JsonValue | null): Task | null {
+    const task = parseTask(value ?? undefined)
+    if (task === null) return null
+    this.tasks.set(task.id, task)
+    this.changed()
+    return task
+  }
+
+  // A task in recent projects, the first its primary, for the agent to plan or carry out once started.
+  async createTask(options: NewTask): Promise<Task | null> {
+    const launch: JsonRecord = { modelProvider: options.modelProvider, model: options.model, effort: options.effort }
+    const params: JsonRecord = { title: options.title, repos: options.repos, agent: options.agent, launch: launch }
+    if (options.details.length > 0) params['details'] = options.details
+    return this.keepTask(await this.call('tasks.create', params))
+  }
+
+  // In the mode the task keeps, as a start from its page on the computer.
+  async startTask(id: string, mode: string): Promise<Task | null> {
+    return this.keepTask(await this.call('tasks.start', { id: id, allowBypass: true, permissionMode: mode }))
+  }
+
+  async finishTask(id: string): Promise<Task | null> {
+    return this.keepTask(await this.call('tasks.move', { id: id, status: 'done' }))
+  }
+
+  async cancelTask(id: string): Promise<Task | null> {
+    return this.keepTask(await this.call('tasks.cancel', { id: id }))
+  }
+
+  // A held message goes out now rather than waiting its turn.
+  async releaseQueued(id: string, ref: string): Promise<void> {
+    await this.call('conversations.sendQueued', { id: id, ref: ref })
+  }
+
+  // A picked image into core's attachment store, as the desktop uploads one; what to send it as.
+  async uploadImage(bytes: Uint8Array, width: number, height: number): Promise<ChatImage | null> {
+    const rpc = this.rpc
+    if (rpc === null || bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES) return null
+    try {
+      const begun = recordOrNull(await rpc.call('attachments.begin', { size: bytes.length }))
+      const uploadId = begun === null ? null : textOrNull(begun['uploadId'])
+      if (uploadId === null) return null
+      for (let offset = 0; offset < bytes.length; offset += ATTACHMENT_CHUNK_BYTES) {
+        const data = base64Encode(bytes.subarray(offset, offset + ATTACHMENT_CHUNK_BYTES))
+        await rpc.call('attachments.append', { uploadId: uploadId, offset: offset, data: data })
+      }
+      const info = recordOrNull(await rpc.call('attachments.commit', { uploadId: uploadId }))
+      const id = info === null ? null : textOrNull(info['id'])
+      if (id === null) return null
+      const readWidth = info === null ? null : info['width']
+      const readHeight = info === null ? null : info['height']
+      return { id: id, width: typeof readWidth === 'number' ? readWidth : width, height: typeof readHeight === 'number' ? readHeight : height }
+    } catch (error) {
+      this.tell(failureText(asError(error)))
+      return null
+    }
+  }
+
   setLockOnOpen(lock: boolean): void {
     this.lockOnOpen = lock
     this.platform.store.write('lock-on-open', lock ? 'true' : 'false')
@@ -567,6 +701,7 @@ export class Session {
 
   async watch(id: string): Promise<void> {
     this.watched.add(id)
+    this.opened = this.opened.filter((each: string) => each !== id).concat([id])
     try {
       await this.loadChat(id)
     } catch (error) {
@@ -631,17 +766,17 @@ export class Session {
   }
 
   // Kept in order per chat, starting a stopped conversation first, without holding the input.
-  submit(id: string, text: string): void {
+  submit(id: string, text: string, images: ChatImage[] = []): void {
     const trimmed = text.trim()
-    if (trimmed.length === 0) return
-    const message: Delivery = { ref: uuidV4(this.platform.random), text: trimmed, at: this.platform.now(), phase: 'sending', error: null }
+    if (trimmed.length === 0 && images.length === 0) return
+    const message: Delivery = { ref: uuidV4(this.platform.random), text: trimmed, images: images, at: this.platform.now(), phase: 'sending', error: null }
     const rpc = this.rpc
     this.deliveries.set(id, (this.deliveries.get(id) ?? []).concat([message]))
     this.changed()
     const update = (phase: string, error: string | null): void => {
       const messages = this.deliveries.get(id)
       if (messages === undefined) return
-      this.deliveries.set(id, messages.map((each: Delivery) => each.ref !== message.ref ? each : { ref: each.ref, text: each.text, at: each.at, phase: phase, error: error }))
+      this.deliveries.set(id, messages.map((each: Delivery) => each.ref !== message.ref ? each : { ref: each.ref, text: each.text, images: each.images, at: each.at, phase: phase, error: error }))
       this.reconcile(id)
       this.changed()
     }
@@ -658,7 +793,7 @@ export class Session {
           }
         }
         if (this.rpc !== rpc) throw new Error(say('offline'))
-        await rpc.call('conversations.send', { id: id, ref: message.ref, text: message.text, images: [], queue: true })
+        await rpc.call('conversations.send', { id: id, ref: message.ref, text: message.text, images: message.images.map((image: ChatImage) => image.id), queue: true })
         update('sent', null)
       } catch (error) {
         update('failed', failureText(asError(error)))
@@ -670,7 +805,7 @@ export class Session {
   }
 
   // A failed message goes back to the input, and off the list.
-  takeBack(id: string, ref: string): string | null {
+  takeBack(id: string, ref: string): Delivery | null {
     const messages = this.deliveries.get(id) ?? []
     const message = messages.find((each: Delivery) => each.ref === ref && each.phase === 'failed')
     if (message === undefined) return null
@@ -678,7 +813,7 @@ export class Session {
     if (left.length > 0) this.deliveries.set(id, left)
     else this.deliveries.delete(id)
     this.changed()
-    return message.text
+    return message
   }
 
   async respond(id: string, requestId: string, decision: string, choice: string | null, mode: string | null, answers: Map<string, string[]> | null): Promise<boolean> {
@@ -769,6 +904,7 @@ export class Session {
   }
 
   forget(computerKey: string): void {
+    this.platform.store.deleteFile(cacheName(computerKey))
     if (this.current === computerKey) {
       this.disconnect()
       this.current = null
@@ -793,7 +929,7 @@ export class Session {
     for (const message of messages) {
       if (present.has(`u:${message.ref}`)) continue
       local.push({
-        id: `u:${message.ref}`, stageId: 'local', revision: 0, at: message.at, kind: 'user', text: message.text, streaming: false, images: [],
+        id: `u:${message.ref}`, stageId: 'local', revision: 0, at: message.at, kind: 'user', text: message.text, streaming: false, images: message.images,
         delivery: null, tool: null, approval: null, question: null, turn: null, notice: null, usageLimit: null, todos: [], state: null
       })
     }
@@ -852,6 +988,16 @@ export interface StartOptions {
   effort: string | null
 }
 
+export interface NewTask {
+  title: string
+  details: string
+  repos: string[]
+  agent: string
+  modelProvider: string | null
+  model: string | null
+  effort: string | null
+}
+
 export interface HandoffOptions {
   agent: string
   note: string
@@ -860,6 +1006,35 @@ export interface HandoffOptions {
   modelProvider: string | null
   model: string | null
   effort: string | null
+}
+
+const CACHED_CHATS = 5
+const CACHED_ITEMS = 100
+
+interface CachedChat {
+  id: string
+  items: ChatItem[]
+}
+
+interface Cache {
+  conversations: Conversation[]
+  chats: CachedChat[]
+}
+
+// The key's own characters are base64url, safe in a file name.
+function cacheName(computerKey: string): string {
+  return `cache-${computerKey.slice(0, 43)}.json`
+}
+
+// What was written by this version; anything else is dropped rather than half read.
+function readCache(saved: string): Cache | null {
+  try {
+    const parsed: Cache & { v: number } = JSON.parse(saved)
+    if (parsed.v !== 1 || !Array.isArray(parsed.conversations) || !Array.isArray(parsed.chats)) return null
+    return { conversations: parsed.conversations, chats: parsed.chats }
+  } catch {
+    return null
+  }
 }
 
 // An image from core's attachment store: its bytes and what they are. Kept while the app runs.

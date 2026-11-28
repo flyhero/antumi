@@ -139,3 +139,26 @@ export function base64UrlDecode(text: string): Uint8Array {
 export function base64Decode(text: string): Uint8Array {
   return base64UrlDecode(text)
 }
+
+const STANDARD = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+// Standard base64 with padding, as core takes attachment bytes. Built in pieces: an upload chunk
+// is half a megabyte.
+export function base64Encode(bytes: Uint8Array): string {
+  const parts: string[] = []
+  let line = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i]
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0
+    line += STANDARD[b0 >> 2] + STANDARD[((b0 & 3) << 4) | (b1 >> 4)]
+    line += i + 1 < bytes.length ? STANDARD[((b1 & 15) << 2) | (b2 >> 6)] : '='
+    line += i + 2 < bytes.length ? STANDARD[b2 & 63] : '='
+    if (line.length >= 8192) {
+      parts.push(line)
+      line = ''
+    }
+  }
+  parts.push(line)
+  return parts.join('')
+}

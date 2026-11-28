@@ -47,6 +47,7 @@
       ],
       "./plugins/abi-splits",
       "./plugins/release-signing",
+      "./plugins/conversation-notice-intent",
       [
         "expo-camera",
         {

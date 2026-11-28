@@ -30,7 +30,7 @@ internal class ConversationNotices(private val context: Context) {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         clear(computer, conversation)
         val token = UUID.randomUUID().toString()
-        launch.action = ACTION
+        launch.action = AntumiAndroidModule.OPEN_CONVERSATION_NOTICE
         launch.data = Uri.Builder().scheme("antumi-notification").authority("conversation").appendPath(token).build()
         val tap = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -56,7 +56,7 @@ internal class ConversationNotices(private val context: Context) {
     }
 
     fun token(intent: Intent?): String? = intent?.takeIf {
-        it.action == ACTION && it.data?.scheme == "antumi-notification" && it.data?.authority == "conversation"
+        it.action == AntumiAndroidModule.OPEN_CONVERSATION_NOTICE && it.data?.scheme == "antumi-notification" && it.data?.authority == "conversation"
     }?.data?.lastPathSegment?.takeIf { targets.contains(it) }
 
     fun take(token: String): Map<String, Any>? {
@@ -87,7 +87,6 @@ internal class ConversationNotices(private val context: Context) {
     private fun entry(raw: String?): JSONObject? = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     companion object {
-        private const val ACTION = "app.antumi.android.OPEN_CONVERSATION_NOTICE"
         private const val CHANNEL = "conversation-alerts"
         private const val ID = 101
         private const val MAX_TARGETS = 64

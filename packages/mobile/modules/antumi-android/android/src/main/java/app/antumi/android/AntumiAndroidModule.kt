@@ -8,6 +8,10 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class AntumiAndroidModule : Module() {
+    companion object {
+        const val OPEN_CONVERSATION_NOTICE = "app.antumi.android.OPEN_CONVERSATION_NOTICE"
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private val timers = mutableMapOf<Int, Runnable>()
     private var serviceOwner: Int? = null

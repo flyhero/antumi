@@ -5,6 +5,8 @@ import { Session } from '../session/session';
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
 import { Palette, Radius, Space } from '../common/Theme';
+import { scanCode, scannerAvailable } from '../platform/HmsKits';
+import { confirmTap, tap } from '../platform/Haptics';
 
 @Builder
 export function PairBuilder(name: string, param: Object) {
@@ -19,11 +21,30 @@ struct PairPage {
   @State code: string = '';
   @State error: string = '';
   @State busy: boolean = false;
+  @State canScan: boolean = false;
   private session: Session | null = null;
   private pathStack: NavPathStack | null = null;
 
   aboutToAppear(): void {
     this.session = sessionFor(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    this.checkScanner();
+  }
+
+  private async checkScanner(): Promise<void> {
+    this.canScan = await scannerAvailable();
+  }
+
+  // The QR code the computer shows, read by the system's scanner; it pairs at once.
+  private async scan(): Promise<void> {
+    tap();
+    const read = await scanCode(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    if (read === null) return;
+    this.link = read.trim();
+    if (decodePairingCode(this.link) === null) {
+      this.error = say('not_a_pairing_code');
+      return;
+    }
+    this.start();
   }
 
   private async start(): Promise<void> {
@@ -33,6 +54,7 @@ struct PairPage {
       this.error = say('not_a_pairing_code');
       return;
     }
+    confirmTap();
     this.busy = true;
     this.error = '';
     const failed = await session.pair(this.link, (code: string) => {
@@ -105,10 +127,39 @@ struct PairPage {
           .backgroundColor(Palette.surface)
           .borderRadius(Radius.lg)
         } else {
-          Text($r('app.string.pair_hint'))
-            .fontSize(14)
-            .lineHeight(20)
-            .fontColor(Palette.textMuted)
+          if (this.canScan) {
+            Column({ space: Space.md }) {
+              SymbolGlyph($r('sys.symbol.qrcode'))
+                .fontSize(44)
+                .fontColor([Palette.accent])
+              Text($r('app.string.scan_hint'))
+                .fontSize(14)
+                .lineHeight(20)
+                .fontColor(Palette.textMuted)
+                .textAlign(TextAlign.Center)
+              Button($r('app.string.scan_to_pair'))
+                .backgroundColor(Palette.accent)
+                .fontColor(Palette.accentText)
+                .enabled(!this.busy)
+                .onClick(() => {
+                  this.scan();
+                })
+            }
+            .width('100%')
+            .padding({ top: Space.xl, bottom: Space.xl, left: Space.lg, right: Space.lg })
+            .borderRadius(Radius.lg)
+            .backgroundColor(Palette.surface)
+            Text($r('app.string.or_paste'))
+              .fontSize(13)
+              .fontColor(Palette.text3)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+          } else {
+            Text($r('app.string.pair_hint'))
+              .fontSize(14)
+              .lineHeight(20)
+              .fontColor(Palette.textMuted)
+          }
           TextArea({ text: this.link, placeholder: $r('app.string.pair_placeholder') })
             .fontSize(14)
             .fontFamily('monospace')

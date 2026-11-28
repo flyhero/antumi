@@ -1263,6 +1263,18 @@
     {
       "name": "send_now",
       "value": "现在发送"
+    },
+    {
+      "name": "scan_hint",
+      "value": "在电脑上打开 Antumi 的 设置 → 手机 → 添加手机，扫它显示的二维码。"
+    },
+    {
+      "name": "scan_to_pair",
+      "value": "扫码配对"
+    },
+    {
+      "name": "or_paste",
+      "value": "或粘贴配对链接"
     }
   ]
 }

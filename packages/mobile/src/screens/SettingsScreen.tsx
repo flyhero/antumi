@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Alert, Linking, StyleSheet, Switch, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Switch, Text, View } from 'react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
 import { BatteryCharging, Bell, Download, Fingerprint, Info, Laptop, LogOut, RefreshCw, Shield, Wifi, WifiOff } from 'lucide-react-native'
-import { backgroundService } from '../android-connection'
+import { androidNotices, backgroundService } from '../android-connection'
 import { ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
 import { pop, reset } from '../navigation'
-import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setLock, startBackgroundConnection, useSession } from '../session'
+import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, startBackgroundConnection, useSession } from '../session'
 import { openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
 import { radius, type, useTheme } from '../theme'
 import { checkNow, currentVersion, useUpdate, type Update } from '../updates'
@@ -68,6 +68,7 @@ export function SettingsScreen({ app }: { app: boolean }) {
   const backgroundText = background === 'running' ? t('backgroundRunning') : background === 'starting' ? t('backgroundStarting')
     : background === 'failed' ? t('backgroundFailed') : computer && !computer.paused ? t('backgroundStopped') : null
   const [lockable, setLockable] = useState<boolean | null>(null)
+  const [noticesAllowed, setNoticesAllowed] = useState<boolean | null>(null)
   const [checked, setChecked] = useState<Update | null | 'checking' | 'none' | 'failed'>(null)
   // One the daily check found shows here before anything is checked by hand.
   const found = useUpdate((s) => s.found)
@@ -76,6 +77,17 @@ export function SettingsScreen({ app }: { app: boolean }) {
     void Promise.all([LocalAuthentication.hasHardwareAsync(), LocalAuthentication.getEnrolledLevelAsync()])
       .then(([hardware, level]) => setLockable(hardware && level !== LocalAuthentication.SecurityLevel.NONE))
   }, [])
+  useEffect(() => {
+    if (!androidNotices.available) return
+    const checkPermission = () => void androidNotices.allowed().then(setNoticesAllowed, () => setNoticesAllowed(false))
+    checkPermission()
+    const resumed = AppState.addEventListener('change', (state) => { if (state === 'active') checkPermission() })
+    return () => resumed.remove()
+  }, [])
+  const toggleNotices = (enabled: boolean) => {
+    void setConversationAlerts(enabled)
+    if (enabled) void androidNotices.allowed(true).then(setNoticesAllowed, () => setNoticesAllowed(false))
+  }
   const check = async () => {
     setChecked('checking')
     try {
@@ -105,6 +117,16 @@ export function SettingsScreen({ app }: { app: boolean }) {
             trailing={<Switch accessibilityLabel={t('backgroundConnection')} value={settings.backgroundConnection} onValueChange={(enabled) => void setBackgroundConnection(enabled)} trackColor={{ true: theme.accent, false: theme.sunken }} />} />
           {settings.backgroundConnection && computer && !computer.paused && (background === 'stopped' || background === 'failed') ? (
             <ListRow title={t('startBackground')} onPress={startBackgroundConnection} chevron={false} />
+          ) : null}
+        </ListGroup>
+      ) : null}
+      {androidNotices.available ? (
+        <ListGroup>
+          <ListRow leading={<RowIcon icon={Bell} />} title={t('conversationAlerts')}
+            subtitle={settings.conversationAlerts && noticesAllowed === false ? t('noticesBlocked') : null} chevron={false}
+            trailing={<Switch accessibilityLabel={t('conversationAlerts')} value={settings.conversationAlerts} onValueChange={toggleNotices} trackColor={{ true: theme.accent, false: theme.sunken }} />} />
+          {settings.conversationAlerts && noticesAllowed === false ? (
+            <ListRow title={t('systemNotificationSettings')} onPress={() => void Linking.openSettings()} />
           ) : null}
         </ListGroup>
       ) : null}

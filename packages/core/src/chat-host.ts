@@ -1,6 +1,6 @@
 import { stripAnsi } from './ansi-text'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type ConversationDoing, type ConversationRequest } from '@antumi/protocol'
+import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type CompletedConversationTurn, type ConversationDoing, type ConversationRequest } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
 import type { ChatAnswer, ChatDriver, ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions, StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
@@ -37,7 +37,7 @@ export type ChatSink = {
   messages(stage: ChatStage, messages: StageMessage[]): void
   // The provider session (Claude session, Codex thread) the stage turned out to run.
   provider(stage: ChatStage, providerSessionId: string): void
-  activity(conversationId: string): void
+  activity(conversationId: string, completedTurns?: CompletedConversationTurn[]): void
   // How far the stage's output has been read, for picking up after a restart.
   offset(stageId: string, end: number): void
   // The agent's account limits, as it reported them while running.
@@ -252,7 +252,7 @@ export class ChatHost {
     live.queued = []
     live.attached = true
     if (!snapshot.exited && !live.exitedEarly) this.pump(live)
-    this.flush(live)
+    this.flush(live, false)
     const exitCode = snapshot.exited ? snapshot.exitCode : live.exitedEarly?.code
     if (exitCode !== undefined) this.end(live, exitCode)
   }
@@ -836,7 +836,7 @@ export class ChatHost {
     this.wire?.record(live.conversationId, live.stageId, entries)
   }
 
-  private flush(live: Live): void {
+  private flush(live: Live, reportCompletions = true): void {
     const changed = live.driver.items.drain()
     const progress = changed.deltas.length > 0 || changed.items.some((item) => item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'approval' || item.kind === 'question' || (item.kind === 'notice' && item.id !== `silent:${live.driver.activeTurnRef?.()}`))
     this.watchSilence(live, progress)
@@ -860,16 +860,20 @@ export class ChatHost {
     const requests = [...(activity === 'awaiting' ? openRequests(live.driver).map((item) => item.requestId) : []), ...asksOf(live.driver).map((item) => item.requestId)].join(' ')
     const doing = activity === 'running' ? JSON.stringify(doingOf(live.driver)) : ''
     const between = betweenTurns(live.driver)
+    const completed = reportCompletions ? items.flatMap((item) => item.kind === 'turn' && item.state === 'completed'
+      ? [{ stageId: item.stageId, itemId: item.id }]
+      : []) : []
     const steering = this.steerState(live)
-    if (activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering) {
+    const activityChanged = activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering
+    if (activityChanged) {
       live.steering = steering
       live.activity = activity
       live.suggestion = suggestion
       live.requests = requests
       live.doing = doing
       live.betweenTurns = between
-      this.sink.activity(live.conversationId)
     }
+    if (activityChanged || completed.length) this.sink.activity(live.conversationId, completed.length ? completed : undefined)
     if (live.driver.ready()) {
       live.started?.resolve()
       live.started = null

@@ -23,7 +23,7 @@ import { TaskStore } from './task-store'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import type { ModelProviderInput } from '@antumi/protocol'
-import { AgentProfile, ALLOW_SITE_ALWAYS } from '@antumi/protocol'
+import { AgentProfile, ALLOW_SITE_ALWAYS, rpcNotificationSchemas } from '@antumi/protocol'
 
 // The store an image a message names is looked up in; made on the way in.
 function attachmentsAt(root: string): AttachmentStore {
@@ -114,6 +114,39 @@ describe('ConversationService', () => {
     daemon.emit(sessionId, { type: 'system', subtype: 'compact_boundary' })
     expect(service.list()[0]?.context).toBeNull()
     expect(events.filter((event) => event.type === 'changed').at(-1)).toMatchObject({ conversation: { context: null } })
+  })
+
+  it('publishes a wire-compatible completion only for a live successful turn', async () => {
+    const events: ConversationEvent[] = []
+    const completions = () => events.flatMap((event) => {
+      if (event.type !== 'changed' || !event.completedTurns) return []
+      return rpcNotificationSchemas['conversations.changed'].parse(event).completedTurns ?? []
+    })
+    service = serve((event) => events.push(event))
+    const conversation = await service.create('claude', [])
+    const sessionId = service.get(conversation.id).sessionId!
+    const stageId = service.stages(conversation.id).at(-1)!.id
+    const reply = daemon.reply
+    daemon.reply = () => {}
+    for (const terminal of ['error', 'aborted_streaming']) {
+      await service.send(conversation.id, terminal)
+      daemon.emit(sessionId, { type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: terminal })
+      expect(service.get(conversation.id).chat?.turn).toBe('idle')
+      expect(completions()).toEqual([])
+    }
+    await service.send(conversation.id, 'success')
+    reply(sessionId, 'success')
+    expect(completions()).toEqual([{ stageId, itemId: expect.stringMatching(/^turn:/) }])
+    expect(service.list()[0]).not.toHaveProperty('completedTurns')
+
+    await service.send(conversation.id, 'while core was offline')
+    daemon.deliver = () => {}
+    reply(sessionId, 'while core was offline')
+    events.length = 0
+    service = serve((event) => events.push(event))
+    await service.reconcile((await daemon.request('list', {})).sessions)
+    expect(service.get(conversation.id).chat?.turn).toBe('idle')
+    expect(completions()).toEqual([])
   })
 
   it('keeps context in stopped and restarted lists and confines it to the newest stage', async () => {

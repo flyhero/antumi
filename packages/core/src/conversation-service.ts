@@ -47,9 +47,10 @@ import type { AccountLaunch, AgentAccountStore } from './agent-accounts'
 import type { ProviderLaunch } from './provider-launch'
 import type { QuickProvider } from './quick-request'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
+import type { CompletedConversationTurn } from '@antumi/protocol'
 
 export type ConversationEvent =
-  | { type: 'changed'; conversation: Conversation }
+  | { type: 'changed'; conversation: Conversation; completedTurns?: CompletedConversationTurn[] }
   | { type: 'deleted'; id: string }
   | { type: 'chatItems'; conversationId: string; items: ChatItem[] }
   | { type: 'importedItems'; conversationId: string; items: ChatItem[]; replaceStage?: string }
@@ -273,9 +274,9 @@ export class ConversationService {
       messages: (stage, messages) => messages.forEach((message) => this.recordChatMessage(stage, message)),
       prompt: (stage, ref) => this.emit({ type: 'prompt', conversationId: stage.conversationId, stageId: stage.stageId, ref }),
       provider: (stage, providerSessionId) => this.store.setProviderSession(stage.stageId, providerSessionId),
-      activity: (conversationId) => {
+      activity: (conversationId, completedTurns) => {
         const current = this.store.get(conversationId)
-        if (current) this.changed(current)
+        if (current) this.changed(current, completedTurns)
       },
       offset: (stageId, end) => this.store.setChatOffset(stageId, end),
       // A stage on a provider reports the provider's limits, not the agent's account's; any other,
@@ -2852,9 +2853,9 @@ export class ConversationService {
     return { ...conversation, providerChangePending, ...(this.delegationStatus ? { delegation: this.delegationStatus(conversation.id) } : {}), ...(preparing ? { preparing } : {}), starting: this.launching.has(conversation.id) || this.providerSwitches.has(conversation.id), chat: turn ? { turn, ...(suggestion ? { suggestion } : {}), ...(request ? { request } : {}), ...(doing ? { doing } : {}), ...(betweenTurns ? { betweenTurns } : {}) } : null, chatOptions, route }
   }
 
-  private changed(value: Conversation): Conversation {
+  private changed(value: Conversation, completedTurns?: CompletedConversationTurn[]): Conversation {
     const decorated = this.withChat(value)
-    this.emit({ type: 'changed', conversation: decorated })
+    this.emit({ type: 'changed', conversation: decorated, ...(completedTurns ? { completedTurns } : {}) })
     return decorated
   }
 }

@@ -1,11 +1,13 @@
 import { requireOptionalNativeModule, type NativeModule } from 'expo'
-import { Platform } from 'react-native'
+import { PermissionsAndroid, Platform } from 'react-native'
+import type { ConversationNotice, NotificationTarget } from './conversation-notifications'
 import { t } from './i18n'
 
 type ServiceEvent = { owner: number; type: 'started' | 'failed' | 'stopped' | 'network' }
 type Events = {
   timer: (event: { id: number }) => void
   connectionService: (event: ServiceEvent) => void
+  conversationNoticeTapped: () => void
 }
 
 declare class AntumiAndroidModule extends NativeModule<Events> {
@@ -13,6 +15,10 @@ declare class AntumiAndroidModule extends NativeModule<Events> {
   cancelTimer(id: number): void
   startConnection(owner: number, channel: string, title: string, body: string): Promise<boolean>
   stopConnection(owner: number): Promise<void>
+  canNotify(channel: string): Promise<boolean>
+  showNotice(computer: string, pairedAt: number, conversation: string, channel: string, title: string, body: string): Promise<void>
+  clearNotices(computer: string, conversation: string): Promise<void>
+  takeNotice(): Promise<NotificationTarget | null>
 }
 
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<AntumiAndroidModule>('AntumiAndroid') : null
@@ -41,4 +47,25 @@ export const backgroundService = {
   start: (owner: number) => native?.startConnection(owner, t('backgroundConnection'), t('appName'), t('backgroundServiceBody')) ?? Promise.resolve(false),
   stop: (owner: number) => { void native?.stopConnection(owner).catch(() => {}) },
   listen: (onEvent: (event: ServiceEvent) => void) => native?.addListener('connectionService', onEvent)
+}
+
+const noticeText = { approval: 'noticeApproval', question: 'noticeQuestion', finished: 'noticeFinished' } as const
+export const androidNotices = {
+  available: Boolean(native?.canNotify),
+  async allowed(request = false): Promise<boolean> {
+    if (!native?.canNotify) return false
+    if (request && Number(Platform.Version) >= 33) {
+      const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+      if (!await PermissionsAndroid.check(permission)) await PermissionsAndroid.request(permission)
+    }
+    return native.canNotify(t('conversationAlerts'))
+  },
+  show(target: NotificationTarget, kind: ConversationNotice): void {
+    void native?.showNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), t('appName'), t(noticeText[kind])).catch(() => {})
+  },
+  clear(computer = '', conversation = ''): void {
+    void native?.clearNotices?.(computer, conversation).catch(() => {})
+  },
+  take: () => native?.takeNotice?.() ?? Promise.resolve(null),
+  listen: (onTap: () => void) => native?.addListener('conversationNoticeTapped', onTap)
 }

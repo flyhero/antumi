@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "Antumi for HarmonyOS NEXT" },
+    { "name": "EntryAbility_desc", "value": "Antumi" },
+    { "name": "EntryAbility_label", "value": "Antumi" }
+  ]
+}

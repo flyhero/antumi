@@ -1123,7 +1123,7 @@ export const rpcNotifications = {
   // Posts added or changed; to every connection, as there are few and they are short.
   'discussions.posts': z.object({ discussionId: z.string(), posts: z.array(DiscussionPost) }),
   // Completed turns accompany live changes. Lists and history carry no notification trigger.
-  'conversations.changed': z.object({ conversation: Conversation, completedTurns: z.array(CompletedConversationTurn).optional() }),
+  'conversations.changed': z.object({ conversation: Conversation, completedTurns: z.array(CompletedConversationTurn).optional(), requestOpened: z.boolean().optional() }),
   'conversations.deleted': ConversationRef,
   // A conversation's to-dos as they now stand; to every connection, as they are few and short.
   'todos.changed': z.object({ conversationId: z.string(), groups: TodoList }),

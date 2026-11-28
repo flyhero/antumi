@@ -244,9 +244,9 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 
 ### Android 后台连接
 
-和电脑配对后，在手机的设置里开启「后台连接」，也可从当前电脑的设置查看运行状态。可见的 Activity 请求启动 `connectedDevice` 前台服务，使用固定编号的低优先级系统状态通知，点开回到 Antumi。服务声明 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_CONNECTED_DEVICE` 和普通权限 `CHANGE_NETWORK_STATE`，后者满足 Android 对该服务类型的网络权限前置条件。`ACCESS_NETWORK_STATE` 用于监听当前默认网络，局域网和已有的中转地址照常参与连接。[Android 前台服务类型](https://developer.android.com/develop/background-work/services/fgs/service-types)
+在手机设置里开启「后台连接」，可从当前电脑的设置查看运行状态。首次配对成功或重新打开 App 时，待 Activity 进入前台后按已保存的设置启动。可见的 Activity 请求启动 `connectedDevice` 前台服务，使用固定编号的低优先级系统状态通知，点开回到 Antumi。服务声明 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_CONNECTED_DEVICE` 和普通权限 `CHANGE_NETWORK_STATE`，后者满足 Android 对该服务类型的网络权限前置条件。`ACCESS_NETWORK_STATE` 用于监听当前默认网络，局域网和已有的中转地址照常参与连接。[Android 前台服务类型](https://developer.android.com/develop/background-work/services/fgs/service-types)
 
-服务用原生计时事件驱动同一个 React Native 运行时里的连接控制器。地址竞速、Noise 握手超时、退避和探活都可在 Activity 暂停后运行。网络变化时用现有只读 RPC 探测加密链路，超时后重连并刷新会话、任务和正在看的聊天。关闭后台连接时停止服务，App 已在后台时同时关闭链路。Android 系统或厂商省电策略会推迟计时或限制网络，深度休眠、进程被杀和系统强制停止期间连接无法保证。滑掉最近任务时关闭服务，系统重启进程时也不会自动拉起它。冷启动只连接前台，后台连接偏好仍保留，可在设置中点「启动后台连接」，主动连接一台电脑时也会按该偏好启动。iOS 继续使用前台重连。[Android Doze 与 App Standby](https://developer.android.com/training/monitoring-device-state/doze-standby)
+服务用原生计时事件驱动同一个 React Native 运行时里的连接控制器。地址竞速、Noise 握手超时、退避和探活都可在 Activity 暂停后运行。网络变化时用现有只读 RPC 探测加密链路，超时后重连并刷新会话、任务和正在看的聊天。关闭后台连接时停止服务，App 已在后台时同时关闭链路。Android 系统或厂商省电策略会推迟计时或限制网络，深度休眠、进程被杀和系统强制停止期间连接无法保证。滑掉最近任务时关闭服务，系统重启进程时也不会自动拉起它。若系统拒绝启动，可回到 App 前台后在设置中点「启动后台连接」。iOS 继续使用前台重连。[Android Doze 与 App Standby](https://developer.android.com/training/monitoring-device-state/doze-standby)
 
 参考了 SmsForwarder 的启动与停止入口、固定状态通知编号、独立渠道和点回应用的模式，Antumi 的服务与通知代码是独立实现。[SmsForwarder 上游（BSD 2-Clause）](https://github.com/pppscn/SmsForwarder/tree/a142f9270624e96b15ecfae53035581354fb6434)
 
@@ -314,7 +314,7 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 
 Android 的「会话通知」默认关闭，可在手机设置里单独开启。Android 13 及以上在开启时请求通知权限，拒绝后可从设置打开系统权限页。会话通知和前台服务状态通知使用各自的渠道。拒绝通知权限时前台服务仍可运行，其状态可能只出现在系统的「活动应用」里。[Android 通知权限](https://developer.android.com/develop/ui/views/notifications/notification-permission)
 
-手机在实时连接期间会提醒待确认、待回答和回复完成。列表刷新只建立基线，离线时错过的会话事件不会补发。审批和问题按电脑、会话和请求标识去重，连续出现的不同请求分别提醒。回复完成需要电脑发送实时成功回合的标识，旧版电脑仍可发送待确认和待回答提醒。任务会话的成功回复也覆盖在内。任务看板快照本身无法区分实时交付，手机不会据此发出交付提醒。
+手机在实时连接期间会提醒待确认、待回答和回复完成。只要会话还有待确认或待回答项，完成事件就会被消费并保留待处理提醒。审批和问题按电脑、会话和请求标识去重。新版电脑会标明实时打开的请求，即使首张会话列表尚未返回也能提醒。旧版电脑发来的完整会话数据无法区分旧请求与实时新请求，手机将首张列表和此前收到的请求静默记为基线，之后才提醒新出现的请求。含实时成功回合标识的完成事件可在首张列表前提醒。离线时错过的事件不会补发，任务会话的成功回复也覆盖在内。
 
 通知只用通用提示，锁屏采用私密可见性。点按通知只打开 App 内的会话，等待应用启动及生物识别解锁，再通过当前配对的加密连接确认会话仍可访问。关闭通知、断开或撤销会清理相应提醒及待打开的通知目标。ntfy 仍可使用，同时启用时两边可能分别提醒。
 

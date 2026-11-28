@@ -24,6 +24,7 @@ import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import type { ModelProviderInput } from '@antumi/protocol'
 import { AgentProfile, ALLOW_SITE_ALWAYS, rpcNotificationSchemas } from '@antumi/protocol'
+import { ConversationNotifications } from '../../mobile/src/conversation-notifications'
 
 // The store an image a message names is looked up in; made on the way in.
 function attachmentsAt(root: string): AttachmentStore {
@@ -1046,7 +1047,7 @@ describe('ConversationService', () => {
     const pinned = service.setPinned(created.id, true)
     expect(pinned.pinnedAt).toEqual(expect.any(Number))
     expect(pinned.updatedAt).toBe(created.updatedAt)
-    expect(events).toEqual([{ type: 'changed', conversation: pinned }])
+    expect(events).toEqual([{ type: 'changed', conversation: pinned, requestOpened: false }])
     expect(service.setPinned(created.id, true).pinnedAt).toBe(pinned.pinnedAt)
     expect(events).toHaveLength(1)
     expect(service.setPinned(created.id, false).pinnedAt).toBeNull()
@@ -1461,6 +1462,8 @@ describe('ConversationService', () => {
   })
 
   it('answers a question Codex asks in passing with a message, into the turn while it runs and after it otherwise', async () => {
+    const events: ConversationEvent[] = []
+    service = serve((event) => events.push(event))
     const created = await codexOpens(service.create('codex', []))
     const sessionId = created.sessionId!
     daemon.reply = () => {}
@@ -1478,11 +1481,31 @@ describe('ConversationService', () => {
     expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以' }], expectedTurnId: 'turn-1' } })
     expect(service.get(created.id).chat?.request).toBeUndefined()
 
+    const notices = new ConversationNotifications()
+    const noticesFrom = (frames: ConversationEvent[]) => frames.flatMap((frame) => {
+      if (frame.type !== 'changed') return []
+      const { conversation, completedTurns, requestOpened } = rpcNotificationSchemas['conversations.changed'].parse(frame)
+      return notices.changed('computer', conversation, completedTurns ?? [], requestOpened)
+    })
+    events.length = 0
     daemon.emit(sessionId, asked('call_2'))
+    expect(noticesFrom(events.splice(0))).toEqual(['question'])
+    service.rename(created.id, 'New title')
+    const rename = events.splice(0).find((frame) => frame.type === 'changed')
+    expect(rpcNotificationSchemas['conversations.changed'].parse(rename)).toMatchObject({
+      requestOpened: false, conversation: { title: 'New title', chat: { request: { requestId: 'async:call_2' } } }
+    })
     daemon.emit(sessionId, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
     expect(service.get(created.id).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:call_2', async: true } })
+    const completion = events.splice(0).find((frame) => frame.type === 'changed' && frame.completedTurns?.length)
+    if (completion?.type !== 'changed') throw new Error('Codex must publish its successful completion')
+    expect(noticesFrom([completion])).toEqual([])
     await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['先不要'] } })
     expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '先不要' }] } })
+    expect(noticesFrom([{ ...completion, conversation: service.get(created.id) }])).toEqual([])
+    daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-2' } } })
+    daemon.emit(sessionId, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-2', status: 'completed' } } })
+    expect(noticesFrom(events)).toEqual(['finished'])
   })
 
   it('drops a chat stage that fails to start, leaving nothing to resume', async () => {

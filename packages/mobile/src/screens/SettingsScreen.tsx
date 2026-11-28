@@ -66,7 +66,7 @@ export function SettingsScreen({ app }: { app: boolean }) {
   const current = useSession(computerOf)
   const computer = app ? null : current
   const backgroundText = background === 'running' ? t('backgroundRunning') : background === 'starting' ? t('backgroundStarting')
-    : background === 'failed' ? t('backgroundFailed') : computer && !computer.paused ? t('backgroundStopped') : null
+    : background === 'failed' ? t('backgroundFailed') : t('backgroundStopped')
   const [lockable, setLockable] = useState<boolean | null>(null)
   const [noticesAllowed, setNoticesAllowed] = useState<boolean | null>(null)
   const [checked, setChecked] = useState<Update | null | 'checking' | 'none' | 'failed'>(null)
@@ -115,7 +115,7 @@ export function SettingsScreen({ app }: { app: boolean }) {
         <ListGroup>
           <ListRow leading={<RowIcon icon={Wifi} />} title={t('backgroundConnection')} subtitle={settings.backgroundConnection ? backgroundText : null} chevron={false}
             trailing={<Switch accessibilityLabel={t('backgroundConnection')} value={settings.backgroundConnection} onValueChange={(enabled) => void setBackgroundConnection(enabled)} trackColor={{ true: theme.accent, false: theme.sunken }} />} />
-          {settings.backgroundConnection && computer && !computer.paused && (background === 'stopped' || background === 'failed') ? (
+          {settings.backgroundConnection && current && !current.paused && (background === 'stopped' || background === 'failed') ? (
             <ListRow title={t('startBackground')} onPress={startBackgroundConnection} chevron={false} />
           ) : null}
         </ListGroup>

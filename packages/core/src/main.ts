@@ -207,8 +207,8 @@ const conversations = new ConversationService(
     if (event.type === 'deleted') channels?.conversationEnded(event.id)
     if (event.type === 'changed') {
       if (event.conversation.autoInvestigationId) sourceInvestigations?.created(event.conversation.id, event.conversation.createdAt)
-      const { conversation, completedTurns } = event
-      server?.broadcast('conversations.changed', { conversation, ...(completedTurns ? { completedTurns } : {}) })
+      const { type: _type, ...change } = event
+      server?.broadcast('conversations.changed', change)
       mobile.conversationChanged(event.conversation, inSquad)
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)

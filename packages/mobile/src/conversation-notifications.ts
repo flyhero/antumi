@@ -31,21 +31,24 @@ export class ConversationNotifications {
 
   baseline(computer: string, conversation: Conversation): void {
     const request = requestOf(conversation)
-    if (request) this.remember(this.requestKey(computer, conversation, request.requestId))
+    if (request) this.remember(this.requestKey(computer, conversation, request.requestId, 'baseline'))
   }
 
-  changed(computer: string, conversation: Conversation, completed: readonly CompletedConversationTurn[]): ConversationNotice[] {
+  changed(computer: string, conversation: Conversation, completed: readonly CompletedConversationTurn[], requestOpened?: boolean): ConversationNotice[] {
     if (conversation.archivedAt != null || conversation.channel || conversation.helperOf || conversation.routineId || conversation.discussionId) return []
     const request = requestOf(conversation)
-    const newRequest = request && this.remember(this.requestKey(computer, conversation, request.requestId))
+    const newRequest = request && requestOpened !== false &&
+      (requestOpened === true || !this.seen.has(this.requestKey(computer, conversation, request.requestId, 'baseline'))) &&
+      this.remember(this.requestKey(computer, conversation, request.requestId, 'request'))
     const finished = conversation.parentConversationId || conversation.squadRunId ? [] : completed.filter((turn) =>
       this.remember(JSON.stringify([computer, conversation.id, 'turn', turn.stageId, turn.itemId])))
-    return newRequest ? [request.kind] : finished.map(() => 'finished')
+    if (request) return newRequest ? [request.kind] : []
+    return finished.map(() => 'finished')
   }
 
-  private requestKey(computer: string, conversation: Conversation, id: string): string {
+  private requestKey(computer: string, conversation: Conversation, id: string, kind: 'baseline' | 'request'): string {
     // Some adapters restart their request counter with each agent session.
-    return JSON.stringify([computer, conversation.id, 'request', conversation.sessionId, id])
+    return JSON.stringify([computer, conversation.id, kind, conversation.sessionId, id])
   }
 
   private remember(id: string): boolean {
@@ -61,6 +64,7 @@ export class ConversationNotifications {
 
 // A live frame received during a list request takes priority over that request's snapshot.
 export class ConversationUpdates {
+  hasSnapshot = false
   private revision = 0
   private latest = new Map<string, { at: number; conversation: Conversation | null }>()
 
@@ -72,17 +76,15 @@ export class ConversationUpdates {
     this.latest.set(id, { at: ++this.revision, conversation: null })
   }
 
-  snapshot(): (list: Conversation[], baseline?: (conversation: Conversation) => void) => Record<string, Conversation> {
+  snapshot(): (list: Conversation[]) => Record<string, Conversation> {
     const requested = this.revision
-    return (list, baseline) => {
+    return (list) => {
+      this.hasSnapshot = true
       const merged = Object.fromEntries(list.map((conversation) => [conversation.id, conversation]))
       for (const [id, change] of this.latest) {
         if (change.at <= requested) continue
         if (change.conversation) merged[id] = change.conversation
         else delete merged[id]
-      }
-      for (const conversation of Object.values(merged)) {
-        if ((this.latest.get(conversation.id)?.at ?? 0) <= requested) baseline?.(conversation)
       }
       return merged
     }

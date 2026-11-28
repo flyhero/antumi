@@ -37,7 +37,7 @@ export type ChatSink = {
   messages(stage: ChatStage, messages: StageMessage[]): void
   // The provider session (Claude session, Codex thread) the stage turned out to run.
   provider(stage: ChatStage, providerSessionId: string): void
-  activity(conversationId: string, completedTurns?: CompletedConversationTurn[]): void
+  activity(conversationId: string, completedTurns?: CompletedConversationTurn[], openedRequests?: ReadonlySet<string>): void
   // How far the stage's output has been read, for picking up after a restart.
   offset(stageId: string, end: number): void
   // The agent's account limits, as it reported them while running.
@@ -73,8 +73,8 @@ type Live = ChatStage & {
   stderr: string
   activity: ChatTurnActivity
   suggestion: string | null
-  // The open requests while the turn awaits them, by id, as last told to the sink.
-  requests: string
+  // The open requests, by id, as last told to the sink.
+  requests: ReadonlySet<string>
   // What the running turn is doing, as last told to the sink.
   doing: string
   // Whether it ran only on background work, its turn over, as last told to the sink.
@@ -196,7 +196,7 @@ export class ChatHost {
       stderr: '',
       activity: driver.activity(),
       suggestion: driver.suggestion?.() ?? null,
-      requests: '',
+      requests: new Set(),
       doing: '',
       betweenTurns: false,
       provider: null,
@@ -836,7 +836,7 @@ export class ChatHost {
     this.wire?.record(live.conversationId, live.stageId, entries)
   }
 
-  private flush(live: Live, reportCompletions = true): void {
+  private flush(live: Live, reportLive = true): void {
     const changed = live.driver.items.drain()
     const progress = changed.deltas.length > 0 || changed.items.some((item) => item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'approval' || item.kind === 'question' || (item.kind === 'notice' && item.id !== `silent:${live.driver.activeTurnRef?.()}`))
     this.watchSilence(live, progress)
@@ -857,14 +857,15 @@ export class ChatHost {
     if (usage) this.sink.usage(live, usage)
     const activity = live.driver.activity()
     const suggestion = live.driver.suggestion?.() ?? null
-    const requests = [...(activity === 'awaiting' ? openRequests(live.driver).map((item) => item.requestId) : []), ...asksOf(live.driver).map((item) => item.requestId)].join(' ')
+    const requests = new Set([...(activity === 'awaiting' ? openRequests(live.driver).map((item) => item.requestId) : []), ...asksOf(live.driver).map((item) => item.requestId)])
+    const opened = new Set([...requests].filter((id) => !live.requests.has(id)))
     const doing = activity === 'running' ? JSON.stringify(doingOf(live.driver)) : ''
     const between = betweenTurns(live.driver)
-    const completed = reportCompletions ? items.flatMap((item) => item.kind === 'turn' && item.state === 'completed'
+    const completed = reportLive ? items.flatMap((item) => item.kind === 'turn' && item.state === 'completed'
       ? [{ stageId: item.stageId, itemId: item.id }]
       : []) : []
     const steering = this.steerState(live)
-    const activityChanged = activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering
+    const activityChanged = activity !== live.activity || suggestion !== live.suggestion || opened.size > 0 || requests.size !== live.requests.size || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering
     if (activityChanged) {
       live.steering = steering
       live.activity = activity
@@ -873,7 +874,7 @@ export class ChatHost {
       live.doing = doing
       live.betweenTurns = between
     }
-    if (activityChanged || completed.length) this.sink.activity(live.conversationId, completed.length ? completed : undefined)
+    if (activityChanged || completed.length) this.sink.activity(live.conversationId, completed.length ? completed : undefined, reportLive && opened.size ? opened : undefined)
     if (live.driver.ready()) {
       live.started?.resolve()
       live.started = null

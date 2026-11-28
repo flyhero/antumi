@@ -35,7 +35,7 @@ import { t } from './i18n'
 import { requestModelCatalog } from './model-catalog'
 import { androidNotices, backgroundService, scheduleLink } from './android-connection'
 import { ConversationNotifications, ConversationUpdates, routeNotification, samePairing, type NotificationTarget } from './conversation-notifications'
-import { push, reset } from './navigation'
+import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { forgetPush, onPushChanged, stopPush, syncPush } from './push'
@@ -97,7 +97,8 @@ const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
 
 let key: NoiseKeyPair | null = null
 let connection: MobileConnection | null = null
-let handshake: { computer: string; mode: 'pair' | 'connect'; abort: AbortController } | null = null
+let handshake: AbortController | null = null
+let pairing: { computer: string; cancel: () => void } | null = null
 let cancelRetry: (() => void) | undefined
 let cancelProbe: (() => void) | undefined
 let probing: MobileConnection | null = null
@@ -180,6 +181,7 @@ export async function boot(): Promise<void> {
     if (state === 'active') {
       if (backgroundAt !== null && useSession.getState().settings.lock && Date.now() - backgroundAt > 60_000) useSession.setState({ locked: true })
       backgroundAt = null
+      startBackgroundConnection()
       resumeLink()
     } else {
       backgroundAt ??= Date.now()
@@ -191,8 +193,11 @@ export async function boot(): Promise<void> {
   if (first.paused) {
     useSession.setState({ current: first.key, status: first.paused })
     if (first.paused === 'disconnected') await showCached(first.key, generation)
-  } else {
+  } else if (mayConnect()) {
     void connectComputer(first, false)
+  } else {
+    useSession.setState({ current: first.key })
+    await showCached(first.key, generation)
   }
 }
 
@@ -295,7 +300,7 @@ function clearRetry(): void {
 }
 
 function foreground(): boolean {
-  return AppState.currentState === 'active' || (AppState.currentState == null && backgroundAt === null)
+  return AppState.currentState === 'active' || (Platform.OS !== 'android' && AppState.currentState == null && backgroundAt === null)
 }
 
 function mayConnect(): boolean {
@@ -393,7 +398,7 @@ function closeLink(): void {
   clearRetry()
   clearProbe()
   probing = null
-  handshake?.abort.abort()
+  handshake?.abort()
   handshake = null
   const open = connection
   connection = null
@@ -402,12 +407,13 @@ function closeLink(): void {
 
 function suspendLink(): void {
   clearRetry()
-  if (!connection && handshake?.mode !== 'connect') return
+  if (!connection && !handshake) return
   closeLink()
   useSession.setState({ status: 'offline' })
 }
 
 export async function disconnect(): Promise<void> {
+  pairing?.cancel()
   const computer = computerOf()
   if (computer) clearConversationNotices(computer.key)
   closeLink()
@@ -433,6 +439,7 @@ async function showCached(computerKey: string, owner: number): Promise<void> {
 export async function connect(computerKey: string): Promise<void> {
   const computer = useSession.getState().computers.find((each) => each.key === computerKey)
   if (!computer || computer.paused === 'revoked') return
+  pairing?.cancel()
   if (routeTarget?.computer !== computerKey) routeTarget = null
   if (computer.paused) {
     void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: undefined } : each))
@@ -451,11 +458,11 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
   closeLink()
   const owner = generation
   const abort = new AbortController()
-  handshake = { computer: computerKey, mode: 'connect', abort }
+  handshake = abort
   if (switching || explicit) attempt = 0
   if (switching) stopBackground()
   useSession.setState({ current: computerKey, status: 'connecting', ...(switching ? { welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} } : {}) })
-  if (explicit) startBackgroundConnection()
+  if (switching || explicit) startBackgroundConnection()
   if (switching) {
     watched.clear()
     opened.length = 0
@@ -505,10 +512,12 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     ? { ...each, name: welcome.computer, deviceId: welcome.deviceId, access: welcome.access, hosts, bridges, lastOnlineAt: Date.now() }
     : each)).catch(() => {})
   useSession.setState({ status: 'online', welcome })
-  link.on('conversations.changed', ({ conversation, completedTurns }) => {
+  link.on('conversations.changed', ({ conversation, completedTurns, requestOpened }) => {
     if (connection !== link) return
     updates.changed(conversation)
-    const notices = notifications.changed(computer.key, conversation, completedTurns ?? [])
+    const legacyBeforeList = requestOpened === undefined && !updates.hasSnapshot
+    if (legacyBeforeList) notifications.baseline(computer.key, conversation)
+    const notices = notifications.changed(computer.key, conversation, completedTurns ?? [], legacyBeforeList ? false : requestOpened)
     if (useSession.getState().settings.conversationAlerts && notices.length) {
       androidNotices.show({ computer: computer.key, pairedAt: computer.pairedAt, conversation: conversation.id }, notices[0]!)
     }
@@ -599,7 +608,10 @@ export async function refresh(): Promise<void> {
     // Delegated members too: one waiting on the user is answered here, as on the computer.
     const list = await link.call('conversations.list', { includeTasks: true, includeDelegates: true })
     if (connection !== link || id !== refreshId) return
-    useSession.setState({ conversations: merge(list, (conversation) => { if (computer) notifications.baseline(computer, conversation) }) })
+    if (computer && !conversationUpdates.hasSnapshot) {
+      for (const conversation of list) notifications.baseline(computer, conversation)
+    }
+    useSession.setState({ conversations: merge(list) })
     const tasks = await link.call('tasks.list', {})
     if (connection !== link || id !== refreshId) return
     useSession.setState({ tasks: Object.fromEntries(tasks.map((task) => [task.id, task])) })
@@ -937,29 +949,36 @@ export function imageUri(id: string): Promise<string | null> {
 }
 
 // Pairing: the handshake, then the user's answer on the computer; the code to show meanwhile.
-export async function pair(text: string, onCode: (code: string) => void): Promise<string | null> {
+export async function pair(text: string, onCode: (code: string) => void, route: Extract<Route, { name: 'pair' }>, screen?: AbortSignal): Promise<string | null> {
   const code = decodePairingCode(text)
   if (!code) return t('notAPairingCode')
   if (!key) return t('notAPairingCode')
-  clearConversationNotices()
-  closeLink()
-  stopBackground()
-  const owner = generation
+  if (screen?.aborted || useNavigation.getState().stack.at(-1) !== route) return t('pairingCancelled')
+  pairing?.cancel()
   const abort = new AbortController()
-  handshake = { computer: code.key, mode: 'pair', abort }
-  const previous = computerOf()
-  useSession.setState({ status: previous?.paused ?? (previous ? 'offline' : 'idle') })
+  const cancel = () => {
+    if (pairing === pending) pairing = null
+    abort.abort()
+  }
+  const pending = { computer: code.key, cancel }
+  pairing = pending
+  const unwatch = useNavigation.subscribe(({ stack }) => { if (stack.at(-1) !== route) cancel() })
+  screen?.addEventListener('abort', cancel, { once: true })
   try {
     const link = await connectMobile({
       urls: urls({ hosts: code.hosts, port: code.port, bridges: code.bridges ?? [] }), mode: 'pair', staticKey: key, computerKey: base64Url.decode(code.key),
-      pairing: { id: code.pairing, psk: base64Url.decode(code.psk) }, hello: hello(), onPairingCode: onCode, unsupportedItemText: t('unsupported'),
+      pairing: { id: code.pairing, psk: base64Url.decode(code.psk) }, hello: hello(),
+      onPairingCode: (value) => { if (pairing === pending) onCode(value) }, unsupportedItemText: t('unsupported'),
       signal: abort.signal, schedule: scheduleLink
     })
-    if (owner !== generation) {
+    if (pairing !== pending) {
       link.close()
       return t('pairingCancelled')
     }
-    handshake = null
+    pairing = null
+    clearConversationNotices()
+    closeLink()
+    stopBackground()
     const computer: Computer = {
       key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
       access: link.welcome.access, pairedAt: Date.now(), lastOnlineAt: Date.now()
@@ -968,20 +987,28 @@ export async function pair(text: string, onCode: (code: string) => void): Promis
     watched.clear()
     opened.length = 0
     useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
-    await connected(link, computer)
-    return owner === generation ? null : t('pairingCancelled')
+    startBackgroundConnection()
+    if (mayConnect()) void connected(link, computer)
+    else {
+      link.close()
+      useSession.setState({ status: 'offline' })
+    }
+    reset({ name: 'conversations' })
+    return null
   } catch (error) {
-    if (owner !== generation) return t('pairingCancelled')
-    handshake = null
-    resumeLink()
+    if (abort.signal.aborted) return t('pairingCancelled')
     const reason = error instanceof MobileConnectError ? error.message : error instanceof Error ? error.message : String(error)
     return t('pairingFailed', { reason })
+  } finally {
+    unwatch()
+    screen?.removeEventListener('abort', cancel)
+    if (pairing === pending) pairing = null
   }
 }
 
 export async function forget(computerKey: string): Promise<void> {
   clearConversationNotices(computerKey)
-  if (handshake?.computer === computerKey) closeLink()
+  if (pairing?.computer === computerKey || useSession.getState().current === computerKey) pairing?.cancel()
   if (useSession.getState().current === computerKey) {
     if (connection?.welcome.features.includes('mobile-push')) await connection.call('mobile.setPush', { subscription: null }).catch(() => {})
     closeLink()

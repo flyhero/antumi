@@ -22,8 +22,7 @@ import { GitFavoriteStore } from './git-favorite-store'
 import { TaskStore } from './task-store'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import type { ModelProviderInput } from '@antumi/protocol'
-import { AgentProfile, ALLOW_SITE_ALWAYS, rpcNotificationSchemas } from '@antumi/protocol'
+import { AgentProfile, ALLOW_SITE_ALWAYS, createRpcClient, rpcNotificationSchemas, type ModelProviderInput, type RpcNotificationParams } from '@antumi/protocol'
 import { ConversationNotifications } from '../../mobile/src/conversation-notifications'
 
 // The store an image a message names is looked up in; made on the way in.
@@ -1461,6 +1460,67 @@ describe('ConversationService', () => {
     expect(service.stages(created.id)[0]?.providerSessionId).toBe('thread-1')
   })
 
+  it.each([
+    ['one batch', false],
+    ['separate frames', false],
+    ['separate frames', true]
+  ] as const)('notifies the phone as Claude approvals become current (%s, cancel the middle request: %s)', async (delivery, cancelMiddle) => {
+    const mobile = new ConversationNotifications()
+    const rpc = createRpcClient(() => {})
+    const received: Array<{ id: string; marked: boolean | undefined; notices: string[] }> = []
+    rpc.on('conversations.changed', ({ conversation, completedTurns, requestOpened }) => {
+      const id = conversation.chat?.request?.requestId
+      const notices = mobile.changed('computer', conversation, completedTurns ?? [], requestOpened)
+      if (id) received.push({ id, marked: requestOpened, notices })
+    })
+    let latest: RpcNotificationParams<'conversations.changed'> | undefined
+    const broadcast = (params: RpcNotificationParams<'conversations.changed'>) => {
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.changed', params }))
+    }
+    service = serve((event) => {
+      if (event.type !== 'changed') return
+      const { type: _type, ...params } = event
+      latest = params
+      broadcast(params)
+    })
+    const created = await service.create('claude', [])
+    const sessionId = created.sessionId!
+    daemon.reply = () => {}
+    await service.send(created.id, 'list the files')
+    const ask = (id: string) => ({
+      type: 'control_request', request_id: id,
+      request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: `toolu_${id}` }
+    })
+    if (delivery === 'one batch') {
+      daemon.print(sessionId, `${JSON.stringify(ask('req-1'))}\n${JSON.stringify(ask('req-2'))}\n`)
+    } else {
+      daemon.emit(sessionId, ask('req-1'))
+      daemon.emit(sessionId, ask('req-2'))
+    }
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'req-1', open: 2 })
+    if (cancelMiddle) {
+      daemon.emit(sessionId, ask('req-3'))
+      daemon.emit(sessionId, { type: 'control_cancel_request', request_id: 'req-2' })
+      expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'req-1', open: 2 })
+    }
+    const marked = () => received.filter((entry) => entry.marked).map((entry) => entry.id)
+    const notified = () => received.flatMap(({ id, notices }) => notices.map((notice) => [id, notice]))
+    expect(marked()).toEqual(['req-1'])
+    expect(notified()).toEqual([['req-1', 'approval']])
+
+    await service.respond(created.id, 'req-1', { decision: 'allow' })
+    const next = cancelMiddle ? 'req-3' : 'req-2'
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: next, open: 1 })
+    expect(notified()).toEqual([['req-1', 'approval'], [next, 'approval']])
+    expect(marked()).toEqual(['req-1', next])
+    broadcast(latest!)
+    service.rename(created.id, 'Still waiting')
+    expect(received.slice(-2)).toEqual([
+      { id: next, marked: true, notices: [] },
+      { id: next, marked: false, notices: [] }
+    ])
+  })
+
   it('answers a question Codex asks in passing with a message, into the turn while it runs and after it otherwise', async () => {
     const events: ConversationEvent[] = []
     service = serve((event) => events.push(event))
@@ -1487,9 +1547,25 @@ describe('ConversationService', () => {
       const { conversation, completedTurns, requestOpened } = rpcNotificationSchemas['conversations.changed'].parse(frame)
       return notices.changed('computer', conversation, completedTurns ?? [], requestOpened)
     })
+    const blockingApproval = (id: string) => daemon.emit(sessionId, {
+      id, method: 'item/commandExecution/requestApproval',
+      params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `exec-${id}`, command: 'ls' }
+    })
     events.length = 0
+    blockingApproval('approval-1')
+    expect(noticesFrom(events.splice(0))).toEqual(['approval'])
     daemon.emit(sessionId, asked('call_2'))
+    expect(noticesFrom(events.splice(0))).toEqual([])
+    await service.respond(created.id, 'approval-1', { decision: 'allow' })
     expect(noticesFrom(events.splice(0))).toEqual(['question'])
+
+    blockingApproval('approval-2')
+    expect(noticesFrom(events.splice(0))).toEqual(['approval'])
+    await service.respond(created.id, 'approval-2', { decision: 'allow' })
+    const returned = events.splice(0).filter((frame) => frame.type === 'changed')
+    expect(returned.at(-1)).toMatchObject({ requestOpened: false, conversation: { chat: { request: { requestId: 'async:call_2' } } } })
+    expect(noticesFrom(returned)).toEqual([])
+
     service.rename(created.id, 'New title')
     const rename = events.splice(0).find((frame) => frame.type === 'changed')
     expect(rpcNotificationSchemas['conversations.changed'].parse(rename)).toMatchObject({

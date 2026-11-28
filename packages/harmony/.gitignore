@@ -7,3 +7,4 @@
 /entry/oh_modules/
 /signing/
 *.hap
+/agc.local.json

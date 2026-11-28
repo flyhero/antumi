@@ -1,4 +1,6 @@
 import { base64UrlDecode, utf8Decode, utf8Encode } from './bytes'
+import { isRecord, parseJson } from './json'
+import type { JsonRecord, JsonValue } from './json'
 
 // What the phone and the gateway say outside JSON-RPC: the QR code, the cleartext opening, the
 // hello in the handshake and the gateway's control messages. The same shapes as
@@ -52,20 +54,11 @@ export interface Control {
   welcome: Welcome | null
 }
 
-type Json = string | number | boolean | null | Json[] | JsonObject
-interface JsonObject {
-  [key: string]: Json
-}
-
-function isObject(value: Json | undefined): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function text(value: Json | undefined): string | null {
+function text(value: JsonValue | undefined): string | null {
   return typeof value === 'string' ? value : null
 }
 
-function strings(value: Json | undefined, max: number): string[] | null {
+function strings(value: JsonValue | undefined, max: number): string[] | null {
   if (!Array.isArray(value) || value.length > max) return null
   const out: string[] = []
   for (const item of value) {
@@ -75,25 +68,17 @@ function strings(value: Json | undefined, max: number): string[] | null {
   return out
 }
 
-export function parseJson(raw: string): Json | undefined {
-  try {
-    return JSON.parse(raw) as Json
-  } catch {
-    return undefined
-  }
-}
-
 // null for anything that is not a pairing code this version reads.
 export function decodePairingCode(raw: string): PairingCode | null {
   const trimmed = raw.trim()
   if (!trimmed.startsWith(PAIR_PREFIX)) return null
-  let json: Json | undefined
+  let json: JsonValue | undefined
   try {
     json = parseJson(utf8Decode(base64UrlDecode(trimmed.slice(PAIR_PREFIX.length))))
   } catch {
     return null
   }
-  if (!isObject(json)) return null
+  if (!isRecord(json)) return null
   const v = json['v']
   const name = text(json['name'])
   const key = text(json['key'])
@@ -121,7 +106,7 @@ export function helloJson(hello: MobileHello): string {
   return JSON.stringify({ name: hello.name, platform: hello.platform, app: hello.app })
 }
 
-function welcomeOf(value: JsonObject): Welcome | null {
+function welcomeOf(value: JsonRecord): Welcome | null {
   const deviceId = text(value['deviceId'])
   const access = text(value['access'])
   const computer = text(value['computer'])
@@ -136,9 +121,9 @@ function welcomeOf(value: JsonObject): Welcome | null {
 // The gateway's own message inside a frame ({ mobile: ... }), or null for a JSON-RPC frame.
 export function controlOf(frame: string): Control | null {
   const json = parseJson(frame)
-  if (!isObject(json)) return null
+  if (!isRecord(json)) return null
   const mobile = json['mobile']
-  if (!isObject(mobile)) return null
+  if (!isRecord(mobile)) return null
   const type = text(mobile['type'])
   if (type === 'pairing') {
     const state = text(mobile['state'])

@@ -1,4 +1,6 @@
-import { MobileConnection } from './connector'
+import type { MobileConnection } from './connector'
+import { isRecord, parseJson } from './json'
+import type { JsonRecord, JsonValue } from './json'
 
 // JSON-RPC 2.0 over the link, as packages/protocol/src/client.ts does it, without the zod schemas:
 // results come back as parsed JSON and the screens read the fields they show. A frame that is not
@@ -16,11 +18,6 @@ export class RpcError extends Error {
   }
 }
 
-export type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord
-export interface JsonRecord {
-  [key: string]: JsonValue
-}
-
 type Listener = (params: JsonValue) => void
 
 interface Pending {
@@ -28,23 +25,24 @@ interface Pending {
   reject: (error: Error) => void
 }
 
-function isRecord(value: JsonValue | undefined): value is JsonRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 export class RpcClient {
   private readonly connection: MobileConnection
   private nextId: number = 1
   private readonly pending: Map<number, Pending> = new Map<number, Pending>()
   private readonly listeners: Map<string, Set<Listener>> = new Map<string, Set<Listener>>()
+  private ended: boolean = false
 
   constructor(connection: MobileConnection) {
     this.connection = connection
     connection.onFrame = (frame: string): void => this.receive(frame)
-    void connection.closed.then(() => this.failAll(new Error('connection closed')))
+    void connection.closed.then(() => {
+      this.ended = true
+      this.failAll(new Error('connection closed'))
+    })
   }
 
   call(method: string, params: JsonRecord): Promise<JsonValue> {
+    if (this.ended) return Promise.reject(new Error('connection closed'))
     const id = this.nextId
     this.nextId += 1
     return new Promise<JsonValue>((resolve, reject) => {
@@ -76,12 +74,7 @@ export class RpcClient {
   }
 
   private receive(text: string): void {
-    let json: JsonValue | undefined
-    try {
-      json = JSON.parse(text) as JsonValue
-    } catch {
-      return
-    }
+    const json = parseJson(text)
     if (!isRecord(json) || json['jsonrpc'] !== '2.0') return
     const id = json['id']
     if (typeof id === 'number' && 'result' in json) {

@@ -1,0 +1,632 @@
+import { base64UrlDecode, base64UrlEncode } from '../link/bytes'
+import { MobileConnectError, computerUrls, connectMobile } from '../link/connector'
+import type { MobileConnection } from '../link/connector'
+import { isRecord, recordOrNull, textOrNull } from '../link/json'
+import type { JsonRecord, JsonValue } from '../link/json'
+import { generateKeyPair, keyPairFromPrivate } from '../link/noise'
+import type { NoiseKeyPair, RandomBytes } from '../link/noise'
+import { decodePairingCode } from '../link/pairing'
+import type { MobileHello, Welcome } from '../link/pairing'
+import { RpcClient, RpcError } from '../link/rpc'
+import type { SocketFactory } from '../link/socket'
+import { appendChatText, chatItemKey, mergeChatItems, parseChatItems, prependChatItems, replaceChatStage } from '../model/chat'
+import type { ChatItem } from '../model/chat'
+import { parseConversation } from '../model/conversation'
+import type { Conversation } from '../model/conversation'
+import { computersJson, parseComputers } from './computers'
+import type { Computer } from './computers'
+
+// The phone's one link to a computer at a time and what it holds of it, as the Android app's
+// session.ts: after every connect it reads everything again rather than catching up
+// (docs/MOBILE.md, 断线恢复与冲突). Plain TypeScript: the pages read it and redraw on change, and
+// the Node tests drive it against the real gateway.
+
+export type LinkStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'revoked'
+
+export interface ChatView {
+  items: ChatItem[]
+  before: string | null
+  truncated: boolean
+}
+
+// A message sent from this phone, shown until the chat holds it.
+export interface Delivery {
+  ref: string
+  text: string
+  at: number
+  // sending, sent or failed
+  phase: string
+  error: string | null
+}
+
+// Where the phone keeps what it must: its key in the system's secret store, the rest in its own
+// files. Synchronous, as the system stores are.
+export interface SessionStore {
+  readSecret(name: string): string | null
+  writeSecret(name: string, value: string): void
+  read(name: string): string | null
+  write(name: string, value: string): void
+}
+
+export interface SessionPlatform {
+  socket: SocketFactory
+  random: RandomBytes
+  store: SessionStore
+  hello: MobileHello
+  now(): number
+}
+
+const PAGE_LIMIT = 200
+const RETRY_MS = [1000, 2000, 5000, 10000, 30000]
+
+// v4, from the platform's randomness: refs core checks as UUIDs.
+export function uuidV4(random: RandomBytes): string {
+  const bytes = random(16)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  let hex = ''
+  for (let i = 0; i < 16; i++) {
+    const byte = bytes[i].toString(16)
+    hex += byte.length < 2 ? `0${byte}` : byte
+  }
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+// What a failed request tells the user.
+export function failureText(error: Error): string {
+  if (error instanceof RpcError && error.reason === 'chat-request-gone') return '这个请求已在其他设备处理。'
+  if (error instanceof RpcError && error.reason === 'mobile-not-allowed') return '这部手机只能查看。在电脑上的 设置 → 手机 里可以改成「操作」。'
+  return `出错了：${error.message}`
+}
+
+function asError<T>(error: T): Error {
+  return error instanceof Error ? error : new Error(String(error))
+}
+
+export class Session {
+  computers: Computer[] = []
+  current: string | null = null
+  status: LinkStatus = 'idle'
+  welcome: Welcome | null = null
+  conversations: Map<string, Conversation> = new Map<string, Conversation>()
+  chats: Map<string, ChatView> = new Map<string, ChatView>()
+  deliveries: Map<string, Delivery[]> = new Map<string, Delivery[]>()
+  // A short message for the user, shown once.
+  notice: string | null = null
+  // Bumped on every change, for a page to tell whether it is behind.
+  version: number = 0
+
+  private readonly platform: SessionPlatform
+  private key: NoiseKeyPair | null = null
+  private rpc: RpcClient | null = null
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private attempt: number = 0
+  private active: boolean = true
+  private closed: boolean = false
+  // Bumped whenever the link is dropped or replaced: a connect that finishes after it is stale.
+  private generation: number = 0
+  private readonly watched: Set<string> = new Set<string>()
+  private readonly listeners: Set<() => void> = new Set<() => void>()
+  private readonly outgoing: Map<string, Promise<void>> = new Map<string, Promise<void>>()
+
+  constructor(platform: SessionPlatform) {
+    this.platform = platform
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return (): void => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private changed(): void {
+    this.version += 1
+    this.listeners.forEach((listener: () => void) => {
+      try {
+        listener()
+      } catch (error) {
+        console.error(`[antumi] a session listener failed: ${String(error)}`)
+      }
+    })
+  }
+
+  private say(text: string): void {
+    this.notice = text
+    this.changed()
+  }
+
+  dismissNotice(): void {
+    this.notice = null
+    this.changed()
+  }
+
+  boot(): void {
+    const saved = this.platform.store.readSecret('phone-key')
+    let key: NoiseKeyPair | null = null
+    if (saved !== null) {
+      try {
+        const privateKey = base64UrlDecode(saved)
+        if (privateKey.length === 32) key = keyPairFromPrivate(privateKey)
+      } catch {
+        key = null
+      }
+    }
+    if (key === null) {
+      key = generateKeyPair(this.platform.random)
+      this.platform.store.writeSecret('phone-key', base64UrlEncode(key.privateKey))
+    }
+    this.key = key
+    this.computers = parseComputers(this.platform.store.read('computers'))
+    this.changed()
+    if (this.computers.length > 0) void this.connect(this.computers[0].key)
+  }
+
+  computer(): Computer | null {
+    const current = this.current
+    if (current === null) return null
+    return this.computers.find((each: Computer) => each.key === current) ?? null
+  }
+
+  // What the computer lets this phone do: as this link was told, or as last saved.
+  access(): string | null {
+    if (this.welcome !== null) return this.welcome.access
+    const computer = this.computer()
+    return computer === null ? null : computer.access
+  }
+
+  canOperate(): boolean {
+    return this.access() === 'operate'
+  }
+
+  private saveComputers(computers: Computer[]): void {
+    this.computers = computers
+    this.platform.store.write('computers', computersJson(computers))
+  }
+
+  // The app came to the front or went behind: a link lost meanwhile is tried again on return.
+  setActive(active: boolean): void {
+    this.active = active
+    if (active && !this.closed && this.current !== null && (this.status === 'offline' || this.status === 'idle')) void this.connect(this.current)
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer)
+    this.retryTimer = null
+  }
+
+  private retryLater(computerKey: string): void {
+    this.clearRetry()
+    const delay = RETRY_MS[Math.min(this.attempt, RETRY_MS.length - 1)]
+    this.attempt += 1
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      if (this.current === computerKey && this.active && !this.closed) void this.connect(computerKey)
+    }, delay)
+  }
+
+  disconnect(): void {
+    this.generation += 1
+    this.clearRetry()
+    const open = this.rpc
+    this.rpc = null
+    if (open !== null) open.close()
+  }
+
+  // For good: nothing reconnects after this.
+  close(): void {
+    this.closed = true
+    this.disconnect()
+  }
+
+  private clearHeld(): void {
+    this.welcome = null
+    this.conversations = new Map<string, Conversation>()
+    this.chats = new Map<string, ChatView>()
+    this.deliveries = new Map<string, Delivery[]>()
+  }
+
+  async connect(computerKey: string): Promise<void> {
+    const computer = this.computers.find((each: Computer) => each.key === computerKey)
+    const key = this.key
+    if (computer === undefined || key === null) return
+    if (this.closed) return
+    const switching = this.current !== computerKey
+    this.disconnect()
+    const generation = this.generation
+    this.current = computerKey
+    this.status = 'connecting'
+    if (switching) {
+      this.clearHeld()
+      this.watched.clear()
+    }
+    this.changed()
+    try {
+      const link = await connectMobile({
+        urls: computerUrls(computer.hosts, computer.port, computer.bridges), mode: 'connect', staticKey: key,
+        computerKey: base64UrlDecode(computerKey), hello: this.platform.hello, random: this.platform.random, socket: this.platform.socket
+      })
+      if (this.generation !== generation || this.current !== computerKey) {
+        link.close()
+        return
+      }
+      await this.connected(link, computer)
+    } catch (error) {
+      if (this.generation !== generation || this.current !== computerKey) return
+      if (error instanceof MobileConnectError && error.reason === 'rejected') {
+        this.revoked()
+        return
+      }
+      this.status = 'offline'
+      this.changed()
+      this.retryLater(computerKey)
+    }
+  }
+
+  private revoked(): void {
+    this.status = 'revoked'
+    this.clearHeld()
+    this.changed()
+  }
+
+  private async connected(link: MobileConnection, computer: Computer): Promise<void> {
+    const rpc = new RpcClient(link)
+    this.rpc = rpc
+    this.attempt = 0
+    const welcome = link.welcome
+    const hosts: string[] = []
+    for (const host of (welcome.hosts ?? []).concat(computer.hosts)) {
+      if (hosts.indexOf(host) < 0 && hosts.length < 16) hosts.push(host)
+    }
+    // A computer that says which bridges it has is believed: one it left would only fail.
+    const bridges = welcome.bridges ?? computer.bridges
+    const now = this.platform.now()
+    this.saveComputers(this.computers.map((each: Computer) => each.key !== computer.key ? each : {
+      key: each.key, name: welcome.computer, port: each.port, hosts: hosts, bridges: bridges, deviceId: welcome.deviceId,
+      access: welcome.access, pairedAt: each.pairedAt, lastOnlineAt: now
+    }))
+    this.welcome = welcome
+    this.status = 'online'
+    this.changed()
+    rpc.on('conversations.changed', (params: JsonValue) => {
+      if (!isRecord(params)) return
+      const conversation = parseConversation(params['conversation'])
+      if (conversation === null) return
+      this.conversations.set(conversation.id, conversation)
+      this.changed()
+    })
+    rpc.on('conversations.deleted', (params: JsonValue) => {
+      const id = isRecord(params) ? textOrNull(params['id']) : null
+      if (id === null) return
+      this.conversations.delete(id)
+      this.chats.delete(id)
+      this.deliveries.delete(id)
+      this.changed()
+    })
+    rpc.on('conversations.chatItems', (params: JsonValue) => {
+      if (!isRecord(params)) return
+      const id = textOrNull(params['conversationId'])
+      const chat = id === null ? undefined : this.chats.get(id)
+      if (id === null || chat === undefined) return
+      const items = parseChatItems(params['items'])
+      const stage = textOrNull(params['replaceStage'])
+      const next = stage !== null ? replaceChatStage(chat.items, stage, items) ?? chat.items : mergeChatItems(chat.items, items)
+      this.chats.set(id, { items: next, before: chat.before, truncated: chat.truncated })
+      this.reconcile(id)
+      this.changed()
+    })
+    rpc.on('conversations.chatDelta', (params: JsonValue) => {
+      if (!isRecord(params)) return
+      const id = textOrNull(params['conversationId'])
+      const itemId = textOrNull(params['itemId'])
+      const append = textOrNull(params['append'])
+      const chat = id === null ? undefined : this.chats.get(id)
+      if (id === null || itemId === null || append === null || chat === undefined) return
+      this.chats.set(id, { items: appendChatText(chat.items, textOrNull(params['stageId']), itemId, append), before: chat.before, truncated: chat.truncated })
+      this.changed()
+    })
+    void link.closed.then((reason: string) => {
+      if (this.rpc !== rpc) return
+      this.rpc = null
+      if (reason === 'revoked') {
+        this.revoked()
+        return
+      }
+      this.status = 'offline'
+      const lost = this.platform.now()
+      this.saveComputers(this.computers.map((each: Computer) => each.key !== computer.key ? each : {
+        key: each.key, name: each.name, port: each.port, hosts: each.hosts, bridges: each.bridges, deviceId: each.deviceId,
+        access: each.access, pairedAt: each.pairedAt, lastOnlineAt: lost
+      }))
+      this.changed()
+      this.retryLater(computer.key)
+    })
+    await this.refresh()
+  }
+
+  // Everything again, from scratch: the list, and each chat being looked at.
+  async refresh(): Promise<void> {
+    const rpc = this.rpc
+    if (rpc === null) return
+    try {
+      // Delegated members too: one waiting on the user is answered here, as on the computer.
+      const list = await rpc.call('conversations.list', { includeTasks: true, includeDelegates: true })
+      if (this.rpc !== rpc) return
+      const conversations = new Map<string, Conversation>()
+      if (Array.isArray(list)) {
+        for (const raw of list) {
+          const conversation = parseConversation(raw)
+          if (conversation !== null) conversations.set(conversation.id, conversation)
+        }
+      }
+      this.conversations = conversations
+      this.changed()
+      const loads: Promise<void>[] = []
+      this.watched.forEach((id: string) => loads.push(this.loadChat(id)))
+      await Promise.all(loads)
+    } catch (error) {
+      if (this.rpc === rpc) this.say(failureText(asError(error)))
+    }
+  }
+
+  private async loadChat(id: string): Promise<void> {
+    const rpc = this.rpc
+    if (rpc === null) return
+    const page = recordOrNull(await rpc.call('conversations.watchChat', { id: id, limit: PAGE_LIMIT }))
+    if (this.rpc !== rpc || page === null) return
+    this.chats.set(id, { items: parseChatItems(page['items']), before: textOrNull(page['before']), truncated: page['truncated'] === true })
+    this.reconcile(id)
+    this.changed()
+  }
+
+  async watch(id: string): Promise<void> {
+    this.watched.add(id)
+    try {
+      await this.loadChat(id)
+    } catch (error) {
+      this.say(failureText(asError(error)))
+    }
+  }
+
+  unwatch(id: string): void {
+    this.watched.delete(id)
+    const rpc = this.rpc
+    if (rpc !== null) rpc.call('conversations.unwatchChat', { id: id }).catch(() => {})
+  }
+
+  async loadOlder(id: string): Promise<void> {
+    const rpc = this.rpc
+    const chat = this.chats.get(id)
+    if (rpc === null || chat === undefined || chat.before === null) return
+    try {
+      const page = recordOrNull(await rpc.call('conversations.chatItems', { id: id, before: chat.before, limit: PAGE_LIMIT }))
+      const current = this.chats.get(id)
+      if (page === null || current === undefined) return
+      this.chats.set(id, { items: prependChatItems(current.items, parseChatItems(page['items'])), before: textOrNull(page['before']), truncated: page['truncated'] === true })
+      this.changed()
+    } catch (error) {
+      this.say(failureText(asError(error)))
+    }
+  }
+
+  // A request that tells the user when it fails; null then.
+  private async call(method: string, params: JsonRecord): Promise<JsonValue | null> {
+    const rpc = this.rpc
+    if (rpc === null) {
+      this.say('电脑离线')
+      return null
+    }
+    try {
+      return await rpc.call(method, params)
+    } catch (error) {
+      this.say(failureText(asError(error)))
+      return null
+    }
+  }
+
+  // A message the chat now holds, or one core took into its queue, leaves the phone's own list.
+  private reconcile(id: string): void {
+    const messages = this.deliveries.get(id)
+    const chat = this.chats.get(id)
+    if (messages === undefined || chat === undefined) return
+    const submitted = new Set<string>()
+    const users = new Set<string>()
+    const queued = new Set<string>()
+    for (const item of chat.items) {
+      if (item.kind === 'user') {
+        users.add(item.id)
+        if (item.delivery === 'submitted') submitted.add(item.id)
+      }
+      if (item.state !== null) item.state.queue.forEach((entry) => queued.add(entry.ref))
+    }
+    const left = messages.filter((message: Delivery) => !submitted.has(`u:${message.ref}`) && !queued.has(message.ref) && !(message.phase === 'sent' && users.has(`u:${message.ref}`)))
+    if (left.length > 0) this.deliveries.set(id, left)
+    else this.deliveries.delete(id)
+  }
+
+  // Kept in order per chat, starting a stopped conversation first, without holding the input.
+  submit(id: string, text: string): void {
+    const trimmed = text.trim()
+    if (trimmed.length === 0) return
+    const message: Delivery = { ref: uuidV4(this.platform.random), text: trimmed, at: this.platform.now(), phase: 'sending', error: null }
+    const rpc = this.rpc
+    this.deliveries.set(id, (this.deliveries.get(id) ?? []).concat([message]))
+    this.changed()
+    const update = (phase: string, error: string | null): void => {
+      const messages = this.deliveries.get(id)
+      if (messages === undefined) return
+      this.deliveries.set(id, messages.map((each: Delivery) => each.ref !== message.ref ? each : { ref: each.ref, text: each.text, at: each.at, phase: phase, error: error }))
+      this.reconcile(id)
+      this.changed()
+    }
+    const previous = this.outgoing.get(id) ?? Promise.resolve()
+    const delivery: Promise<void> = previous.then(async () => {
+      try {
+        if (rpc === null || this.rpc !== rpc) throw new Error('电脑离线')
+        const conversation = this.conversations.get(id)
+        if (conversation !== undefined && conversation.sessionId === null) {
+          const continued = parseConversation(await rpc.call('conversations.continue', { id: id }))
+          if (continued !== null) {
+            this.conversations.set(id, continued)
+            this.changed()
+          }
+        }
+        if (this.rpc !== rpc) throw new Error('电脑离线')
+        await rpc.call('conversations.send', { id: id, ref: message.ref, text: message.text, images: [], queue: true })
+        update('sent', null)
+      } catch (error) {
+        update('failed', failureText(asError(error)))
+      }
+    }).finally(() => {
+      if (this.outgoing.get(id) === delivery) this.outgoing.delete(id)
+    })
+    this.outgoing.set(id, delivery)
+  }
+
+  // A failed message goes back to the input, and off the list.
+  takeBack(id: string, ref: string): string | null {
+    const messages = this.deliveries.get(id) ?? []
+    const message = messages.find((each: Delivery) => each.ref === ref && each.phase === 'failed')
+    if (message === undefined) return null
+    const left = messages.filter((each: Delivery) => each.ref !== ref)
+    if (left.length > 0) this.deliveries.set(id, left)
+    else this.deliveries.delete(id)
+    this.changed()
+    return message.text
+  }
+
+  async respond(id: string, requestId: string, decision: string, choice: string | null, mode: string | null, answers: Map<string, string[]> | null): Promise<boolean> {
+    const params: JsonRecord = { id: id, requestId: requestId, decision: decision }
+    if (choice !== null) params['choice'] = choice
+    if (mode !== null) params['mode'] = mode
+    if (answers !== null) {
+      const record: JsonRecord = {}
+      answers.forEach((values: string[], question: string) => {
+        record[question] = values
+      })
+      params['answers'] = record
+    }
+    const done = await this.call('conversations.respond', params)
+    // Answered elsewhere meanwhile: the chat as it stands now.
+    if (done === null && this.watched.has(id)) this.loadChat(id).catch(() => {})
+    return done !== null
+  }
+
+  async interrupt(id: string): Promise<void> {
+    await this.call('conversations.interrupt', { id: id })
+  }
+
+  async continueChat(id: string): Promise<void> {
+    const continued = parseConversation(await this.call('conversations.continue', { id: id }))
+    if (continued === null) return
+    this.conversations.set(id, continued)
+    this.changed()
+  }
+
+  async retryTurn(id: string, stageId: string, itemId: string): Promise<void> {
+    await this.call('conversations.retryTurn', { id: id, stageId: stageId, itemId: itemId })
+  }
+
+  async cancelQueued(id: string, ref: string): Promise<void> {
+    await this.call('conversations.cancelQueued', { id: id, ref: ref })
+  }
+
+  async setOption(id: string, option: string, value: string): Promise<void> {
+    await this.call('conversations.setOption', { id: id, option: option, value: value })
+  }
+
+  // Pairing: the handshake, then the user's answer on the computer, with the code to show meanwhile.
+  // An error to show, or null once paired.
+  async pair(text: string, onCode: (code: string) => void): Promise<string | null> {
+    const code = decodePairingCode(text)
+    const key = this.key
+    if (code === null || key === null) return '这不是 Antumi 的配对码，或者版本不对。'
+    this.disconnect()
+    let psk: Uint8Array
+    let computerKey: Uint8Array
+    try {
+      psk = base64UrlDecode(code.psk)
+      computerKey = base64UrlDecode(code.key)
+    } catch {
+      return '这不是 Antumi 的配对码，或者版本不对。'
+    }
+    try {
+      const link = await connectMobile({
+        urls: computerUrls(code.hosts, code.port, code.bridges), mode: 'pair', staticKey: key, computerKey: computerKey,
+        pairingId: code.pairing, psk: psk, hello: this.platform.hello, random: this.platform.random, socket: this.platform.socket,
+        onPairingCode: onCode
+      })
+      if (this.closed) {
+        link.close()
+        return '配对没有成功：已关闭'
+      }
+      // Paired: whatever else was connecting meanwhile gives way.
+      this.disconnect()
+      const now = this.platform.now()
+      const computer: Computer = {
+        key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges,
+        deviceId: link.welcome.deviceId, access: link.welcome.access, pairedAt: now, lastOnlineAt: now
+      }
+      this.saveComputers([computer].concat(this.computers.filter((each: Computer) => each.key !== code.key)))
+      this.watched.clear()
+      this.current = code.key
+      this.status = 'connecting'
+      this.clearHeld()
+      await this.connected(link, computer)
+      return null
+    } catch (error) {
+      // The computer this phone was on before goes on, the link to it having been closed for this.
+      const previous = this.current
+      if (previous !== null && this.rpc === null) void this.connect(previous)
+      return `配对没有成功：${asError(error).message}`
+    }
+  }
+
+  forget(computerKey: string): void {
+    if (this.current === computerKey) {
+      this.disconnect()
+      this.current = null
+      this.status = 'idle'
+      this.clearHeld()
+    }
+    this.saveComputers(this.computers.filter((each: Computer) => each.key !== computerKey))
+    this.changed()
+  }
+
+  // The chat as it stands, with what this phone sent and the chat does not hold yet at its end.
+  chatItems(id: string): ChatItem[] {
+    const chat = this.chats.get(id)
+    const items = chat === undefined ? [] : chat.items
+    const messages = this.deliveries.get(id)
+    if (messages === undefined || messages.length === 0) return items
+    const present = new Set<string>()
+    for (const item of items) {
+      if (item.kind === 'user') present.add(item.id)
+    }
+    const local: ChatItem[] = []
+    for (const message of messages) {
+      if (present.has(`u:${message.ref}`)) continue
+      local.push({
+        id: `u:${message.ref}`, stageId: 'local', revision: 0, at: message.at, kind: 'user', text: message.text, streaming: false, images: [],
+        delivery: null, tool: null, approval: null, question: null, turn: null, notice: null, usageLimit: null, todos: [], state: null
+      })
+    }
+    return items.concat(local)
+  }
+
+  delivery(id: string, itemId: string): Delivery | null {
+    const messages = this.deliveries.get(id) ?? []
+    return messages.find((each: Delivery) => `u:${each.ref}` === itemId) ?? null
+  }
+}
+
+// The key a row of a list is drawn under: a new one whenever what it shows changes.
+export function itemKey(item: ChatItem): string {
+  return `${chatItemKey(item)}:${item.revision}:${item.text.length}`
+}
+
+export function contextText(used: number | null, window: number | null): string | null {
+  if (used === null) return null
+  if (window === null || window <= 0) return null
+  return `上下文 ${Math.round(Math.min(1, used / window) * 100)}%`
+}

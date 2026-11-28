@@ -1,0 +1,834 @@
+import { common } from '@kit.AbilityKit';
+import { ChatView, Delivery, Session } from '../session/session';
+import { ChatDiff, ChatItem, QuestionEntry, QuestionOption, Queued, StageState, Todo, ToolCall, latestState, openRequest } from '../model/chat';
+import { ChatRow, chatRows } from '../model/chat-rows';
+import { CONTEXT_COMPACTED, decisionText, diffCounts, exitCode, isPlanApproval, modeName, readableNotice, resolutionText, runSummary,
+  toolLabel, toolStatus, turnText, usageLimitText } from '../model/chat-text';
+import { Conversation, agentName, conversationWorking, isCommandRequest, relativePath, where } from '../model/conversation';
+import { VIEW_ONLY, sessionFor } from '../common/SessionPage';
+import { Palette, Radius, Space } from '../common/Theme';
+
+class ChatParams {
+  id: string = '';
+}
+
+interface AnswerOption {
+  key: string;
+  label: string;
+  decision: string;
+  choice: string | null;
+}
+
+// One conversation: its messages and the agent's work as they stream in, the request it waits on
+// docked above the input, and the input itself while this phone may operate.
+@Entry
+@Component
+struct ChatPage {
+  @State version: number = 0;
+  @State draft: string = '';
+  @State busy: string = '';
+  @State open: string = '';
+  @State planMode: string = '';
+  @State picked: Map<string, string[]> = new Map<string, string[]>();
+  private conversationId: string = '';
+  private session: Session | null = null;
+  private unsubscribe: (() => void) | null = null;
+  private scroller: Scroller = new Scroller();
+
+  aboutToAppear(): void {
+    const params = this.getUIContext().getRouter().getParams() as ChatParams;
+    this.conversationId = params.id;
+    const session = sessionFor(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    this.session = session;
+    this.unsubscribe = session.subscribe(() => {
+      this.version = session.version;
+    });
+    this.version = session.version;
+    // Watched even while offline: the session reads every watched chat again once it connects.
+    session.watch(this.conversationId);
+  }
+
+
+  // The session, read through the change counter so that whatever shows it redraws on a change:
+  // ArkUI redraws only what read a state that changed.
+  private live(): Session {
+    if (this.version < 0 || this.session === null) {
+      this.session = sessionFor(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    }
+    return this.session;
+  }
+
+  aboutToDisappear(): void {
+    if (this.unsubscribe !== null) this.unsubscribe();
+    this.live().unwatch(this.conversationId);
+  }
+
+  private conversation(): Conversation | null {
+    return this.live().conversations.get(this.conversationId) ?? null;
+  }
+
+  private items(): ChatItem[] {
+    return this.live().chatItems(this.conversationId);
+  }
+
+  private chat(): ChatView | null {
+    return this.live().chats.get(this.conversationId) ?? null;
+  }
+
+  private request(): ChatItem | null {
+    return openRequest(this.items());
+  }
+
+  private stage(): StageState | null {
+    return latestState(this.items());
+  }
+
+  private operate(): boolean {
+    const conversation = this.conversation();
+    return this.live().canOperate() && conversation !== null && conversation.parentId === null;
+  }
+
+  private working(): boolean {
+    const conversation = this.conversation();
+    return conversation !== null && conversationWorking(conversation) && this.request() === null;
+  }
+
+  private rows(): ChatRow[] {
+    return chatRows(this.items(), this.working(), this.request());
+  }
+
+  private roots(): string[] {
+    const conversation = this.conversation();
+    return conversation === null ? [] : conversation.projectPaths;
+  }
+
+  private send(): void {
+    const session = this.live();
+    if (session === null || this.draft.trim().length === 0) return;
+    session.submit(this.conversationId, this.draft);
+    this.draft = '';
+    this.scroller.scrollEdge(Edge.Bottom);
+  }
+
+  private async answer(item: ChatItem, option: AnswerOption): Promise<void> {
+    const session = this.live();
+    const approval = item.approval;
+    if (session === null || approval === null) return;
+    this.busy = option.key;
+    const plan = isPlanApproval(item) && option.decision !== 'deny' && this.planMode.length > 0 ? this.planMode : null;
+    await session.respond(this.conversationId, approval.requestId, option.decision, option.choice, plan, null);
+    this.busy = '';
+  }
+
+  private async submitAnswers(item: ChatItem): Promise<void> {
+    const session = this.live();
+    const question = item.question;
+    if (session === null || question === null) return;
+    this.busy = 'answers';
+    await session.respond(this.conversationId, question.requestId, 'allow', null, null, this.picked);
+    this.picked = new Map<string, string[]>();
+    this.busy = '';
+  }
+
+  private options(item: ChatItem): AnswerOption[] {
+    const approval = item.approval;
+    if (approval === null) return [];
+    const out: AnswerOption[] = [];
+    if (approval.choices.length > 0) {
+      for (const choice of approval.choices) {
+        out.push({ key: choice.id, label: choice.label ?? decisionText(choice.decision), decision: choice.decision, choice: choice.id });
+      }
+    } else {
+      for (const decision of approval.decisions) out.push({ key: decision, label: decisionText(decision), decision: decision, choice: null });
+    }
+    // The plain allow leads, a lasting one beside it, deny last.
+    const allows = out.filter((option: AnswerOption) => option.decision !== 'deny');
+    const denies = out.filter((option: AnswerOption) => option.decision === 'deny');
+    return allows.concat(denies);
+  }
+
+  private toggle(entry: QuestionEntry, option: QuestionOption): void {
+    const value = option.id ?? option.label;
+    const next = new Map<string, string[]>(this.picked);
+    const now = next.get(entry.id) ?? [];
+    if (entry.multiSelect) next.set(entry.id, now.indexOf(value) >= 0 ? now.filter((each: string) => each !== value) : now.concat([value]));
+    else next.set(entry.id, [value]);
+    this.picked = next;
+  }
+
+  private chosen(entry: QuestionEntry, option: QuestionOption): boolean {
+    const now = this.picked.get(entry.id) ?? [];
+    return now.indexOf(option.id ?? option.label) >= 0;
+  }
+
+  private complete(item: ChatItem): boolean {
+    const question = item.question;
+    if (question === null) return false;
+    return question.questions.every((entry: QuestionEntry) => (this.picked.get(entry.id) ?? []).length > 0);
+  }
+
+  @Builder
+  Header() {
+    Row({ space: Space.sm }) {
+      SymbolGlyph($r('sys.symbol.chevron_left'))
+        .fontSize(22)
+        .fontColor([Palette.text])
+        .onClick(() => this.getUIContext().getRouter().back())
+      Column({ space: 2 }) {
+        Text(this.conversation() !== null && this.conversation()!.title.length > 0 ? this.conversation()!.title : '未命名会话')
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Palette.text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.subtitle())
+          .fontSize(12)
+          .fontColor(Palette.textMuted)
+          .maxLines(1)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height(56)
+    .padding({ left: Space.md, right: Space.md })
+  }
+
+  private subtitle(): string {
+    const conversation = this.conversation();
+    if (conversation === null) return '';
+    const stage = this.stage();
+    const used = stage !== null ? stage.contextUsed : conversation.contextUsed;
+    const window = stage !== null ? stage.contextWindow : conversation.contextWindow;
+    const context = used !== null && window !== null && window > 0 ? ` · 上下文 ${Math.round(Math.min(1, used / window) * 100)}%` : '';
+    return `${where(conversation)}${context}`;
+  }
+
+  @Builder
+  UserBubble(item: ChatItem) {
+    Column({ space: Space.xs }) {
+      Text(item.text)
+        .fontSize(16)
+        .lineHeight(24)
+        .fontColor(Palette.text)
+        .copyOption(CopyOptions.LocalDevice)
+        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .borderRadius(20)
+        .backgroundColor(Palette.userBubble)
+        .constraintSize({ maxWidth: '86%' })
+      if (item.images.length > 0) {
+        Text(`${item.images.length} 张图片，在电脑上查看`)
+          .fontSize(12)
+          .fontColor(Palette.text3)
+      }
+      if (this.delivery(item) !== null) {
+        Row({ space: Space.sm }) {
+          Text(this.deliveryText(this.delivery(item)!))
+            .fontSize(12)
+            .fontColor(this.delivery(item)!.phase === 'failed' ? Palette.danger : Palette.textMuted)
+          if (this.delivery(item)!.phase === 'failed' && this.operate()) {
+            Text('恢复到输入框')
+              .fontSize(12)
+              .fontColor(Palette.accent)
+              .onClick(() => {
+                const text = this.live().takeBack(this.conversationId, this.delivery(item)!.ref);
+                if (text !== null) this.draft = this.draft.length > 0 ? `${this.draft}\n${text}` : text;
+              })
+          }
+        }
+      } else if (item.delivery === 'undelivered') {
+        Text('发送未确认，请先检查聊天记录再重发')
+          .fontSize(12)
+          .fontColor(Palette.danger)
+      }
+    }
+    .alignItems(HorizontalAlign.End)
+    .width('100%')
+  }
+
+  private delivery(item: ChatItem): Delivery | null {
+    return this.live().delivery(this.conversationId, item.id);
+  }
+
+  private deliveryText(delivery: Delivery): string {
+    const phase = delivery.phase === 'sending' ? '发送中…' : delivery.phase === 'sent' ? '已发送' : '发送未确认，请先检查聊天记录再重发';
+    return delivery.error !== null ? `${phase} · ${delivery.error}` : phase;
+  }
+
+  @Builder
+  ToolLine(tool: ToolCall, key: string) {
+    Column({ space: Space.xs }) {
+      Row({ space: Space.sm }) {
+        Text(toolLabel(tool))
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(toolStatus(tool) === 'failed' ? Palette.danger : Palette.text)
+        Text(relativePath(tool.description ?? tool.title, this.roots()))
+          .fontSize(14)
+          .fontColor(Palette.textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (diffCounts(tool) !== null) {
+          Text(diffCounts(tool)!)
+            .fontSize(12)
+            .fontColor(Palette.success)
+        }
+        if (exitCode(tool) !== null && exitCode(tool) !== 0) {
+          Text(`exit ${exitCode(tool)}`)
+            .fontSize(12)
+            .fontColor(Palette.danger)
+        }
+        if (toolStatus(tool) === 'running') {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color(Palette.text3)
+        } else if (toolStatus(tool) === 'denied') {
+          Text('已拒绝').fontSize(12).fontColor(Palette.textMuted)
+        } else if (toolStatus(tool) === 'interrupted') {
+          Text('已中断').fontSize(12).fontColor(Palette.textMuted)
+        }
+      }
+      .width('100%')
+      .onClick(() => {
+        this.open = this.open === key ? '' : key;
+      })
+      if (this.open === key) {
+        if (tool.input !== null && tool.diffs.length === 0) {
+          Text(tool.input.length > 2000 ? `${tool.input.slice(0, 2000)}…` : tool.input)
+            .fontSize(12)
+            .fontFamily('monospace')
+            .fontColor(Palette.text)
+            .copyOption(CopyOptions.LocalDevice)
+            .padding(Space.sm)
+            .borderRadius(Radius.sm)
+            .backgroundColor(Palette.codeBg)
+            .width('100%')
+        }
+        ForEach(tool.diffs, (diff: ChatDiff) => {
+          Text(`${diff.path}\n${diff.patch.length > 4000 ? diff.patch.slice(0, 4000) + '…' : diff.patch}`)
+            .fontSize(12)
+            .fontFamily('monospace')
+            .fontColor(Palette.text)
+            .padding(Space.sm)
+            .borderRadius(Radius.sm)
+            .backgroundColor(Palette.codeBg)
+            .width('100%')
+        }, (diff: ChatDiff, index: number) => `${index}:${diff.path}`)
+        if (tool.output !== null) {
+          Text(tool.output.length > 4000 ? `${tool.output.slice(0, 4000)}…` : tool.output)
+            .fontSize(12)
+            .fontFamily('monospace')
+            .fontColor(Palette.textMuted)
+            .copyOption(CopyOptions.LocalDevice)
+            .padding(Space.sm)
+            .borderRadius(Radius.sm)
+            .backgroundColor(Palette.codeBg)
+            .width('100%')
+        }
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  Tools(row: ChatRow) {
+    Column({ space: Space.sm }) {
+      if (row.tools.length === 1) {
+        this.ToolLine(row.tools[0], row.key)
+      } else {
+        Row({ space: Space.sm }) {
+          if (this.open === row.key) {
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(14)
+              .fontColor([Palette.textMuted])
+          } else {
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(14)
+              .fontColor([Palette.textMuted])
+          }
+          Text(runSummary(row.tools))
+            .fontSize(14)
+            .fontColor(Palette.text)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (row.tools.some((tool: ToolCall) => tool.status === 'running')) {
+            LoadingProgress()
+              .width(16)
+              .height(16)
+              .color(Palette.text3)
+          }
+        }
+        .width('100%')
+        .onClick(() => {
+          this.open = this.open === row.key ? '' : row.key;
+        })
+        if (this.open === row.key) {
+          ForEach(row.tools, (tool: ToolCall, index: number) => {
+            this.ToolLine(tool, `${row.key}/${index}`)
+          }, (tool: ToolCall, index: number) => `${row.key}/${index}:${tool.status}`)
+        }
+      }
+    }
+    .width('100%')
+    .padding(Space.md)
+    .borderRadius(Radius.md)
+    .border({ width: 1, color: Palette.border })
+  }
+
+  @Builder
+  Item(item: ChatItem) {
+    if (item.kind === 'user') {
+      this.UserBubble(item)
+    } else if (item.kind === 'assistant') {
+      Text(item.text)
+        .fontSize(16)
+        .lineHeight(24)
+        .fontColor(Palette.text)
+        .copyOption(CopyOptions.LocalDevice)
+        .width('100%')
+    } else if (item.kind === 'reasoning') {
+      Column({ space: Space.xs }) {
+        Text(this.open === item.id ? '思考 ▾' : '思考 ▸')
+          .fontSize(13)
+          .fontColor(Palette.text3)
+        if (this.open === item.id) {
+          Text(item.text)
+            .fontSize(14)
+            .fontColor(Palette.textMuted)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .onClick(() => {
+        this.open = this.open === item.id ? '' : item.id;
+      })
+    } else if (item.approval !== null) {
+      Row({ space: Space.sm }) {
+        Text(relativePath(item.approval.title, this.roots()))
+          .fontSize(14)
+          .fontColor(Palette.textMuted)
+          .maxLines(2)
+          .layoutWeight(1)
+        Text(resolutionText(item.approval.resolution))
+          .fontSize(12)
+          .fontColor(item.approval.resolution === 'denied' || item.approval.resolution === 'cancelled' ? Palette.textMuted : Palette.success)
+      }
+      .width('100%')
+      .padding(Space.md)
+      .borderRadius(Radius.md)
+      .border({ width: 1, color: Palette.border })
+    } else if (item.question !== null) {
+      Row({ space: Space.sm }) {
+        Text(item.question.questions.length > 0 ? item.question.questions[0].question : '')
+          .fontSize(14)
+          .fontColor(Palette.textMuted)
+          .maxLines(2)
+          .layoutWeight(1)
+        Text(resolutionText(item.question.resolution))
+          .fontSize(12)
+          .fontColor(Palette.textMuted)
+      }
+      .width('100%')
+      .padding(Space.md)
+      .borderRadius(Radius.md)
+      .border({ width: 1, color: Palette.border })
+    } else if (item.turn !== null) {
+      Text(turnText(item.turn, Date.now()))
+        .fontSize(12)
+        .fontColor(item.turn.state === 'completed' ? Palette.text3 : item.turn.state === 'interrupted' ? Palette.waiting : Palette.danger)
+        .width('100%')
+    } else if (item.notice !== null) {
+      if (item.text === CONTEXT_COMPACTED) {
+        Text('—— 上下文已压缩 ——')
+          .fontSize(12)
+          .fontColor(Palette.text3)
+          .textAlign(TextAlign.Center)
+          .width('100%')
+      } else {
+        Column({ space: Space.sm }) {
+          Text(readableNotice(item.text, Date.now()))
+            .fontSize(13)
+            .fontColor(item.notice.level === 'error' ? Palette.danger : item.notice.level === 'warning' ? Palette.waiting : Palette.textMuted)
+            .copyOption(CopyOptions.LocalDevice)
+            .width('100%')
+          if (item.notice.retry && this.operate()) {
+            Button(item.notice.retryStops ? '停止并重试' : '重新连接并重试')
+              .fontSize(13)
+              .backgroundColor(Palette.raised)
+              .fontColor(Palette.text)
+              .onClick(() => {
+                this.live().retryTurn(this.conversationId, item.stageId, item.id);
+              })
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+      }
+    } else if (item.usageLimit !== null) {
+      Text(usageLimitText(item.usageLimit, Date.now()))
+        .fontSize(13)
+        .fontColor(item.usageLimit.status === 'continued' ? Palette.textMuted : Palette.waiting)
+        .width('100%')
+    } else if (item.kind === 'todos') {
+      Column({ space: Space.xs }) {
+        Text(`待办 ${item.todos.filter((todo) => todo.status === 'completed').length}/${item.todos.length}`)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Palette.text)
+        ForEach(item.todos, (todo: Todo, index: number) => {
+          Text(`${todo.status === 'completed' ? '✓' : todo.status === 'in_progress' ? '›' : '○'} ${todo.content}`)
+            .fontSize(14)
+            .fontColor(todo.status === 'completed' ? Palette.text3 : Palette.text)
+            .decoration({ type: todo.status === 'completed' ? TextDecorationType.LineThrough : TextDecorationType.None })
+        }, (todo: Todo, index: number) => `${index}:${todo.status}:${todo.content}`)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .padding(Space.md)
+      .borderRadius(Radius.md)
+      .border({ width: 1, color: Palette.border })
+    }
+  }
+
+  @Builder
+  Row(row: ChatRow) {
+    if (row.kind === 'turn') {
+      Text(this.conversation() !== null ? agentName(this.conversation()!.agent) : '')
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(Palette.accent)
+        .width('100%')
+        .margin({ top: Space.xs })
+    } else if (row.kind === 'working') {
+      Row({ space: Space.sm }) {
+        LoadingProgress()
+          .width(18)
+          .height(18)
+          .color(Palette.textMuted)
+        Text(this.conversation() !== null && this.conversation()!.doing !== null ? this.conversation()!.doing! : '正在工作…')
+          .fontSize(13)
+          .fontColor(Palette.textMuted)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .width('100%')
+    } else if (row.kind === 'tools') {
+      this.Tools(row)
+    } else if (row.item !== null) {
+      this.Item(row.item)
+    }
+  }
+
+  @Builder
+  ApprovalDock(item: ChatItem) {
+    Column({ space: Space.md }) {
+      Text('等你确认')
+        .fontSize(13)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Palette.waiting)
+      Scroll() {
+        Column({ space: Space.sm }) {
+          Text(isCommandRequest(item.approval!.tool) && item.approval!.detail !== null ? item.approval!.detail! : relativePath(item.approval!.title, this.roots()))
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Palette.text)
+            .width('100%')
+          if (isPlanApproval(item) && item.approval!.detail !== null) {
+            Text(item.approval!.detail!)
+              .fontSize(14)
+              .lineHeight(21)
+              .fontColor(Palette.text)
+              .padding(Space.md)
+              .borderRadius(Radius.md)
+              .backgroundColor(Palette.codeBg)
+              .width('100%')
+          } else if (isCommandRequest(item.approval!.tool)) {
+            Text(relativePath(item.approval!.title, this.roots()))
+              .fontSize(13)
+              .fontFamily('monospace')
+              .fontColor(Palette.text)
+              .padding(Space.sm)
+              .borderRadius(Radius.sm)
+              .backgroundColor(Palette.codeBg)
+              .width('100%')
+          } else if (item.approval!.detail !== null) {
+            Text(relativePath(item.approval!.detail!, this.roots()))
+              .fontSize(13)
+              .fontColor(Palette.textMuted)
+              .width('100%')
+          }
+          if (item.approval!.reason !== null) {
+            Text(item.approval!.reason!)
+              .fontSize(13)
+              .fontColor(Palette.textMuted)
+              .width('100%')
+          }
+          if (isPlanApproval(item) && item.approval!.runModes.length > 0 && this.operate()) {
+            Flex({ wrap: FlexWrap.Wrap }) {
+              ForEach(item.approval!.runModes, (mode: string) => {
+                Text(modeName(this.conversation() !== null ? this.conversation()!.agent : '', mode))
+                  .fontSize(13)
+                  .fontColor(this.planMode === mode ? Palette.accent : Palette.text)
+                  .padding({ left: Space.md, right: Space.md, top: 6, bottom: 6 })
+                  .margin({ right: Space.sm, bottom: Space.sm })
+                  .borderRadius(Radius.pill)
+                  .backgroundColor(this.planMode === mode ? Palette.accentSoft : Palette.raised)
+                  .onClick(() => {
+                    this.planMode = mode;
+                  })
+              }, (mode: string) => `${mode}:${this.planMode}`)
+            }
+          }
+        }
+      }
+      .constraintSize({ maxHeight: 320 })
+      .scrollBar(BarState.Auto)
+      if (this.operate()) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.options(item), (option: AnswerOption, index: number) => {
+            Button(this.busy === option.key ? '…' : option.label)
+              .fontSize(14)
+              .enabled(this.busy.length === 0)
+              .backgroundColor(index === 0 && option.decision !== 'deny' ? Palette.accent : Palette.raised)
+              .fontColor(index === 0 && option.decision !== 'deny' ? Palette.accentText : Palette.text)
+              .margin({ right: Space.sm, bottom: Space.sm })
+              .onClick(() => {
+                this.answer(item, option);
+              })
+          }, (option: AnswerOption) => `${option.key}:${this.busy}`)
+        }
+      } else {
+        Text(VIEW_ONLY)
+          .fontSize(13)
+          .fontColor(Palette.textMuted)
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(Space.lg)
+    .borderRadius(Radius.lg)
+    .backgroundColor(Palette.surface)
+    .border({ width: 1, color: Palette.border })
+  }
+
+  @Builder
+  QuestionDock(item: ChatItem) {
+    Column({ space: Space.md }) {
+      Text('在问你')
+        .fontSize(13)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Palette.waiting)
+      Scroll() {
+        Column({ space: Space.md }) {
+          ForEach(item.question!.questions, (entry: QuestionEntry) => {
+            Column({ space: Space.sm }) {
+              Text(entry.question)
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Palette.text)
+                .width('100%')
+              ForEach(entry.options, (option: QuestionOption) => {
+                Column({ space: 2 }) {
+                  Text(option.label)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Palette.text)
+                  if (option.description !== null) {
+                    Text(option.description)
+                      .fontSize(13)
+                      .fontColor(Palette.textMuted)
+                  }
+                }
+                .alignItems(HorizontalAlign.Start)
+                .width('100%')
+                .padding(Space.md)
+                .borderRadius(Radius.md)
+                .backgroundColor(this.chosen(entry, option) ? Palette.accentSoft : Palette.raised)
+                .onClick(() => {
+                  if (this.operate()) this.toggle(entry, option);
+                })
+              }, (option: QuestionOption) => `${entry.id}:${option.id ?? option.label}:${this.chosen(entry, option)}`)
+            }
+          }, (entry: QuestionEntry) => entry.id)
+        }
+      }
+      .constraintSize({ maxHeight: 360 })
+      if (this.operate()) {
+        Button(this.busy === 'answers' ? '…' : '提交回答')
+          .width('100%')
+          .enabled(this.busy.length === 0 && this.complete(item))
+          .backgroundColor(Palette.accent)
+          .fontColor(Palette.accentText)
+          .onClick(() => {
+            this.submitAnswers(item);
+          })
+      } else {
+        Text(VIEW_ONLY)
+          .fontSize(13)
+          .fontColor(Palette.textMuted)
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(Space.lg)
+    .borderRadius(Radius.lg)
+    .backgroundColor(Palette.surface)
+    .border({ width: 1, color: Palette.border })
+  }
+
+  @Builder
+  Composer() {
+    Column({ space: Space.sm }) {
+      if (this.stage() !== null && this.stage()!.queue.length > 0) {
+        Column({ space: Space.xs }) {
+          Text(`排队中 · ${this.stage()!.queue.length} 条，回合结束后依次发送`)
+            .fontSize(12)
+            .fontColor(Palette.textMuted)
+          ForEach(this.stage()!.queue, (entry: Queued) => {
+            Row({ space: Space.sm }) {
+              Text(entry.text)
+                .fontSize(13)
+                .fontColor(Palette.text)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text('取消')
+                .fontSize(13)
+                .fontColor(Palette.accent)
+                .onClick(() => {
+                  this.live().cancelQueued(this.conversationId, entry.ref);
+                })
+            }
+            .width('100%')
+          }, (entry: Queued) => entry.ref)
+        }
+        .width('100%')
+      }
+      Row({ space: Space.sm }) {
+        TextArea({ text: this.draft, placeholder: this.working() ? '回合结束后发送…' : '发消息…' })
+          .fontSize(16)
+          .fontColor(Palette.text)
+          .backgroundColor(Color.Transparent)
+          .constraintSize({ minHeight: 40, maxHeight: 150 })
+          .layoutWeight(1)
+          .onChange((value: string) => {
+            this.draft = value;
+          })
+        if (this.working() && this.draft.trim().length === 0) {
+          Button() {
+            SymbolGlyph($r('sys.symbol.square_fill'))
+              .fontSize(14)
+              .fontColor([Palette.surface])
+          }
+          .width(38)
+          .height(38)
+          .backgroundColor(Palette.text)
+          .onClick(() => {
+            this.live().interrupt(this.conversationId);
+          })
+        } else {
+          Button() {
+            SymbolGlyph($r('sys.symbol.arrow_up'))
+              .fontSize(18)
+              .fontColor([this.draft.trim().length > 0 ? Palette.accentText : Palette.text3])
+          }
+          .width(38)
+          .height(38)
+          .enabled(this.draft.trim().length > 0)
+          .backgroundColor(this.draft.trim().length > 0 ? Palette.accent : Palette.sunken)
+          .onClick(() => this.send())
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Bottom)
+      if (this.stage() !== null) {
+        Text([this.stage()!.models.find((model) => model.id === this.stage()!.model)?.label ?? this.stage()!.model,
+          this.stage()!.permissionMode !== null ? modeName(this.conversation() !== null ? this.conversation()!.agent : '', this.stage()!.permissionMode!) : null]
+          .filter((part: string | null | undefined) => typeof part === 'string' && part.length > 0).join(' · '))
+          .fontSize(12)
+          .fontColor(Palette.text3)
+      }
+    }
+    .width('100%')
+    .padding({ left: Space.md, right: Space.md, top: Space.sm, bottom: Space.sm })
+    .borderRadius(Radius.xl)
+    .backgroundColor(Palette.surface)
+    .border({ width: 1, color: Palette.border })
+  }
+
+  build() {
+    Column() {
+      this.Header()
+      if (this.conversation() === null) {
+        Text('没有这个会话。')
+          .fontSize(14)
+          .fontColor(Palette.textMuted)
+          .padding(Space.xl)
+      } else {
+        List({ space: Space.md, scroller: this.scroller }) {
+          if (this.chat() !== null && this.chat()!.before !== null) {
+            ListItem() {
+              Text('加载更早的消息')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Palette.text)
+                .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.sm })
+                .borderRadius(Radius.pill)
+                .backgroundColor(Palette.raised)
+                .onClick(() => {
+                  this.live().loadOlder(this.conversationId);
+                })
+            }
+            .width('100%')
+          }
+          ForEach(this.rows(), (row: ChatRow) => {
+            ListItem() {
+              this.Row(row)
+            }
+          }, (row: ChatRow) => `${row.key}:${row.version}:${this.open === row.key || this.open.startsWith(`${row.key}/`) || (row.item !== null && this.open === row.item.id) ? 'open' : ''}:${this.busy}`)
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .padding({ left: Space.lg, right: Space.lg })
+        .stackFromEnd(true)
+        .scrollBar(BarState.Off)
+        if (this.live().notice !== null) {
+          Text(this.live().notice)
+            .fontSize(13)
+            .fontColor(Palette.danger)
+            .padding({ left: Space.lg, right: Space.lg, top: Space.xs })
+            .width('100%')
+            .onClick(() => this.live().dismissNotice())
+        }
+        Column({ space: Space.sm }) {
+          if (this.request() !== null && this.request()!.approval !== null) {
+            this.ApprovalDock(this.request()!)
+          }
+          if (this.request() !== null && this.request()!.question !== null) {
+            this.QuestionDock(this.request()!)
+          }
+          if (this.conversation()!.parentId !== null) {
+            Text('这是委派出去的会话，回到发起它的会话里继续。')
+              .fontSize(13)
+              .fontColor(Palette.textMuted)
+          } else if (this.operate()) {
+            this.Composer()
+          } else if (this.live().access() === 'view') {
+            Text(VIEW_ONLY)
+              .fontSize(13)
+              .fontColor(Palette.textMuted)
+          }
+        }
+        .width('100%')
+        .padding({ left: Space.md, right: Space.md, top: Space.xs, bottom: Space.md })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Palette.bg)
+  }
+}

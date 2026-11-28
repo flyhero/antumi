@@ -151,7 +151,7 @@ function firstOpen(urls: string[], options: ConnectOptions): Promise<Opened | nu
       if (done) return
       done = true
       for (const timer of timers) clearTimeout(timer)
-      for (const each of trying) {
+      for (const each of trying.slice()) {
         if (winner === null || each.socket !== winner.socket) each.socket.close()
       }
       resolve(winner)

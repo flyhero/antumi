@@ -1,0 +1,206 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ChatItem, Conversation, RpcParams } from '@antumi/protocol'
+import type { RpcHandlers } from '../../core/src/rpc-server'
+import { Session, type SessionStore } from '../entry/src/main/ets/session/session'
+import { conversationWaiting, listed } from '../entry/src/main/ets/model/conversation'
+import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
+import { until } from '../../core/src/fake-connection'
+import { HELLO, dropSockets, nodeSocket, random, startComputer, type TestComputer } from './fixture'
+
+// The HarmonyOS app's session, which its pages draw, against the real gateway and core: what the
+// user sees after pairing, a chat as it streams, sending and answering, and a link that drops.
+
+const ID = '6a1b9c52-3f0e-4d6a-9b7e-2c8d4e5f6a7b'
+const STAGE = '0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f'
+
+function conversation(change: Partial<Conversation> = {}): Conversation {
+  return {
+    id: ID, title: 'Fix the login page', titleLocked: false, agent: 'claude', workspacePath: '/Users/me/web', projectPaths: ['/Users/me/web'],
+    managedWorkspace: false, sessionId: 'session-1', createdAt: 1, updatedAt: 2, chat: { turn: 'idle' }, ...change
+  }
+}
+
+const base = { stageId: STAGE, revision: 0, at: 10 }
+const ITEMS: ChatItem[] = [
+  { ...base, id: 'u1', kind: 'user', text: 'Why does login fail?', images: [], delivery: 'submitted' },
+  { ...base, id: 'a1', kind: 'assistant', text: 'Looking', streaming: true },
+  {
+    ...base, id: 't1', kind: 'tool', name: 'Bash', title: 'npm test', input: 'npm test', status: 'done', output: 'ok',
+    execution: { status: 'failed', exitCode: 1 }, diffs: []
+  },
+  {
+    ...base, id: 'p1', kind: 'approval', requestId: 'req-1', tool: 'Bash', title: 'rm -rf build', detail: null, toolItemId: null,
+    decisions: ['allow', 'allowForSession', 'deny'], resolution: null
+  },
+  {
+    ...base, id: 's', kind: 'state', permissionMode: 'ask', permissionModes: ['ask', 'plan'], model: 'opus', models: [
+      { id: 'opus', label: 'Opus', description: null, efforts: [], isDefault: true }
+    ], effort: null, context: { used: 50000, window: 200000 }, todos: [], activity: null, turnUsage: null, queued: null, queue: [], steerable: true, commands: []
+  }
+]
+
+// A kind a newer core may send, which this app cannot know; typed as an item only to be sent.
+const FUTURE_ITEM: ChatItem = JSON.parse(JSON.stringify({ ...base, id: 'n9', kind: 'futureThing', whatever: true }))
+
+class MemoryStore implements SessionStore {
+  readonly secrets = new Map<string, string>()
+  readonly files = new Map<string, string>()
+  readSecret(name: string) {
+    return this.secrets.get(name) ?? null
+  }
+  writeSecret(name: string, value: string) {
+    this.secrets.set(name, value)
+  }
+  read(name: string) {
+    return this.files.get(name) ?? null
+  }
+  write(name: string, value: string) {
+    this.files.set(name, value)
+  }
+}
+
+describe('the HarmonyOS app\'s session against the real gateway', () => {
+  let computer: TestComputer
+  let held: Conversation
+  let sent: RpcParams<'conversations.send'>[]
+  let answered: RpcParams<'conversations.respond'>[]
+  const sessions: Session[] = []
+
+  function session(store: SessionStore = new MemoryStore()): Session {
+    const made = new Session({ socket: nodeSocket, random, store, hello: HELLO, now: () => Date.now() })
+    sessions.push(made)
+    made.boot()
+    return made
+  }
+
+  async function paired(made: Session): Promise<void> {
+    const pairing = await computer.mobile.beginPairing()
+    let shown = ''
+    const pairingDone = made.pair(pairing.uri, (code) => (shown = code))
+    const request = await until(() => computer.mobile.status().pairing?.request ?? undefined)
+    expect(request.code).toBe(shown)
+    computer.mobile.confirmPairing(pairing.id, 'operate')
+    expect(await pairingDone).toBeNull()
+  }
+
+  beforeEach(async () => {
+    held = conversation()
+    sent = []
+    answered = []
+    const implemented: Partial<RpcHandlers> = {
+      'conversations.list': () => [held],
+      'conversations.watchChat': () => ({ items: ITEMS, before: null }),
+      'conversations.unwatchChat': () => ({ ok: true }),
+      'conversations.send': (params) => {
+        sent.push(params)
+        return { ok: true }
+      },
+      'conversations.respond': (params) => {
+        answered.push(params)
+        return { ok: true }
+      },
+      'conversations.continue': () => {
+        held = conversation({ sessionId: 'session-2' })
+        return held
+      }
+    }
+    computer = await startComputer(implemented)
+  })
+
+  afterEach(async () => {
+    sessions.splice(0).forEach((each) => each.close())
+    await computer.close()
+  })
+
+  it('pairs, keeps the computer and its key, and lists what waits on the user', async () => {
+    const store = new MemoryStore()
+    held = conversation({ chat: { turn: 'awaiting', request: { requestId: 'req-1', kind: 'approval', tool: 'Bash', title: 'rm -rf build', decisions: ['allow', 'deny'], open: 1 } } })
+    const phone = session(store)
+    await paired(phone)
+    expect(phone.status).toBe('online')
+    expect(phone.canOperate()).toBe(true)
+    expect(phone.computers).toMatchObject([{ name: 'Studio', hosts: ['127.0.0.1'], access: 'operate' }])
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    const shown = phone.conversations.get(ID)!
+    expect(listed(shown) && conversationWaiting(shown)).toBe(true)
+    expect(shown.request).toMatchObject({ requestId: 'req-1', kind: 'approval', title: 'rm -rf build' })
+    // The same key and computers after a restart: it connects without pairing again.
+    phone.disconnect()
+    const again = session(store)
+    await until(() => (again.status === 'online' ? true : undefined))
+    expect(again.welcome?.deviceId).toBe(phone.welcome?.deviceId)
+  })
+
+  it('shows a chat as it streams, sends in order, and answers an approval', async () => {
+    const phone = session()
+    await paired(phone)
+    await phone.watch(ID)
+    const items = phone.chatItems(ID)
+    expect(items.map((item) => item.kind)).toEqual(['user', 'assistant', 'tool', 'approval', 'state'])
+    expect(items[2]!.tool).toMatchObject({ name: 'Bash', execution: 'failed', exitCode: 1 })
+    expect(latestState(items)).toMatchObject({ permissionMode: 'ask', models: [{ id: 'opus', label: 'Opus' }], contextUsed: 50000 })
+    expect(openRequest(items)?.approval).toMatchObject({ requestId: 'req-1', decisions: ['allow', 'allowForSession', 'deny'] })
+
+    computer.server.broadcast('conversations.chatDelta', { conversationId: ID, stageId: STAGE, itemId: 'a1', append: ' at the cookie.' })
+    await until(() => (phone.chatItems(ID)[1]!.text === 'Looking at the cookie.' ? true : undefined))
+    computer.server.broadcast('conversations.chatItems', {
+      conversationId: ID,
+      items: [{ ...base, id: 'a1', revision: 1, kind: 'assistant', text: 'Looking at the cookie. Fixed.', streaming: false }, FUTURE_ITEM]
+    })
+    await until(() => (phone.chatItems(ID).length === 6 ? true : undefined))
+    expect(phone.chatItems(ID)[1]).toMatchObject({ text: 'Looking at the cookie. Fixed.', streaming: false })
+    // An item a newer core sends that this app cannot read says to look on the computer.
+    expect(phone.chatItems(ID)[5]).toMatchObject({ kind: 'notice', text: '这条内容请在电脑上查看。' })
+
+    phone.submit(ID, ' first ')
+    phone.submit(ID, 'second')
+    expect(phone.chatItems(ID).slice(-2).map((item) => item.text)).toEqual(['first', 'second'])
+    await until(() => (sent.length === 2 ? true : undefined))
+    expect(sent.map((each) => each.text)).toEqual(['first', 'second'])
+    expect(sent[0]!.queue).toBe(true)
+    expect(sent[0]!.ref).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    await until(() => (phone.delivery(ID, `u:${sent[1]!.ref}`)?.phase === 'sent' ? true : undefined))
+    // Once the chat holds it as submitted, the phone's own copy goes.
+    computer.server.broadcast('conversations.chatItems', { conversationId: ID, items: [{ ...base, id: `u:${sent[0]!.ref}`, kind: 'user', text: 'first', images: [], delivery: 'submitted' }] })
+    await until(() => (phone.delivery(ID, `u:${sent[0]!.ref}`) === null ? true : undefined))
+
+    expect(await phone.respond(ID, 'req-1', 'allow', null, null, null)).toBe(true)
+    expect(answered).toEqual([{ id: ID, requestId: 'req-1', decision: 'allow' }])
+    expect(await phone.respond(ID, 'q-1', 'allow', null, null, new Map([['which', ['b']]]))).toBe(true)
+    expect(answered[1]).toEqual({ id: ID, requestId: 'q-1', decision: 'allow', answers: { which: ['b'] } })
+  })
+
+  it('starts a stopped conversation before sending, and says so when the computer refuses', async () => {
+    held = conversation({ sessionId: null })
+    const phone = session()
+    await paired(phone)
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    phone.submit(ID, 'go on')
+    await until(() => (sent.length === 1 ? true : undefined))
+    expect(phone.conversations.get(ID)?.sessionId).toBe('session-2')
+    expect(await phone.respond(ID, 'req-1', 'deny', null, null, null)).toBe(true)
+    // Not implemented in this test computer: core refuses, and the user is told.
+    await phone.interrupt(ID)
+    expect(phone.notice).toMatch(/^出错了：/)
+  })
+
+  it('goes offline when the network drops, comes back by itself, and stops when revoked', async () => {
+    const phone = session()
+    await paired(phone)
+    await phone.watch(ID)
+    dropSockets()
+    await until(() => (phone.status === 'offline' ? true : undefined))
+    // Reconnects after a short wait, and reads the chat being looked at again.
+    await until(() => (phone.status === 'online' ? true : undefined), 5_000)
+    await until(() => (phone.chatItems(ID).length === 5 ? true : undefined))
+    computer.mobile.revoke(phone.welcome!.deviceId)
+    await until(() => (phone.status === 'revoked' ? true : undefined))
+    expect(phone.conversations.size).toBe(0)
+  })
+
+  it('tells a pairing code from anything else', async () => {
+    const phone = session()
+    expect(await phone.pair('https://example.com', () => {})).toBe('这不是 Antumi 的配对码，或者版本不对。')
+    expect(phone.computers).toEqual([])
+  })
+})

@@ -19,6 +19,16 @@
       "name": "computers",
       "pageSourceFile": "src/main/ets/pages/Computers.ets",
       "buildFunction": "ComputersBuilder"
+    },
+    {
+      "name": "new",
+      "pageSourceFile": "src/main/ets/pages/NewConversation.ets",
+      "buildFunction": "NewConversationBuilder"
+    },
+    {
+      "name": "handoff",
+      "pageSourceFile": "src/main/ets/pages/Handoff.ets",
+      "buildFunction": "HandoffBuilder"
     }
   ]
 }

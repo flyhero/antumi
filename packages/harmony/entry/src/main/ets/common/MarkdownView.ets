@@ -2,6 +2,25 @@ import { common } from '@kit.AbilityKit';
 import { Block, ListItem, Run, parseMarkdown, plainText } from '../model/markdown';
 import { Palette, Radius, Space } from './Theme';
 
+// A short fingerprint of what a block or row shows, for its key: a list item is drawn again only
+// when its key changes, and the same length is not the same text.
+function fingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function blockText(block: Block): string {
+  const items = block.items.map((item: ListItem) => `${item.marker}${item.depth}${plainText(item.runs)}`).join('\n');
+  const rows = block.rows.map((row: Run[][]) => row.map(plainText).join('|')).join('\n');
+  const children = block.children.map((child: Block) => plainText(child.runs)).join('\n');
+  const styles = block.runs.map((run: Run) => `${run.bold ? 1 : 0}${run.italic ? 1 : 0}${run.strike ? 1 : 0}${run.code ? 1 : 0}${run.link ?? ''}`).join('');
+  return `${block.kind}${block.level}${plainText(block.runs)}${styles}${block.code}${block.language}${items}${rows}${children}`;
+}
+
 // Parsed replies, kept by their text: a streaming reply re-parses only as it grows.
 const parsed: Map<string, Block[]> = new Map<string, Block[]>();
 
@@ -83,7 +102,7 @@ export struct MarkdownView {
         .alignItems(VerticalAlign.Top)
         .padding({ left: item.depth * 18 })
         .width('100%')
-      }, (item: ListItem, index: number) => `${index}:${item.marker}:${plainText(item.runs).length}`)
+      }, (item: ListItem, index: number) => `${index}:${item.marker}:${item.depth}:${fingerprint(plainText(item.runs))}`)
     }
     .width('100%')
   }
@@ -105,7 +124,7 @@ export struct MarkdownView {
           }
           .backgroundColor(rowIndex === 0 ? Palette.codeBg : Color.Transparent)
           .border({ width: { top: rowIndex === 0 ? 0 : 0.5 }, color: Palette.border })
-        }, (row: Run[][], index: number) => `${index}:${row.length}`)
+        }, (row: Run[][], index: number) => `${index}:${fingerprint(row.map(plainText).join('|'))}`)
       }
       .border({ width: 0.5, color: Palette.border, radius: Radius.sm })
     }
@@ -154,7 +173,7 @@ export struct MarkdownView {
           .lineHeight(25)
           .fontColor(Palette.textMuted)
           .width('100%')
-        }, (child: Block, index: number) => `${index}:${child.kind}`)
+        }, (child: Block, index: number) => `${index}:${fingerprint(blockText(child))}`)
       }
       .padding({ left: Space.md })
       .border({ width: { left: 3 }, color: Palette.border })
@@ -176,7 +195,7 @@ export struct MarkdownView {
     Column({ space: Space.md }) {
       ForEach(blocksOf(this.text), (block: Block) => {
         this.BlockView(block)
-      }, (block: Block, index: number) => `${index}:${block.kind}:${block.code.length}:${plainText(block.runs).length}:${block.items.length}:${block.rows.length}`)
+      }, (block: Block, index: number) => `${index}:${fingerprint(blockText(block))}`)
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')

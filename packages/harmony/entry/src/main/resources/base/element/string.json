@@ -1047,6 +1047,90 @@
     {
       "name": "effort_ultra",
       "value": "超高"
+    },
+    {
+      "name": "new_conversation",
+      "value": "新会话"
+    },
+    {
+      "name": "first_message_placeholder",
+      "value": "想让 Agent 做什么？"
+    },
+    {
+      "name": "new_worktree",
+      "value": "新 worktree"
+    },
+    {
+      "name": "worktree_hint",
+      "value": "在新分支上改，原目录不受影响"
+    },
+    {
+      "name": "worktrees_hint",
+      "value": "每个项目都在新分支上改，原目录不受影响"
+    },
+    {
+      "name": "agent",
+      "value": "Agent"
+    },
+    {
+      "name": "no_agents",
+      "value": "电脑上没有可用的 Agent。"
+    },
+    {
+      "name": "agents_unavailable",
+      "value": "暂时无法加载电脑上的 Agent，请重试。"
+    },
+    {
+      "name": "retry",
+      "value": "重试"
+    },
+    {
+      "name": "projects",
+      "value": "项目"
+    },
+    {
+      "name": "projects_hint",
+      "value": "可选多个。先选的是主项目，Agent 在它的目录里工作，其他的可以直接读写。"
+    },
+    {
+      "name": "primary_project_name",
+      "value": "%s · 主"
+    },
+    {
+      "name": "no_recent_projects",
+      "value": "电脑上还没有最近的项目。"
+    },
+    {
+      "name": "handoff",
+      "value": "移交"
+    },
+    {
+      "name": "hand_off_to",
+      "value": "移交给"
+    },
+    {
+      "name": "handoff_note_placeholder",
+      "value": "给新 Agent 的补充说明（可不填）"
+    },
+    {
+      "name": "handoff_hint",
+      "value": "新 Agent 会带着和 %s 的聊天记录，在同一个目录里接着做。"
+    },
+    {
+      "name": "no_other_agents",
+      "value": "电脑上没有其他可用的 Agent。"
+    },
+    {
+      "name": "stop_and_hand_off_confirm",
+      "value": "%1$s 还在工作。停下它，移交给 %2$s？"
+    },
+    {
+      "name": "stop_and_hand_off",
+      "value": "停下并移交"
+    },
+    {
+      "name": "hand_off_action",
+      "value": "换个 Agent 接着做"
     }
   ]
 }

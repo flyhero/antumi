@@ -117,15 +117,40 @@ struct SettingsPage {
   }
 
   @Builder
-  ThisComputer(computer: Computer) {
-    this.Row(computer.name, computer.hosts.join(' · '))
-    this.Row($r('app.string.access'), computer.access === 'operate' ? $r('app.string.access_operate') : $r('app.string.access_view'))
+  ThisComputer() {
+    Row() {
+      Text(this.live().computer() !== null ? this.live().computer()!.name : '')
+        .fontSize(16)
+        .fontColor(Palette.text)
+        .layoutWeight(1)
+      Text(this.live().computer() !== null ? this.live().computer()!.hosts.join(' · ') : '')
+        .fontSize(14)
+        .fontColor(Palette.textMuted)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
+    Row() {
+      Text($r('app.string.access'))
+        .fontSize(16)
+        .fontColor(Palette.text)
+        .layoutWeight(1)
+      Text(this.live().access() === 'operate' ? $r('app.string.access_operate') : $r('app.string.access_view'))
+        .fontSize(14)
+        .fontColor(Palette.textMuted)
+    }
+    .width('100%')
+    .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
     Text($r('app.string.forget'))
       .fontSize(16)
       .fontColor(Palette.danger)
       .width('100%')
       .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
-      .onClick(() => this.forget(computer))
+      .onClick(() => {
+        const computer = this.live().computer();
+        if (computer !== null) this.forget(computer);
+      })
   }
 
   @Builder
@@ -151,7 +176,7 @@ struct SettingsPage {
             Column({ space: Space.sm }) {
               this.GroupTitle($r('app.string.this_computer'))
               Column() {
-                this.ThisComputer(this.live().computer()!)
+                this.ThisComputer()
               }
               .width('100%')
               .borderRadius(Radius.lg)

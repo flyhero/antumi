@@ -42,6 +42,10 @@ export interface Conversation {
   starting: boolean
   // The chosen provider differs from what its stage runs; options then come from the provider.
   providerChangePending: boolean
+  // A task's chat goes to another agent with its task, not here.
+  taskId: string | null
+  // The mode the next stage starts with, as chosen or as the last stage left it.
+  permissionMode: string | null
 }
 
 function requestOf(value: JsonValue | undefined): ConversationRequest | null {
@@ -70,6 +74,7 @@ export function parseConversation(value: JsonValue | undefined): Conversation | 
   const lastExit = recordOrNull(record['lastExit'])
   const delegation = recordOrNull(record['delegation'])
   const context = recordOrNull(record['context'])
+  const chatOptions = recordOrNull(record['chatOptions'])
   const turn = chat === null ? null : textOf(chat['turn'], 'idle')
   return {
     id: id,
@@ -93,7 +98,9 @@ export function parseConversation(value: JsonValue | undefined): Conversation | 
     managed: recordOrNull(record['profile']) !== null || textOrNull(record['helperOf']) !== null || textOrNull(record['squadRunId']) !== null ||
       textOrNull(record['parentConversationId']) !== null || textOrNull(record['discussionId']) !== null || numberOrNull(record['archivedAt']) !== null,
     starting: flagOf(record['starting']),
-    providerChangePending: flagOf(record['providerChangePending'])
+    providerChangePending: flagOf(record['providerChangePending']),
+    taskId: textOrNull(record['taskId']),
+    permissionMode: chatOptions === null ? null : textOrNull(chatOptions['permissionMode'])
   }
 }
 
@@ -172,4 +179,10 @@ export function ago(at: number, now: number): string {
 export function listed(conversation: Conversation): boolean {
   if (conversation.helper || conversation.archived) return false
   return conversation.parentId === null || conversationWaiting(conversation) || conversationAsking(conversation)
+}
+
+// Whether a conversation's agent is the user's to change, as on the computer: saved agents, group
+// chat members, helpers and squads keep theirs, and a task's chat goes on with its task.
+export function handOffable(conversation: Conversation): boolean {
+  return conversation.taskId === null && !conversation.managed
 }

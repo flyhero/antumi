@@ -13,6 +13,8 @@ import { appendChatText, chatItemKey, mergeChatItems, parseChatItems, prependCha
 import type { ChatItem } from '../model/chat'
 import { parseConversation } from '../model/conversation'
 import { USAGE_WINDOW_KINDS, parseProvider, parseUsage } from '../model/usage'
+import { isGit, parseCatalog, readyAgents } from '../model/start'
+import type { StartModel } from '../model/start'
 import type { AgentUsage, ModelProvider } from '../model/usage'
 import type { Conversation } from '../model/conversation'
 import { say } from '../model/words'
@@ -451,6 +453,97 @@ export class Session {
     this.changed()
   }
 
+  // Projects the computer opened lately, the only ones a phone may start in.
+  async recentProjects(): Promise<string[]> {
+    const list = await this.call('projects.recent', {})
+    const out: string[] = []
+    if (Array.isArray(list)) {
+      for (const each of list) {
+        if (typeof each === 'string') out.push(each)
+      }
+    }
+    return out
+  }
+
+  // The agents the computer can run now; null when it cannot say.
+  async readyAgents(): Promise<string[] | null> {
+    const rpc = this.rpc
+    if (rpc === null) return null
+    try {
+      return readyAgents(await rpc.call('system.environment', {}), this.providers)
+    } catch {
+      return null
+    }
+  }
+
+  // The models an agent offers a new chat, on a provider where one is given; null when the computer
+  // cannot say, and the start then takes the agent's own. A failed provider lookup never falls
+  // back to the agent's own models.
+  async agentModels(agent: string, provider: string | null): Promise<StartModel[] | null> {
+    const rpc = this.rpc
+    if (rpc === null) return null
+    const params: JsonRecord = { agent: agent }
+    if (provider !== null) params['modelProvider'] = provider
+    try {
+      return parseCatalog(await rpc.call('conversations.chatCatalog', params))
+    } catch {
+      return null
+    }
+  }
+
+  // Whether a project is a git repo, which a worktree needs; null when the computer cannot say.
+  async isGitProject(path: string): Promise<boolean | null> {
+    const rpc = this.rpc
+    if (rpc === null) return null
+    try {
+      return isGit(await rpc.call('projects.branches', { path: path }))
+    } catch {
+      return null
+    }
+  }
+
+  // The way the desktop opens one: made without starting, started, then the first message. A model
+  // or effort left null is the agent's own default. Its id, or null when it could not be made.
+  async startConversation(options: StartOptions): Promise<string | null> {
+    const params: JsonRecord = {
+      agent: options.agent, projectPaths: options.projectPaths, deferStart: true, allowBypass: true, permissionMode: options.permissionMode
+    }
+    if (options.modelProvider !== null) params['modelProvider'] = options.modelProvider
+    if (options.model !== null) params['model'] = options.model
+    if (options.effort !== null) params['effort'] = options.effort
+    if (options.worktree) params['worktree'] = true
+    const created = parseConversation(await this.call('conversations.create', params))
+    if (created === null) return null
+    this.conversations.set(created.id, created)
+    this.changed()
+    const started = parseConversation(await this.call('conversations.continue', { id: created.id }))
+    if (started === null) return created.id
+    this.conversations.set(started.id, started)
+    this.changed()
+    if (options.text.length > 0) this.submit(created.id, options.text)
+    return created.id
+  }
+
+  // The chat goes on with another agent, handed what was said and the note. A running turn is
+  // stopped for it only with stopRunning; a model or effort left null is the agent's own default.
+  async handOff(id: string, options: HandoffOptions): Promise<boolean> {
+    const params: JsonRecord = {
+      id: id, agent: options.agent, note: options.note, stopRunning: options.stopRunning, allowBypass: true,
+      permissionMode: options.permissionMode, model: options.model, effort: options.effort
+    }
+    if (this.welcome !== null && this.welcome.features.indexOf('handoff-provider') >= 0) params['modelProvider'] = options.modelProvider
+    const done = parseConversation(await this.call('conversations.handoff', params))
+    if (done === null) return false
+    this.conversations.set(done.id, done)
+    this.changed()
+    return true
+  }
+
+  // Whether the computer takes a handoff from a phone.
+  canHandOff(): boolean {
+    return this.canOperate() && this.welcome !== null && this.welcome.features.indexOf('mobile-handoff') >= 0
+  }
+
   setLockOnOpen(lock: boolean): void {
     this.lockOnOpen = lock
     this.platform.store.write('lock-on-open', lock ? 'true' : 'false')
@@ -746,6 +839,27 @@ export class Session {
     const messages = this.deliveries.get(id) ?? []
     return messages.find((each: Delivery) => `u:${each.ref}` === itemId) ?? null
   }
+}
+
+export interface StartOptions {
+  agent: string
+  projectPaths: string[]
+  worktree: boolean
+  text: string
+  permissionMode: string
+  modelProvider: string | null
+  model: string | null
+  effort: string | null
+}
+
+export interface HandoffOptions {
+  agent: string
+  note: string
+  stopRunning: boolean
+  permissionMode: string
+  modelProvider: string | null
+  model: string | null
+  effort: string | null
 }
 
 // An image from core's attachment store: its bytes and what they are. Kept while the app runs.

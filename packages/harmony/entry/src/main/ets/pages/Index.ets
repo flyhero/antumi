@@ -128,6 +128,9 @@ struct Index {
   Menu() {
     if (this.live().computers.length > 0) {
       Row({ space: Space.xs }) {
+        if (this.live().status === 'online' && this.live().canOperate()) {
+          this.MenuButton($r('sys.symbol.plus'), $r('app.string.new_conversation'), () => this.pathStack.pushPathByName('new', ''))
+        }
         this.MenuButton($r('sys.symbol.arrow_clockwise'), $r('app.string.refresh'), () => this.reconnect())
         this.MenuButton($r('sys.symbol.list_bullet'), $r('app.string.switch_computer'), () => this.pathStack.pushPathByName('computers', ''))
         this.MenuButton($r('sys.symbol.gearshape'), $r('app.string.settings'), () => this.pathStack.pushPathByName('settings', ''))
@@ -239,19 +242,21 @@ struct Index {
     .onClick(() => this.open(conversation))
   }
 
+  // A section reads its conversations as it draws (a builder's arguments are taken once), so a
+  // conversation that starts or stops running moves between them.
   @Builder
-  Section(title: Resource, conversations: Conversation[], running: boolean) {
+  Section(running: boolean) {
     Column() {
-      Text(title)
+      Text(running ? $r('app.string.section_running') : $r('app.string.section_recent'))
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor(Palette.textMuted)
         .padding({ left: Space.xs, bottom: Space.sm })
         .width('100%')
       Column() {
-        ForEach(conversations, (conversation: Conversation) => {
+        ForEach(running ? this.groups().running : this.groups().recent, (conversation: Conversation) => {
           this.Line(conversation, running)
-        }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${conversation.turn}:${this.now}`)
+        }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${conversation.title}:${conversation.turn}:${conversation.doing ?? ''}:${conversation.lastExitCode ?? ''}:${this.now}`)
       }
       .width('100%')
       .borderRadius(Radius.lg)
@@ -323,14 +328,14 @@ struct Index {
               .width('100%')
             ForEach(this.groups().waiting, (conversation: Conversation) => {
               this.Waiting(conversation)
-            }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${this.busy}`)
+            }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${conversation.title}:${conversation.turn}:${conversation.request !== null ? conversation.request.requestId : ''}:${this.busy}`)
           }
         }
         if (this.groups().running.length > 0) {
-          this.Section($r('app.string.section_running'), this.groups().running, true)
+          this.Section(true)
         }
         if (this.groups().recent.length > 0) {
-          this.Section($r('app.string.section_recent'), this.groups().recent, false)
+          this.Section(false)
         }
         if (this.live().status === 'online' && this.live().conversations.size === 0) {
           Text($r('app.string.no_conversations'))

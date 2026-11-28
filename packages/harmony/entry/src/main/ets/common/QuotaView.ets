@@ -82,7 +82,7 @@ export struct QuotaStrip {
             .width('100%')
             ForEach(each.windows, (window: UsageWindow) => {
               this.WindowRow(window)
-            }, (window: UsageWindow) => `${window.kind}:${window.model ?? ''}:${window.usedPercent}`)
+            }, (window: UsageWindow) => `${window.kind}:${window.model ?? ''}:${window.usedPercent}:${window.resetsAt ?? ''}`)
           }
           .padding(Space.lg)
           .borderRadius(Radius.lg)
@@ -119,7 +119,7 @@ export struct QuotaStrip {
           .margin({ right: Space.sm, bottom: Space.xs })
           .borderRadius(Radius.pill)
           .backgroundColor(Palette.raised)
-        }, (each: Shown) => `${each.usage.agent}:${each.usage.account}:${each.window.usedPercent}:${this.now}`)
+        }, (each: Shown) => `${each.usage.agent}:${each.usage.account}:${each.window.kind}:${each.window.usedPercent}:${each.window.resetsAt ?? ''}:${this.now}`)
       }
       .width('100%')
       .accessibilityGroup(true)

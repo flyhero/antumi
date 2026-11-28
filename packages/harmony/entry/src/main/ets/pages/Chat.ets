@@ -4,13 +4,18 @@ import { ChatDiff, ChatImage, ChatItem, ChatModel, QuestionEntry, QuestionOption
 import { ChatRow, chatRows } from '../model/chat-rows';
 import { CONTEXT_COMPACTED, decisionText, diffCounts, exitCode, isPlanApproval, modeName, readableNotice, resolutionText, runSummary,
   toolLabel, toolStatus, turnText, usageLimitText } from '../model/chat-text';
-import { Conversation, agentName, conversationWorking, isCommandRequest, relativePath, where } from '../model/conversation';
+import { Conversation, agentName, conversationWorking, handOffable, isCommandRequest, relativePath, where } from '../model/conversation';
 import { sessionFor } from '../common/SessionPage';
 import { MarkdownView } from '../common/MarkdownView';
 import { ChatImageView } from '../common/ChatImageView';
 import { ModelProvider, agentTakesProviders, effortName, providerServes } from '../model/usage';
 import { say } from '../model/words';
 import { Palette, Radius, Space } from '../common/Theme';
+
+interface ProviderOption {
+  id: string | null;
+  name: string;
+}
 
 interface AnswerOption {
   key: string;
@@ -34,6 +39,8 @@ struct ChatPage {
   @State open: string = '';
   @State planMode: string = '';
   @State picked: Map<string, string[]> = new Map<string, string[]>();
+  @State pickedFor: string = '';
+  @State planModeFor: string = '';
   @State optionsOpen: boolean = false;
   // Which list the options sheet shows: '' for the overview, else mode, model, effort or provider.
   @State picking: string = '';
@@ -41,6 +48,7 @@ struct ChatPage {
   private session: Session | null = null;
   private unsubscribe: (() => void) | null = null;
   private scroller: Scroller = new Scroller();
+  private pathStack: NavPathStack | null = null;
 
   aboutToAppear(): void {
     const session = sessionFor(this.getUIContext().getHostContext() as common.UIAbilityContext);
@@ -120,7 +128,7 @@ struct ChatPage {
     const approval = item.approval;
     if (session === null || approval === null) return;
     this.busy = option.key;
-    const plan = isPlanApproval(item) && option.decision !== 'deny' && this.planMode.length > 0 ? this.planMode : null;
+    const plan = isPlanApproval(item) && option.decision !== 'deny' ? this.shownPlanMode() : null;
     await session.respond(this.conversationId, approval.requestId, option.decision, option.choice, plan, null);
     this.busy = '';
   }
@@ -130,7 +138,7 @@ struct ChatPage {
     const question = item.question;
     if (session === null || question === null) return;
     this.busy = 'answers';
-    await session.respond(this.conversationId, question.requestId, 'allow', null, null, this.picked);
+    await session.respond(this.conversationId, question.requestId, 'allow', null, null, this.picks());
     this.picked = new Map<string, string[]>();
     this.busy = '';
   }
@@ -152,9 +160,29 @@ struct ChatPage {
     return allows.concat(denies);
   }
 
+  private shownPlanMode(): string | null {
+    const request = this.request();
+    const modes = request !== null && request.approval !== null ? request.approval.runModes : [];
+    if (this.planModeFor === this.requestId() && modes.indexOf(this.planMode) >= 0) return this.planMode;
+    return modes.length > 0 ? modes[0] : null;
+  }
+
+  private requestId(): string {
+    const request = this.request();
+    if (request === null) return '';
+    if (request.approval !== null) return request.approval.requestId;
+    return request.question !== null ? request.question.requestId : '';
+  }
+
+  // The answers picked so far, for the request on screen only.
+  private picks(): Map<string, string[]> {
+    return this.pickedFor === this.requestId() ? this.picked : new Map<string, string[]>();
+  }
+
   private toggle(entry: QuestionEntry, option: QuestionOption): void {
     const value = option.id ?? option.label;
-    const next = new Map<string, string[]>(this.picked);
+    const next = new Map<string, string[]>(this.picks());
+    this.pickedFor = this.requestId();
     const now = next.get(entry.id) ?? [];
     if (entry.multiSelect) next.set(entry.id, now.indexOf(value) >= 0 ? now.filter((each: string) => each !== value) : now.concat([value]));
     else next.set(entry.id, [value]);
@@ -162,14 +190,14 @@ struct ChatPage {
   }
 
   private chosen(entry: QuestionEntry, option: QuestionOption): boolean {
-    const now = this.picked.get(entry.id) ?? [];
+    const now = this.picks().get(entry.id) ?? [];
     return now.indexOf(option.id ?? option.label) >= 0;
   }
 
   private complete(item: ChatItem): boolean {
     const question = item.question;
     if (question === null) return false;
-    return question.questions.every((entry: QuestionEntry) => (this.picked.get(entry.id) ?? []).length > 0);
+    return question.questions.every((entry: QuestionEntry) => (this.picks().get(entry.id) ?? []).length > 0);
   }
 
   private subtitle(): string {
@@ -513,7 +541,7 @@ struct ChatPage {
   }
 
   @Builder
-  ApprovalDock(item: ChatItem) {
+  ApprovalDock() {
     Column({ space: Space.md }) {
       Text($r('app.string.needs_approval'))
         .fontSize(13)
@@ -521,21 +549,21 @@ struct ChatPage {
         .fontColor(Palette.waiting)
       Scroll() {
         Column({ space: Space.sm }) {
-          Text(isCommandRequest(item.approval!.tool) && item.approval!.detail !== null ? item.approval!.detail! : relativePath(item.approval!.title, this.roots()))
+          Text(isCommandRequest(this.request()!.approval!.tool) && this.request()!.approval!.detail !== null ? this.request()!.approval!.detail! : relativePath(this.request()!.approval!.title, this.roots()))
             .fontSize(16)
             .fontWeight(FontWeight.Medium)
             .fontColor(Palette.text)
             .width('100%')
-          if (isPlanApproval(item) && item.approval!.detail !== null) {
+          if (isPlanApproval(this.request()!) && this.request()!.approval!.detail !== null) {
             Column() {
-              MarkdownView({ text: item.approval!.detail! })
+              MarkdownView({ text: this.request()!.approval!.detail! })
             }
             .padding(Space.md)
             .borderRadius(Radius.md)
             .backgroundColor(Palette.codeBg)
             .width('100%')
-          } else if (isCommandRequest(item.approval!.tool)) {
-            Text(relativePath(item.approval!.title, this.roots()))
+          } else if (isCommandRequest(this.request()!.approval!.tool)) {
+            Text(relativePath(this.request()!.approval!.title, this.roots()))
               .fontSize(13)
               .fontFamily('monospace')
               .fontColor(Palette.text)
@@ -543,32 +571,33 @@ struct ChatPage {
               .borderRadius(Radius.sm)
               .backgroundColor(Palette.codeBg)
               .width('100%')
-          } else if (item.approval!.detail !== null) {
-            Text(relativePath(item.approval!.detail!, this.roots()))
+          } else if (this.request()!.approval!.detail !== null) {
+            Text(relativePath(this.request()!.approval!.detail!, this.roots()))
               .fontSize(13)
               .fontColor(Palette.textMuted)
               .width('100%')
           }
-          if (item.approval!.reason !== null) {
-            Text(item.approval!.reason!)
+          if (this.request()!.approval!.reason !== null) {
+            Text(this.request()!.approval!.reason!)
               .fontSize(13)
               .fontColor(Palette.textMuted)
               .width('100%')
           }
-          if (isPlanApproval(item) && item.approval!.runModes.length > 0 && this.operate()) {
+          if (isPlanApproval(this.request()!) && this.request()!.approval!.runModes.length > 0 && this.operate()) {
             Flex({ wrap: FlexWrap.Wrap }) {
-              ForEach(item.approval!.runModes, (mode: string) => {
+              ForEach(this.request()!.approval!.runModes, (mode: string) => {
                 Text(modeName(this.conversation() !== null ? this.conversation()!.agent : '', mode))
                   .fontSize(13)
-                  .fontColor(this.planMode === mode ? Palette.accent : Palette.text)
+                  .fontColor(this.shownPlanMode() === mode ? Palette.accent : Palette.text)
                   .padding({ left: Space.md, right: Space.md, top: 6, bottom: 6 })
                   .margin({ right: Space.sm, bottom: Space.sm })
                   .borderRadius(Radius.pill)
-                  .backgroundColor(this.planMode === mode ? Palette.accentSoft : Palette.raised)
+                  .backgroundColor(this.shownPlanMode() === mode ? Palette.accentSoft : Palette.raised)
                   .onClick(() => {
                     this.planMode = mode;
+                    this.planModeFor = this.requestId();
                   })
-              }, (mode: string) => `${mode}:${this.planMode}`)
+              }, (mode: string) => `${this.request()!.approval!.requestId}:${mode}:${this.shownPlanMode()}`)
             }
           }
         }
@@ -577,7 +606,7 @@ struct ChatPage {
       .scrollBar(BarState.Auto)
       if (this.operate()) {
         Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(this.answers(item), (option: AnswerOption, index: number) => {
+          ForEach(this.answers(this.request()!), (option: AnswerOption, index: number) => {
             Button(option.label)
               .opacity(this.busy === option.key ? 0.5 : 1)
               .fontSize(14)
@@ -586,9 +615,9 @@ struct ChatPage {
               .fontColor(index === 0 && option.decision !== 'deny' ? Palette.accentText : Palette.text)
               .margin({ right: Space.sm, bottom: Space.sm })
               .onClick(() => {
-                this.answer(item, option);
+                this.answer(this.request()!, option);
               })
-          }, (option: AnswerOption) => `${option.key}:${this.busy}`)
+          }, (option: AnswerOption) => `${this.request()!.approval!.requestId}:${option.key}:${this.busy}`)
         }
       } else {
         Text($r('app.string.view_only'))
@@ -605,7 +634,7 @@ struct ChatPage {
   }
 
   @Builder
-  QuestionDock(item: ChatItem) {
+  QuestionDock() {
     Column({ space: Space.md }) {
       Text($r('app.string.asks_you'))
         .fontSize(13)
@@ -613,7 +642,7 @@ struct ChatPage {
         .fontColor(Palette.waiting)
       Scroll() {
         Column({ space: Space.md }) {
-          ForEach(item.question!.questions, (entry: QuestionEntry) => {
+          ForEach(this.request()!.question!.questions, (entry: QuestionEntry) => {
             Column({ space: Space.sm }) {
               Text(entry.question)
                 .fontSize(16)
@@ -642,18 +671,18 @@ struct ChatPage {
                 })
               }, (option: QuestionOption) => `${entry.id}:${option.id ?? option.label}:${this.chosen(entry, option)}`)
             }
-          }, (entry: QuestionEntry) => entry.id)
+          }, (entry: QuestionEntry) => `${this.request()!.question!.requestId}:${entry.id}`)
         }
       }
       .constraintSize({ maxHeight: 360 })
       if (this.operate()) {
         Button($r('app.string.submit_answer'))
           .width('100%')
-          .enabled(this.busy.length === 0 && this.complete(item))
+          .enabled(this.busy.length === 0 && this.complete(this.request()!))
           .backgroundColor(Palette.accent)
           .fontColor(Palette.accentText)
           .onClick(() => {
-            this.submitAnswers(item);
+            this.submitAnswers(this.request()!);
           })
       } else {
         Text($r('app.string.view_only'))
@@ -697,6 +726,18 @@ struct ChatPage {
     return this.live().providers.filter((provider: ModelProvider) => providerServes(provider, agent));
   }
 
+  private currentProvider(): string | null {
+    const conversation = this.conversation();
+    return conversation === null ? null : conversation.modelProvider;
+  }
+
+  // The agent's own configuration first, then each provider that serves it.
+  private providerOptions(): ProviderOption[] {
+    const out: ProviderOption[] = [{ id: null, name: say('own_configuration') }];
+    for (const provider of this.providerChoices()) out.push({ id: provider.id, name: provider.name });
+    return out;
+  }
+
   private providerName(): string {
     const conversation = this.conversation();
     const id = conversation === null ? null : conversation.modelProvider;
@@ -710,6 +751,11 @@ struct ChatPage {
     const conversation = this.conversation();
     if (conversation === null) return true;
     return conversation.managed || conversation.starting || (conversation.sessionId !== null && conversation.turn !== 'idle');
+  }
+
+  private handOffOffered(): boolean {
+    const conversation = this.conversation();
+    return conversation !== null && this.live().canHandOff() && handOffable(conversation);
   }
 
   private showsProvider(): boolean {
@@ -737,20 +783,39 @@ struct ChatPage {
     });
   }
 
+  // What a row shows and whether it opens, read as it draws: a builder's arguments are taken once.
+  private optionValue(picking: string): string {
+    const stage = this.stage();
+    if (picking === 'provider') return this.providerName();
+    if (stage === null) return '';
+    if (picking === 'mode') return stage.permissionMode !== null ? modeName(this.agent(), stage.permissionMode) : '';
+    if (picking === 'model') {
+      const model = stage.models.find((each) => each.id === stage.model);
+      return model !== undefined ? model.label : stage.model ?? '';
+    }
+    return stage.effort !== null ? effortName(stage.effort) : say('agent_default');
+  }
+
+  private optionEnabled(picking: string): boolean {
+    if (picking === 'provider') return !this.providerLocked();
+    const stage = this.stage();
+    return picking !== 'mode' || (stage !== null && stage.permissionModes.length > 0);
+  }
+
   @Builder
-  OptionRow(title: Resource, value: string, picking: string, enabled: boolean) {
+  OptionRow(title: Resource, picking: string) {
     Row({ space: Space.md }) {
       Text(title)
         .fontSize(16)
         .fontColor(Palette.text)
-      Text(value)
+      Text(this.optionValue(picking))
         .fontSize(14)
         .fontColor(Palette.textMuted)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.End)
         .layoutWeight(1)
-      if (enabled) {
+      if (this.optionEnabled(picking)) {
         SymbolGlyph($r('sys.symbol.chevron_right'))
           .fontSize(14)
           .fontColor([Palette.text3])
@@ -758,9 +823,9 @@ struct ChatPage {
     }
     .width('100%')
     .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
-    .opacity(enabled ? 1 : 0.6)
+    .opacity(this.optionEnabled(picking) ? 1 : 0.6)
     .onClick(() => {
-      if (enabled) this.picking = picking;
+      if (this.optionEnabled(picking)) this.picking = picking;
     })
   }
 
@@ -798,9 +863,39 @@ struct ChatPage {
     Scroll() {
       Column({ space: Space.md }) {
         if (this.picking === '') {
+          if (this.handOffOffered()) {
+            Column() {
+              Row({ space: Space.md }) {
+                Column({ space: 2 }) {
+                  Text($r('app.string.agent'))
+                    .fontSize(16)
+                    .fontColor(Palette.text)
+                  Text($r('app.string.hand_off_action'))
+                    .fontSize(13)
+                    .fontColor(Palette.textMuted)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Text(agentName(this.agent()))
+                  .fontSize(14)
+                  .fontColor(Palette.textMuted)
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(14)
+                  .fontColor([Palette.text3])
+              }
+              .width('100%')
+              .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
+              .onClick(() => {
+                this.optionsOpen = false;
+                if (this.pathStack !== null) this.pathStack.pushPathByName('handoff', this.conversationId);
+              })
+            }
+            .borderRadius(Radius.lg)
+            .backgroundColor(Palette.surface)
+          }
           if (this.showsProvider()) {
             Column() {
-              this.OptionRow($r('app.string.provider'), this.providerName(), 'provider', !this.providerLocked())
+              this.OptionRow($r('app.string.provider'), 'provider')
             }
             .borderRadius(Radius.lg)
             .backgroundColor(Palette.surface)
@@ -813,13 +908,12 @@ struct ChatPage {
           }
           if (this.stage() !== null) {
             Column() {
-              this.OptionRow($r('app.string.permission_mode'), this.stage()!.permissionMode !== null ? modeName(this.agent(), this.stage()!.permissionMode!) : '', 'mode',
-                this.stage()!.permissionModes.length > 0)
+              this.OptionRow($r('app.string.permission_mode'), 'mode')
               if (this.stage()!.models.length > 0) {
-                this.OptionRow($r('app.string.model'), this.chip().split(' · ')[0], 'model', true)
+                this.OptionRow($r('app.string.model'), 'model')
               }
               if (this.efforts().length > 0) {
-                this.OptionRow($r('app.string.effort'), this.stage()!.effort !== null ? effortName(this.stage()!.effort!) : say('agent_default'), 'effort', true)
+                this.OptionRow($r('app.string.effort'), 'effort')
               }
             }
             .borderRadius(Radius.lg)
@@ -840,10 +934,9 @@ struct ChatPage {
                 this.Choice(effortName(effort), null, effort === this.stage()!.effort, () => this.pickOption('effort', effort))
               }, (effort: string) => `${effort}:${this.stage()!.effort}`)
             } else if (this.picking === 'provider') {
-              this.Choice(say('own_configuration'), null, this.conversation() !== null && this.conversation()!.modelProvider === null, () => this.pickProvider(null))
-              ForEach(this.providerChoices(), (provider: ModelProvider) => {
-                this.Choice(provider.name, null, this.conversation() !== null && this.conversation()!.modelProvider === provider.id, () => this.pickProvider(provider.id))
-              }, (provider: ModelProvider) => provider.id)
+              ForEach(this.providerOptions(), (option: ProviderOption) => {
+                this.Choice(option.name, null, option.id === this.currentProvider(), () => this.pickProvider(option.id))
+              }, (option: ProviderOption) => `${option.id ?? ''}:${this.currentProvider() ?? ''}`)
             }
           }
           .borderRadius(Radius.lg)
@@ -1026,10 +1119,10 @@ struct ChatPage {
         }
         Column({ space: Space.sm }) {
           if (this.request() !== null && this.request()!.approval !== null) {
-            this.ApprovalDock(this.request()!)
+            this.ApprovalDock()
           }
           if (this.request() !== null && this.request()!.question !== null) {
-            this.QuestionDock(this.request()!)
+            this.QuestionDock()
           }
           if (this.conversation()!.parentId !== null) {
             Text($r('app.string.delegated_hint'))
@@ -1052,6 +1145,9 @@ struct ChatPage {
     }
     .title(this.titleOf())
     .backgroundColor(Palette.bg)
+    .onReady((context: NavDestinationContext) => {
+      this.pathStack = context.pathStack;
+    })
   }
 
   private titleOf(): NavDestinationCommonTitle {

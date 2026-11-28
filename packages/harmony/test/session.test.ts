@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AgentUsage, ChatItem, Conversation, ModelProvider, RpcParams } from '@antumi/protocol'
+import type { AgentUsage, ChatItem, Conversation, Environment, ModelProvider, RpcParams } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Rejection } from '../../core/src/rejection'
 import { Session, type SessionStore } from '../entry/src/main/ets/session/session'
@@ -18,6 +18,20 @@ const STAGE = '0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f'
 // A picture a little over two chunks long, every byte value in it.
 const PICTURE = Uint8Array.from({ length: 512 * 1024 * 2 + 1000 }, (_, index) => (index * 7 + 3) % 256)
 const PICTURE_ID = `${'ab'.repeat(32)}.png`
+const NEW_ID = '7b2c0d63-4f1e-4e7b-8c8f-3d9e5f6a7b8c'
+// What the computer has installed: two agents ready, one signed out, one missing, one broken.
+const ENVIRONMENT: Environment = {
+  checks: [
+    { tool: 'git', status: 'ok', version: '2', path: '/usr/bin/git', signedIn: null },
+    { tool: 'claude', status: 'ok', version: '2', path: '/bin/claude', signedIn: true },
+    { tool: 'codex', status: 'ok', version: '1', path: '/bin/codex', signedIn: null },
+    { tool: 'cursor', status: 'ok', version: '1', path: '/bin/cursor', signedIn: false },
+    { tool: 'gemini', status: 'missing', version: null, path: null, signedIn: null },
+    { tool: 'kimi', status: 'ok', version: '0', path: '/bin/kimi', signedIn: true, problem: 'incompatible-version' }
+  ],
+  searchPath: [],
+  checkedAt: 1
+}
 const PROVIDER: ModelProvider = {
   id: 'custom-942a7d', name: '自用', preset: 'custom', anthropic: { baseUrl: 'https://relay.example/v1', auth: 'api_key', env: {} }, openai: null,
   models: [{ id: 'opus', label: 'Opus', contextWindow: null, maxOutput: null, efforts: [] }], defaultModel: 'opus', smallModel: 'opus',
@@ -87,6 +101,8 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
   let answered: RpcParams<'conversations.respond'>[]
   let reads: number[]
   let switched: Array<string | null>
+  let steps: string[]
+  let catalogs: string[]
   const sessions: Session[] = []
 
   function session(store: SessionStore = new MemoryStore()): Session {
@@ -112,20 +128,24 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     answered = []
     reads = []
     switched = []
+    steps = []
+    catalogs = []
     const implemented: Partial<RpcHandlers> = {
       'conversations.list': () => [held],
       'conversations.watchChat': () => ({ items: ITEMS, before: null }),
       'conversations.unwatchChat': () => ({ ok: true }),
       'conversations.send': (params) => {
         sent.push(params)
+        steps.push(`send ${params.id}`)
         return { ok: true }
       },
       'conversations.respond': (params) => {
         answered.push(params)
         return { ok: true }
       },
-      'conversations.continue': () => {
-        held = conversation({ sessionId: 'session-2' })
+      'conversations.continue': ({ id }) => {
+        steps.push(`continue ${id}`)
+        held = conversation({ ...held, id, sessionId: 'session-2' })
         return held
       },
       'modelProviders.list': () => [PROVIDER],
@@ -133,6 +153,23 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
       'conversations.setModelProvider': ({ modelProvider }) => {
         switched.push(modelProvider)
         held = conversation({ modelProvider })
+        return held
+      },
+      'projects.recent': () => ['/Users/me/web', '/Users/me/api'],
+      'projects.branches': ({ path }) => ({ path, git: path === '/Users/me/web', branch: null, changes: 0, refs: [], elsewhere: {}, sharedWith: [] }),
+      'system.environment': () => ENVIRONMENT,
+      'conversations.chatCatalog': ({ agent, modelProvider }) => {
+        catalogs.push(`${agent}:${modelProvider ?? ''}`)
+        return agent === 'codex' ? { models: [{ id: 'gpt', label: 'GPT', description: null, efforts: ['low', 'high'], isDefault: true }] } : null
+      },
+      'conversations.create': (params) => {
+        steps.push(`create ${JSON.stringify(params)}`)
+        held = conversation({ id: NEW_ID, agent: params.agent, projectPaths: params.projectPaths, sessionId: null })
+        return held
+      },
+      'conversations.handoff': (params) => {
+        steps.push(`handoff ${JSON.stringify(params)}`)
+        held = conversation({ agent: params.agent })
         return held
       },
       'attachments.stat': ({ id }) => {
@@ -326,6 +363,44 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     sessions.push(reopened)
     reopened.boot()
     expect(reopened.locked).toBe(true)
+  })
+
+  it('offers the agents the computer can run, and starts a conversation the way the desktop does', async () => {
+    const phone = session()
+    await paired(phone)
+    expect(await phone.recentProjects()).toEqual(['/Users/me/web', '/Users/me/api'])
+    // Signed in, or not known to need it; not signed out, missing or broken.
+    expect(await phone.readyAgents()).toEqual(['claude', 'codex'])
+    expect(await phone.isGitProject('/Users/me/web')).toBe(true)
+    expect(await phone.isGitProject('/Users/me/api')).toBe(false)
+    const models = await phone.agentModels('codex', null)
+    expect(models).toMatchObject([{ id: 'gpt', efforts: ['low', 'high'], isDefault: true }])
+    expect(await phone.agentModels('claude', 'custom-942a7d')).toBeNull()
+    expect(catalogs).toEqual(['codex:', 'claude:custom-942a7d'])
+    const id = await phone.startConversation({
+      agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, text: 'fix the login',
+      permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null
+    })
+    expect(id).toBe(NEW_ID)
+    await until(() => (sent.length === 1 ? true : undefined))
+    expect(steps).toEqual([
+      `create ${JSON.stringify({ agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, allowBypass: true, permissionMode: 'acceptEdits', deferStart: true, model: 'gpt' })}`,
+      `continue ${NEW_ID}`,
+      `send ${NEW_ID}`
+    ])
+    expect(sent[0]).toMatchObject({ id: NEW_ID, text: 'fix the login', queue: true })
+    expect(phone.conversations.get(NEW_ID)).toMatchObject({ agent: 'codex', sessionId: 'session-2' })
+  })
+
+  it('hands a conversation to another agent with a note, stopping the running one when asked', async () => {
+    const phone = session()
+    await paired(phone)
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    // The test computer does not say it takes handoffs from a phone.
+    expect(phone.canHandOff()).toBe(false)
+    expect(await phone.handOff(ID, { agent: 'codex', note: 'go on', stopRunning: true, permissionMode: 'ask', modelProvider: null, model: null, effort: null })).toBe(true)
+    expect(steps).toEqual([`handoff ${JSON.stringify({ id: ID, agent: 'codex', note: 'go on', stopRunning: true, allowBypass: true, permissionMode: 'ask', model: null, effort: null })}`])
+    expect(phone.conversations.get(ID)?.agent).toBe('codex')
   })
 
   it('tells a pairing code from anything else', async () => {

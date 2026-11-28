@@ -5,12 +5,9 @@ import { ChatRow, chatRows } from '../model/chat-rows';
 import { CONTEXT_COMPACTED, decisionText, diffCounts, exitCode, isPlanApproval, modeName, readableNotice, resolutionText, runSummary,
   toolLabel, toolStatus, turnText, usageLimitText } from '../model/chat-text';
 import { Conversation, agentName, conversationWorking, isCommandRequest, relativePath, where } from '../model/conversation';
-import { VIEW_ONLY, sessionFor } from '../common/SessionPage';
+import { sessionFor } from '../common/SessionPage';
+import { say } from '../model/words';
 import { Palette, Radius, Space } from '../common/Theme';
-
-class ChatParams {
-  id: string = '';
-}
 
 interface AnswerOption {
   key: string;
@@ -19,9 +16,13 @@ interface AnswerOption {
   choice: string | null;
 }
 
+@Builder
+export function ChatBuilder(name: string, param: Object) {
+  ChatPage({ conversationId: typeof param === 'string' ? param : '' })
+}
+
 // One conversation: its messages and the agent's work as they stream in, the request it waits on
 // docked above the input, and the input itself while this phone may operate.
-@Entry
 @Component
 struct ChatPage {
   @State version: number = 0;
@@ -30,14 +31,12 @@ struct ChatPage {
   @State open: string = '';
   @State planMode: string = '';
   @State picked: Map<string, string[]> = new Map<string, string[]>();
-  private conversationId: string = '';
+  conversationId: string = '';
   private session: Session | null = null;
   private unsubscribe: (() => void) | null = null;
   private scroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
-    const params = this.getUIContext().getRouter().getParams() as ChatParams;
-    this.conversationId = params.id;
     const session = sessionFor(this.getUIContext().getHostContext() as common.UIAbilityContext);
     this.session = session;
     this.unsubscribe = session.subscribe(() => {
@@ -167,40 +166,13 @@ struct ChatPage {
     return question.questions.every((entry: QuestionEntry) => (this.picked.get(entry.id) ?? []).length > 0);
   }
 
-  @Builder
-  Header() {
-    Row({ space: Space.sm }) {
-      SymbolGlyph($r('sys.symbol.chevron_left'))
-        .fontSize(22)
-        .fontColor([Palette.text])
-        .onClick(() => this.getUIContext().getRouter().back())
-      Column({ space: 2 }) {
-        Text(this.conversation() !== null && this.conversation()!.title.length > 0 ? this.conversation()!.title : '未命名会话')
-          .fontSize(17)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Palette.text)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.subtitle())
-          .fontSize(12)
-          .fontColor(Palette.textMuted)
-          .maxLines(1)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .height(56)
-    .padding({ left: Space.md, right: Space.md })
-  }
-
   private subtitle(): string {
     const conversation = this.conversation();
     if (conversation === null) return '';
     const stage = this.stage();
     const used = stage !== null ? stage.contextUsed : conversation.contextUsed;
     const window = stage !== null ? stage.contextWindow : conversation.contextWindow;
-    const context = used !== null && window !== null && window > 0 ? ` · 上下文 ${Math.round(Math.min(1, used / window) * 100)}%` : '';
+    const context = used !== null && window !== null && window > 0 ? ` · ${say('context_use', Math.round(Math.min(1, used / window) * 100))}` : '';
     return `${where(conversation)}${context}`;
   }
 
@@ -217,7 +189,7 @@ struct ChatPage {
         .backgroundColor(Palette.userBubble)
         .constraintSize({ maxWidth: '86%' })
       if (item.images.length > 0) {
-        Text(`${item.images.length} 张图片，在电脑上查看`)
+        Text($r('app.string.images_on_computer', item.images.length))
           .fontSize(12)
           .fontColor(Palette.text3)
       }
@@ -227,7 +199,7 @@ struct ChatPage {
             .fontSize(12)
             .fontColor(this.delivery(item)!.phase === 'failed' ? Palette.danger : Palette.textMuted)
           if (this.delivery(item)!.phase === 'failed' && this.operate()) {
-            Text('恢复到输入框')
+            Text($r('app.string.restore_message'))
               .fontSize(12)
               .fontColor(Palette.accent)
               .onClick(() => {
@@ -237,7 +209,7 @@ struct ChatPage {
           }
         }
       } else if (item.delivery === 'undelivered') {
-        Text('发送未确认，请先检查聊天记录再重发')
+        Text($r('app.string.message_failed'))
           .fontSize(12)
           .fontColor(Palette.danger)
       }
@@ -251,7 +223,7 @@ struct ChatPage {
   }
 
   private deliveryText(delivery: Delivery): string {
-    const phase = delivery.phase === 'sending' ? '发送中…' : delivery.phase === 'sent' ? '已发送' : '发送未确认，请先检查聊天记录再重发';
+    const phase = delivery.phase === 'sending' ? say('message_sending') : delivery.phase === 'sent' ? say('message_sent') : say('message_failed');
     return delivery.error !== null ? `${phase} · ${delivery.error}` : phase;
   }
 
@@ -284,10 +256,11 @@ struct ChatPage {
             .width(16)
             .height(16)
             .color(Palette.text3)
+            .accessibilityText($r('app.string.working'))
         } else if (toolStatus(tool) === 'denied') {
-          Text('已拒绝').fontSize(12).fontColor(Palette.textMuted)
+          Text($r('app.string.tool_denied')).fontSize(12).fontColor(Palette.textMuted)
         } else if (toolStatus(tool) === 'interrupted') {
-          Text('已中断').fontSize(12).fontColor(Palette.textMuted)
+          Text($r('app.string.tool_interrupted')).fontSize(12).fontColor(Palette.textMuted)
         }
       }
       .width('100%')
@@ -362,6 +335,8 @@ struct ChatPage {
           }
         }
         .width('100%')
+        .accessibilityGroup(true)
+        .accessibilityDescription(this.open === row.key ? $r('app.string.collapse') : $r('app.string.expand'))
         .onClick(() => {
           this.open = this.open === row.key ? '' : row.key;
         })
@@ -391,7 +366,7 @@ struct ChatPage {
         .width('100%')
     } else if (item.kind === 'reasoning') {
       Column({ space: Space.xs }) {
-        Text(this.open === item.id ? '思考 ▾' : '思考 ▸')
+        Text(`${say('thinking')} ${this.open === item.id ? '▾' : '▸'}`)
           .fontSize(13)
           .fontColor(Palette.text3)
         if (this.open === item.id) {
@@ -442,7 +417,7 @@ struct ChatPage {
         .width('100%')
     } else if (item.notice !== null) {
       if (item.text === CONTEXT_COMPACTED) {
-        Text('—— 上下文已压缩 ——')
+        Text(`—— ${say('context_compacted')} ——`)
           .fontSize(12)
           .fontColor(Palette.text3)
           .textAlign(TextAlign.Center)
@@ -455,7 +430,7 @@ struct ChatPage {
             .copyOption(CopyOptions.LocalDevice)
             .width('100%')
           if (item.notice.retry && this.operate()) {
-            Button(item.notice.retryStops ? '停止并重试' : '重新连接并重试')
+            Button(item.notice.retryStops ? $r('app.string.stop_and_retry') : $r('app.string.reconnect_and_retry'))
               .fontSize(13)
               .backgroundColor(Palette.raised)
               .fontColor(Palette.text)
@@ -474,7 +449,7 @@ struct ChatPage {
         .width('100%')
     } else if (item.kind === 'todos') {
       Column({ space: Space.xs }) {
-        Text(`待办 ${item.todos.filter((todo) => todo.status === 'completed').length}/${item.todos.length}`)
+        Text($r('app.string.todos_progress', item.todos.filter((todo) => todo.status === 'completed').length, item.todos.length))
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(Palette.text)
@@ -508,7 +483,7 @@ struct ChatPage {
           .width(18)
           .height(18)
           .color(Palette.textMuted)
-        Text(this.conversation() !== null && this.conversation()!.doing !== null ? this.conversation()!.doing! : '正在工作…')
+        Text(this.conversation() !== null && this.conversation()!.doing !== null ? this.conversation()!.doing! : say('working'))
           .fontSize(13)
           .fontColor(Palette.textMuted)
           .maxLines(1)
@@ -526,7 +501,7 @@ struct ChatPage {
   @Builder
   ApprovalDock(item: ChatItem) {
     Column({ space: Space.md }) {
-      Text('等你确认')
+      Text($r('app.string.needs_approval'))
         .fontSize(13)
         .fontWeight(FontWeight.Bold)
         .fontColor(Palette.waiting)
@@ -590,7 +565,8 @@ struct ChatPage {
       if (this.operate()) {
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.options(item), (option: AnswerOption, index: number) => {
-            Button(this.busy === option.key ? '…' : option.label)
+            Button(option.label)
+              .opacity(this.busy === option.key ? 0.5 : 1)
               .fontSize(14)
               .enabled(this.busy.length === 0)
               .backgroundColor(index === 0 && option.decision !== 'deny' ? Palette.accent : Palette.raised)
@@ -602,7 +578,7 @@ struct ChatPage {
           }, (option: AnswerOption) => `${option.key}:${this.busy}`)
         }
       } else {
-        Text(VIEW_ONLY)
+        Text($r('app.string.view_only'))
           .fontSize(13)
           .fontColor(Palette.textMuted)
       }
@@ -618,7 +594,7 @@ struct ChatPage {
   @Builder
   QuestionDock(item: ChatItem) {
     Column({ space: Space.md }) {
-      Text('在问你')
+      Text($r('app.string.asks_you'))
         .fontSize(13)
         .fontWeight(FontWeight.Bold)
         .fontColor(Palette.waiting)
@@ -658,7 +634,7 @@ struct ChatPage {
       }
       .constraintSize({ maxHeight: 360 })
       if (this.operate()) {
-        Button(this.busy === 'answers' ? '…' : '提交回答')
+        Button($r('app.string.submit_answer'))
           .width('100%')
           .enabled(this.busy.length === 0 && this.complete(item))
           .backgroundColor(Palette.accent)
@@ -667,7 +643,7 @@ struct ChatPage {
             this.submitAnswers(item);
           })
       } else {
-        Text(VIEW_ONLY)
+        Text($r('app.string.view_only'))
           .fontSize(13)
           .fontColor(Palette.textMuted)
       }
@@ -685,7 +661,7 @@ struct ChatPage {
     Column({ space: Space.sm }) {
       if (this.stage() !== null && this.stage()!.queue.length > 0) {
         Column({ space: Space.xs }) {
-          Text(`排队中 · ${this.stage()!.queue.length} 条，回合结束后依次发送`)
+          Text($r('app.string.queued_messages', this.stage()!.queue.length))
             .fontSize(12)
             .fontColor(Palette.textMuted)
           ForEach(this.stage()!.queue, (entry: Queued) => {
@@ -696,7 +672,7 @@ struct ChatPage {
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
-              Text('取消')
+              Text($r('app.string.cancel'))
                 .fontSize(13)
                 .fontColor(Palette.accent)
                 .onClick(() => {
@@ -709,7 +685,7 @@ struct ChatPage {
         .width('100%')
       }
       Row({ space: Space.sm }) {
-        TextArea({ text: this.draft, placeholder: this.working() ? '回合结束后发送…' : '发消息…' })
+        TextArea({ text: this.draft, placeholder: this.working() ? $r('app.string.queue_placeholder') : $r('app.string.message_placeholder') })
           .fontSize(16)
           .fontColor(Palette.text)
           .backgroundColor(Color.Transparent)
@@ -727,6 +703,7 @@ struct ChatPage {
           .width(38)
           .height(38)
           .backgroundColor(Palette.text)
+          .accessibilityText($r('app.string.stop'))
           .onClick(() => {
             this.live().interrupt(this.conversationId);
           })
@@ -738,6 +715,7 @@ struct ChatPage {
           }
           .width(38)
           .height(38)
+          .accessibilityText($r('app.string.send'))
           .enabled(this.draft.trim().length > 0)
           .backgroundColor(this.draft.trim().length > 0 ? Palette.accent : Palette.sunken)
           .onClick(() => this.send())
@@ -761,10 +739,10 @@ struct ChatPage {
   }
 
   build() {
+    NavDestination() {
     Column() {
-      this.Header()
       if (this.conversation() === null) {
-        Text('没有这个会话。')
+        Text($r('app.string.no_such_conversation'))
           .fontSize(14)
           .fontColor(Palette.textMuted)
           .padding(Space.xl)
@@ -772,7 +750,7 @@ struct ChatPage {
         List({ space: Space.md, scroller: this.scroller }) {
           if (this.chat() !== null && this.chat()!.before !== null) {
             ListItem() {
-              Text('加载更早的消息')
+              Text($r('app.string.load_older'))
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Palette.text)
@@ -812,13 +790,13 @@ struct ChatPage {
             this.QuestionDock(this.request()!)
           }
           if (this.conversation()!.parentId !== null) {
-            Text('这是委派出去的会话，回到发起它的会话里继续。')
+            Text($r('app.string.delegated_hint'))
               .fontSize(13)
               .fontColor(Palette.textMuted)
           } else if (this.operate()) {
             this.Composer()
           } else if (this.live().access() === 'view') {
-            Text(VIEW_ONLY)
+            Text($r('app.string.view_only'))
               .fontSize(13)
               .fontColor(Palette.textMuted)
           }
@@ -829,6 +807,14 @@ struct ChatPage {
     }
     .width('100%')
     .height('100%')
+    }
+    .title(this.titleOf())
     .backgroundColor(Palette.bg)
+  }
+
+  private titleOf(): NavDestinationCommonTitle {
+    const conversation = this.conversation();
+    const main = conversation !== null && conversation.title.length > 0 ? conversation.title : say('untitled');
+    return { main: main, sub: this.subtitle() };
   }
 }

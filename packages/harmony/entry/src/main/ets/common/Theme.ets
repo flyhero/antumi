@@ -1,26 +1,26 @@
 // The phone's look, as the Android app's theme.ts: quiet neutrals, one warm accent for actions,
-// colour for state. Light only for now; the dark values come with a dark resource set.
+// colour for state. Colours are resources, base and dark, so the app follows the system's mode.
 export class Palette {
-  static readonly bg: string = '#F5F5F3';
-  static readonly surface: string = '#FFFFFF';
-  static readonly raised: string = '#EFEFEC';
-  static readonly sunken: string = '#E8E8E4';
-  static readonly border: string = 'rgba(17, 17, 17, 0.08)';
-  static readonly text: string = '#141414';
-  static readonly textMuted: string = '#6B6B6B';
-  static readonly text3: string = '#A0A09C';
-  static readonly accent: string = '#C2542D';
-  static readonly accentText: string = '#FFFFFF';
-  static readonly accentSoft: string = 'rgba(194, 84, 45, 0.10)';
-  static readonly waiting: string = '#C27B0A';
-  static readonly waitingSoft: string = 'rgba(214, 140, 18, 0.12)';
-  static readonly running: string = '#2F6FE4';
-  static readonly runningSoft: string = 'rgba(47, 111, 228, 0.10)';
-  static readonly success: string = '#2E9B5A';
-  static readonly danger: string = '#D14343';
-  static readonly dangerSoft: string = 'rgba(209, 67, 67, 0.10)';
-  static readonly userBubble: string = '#ECEBE7';
-  static readonly codeBg: string = 'rgba(17, 17, 17, 0.05)';
+  static readonly bg: Resource = $r('app.color.bg');
+  static readonly surface: Resource = $r('app.color.surface');
+  static readonly raised: Resource = $r('app.color.raised');
+  static readonly sunken: Resource = $r('app.color.sunken');
+  static readonly border: Resource = $r('app.color.border');
+  static readonly text: Resource = $r('app.color.text');
+  static readonly textMuted: Resource = $r('app.color.text_muted');
+  static readonly text3: Resource = $r('app.color.text3');
+  static readonly accent: Resource = $r('app.color.accent');
+  static readonly accentText: Resource = $r('app.color.accent_text');
+  static readonly accentSoft: Resource = $r('app.color.accent_soft');
+  static readonly waiting: Resource = $r('app.color.waiting');
+  static readonly waitingSoft: Resource = $r('app.color.waiting_soft');
+  static readonly running: Resource = $r('app.color.running');
+  static readonly runningSoft: Resource = $r('app.color.running_soft');
+  static readonly success: Resource = $r('app.color.success');
+  static readonly danger: Resource = $r('app.color.danger');
+  static readonly dangerSoft: Resource = $r('app.color.danger_soft');
+  static readonly userBubble: Resource = $r('app.color.user_bubble');
+  static readonly codeBg: Resource = $r('app.color.code_bg');
 }
 
 export class Space {

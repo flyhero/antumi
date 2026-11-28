@@ -1,23 +1,26 @@
 import type { ChatItem, ToolCall, TurnEnd, UsageLimit } from './chat'
+import { resourceKey, say, sayIfKnown } from './words'
 
 // The chat's words, as the Android app puts them (packages/mobile/src/chat-text.ts and
-// tool-labels.ts), in Chinese only for now.
+// tool-labels.ts); the words themselves are string resources.
 
+// Each agent's own tool names, by the resource that names them; an unknown one shows as named.
 const TOOL_NAMES: Record<string, string> = {
-  Bash: '命令', commandExecution: '命令', Monitor: '监视', Read: '读取', imageView: '查看图片', imageGeneration: '生成图片',
-  Write: '写入', Edit: '编辑', MultiEdit: '编辑', NotebookEdit: '编辑笔记本', fileChange: '修改文件', mcpToolCall: 'MCP 工具',
-  Grep: '搜索', Glob: '查找文件', WebFetch: '读取网页', WebSearch: '搜索网页', webSearch: '搜索网页', Task: '子 Agent', Agent: '子 Agent',
-  spawnAgent: '子 Agent', TodoWrite: '待办', ExitPlanMode: '计划', browser_host: '打开网站',
-  read: '读取', search: '搜索', fetch: '读取网页', delete: '删除文件', move: '移动文件', think: '思考'
+  Bash: 'command', commandExecution: 'command', Monitor: 'monitor', Read: 'read', imageView: 'view_image', imageGeneration: 'generate_image',
+  Write: 'write', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit_notebook', fileChange: 'modify_files', mcpToolCall: 'mcp_tool',
+  Grep: 'search', Glob: 'find_files', WebFetch: 'read_page', WebSearch: 'search_web', webSearch: 'search_web', Task: 'sub_agent', Agent: 'sub_agent',
+  spawnAgent: 'sub_agent', TodoWrite: 'todos', ExitPlanMode: 'plan', browser_host: 'open_website',
+  read: 'read', search: 'search', fetch: 'read_page', delete: 'delete_file', move: 'move_file', think: 'think'
 }
 
 // Antumi's own tools, by the name after its MCP server.
 const ANTUMI_TOOLS: Record<string, string> = {
-  show_preview: '预览', browser_bookmarks: '查找收藏', user_todo_list: '查看待办', user_todo_add: '记下待办', user_todo_check: '勾掉待办',
-  history_list: '查看 Antumi 记录', history_read: '读取 Antumi 记录', terminal_run: '在终端运行', terminal_read: '读终端', terminal_stop: '停终端',
-  browser_navigate: '打开页面', browser_snapshot: '页面快照', browser_screenshot: '截图', browser_click: '点击', browser_type: '输入',
-  browser_press: '按键', browser_hover: '悬停', browser_scroll: '滚动', browser_select: '选择', browser_wait: '等待', browser_tabs: '标签页',
-  browser_console: '控制台', browser_upload: '上传文件', browser_downloads: '查看下载'
+  show_preview: 'preview', browser_bookmarks: 'find_bookmarks', user_todo_list: 'list_todos', user_todo_add: 'add_todo', user_todo_check: 'check_todo',
+  history_list: 'view_records', history_read: 'read_records', terminal_run: 'run_in_terminal', terminal_read: 'read_terminal', terminal_stop: 'stop_terminal',
+  browser_navigate: 'browser_navigate', browser_snapshot: 'browser_snapshot', browser_screenshot: 'browser_screenshot', browser_click: 'browser_click',
+  browser_type: 'browser_type', browser_press: 'browser_press', browser_hover: 'browser_hover', browser_scroll: 'browser_scroll',
+  browser_select: 'browser_select', browser_wait: 'browser_wait', browser_tabs: 'browser_tabs', browser_console: 'browser_console',
+  browser_upload: 'browser_upload', browser_downloads: 'browser_downloads'
 }
 
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/
@@ -29,11 +32,11 @@ function antumiToolName(name: string): string | null {
 }
 
 export function toolLabel(tool: ToolCall): string {
-  if (tool.name === 'antumi_terminal_run') return '在终端运行'
+  if (tool.name === 'antumi_terminal_run') return say('tool_run_in_terminal')
   const own = antumiToolName(tool.name)
-  if (own !== null && ANTUMI_TOOLS[own] !== undefined) return ANTUMI_TOOLS[own]
+  if (own !== null && ANTUMI_TOOLS[own] !== undefined) return say(`tool_${ANTUMI_TOOLS[own]}`)
   const known = TOOL_NAMES[tool.name]
-  if (known !== undefined) return known
+  if (known !== undefined) return say(`tool_${known}`)
   if (tool.displayName !== null) return tool.displayServer !== null ? `${tool.displayServer} · ${tool.displayName}` : tool.displayName
   const mcp = MCP_TOOL.exec(tool.name)
   if (mcp !== null && mcp[1] !== undefined && mcp[2] !== undefined) return `${mcp[1].replace(/^claude_ai_/, '').replace(/_/g, ' ')} · ${mcp[2]}`
@@ -76,8 +79,13 @@ const RUN_KIND: Record<string, string> = {
   Read: 'read', read: 'read', Grep: 'search', Glob: 'search', WebSearch: 'search', webSearch: 'search', search: 'search',
   Bash: 'command', commandExecution: 'command', WebFetch: 'fetch', fetch: 'fetch'
 }
-const RUN_WORDS: Record<string, string> = {
-  read: '读取 {count} 个文件', search: '搜索 {count} 次', command: '运行 {count} 个命令', fetch: '读取 {count} 个网页', browser: '浏览器操作 {count} 次'
+function runWords(kind: string, count: number): string | null {
+  if (kind === 'read') return say('run_read', count)
+  if (kind === 'search') return say('run_search', count)
+  if (kind === 'command') return say('run_command', count)
+  if (kind === 'fetch') return say('run_fetch', count)
+  if (kind === 'browser') return say('run_browser', count)
+  return null
 }
 
 // What a run of calls did, counted by kind in the order each kind first came up.
@@ -96,10 +104,9 @@ export function runSummary(tools: ToolCall[]): string {
     counts.set(kind, (counts.get(kind) ?? 0) + 1)
   }
   return order.map((kind: string) => {
-    const count = String(counts.get(kind) ?? 0)
-    const words = RUN_WORDS[kind]
-    return words !== undefined ? words.replace('{count}', count) : `${labels.get(kind) ?? ''} ${count} 次`
-  }).join('，')
+    const count = counts.get(kind) ?? 0
+    return runWords(kind, count) ?? say('run_times', labels.get(kind) ?? '', count)
+  }).join(say('list_separator'))
 }
 
 export function formatTokens(count: number): string {
@@ -111,11 +118,11 @@ export function formatTokens(count: number): string {
 
 export function workedFor(durationMs: number): string {
   const seconds = Math.max(1, Math.round(durationMs / 1000))
-  if (seconds < 60) return `${seconds} 秒`
+  if (seconds < 60) return say('duration_seconds', seconds)
   const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return seconds % 60 !== 0 ? `${minutes} 分 ${seconds % 60} 秒` : `${minutes} 分钟`
+  if (minutes < 60) return seconds % 60 !== 0 ? say('duration_minutes_seconds', minutes, seconds % 60) : say('duration_minutes', minutes)
   const hours = Math.floor(minutes / 60)
-  return minutes % 60 !== 0 ? `${hours} 小时 ${minutes % 60} 分` : `${hours} 小时`
+  return minutes % 60 !== 0 ? say('duration_hours_minutes', hours, minutes % 60) : say('duration_hours', hours)
 }
 
 function sameDay(a: Date, b: Date): boolean {
@@ -127,43 +134,46 @@ export function clock(at: number, now: number): string {
   const date = new Date(at)
   const minutes = String(date.getMinutes())
   const time = `${date.getHours()}:${minutes.length < 2 ? '0' + minutes : minutes}`
-  return sameDay(date, new Date(now)) ? time : `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
+  return sameDay(date, new Date(now)) ? time : `${say('month_day', date.getMonth() + 1, date.getDate())}${time}`
 }
 
 // Claude Code once said when a usage limit lifts only as epoch seconds after a bar.
 export function readableNotice(text: string, now: number): string {
   return text.replace(/Claude AI usage limit reached\|(\d{10})/g, (_match: string, seconds: string) => {
-    return `Claude 的用量到了上限，${clock(Number(seconds) * 1000, now)} 恢复`
+    return say('claude_usage_limit', clock(Number(seconds) * 1000, now))
   })
 }
 
 // How a turn ended, how long it ran and what it took.
 export function turnText(turn: TurnEnd, now: number): string {
   let tokens = ''
-  if (turn.total !== null) tokens = ` · 总 ${formatTokens(turn.total)} tokens`
+  if (turn.total !== null) tokens = say('total_tokens', formatTokens(turn.total))
   else if (turn.input !== null && turn.output !== null) tokens = ` · ↑ ${formatTokens(turn.input)} ↓ ${formatTokens(turn.output)}`
   const took = (turn.durationMs !== null ? ` · ${workedFor(turn.durationMs)}` : '') + tokens
-  const why = !turn.resumed ? '' : turn.resumedBy === 'command' ? '后台命令结束后继续，' : turn.resumedBy === 'subagent' ? '子 Agent 回来后继续，' : '自动继续，'
+  const why = !turn.resumed ? '' : turn.resumedBy === 'command' ? say('resumed_after_command') : turn.resumedBy === 'subagent' ? say('resumed_after_subagent') : say('auto_resumed')
   const error = turn.error !== null && turn.error.length > 0 ? `：${readableNotice(turn.error, now)}` : ''
-  if (turn.state === 'completed') return `${why}完成${took}`
-  return `${why}${turn.state === 'interrupted' ? '已中断' : '失败'}${took}${error}`
+  if (turn.state === 'completed') return say('turn_completed', why, took)
+  return turn.state === 'interrupted' ? say('turn_interrupted', why, took, error) : say('turn_failed', why, took, error)
 }
 
 export function usageLimitText(limit: UsageLimit, now: number): string {
-  if (limit.status === 'retrying') return '额度已用完 · 正在继续…'
-  if (limit.status === 'continued') return limit.continuedAt === null ? '额度已用完 · 已继续' : `额度已用完 · 已于${clock(limit.continuedAt, now)} 继续`
-  if (limit.status === 'waiting' && limit.autoContinue && limit.continueAt !== null) return `额度已用完 · 将在${clock(limit.continueAt, now)} 自动继续`
-  if (limit.resetsAt !== null && limit.resetsAt <= now) return '额度已恢复'
-  return limit.resetsAt === null ? '额度已用完' : `额度已用完 · ${clock(limit.resetsAt, now)} 恢复`
+  if (limit.status === 'retrying') return say('usage_limit_resuming')
+  if (limit.status === 'continued') return limit.continuedAt === null ? say('usage_limit_resumed') : say('usage_limit_resumed_at', clock(limit.continuedAt, now))
+  if (limit.status === 'waiting' && limit.autoContinue && limit.continueAt !== null) return say('usage_limit_auto_at', clock(limit.continueAt, now))
+  if (limit.resetsAt !== null && limit.resetsAt <= now) return say('usage_limit_restored')
+  return limit.resetsAt === null ? say('usage_limit_exhausted') : say('usage_limit_resets', clock(limit.resetsAt, now))
 }
 
 export function decisionText(decision: string): string {
-  return decision === 'allow' ? '允许' : decision === 'allowForSession' ? '本会话都允许' : '拒绝'
+  return decision === 'allow' ? say('allow') : decision === 'allowForSession' ? say('allow_for_session') : say('deny')
 }
 
 export function resolutionText(resolution: string | null): string {
-  if (resolution === null) return '等你'
-  return resolution === 'allowed' ? '已允许' : resolution === 'allowedForSession' ? '本会话都允许' : resolution === 'denied' ? '已拒绝' : resolution === 'answered' ? '已回答' : '已取消'
+  if (resolution === null) return say('waiting_short')
+  if (resolution === 'allowed') return say('resolution_allowed')
+  if (resolution === 'allowedForSession') return say('resolution_allowed_for_session')
+  if (resolution === 'denied') return say('resolution_denied')
+  return resolution === 'answered' ? say('resolution_answered') : say('resolution_cancelled')
 }
 
 const PLAN_TOOLS = ['ExitPlanMode', 'plan', 'cursor/create_plan']
@@ -172,26 +182,11 @@ export function isPlanApproval(item: ChatItem): boolean {
   return item.approval !== null && PLAN_TOOLS.indexOf(item.approval.tool) >= 0
 }
 
-// The notice either agent leaves where its context was compacted, drawn as a divider.
+// The notice either agent leaves where its context was compacted: core's own text, matched rather
+// than shown, drawn as a divider.
 export const CONTEXT_COMPACTED = '对话上下文已压缩'
-
-const MODE_NAMES: Record<string, Record<string, string>> = {
-  claude: { ask: '逐项确认', acceptEdits: '自动接受编辑', plan: '规划', auto: '自动判断', bypass: '全部放行' },
-  codex: { ask: '逐项确认', acceptEdits: '自动', plan: '规划', readOnly: '只读', bypass: '全部放行' },
-  cursor: { ask: 'Agent', plan: 'Plan', readOnly: 'Ask' },
-  opencode: { ask: 'Build', acceptEdits: '自动', plan: 'Plan', readOnly: '只读', bypass: '全部放行' },
-  pi: { ask: '默认', acceptEdits: '自动', plan: '规划', readOnly: '只读', bypass: '全部放行' },
-  dsh: { ask: '默认', acceptEdits: '自动', plan: '规划', readOnly: '只读', bypass: '全部放行' },
-  antigravity: { ask: '逐项确认', acceptEdits: '自动接受编辑', auto: '自动判断', plan: '规划', bypass: '全部放行' },
-  zcode: { ask: '修改前询问', acceptEdits: '自由编辑', plan: '规划', auto: '自主', readOnly: '只读', bypass: '全部放行' },
-  kimi: { ask: 'Default', plan: 'Plan', auto: 'Auto', bypass: 'YOLO' },
-  gemini: { ask: 'Default', acceptEdits: 'Auto Edit', plan: 'Plan', bypass: 'YOLO' },
-  codebuddy: { ask: '每次询问', acceptEdits: '自动接受编辑', plan: '规划', auto: '自动审查', bypass: '全部放行' },
-  codearts: { ask: 'Build', acceptEdits: '自动', plan: '规划', readOnly: '只读', bypass: '全部放行' }
-}
 
 // A mode the agent names that Antumi has no name for shows as the agent says it.
 export function modeName(agent: string, mode: string): string {
-  const names = MODE_NAMES[agent]
-  return names !== undefined && names[mode] !== undefined ? names[mode] : mode
+  return sayIfKnown(`mode_${resourceKey(agent)}_${resourceKey(mode)}`) ?? mode
 }

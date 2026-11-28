@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { ChatItem, Conversation, RpcParams } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Session, type SessionStore } from '../entry/src/main/ets/session/session'
@@ -6,6 +6,7 @@ import { conversationWaiting, listed } from '../entry/src/main/ets/model/convers
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
 import { until } from '../../core/src/fake-connection'
 import { HELLO, dropSockets, nodeSocket, random, startComputer, type TestComputer } from './fixture'
+import { STRINGS, useResourceWords } from './words'
 
 // The HarmonyOS app's session, which its pages draw, against the real gateway and core: what the
 // user sees after pairing, a chat as it streams, sending and answering, and a link that drops.
@@ -60,6 +61,8 @@ class MemoryStore implements SessionStore {
 }
 
 describe('the HarmonyOS app\'s session against the real gateway', () => {
+  beforeAll(() => useResourceWords())
+
   let computer: TestComputer
   let held: Conversation
   let sent: RpcParams<'conversations.send'>[]
@@ -150,7 +153,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     await until(() => (phone.chatItems(ID).length === 6 ? true : undefined))
     expect(phone.chatItems(ID)[1]).toMatchObject({ text: 'Looking at the cookie. Fixed.', streaming: false })
     // An item a newer core sends that this app cannot read says to look on the computer.
-    expect(phone.chatItems(ID)[5]).toMatchObject({ kind: 'notice', text: '这条内容请在电脑上查看。' })
+    expect(phone.chatItems(ID)[5]).toMatchObject({ kind: 'notice', text: STRINGS.get('unsupported_item') })
 
     phone.submit(ID, ' first ')
     phone.submit(ID, 'second')
@@ -200,7 +203,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
 
   it('tells a pairing code from anything else', async () => {
     const phone = session()
-    expect(await phone.pair('https://example.com', () => {})).toBe('这不是 Antumi 的配对码，或者版本不对。')
+    expect(await phone.pair('https://example.com', () => {})).toBe(STRINGS.get('not_a_pairing_code'))
     expect(phone.computers).toEqual([])
   })
 })

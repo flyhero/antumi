@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { ChatItem as ProtocolChatItem, appendChatText as protocolAppend, mergeChatItems as protocolMerge, prependChatItems as protocolPrepend, replaceChatStage as protocolReplace } from '@antumi/protocol'
 import { appendChatText, chatItemKey, mergeChatItems, openRequest, parseChatItems, prependChatItems, replaceChatStage } from '../entry/src/main/ets/model/chat'
 import { chatRows } from '../entry/src/main/ets/model/chat-rows'
 import { modeName, runSummary, toolLabel, toolStatus, turnText, usageLimitText } from '../entry/src/main/ets/model/chat-text'
 import { listed, parseConversation, where } from '../entry/src/main/ets/model/conversation'
+import { useResourceWords } from './words'
 
 // The HarmonyOS app reads chat items without zod; what it keeps must match protocol's own rules.
 const STAGE = 's1'
@@ -21,6 +22,8 @@ const raw = [
 ]
 
 describe('the HarmonyOS chat model', () => {
+  beforeAll(() => useResourceWords())
+
   it('keeps a chat as protocol does', () => {
     const items = parseChatItems(raw)
     const reference = raw.map((each) => ProtocolChatItem.parse(each))

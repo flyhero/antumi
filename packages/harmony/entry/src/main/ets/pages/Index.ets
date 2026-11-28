@@ -2,12 +2,9 @@ import { common } from '@kit.AbilityKit';
 import { Session } from '../session/session';
 import { Conversation, ago, conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, isCommandRequest, listed,
   relativePath, where } from '../model/conversation';
-import { OFFLINE_HINT, REVOKED_HINT, sessionFor, statusText } from '../common/SessionPage';
+import { say } from '../model/words';
+import { sessionFor, statusText } from '../common/SessionPage';
 import { Palette, Radius, Space } from '../common/Theme';
-
-class ChatParams {
-  id: string = '';
-}
 
 interface Groups {
   waiting: Conversation[];
@@ -16,13 +13,15 @@ interface Groups {
 }
 
 // The computer's conversations: what waits on the user first, with a plain approval answered right
-// here, then what runs, then the rest. Pairs a computer when there is none.
+// here, then what runs, then the rest. Hosts the app's Navigation: pairing and each chat are its
+// destinations (resources/base/profile/route_map.json), side by side on a wide screen.
 @Entry
 @Component
 struct Index {
   @State version: number = 0;
   @State now: number = Date.now();
   @State busy: string = '';
+  private pathStack: NavPathStack = new NavPathStack();
   private session: Session | null = null;
   private unsubscribe: (() => void) | null = null;
   private clockTimer: number = -1;
@@ -38,7 +37,6 @@ struct Index {
       this.now = Date.now();
     }, 60000);
   }
-
 
   // The session, read through the change counter so that whatever shows it redraws on a change:
   // ArkUI redraws only what read a state that changed.
@@ -61,9 +59,8 @@ struct Index {
 
   private groups(): Groups {
     const groups: Groups = { waiting: [], running: [], recent: [] };
-    const session = this.live();
     const shown: Conversation[] = [];
-    session.conversations.forEach((conversation: Conversation) => {
+    this.live().conversations.forEach((conversation: Conversation) => {
       if (listed(conversation)) shown.push(conversation);
     });
     shown.sort((a: Conversation, b: Conversation) => b.updatedAt - a.updatedAt);
@@ -76,90 +73,98 @@ struct Index {
   }
 
   private open(conversation: Conversation): void {
-    const params: ChatParams = { id: conversation.id };
-    this.getUIContext().getRouter().pushUrl({ url: 'pages/Chat', params: params });
+    this.pathStack.pushPathByName('chat', conversation.id);
+  }
+
+  private pair(): void {
+    this.pathStack.pushPathByName('pair', '');
+  }
+
+  private reconnect(): void {
+    const session = this.live();
+    const current = session.current;
+    if (session.status === 'online') session.refresh();
+    else if (current !== null) session.connect(current);
   }
 
   private async answer(conversation: Conversation, decision: string): Promise<void> {
-    const session = this.live();
     const request = conversation.request;
-    if (session === null || request === null) return;
+    if (request === null) return;
     this.busy = `${conversation.id}:${decision}`;
-    await session.respond(conversation.id, request.requestId, decision, null, null, null);
+    await this.live().respond(conversation.id, request.requestId, decision, null, null, null);
     this.busy = '';
   }
 
   private quickAnswer(conversation: Conversation): boolean {
-    const session = this.live();
     const request = conversation.request;
-    if (session === null || request === null || !session.canOperate()) return false;
+    if (request === null || !this.live().canOperate()) return false;
     return request.kind === 'approval' && request.decisions.indexOf('allow') >= 0 && request.tool !== null && !/ExitPlanMode|plan/i.test(request.tool);
   }
 
+  private titleOf(): NavigationCommonTitle {
+    const computer = this.live().computer();
+    return { main: computer !== null ? computer.name : say('app_name'), sub: statusText(this.live().status) };
+  }
+
+  // Drawn here rather than as menu items: the system's menu does not give its icons the item's
+  // text for a screen reader.
   @Builder
-  Header() {
-    Column({ space: Space.xs }) {
-      Row() {
-        Text(this.live().computer() !== null ? this.live().computer()!.name : 'Antumi')
-          .fontSize(28)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.text)
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-          .fontSize(20)
-          .fontColor([Palette.text])
-          .padding(Space.sm)
-          .onClick(() => {
-            const session = this.live();
-            const current = session.current;
-            if (session.status === 'online') session.refresh();
-            else if (current !== null) session.connect(current);
-          })
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(20)
-          .fontColor([Palette.text])
-          .padding(Space.sm)
-          .onClick(() => this.getUIContext().getRouter().pushUrl({ url: 'pages/Pair' }))
+  Menu() {
+    if (this.live().computers.length > 0) {
+      Row({ space: Space.xs }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(22)
+            .fontColor([Palette.text])
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor(Palette.raised)
+        .accessibilityText($r('app.string.refresh'))
+        .onClick(() => this.reconnect())
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(22)
+            .fontColor([Palette.text])
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor(Palette.raised)
+        .accessibilityText($r('app.string.add_computer'))
+        .onClick(() => this.pair())
       }
-      .width('100%')
-      Text(statusText(this.live().status))
-        .fontSize(13)
-        .fontColor(this.live().status === 'online' ? Palette.success : Palette.textMuted)
     }
-    .alignItems(HorizontalAlign.Start)
-    .width('100%')
-    .padding({ top: Space.md, bottom: Space.md })
+  }
+
+  private commandRequest(conversation: Conversation): boolean {
+    return isCommandRequest(conversation.request !== null ? conversation.request.tool : null);
   }
 
   @Builder
   Waiting(conversation: Conversation) {
     Column({ space: Space.md }) {
-      Row() {
-        Column({ space: 2 }) {
-          Text(conversation.title.length > 0 ? conversation.title : '未命名会话')
-            .fontSize(16)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Palette.text)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(`${where(conversation)} · ${ago(conversation.updatedAt, this.now)}`)
-            .fontSize(13)
-            .fontColor(Palette.textMuted)
-            .maxLines(1)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-      }
       Column({ space: 2 }) {
-        Text(conversation.request !== null && conversation.request.kind === 'question' ? '在问你' : '等你确认')
+        Text(conversation.title.length > 0 ? conversation.title : $r('app.string.untitled'))
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Palette.text)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(`${where(conversation)} · ${ago(conversation.updatedAt, this.now)}`)
+          .fontSize(13)
+          .fontColor(Palette.textMuted)
+          .maxLines(1)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      Column({ space: 2 }) {
+        Text(conversation.request !== null && conversation.request.kind === 'question' ? $r('app.string.asks_you') : $r('app.string.needs_approval'))
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
           .fontColor(Palette.waiting)
-        Text(conversation.request !== null ? relativePath(conversation.request.title, conversation.projectPaths) : '等你')
-          .fontSize(isCommandRequest(conversation.request !== null ? conversation.request.tool : null) ? 13 : 14)
-          .fontFamily(isCommandRequest(conversation.request !== null ? conversation.request.tool : null) ? 'monospace' : undefined)
+        Text(conversation.request !== null ? relativePath(conversation.request.title, conversation.projectPaths) : $r('app.string.waiting_short'))
+          .fontSize(this.commandRequest(conversation) ? 13 : 14)
+          .fontFamily(this.commandRequest(conversation) ? 'monospace' : undefined)
           .fontColor(Palette.text)
           .maxLines(3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -171,19 +176,21 @@ struct Index {
       .backgroundColor(Palette.waitingSoft)
       if (this.quickAnswer(conversation)) {
         Row({ space: Space.sm }) {
-          Button(this.busy === `${conversation.id}:deny` ? '…' : '拒绝')
+          Button($r('app.string.deny'))
             .layoutWeight(1)
             .backgroundColor(Palette.raised)
             .fontColor(Palette.text)
             .enabled(this.busy.length === 0)
+            .opacity(this.busy === `${conversation.id}:deny` ? 0.5 : 1)
             .onClick(() => {
               this.answer(conversation, 'deny');
             })
-          Button(this.busy === `${conversation.id}:allow` ? '…' : '允许')
+          Button($r('app.string.allow'))
             .layoutWeight(1)
             .backgroundColor(Palette.accent)
             .fontColor(Palette.accentText)
             .enabled(this.busy.length === 0)
+            .opacity(this.busy === `${conversation.id}:allow` ? 0.5 : 1)
             .onClick(() => {
               this.answer(conversation, 'allow');
             })
@@ -207,8 +214,9 @@ struct Index {
         .height(8)
         .borderRadius(4)
         .backgroundColor(running ? Palette.running : conversationCrashed(conversation) ? Palette.danger : Palette.sunken)
+        .accessibilityLevel('no')
       Column({ space: 2 }) {
-        Text(conversation.title.length > 0 ? conversation.title : '未命名会话')
+        Text(conversation.title.length > 0 ? conversation.title : $r('app.string.untitled'))
           .fontSize(16)
           .fontColor(Palette.text)
           .maxLines(1)
@@ -233,7 +241,7 @@ struct Index {
   }
 
   @Builder
-  Section(title: string, conversations: Conversation[], running: boolean) {
+  Section(title: Resource, conversations: Conversation[], running: boolean) {
     Column() {
       Text(title)
         .fontSize(13)
@@ -256,88 +264,98 @@ struct Index {
   @Builder
   Empty() {
     Column({ space: Space.lg }) {
-      Text('还没有配对的电脑')
+      Text($r('app.string.no_computer_title'))
         .fontSize(17)
         .fontWeight(FontWeight.Medium)
         .fontColor(Palette.text)
-      Text('在电脑上打开 Antumi 的 设置 → 手机 → 添加手机，离开电脑也能跟进会话、回答确认。')
+      Text($r('app.string.no_computer_body'))
         .fontSize(14)
         .lineHeight(20)
         .fontColor(Palette.textMuted)
         .textAlign(TextAlign.Center)
-      Button('配对电脑')
+      Button($r('app.string.pair_computer'))
         .backgroundColor(Palette.accent)
         .fontColor(Palette.accentText)
-        .onClick(() => this.getUIContext().getRouter().pushUrl({ url: 'pages/Pair' }))
+        .onClick(() => this.pair())
     }
     .width('100%')
-    .padding({ top: 120, left: Space.xl, right: Space.xl })
+    .padding({ top: 80, left: Space.xl, right: Space.xl })
+  }
+
+  @Builder
+  Conversations() {
+    Scroll() {
+      Column({ space: Space.xl }) {
+        if (this.live().status === 'offline') {
+          Text($r('app.string.offline_hint'))
+            .fontSize(13)
+            .lineHeight(18)
+            .fontColor(Palette.textMuted)
+            .padding(Space.md)
+            .borderRadius(Radius.md)
+            .backgroundColor(Palette.raised)
+            .width('100%')
+        }
+        if (this.live().status === 'revoked') {
+          Text($r('app.string.revoked_hint'))
+            .fontSize(13)
+            .fontColor(Palette.danger)
+            .padding(Space.md)
+            .borderRadius(Radius.md)
+            .backgroundColor(Palette.dangerSoft)
+            .width('100%')
+        }
+        if (this.live().notice !== null) {
+          Text(this.live().notice)
+            .fontSize(13)
+            .fontColor(Palette.danger)
+            .width('100%')
+            .onClick(() => this.live().dismissNotice())
+        }
+        if (this.groups().waiting.length > 0) {
+          Column({ space: Space.sm }) {
+            Text($r('app.string.section_waiting', this.groups().waiting.length))
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Palette.waiting)
+              .width('100%')
+            ForEach(this.groups().waiting, (conversation: Conversation) => {
+              this.Waiting(conversation)
+            }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${this.busy}`)
+          }
+        }
+        if (this.groups().running.length > 0) {
+          this.Section($r('app.string.section_running'), this.groups().running, true)
+        }
+        if (this.groups().recent.length > 0) {
+          this.Section($r('app.string.section_recent'), this.groups().recent, false)
+        }
+        if (this.live().status === 'online' && this.live().conversations.size === 0) {
+          Text($r('app.string.no_conversations'))
+            .fontSize(14)
+            .fontColor(Palette.textMuted)
+        }
+      }
+      .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.xxl })
+    }
+    .scrollBar(BarState.Off)
+    .width('100%')
+    .height('100%')
+    .align(Alignment.Top)
   }
 
   build() {
-    Column() {
+    Navigation(this.pathStack) {
       if (this.live().computers.length === 0) {
         this.Empty()
       } else {
-        Scroll() {
-          Column({ space: Space.xl }) {
-            this.Header()
-            if (this.live().status === 'offline') {
-              Text(OFFLINE_HINT)
-                .fontSize(13)
-                .lineHeight(18)
-                .fontColor(Palette.textMuted)
-                .padding(Space.md)
-                .borderRadius(Radius.md)
-                .backgroundColor(Palette.raised)
-            }
-            if (this.live().status === 'revoked') {
-              Text(REVOKED_HINT)
-                .fontSize(13)
-                .fontColor(Palette.danger)
-                .padding(Space.md)
-                .borderRadius(Radius.md)
-                .backgroundColor(Palette.dangerSoft)
-            }
-            if (this.live().notice !== null) {
-              Text(this.live().notice)
-                .fontSize(13)
-                .fontColor(Palette.danger)
-                .onClick(() => this.live().dismissNotice())
-            }
-            if (this.groups().waiting.length > 0) {
-              Column({ space: Space.sm }) {
-                Text(`等你 · ${this.groups().waiting.length}`)
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Palette.waiting)
-                  .width('100%')
-                ForEach(this.groups().waiting, (conversation: Conversation) => {
-                  this.Waiting(conversation)
-                }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${this.busy}`)
-              }
-            }
-            if (this.groups().running.length > 0) {
-              this.Section('在跑', this.groups().running, true)
-            }
-            if (this.groups().recent.length > 0) {
-              this.Section('最近', this.groups().recent, false)
-            }
-            if (this.live().status === 'online' && this.live().conversations.size === 0) {
-              Text('没有会话。')
-                .fontSize(14)
-                .fontColor(Palette.textMuted)
-            }
-          }
-          .padding({ left: Space.lg, right: Space.lg, bottom: Space.xxl })
-        }
-        .scrollBar(BarState.Off)
-        .height('100%')
-        .align(Alignment.Top)
+        this.Conversations()
       }
     }
-    .width('100%')
-    .height('100%')
+    .title(this.titleOf())
+    .titleMode(NavigationTitleMode.Full)
+    .menus(this.Menu())
+    .mode(NavigationMode.Auto)
     .backgroundColor(Palette.bg)
   }
 }

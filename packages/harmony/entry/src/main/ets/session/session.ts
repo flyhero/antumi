@@ -13,6 +13,7 @@ import { appendChatText, chatItemKey, mergeChatItems, parseChatItems, prependCha
 import type { ChatItem } from '../model/chat'
 import { parseConversation } from '../model/conversation'
 import type { Conversation } from '../model/conversation'
+import { say } from '../model/words'
 import { computersJson, parseComputers } from './computers'
 import type { Computer } from './computers'
 
@@ -74,9 +75,9 @@ export function uuidV4(random: RandomBytes): string {
 
 // What a failed request tells the user.
 export function failureText(error: Error): string {
-  if (error instanceof RpcError && error.reason === 'chat-request-gone') return '这个请求已在其他设备处理。'
-  if (error instanceof RpcError && error.reason === 'mobile-not-allowed') return '这部手机只能查看。在电脑上的 设置 → 手机 里可以改成「操作」。'
-  return `出错了：${error.message}`
+  if (error instanceof RpcError && error.reason === 'chat-request-gone') return say('request_gone')
+  if (error instanceof RpcError && error.reason === 'mobile-not-allowed') return say('view_only')
+  return say('error', error.message)
 }
 
 function asError<T>(error: T): Error {
@@ -131,7 +132,7 @@ export class Session {
     })
   }
 
-  private say(text: string): void {
+  private tell(text: string): void {
     this.notice = text
     this.changed()
   }
@@ -365,7 +366,7 @@ export class Session {
       this.watched.forEach((id: string) => loads.push(this.loadChat(id)))
       await Promise.all(loads)
     } catch (error) {
-      if (this.rpc === rpc) this.say(failureText(asError(error)))
+      if (this.rpc === rpc) this.tell(failureText(asError(error)))
     }
   }
 
@@ -384,7 +385,7 @@ export class Session {
     try {
       await this.loadChat(id)
     } catch (error) {
-      this.say(failureText(asError(error)))
+      this.tell(failureText(asError(error)))
     }
   }
 
@@ -405,7 +406,7 @@ export class Session {
       this.chats.set(id, { items: prependChatItems(current.items, parseChatItems(page['items'])), before: textOrNull(page['before']), truncated: page['truncated'] === true })
       this.changed()
     } catch (error) {
-      this.say(failureText(asError(error)))
+      this.tell(failureText(asError(error)))
     }
   }
 
@@ -413,13 +414,13 @@ export class Session {
   private async call(method: string, params: JsonRecord): Promise<JsonValue | null> {
     const rpc = this.rpc
     if (rpc === null) {
-      this.say('电脑离线')
+      this.tell(say('offline'))
       return null
     }
     try {
       return await rpc.call(method, params)
     } catch (error) {
-      this.say(failureText(asError(error)))
+      this.tell(failureText(asError(error)))
       return null
     }
   }
@@ -462,7 +463,7 @@ export class Session {
     const previous = this.outgoing.get(id) ?? Promise.resolve()
     const delivery: Promise<void> = previous.then(async () => {
       try {
-        if (rpc === null || this.rpc !== rpc) throw new Error('电脑离线')
+        if (rpc === null || this.rpc !== rpc) throw new Error(say('offline'))
         const conversation = this.conversations.get(id)
         if (conversation !== undefined && conversation.sessionId === null) {
           const continued = parseConversation(await rpc.call('conversations.continue', { id: id }))
@@ -471,7 +472,7 @@ export class Session {
             this.changed()
           }
         }
-        if (this.rpc !== rpc) throw new Error('电脑离线')
+        if (this.rpc !== rpc) throw new Error(say('offline'))
         await rpc.call('conversations.send', { id: id, ref: message.ref, text: message.text, images: [], queue: true })
         update('sent', null)
       } catch (error) {
@@ -540,7 +541,7 @@ export class Session {
   async pair(text: string, onCode: (code: string) => void): Promise<string | null> {
     const code = decodePairingCode(text)
     const key = this.key
-    if (code === null || key === null) return '这不是 Antumi 的配对码，或者版本不对。'
+    if (code === null || key === null) return say('not_a_pairing_code')
     this.disconnect()
     let psk: Uint8Array
     let computerKey: Uint8Array
@@ -548,7 +549,7 @@ export class Session {
       psk = base64UrlDecode(code.psk)
       computerKey = base64UrlDecode(code.key)
     } catch {
-      return '这不是 Antumi 的配对码，或者版本不对。'
+      return say('not_a_pairing_code')
     }
     try {
       const link = await connectMobile({
@@ -558,7 +559,7 @@ export class Session {
       })
       if (this.closed) {
         link.close()
-        return '配对没有成功：已关闭'
+        return say('pairing_failed', say('closed'))
       }
       // Paired: whatever else was connecting meanwhile gives way.
       this.disconnect()
@@ -578,7 +579,7 @@ export class Session {
       // The computer this phone was on before goes on, the link to it having been closed for this.
       const previous = this.current
       if (previous !== null && this.rpc === null) void this.connect(previous)
-      return `配对没有成功：${asError(error).message}`
+      return say('pairing_failed', asError(error).message)
     }
   }
 
@@ -626,7 +627,6 @@ export function itemKey(item: ChatItem): string {
 }
 
 export function contextText(used: number | null, window: number | null): string | null {
-  if (used === null) return null
-  if (window === null || window <= 0) return null
-  return `上下文 ${Math.round(Math.min(1, used / window) * 100)}%`
+  if (used === null || window === null || window <= 0) return null
+  return say('context_use', Math.round(Math.min(1, used / window) * 100))
 }

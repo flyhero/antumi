@@ -6,6 +6,7 @@ import { bundleManager, common } from '@kit.AbilityKit';
 import { utf8Decode, utf8Encode } from '../link/bytes';
 import { MobileHello } from '../link/pairing';
 import { Session, SessionPlatform, SessionStore } from '../session/session';
+import { useWords } from '../model/words';
 import { harmonySocket } from './HarmonySocket';
 
 const NOT_FOUND = 24000002;
@@ -60,18 +61,38 @@ class HarmonyStore implements SessionStore {
   }
 
   read(name: string): string | null {
-    const value = this.files.getSync(name, '');
-    return typeof value === 'string' && value.length > 0 ? value : null;
+    try {
+      const value = this.files.getSync(name, '');
+      return typeof value === 'string' && value.length > 0 ? value : null;
+    } catch (error) {
+      console.error(`[antumi] preferences read failed: ${JSON.stringify(error)}`);
+      return null;
+    }
   }
 
   write(name: string, value: string): void {
-    this.files.putSync(name, value);
+    try {
+      this.files.putSync(name, value);
+    } catch (error) {
+      console.error(`[antumi] preferences write failed: ${JSON.stringify(error)}`);
+      return;
+    }
     this.files.flush().catch((error: BusinessError) => console.error(`[antumi] preferences flush failed: ${error.message}`));
   }
 }
 
+let generator: cryptoFramework.Random | null = null;
+
+// The system's randomness. Nothing secure can go on without it: a failure is logged and thrown
+// on, and the connect or pairing that asked for it fails and says so.
 function random(length: number): Uint8Array {
-  return cryptoFramework.createRandom().generateRandomSync(length).data;
+  try {
+    if (generator === null) generator = cryptoFramework.createRandom();
+    return generator.generateRandomSync(length).data;
+  } catch (error) {
+    console.error(`[antumi] system randomness unavailable: ${JSON.stringify(error)}`);
+    throw new Error(`randomness unavailable: ${(error as BusinessError).message}`);
+  }
 }
 
 function appVersion(): string {
@@ -90,9 +111,22 @@ function hello(): MobileHello {
 
 let shared: Session | null = null;
 
+// The app's words, from its string resources in the phone's language.
+function wordsFrom(context: common.UIAbilityContext): void {
+  const resources = context.resourceManager;
+  useWords((name: string, args: Array<string | number>): string | null => {
+    try {
+      return resources.getStringByNameSync(name, ...args);
+    } catch {
+      return null;
+    }
+  });
+}
+
 // The app's one session, made and booted on first use.
 export function appSession(context: common.UIAbilityContext): Session {
   if (shared !== null) return shared;
+  wordsFrom(context);
   const platform: SessionPlatform = {
     socket: harmonySocket,
     random: random,

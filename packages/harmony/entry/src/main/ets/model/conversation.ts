@@ -1,5 +1,6 @@
 import { flagOf, numberOf, numberOrNull, recordOrNull, textOf, textOrNull, textsOf } from '../link/json'
 import type { JsonValue } from '../link/json'
+import { say } from './words'
 
 // The fields of core's Conversation (packages/protocol/src/conversation.ts) the phone shows, read
 // leniently: a field a newer core changes falls back rather than dropping the conversation.
@@ -147,10 +148,10 @@ export function isCommandRequest(tool: string | null): boolean {
 
 export function ago(at: number, now: number): string {
   const minutes = Math.floor((now - at) / 60000)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return `${minutes} 分钟前`
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`
-  return `${Math.floor(minutes / 1440)} 天前`
+  if (minutes < 1) return say('just_now')
+  if (minutes < 60) return say('minutes_ago', minutes)
+  if (minutes < 24 * 60) return say('hours_ago', Math.floor(minutes / 60))
+  return say('days_ago', Math.floor(minutes / 1440))
 }
 
 // What the list shows, from what the computer sent: no helpers, nothing archived, and a delegated

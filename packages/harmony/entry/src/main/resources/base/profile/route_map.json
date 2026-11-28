@@ -1,0 +1,6 @@
+{
+  "routerMap": [
+    { "name": "pair", "pageSourceFile": "src/main/ets/pages/Pair.ets", "buildFunction": "PairBuilder" },
+    { "name": "chat", "pageSourceFile": "src/main/ets/pages/Chat.ets", "buildFunction": "ChatBuilder" }
+  ]
+}

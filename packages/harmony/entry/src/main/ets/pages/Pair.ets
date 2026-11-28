@@ -2,12 +2,17 @@ import { common } from '@kit.AbilityKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { decodePairingCode } from '../link/pairing';
 import { Session } from '../session/session';
+import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
 import { Palette, Radius, Space } from '../common/Theme';
 
+@Builder
+export function PairBuilder(name: string, param: Object) {
+  PairPage()
+}
+
 // Pairing with a computer: its pairing link pasted in (the desktop's 复制配对链接), then the code
 // both screens show while the user allows it on the computer.
-@Entry
 @Component
 struct PairPage {
   @State link: string = '';
@@ -15,6 +20,7 @@ struct PairPage {
   @State error: string = '';
   @State busy: boolean = false;
   private session: Session | null = null;
+  private pathStack: NavPathStack | null = null;
 
   aboutToAppear(): void {
     this.session = sessionFor(this.getUIContext().getHostContext() as common.UIAbilityContext);
@@ -24,7 +30,7 @@ struct PairPage {
     const session = this.session;
     if (session === null || this.busy) return;
     if (decodePairingCode(this.link) === null) {
-      this.error = '这不是 Antumi 的配对码，或者版本不对。';
+      this.error = say('not_a_pairing_code');
       return;
     }
     this.busy = true;
@@ -38,8 +44,8 @@ struct PairPage {
       this.error = failed;
       return;
     }
-    // Back to the list under this page, which the session already updated.
-    this.getUIContext().getRouter().back();
+    // Back to the list, which the session already updated.
+    if (this.pathStack !== null) this.pathStack.pop();
   }
 
   private pasteFrom(): void {
@@ -48,7 +54,7 @@ struct PairPage {
       const text = data.getPrimaryText();
       if (typeof text === 'string') this.link = text.trim();
     } catch (error) {
-      this.error = `读不到剪贴板：${(error as BusinessError).message}`;
+      this.error = say('clipboard_unreadable', (error as BusinessError).message);
     }
   }
 
@@ -69,91 +75,86 @@ struct PairPage {
           .margin({ left: index === 3 ? Space.md : 0 })
       }, (digit: string, index: number) => `${index}:${digit}`)
     }
+    // Read out as one code, not six boxes.
+    .accessibilityGroup(true)
+    .accessibilityText(say('confirmation_code', this.code.split('').join(' ')))
   }
 
   build() {
-    Column({ space: Space.lg }) {
-      Row() {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(22)
-          .fontColor([Palette.text])
-          .onClick(() => this.getUIContext().getRouter().back())
-        Text('配对电脑')
-          .fontSize(17)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Palette.text)
-          .margin({ left: Space.sm })
+    NavDestination() {
+      Column({ space: Space.lg }) {
+        if (this.code.length > 0) {
+          Column({ space: Space.lg }) {
+            Text($r('app.string.confirm_on_computer'))
+              .fontSize(17)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Palette.text)
+            this.Digits()
+            Text($r('app.string.confirm_on_computer_hint'))
+              .fontSize(14)
+              .fontColor(Palette.textMuted)
+              .textAlign(TextAlign.Center)
+            LoadingProgress()
+              .width(28)
+              .height(28)
+              .color(Palette.textMuted)
+              .accessibilityLevel('no')
+          }
+          .width('100%')
+          .padding({ top: Space.xxl, bottom: Space.xxl, left: Space.lg, right: Space.lg })
+          .backgroundColor(Palette.surface)
+          .borderRadius(Radius.lg)
+        } else {
+          Text($r('app.string.pair_hint'))
+            .fontSize(14)
+            .lineHeight(20)
+            .fontColor(Palette.textMuted)
+          TextArea({ text: this.link, placeholder: $r('app.string.pair_placeholder') })
+            .fontSize(14)
+            .fontFamily('monospace')
+            .fontColor(Palette.text)
+            .constraintSize({ minHeight: 120 })
+            .backgroundColor(Palette.surface)
+            .borderRadius(Radius.md)
+            .border({ width: 1, color: Palette.border })
+            .onChange((value: string) => {
+              this.link = value;
+              this.error = '';
+            })
+          Row({ space: Space.sm }) {
+            PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
+              .backgroundColor(Palette.raised)
+              .fontColor(Palette.text)
+              .iconColor(Palette.text)
+              .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => {
+                if (result === PasteButtonOnClickResult.SUCCESS) this.pasteFrom();
+              })
+            Blank()
+            Button(this.busy ? $r('app.string.pairing') : $r('app.string.pair'))
+              .enabled(!this.busy && this.link.trim().length > 0)
+              .backgroundColor(Palette.accent)
+              .fontColor(Palette.accentText)
+              .onClick(() => {
+                this.start();
+              })
+          }
+          .width('100%')
+        }
+        if (this.error.length > 0) {
+          Text(this.error)
+            .fontSize(14)
+            .fontColor(Palette.danger)
+            .textAlign(TextAlign.Center)
+            .width('100%')
+        }
       }
       .width('100%')
-      .height(48)
-
-      if (this.code.length > 0) {
-        Column({ space: Space.lg }) {
-          Text('在电脑上核对确认码')
-            .fontSize(17)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Palette.text)
-          this.Digits()
-          Text('电脑上显示的码和这里一致，再在电脑上点允许。')
-            .fontSize(14)
-            .fontColor(Palette.textMuted)
-            .textAlign(TextAlign.Center)
-          LoadingProgress()
-            .width(28)
-            .height(28)
-            .color(Palette.textMuted)
-        }
-        .width('100%')
-        .padding({ top: Space.xxl, bottom: Space.xxl, left: Space.lg, right: Space.lg })
-        .backgroundColor(Palette.surface)
-        .borderRadius(Radius.lg)
-      } else {
-        Text('在电脑上打开 Antumi 的 设置 → 手机 → 添加手机，点「复制配对链接」，把链接发到这部手机上，再粘贴到下面。')
-          .fontSize(14)
-          .lineHeight(20)
-          .fontColor(Palette.textMuted)
-        TextArea({ text: this.link, placeholder: '粘贴配对链接（antumi://pair?p=…）' })
-          .fontSize(14)
-          .fontFamily('monospace')
-          .fontColor(Palette.text)
-          .constraintSize({ minHeight: 120 })
-          .backgroundColor(Palette.surface)
-          .borderRadius(Radius.md)
-          .border({ width: 1, color: Palette.border })
-          .onChange((value: string) => {
-            this.link = value;
-            this.error = '';
-          })
-        Row({ space: Space.sm }) {
-          PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
-            .backgroundColor(Palette.raised)
-            .fontColor(Palette.text)
-            .iconColor(Palette.text)
-            .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => {
-              if (result === PasteButtonOnClickResult.SUCCESS) this.pasteFrom();
-            })
-          Blank()
-          Button(this.busy ? '正在配对…' : '配对')
-            .enabled(!this.busy && this.link.trim().length > 0)
-            .backgroundColor(Palette.accent)
-            .fontColor(Palette.accentText)
-            .onClick(() => {
-              this.start();
-            })
-        }
-        .width('100%')
-      }
-      if (this.error.length > 0) {
-        Text(this.error)
-          .fontSize(14)
-          .fontColor(Palette.danger)
-          .textAlign(TextAlign.Center)
-          .width('100%')
-      }
+      .padding({ left: Space.lg, right: Space.lg, top: Space.sm })
     }
-    .width('100%')
-    .height('100%')
-    .padding({ left: Space.lg, right: Space.lg })
+    .title($r('app.string.pair_computer'))
     .backgroundColor(Palette.bg)
+    .onReady((context: NavDestinationContext) => {
+      this.pathStack = context.pathStack;
+    })
   }
 }

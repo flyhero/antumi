@@ -1,5 +1,6 @@
 import { flagOf, numberOf, numberOrNull, recordOrNull, recordsOf, textOf, textOrNull, textsOf } from '../link/json'
 import type { JsonRecord, JsonValue } from '../link/json'
+import { say } from './words'
 
 // Core's chat items (packages/protocol/src/chat.ts) as the phone holds them: one flat shape, each
 // kind filling its own part, read leniently. An item of a kind this app does not know, or one it
@@ -157,7 +158,6 @@ export interface ChatItem {
   state: StageState | null
 }
 
-export const UNSUPPORTED_TEXT = '这条内容请在电脑上查看。'
 
 function blank(id: string, stageId: string, revision: number, at: number, kind: string): ChatItem {
   return {
@@ -360,7 +360,7 @@ export function parseChatItem(value: JsonValue | undefined): ChatItem | null {
   const known = ['user', 'assistant', 'reasoning', 'tool', 'approval', 'question', 'turn', 'notice', 'usageLimit', 'todos', 'state'].indexOf(kind) >= 0
   if (!known || unreadable) {
     const placeholder = blank(id, stageId, revision, at, 'notice')
-    placeholder.text = UNSUPPORTED_TEXT
+    placeholder.text = say('unsupported_item')
     placeholder.notice = { level: 'info', retry: false, retryStops: false }
     return placeholder
   }

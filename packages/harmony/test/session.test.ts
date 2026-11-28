@@ -537,6 +537,51 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     computer = await startComputer({})
   })
 
+  it('gives a computer that pushes to HarmonyOS this phone\'s token, and takes it back when forgotten', async () => {
+    const withToken = (store: SessionStore = new MemoryStore()): Session => {
+      const made = new Session({ socket: nodeSocket, random, store, hello: HELLO, now: () => Date.now(), pushToken: async () => 'MAMzLg-harmony-token-1' })
+      sessions.push(made)
+      made.boot()
+      return made
+    }
+    // One without a Huawei account to push with is given nothing.
+    const first = withToken()
+    await paired(first)
+    await until(() => (first.status === 'online' ? true : undefined))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(computer.store.settings().subscriptions).toEqual({})
+    first.close()
+    await computer.close()
+    const sent: string[] = []
+    computer = await startComputer({ 'conversations.list': () => [], 'tasks.list': () => [], 'usage.list': () => [] }, async (token) => {
+      sent.push(token)
+      return 'sent'
+    })
+    const phone = withToken()
+    await paired(phone)
+    const deviceId = phone.welcome!.deviceId
+    await until(() => (computer.store.settings().subscriptions[deviceId] ? true : undefined))
+    expect(computer.store.settings().subscriptions[deviceId]).toEqual({ harmony: 'MAMzLg-harmony-token-1' })
+    expect(computer.mobile.status().devices.find((device) => device.id === deviceId)?.push).toBe(true)
+    phone.forget(phone.current!)
+    await until(() => (computer.store.settings().subscriptions[deviceId] ? undefined : true))
+  })
+
+  it('opens the conversation a tapped push names, on its computer, and only on a paired one', async () => {
+    const phone = session()
+    await paired(phone)
+    const key = phone.current!
+    await until(() => (phone.status === 'online' ? true : undefined))
+    expect(phone.openLink(`antumi://chat?c=${encodeURIComponent('someone-else')}&id=${ID}`)).toBe(false)
+    expect(phone.openLink('https://example.com')).toBe(false)
+    expect(phone.takeOpening()).toBeNull()
+    phone.disconnect()
+    expect(phone.openLink(`antumi://chat?c=${encodeURIComponent(key)}&id=${ID}`)).toBe(true)
+    await until(() => (phone.status === 'online' ? true : undefined))
+    expect(phone.takeOpening()).toBe(ID)
+    expect(phone.takeOpening()).toBeNull()
+  })
+
   it('tells a pairing code from anything else', async () => {
     const phone = session()
     expect(await phone.pair('https://example.com', () => {})).toBe(STRINGS.get('not_a_pairing_code'))

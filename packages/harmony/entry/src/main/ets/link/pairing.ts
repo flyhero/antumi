@@ -92,6 +92,32 @@ export function decodePairingCode(raw: string): PairingCode | null {
   return { v: v, name: name, key: key, pairing: pairing, psk: psk, port: port, hosts: hosts, bridges: bridges }
 }
 
+// A push's tap target (protocol's encodeChatLink): the conversation, and which paired computer it
+// is on (its public key).
+export interface ChatLink {
+  computer: string
+  conversation: string
+}
+
+const CHAT_PREFIX = 'antumi://chat?'
+
+export function decodeChatLink(text: string): ChatLink | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith(CHAT_PREFIX)) return null
+  const params = new Map<string, string>()
+  try {
+    for (const pair of trimmed.slice(CHAT_PREFIX.length).split('&')) {
+      const at = pair.indexOf('=')
+      if (at > 0) params.set(pair.slice(0, at), decodeURIComponent(pair.slice(at + 1)))
+    }
+  } catch {
+    return null
+  }
+  const computer = params.get('c')
+  const conversation = params.get('id')
+  return computer !== undefined && computer.length > 0 && conversation !== undefined && conversation.length > 0 ? { computer: computer, conversation: conversation } : null
+}
+
 export function mobilePrologue(opening: MobileOpening): Uint8Array {
   return utf8Encode(`antumi-mobile/${opening.v}/${opening.mode}/${opening.pairing ?? ''}`)
 }

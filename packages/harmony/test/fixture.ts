@@ -10,6 +10,7 @@ import type { SocketFactory } from '../entry/src/main/ets/link/socket'
 import { Gateway } from '../../core/src/gateway'
 import type { GatewayLauncher } from '../../core/src/mobile-service'
 import { MobileService } from '../../core/src/mobile-service'
+import type { HarmonyPushSender } from '../../core/src/harmony-push'
 import { MobileStore } from '../../core/src/mobile-store'
 import { Rejection } from '../../core/src/rejection'
 import { startRpcServer, type RpcHandlers, type RpcServer } from '../../core/src/rpc-server'
@@ -100,12 +101,14 @@ async function freePort(): Promise<number> {
 
 export interface TestComputer {
   mobile: MobileService
+  store: MobileStore
   server: RpcServer
   port: () => number
   close: () => Promise<void>
 }
 
-export async function startComputer(implemented: Partial<RpcHandlers>): Promise<TestComputer> {
+// harmonyPush: the computer pushes to HarmonyOS phones through it, and says so in its features.
+export async function startComputer(implemented: Partial<RpcHandlers>, harmonyPush: HarmonyPushSender | null = null): Promise<TestComputer> {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-harmony-'))
   // The task store migrates the database the mobile store shares.
   const tasks = new TaskStore(path.join(dir, 'antumi.db'))
@@ -115,7 +118,11 @@ export async function startComputer(implemented: Partial<RpcHandlers>): Promise<
   const all: Partial<RpcHandlers> = {
     'system.hello': ({ client }, connection) => {
       if (client?.kind === 'mobile') mobile.authorize(connection, client.deviceId)
-      return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: ['mobile'] }
+      return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: harmonyPush ? ['mobile', 'mobile-push', 'mobile-push-harmony'] : ['mobile'] }
+    },
+    'mobile.setPush': ({ subscription }, connection) => {
+      mobile.setPush(connection, subscription)
+      return { ok: true }
     },
     ...implemented
   }
@@ -131,7 +138,8 @@ export async function startComputer(implemented: Partial<RpcHandlers>): Promise<
     changed: () => {},
     launch: inProcess((value) => (port = value)),
     computerName: 'Studio',
-    addresses: async () => ['127.0.0.1']
+    addresses: async () => ['127.0.0.1'],
+    harmonyPush
   })
   await mobile.start(coreUrl({ port: server.port, token }))
   await mobile.setPort(await freePort())
@@ -140,6 +148,7 @@ export async function startComputer(implemented: Partial<RpcHandlers>): Promise<
   if (port !== mobile.status().port) throw new Error(`the gateway listens on ${port}, the pairing code says ${mobile.status().port}`)
   return {
     mobile,
+    store,
     server,
     port: () => port,
     close: async () => {

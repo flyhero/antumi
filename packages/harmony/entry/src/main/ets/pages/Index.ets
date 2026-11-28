@@ -34,8 +34,11 @@ struct Index {
     this.session = session;
     this.unsubscribe = session.subscribe(() => {
       this.version = session.version;
+      this.openTapped();
     });
     this.version = session.version;
+    // A push tapped with the app closed: its chat once the list is up.
+    setTimeout(() => this.openTapped(), 0);
     this.clockTimer = setInterval(() => {
       this.now = Date.now();
     }, 60000);
@@ -73,6 +76,14 @@ struct Index {
       else if (groups.recent.length < 100) groups.recent.push(conversation);
     }
     return groups;
+  }
+
+  // The conversation a tapped push names, over whatever was open.
+  private openTapped(): void {
+    const id = this.live().takeOpening();
+    if (id === null) return;
+    this.pathStack.clear(false);
+    this.pathStack.pushPathByName('chat', id, false);
   }
 
   private open(conversation: Conversation): void {

@@ -5,7 +5,7 @@ import { isRecord, recordOrNull, textOrNull } from '../link/json'
 import type { JsonRecord, JsonValue } from '../link/json'
 import { generateKeyPair, keyPairFromPrivate } from '../link/noise'
 import type { NoiseKeyPair, RandomBytes } from '../link/noise'
-import { decodePairingCode } from '../link/pairing'
+import { decodeChatLink, decodePairingCode } from '../link/pairing'
 import type { MobileHello, Welcome } from '../link/pairing'
 import { RpcClient, RpcError } from '../link/rpc'
 import type { SocketFactory } from '../link/socket'
@@ -66,6 +66,9 @@ export interface SessionPlatform {
   store: SessionStore
   hello: MobileHello
   now(): number
+  // This install's Push Kit token, for a computer to push to while the app is closed; null where
+  // the phone has none to give.
+  pushToken?: () => Promise<string | null>
 }
 
 const PAGE_LIMIT = 200
@@ -112,6 +115,8 @@ export class Session {
   locked: boolean = false
   // A short message for the user, shown once.
   notice: string | null = null
+  // A conversation a tapped push asked for, until the conversation list opens it.
+  opening: string | null = null
   // Bumped on every change, for a page to tell whether it is behind.
   version: number = 0
 
@@ -408,6 +413,40 @@ export class Session {
       this.retryLater(computer.key)
     })
     await this.refresh()
+    void this.handInPushToken(rpc)
+  }
+
+  // On every connect, since the token can change: a computer that pushes to HarmonyOS is given
+  // this phone's token, through the same call as the Android app's endpoint.
+  private async handInPushToken(rpc: RpcClient): Promise<void> {
+    const welcome = this.welcome
+    const get = this.platform.pushToken
+    if (welcome === null || get === undefined || welcome.features.indexOf('mobile-push-harmony') < 0) return
+    try {
+      const token = await get()
+      if (token === null || this.rpc !== rpc) return
+      await rpc.call('mobile.setPush', { subscription: { harmony: token } })
+    } catch (error) {
+      console.error(`[antumi] push token not handed in: ${String(error)}`)
+    }
+  }
+
+  // A tapped push's link: the conversation to open once on its computer, or false when that
+  // computer is not paired here.
+  openLink(link: string): boolean {
+    const chat = decodeChatLink(link)
+    if (chat === null || !this.computers.some((each: Computer) => each.key === chat.computer)) return false
+    this.opening = chat.conversation
+    if (chat.computer !== this.current || this.status === 'offline' || this.status === 'idle') void this.connect(chat.computer)
+    this.changed()
+    return true
+  }
+
+  // The conversation a tap asked for, once.
+  takeOpening(): string | null {
+    const id = this.opening
+    this.opening = null
+    return id
   }
 
   // Everything again, from scratch: the list, and each chat being looked at.
@@ -906,7 +945,16 @@ export class Session {
   forget(computerKey: string): void {
     this.platform.store.deleteFile(cacheName(computerKey))
     if (this.current === computerKey) {
+      // The computer is told to stop pushing here before the link closes, but not waited on long.
+      const rpc = this.rpc
+      const tell = rpc !== null && this.welcome !== null && this.welcome.features.indexOf('mobile-push') >= 0
+      this.rpc = null
       this.disconnect()
+      if (rpc !== null) {
+        const told: Promise<JsonValue | null> = tell ? rpc.call('mobile.setPush', { subscription: null }).catch((): null => null) : Promise.resolve(null)
+        const limit = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))
+        void Promise.race([told, limit]).then(() => rpc.close())
+      }
       this.current = null
       this.status = 'idle'
       this.clearHeld()

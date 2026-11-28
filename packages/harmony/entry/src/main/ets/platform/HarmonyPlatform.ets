@@ -9,6 +9,7 @@ import { MobileHello } from '../link/pairing';
 import { Session, SessionPlatform, SessionStore } from '../session/session';
 import { useWords } from '../model/words';
 import { harmonySocket } from './HarmonySocket';
+import { pushToken } from './HmsKits';
 
 const NOT_FOUND = 24000002;
 
@@ -172,7 +173,8 @@ export function appSession(context: common.UIAbilityContext): Session {
     random: random,
     store: new HarmonyStore(context),
     hello: hello(),
-    now: (): number => Date.now()
+    now: (): number => Date.now(),
+    pushToken: pushToken
   };
   const session = new Session(platform);
   shared = session;

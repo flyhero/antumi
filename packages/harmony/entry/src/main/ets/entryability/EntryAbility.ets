@@ -1,11 +1,25 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { KeyboardAvoidMode, window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { notificationManager } from '@kit.NotificationKit';
 import { appSession, existingSession } from '../platform/HarmonyPlatform';
+import { Session } from '../session/session';
+
+// A tapped push hands the app its chat link (antumi://chat?…) in the want's parameters.
+function openFrom(want: Want, session: Session): void {
+  const parameters = want.parameters;
+  const link = parameters !== undefined ? parameters['open'] : undefined;
+  if (typeof link === 'string') session.openLink(link);
+}
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    appSession(this.context);
+    openFrom(want, appSession(this.context));
+  }
+
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    const session = existingSession();
+    if (session !== null) openFrom(want, session);
   }
 
   onForeground(): void {
@@ -24,6 +38,10 @@ export default class EntryAbility extends UIAbility {
         console.error(`[antumi] loadContent failed: ${JSON.stringify(err)}`);
         return;
       }
+      // Pushes from the computer show only once the user allows notifications; the system asks once.
+      notificationManager.requestEnableNotification(this.context).catch((error: BusinessError) => {
+        console.info(`[antumi] notifications not enabled: ${error.code}`);
+      });
       // The input stays above the keyboard: the page shrinks rather than slides.
       try {
         windowStage.getMainWindowSync().getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);

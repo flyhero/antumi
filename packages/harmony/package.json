@@ -1,0 +1,19 @@
+{
+  "name": "@antumi/harmony",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The phone app on HarmonyOS NEXT. Built with hvigor (see README); this package.json only gives the Node tests and typecheck their dependencies.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@antumi/protocol": "workspace:*",
+    "@noble/ciphers": "catalog:",
+    "@noble/curves": "catalog:",
+    "@noble/hashes": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

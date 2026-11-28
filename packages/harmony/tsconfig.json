@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ES2023", "DOM"],
+    // The app's code is also compiled by ArkTS, which has no non-null assertion habit to lean on
+    // and checks index access itself; byte loops over typed arrays read clearer without `!`.
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["entry/src/main/ets/**/*.ts", "test/**/*.ts"]
+}

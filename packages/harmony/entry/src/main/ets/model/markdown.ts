@@ -27,8 +27,10 @@ export interface Block {
   items: ListItem[]
   // quote: the quoted blocks
   children: Block[]
-  // table: header then rows, each cell its runs
+  // table: header then rows, each cell its runs, every row as many cells as the header
   rows: Run[][][]
+  // table: each column's alignment from the divider row: left, center, right, or '' when unsaid
+  aligns: string[]
 }
 
 export interface ListItem {
@@ -38,7 +40,7 @@ export interface ListItem {
 }
 
 function block(kind: string): Block {
-  return { kind: kind, level: 0, runs: [], code: '', language: '', items: [], children: [], rows: [] }
+  return { kind: kind, level: 0, runs: [], code: '', language: '', items: [], children: [], rows: [], aligns: [] }
 }
 
 function run(text: string, bold: boolean, italic: boolean, strike: boolean, code: boolean, link: string | null): Run {
@@ -186,6 +188,21 @@ function cells(line: string): string[] {
   return out
 }
 
+// As GFM has it: a row with fewer cells than the header gets empty ones, extra cells are dropped.
+function widened(row: string[], width: number): string[] {
+  const out = row.slice(0, width)
+  while (out.length < width) out.push('')
+  return out
+}
+
+function columnAligns(divider: string, width: number): string[] {
+  return widened(cells(divider), width).map((cell: string) => {
+    const left = cell.startsWith(':')
+    const right = cell.endsWith(':')
+    return left && right ? 'center' : right ? 'right' : left ? 'left' : ''
+  })
+}
+
 function startsBlock(line: string, next: string | undefined): boolean {
   return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || LIST_ITEM.test(line) || QUOTE.test(line) ||
     (line.includes('|') && next !== undefined && TABLE_DIVIDER.test(next) && next.includes('-'))
@@ -249,10 +266,12 @@ function blocks(lines: string[]): Block[] {
     const next = i + 1 < lines.length ? lines[i + 1] : undefined
     if (line.includes('|') && next !== undefined && TABLE_DIVIDER.test(next) && next.includes('-')) {
       const made = block('table')
-      made.rows.push(cells(line).map(inline))
+      const header = cells(line)
+      made.rows.push(header.map(inline))
+      made.aligns = columnAligns(next, header.length)
       i += 2
       while (i < lines.length && lines[i].includes('|') && lines[i].trim().length > 0) {
-        made.rows.push(cells(lines[i]).map(inline))
+        made.rows.push(widened(cells(lines[i]), header.length).map(inline))
         i += 1
       }
       out.push(made)

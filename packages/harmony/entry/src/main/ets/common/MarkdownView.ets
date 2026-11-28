@@ -1,5 +1,7 @@
 import { common } from '@kit.AbilityKit';
+import { MeasureOptions, MeasureUtils } from '@kit.ArkUI';
 import { Block, ListItem, Run, parseMarkdown, plainText } from '../model/markdown';
+import { TABLE_CELL_PADDING, fitColumns } from '../model/table-columns';
 import { Palette, Radius, Space } from './Theme';
 
 // A short fingerprint of what a block or row shows, for its key: a list item is drawn again only
@@ -18,7 +20,7 @@ function blockText(block: Block): string {
   const rows = block.rows.map((row: Run[][]) => row.map(plainText).join('|')).join('\n');
   const children = block.children.map((child: Block) => plainText(child.runs)).join('\n');
   const styles = block.runs.map((run: Run) => `${run.bold ? 1 : 0}${run.italic ? 1 : 0}${run.strike ? 1 : 0}${run.code ? 1 : 0}${run.link ?? ''}`).join('');
-  return `${block.kind}${block.level}${plainText(block.runs)}${styles}${block.code}${block.language}${items}${rows}${children}`;
+  return `${block.kind}${block.level}${plainText(block.runs)}${styles}${block.code}${block.language}${items}${rows}${block.aligns.join(',')}${children}`;
 }
 
 // Parsed replies, kept by their text: a streaming reply re-parses only as it grows.
@@ -33,12 +35,59 @@ function blocksOf(text: string): Block[] {
   return made;
 }
 
+const TABLE_FONT = 14;
+// A column never squeezed below this, nor grown past it when the table is laid out unmeasured.
+const TABLE_WRAP_MIN = 72;
+const TABLE_CAP = 260;
+
+function cellAlign(align: string): TextAlign {
+  return align === 'center' ? TextAlign.Center : align === 'right' ? TextAlign.End : TextAlign.Start;
+}
+
 // An agent's reply drawn as native text: each block a Text, each styled run a Span, so it selects
 // and copies as text and a screen reader reads it in order.
 @Component
 export struct MarkdownView {
   @Prop text: string;
   @Prop muted: boolean = false;
+  // The reply's width, for fitting its tables' columns; 0 until laid out.
+  @State shownWidth: number = 0;
+  private columns: Map<string, number[]> = new Map<string, number[]>();
+
+  // Each column's width, every row alike: its widest cell on one line, fitted to the reply's width.
+  private columnWidths(block: Block): number[] {
+    const key = `${this.shownWidth}:${fingerprint(blockText(block))}`;
+    const known = this.columns.get(key);
+    if (known !== undefined) return known;
+    const context = this.getUIContext();
+    const measure: MeasureUtils = context.getMeasureUtils();
+    const header = block.rows.length > 0 ? block.rows[0] : [];
+    const natural: number[] = header.map((_: Run[], column: number) => {
+      let widest = 0;
+      block.rows.forEach((row: Run[][], rowIndex: number) => {
+        if (column >= row.length) return;
+        // A cell is one line of the table: its runs side by side, each in the font it is drawn in.
+        let px = 0;
+        for (const each of row[column]) {
+          if (each.text.length === 0) continue;
+          const options: MeasureOptions = {
+            textContent: each.text,
+            fontSize: each.code ? TABLE_FONT - 1.5 : TABLE_FONT,
+            fontWeight: rowIndex === 0 || each.bold ? FontWeight.Bold : FontWeight.Normal
+          };
+          if (each.code) options.fontFamily = 'monospace';
+          px += measure.measureText(options);
+        }
+        widest = Math.max(widest, context.px2vp(px));
+      });
+      // Two more for rounding, so a cell that fits is not wrapped by a fraction.
+      return Math.ceil(widest) + TABLE_CELL_PADDING * 2 + 2;
+    });
+    const made = fitColumns(natural, this.shownWidth, TABLE_WRAP_MIN, TABLE_CAP);
+    if (this.columns.size > 100) this.columns.clear();
+    this.columns.set(key, made);
+    return made;
+  }
 
   private openLink(link: string): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -113,20 +162,26 @@ export struct MarkdownView {
       Column() {
         ForEach(block.rows, (row: Run[][], rowIndex: number) => {
           Row() {
-            ForEach(row, (cell: Run[]) => {
+            ForEach(row, (cell: Run[], column: number) => {
               Text() {
-                this.Runs(cell, 14, rowIndex === 0 ? FontWeight.Bold : FontWeight.Normal)
+                this.Runs(cell, TABLE_FONT, rowIndex === 0 ? FontWeight.Bold : FontWeight.Normal)
               }
               .lineHeight(20)
-              .constraintSize({ minWidth: 96, maxWidth: 220 })
-              .padding({ left: Space.sm, right: Space.sm, top: 6, bottom: 6 })
-            }, (cell: Run[], index: number) => `${rowIndex}:${index}:${plainText(cell)}`)
+              .width(this.columnWidths(block)[column] ?? TABLE_WRAP_MIN)
+              .textAlign(cellAlign(block.aligns[column] ?? ''))
+              .copyOption(CopyOptions.LocalDevice)
+              .padding({ left: TABLE_CELL_PADDING, right: TABLE_CELL_PADDING, top: 6, bottom: 6 })
+            }, (cell: Run[], column: number) => `${this.shownWidth}:${rowIndex}:${column}:${fingerprint(plainText(cell))}`)
           }
+          // A cell shorter than one that wrapped starts at the top, as on the Android app.
+          .alignItems(VerticalAlign.Top)
           .backgroundColor(rowIndex === 0 ? Palette.codeBg : Color.Transparent)
           .border({ width: { top: rowIndex === 0 ? 0 : 0.5 }, color: Palette.border })
-        }, (row: Run[][], index: number) => `${index}:${fingerprint(row.map(plainText).join('|'))}`)
+        }, (row: Run[][], index: number) => `${this.shownWidth}:${index}:${fingerprint(row.map(plainText).join('|'))}`)
       }
+      .alignItems(HorizontalAlign.Start)
       .border({ width: 0.5, color: Palette.border, radius: Radius.sm })
+      .clip(true)
     }
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
@@ -199,5 +254,9 @@ export struct MarkdownView {
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
+    .onAreaChange((_: Area, area: Area) => {
+      const width = Math.floor(Number(area.width));
+      if (width > 0 && width !== this.shownWidth) this.shownWidth = width;
+    })
   }
 }

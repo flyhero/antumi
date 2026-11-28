@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { marked } from 'marked'
 import { inline, parseMarkdown, plainText } from '../entry/src/main/ets/model/markdown'
+import { fitColumns } from '../entry/src/main/ets/model/table-columns'
 
 // The HarmonyOS app reads replies' Markdown itself, since marked does not go through the ArkTS
 // compiler; what it draws should be what the Android app draws with marked.
@@ -65,6 +66,29 @@ describe('the HarmonyOS app\'s Markdown', () => {
     expect(rule!.kind).toBe('rule')
     expect(plainText(last!.runs)).toBe('最后一段，第一行\n第二行 https://antumi.app/path。')
     expect(last!.runs.find((each) => each.link !== null)?.link).toBe('https://antumi.app/path')
+  })
+
+  it('gives every table row the header\'s cells and reads each column\'s alignment, as marked does', () => {
+    const text = '| 字段 | 填什么 | 备注 |\n| :-- | :-: | --: |\n| 应用类型 | HarmonyOS应用 |\n| 应用名称 | Antumi | a | 多出来的 |'
+    const [table] = parseMarkdown(text)
+    const theirs = marked.lexer(text, { gfm: true })[0] as { header: { text: string }[]; rows: { text: string }[][]; align: (string | null)[] }
+    expect(table!.rows.map((row) => row.map(plainText))).toEqual([theirs.header.map((cell) => cell.text), ...theirs.rows.map((row) => row.map((cell) => cell.text))])
+    expect(table!.aligns).toEqual(theirs.align.map((align) => align ?? ''))
+    expect(table!.rows.every((row) => row.length === 3)).toBe(true)
+  })
+
+  it('fits a table\'s columns to the width there is, keeping narrow ones whole', () => {
+    // Room for all: each column as wide as its widest cell.
+    expect(fitColumns([80, 120, 60], 400, 72, 260)).toEqual([80, 120, 60])
+    // Too wide: the narrow columns keep their width, the wide ones share the rest and wrap.
+    expect(fitColumns([90, 300, 80], 340, 72, 260)).toEqual([90, 170, 80])
+    expect(fitColumns([90, 300, 280], 340, 72, 260)).toEqual([90, 125, 125])
+    // Too many columns to fit even narrow: none below the floor, and the table scrolls.
+    expect(fitColumns([200, 200, 200, 200, 200, 200], 300, 72, 260)).toEqual([72, 72, 72, 72, 72, 72])
+    // A column narrower than the floor keeps its own width.
+    expect(fitColumns([40, 400, 400], 200, 72, 260)).toEqual([40, 80, 80])
+    // Not laid out yet: as measured, up to the cap.
+    expect(fitColumns([80, 400], 0, 72, 260)).toEqual([80, 260])
   })
 
   it('leaves what is not Markdown as it is', () => {

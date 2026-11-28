@@ -1,10 +1,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { ChatItem, Conversation, RpcParams } from '@antumi/protocol'
+import type { AgentUsage, ChatItem, Conversation, ModelProvider, RpcParams } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Rejection } from '../../core/src/rejection'
 import { Session, type SessionStore } from '../entry/src/main/ets/session/session'
 import { conversationWaiting, listed } from '../entry/src/main/ets/model/conversation'
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
+import { percentText, providerServes, resetText, tightestWindow, usedText } from '../entry/src/main/ets/model/usage'
 import { until } from '../../core/src/fake-connection'
 import { HELLO, dropSockets, nodeSocket, random, startComputer, type TestComputer } from './fixture'
 import { STRINGS, useResourceWords } from './words'
@@ -17,6 +18,19 @@ const STAGE = '0f9e8d7c-6b5a-4c3d-8e2f-1a0b9c8d7e6f'
 // A picture a little over two chunks long, every byte value in it.
 const PICTURE = Uint8Array.from({ length: 512 * 1024 * 2 + 1000 }, (_, index) => (index * 7 + 3) % 256)
 const PICTURE_ID = `${'ab'.repeat(32)}.png`
+const PROVIDER: ModelProvider = {
+  id: 'custom-942a7d', name: '自用', preset: 'custom', anthropic: { baseUrl: 'https://relay.example/v1', auth: 'api_key', env: {} }, openai: null,
+  models: [{ id: 'opus', label: 'Opus', contextWindow: null, maxOutput: null, efforts: [] }], defaultModel: 'opus', smallModel: 'opus',
+  agents: ['claude', 'codex'], hasKey: true, revision: 1, createdAt: 1, updatedAt: 1
+}
+const USAGE: AgentUsage = {
+  agent: 'claude', status: 'ok', plan: 'Max', error: null, updatedAt: Date.now(), resetCredits: null,
+  windows: [
+    { kind: 'session', model: null, usedPercent: 42, windowMinutes: 300, resetsAt: Date.now() + 90 * 60_000 },
+    { kind: 'weekly', model: null, usedPercent: 81, windowMinutes: 10_080, resetsAt: Date.now() + 3 * 86_400_000 },
+    { kind: 'weekly', model: 'Opus', usedPercent: 97, windowMinutes: 10_080, resetsAt: Date.now() + 3 * 86_400_000 }
+  ]
+}
 
 function conversation(change: Partial<Conversation> = {}): Conversation {
   return {
@@ -72,6 +86,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
   let sent: RpcParams<'conversations.send'>[]
   let answered: RpcParams<'conversations.respond'>[]
   let reads: number[]
+  let switched: Array<string | null>
   const sessions: Session[] = []
 
   function session(store: SessionStore = new MemoryStore()): Session {
@@ -96,6 +111,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     sent = []
     answered = []
     reads = []
+    switched = []
     const implemented: Partial<RpcHandlers> = {
       'conversations.list': () => [held],
       'conversations.watchChat': () => ({ items: ITEMS, before: null }),
@@ -110,6 +126,13 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
       },
       'conversations.continue': () => {
         held = conversation({ sessionId: 'session-2' })
+        return held
+      },
+      'modelProviders.list': () => [PROVIDER],
+      'usage.list': () => [USAGE],
+      'conversations.setModelProvider': ({ modelProvider }) => {
+        switched.push(modelProvider)
+        held = conversation({ modelProvider })
         return held
       },
       'attachments.stat': ({ id }) => {
@@ -225,6 +248,84 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(again).toBe(first)
     expect(reads).toEqual([0, 512 * 1024, 1024 * 1024])
     expect(await phone.image(`${'cd'.repeat(32)}.png`)).toBeNull()
+  })
+
+  it('reads the computer\'s providers and usage, follows their changes, and switches a conversation\'s provider', async () => {
+    const phone = session()
+    await paired(phone)
+    // Providers only where the computer says it lets a phone pick one; this test computer says not.
+    expect(phone.providersSupported()).toBe(false)
+    await until(() => (phone.usage !== null ? true : undefined))
+    expect(phone.usage).toMatchObject([{ agent: 'claude', plan: 'Max', windows: [{ kind: 'session', usedPercent: 42 }, { kind: 'weekly' }, { model: 'Opus' }] }])
+    const tightest = tightestWindow(phone.usage![0]!, Date.now())
+    expect(tightest).toMatchObject({ kind: 'weekly', usedPercent: 81, model: null })
+    expect(usedText(tightest!)).toBe('已用 81%')
+    expect(resetText(tightest!, Date.now(), true)).toBe('3 天后重置')
+    computer.server.broadcast('usage.changed', { usage: { ...USAGE, windows: [{ ...USAGE.windows[0]!, usedPercent: 100 }] } })
+    await until(() => (phone.usage?.[0]?.windows.length === 1 ? true : undefined))
+    expect(phone.usage).toHaveLength(1)
+    expect(percentText(phone.usage![0]!.windows[0]!)).toBe('已用完')
+    computer.server.broadcast('modelProviders.changed', { providers: [PROVIDER] })
+    await until(() => (phone.providers.length > 0 ? true : undefined))
+    expect(providerServes(phone.providers[0]!, 'claude')).toBe(true)
+    expect(providerServes(phone.providers[0]!, 'codex')).toBe(false)
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    await phone.switchProvider(ID, 'custom-942a7d')
+    expect(switched).toEqual(['custom-942a7d'])
+    expect(phone.conversations.get(ID)?.modelProvider).toBe('custom-942a7d')
+  })
+
+  it('switches between paired computers, keeping each one\'s own state, and forgets one', async () => {
+    const store = new MemoryStore()
+    const phone = session(store)
+    await paired(phone)
+    const first = phone.current!
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    const other = await startComputer({ 'conversations.list': () => [], 'usage.list': () => [] })
+    try {
+      const pairing = await other.mobile.beginPairing()
+      const pairingDone = phone.pair(pairing.uri, () => {})
+      await until(() => other.mobile.status().pairing?.request ?? undefined)
+      other.mobile.confirmPairing(pairing.id, 'view')
+      expect(await pairingDone).toBeNull()
+      expect(phone.computers.map((each) => each.key)).toHaveLength(2)
+      expect(phone.current).not.toBe(first)
+      expect(phone.canOperate()).toBe(false)
+      await until(() => (phone.status === 'online' && phone.conversations.size === 0 ? true : undefined))
+      await phone.connect(first)
+      await until(() => (phone.status === 'online' && phone.conversations.size > 0 ? true : undefined))
+      expect(phone.canOperate()).toBe(true)
+      phone.forget(first)
+      expect(phone.current).toBeNull()
+      expect(phone.computers).toHaveLength(1)
+      expect(JSON.parse(store.files.get('computers')!)).toHaveLength(1)
+    } finally {
+      phone.close()
+      await other.close()
+    }
+  })
+
+  it('locks on open when asked, and after a minute away, but not after a moment', async () => {
+    const store = new MemoryStore()
+    let now = 1_000_000
+    const phone = new Session({ socket: nodeSocket, random, store, hello: HELLO, now: () => now })
+    sessions.push(phone)
+    phone.boot()
+    expect(phone.locked).toBe(false)
+    phone.setLockOnOpen(true)
+    phone.setActive(false)
+    now += 30_000
+    phone.setActive(true)
+    expect(phone.locked).toBe(false)
+    phone.setActive(false)
+    now += 61_000
+    phone.setActive(true)
+    expect(phone.locked).toBe(true)
+    phone.unlock()
+    const reopened = new Session({ socket: nodeSocket, random, store, hello: HELLO, now: () => now })
+    sessions.push(reopened)
+    reopened.boot()
+    expect(reopened.locked).toBe(true)
   })
 
   it('tells a pairing code from anything else', async () => {

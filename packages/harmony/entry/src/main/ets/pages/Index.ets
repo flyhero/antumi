@@ -5,6 +5,8 @@ import { Conversation, ago, conversationAsking, conversationCrashed, conversatio
 import { say } from '../model/words';
 import { sessionFor, statusText } from '../common/SessionPage';
 import { Palette, Radius, Space } from '../common/Theme';
+import { QuotaStrip } from '../common/QuotaView';
+import { askToUnlock } from '../platform/AppLock';
 
 interface Groups {
   waiting: Conversation[];
@@ -109,29 +111,26 @@ struct Index {
   // Drawn here rather than as menu items: the system's menu does not give its icons the item's
   // text for a screen reader.
   @Builder
+  MenuButton(icon: Resource, label: Resource, action: () => void) {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(icon)
+        .fontSize(20)
+        .fontColor([Palette.text])
+    }
+    .width(40)
+    .height(40)
+    .backgroundColor(Palette.raised)
+    .accessibilityText(label)
+    .onClick(action)
+  }
+
+  @Builder
   Menu() {
     if (this.live().computers.length > 0) {
       Row({ space: Space.xs }) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-            .fontSize(22)
-            .fontColor([Palette.text])
-        }
-        .width(40)
-        .height(40)
-        .backgroundColor(Palette.raised)
-        .accessibilityText($r('app.string.refresh'))
-        .onClick(() => this.reconnect())
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(22)
-            .fontColor([Palette.text])
-        }
-        .width(40)
-        .height(40)
-        .backgroundColor(Palette.raised)
-        .accessibilityText($r('app.string.add_computer'))
-        .onClick(() => this.pair())
+        this.MenuButton($r('sys.symbol.arrow_clockwise'), $r('app.string.refresh'), () => this.reconnect())
+        this.MenuButton($r('sys.symbol.list_bullet'), $r('app.string.switch_computer'), () => this.pathStack.pushPathByName('computers', ''))
+        this.MenuButton($r('sys.symbol.gearshape'), $r('app.string.settings'), () => this.pathStack.pushPathByName('settings', ''))
       }
     }
   }
@@ -312,6 +311,9 @@ struct Index {
             .width('100%')
             .onClick(() => this.live().dismissNotice())
         }
+        if (this.live().usage !== null) {
+          QuotaStrip({ usage: this.live().usage!, now: this.now })
+        }
         if (this.groups().waiting.length > 0) {
           Column({ space: Space.sm }) {
             Text($r('app.string.section_waiting', this.groups().waiting.length))
@@ -344,18 +346,53 @@ struct Index {
     .align(Alignment.Top)
   }
 
+  private async unlock(): Promise<void> {
+    if (await askToUnlock()) this.live().unlock();
+  }
+
+  @Builder
+  Locked() {
+    Column({ space: Space.lg }) {
+      SymbolGlyph($r('sys.symbol.lock'))
+        .fontSize(40)
+        .fontColor([Palette.accent])
+      Text($r('app.string.app_name'))
+        .fontSize(22)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(Palette.text)
+      Button($r('app.string.unlock'))
+        .backgroundColor(Palette.accent)
+        .fontColor(Palette.accentText)
+        .onClick(() => {
+          this.unlock();
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(Palette.bg)
+    .onAppear(() => {
+      this.unlock();
+    })
+  }
+
   build() {
-    Navigation(this.pathStack) {
-      if (this.live().computers.length === 0) {
-        this.Empty()
-      } else {
-        this.Conversations()
+    Stack() {
+      Navigation(this.pathStack) {
+        if (this.live().computers.length === 0) {
+          this.Empty()
+        } else {
+          this.Conversations()
+        }
+      }
+      .title(this.titleOf())
+      .titleMode(NavigationTitleMode.Full)
+      .menus(this.Menu())
+      .mode(NavigationMode.Auto)
+      .backgroundColor(Palette.bg)
+      if (this.live().locked) {
+        this.Locked()
       }
     }
-    .title(this.titleOf())
-    .titleMode(NavigationTitleMode.Full)
-    .menus(this.Menu())
-    .mode(NavigationMode.Auto)
-    .backgroundColor(Palette.bg)
   }
 }

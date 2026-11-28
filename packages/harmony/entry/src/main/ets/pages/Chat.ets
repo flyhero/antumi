@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { ChatView, Delivery, Session } from '../session/session';
-import { ChatDiff, ChatImage, ChatItem, QuestionEntry, QuestionOption, Queued, StageState, Todo, ToolCall, latestState, openRequest } from '../model/chat';
+import { ChatDiff, ChatImage, ChatItem, ChatModel, QuestionEntry, QuestionOption, Queued, StageState, Todo, ToolCall, latestState, openRequest } from '../model/chat';
 import { ChatRow, chatRows } from '../model/chat-rows';
 import { CONTEXT_COMPACTED, decisionText, diffCounts, exitCode, isPlanApproval, modeName, readableNotice, resolutionText, runSummary,
   toolLabel, toolStatus, turnText, usageLimitText } from '../model/chat-text';
@@ -8,6 +8,7 @@ import { Conversation, agentName, conversationWorking, isCommandRequest, relativ
 import { sessionFor } from '../common/SessionPage';
 import { MarkdownView } from '../common/MarkdownView';
 import { ChatImageView } from '../common/ChatImageView';
+import { ModelProvider, agentTakesProviders, effortName, providerServes } from '../model/usage';
 import { say } from '../model/words';
 import { Palette, Radius, Space } from '../common/Theme';
 
@@ -33,6 +34,9 @@ struct ChatPage {
   @State open: string = '';
   @State planMode: string = '';
   @State picked: Map<string, string[]> = new Map<string, string[]>();
+  @State optionsOpen: boolean = false;
+  // Which list the options sheet shows: '' for the overview, else mode, model, effort or provider.
+  @State picking: string = '';
   conversationId: string = '';
   private session: Session | null = null;
   private unsubscribe: (() => void) | null = null;
@@ -131,7 +135,7 @@ struct ChatPage {
     this.busy = '';
   }
 
-  private options(item: ChatItem): AnswerOption[] {
+  private answers(item: ChatItem): AnswerOption[] {
     const approval = item.approval;
     if (approval === null) return [];
     const out: AnswerOption[] = [];
@@ -573,7 +577,7 @@ struct ChatPage {
       .scrollBar(BarState.Auto)
       if (this.operate()) {
         Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(this.options(item), (option: AnswerOption, index: number) => {
+          ForEach(this.answers(item), (option: AnswerOption, index: number) => {
             Button(option.label)
               .opacity(this.busy === option.key ? 0.5 : 1)
               .fontSize(14)
@@ -665,6 +669,205 @@ struct ChatPage {
     .border({ width: 1, color: Palette.border })
   }
 
+  private agent(): string {
+    const conversation = this.conversation();
+    return conversation === null ? '' : conversation.agent;
+  }
+
+  private chip(): string {
+    const stage = this.stage();
+    if (stage === null) return say('options');
+    const model = stage.models.find((each) => each.id === stage.model);
+    const parts: string[] = [];
+    const label = model !== undefined ? model.label : stage.model;
+    if (label !== null && label.length > 0) parts.push(label);
+    if (stage.permissionMode !== null) parts.push(modeName(this.agent(), stage.permissionMode));
+    return parts.length > 0 ? parts.join(' · ') : say('options');
+  }
+
+  private efforts(): string[] {
+    const stage = this.stage();
+    if (stage === null) return [];
+    const model = stage.models.find((each) => each.id === stage.model);
+    return model !== undefined ? model.efforts : [];
+  }
+
+  private providerChoices(): ModelProvider[] {
+    const agent = this.agent();
+    return this.live().providers.filter((provider: ModelProvider) => providerServes(provider, agent));
+  }
+
+  private providerName(): string {
+    const conversation = this.conversation();
+    const id = conversation === null ? null : conversation.modelProvider;
+    if (id === null) return say('own_configuration');
+    const found = this.providerChoices().find((provider: ModelProvider) => provider.id === id);
+    return found !== undefined ? found.name : say('provider_unavailable');
+  }
+
+  // A provider is picked while the agent is between turns, and never for one Antumi manages.
+  private providerLocked(): boolean {
+    const conversation = this.conversation();
+    if (conversation === null) return true;
+    return conversation.managed || conversation.starting || (conversation.sessionId !== null && conversation.turn !== 'idle');
+  }
+
+  private showsProvider(): boolean {
+    return this.live().providersSupported() && agentTakesProviders(this.agent());
+  }
+
+  private pickOption(option: string, value: string): void {
+    this.live().setOption(this.conversationId, option, value);
+    this.picking = '';
+  }
+
+  private pickProvider(provider: string | null): void {
+    this.picking = '';
+    this.optionsOpen = false;
+    this.getUIContext().showAlertDialog({
+      title: $r('app.string.provider'),
+      message: $r('app.string.provider_switch_confirm'),
+      primaryButton: { value: $r('app.string.back'), action: () => {} },
+      secondaryButton: {
+        value: $r('app.string.switch_provider'),
+        action: () => {
+          this.live().switchProvider(this.conversationId, provider);
+        }
+      }
+    });
+  }
+
+  @Builder
+  OptionRow(title: Resource, value: string, picking: string, enabled: boolean) {
+    Row({ space: Space.md }) {
+      Text(title)
+        .fontSize(16)
+        .fontColor(Palette.text)
+      Text(value)
+        .fontSize(14)
+        .fontColor(Palette.textMuted)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .textAlign(TextAlign.End)
+        .layoutWeight(1)
+      if (enabled) {
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([Palette.text3])
+      }
+    }
+    .width('100%')
+    .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
+    .opacity(enabled ? 1 : 0.6)
+    .onClick(() => {
+      if (enabled) this.picking = picking;
+    })
+  }
+
+  @Builder
+  Choice(label: string, detail: string | null, chosen: boolean, action: () => void) {
+    Row({ space: Space.md }) {
+      Column({ space: 2 }) {
+        Text(label)
+          .fontSize(16)
+          .fontColor(Palette.text)
+        if (detail !== null && detail.length > 0) {
+          Text(detail)
+            .fontSize(13)
+            .fontColor(Palette.textMuted)
+            .maxLines(2)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      if (chosen) {
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(18)
+          .fontColor([Palette.accent])
+      }
+    }
+    .width('100%')
+    .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
+    .accessibilityGroup(true)
+    .accessibilityDescription(chosen ? say('current') : '')
+    .onClick(action)
+  }
+
+  @Builder
+  OptionsSheet() {
+    Scroll() {
+      Column({ space: Space.md }) {
+        if (this.picking === '') {
+          if (this.showsProvider()) {
+            Column() {
+              this.OptionRow($r('app.string.provider'), this.providerName(), 'provider', !this.providerLocked())
+            }
+            .borderRadius(Radius.lg)
+            .backgroundColor(Palette.surface)
+            if (this.providerLocked() && !(this.conversation() !== null && this.conversation()!.managed)) {
+              Text($r('app.string.options_busy'))
+                .fontSize(13)
+                .fontColor(Palette.textMuted)
+                .padding({ left: Space.xs })
+            }
+          }
+          if (this.stage() !== null) {
+            Column() {
+              this.OptionRow($r('app.string.permission_mode'), this.stage()!.permissionMode !== null ? modeName(this.agent(), this.stage()!.permissionMode!) : '', 'mode',
+                this.stage()!.permissionModes.length > 0)
+              if (this.stage()!.models.length > 0) {
+                this.OptionRow($r('app.string.model'), this.chip().split(' · ')[0], 'model', true)
+              }
+              if (this.efforts().length > 0) {
+                this.OptionRow($r('app.string.effort'), this.stage()!.effort !== null ? effortName(this.stage()!.effort!) : say('agent_default'), 'effort', true)
+              }
+            }
+            .borderRadius(Radius.lg)
+            .backgroundColor(Palette.surface)
+          }
+        } else {
+          Column() {
+            if (this.picking === 'mode' && this.stage() !== null) {
+              ForEach(this.stage()!.permissionModes, (mode: string) => {
+                this.Choice(modeName(this.agent(), mode), null, mode === this.stage()!.permissionMode, () => this.pickOption('permissionMode', mode))
+              }, (mode: string) => `${mode}:${this.stage()!.permissionMode}`)
+            } else if (this.picking === 'model' && this.stage() !== null) {
+              ForEach(this.stage()!.models, (model: ChatModel) => {
+                this.Choice(model.label, model.description, model.id === this.stage()!.model, () => this.pickOption('model', model.id))
+              }, (model: ChatModel) => `${model.id}:${this.stage()!.model}`)
+            } else if (this.picking === 'effort') {
+              ForEach(this.efforts(), (effort: string) => {
+                this.Choice(effortName(effort), null, effort === this.stage()!.effort, () => this.pickOption('effort', effort))
+              }, (effort: string) => `${effort}:${this.stage()!.effort}`)
+            } else if (this.picking === 'provider') {
+              this.Choice(say('own_configuration'), null, this.conversation() !== null && this.conversation()!.modelProvider === null, () => this.pickProvider(null))
+              ForEach(this.providerChoices(), (provider: ModelProvider) => {
+                this.Choice(provider.name, null, this.conversation() !== null && this.conversation()!.modelProvider === provider.id, () => this.pickProvider(provider.id))
+              }, (provider: ModelProvider) => provider.id)
+            }
+          }
+          .borderRadius(Radius.lg)
+          .backgroundColor(Palette.surface)
+          if (this.picking === 'provider') {
+            Text($r('app.string.configure_providers_on_computer'))
+              .fontSize(13)
+              .fontColor(Palette.textMuted)
+              .padding({ left: Space.xs })
+          }
+          Button($r('app.string.back'))
+            .backgroundColor(Palette.raised)
+            .fontColor(Palette.text)
+            .onClick(() => {
+              this.picking = '';
+            })
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: Space.lg, right: Space.lg, bottom: Space.xxl })
+    }
+    .align(Alignment.Top)
+  }
+
   @Builder
   Composer() {
     Column({ space: Space.sm }) {
@@ -733,11 +936,41 @@ struct ChatPage {
       .width('100%')
       .alignItems(VerticalAlign.Bottom)
       if (this.stage() !== null) {
-        Text([this.stage()!.models.find((model) => model.id === this.stage()!.model)?.label ?? this.stage()!.model,
-          this.stage()!.permissionMode !== null ? modeName(this.conversation() !== null ? this.conversation()!.agent : '', this.stage()!.permissionMode!) : null]
-          .filter((part: string | null | undefined) => typeof part === 'string' && part.length > 0).join(' · '))
-          .fontSize(12)
-          .fontColor(Palette.text3)
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.slider_horizontal_2_square'))
+            .fontSize(14)
+            .fontColor([Palette.textMuted])
+          Text(this.chip())
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Palette.text)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: 260 })
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(12)
+            .fontColor([Palette.textMuted])
+        }
+        .height(30)
+        .padding({ left: Space.md, right: Space.md })
+        .borderRadius(Radius.pill)
+        .backgroundColor(Palette.raised)
+        .accessibilityGroup(true)
+        .accessibilityText(say('options'))
+        .accessibilityDescription(this.chip())
+        .onClick(() => {
+          this.picking = '';
+          this.optionsOpen = true;
+        })
+        .bindSheet(this.optionsOpen, this.OptionsSheet(), {
+          height: SheetSize.MEDIUM,
+          title: { title: $r('app.string.options') },
+          backgroundColor: Palette.bg,
+          onDisappear: () => {
+            this.optionsOpen = false;
+            this.picking = '';
+          }
+        })
       }
     }
     .width('100%')

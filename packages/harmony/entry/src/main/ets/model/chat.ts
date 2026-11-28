@@ -113,6 +113,9 @@ export interface Todo {
 export interface ChatModel {
   id: string
   label: string
+  description: string | null
+  // The reasoning efforts it takes; none when it takes none.
+  efforts: string[]
 }
 
 export interface Queued {
@@ -285,7 +288,7 @@ function stateOf(record: JsonRecord): StageState {
   const models: ChatModel[] = []
   for (const model of recordsOf(record['models'])) {
     const id = textOrNull(model['id'])
-    if (id !== null) models.push({ id: id, label: textOf(model['label'], id) })
+    if (id !== null) models.push({ id: id, label: textOf(model['label'], id), description: textOrNull(model['description']), efforts: textsOf(model['efforts']) })
   }
   const queue: Queued[] = []
   for (const entry of recordsOf(record['queue'])) {

@@ -34,6 +34,14 @@ export interface Conversation {
   delegationOpen: number
   contextUsed: number | null
   contextWindow: number | null
+  // The provider its agent runs on; null on the agent's own account.
+  modelProvider: string | null
+  // Set where the user has no say over the agent's route: a profile, a helper, a squad's or a
+  // delegated member, a group chat's, one still starting, an archived one.
+  managed: boolean
+  starting: boolean
+  // The chosen provider differs from what its stage runs; options then come from the provider.
+  providerChangePending: boolean
 }
 
 function requestOf(value: JsonValue | undefined): ConversationRequest | null {
@@ -80,7 +88,12 @@ export function parseConversation(value: JsonValue | undefined): Conversation | 
     parentId: textOrNull(record['parentConversationId']),
     delegationOpen: delegation === null ? 0 : numberOf(delegation['open'], 0),
     contextUsed: context === null ? null : numberOrNull(context['used']),
-    contextWindow: context === null ? null : numberOrNull(context['window'])
+    contextWindow: context === null ? null : numberOrNull(context['window']),
+    modelProvider: textOrNull(record['modelProvider']),
+    managed: recordOrNull(record['profile']) !== null || textOrNull(record['helperOf']) !== null || textOrNull(record['squadRunId']) !== null ||
+      textOrNull(record['parentConversationId']) !== null || textOrNull(record['discussionId']) !== null || numberOrNull(record['archivedAt']) !== null,
+    starting: flagOf(record['starting']),
+    providerChangePending: flagOf(record['providerChangePending'])
   }
 }
 

@@ -105,10 +105,6 @@
       "value": "刷新"
     },
     {
-      "name": "add_computer",
-      "value": "添加电脑"
-    },
-    {
       "name": "not_a_pairing_code",
       "value": "这不是 Antumi 的配对码，或者版本不对。"
     },
@@ -843,6 +839,214 @@
     {
       "name": "close",
       "value": "关闭"
+    },
+    {
+      "name": "quota",
+      "value": "额度"
+    },
+    {
+      "name": "quota_spent",
+      "value": "已用完"
+    },
+    {
+      "name": "quota_session",
+      "value": "5 小时"
+    },
+    {
+      "name": "quota_daily",
+      "value": "今天"
+    },
+    {
+      "name": "quota_monthly",
+      "value": "本月"
+    },
+    {
+      "name": "quota_weekly",
+      "value": "本周"
+    },
+    {
+      "name": "quota_resetting",
+      "value": "即将重置"
+    },
+    {
+      "name": "quota_resets_in",
+      "value": "%s后重置"
+    },
+    {
+      "name": "quota_resets_at",
+      "value": "%s 重置"
+    },
+    {
+      "name": "quota_used",
+      "value": "已用 %d%%"
+    },
+    {
+      "name": "quota_updated",
+      "value": "%s更新"
+    },
+    {
+      "name": "duration_days",
+      "value": "%d 天"
+    },
+    {
+      "name": "settings",
+      "value": "设置"
+    },
+    {
+      "name": "security",
+      "value": "安全"
+    },
+    {
+      "name": "lock_on_open",
+      "value": "打开时验证指纹、面容或锁屏密码"
+    },
+    {
+      "name": "lock_unavailable",
+      "value": "这部手机没有设置指纹、面容或锁屏密码。"
+    },
+    {
+      "name": "this_computer",
+      "value": "当前电脑"
+    },
+    {
+      "name": "access",
+      "value": "权限"
+    },
+    {
+      "name": "access_operate",
+      "value": "操作"
+    },
+    {
+      "name": "access_view",
+      "value": "查看"
+    },
+    {
+      "name": "forget",
+      "value": "取消配对"
+    },
+    {
+      "name": "forget_confirm",
+      "value": "在这部手机上忘掉「%s」？电脑上的设备列表要在电脑上撤销。"
+    },
+    {
+      "name": "about",
+      "value": "关于"
+    },
+    {
+      "name": "settings_footer",
+      "value": "Antumi 手机端只连你配对过的电脑。经你的服务器中转时，内容同样端到端加密，服务器看不到。"
+    },
+    {
+      "name": "unlock_reason",
+      "value": "解锁 Antumi"
+    },
+    {
+      "name": "unlock",
+      "value": "解锁"
+    },
+    {
+      "name": "computers",
+      "value": "电脑"
+    },
+    {
+      "name": "offline_since",
+      "value": "离线，上次在线 %s"
+    },
+    {
+      "name": "never_online",
+      "value": "还没连上过"
+    },
+    {
+      "name": "switch_computer",
+      "value": "切换电脑"
+    },
+    {
+      "name": "provider",
+      "value": "服务商"
+    },
+    {
+      "name": "own_configuration",
+      "value": "沿用本机配置"
+    },
+    {
+      "name": "provider_unavailable",
+      "value": "服务商不可用，请检查电脑端设置"
+    },
+    {
+      "name": "configure_providers_on_computer",
+      "value": "可在电脑端的「设置 → 服务商」中添加或管理服务商。"
+    },
+    {
+      "name": "provider_switch_confirm",
+      "value": "更换服务商将重新启动 Agent 并接续聊天记录，是否继续？"
+    },
+    {
+      "name": "switch_provider",
+      "value": "更换服务商"
+    },
+    {
+      "name": "permission_mode",
+      "value": "权限模式"
+    },
+    {
+      "name": "model",
+      "value": "模型"
+    },
+    {
+      "name": "effort",
+      "value": "推理强度"
+    },
+    {
+      "name": "agent_default",
+      "value": "默认"
+    },
+    {
+      "name": "options",
+      "value": "选项"
+    },
+    {
+      "name": "options_busy",
+      "value": "回合进行中，结束后才能更换服务商。"
+    },
+    {
+      "name": "back",
+      "value": "返回"
+    },
+    {
+      "name": "current",
+      "value": "当前"
+    },
+    {
+      "name": "effort_none",
+      "value": "无"
+    },
+    {
+      "name": "effort_minimal",
+      "value": "最低"
+    },
+    {
+      "name": "effort_low",
+      "value": "低"
+    },
+    {
+      "name": "effort_medium",
+      "value": "中"
+    },
+    {
+      "name": "effort_high",
+      "value": "高"
+    },
+    {
+      "name": "effort_xhigh",
+      "value": "很高"
+    },
+    {
+      "name": "effort_max",
+      "value": "最高"
+    },
+    {
+      "name": "effort_ultra",
+      "value": "超高"
     }
   ]
 }

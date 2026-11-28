@@ -12,6 +12,8 @@ import type { SocketFactory } from '../link/socket'
 import { appendChatText, chatItemKey, mergeChatItems, parseChatItems, prependChatItems, replaceChatStage } from '../model/chat'
 import type { ChatItem } from '../model/chat'
 import { parseConversation } from '../model/conversation'
+import { USAGE_WINDOW_KINDS, parseProvider, parseUsage } from '../model/usage'
+import type { AgentUsage, ModelProvider } from '../model/usage'
 import type { Conversation } from '../model/conversation'
 import { say } from '../model/words'
 import { computersJson, parseComputers } from './computers'
@@ -92,6 +94,12 @@ export class Session {
   conversations: Map<string, Conversation> = new Map<string, Conversation>()
   chats: Map<string, ChatView> = new Map<string, ChatView>()
   deliveries: Map<string, Delivery[]> = new Map<string, Delivery[]>()
+  // The computer's model providers (no keys) and each agent's usage limits; usage null until read.
+  providers: ModelProvider[] = []
+  usage: AgentUsage[] | null = null
+  // Ask for fingerprint, face or the screen PIN when the app opens, and after a minute away.
+  lockOnOpen: boolean = false
+  locked: boolean = false
   // A short message for the user, shown once.
   notice: string | null = null
   // Bumped on every change, for a page to tell whether it is behind.
@@ -110,6 +118,7 @@ export class Session {
   private readonly listeners: Set<() => void> = new Set<() => void>()
   private readonly outgoing: Map<string, Promise<void>> = new Map<string, Promise<void>>()
   private readonly images: Map<string, Promise<ImageBytes | null>> = new Map<string, Promise<ImageBytes | null>>()
+  private backgroundAt: number | null = null
 
   constructor(platform: SessionPlatform) {
     this.platform = platform
@@ -160,6 +169,8 @@ export class Session {
     }
     this.key = key
     this.computers = parseComputers(this.platform.store.read('computers'))
+    this.lockOnOpen = this.platform.store.read('lock-on-open') === 'true'
+    this.locked = this.lockOnOpen
     this.changed()
     if (this.computers.length > 0) void this.connect(this.computers[0].key)
   }
@@ -189,6 +200,16 @@ export class Session {
   // The app came to the front or went behind: a link lost meanwhile is tried again on return.
   setActive(active: boolean): void {
     this.active = active
+    const now = this.platform.now()
+    if (!active) {
+      if (this.backgroundAt === null) this.backgroundAt = now
+    } else {
+      if (this.backgroundAt !== null && this.lockOnOpen && now - this.backgroundAt > 60000) {
+        this.locked = true
+        this.changed()
+      }
+      this.backgroundAt = null
+    }
     if (active && !this.closed && this.current !== null && (this.status === 'offline' || this.status === 'idle')) void this.connect(this.current)
   }
 
@@ -223,6 +244,8 @@ export class Session {
 
   private clearHeld(): void {
     this.welcome = null
+    this.providers = []
+    this.usage = null
     this.conversations = new Map<string, Conversation>()
     this.chats = new Map<string, ChatView>()
     this.deliveries = new Map<string, Delivery[]>()
@@ -327,6 +350,18 @@ export class Session {
       this.chats.set(id, { items: appendChatText(chat.items, textOrNull(params['stageId']), itemId, append), before: chat.before, truncated: chat.truncated })
       this.changed()
     })
+    rpc.on('usage.changed', (params: JsonValue) => {
+      const usage = isRecord(params) ? parseUsage(params['usage']) : null
+      if (usage === null) return
+      const others = (this.usage ?? []).filter((each: AgentUsage) => each.agent !== usage.agent || each.account !== usage.account)
+      this.usage = others.concat([usage])
+      this.changed()
+    })
+    rpc.on('modelProviders.changed', (params: JsonValue) => {
+      if (!isRecord(params) || !Array.isArray(params['providers'])) return
+      this.providers = this.providersOf(params['providers'])
+      this.changed()
+    })
     void link.closed.then((reason: string) => {
       if (this.rpc !== rpc) return
       this.rpc = null
@@ -351,6 +386,11 @@ export class Session {
     const rpc = this.rpc
     if (rpc === null) return
     try {
+      if (this.welcome !== null && this.welcome.features.indexOf('provider-selection-v2') >= 0) {
+        const providers = await rpc.call('modelProviders.list', {})
+        if (this.rpc !== rpc) return
+        if (Array.isArray(providers)) this.providers = this.providersOf(providers)
+      }
       // Delegated members too: one waiting on the user is answered here, as on the computer.
       const list = await rpc.call('conversations.list', { includeTasks: true, includeDelegates: true })
       if (this.rpc !== rpc) return
@@ -369,6 +409,57 @@ export class Session {
     } catch (error) {
       if (this.rpc === rpc) this.tell(failureText(asError(error)))
     }
+    await this.loadUsage(rpc)
+  }
+
+  // Apart from the rest: a computer that does not let phones read it still works without.
+  private async loadUsage(rpc: RpcClient): Promise<void> {
+    try {
+      const usage = await rpc.call('usage.list', { windowKinds: USAGE_WINDOW_KINDS })
+      if (this.rpc !== rpc || !Array.isArray(usage)) return
+      const read: AgentUsage[] = []
+      for (const raw of usage) {
+        const each = parseUsage(raw)
+        if (each !== null) read.push(each)
+      }
+      this.usage = read
+      this.changed()
+    } catch {
+      // Left as it was.
+    }
+  }
+
+  private providersOf(list: JsonValue[]): ModelProvider[] {
+    const out: ModelProvider[] = []
+    for (const raw of list) {
+      const provider = parseProvider(raw)
+      if (provider !== null) out.push(provider)
+    }
+    return out
+  }
+
+  // Whether the computer lets a phone pick a model provider.
+  providersSupported(): boolean {
+    return this.welcome !== null && this.welcome.features.indexOf('provider-selection-v2') >= 0
+  }
+
+  // The provider a conversation runs on from its next start; the agent restarts on it.
+  async switchProvider(id: string, provider: string | null): Promise<void> {
+    const changed = parseConversation(await this.call('conversations.setModelProvider', { id: id, modelProvider: provider }))
+    if (changed === null) return
+    this.conversations.set(id, changed)
+    this.changed()
+  }
+
+  setLockOnOpen(lock: boolean): void {
+    this.lockOnOpen = lock
+    this.platform.store.write('lock-on-open', lock ? 'true' : 'false')
+    this.changed()
+  }
+
+  unlock(): void {
+    this.locked = false
+    this.changed()
   }
 
   private async loadChat(id: string): Promise<void> {

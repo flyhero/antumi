@@ -2,7 +2,8 @@ import { common } from '@kit.AbilityKit';
 import { MeasureOptions, MeasureUtils } from '@kit.ArkUI';
 import { Block, ListItem, Run, parseMarkdown, plainText } from '../model/markdown';
 import { TABLE_CELL_PADDING, fitColumns } from '../model/table-columns';
-import { Palette, Radius, Space } from './Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from './Theme';
+import { PaletteColors } from '../model/palettes';
 
 // A short fingerprint of what a block or row shows, for its key: a list item is drawn again only
 // when its key changes, and the same length is not the same text.
@@ -48,6 +49,7 @@ function cellAlign(align: string): TextAlign {
 // and copies as text and a screen reader reads it in order.
 @Component
 export struct MarkdownView {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @Prop text: string;
   @Prop muted: boolean = false;
   // The reply's width, for fitting its tables' columns; 0 until laid out.
@@ -101,19 +103,19 @@ export struct MarkdownView {
         Span(each.text)
           .fontFamily('monospace')
           .fontSize(size - 1.5)
-          .fontColor(this.muted ? Palette.textMuted : Palette.text)
-          .textBackgroundStyle({ color: Palette.codeBg, radius: 4 })
+          .fontColor(this.muted ? this.colors.textMuted : this.colors.text)
+          .textBackgroundStyle({ color: this.colors.codeBg, radius: 4 })
       } else if (each.link !== null) {
         Span(each.text)
           .fontSize(size)
-          .fontColor(Palette.accent)
+          .fontColor(this.colors.accent)
           .fontWeight(each.bold ? FontWeight.Bold : weight)
-          .decoration({ type: TextDecorationType.Underline, color: Palette.accent })
+          .decoration({ type: TextDecorationType.Underline, color: this.colors.accent })
           .onClick(() => this.openLink(each.link!))
       } else {
         Span(each.text)
           .fontSize(size)
-          .fontColor(this.muted ? Palette.textMuted : Palette.text)
+          .fontColor(this.muted ? this.colors.textMuted : this.colors.text)
           .fontWeight(each.bold ? FontWeight.Bold : weight)
           .fontStyle(each.italic ? FontStyle.Italic : FontStyle.Normal)
           .decoration({ type: each.strike ? TextDecorationType.LineThrough : TextDecorationType.None })
@@ -139,7 +141,7 @@ export struct MarkdownView {
           Text(item.marker)
             .fontSize(16)
             .lineHeight(25)
-            .fontColor(Palette.text3)
+            .fontColor(this.colors.text3)
             .constraintSize({ minWidth: 18 })
           Text() {
             this.Runs(item.runs, 16, FontWeight.Normal)
@@ -175,12 +177,12 @@ export struct MarkdownView {
           }
           // A cell shorter than one that wrapped starts at the top, as on the Android app.
           .alignItems(VerticalAlign.Top)
-          .backgroundColor(rowIndex === 0 ? Palette.codeBg : Color.Transparent)
-          .border({ width: { top: rowIndex === 0 ? 0 : 0.5 }, color: Palette.border })
+          .backgroundColor(rowIndex === 0 ? this.colors.codeBg : Color.Transparent)
+          .border({ width: { top: rowIndex === 0 ? 0 : 0.5 }, color: this.colors.border })
         }, (row: Run[][], index: number) => `${this.shownWidth}:${index}:${fingerprint(row.map(plainText).join('|'))}`)
       }
       .alignItems(HorizontalAlign.Start)
-      .border({ width: 0.5, color: Palette.border, radius: Radius.sm })
+      .border({ width: 0.5, color: this.colors.border, radius: Radius.sm })
       .clip(true)
     }
     .scrollable(ScrollDirection.Horizontal)
@@ -199,14 +201,14 @@ export struct MarkdownView {
           Text(block.language.toUpperCase())
             .fontSize(11)
             .fontWeight(FontWeight.Medium)
-            .fontColor(Palette.text3)
+            .fontColor(this.colors.text3)
         }
         Scroll() {
           Text(block.code)
             .fontFamily('monospace')
             .fontSize(13)
             .lineHeight(20)
-            .fontColor(Palette.text)
+            .fontColor(this.colors.text)
             .copyOption(CopyOptions.LocalDevice)
         }
         .scrollable(ScrollDirection.Horizontal)
@@ -218,7 +220,7 @@ export struct MarkdownView {
       .width('100%')
       .padding(Space.md)
       .borderRadius(Radius.md)
-      .backgroundColor(Palette.codeBg)
+      .backgroundColor(this.colors.codeBg)
     } else if (block.kind === 'quote') {
       Column({ space: Space.sm }) {
         ForEach(block.children, (child: Block) => {
@@ -226,12 +228,12 @@ export struct MarkdownView {
             this.Runs(child.kind === 'code' ? [] : child.runs, 16, FontWeight.Normal)
           }
           .lineHeight(25)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .width('100%')
         }, (child: Block, index: number) => `${index}:${fingerprint(blockText(child))}`)
       }
       .padding({ left: Space.md })
-      .border({ width: { left: 3 }, color: Palette.border })
+      .border({ width: { left: 3 }, color: this.colors.border })
       .width('100%')
     } else if (block.kind === 'list') {
       this.ListView(block)
@@ -239,7 +241,7 @@ export struct MarkdownView {
       this.TableView(block)
     } else if (block.kind === 'rule') {
       Divider()
-        .color(Palette.border)
+        .color(this.colors.border)
         .margin({ top: Space.xs, bottom: Space.xs })
     } else {
       this.Paragraph(block.runs, 16, FontWeight.Normal)

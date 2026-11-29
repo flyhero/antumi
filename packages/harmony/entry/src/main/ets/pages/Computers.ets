@@ -4,7 +4,8 @@ import { Computer } from '../session/computers';
 import { ago } from '../model/conversation';
 import { say } from '../model/words';
 import { sessionFor, statusText } from '../common/SessionPage';
-import { Palette, Radius, Space } from '../common/Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
+import { PaletteColors } from '../model/palettes';
 
 @Builder
 export function ComputersBuilder(name: string, param: Object) {
@@ -15,6 +16,7 @@ export function ComputersBuilder(name: string, param: Object) {
 // pair another.
 @Component
 struct ComputersPage {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @State version: number = 0;
   @State now: number = Date.now();
   private session: Session | null = null;
@@ -64,22 +66,22 @@ struct ComputersPage {
                   .width(8)
                   .height(8)
                   .borderRadius(4)
-                  .backgroundColor(this.live().current === computer.key && this.live().status === 'online' ? Palette.success : Palette.sunken)
+                  .backgroundColor(this.live().current === computer.key && this.live().status === 'online' ? this.colors.success : this.colors.sunken)
                   .accessibilityLevel('no')
                 Column({ space: 2 }) {
                   Text(computer.name)
                     .fontSize(16)
                     .fontWeight(this.live().current === computer.key ? FontWeight.Medium : FontWeight.Normal)
-                    .fontColor(Palette.text)
+                    .fontColor(this.colors.text)
                   Text(this.subtitle(computer))
                     .fontSize(13)
-                    .fontColor(Palette.textMuted)
+                    .fontColor(this.colors.textMuted)
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Text(computer.access === 'operate' ? $r('app.string.access_operate') : $r('app.string.access_view'))
                   .fontSize(13)
-                  .fontColor(Palette.text3)
+                  .fontColor(this.colors.text3)
               }
               .width('100%')
               .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
@@ -88,10 +90,10 @@ struct ComputersPage {
           }
           .width('100%')
           .borderRadius(Radius.lg)
-          .backgroundColor(Palette.surface)
+          .backgroundColor(this.colors.surface)
           Button($r('app.string.pair_computer'))
-            .backgroundColor(Palette.raised)
-            .fontColor(Palette.text)
+            .backgroundColor(this.colors.raised)
+            .fontColor(this.colors.text)
             .onClick(() => {
               if (this.pathStack !== null) this.pathStack.pushPathByName('pair', '');
             })
@@ -102,7 +104,7 @@ struct ComputersPage {
       .height('100%')
     }
     .title($r('app.string.computers'))
-    .backgroundColor(Palette.bg)
+    .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;
     })

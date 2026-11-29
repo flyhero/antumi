@@ -582,6 +582,40 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(phone.takeOpening()).toBeNull()
   })
 
+  it('translates a reply only where the computer lets phones, once per language, and turns back to the original', async () => {
+    // An older computer says translate, for its desktop, but takes no phone's call.
+    const older = session()
+    await paired(older)
+    await until(() => (older.status === 'online' ? true : undefined))
+    expect(older.translateSupported()).toBe(false)
+    older.close()
+    await computer.close()
+    const asked: string[] = []
+    computer = await startComputer({
+      'conversations.list': () => [], 'tasks.list': () => [], 'usage.list': () => [],
+      'conversations.translate': ({ text, to }) => {
+        asked.push(`${to}:${text}`)
+        return { text: '登录按钮在手机上点不动。', model: 'haiku' }
+      }
+    }, null, ['translate', 'mobile-translate'])
+    const phone = session()
+    await paired(phone)
+    await until(() => (phone.status === 'online' ? true : undefined))
+    expect(phone.translateSupported()).toBe(true)
+    const reply = 'The login button does not respond on mobile.'
+    await phone.translate(ID, 'stage/a1', reply)
+    expect(phone.translation(ID, 'stage/a1')).toMatchObject({ state: 'done', text: '登录按钮在手机上点不动。', model: 'haiku' })
+    // Asked again, it is not translated twice.
+    await phone.translate(ID, 'stage/a1', reply)
+    expect(asked).toEqual([`zh-CN:${reply}`])
+    phone.toggleOriginal(ID, 'stage/a1')
+    expect(phone.showingOriginal(ID, 'stage/a1')).toBe(true)
+    // Another language is a translation of its own.
+    phone.setTranslateTo('ja')
+    expect(phone.translation(ID, 'stage/a1')).toBeNull()
+    expect(phone.showingOriginal(ID, 'stage/a1')).toBe(false)
+  })
+
   it('tells a pairing code from anything else', async () => {
     const phone = session()
     expect(await phone.pair('https://example.com', () => {})).toBe(STRINGS.get('not_a_pairing_code'))

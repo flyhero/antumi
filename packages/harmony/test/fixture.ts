@@ -107,8 +107,9 @@ export interface TestComputer {
   close: () => Promise<void>
 }
 
-// harmonyPush: the computer pushes to HarmonyOS phones through it, and says so in its features.
-export async function startComputer(implemented: Partial<RpcHandlers>, harmonyPush: HarmonyPushSender | null = null): Promise<TestComputer> {
+// harmonyPush: the computer pushes to HarmonyOS phones through it, and says so in its features;
+// features: what else it says it does.
+export async function startComputer(implemented: Partial<RpcHandlers>, harmonyPush: HarmonyPushSender | null = null, features: string[] = []): Promise<TestComputer> {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-harmony-'))
   // The task store migrates the database the mobile store shares.
   const tasks = new TaskStore(path.join(dir, 'antumi.db'))
@@ -118,7 +119,7 @@ export async function startComputer(implemented: Partial<RpcHandlers>, harmonyPu
   const all: Partial<RpcHandlers> = {
     'system.hello': ({ client }, connection) => {
       if (client?.kind === 'mobile') mobile.authorize(connection, client.deviceId)
-      return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: harmonyPush ? ['mobile', 'mobile-push', 'mobile-push-harmony'] : ['mobile'] }
+      return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: [...(harmonyPush ? ['mobile', 'mobile-push', 'mobile-push-harmony'] : ['mobile']), ...features] }
     },
     'mobile.setPush': ({ subscription }, connection) => {
       mobile.setPush(connection, subscription)

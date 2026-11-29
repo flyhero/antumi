@@ -4,7 +4,8 @@ import { folderName } from '../model/conversation';
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
 import { AgentChips, StartOptionsView, StartPick, loadModels } from '../common/StartOptions';
-import { Palette, Radius, Space } from '../common/Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
+import { PaletteColors } from '../model/palettes';
 
 @Builder
 export function NewConversationBuilder(name: string, param: Object) {
@@ -16,6 +17,7 @@ export function NewConversationBuilder(name: string, param: Object) {
 // phone.
 @Component
 struct NewConversationPage {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @State text: string = '';
   @State projects: string[] | null = null;
   @State picked: string[] = [];
@@ -119,11 +121,11 @@ struct NewConversationPage {
     Row({ space: 6 }) {
       SymbolGlyph($r('sys.symbol.folder'))
         .fontSize(14)
-        .fontColor([Palette.textMuted])
+        .fontColor([this.colors.textMuted])
       Text(this.projectLabel())
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
-        .fontColor(Palette.text)
+        .fontColor(this.colors.text)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: 160 })
@@ -131,7 +133,7 @@ struct NewConversationPage {
     .height(32)
     .padding({ left: Space.md, right: Space.md })
     .borderRadius(Radius.pill)
-    .backgroundColor(Palette.raised)
+    .backgroundColor(this.colors.raised)
     .accessibilityGroup(true)
     .accessibilityText($r('app.string.projects'))
     .accessibilityDescription(this.projectLabel())
@@ -145,16 +147,16 @@ struct NewConversationPage {
     Row({ space: 6 }) {
       SymbolGlyph($r('sys.symbol.plus_square_on_square'))
         .fontSize(14)
-        .fontColor([this.worktree ? Palette.accent : Palette.textMuted])
+        .fontColor([this.worktree ? this.colors.accent : this.colors.textMuted])
       Text($r('app.string.new_worktree'))
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
-        .fontColor(this.worktree ? Palette.accent : Palette.text)
+        .fontColor(this.worktree ? this.colors.accent : this.colors.text)
     }
     .height(32)
     .padding({ left: Space.md, right: Space.md })
     .borderRadius(Radius.pill)
-    .backgroundColor(this.worktree ? Palette.accentSoft : Palette.raised)
+    .backgroundColor(this.worktree ? this.colors.accentSoft : this.colors.raised)
     .accessibilityDescription(this.worktree ? say('current') : '')
     .onClick(() => {
       this.worktree = !this.worktree;
@@ -168,17 +170,17 @@ struct NewConversationPage {
         Text($r('app.string.projects_hint'))
           .fontSize(13)
           .lineHeight(19)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
         Column() {
           ForEach(this.projects ?? [], (path: string) => {
             Row({ space: Space.md }) {
               Column({ space: 2 }) {
                 Text(this.picked.length > 0 && this.picked[0] === path ? say('primary_project_name', folderName(path)) : folderName(path))
                   .fontSize(16)
-                  .fontColor(Palette.text)
+                  .fontColor(this.colors.text)
                 Text(path)
                   .fontSize(12)
-                  .fontColor(Palette.textMuted)
+                  .fontColor(this.colors.textMuted)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
@@ -187,7 +189,7 @@ struct NewConversationPage {
               if (this.picked.indexOf(path) >= 0) {
                 SymbolGlyph($r('sys.symbol.checkmark'))
                   .fontSize(18)
-                  .fontColor([Palette.accent])
+                  .fontColor([this.colors.accent])
               }
             }
             .width('100%')
@@ -198,7 +200,7 @@ struct NewConversationPage {
           }, (path: string) => `${path}:${this.picked.indexOf(path)}`)
         }
         .borderRadius(Radius.lg)
-        .backgroundColor(Palette.surface)
+        .backgroundColor(this.colors.surface)
       }
       .alignItems(HorizontalAlign.Start)
       .padding({ left: Space.lg, right: Space.lg, bottom: Space.xxl })
@@ -211,7 +213,7 @@ struct NewConversationPage {
       if (this.projects !== null && this.projects.length === 0) {
         Text($r('app.string.no_recent_projects'))
           .fontSize(15)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .padding(Space.xl)
       } else {
         Scroll() {
@@ -219,7 +221,7 @@ struct NewConversationPage {
             Column({ space: Space.sm }) {
               TextArea({ text: this.text, placeholder: $r('app.string.first_message_placeholder') })
                 .fontSize(16)
-                .fontColor(Palette.text)
+                .fontColor(this.colors.text)
                 .backgroundColor(Color.Transparent)
                 .constraintSize({ minHeight: 96, maxHeight: 220 })
                 .defaultFocus(true)
@@ -237,17 +239,17 @@ struct NewConversationPage {
                     LoadingProgress()
                       .width(20)
                       .height(20)
-                      .color(Palette.accentText)
+                      .color(this.colors.accentText)
                   } else {
                     SymbolGlyph($r('sys.symbol.arrow_up'))
                       .fontSize(18)
-                      .fontColor([this.ready() ? Palette.accentText : Palette.text3])
+                      .fontColor([this.ready() ? this.colors.accentText : this.colors.text3])
                   }
                 }
                 .width(38)
                 .height(38)
                 .enabled(this.ready())
-                .backgroundColor(this.ready() ? Palette.accent : Palette.raised)
+                .backgroundColor(this.ready() ? this.colors.accent : this.colors.raised)
                 .accessibilityText($r('app.string.send'))
                 .onClick(() => {
                   this.start();
@@ -258,12 +260,12 @@ struct NewConversationPage {
             .width('100%')
             .padding({ left: Space.md, right: Space.md, top: Space.md, bottom: Space.sm })
             .borderRadius(Radius.xl)
-            .backgroundColor(Palette.surface)
-            .border({ width: 1, color: Palette.border })
+            .backgroundColor(this.colors.surface)
+            .border({ width: 1, color: this.colors.border })
             .bindSheet(this.choosingProjects, this.ProjectsSheet(), {
               height: SheetSize.MEDIUM,
               title: { title: $r('app.string.projects') },
-              backgroundColor: Palette.bg,
+              backgroundColor: this.colors.bg,
               onDisappear: () => {
                 this.choosingProjects = false;
               }
@@ -271,28 +273,28 @@ struct NewConversationPage {
             if (this.worktree && this.worktreeOffered()) {
               Text(this.picked.length > 1 ? $r('app.string.worktrees_hint') : $r('app.string.worktree_hint'))
                 .fontSize(13)
-                .fontColor(Palette.textMuted)
+                .fontColor(this.colors.textMuted)
             }
             Column({ space: Space.sm }) {
               Text($r('app.string.agent'))
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(Palette.textMuted)
+                .fontColor(this.colors.textMuted)
                 .padding({ left: Space.xs })
               if (this.agentsFailed) {
                 Text($r('app.string.agents_unavailable'))
                   .fontSize(13)
-                  .fontColor(Palette.textMuted)
+                  .fontColor(this.colors.textMuted)
                 Button($r('app.string.retry'))
-                  .backgroundColor(Palette.raised)
-                  .fontColor(Palette.text)
+                  .backgroundColor(this.colors.raised)
+                  .fontColor(this.colors.text)
                   .onClick(() => {
                     this.loadAgents();
                   })
               } else if (this.agents !== null && this.agents.length === 0) {
                 Text($r('app.string.no_agents'))
                   .fontSize(13)
-                  .fontColor(Palette.textMuted)
+                  .fontColor(this.colors.textMuted)
               }
               AgentChips({ agents: this.agents ?? [], picked: this.pick.agent ?? '', onPick: (agent: string) => this.pickAgent(agent) })
             }
@@ -309,7 +311,7 @@ struct NewConversationPage {
       }
     }
     .title($r('app.string.new_conversation'))
-    .backgroundColor(Palette.bg)
+    .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;
     })

@@ -6,7 +6,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { ChatImage } from '../model/chat';
 import { ImageBytes, Session } from '../session/session';
 import { say } from '../model/words';
-import { Palette, Radius, Space } from './Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from './Theme';
+import { PaletteColors } from '../model/palettes';
 
 const EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 
@@ -27,6 +28,7 @@ async function pictureOf(bytes: ImageBytes): Promise<image.PixelMap> {
 // no photo permission.
 @Component
 export struct ChatImageView {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @Prop picture: ChatImage;
   @Prop longSide: number = 220;
   session: Session | null = null;
@@ -205,21 +207,21 @@ export struct ChatImageView {
       } else if (this.failed) {
         Text($r('app.string.image_unavailable'))
           .fontSize(12)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .textAlign(TextAlign.Center)
           .padding(Space.sm)
       } else {
         LoadingProgress()
           .width(24)
           .height(24)
-          .color(Palette.textMuted)
+          .color(this.colors.textMuted)
       }
     }
     .width(this.shownWidth())
     .height(this.shownHeight())
     .borderRadius(Radius.md)
     .clip(true)
-    .backgroundColor(Palette.raised)
+    .backgroundColor(this.colors.raised)
     .accessibilityText($r('app.string.chat_image'))
     .onClick(() => {
       if (this.pixels === null) {

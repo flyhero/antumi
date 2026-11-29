@@ -4,7 +4,8 @@ import { Conversation, agentName } from '../model/conversation';
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
 import { AgentChips, StartOptionsView, StartPick, loadModels } from '../common/StartOptions';
-import { Palette, Radius, Space } from '../common/Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
+import { PaletteColors } from '../model/palettes';
 
 @Builder
 export function HandoffBuilder(name: string, param: Object) {
@@ -15,6 +16,7 @@ export function HandoffBuilder(name: string, param: Object) {
 // the Android app. The provider and mode carry over where the new agent takes them.
 @Component
 struct HandoffPage {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   conversationId: string = '';
   @State note: string = '';
   @State agents: string[] | null = null;
@@ -89,7 +91,7 @@ struct HandoffPage {
       primaryButton: { value: $r('app.string.back'), action: () => {} },
       secondaryButton: {
         value: $r('app.string.stop_and_hand_off'),
-        fontColor: Palette.danger,
+        fontColor: this.colors.danger,
         action: () => {
           this.go(true);
         }
@@ -102,7 +104,7 @@ struct HandoffPage {
       if (this.conversation() === null) {
         Text($r('app.string.no_such_conversation'))
           .fontSize(14)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .padding(Space.xl)
       } else {
         Scroll() {
@@ -110,7 +112,7 @@ struct HandoffPage {
             Column({ space: Space.sm }) {
               TextArea({ text: this.note, placeholder: $r('app.string.handoff_note_placeholder') })
                 .fontSize(16)
-                .fontColor(Palette.text)
+                .fontColor(this.colors.text)
                 .backgroundColor(Color.Transparent)
                 .constraintSize({ minHeight: 72, maxHeight: 220 })
                 .onChange((value: string) => {
@@ -123,17 +125,17 @@ struct HandoffPage {
                     LoadingProgress()
                       .width(20)
                       .height(20)
-                      .color(Palette.accentText)
+                      .color(this.colors.accentText)
                   } else {
                     SymbolGlyph($r('sys.symbol.arrow_up'))
                       .fontSize(18)
-                      .fontColor([this.ready() ? Palette.accentText : Palette.text3])
+                      .fontColor([this.ready() ? this.colors.accentText : this.colors.text3])
                   }
                 }
                 .width(38)
                 .height(38)
                 .enabled(this.ready())
-                .backgroundColor(this.ready() ? Palette.accent : Palette.raised)
+                .backgroundColor(this.ready() ? this.colors.accent : this.colors.raised)
                 .accessibilityText($r('app.string.handoff'))
                 .onClick(() => this.submit())
               }
@@ -142,32 +144,32 @@ struct HandoffPage {
             .width('100%')
             .padding({ left: Space.md, right: Space.md, top: Space.md, bottom: Space.sm })
             .borderRadius(Radius.xl)
-            .backgroundColor(Palette.surface)
-            .border({ width: 1, color: Palette.border })
+            .backgroundColor(this.colors.surface)
+            .border({ width: 1, color: this.colors.border })
             Text(say('handoff_hint', agentName(this.conversation()!.agent)))
               .fontSize(13)
               .lineHeight(19)
-              .fontColor(Palette.textMuted)
+              .fontColor(this.colors.textMuted)
             Column({ space: Space.sm }) {
               Text($r('app.string.hand_off_to'))
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(Palette.textMuted)
+                .fontColor(this.colors.textMuted)
                 .padding({ left: Space.xs })
               if (this.agentsFailed) {
                 Text($r('app.string.agents_unavailable'))
                   .fontSize(13)
-                  .fontColor(Palette.textMuted)
+                  .fontColor(this.colors.textMuted)
                 Button($r('app.string.retry'))
-                  .backgroundColor(Palette.raised)
-                  .fontColor(Palette.text)
+                  .backgroundColor(this.colors.raised)
+                  .fontColor(this.colors.text)
                   .onClick(() => {
                     this.loadAgents();
                   })
               } else if (this.agents !== null && this.agents.length === 0) {
                 Text($r('app.string.no_other_agents'))
                   .fontSize(13)
-                  .fontColor(Palette.textMuted)
+                  .fontColor(this.colors.textMuted)
               }
               AgentChips({ agents: this.agents ?? [], picked: this.pick.agent ?? '', onPick: (agent: string) => this.pickAgent(agent) })
             }
@@ -185,7 +187,7 @@ struct HandoffPage {
       }
     }
     .title($r('app.string.handoff'))
-    .backgroundColor(Palette.bg)
+    .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;
     })

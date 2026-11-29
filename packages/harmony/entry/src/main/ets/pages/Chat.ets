@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { ChatView, Delivery, Session } from '../session/session';
-import { ChatDiff, ChatImage, ChatItem, ChatModel, QuestionEntry, QuestionOption, Queued, StageState, Todo, ToolCall, latestState, openRequest } from '../model/chat';
+import { ChatDiff, ChatImage, ChatItem, ChatModel, QuestionEntry, QuestionOption, Queued, StageState, Todo, ToolCall, chatItemKey, latestState, openRequest } from '../model/chat';
 import { ChatRow, chatRows } from '../model/chat-rows';
 import { CONTEXT_COMPACTED, decisionText, diffCounts, exitCode, isPlanApproval, modeName, readableNotice, resolutionText, runSummary,
   toolLabel, toolStatus, turnText, usageLimitText } from '../model/chat-text';
@@ -12,7 +12,9 @@ import { pickPhotos, PickedPhoto } from '../platform/PhotoPicker';
 import { confirmTap, tap } from '../platform/Haptics';
 import { ModelProvider, agentTakesProviders, effortName, providerServes } from '../model/usage';
 import { say } from '../model/words';
-import { Palette, Radius, Space } from '../common/Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
+import { PaletteColors } from '../model/palettes';
+import { TranslationState, needsTranslation } from '../model/translation';
 
 interface ProviderOption {
   id: string | null;
@@ -35,6 +37,7 @@ export function ChatBuilder(name: string, param: Object) {
 // docked above the input, and the input itself while this phone may operate.
 @Component
 struct ChatPage {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @State version: number = 0;
   @State draft: string = '';
   // Pictures already uploaded for the message being written, and how many are still going up.
@@ -74,6 +77,83 @@ struct ChatPage {
       this.session = sessionFor(this.getUIContext().getHostContext() as common.UIAbilityContext);
     }
     return this.session;
+  }
+
+  // A finished reply in another language than the one the user reads, on a computer that
+  // translates for this phone.
+  private foreign(item: ChatItem): boolean {
+    return !item.streaming && item.text.length > 0 && this.live().translateSupported() && needsTranslation(item.text, this.live().translateTo);
+  }
+
+  private translated(item: ChatItem): TranslationState | null {
+    return this.live().translation(this.conversationId, chatItemKey(item));
+  }
+
+  // The reply as shown: its translation, unless the user turned back to the original.
+  private shownText(item: ChatItem): string {
+    const result = this.translated(item);
+    if (result === null || result.state !== 'done' || this.live().showingOriginal(this.conversationId, chatItemKey(item))) return item.text;
+    return result.text;
+  }
+
+  // A row's translation as it stands, for its key: the row is drawn again when it changes, or when
+  // the language or the computer's support for translating does.
+  private translationMark(row: ChatRow): string {
+    const item = row.item;
+    if (row.kind !== 'item' || item === null || item.kind !== 'assistant') return '';
+    const result = this.translated(item);
+    const original = this.live().showingOriginal(this.conversationId, chatItemKey(item));
+    return `${this.live().translateTo}:${this.live().translateSupported()}:${result === null ? '' : result.state}:${original}`;
+  }
+
+  // With auto-translate on, a foreign reply is translated once it comes on screen.
+  private autoTranslate(item: ChatItem): void {
+    if (!this.live().autoTranslate || !this.foreign(item) || this.translated(item) !== null) return;
+    this.live().translate(this.conversationId, chatItemKey(item), item.text);
+  }
+
+  @Builder
+  TranslateBar(item: ChatItem) {
+    Row({ space: Space.xs }) {
+      if (this.translated(item) !== null && this.translated(item)!.state === 'pending') {
+        LoadingProgress()
+          .width(14)
+          .height(14)
+          .color(this.colors.text3)
+        Text($r('app.string.translating'))
+          .fontSize(12)
+          .fontColor(this.colors.text3)
+      } else if (this.translated(item) !== null && this.translated(item)!.state === 'done') {
+        Text(this.live().showingOriginal(this.conversationId, chatItemKey(item)) ? $r('app.string.show_translation') : $r('app.string.show_original'))
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.accent)
+          .onClick(() => this.live().toggleOriginal(this.conversationId, chatItemKey(item)))
+        Text(this.translated(item)!.model.length > 0 ? say('translated_by', this.translated(item)!.model) : say('translated_by_default'))
+          .fontSize(12)
+          .fontColor(this.colors.text3)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      } else {
+        Text(this.translated(item) !== null && this.translated(item)!.state === 'failed' ? $r('app.string.retry_translation') : $r('app.string.translate'))
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.accent)
+          .onClick(() => {
+            tap();
+            this.live().translate(this.conversationId, chatItemKey(item), item.text, true);
+          })
+        if (this.translated(item) !== null && this.translated(item)!.state === 'failed') {
+          Text(this.translated(item)!.error)
+            .fontSize(12)
+            .fontColor(this.colors.danger)
+            .maxLines(2)
+            .layoutWeight(1)
+        }
+      }
+    }
+    .width('100%')
   }
 
   aboutToDisappear(): void {
@@ -249,11 +329,11 @@ struct ChatPage {
       Text(item.text)
         .fontSize(16)
         .lineHeight(24)
-        .fontColor(Palette.text)
+        .fontColor(this.colors.text)
         .copyOption(CopyOptions.LocalDevice)
         .padding({ left: 14, right: 14, top: 10, bottom: 10 })
         .borderRadius(20)
-        .backgroundColor(Palette.userBubble)
+        .backgroundColor(this.colors.userBubble)
         .constraintSize({ maxWidth: '86%' })
       if (item.images.length > 0) {
         Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End }) {
@@ -268,11 +348,11 @@ struct ChatPage {
         Row({ space: Space.sm }) {
           Text(this.deliveryText(this.delivery(item)!))
             .fontSize(12)
-            .fontColor(this.delivery(item)!.phase === 'failed' ? Palette.danger : Palette.textMuted)
+            .fontColor(this.delivery(item)!.phase === 'failed' ? this.colors.danger : this.colors.textMuted)
           if (this.delivery(item)!.phase === 'failed' && this.operate()) {
             Text($r('app.string.restore_message'))
               .fontSize(12)
-              .fontColor(Palette.accent)
+              .fontColor(this.colors.accent)
               .onClick(() => {
                 const message = this.live().takeBack(this.conversationId, this.delivery(item)!.ref);
                 if (message === null) return;
@@ -285,7 +365,7 @@ struct ChatPage {
       } else if (item.delivery === 'undelivered') {
         Text($r('app.string.message_failed'))
           .fontSize(12)
-          .fontColor(Palette.danger)
+          .fontColor(this.colors.danger)
       }
     }
     .alignItems(HorizontalAlign.End)
@@ -308,33 +388,33 @@ struct ChatPage {
         Text(toolLabel(tool))
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .fontColor(toolStatus(tool) === 'failed' ? Palette.danger : Palette.text)
+          .fontColor(toolStatus(tool) === 'failed' ? this.colors.danger : this.colors.text)
         Text(relativePath(tool.description ?? tool.title, this.roots()))
           .fontSize(14)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         if (diffCounts(tool) !== null) {
           Text(diffCounts(tool)!)
             .fontSize(12)
-            .fontColor(Palette.success)
+            .fontColor(this.colors.success)
         }
         if (exitCode(tool) !== null && exitCode(tool) !== 0) {
           Text(`exit ${exitCode(tool)}`)
             .fontSize(12)
-            .fontColor(Palette.danger)
+            .fontColor(this.colors.danger)
         }
         if (toolStatus(tool) === 'running') {
           LoadingProgress()
             .width(16)
             .height(16)
-            .color(Palette.text3)
+            .color(this.colors.text3)
             .accessibilityText($r('app.string.working'))
         } else if (toolStatus(tool) === 'denied') {
-          Text($r('app.string.tool_denied')).fontSize(12).fontColor(Palette.textMuted)
+          Text($r('app.string.tool_denied')).fontSize(12).fontColor(this.colors.textMuted)
         } else if (toolStatus(tool) === 'interrupted') {
-          Text($r('app.string.tool_interrupted')).fontSize(12).fontColor(Palette.textMuted)
+          Text($r('app.string.tool_interrupted')).fontSize(12).fontColor(this.colors.textMuted)
         }
       }
       .width('100%')
@@ -346,21 +426,21 @@ struct ChatPage {
           Text(tool.input.length > 2000 ? `${tool.input.slice(0, 2000)}…` : tool.input)
             .fontSize(12)
             .fontFamily('monospace')
-            .fontColor(Palette.text)
+            .fontColor(this.colors.text)
             .copyOption(CopyOptions.LocalDevice)
             .padding(Space.sm)
             .borderRadius(Radius.sm)
-            .backgroundColor(Palette.codeBg)
+            .backgroundColor(this.colors.codeBg)
             .width('100%')
         }
         ForEach(tool.diffs, (diff: ChatDiff) => {
           Text(`${diff.path}\n${diff.patch.length > 4000 ? diff.patch.slice(0, 4000) + '…' : diff.patch}`)
             .fontSize(12)
             .fontFamily('monospace')
-            .fontColor(Palette.text)
+            .fontColor(this.colors.text)
             .padding(Space.sm)
             .borderRadius(Radius.sm)
-            .backgroundColor(Palette.codeBg)
+            .backgroundColor(this.colors.codeBg)
             .width('100%')
         }, (diff: ChatDiff, index: number) => `${index}:${diff.path}`)
         if (tool.images.length > 0) {
@@ -376,11 +456,11 @@ struct ChatPage {
           Text(tool.output.length > 4000 ? `${tool.output.slice(0, 4000)}…` : tool.output)
             .fontSize(12)
             .fontFamily('monospace')
-            .fontColor(Palette.textMuted)
+            .fontColor(this.colors.textMuted)
             .copyOption(CopyOptions.LocalDevice)
             .padding(Space.sm)
             .borderRadius(Radius.sm)
-            .backgroundColor(Palette.codeBg)
+            .backgroundColor(this.colors.codeBg)
             .width('100%')
         }
       }
@@ -398,15 +478,15 @@ struct ChatPage {
           if (this.open === row.key) {
             SymbolGlyph($r('sys.symbol.chevron_down'))
               .fontSize(14)
-              .fontColor([Palette.textMuted])
+              .fontColor([this.colors.textMuted])
           } else {
             SymbolGlyph($r('sys.symbol.chevron_right'))
               .fontSize(14)
-              .fontColor([Palette.textMuted])
+              .fontColor([this.colors.textMuted])
           }
           Text(runSummary(row.tools))
             .fontSize(14)
-            .fontColor(Palette.text)
+            .fontColor(this.colors.text)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
@@ -414,7 +494,7 @@ struct ChatPage {
             LoadingProgress()
               .width(16)
               .height(16)
-              .color(Palette.text3)
+              .color(this.colors.text3)
           }
         }
         .width('100%')
@@ -433,7 +513,7 @@ struct ChatPage {
     .width('100%')
     .padding(Space.md)
     .borderRadius(Radius.md)
-    .border({ width: 1, color: Palette.border })
+    .border({ width: 1, color: this.colors.border })
   }
 
   @Builder
@@ -441,16 +521,25 @@ struct ChatPage {
     if (item.kind === 'user') {
       this.UserBubble(item)
     } else if (item.kind === 'assistant') {
-      MarkdownView({ text: item.text })
+      Column({ space: Space.xs }) {
+        MarkdownView({ text: this.shownText(item) })
+        if (this.foreign(item)) {
+          this.TranslateBar(item)
+        }
+      }
+      .width('100%')
+      .onVisibleAreaChange([0.0, 0.2], (isExpanding: boolean, currentRatio: number) => {
+        if (isExpanding && currentRatio > 0) this.autoTranslate(item);
+      })
     } else if (item.kind === 'reasoning') {
       Column({ space: Space.xs }) {
         Text(`${say('thinking')} ${this.open === item.id ? '▾' : '▸'}`)
           .fontSize(13)
-          .fontColor(Palette.text3)
+          .fontColor(this.colors.text3)
         if (this.open === item.id) {
           Text(item.text)
             .fontSize(14)
-            .fontColor(Palette.textMuted)
+            .fontColor(this.colors.textMuted)
         }
       }
       .alignItems(HorizontalAlign.Start)
@@ -462,56 +551,56 @@ struct ChatPage {
       Row({ space: Space.sm }) {
         Text(relativePath(item.approval.title, this.roots()))
           .fontSize(14)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .maxLines(2)
           .layoutWeight(1)
         Text(resolutionText(item.approval.resolution))
           .fontSize(12)
-          .fontColor(item.approval.resolution === 'denied' || item.approval.resolution === 'cancelled' ? Palette.textMuted : Palette.success)
+          .fontColor(item.approval.resolution === 'denied' || item.approval.resolution === 'cancelled' ? this.colors.textMuted : this.colors.success)
       }
       .width('100%')
       .padding(Space.md)
       .borderRadius(Radius.md)
-      .border({ width: 1, color: Palette.border })
+      .border({ width: 1, color: this.colors.border })
     } else if (item.question !== null) {
       Row({ space: Space.sm }) {
         Text(item.question.questions.length > 0 ? item.question.questions[0].question : '')
           .fontSize(14)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .maxLines(2)
           .layoutWeight(1)
         Text(resolutionText(item.question.resolution))
           .fontSize(12)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
       }
       .width('100%')
       .padding(Space.md)
       .borderRadius(Radius.md)
-      .border({ width: 1, color: Palette.border })
+      .border({ width: 1, color: this.colors.border })
     } else if (item.turn !== null) {
       Text(turnText(item.turn, Date.now()))
         .fontSize(12)
-        .fontColor(item.turn.state === 'completed' ? Palette.text3 : item.turn.state === 'interrupted' ? Palette.waiting : Palette.danger)
+        .fontColor(item.turn.state === 'completed' ? this.colors.text3 : item.turn.state === 'interrupted' ? this.colors.waiting : this.colors.danger)
         .width('100%')
     } else if (item.notice !== null) {
       if (item.text === CONTEXT_COMPACTED) {
         Text(`—— ${say('context_compacted')} ——`)
           .fontSize(12)
-          .fontColor(Palette.text3)
+          .fontColor(this.colors.text3)
           .textAlign(TextAlign.Center)
           .width('100%')
       } else {
         Column({ space: Space.sm }) {
           Text(readableNotice(item.text, Date.now()))
             .fontSize(13)
-            .fontColor(item.notice.level === 'error' ? Palette.danger : item.notice.level === 'warning' ? Palette.waiting : Palette.textMuted)
+            .fontColor(item.notice.level === 'error' ? this.colors.danger : item.notice.level === 'warning' ? this.colors.waiting : this.colors.textMuted)
             .copyOption(CopyOptions.LocalDevice)
             .width('100%')
           if (item.notice.retry && this.operate()) {
             Button(item.notice.retryStops ? $r('app.string.stop_and_retry') : $r('app.string.reconnect_and_retry'))
               .fontSize(13)
-              .backgroundColor(Palette.raised)
-              .fontColor(Palette.text)
+              .backgroundColor(this.colors.raised)
+              .fontColor(this.colors.text)
               .onClick(() => {
                 this.live().retryTurn(this.conversationId, item.stageId, item.id);
               })
@@ -523,18 +612,18 @@ struct ChatPage {
     } else if (item.usageLimit !== null) {
       Text(usageLimitText(item.usageLimit, Date.now()))
         .fontSize(13)
-        .fontColor(item.usageLimit.status === 'continued' ? Palette.textMuted : Palette.waiting)
+        .fontColor(item.usageLimit.status === 'continued' ? this.colors.textMuted : this.colors.waiting)
         .width('100%')
     } else if (item.kind === 'todos') {
       Column({ space: Space.xs }) {
         Text($r('app.string.todos_progress', item.todos.filter((todo) => todo.status === 'completed').length, item.todos.length))
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Palette.text)
+          .fontColor(this.colors.text)
         ForEach(item.todos, (todo: Todo, index: number) => {
           Text(`${todo.status === 'completed' ? '✓' : todo.status === 'in_progress' ? '›' : '○'} ${todo.content}`)
             .fontSize(14)
-            .fontColor(todo.status === 'completed' ? Palette.text3 : Palette.text)
+            .fontColor(todo.status === 'completed' ? this.colors.text3 : this.colors.text)
             .decoration({ type: todo.status === 'completed' ? TextDecorationType.LineThrough : TextDecorationType.None })
         }, (todo: Todo, index: number) => `${index}:${todo.status}:${todo.content}`)
       }
@@ -542,7 +631,7 @@ struct ChatPage {
       .width('100%')
       .padding(Space.md)
       .borderRadius(Radius.md)
-      .border({ width: 1, color: Palette.border })
+      .border({ width: 1, color: this.colors.border })
     }
   }
 
@@ -552,7 +641,7 @@ struct ChatPage {
       Text(this.conversation() !== null ? agentName(this.conversation()!.agent) : '')
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
-        .fontColor(Palette.accent)
+        .fontColor(this.colors.accent)
         .width('100%')
         .margin({ top: Space.xs })
     } else if (row.kind === 'working') {
@@ -560,10 +649,10 @@ struct ChatPage {
         LoadingProgress()
           .width(18)
           .height(18)
-          .color(Palette.textMuted)
+          .color(this.colors.textMuted)
         Text(this.conversation() !== null && this.conversation()!.doing !== null ? this.conversation()!.doing! : say('working'))
           .fontSize(13)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
@@ -582,13 +671,13 @@ struct ChatPage {
       Text($r('app.string.needs_approval'))
         .fontSize(13)
         .fontWeight(FontWeight.Bold)
-        .fontColor(Palette.waiting)
+        .fontColor(this.colors.waiting)
       Scroll() {
         Column({ space: Space.sm }) {
           Text(isCommandRequest(this.request()!.approval!.tool) && this.request()!.approval!.detail !== null ? this.request()!.approval!.detail! : relativePath(this.request()!.approval!.title, this.roots()))
             .fontSize(16)
             .fontWeight(FontWeight.Medium)
-            .fontColor(Palette.text)
+            .fontColor(this.colors.text)
             .width('100%')
           if (isPlanApproval(this.request()!) && this.request()!.approval!.detail !== null) {
             Column() {
@@ -596,27 +685,27 @@ struct ChatPage {
             }
             .padding(Space.md)
             .borderRadius(Radius.md)
-            .backgroundColor(Palette.codeBg)
+            .backgroundColor(this.colors.codeBg)
             .width('100%')
           } else if (isCommandRequest(this.request()!.approval!.tool)) {
             Text(relativePath(this.request()!.approval!.title, this.roots()))
               .fontSize(13)
               .fontFamily('monospace')
-              .fontColor(Palette.text)
+              .fontColor(this.colors.text)
               .padding(Space.sm)
               .borderRadius(Radius.sm)
-              .backgroundColor(Palette.codeBg)
+              .backgroundColor(this.colors.codeBg)
               .width('100%')
           } else if (this.request()!.approval!.detail !== null) {
             Text(relativePath(this.request()!.approval!.detail!, this.roots()))
               .fontSize(13)
-              .fontColor(Palette.textMuted)
+              .fontColor(this.colors.textMuted)
               .width('100%')
           }
           if (this.request()!.approval!.reason !== null) {
             Text(this.request()!.approval!.reason!)
               .fontSize(13)
-              .fontColor(Palette.textMuted)
+              .fontColor(this.colors.textMuted)
               .width('100%')
           }
           if (isPlanApproval(this.request()!) && this.request()!.approval!.runModes.length > 0 && this.operate()) {
@@ -624,11 +713,11 @@ struct ChatPage {
               ForEach(this.request()!.approval!.runModes, (mode: string) => {
                 Text(modeName(this.conversation() !== null ? this.conversation()!.agent : '', mode))
                   .fontSize(13)
-                  .fontColor(this.shownPlanMode() === mode ? Palette.accent : Palette.text)
+                  .fontColor(this.shownPlanMode() === mode ? this.colors.accent : this.colors.text)
                   .padding({ left: Space.md, right: Space.md, top: 6, bottom: 6 })
                   .margin({ right: Space.sm, bottom: Space.sm })
                   .borderRadius(Radius.pill)
-                  .backgroundColor(this.shownPlanMode() === mode ? Palette.accentSoft : Palette.raised)
+                  .backgroundColor(this.shownPlanMode() === mode ? this.colors.accentSoft : this.colors.raised)
                   .onClick(() => {
                     this.planMode = mode;
                     this.planModeFor = this.requestId();
@@ -647,8 +736,8 @@ struct ChatPage {
               .opacity(this.busy === option.key ? 0.5 : 1)
               .fontSize(14)
               .enabled(this.busy.length === 0)
-              .backgroundColor(index === 0 && option.decision !== 'deny' ? Palette.accent : Palette.raised)
-              .fontColor(index === 0 && option.decision !== 'deny' ? Palette.accentText : Palette.text)
+              .backgroundColor(index === 0 && option.decision !== 'deny' ? this.colors.accent : this.colors.raised)
+              .fontColor(index === 0 && option.decision !== 'deny' ? this.colors.accentText : this.colors.text)
               .margin({ right: Space.sm, bottom: Space.sm })
               .onClick(() => {
                 this.answer(this.request()!, option);
@@ -658,15 +747,15 @@ struct ChatPage {
       } else {
         Text($r('app.string.view_only'))
           .fontSize(13)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
       }
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
     .padding(Space.lg)
     .borderRadius(Radius.lg)
-    .backgroundColor(Palette.surface)
-    .border({ width: 1, color: Palette.border })
+    .backgroundColor(this.colors.surface)
+    .border({ width: 1, color: this.colors.border })
   }
 
   @Builder
@@ -675,7 +764,7 @@ struct ChatPage {
       Text($r('app.string.asks_you'))
         .fontSize(13)
         .fontWeight(FontWeight.Bold)
-        .fontColor(Palette.waiting)
+        .fontColor(this.colors.waiting)
       Scroll() {
         Column({ space: Space.md }) {
           ForEach(this.request()!.question!.questions, (entry: QuestionEntry) => {
@@ -683,25 +772,25 @@ struct ChatPage {
               Text(entry.question)
                 .fontSize(16)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(Palette.text)
+                .fontColor(this.colors.text)
                 .width('100%')
               ForEach(entry.options, (option: QuestionOption) => {
                 Column({ space: 2 }) {
                   Text(option.label)
                     .fontSize(14)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor(Palette.text)
+                    .fontColor(this.colors.text)
                   if (option.description !== null) {
                     Text(option.description)
                       .fontSize(13)
-                      .fontColor(Palette.textMuted)
+                      .fontColor(this.colors.textMuted)
                   }
                 }
                 .alignItems(HorizontalAlign.Start)
                 .width('100%')
                 .padding(Space.md)
                 .borderRadius(Radius.md)
-                .backgroundColor(this.chosen(entry, option) ? Palette.accentSoft : Palette.raised)
+                .backgroundColor(this.chosen(entry, option) ? this.colors.accentSoft : this.colors.raised)
                 .onClick(() => {
                   if (this.operate()) this.toggle(entry, option);
                 })
@@ -715,23 +804,23 @@ struct ChatPage {
         Button($r('app.string.submit_answer'))
           .width('100%')
           .enabled(this.busy.length === 0 && this.complete(this.request()!))
-          .backgroundColor(Palette.accent)
-          .fontColor(Palette.accentText)
+          .backgroundColor(this.colors.accent)
+          .fontColor(this.colors.accentText)
           .onClick(() => {
             this.submitAnswers(this.request()!);
           })
       } else {
         Text($r('app.string.view_only'))
           .fontSize(13)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
       }
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
     .padding(Space.lg)
     .borderRadius(Radius.lg)
-    .backgroundColor(Palette.surface)
-    .border({ width: 1, color: Palette.border })
+    .backgroundColor(this.colors.surface)
+    .border({ width: 1, color: this.colors.border })
   }
 
   private agent(): string {
@@ -843,10 +932,10 @@ struct ChatPage {
     Row({ space: Space.md }) {
       Text(title)
         .fontSize(16)
-        .fontColor(Palette.text)
+        .fontColor(this.colors.text)
       Text(this.optionValue(picking))
         .fontSize(14)
-        .fontColor(Palette.textMuted)
+        .fontColor(this.colors.textMuted)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.End)
@@ -854,7 +943,7 @@ struct ChatPage {
       if (this.optionEnabled(picking)) {
         SymbolGlyph($r('sys.symbol.chevron_right'))
           .fontSize(14)
-          .fontColor([Palette.text3])
+          .fontColor([this.colors.text3])
       }
     }
     .width('100%')
@@ -871,11 +960,11 @@ struct ChatPage {
       Column({ space: 2 }) {
         Text(label)
           .fontSize(16)
-          .fontColor(Palette.text)
+          .fontColor(this.colors.text)
         if (detail !== null && detail.length > 0) {
           Text(detail)
             .fontSize(13)
-            .fontColor(Palette.textMuted)
+            .fontColor(this.colors.textMuted)
             .maxLines(2)
         }
       }
@@ -884,7 +973,7 @@ struct ChatPage {
       if (chosen) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(18)
-          .fontColor([Palette.accent])
+          .fontColor([this.colors.accent])
       }
     }
     .width('100%')
@@ -905,19 +994,19 @@ struct ChatPage {
                 Column({ space: 2 }) {
                   Text($r('app.string.agent'))
                     .fontSize(16)
-                    .fontColor(Palette.text)
+                    .fontColor(this.colors.text)
                   Text($r('app.string.hand_off_action'))
                     .fontSize(13)
-                    .fontColor(Palette.textMuted)
+                    .fontColor(this.colors.textMuted)
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Text(agentName(this.agent()))
                   .fontSize(14)
-                  .fontColor(Palette.textMuted)
+                  .fontColor(this.colors.textMuted)
                 SymbolGlyph($r('sys.symbol.chevron_right'))
                   .fontSize(14)
-                  .fontColor([Palette.text3])
+                  .fontColor([this.colors.text3])
               }
               .width('100%')
               .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
@@ -927,18 +1016,18 @@ struct ChatPage {
               })
             }
             .borderRadius(Radius.lg)
-            .backgroundColor(Palette.surface)
+            .backgroundColor(this.colors.surface)
           }
           if (this.showsProvider()) {
             Column() {
               this.OptionRow($r('app.string.provider'), 'provider')
             }
             .borderRadius(Radius.lg)
-            .backgroundColor(Palette.surface)
+            .backgroundColor(this.colors.surface)
             if (this.providerLocked() && !(this.conversation() !== null && this.conversation()!.managed)) {
               Text($r('app.string.options_busy'))
                 .fontSize(13)
-                .fontColor(Palette.textMuted)
+                .fontColor(this.colors.textMuted)
                 .padding({ left: Space.xs })
             }
           }
@@ -953,7 +1042,7 @@ struct ChatPage {
               }
             }
             .borderRadius(Radius.lg)
-            .backgroundColor(Palette.surface)
+            .backgroundColor(this.colors.surface)
           }
         } else {
           Column() {
@@ -976,16 +1065,16 @@ struct ChatPage {
             }
           }
           .borderRadius(Radius.lg)
-          .backgroundColor(Palette.surface)
+          .backgroundColor(this.colors.surface)
           if (this.picking === 'provider') {
             Text($r('app.string.configure_providers_on_computer'))
               .fontSize(13)
-              .fontColor(Palette.textMuted)
+              .fontColor(this.colors.textMuted)
               .padding({ left: Space.xs })
           }
           Button($r('app.string.back'))
-            .backgroundColor(Palette.raised)
-            .fontColor(Palette.text)
+            .backgroundColor(this.colors.raised)
+            .fontColor(this.colors.text)
             .onClick(() => {
               this.picking = '';
             })
@@ -1004,19 +1093,19 @@ struct ChatPage {
         Column({ space: Space.xs }) {
           Text($r('app.string.queued_messages', this.stage()!.queue.length))
             .fontSize(12)
-            .fontColor(Palette.textMuted)
+            .fontColor(this.colors.textMuted)
           ForEach(this.stage()!.queue, (entry: Queued) => {
             Row({ space: Space.sm }) {
               Text(entry.text)
                 .fontSize(13)
-                .fontColor(Palette.text)
+                .fontColor(this.colors.text)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
               if (entry.held) {
                 Text($r('app.string.send_now'))
                   .fontSize(13)
-                  .fontColor(Palette.accent)
+                  .fontColor(this.colors.accent)
                   .onClick(() => {
                     confirmTap();
                     this.live().releaseQueued(this.conversationId, entry.ref);
@@ -1024,7 +1113,7 @@ struct ChatPage {
               }
               Text($r('app.string.cancel'))
                 .fontSize(13)
-                .fontColor(Palette.accent)
+                .fontColor(this.colors.accent)
                 .onClick(() => {
                   tap();
                   this.live().cancelQueued(this.conversationId, entry.ref);
@@ -1043,11 +1132,11 @@ struct ChatPage {
               Button({ type: ButtonType.Circle }) {
                 SymbolGlyph($r('sys.symbol.xmark'))
                   .fontSize(10)
-                  .fontColor([Palette.bg])
+                  .fontColor([this.colors.bg])
               }
               .width(20)
               .height(20)
-              .backgroundColor(Palette.text)
+              .backgroundColor(this.colors.text)
               .accessibilityText($r('app.string.remove_image'))
               .onClick(() => this.removeImage(picture.id))
             }
@@ -1058,13 +1147,13 @@ struct ChatPage {
               LoadingProgress()
                 .width(24)
                 .height(24)
-                .color(Palette.textMuted)
+                .color(this.colors.textMuted)
             }
             .width(56)
             .height(56)
             .justifyContent(FlexAlign.Center)
             .borderRadius(Radius.md)
-            .backgroundColor(Palette.raised)
+            .backgroundColor(this.colors.raised)
             .accessibilityText($r('app.string.uploading'))
           }
         }
@@ -1074,18 +1163,18 @@ struct ChatPage {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.plus'))
             .fontSize(18)
-            .fontColor([Palette.text])
+            .fontColor([this.colors.text])
         }
         .width(36)
         .height(36)
-        .backgroundColor(Palette.raised)
+        .backgroundColor(this.colors.raised)
         .accessibilityText($r('app.string.add_image'))
         .onClick(() => {
           this.addPhotos();
         })
         TextArea({ text: this.draft, placeholder: this.working() ? $r('app.string.queue_placeholder') : $r('app.string.message_placeholder') })
           .fontSize(16)
-          .fontColor(Palette.text)
+          .fontColor(this.colors.text)
           .backgroundColor(Color.Transparent)
           .constraintSize({ minHeight: 40, maxHeight: 150 })
           .layoutWeight(1)
@@ -1096,11 +1185,11 @@ struct ChatPage {
           Button() {
             SymbolGlyph($r('sys.symbol.square_fill'))
               .fontSize(14)
-              .fontColor([Palette.surface])
+              .fontColor([this.colors.surface])
           }
           .width(38)
           .height(38)
-          .backgroundColor(Palette.text)
+          .backgroundColor(this.colors.text)
           .accessibilityText($r('app.string.stop'))
           .onClick(() => {
             confirmTap();
@@ -1110,13 +1199,13 @@ struct ChatPage {
           Button() {
             SymbolGlyph($r('sys.symbol.arrow_up'))
               .fontSize(18)
-              .fontColor([this.hasDraft() ? Palette.accentText : Palette.text3])
+              .fontColor([this.hasDraft() ? this.colors.accentText : this.colors.text3])
           }
           .width(38)
           .height(38)
           .accessibilityText($r('app.string.send'))
           .enabled(this.hasDraft())
-          .backgroundColor(this.hasDraft() ? Palette.accent : Palette.sunken)
+          .backgroundColor(this.hasDraft() ? this.colors.accent : this.colors.sunken)
           .onClick(() => this.send())
         }
       }
@@ -1126,22 +1215,22 @@ struct ChatPage {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.slider_horizontal_2_square'))
             .fontSize(14)
-            .fontColor([Palette.textMuted])
+            .fontColor([this.colors.textMuted])
           Text(this.chip())
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor(Palette.text)
+            .fontColor(this.colors.text)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .constraintSize({ maxWidth: 260 })
           SymbolGlyph($r('sys.symbol.chevron_down'))
             .fontSize(12)
-            .fontColor([Palette.textMuted])
+            .fontColor([this.colors.textMuted])
         }
         .height(30)
         .padding({ left: Space.md, right: Space.md })
         .borderRadius(Radius.pill)
-        .backgroundColor(Palette.raised)
+        .backgroundColor(this.colors.raised)
         .accessibilityGroup(true)
         .accessibilityText(say('options'))
         .accessibilityDescription(this.chip())
@@ -1152,7 +1241,7 @@ struct ChatPage {
         .bindSheet(this.optionsOpen, this.OptionsSheet(), {
           height: SheetSize.MEDIUM,
           title: { title: $r('app.string.options') },
-          backgroundColor: Palette.bg,
+          backgroundColor: this.colors.bg,
           onDisappear: () => {
             this.optionsOpen = false;
             this.picking = '';
@@ -1163,8 +1252,8 @@ struct ChatPage {
     .width('100%')
     .padding({ left: Space.md, right: Space.md, top: Space.sm, bottom: Space.sm })
     .borderRadius(Radius.xl)
-    .backgroundColor(Palette.surface)
-    .border({ width: 1, color: Palette.border })
+    .backgroundColor(this.colors.surface)
+    .border({ width: 1, color: this.colors.border })
   }
 
   build() {
@@ -1173,7 +1262,7 @@ struct ChatPage {
       if (this.conversation() === null) {
         Text($r('app.string.no_such_conversation'))
           .fontSize(14)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .padding(Space.xl)
       } else {
         List({ space: Space.md, scroller: this.scroller }) {
@@ -1182,10 +1271,10 @@ struct ChatPage {
               Text($r('app.string.load_older'))
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(Palette.text)
+                .fontColor(this.colors.text)
                 .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.sm })
                 .borderRadius(Radius.pill)
-                .backgroundColor(Palette.raised)
+                .backgroundColor(this.colors.raised)
                 .onClick(() => {
                   this.live().loadOlder(this.conversationId);
                 })
@@ -1196,7 +1285,7 @@ struct ChatPage {
             ListItem() {
               this.Row(row)
             }
-          }, (row: ChatRow) => `${row.key}:${row.version}:${this.open === row.key || this.open.startsWith(`${row.key}/`) || (row.item !== null && this.open === row.item.id) ? 'open' : ''}:${this.busy}`)
+          }, (row: ChatRow) => `${row.key}:${row.version}:${this.open === row.key || this.open.startsWith(`${row.key}/`) || (row.item !== null && this.open === row.item.id) ? 'open' : ''}:${this.busy}:${this.translationMark(row)}`)
         }
         .layoutWeight(1)
         .width('100%')
@@ -1206,7 +1295,7 @@ struct ChatPage {
         if (this.live().notice !== null) {
           Text(this.live().notice)
             .fontSize(13)
-            .fontColor(Palette.danger)
+            .fontColor(this.colors.danger)
             .padding({ left: Space.lg, right: Space.lg, top: Space.xs })
             .width('100%')
             .onClick(() => this.live().dismissNotice())
@@ -1221,13 +1310,13 @@ struct ChatPage {
           if (this.conversation()!.parentId !== null) {
             Text($r('app.string.delegated_hint'))
               .fontSize(13)
-              .fontColor(Palette.textMuted)
+              .fontColor(this.colors.textMuted)
           } else if (this.operate()) {
             this.Composer()
           } else if (this.live().access() === 'view') {
             Text($r('app.string.view_only'))
               .fontSize(13)
-              .fontColor(Palette.textMuted)
+              .fontColor(this.colors.textMuted)
           }
         }
         .width('100%')
@@ -1238,7 +1327,7 @@ struct ChatPage {
     .height('100%')
     }
     .title(this.titleOf())
-    .backgroundColor(Palette.bg)
+    .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;
     })

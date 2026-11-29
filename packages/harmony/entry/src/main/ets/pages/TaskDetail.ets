@@ -4,7 +4,8 @@ import { Task, canCancel, canMarkDone, startBlocker, startMode, taskWhere } from
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
 import { MarkdownView } from '../common/MarkdownView';
-import { Palette, Radius, Space } from '../common/Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
+import { PaletteColors } from '../model/palettes';
 import { confirmTap } from '../platform/Haptics';
 import { statusColor, statusName } from './Tasks';
 
@@ -16,6 +17,7 @@ export function TaskBuilder(name: string, param: Object) {
 // One task: its details, and what a phone that operates may do with it, as on the computer.
 @Component
 struct TaskPage {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   taskId: string = '';
   @State version: number = 0;
   @State busy: string = '';
@@ -94,7 +96,7 @@ struct TaskPage {
       primaryButton: { value: $r('app.string.back'), action: () => {} },
       secondaryButton: {
         value: $r('app.string.cancel_task'),
-        fontColor: Palette.danger,
+        fontColor: this.colors.danger,
         action: () => {
           this.act('cancel', () => this.live().cancelTask(this.taskId));
         }
@@ -106,8 +108,8 @@ struct TaskPage {
   ActionButton(kind: string, label: string, primary: boolean, danger: boolean, action: () => void) {
     Button(label)
       .width('100%')
-      .fontColor(primary ? Palette.accentText : danger ? Palette.danger : Palette.text)
-      .backgroundColor(primary ? Palette.accent : Palette.raised)
+      .fontColor(primary ? this.colors.accentText : danger ? this.colors.danger : this.colors.text)
+      .backgroundColor(primary ? this.colors.accent : this.colors.raised)
       .enabled(this.busy.length === 0)
       .opacity(this.busy === kind ? 0.5 : 1)
       .onClick(action)
@@ -118,7 +120,7 @@ struct TaskPage {
       if (this.task() === null) {
         Text($r('app.string.task_gone'))
           .fontSize(15)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .padding(Space.xl)
       } else {
         Scroll() {
@@ -127,19 +129,19 @@ struct TaskPage {
               Text(this.task()!.title)
                 .fontSize(22)
                 .fontWeight(FontWeight.Bold)
-                .fontColor(Palette.text)
+                .fontColor(this.colors.text)
                 .copyOption(CopyOptions.LocalDevice)
               Row({ space: Space.sm }) {
                 Text(statusName(this.task()!.status))
                   .fontSize(13)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(statusColor(this.task()!.status))
+                  .fontColor(statusColor(this.task()!.status, this.colors))
                   .padding({ left: Space.sm, right: Space.sm, top: 3, bottom: 3 })
                   .borderRadius(Radius.pill)
-                  .backgroundColor(Palette.raised)
+                  .backgroundColor(this.colors.raised)
                 Text(taskWhere(this.task()!))
                   .fontSize(14)
-                  .fontColor(Palette.textMuted)
+                  .fontColor(this.colors.textMuted)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
@@ -155,7 +157,7 @@ struct TaskPage {
               .width('100%')
               .padding(Space.lg)
               .borderRadius(Radius.lg)
-              .backgroundColor(Palette.surface)
+              .backgroundColor(this.colors.surface)
             }
             Column({ space: Space.sm }) {
               if (this.operates() && startBlocker(this.task()!, this.live().tasks) === null) {
@@ -166,7 +168,7 @@ struct TaskPage {
               if (this.operates() && this.task()!.status === 'pending' && this.blockerText(this.task()!).length > 0) {
                 Text(this.blockerText(this.task()!))
                   .fontSize(13)
-                  .fontColor(Palette.textMuted)
+                  .fontColor(this.colors.textMuted)
               }
               if (this.task()!.conversationId !== null) {
                 this.ActionButton('open', say('open_conversation'), false, false, () => {
@@ -192,7 +194,7 @@ struct TaskPage {
       }
     }
     .title($r('app.string.task'))
-    .backgroundColor(Palette.bg)
+    .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;
     })

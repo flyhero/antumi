@@ -4,7 +4,8 @@ import { TASK_STATUSES, Task, taskWhere } from '../model/task';
 import { ago } from '../model/conversation';
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
-import { Palette, Radius, Space } from '../common/Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
+import { PaletteColors } from '../model/palettes';
 import { tap } from '../platform/Haptics';
 
 @Builder
@@ -16,17 +17,18 @@ export function statusName(status: string): string {
   return say(`task_status_${status}`);
 }
 
-export function statusColor(status: string): Resource {
-  if (status === 'running') return Palette.running;
-  if (status === 'review') return Palette.waiting;
-  if (status === 'done') return Palette.success;
-  return Palette.textMuted;
+export function statusColor(status: string, colors: PaletteColors): string {
+  if (status === 'running') return colors.running;
+  if (status === 'review') return colors.waiting;
+  if (status === 'done') return colors.success;
+  return colors.textMuted;
 }
 
 // The task board, grouped by status; each task opens its page, where a phone that operates starts
 // or closes it.
 @Component
 struct TasksPage {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @State version: number = 0;
   @State now: number = Date.now();
   private session: Session | null = null;
@@ -74,11 +76,11 @@ struct TasksPage {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.plus'))
           .fontSize(20)
-          .fontColor([Palette.text])
+          .fontColor([this.colors.text])
       }
       .width(40)
       .height(40)
-      .backgroundColor(Palette.raised)
+      .backgroundColor(this.colors.raised)
       .accessibilityText($r('app.string.new_task'))
       .onClick(() => {
         tap();
@@ -92,7 +94,7 @@ struct TasksPage {
       if (this.statuses().length === 0) {
         Text($r('app.string.no_tasks'))
           .fontSize(15)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .padding(Space.xl)
       } else {
         Scroll() {
@@ -102,7 +104,7 @@ struct TasksPage {
                 Text(`${statusName(status)} · ${this.inStatus(status).length}`)
                   .fontSize(13)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(statusColor(status))
+                  .fontColor(statusColor(status, this.colors))
                   .padding({ left: Space.xs })
                 Column() {
                   ForEach(this.inStatus(status), (task: Task) => {
@@ -111,18 +113,18 @@ struct TasksPage {
                         .width(8)
                         .height(8)
                         .borderRadius(4)
-                        .backgroundColor(statusColor(task.status))
+                        .backgroundColor(statusColor(task.status, this.colors))
                         .accessibilityLevel('no')
                       Column({ space: 2 }) {
                         Text(task.title)
                           .fontSize(16)
-                          .fontColor(Palette.text)
+                          .fontColor(this.colors.text)
                           .maxLines(2)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                         if (taskWhere(task).length > 0) {
                           Text(taskWhere(task))
                             .fontSize(13)
-                            .fontColor(Palette.textMuted)
+                            .fontColor(this.colors.textMuted)
                             .maxLines(1)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })
                         }
@@ -131,7 +133,7 @@ struct TasksPage {
                       .layoutWeight(1)
                       Text(ago(task.updatedAt, this.now))
                         .fontSize(13)
-                        .fontColor(Palette.text3)
+                        .fontColor(this.colors.text3)
                     }
                     .width('100%')
                     .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
@@ -143,7 +145,7 @@ struct TasksPage {
                 }
                 .width('100%')
                 .borderRadius(Radius.lg)
-                .backgroundColor(Palette.surface)
+                .backgroundColor(this.colors.surface)
               }
               .alignItems(HorizontalAlign.Start)
             }, (status: string) => `${status}:${this.version}`)
@@ -156,7 +158,7 @@ struct TasksPage {
     }
     .title($r('app.string.tasks'))
     .menus(this.NewButton())
-    .backgroundColor(Palette.bg)
+    .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;
     })

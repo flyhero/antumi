@@ -1,9 +1,10 @@
-import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, UIAbility, Want } from '@kit.AbilityKit';
 import { KeyboardAvoidMode, window } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { appSession, existingSession } from '../platform/HarmonyPlatform';
 import { Session } from '../session/session';
+import { systemModeChanged, useTheme } from '../common/Theme';
 
 // A tapped push hands the app its chat link (antumi://chat?…) in the want's parameters.
 function openFrom(want: Want, session: Session): void {
@@ -14,7 +15,13 @@ function openFrom(want: Want, session: Session): void {
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
-    openFrom(want, appSession(this.context));
+    const session = appSession(this.context);
+    useTheme(this.context, session.palette, session.themeMode);
+    openFrom(want, session);
+  }
+
+  onConfigurationUpdate(config: Configuration): void {
+    systemModeChanged(config.colorMode);
   }
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {

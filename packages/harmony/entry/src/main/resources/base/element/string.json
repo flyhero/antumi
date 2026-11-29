@@ -1275,6 +1275,134 @@
     {
       "name": "or_paste",
       "value": "或粘贴配对链接"
+    },
+    {
+      "name": "appearance",
+      "value": "外观"
+    },
+    {
+      "name": "theme",
+      "value": "主题"
+    },
+    {
+      "name": "theme_light",
+      "value": "浅色"
+    },
+    {
+      "name": "theme_dark",
+      "value": "深色"
+    },
+    {
+      "name": "theme_system",
+      "value": "跟随系统"
+    },
+    {
+      "name": "palette",
+      "value": "配色"
+    },
+    {
+      "name": "palette_terracotta",
+      "value": "赤陶"
+    },
+    {
+      "name": "palette_indigo",
+      "value": "靛蓝"
+    },
+    {
+      "name": "palette_nord",
+      "value": "极夜"
+    },
+    {
+      "name": "palette_paper",
+      "value": "宣纸"
+    },
+    {
+      "name": "palette_catppuccin",
+      "value": "猫爪"
+    },
+    {
+      "name": "palette_terracotta_origin",
+      "value": "Antumi 的默认，中性灰阶配赤陶色"
+    },
+    {
+      "name": "palette_indigo_origin",
+      "value": "取自 Linear：冷灰和一点靛蓝"
+    },
+    {
+      "name": "palette_nord_origin",
+      "value": "取自 Nord：极地的蓝灰和霜色"
+    },
+    {
+      "name": "palette_paper_origin",
+      "value": "取自 Notion 和阅读器的暖纸色，配古铜"
+    },
+    {
+      "name": "palette_catppuccin_origin",
+      "value": "取自 Catppuccin：Latte 与 Mocha，配淡紫"
+    },
+    {
+      "name": "translation",
+      "value": "翻译"
+    },
+    {
+      "name": "translate_to",
+      "value": "翻译成"
+    },
+    {
+      "name": "translate_to_hint",
+      "value": "回复不是这种语言时，会出现「翻译」按钮。"
+    },
+    {
+      "name": "auto_translate",
+      "value": "自动翻译"
+    },
+    {
+      "name": "auto_translate_hint",
+      "value": "只翻译显示在屏幕上的回复，点「原文」查看原文。"
+    },
+    {
+      "name": "translate_unsupported",
+      "value": "这台电脑上的 Antumi 版本还不能给手机翻译，更新电脑上的 Antumi 后可用。"
+    },
+    {
+      "name": "translate_view_only",
+      "value": "这部手机只能查看，翻译要用电脑上的模型，在电脑上的 设置 → 手机 里改成「操作」后可用。"
+    },
+    {
+      "name": "translate",
+      "value": "翻译"
+    },
+    {
+      "name": "translating",
+      "value": "翻译中…"
+    },
+    {
+      "name": "show_original",
+      "value": "原文"
+    },
+    {
+      "name": "show_translation",
+      "value": "译文"
+    },
+    {
+      "name": "retry_translation",
+      "value": "重试翻译"
+    },
+    {
+      "name": "translated_by",
+      "value": "由 %s 翻译"
+    },
+    {
+      "name": "translated_by_default",
+      "value": "由这个 Agent 的默认模型翻译"
+    },
+    {
+      "name": "translate_failed",
+      "value": "没有拿到译文"
+    },
+    {
+      "name": "not_connected",
+      "value": "没连上电脑"
     }
   ]
 }

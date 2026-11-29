@@ -20,6 +20,9 @@ import type { StartModel } from '../model/start'
 import type { AgentUsage, ModelProvider } from '../model/usage'
 import type { Conversation } from '../model/conversation'
 import { say } from '../model/words'
+import { translateLanguageOf, translationKey } from '../model/translation'
+import { paletteOf, themeModeOf } from '../model/palettes'
+import type { TranslationState } from '../model/translation'
 import { computersJson, parseComputers } from './computers'
 import type { Computer } from './computers'
 
@@ -112,6 +115,15 @@ export class Session {
   usage: AgentUsage[] | null = null
   // Ask for fingerprint, face or the screen PIN when the app opens, and after a minute away.
   lockOnOpen: boolean = false
+  // The look: a palette of the desktop's, and light, dark or as the system is (model/palettes.ts).
+  palette: string = 'terracotta'
+  themeMode: string = 'system'
+  // What a reply in another language is put into, and whether that happens as it comes on screen.
+  translateTo: string = 'zh-CN'
+  autoTranslate: boolean = false
+  // Translations by translationKey, for as long as the app runs; which the user turned back.
+  translations: Map<string, TranslationState> = new Map<string, TranslationState>()
+  originals: Set<string> = new Set<string>()
   locked: boolean = false
   // A short message for the user, shown once.
   notice: string | null = null
@@ -188,6 +200,10 @@ export class Session {
     this.key = key
     this.computers = parseComputers(this.platform.store.read('computers'))
     this.lockOnOpen = this.platform.store.read('lock-on-open') === 'true'
+    this.palette = paletteOf(this.platform.store.read('palette'))
+    this.themeMode = themeModeOf(this.platform.store.read('theme-mode'))
+    this.translateTo = translateLanguageOf(this.platform.store.read('translate-to'))
+    this.autoTranslate = this.platform.store.read('auto-translate') === 'true'
     this.locked = this.lockOnOpen
     this.changed()
     if (this.computers.length > 0) void this.connect(this.computers[0].key)
@@ -725,6 +741,82 @@ export class Session {
 
   unlock(): void {
     this.locked = false
+    this.changed()
+  }
+
+  setPalette(palette: string): void {
+    this.palette = paletteOf(palette)
+    this.platform.store.write('palette', this.palette)
+    this.changed()
+  }
+
+  setThemeMode(mode: string): void {
+    this.themeMode = themeModeOf(mode)
+    this.platform.store.write('theme-mode', this.themeMode)
+    this.changed()
+  }
+
+  setTranslateTo(to: string): void {
+    this.translateTo = translateLanguageOf(to)
+    this.platform.store.write('translate-to', this.translateTo)
+    this.changed()
+  }
+
+  setAutoTranslate(auto: boolean): void {
+    this.autoTranslate = auto
+    this.platform.store.write('auto-translate', auto ? 'true' : 'false')
+    this.changed()
+  }
+
+  // Whether this computer translates for this phone: it lets phones (mobile-translate, which an
+  // older core lacks though it says translate), and this one may operate.
+  translateSupported(): boolean {
+    return this.welcome !== null && this.welcome.features.indexOf('mobile-translate') >= 0 && this.canOperate()
+  }
+
+  translation(conversationId: string, itemKey: string): TranslationState | null {
+    return this.translations.get(translationKey(conversationId, itemKey, this.translateTo)) ?? null
+  }
+
+  showingOriginal(conversationId: string, itemKey: string): boolean {
+    return this.originals.has(translationKey(conversationId, itemKey, this.translateTo))
+  }
+
+  toggleOriginal(conversationId: string, itemKey: string): void {
+    const key = translationKey(conversationId, itemKey, this.translateTo)
+    if (this.originals.has(key)) this.originals.delete(key)
+    else this.originals.add(key)
+    this.changed()
+  }
+
+  // A reply into the chosen language by the conversation's agent on its smallest model. Once per
+  // reply and language: a failure stays on the reply until asked again.
+  async translate(conversationId: string, itemKey: string, text: string, again: boolean = false): Promise<void> {
+    const key = translationKey(conversationId, itemKey, this.translateTo)
+    const current = this.translations.get(key)
+    if (current !== undefined && (current.state === 'pending' || current.state === 'done' || (current.state === 'failed' && !again))) return
+    const rpc = this.rpc
+    this.originals.delete(key)
+    if (rpc === null) {
+      this.translations.set(key, { state: 'failed', text: '', model: '', error: say('not_connected') })
+      this.changed()
+      return
+    }
+    this.translations.set(key, { state: 'pending', text: '', model: '', error: '' })
+    if (this.translations.size > 300) {
+      const oldest = this.translations.keys().next().value
+      if (oldest !== undefined && oldest !== key) this.translations.delete(oldest)
+    }
+    this.changed()
+    try {
+      const result = await rpc.call('conversations.translate', { id: conversationId, text: text, to: this.translateTo })
+      const record = recordOrNull(result)
+      const translated = record !== null ? textOrNull(record['text']) : null
+      if (translated === null) throw new Error(say('translate_failed'))
+      this.translations.set(key, { state: 'done', text: translated, model: (record !== null ? textOrNull(record['model']) : null) ?? '', error: '' })
+    } catch (error) {
+      this.translations.set(key, { state: 'failed', text: '', model: '', error: failureText(asError(error)) })
+    }
     this.changed()
   }
 

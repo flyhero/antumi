@@ -4,7 +4,8 @@ import { ModelProvider, agentTakesProviders, effortName, providerServes } from '
 import { agentName } from '../model/conversation';
 import { modeName } from '../model/chat-text';
 import { say } from '../model/words';
-import { Palette, Radius, Space } from './Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from './Theme';
+import { PaletteColors } from '../model/palettes';
 
 // What an agent starts with, held by the page that starts it: the provider, model, effort and
 // mode picked, each falling back to the agent's own default.
@@ -70,6 +71,7 @@ export async function loadModels(session: Session, pick: StartPick): Promise<voi
 // The agents to choose from, one row of chips; the picked one stands out.
 @Component
 export struct AgentChips {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @Prop agents: string[] = [];
   @Prop picked: string = '';
   onPick: (agent: string) => void = () => {};
@@ -81,11 +83,11 @@ export struct AgentChips {
           Text(agentName(agent))
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
-            .fontColor(agent === this.picked ? Palette.accent : Palette.text)
+            .fontColor(agent === this.picked ? this.colors.accent : this.colors.text)
             .padding({ left: Space.md, right: Space.md, top: Space.sm, bottom: Space.sm })
             .borderRadius(Radius.pill)
-            .backgroundColor(agent === this.picked ? Palette.accentSoft : Palette.surface)
-            .border({ width: 1, color: agent === this.picked ? Palette.accent : Palette.border })
+            .backgroundColor(agent === this.picked ? this.colors.accentSoft : this.colors.surface)
+            .border({ width: 1, color: agent === this.picked ? this.colors.accent : this.colors.border })
             .accessibilityDescription(agent === this.picked ? say('current') : '')
             .onClick(() => this.onPick(agent))
         }, (agent: string) => `${agent}:${agent === this.picked}`)
@@ -101,6 +103,7 @@ export struct AgentChips {
 // The provider, mode, model and effort rows, each opening its choices in place.
 @Component
 export struct StartOptionsView {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @ObjectLink pick: StartPick;
   session: Session | null = null;
   // The mode a handoff carries over, where the agent offers it.
@@ -157,17 +160,17 @@ export struct StartOptionsView {
     Row({ space: Space.md }) {
       Text(title)
         .fontSize(16)
-        .fontColor(Palette.text)
+        .fontColor(this.colors.text)
       Text(this.shownValue(choosing))
         .fontSize(14)
-        .fontColor(Palette.textMuted)
+        .fontColor(this.colors.textMuted)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.End)
         .layoutWeight(1)
       SymbolGlyph($r(this.choosing === choosing ? 'sys.symbol.chevron_down' : 'sys.symbol.chevron_right'))
         .fontSize(14)
-        .fontColor([Palette.text3])
+        .fontColor([this.colors.text3])
     }
     .width('100%')
     .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
@@ -182,11 +185,11 @@ export struct StartOptionsView {
       Column({ space: 2 }) {
         Text(label)
           .fontSize(15)
-          .fontColor(Palette.text)
+          .fontColor(this.colors.text)
         if (detail !== null && detail.length > 0) {
           Text(detail)
             .fontSize(13)
-            .fontColor(Palette.textMuted)
+            .fontColor(this.colors.textMuted)
             .maxLines(2)
         }
       }
@@ -195,12 +198,12 @@ export struct StartOptionsView {
       if (chosen) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(16)
-          .fontColor([Palette.accent])
+          .fontColor([this.colors.accent])
       }
     }
     .width('100%')
     .padding({ left: Space.xl + Space.md, right: Space.lg, top: Space.sm, bottom: Space.sm })
-    .backgroundColor(Palette.raised)
+    .backgroundColor(this.colors.raised)
     .accessibilityGroup(true)
     .accessibilityDescription(chosen ? say('current') : '')
     .onClick(action)
@@ -219,7 +222,7 @@ export struct StartOptionsView {
         }
         .borderRadius(Radius.lg)
         .clip(true)
-        .backgroundColor(Palette.surface)
+        .backgroundColor(this.colors.surface)
       }
       if (this.pick.agent !== null) {
         Column() {
@@ -257,7 +260,7 @@ export struct StartOptionsView {
         }
         .borderRadius(Radius.lg)
         .clip(true)
-        .backgroundColor(Palette.surface)
+        .backgroundColor(this.colors.surface)
       }
     }
     .width('100%')

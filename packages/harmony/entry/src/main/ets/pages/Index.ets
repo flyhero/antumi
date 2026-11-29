@@ -4,7 +4,8 @@ import { Conversation, ago, conversationAsking, conversationCrashed, conversatio
   relativePath, where } from '../model/conversation';
 import { say } from '../model/words';
 import { sessionFor, statusText } from '../common/SessionPage';
-import { Palette, Radius, Space } from '../common/Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
+import { PaletteColors } from '../model/palettes';
 import { QuotaStrip } from '../common/QuotaView';
 import { askToUnlock } from '../platform/AppLock';
 import { confirmTap, tap } from '../platform/Haptics';
@@ -21,6 +22,7 @@ interface Groups {
 @Entry
 @Component
 struct Index {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @State version: number = 0;
   @State now: number = Date.now();
   @State busy: string = '';
@@ -129,11 +131,11 @@ struct Index {
     Button({ type: ButtonType.Circle }) {
       SymbolGlyph(icon)
         .fontSize(20)
-        .fontColor([Palette.text])
+        .fontColor([this.colors.text])
     }
     .width(40)
     .height(40)
-    .backgroundColor(Palette.raised)
+    .backgroundColor(this.colors.raised)
     .accessibilityText(label)
     .onClick(action)
   }
@@ -164,12 +166,12 @@ struct Index {
         Text(conversation.title.length > 0 ? conversation.title : $r('app.string.untitled'))
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Palette.text)
+          .fontColor(this.colors.text)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(`${where(conversation)} · ${ago(conversation.updatedAt, this.now)}`)
           .fontSize(13)
-          .fontColor(Palette.textMuted)
+          .fontColor(this.colors.textMuted)
           .maxLines(1)
       }
       .alignItems(HorizontalAlign.Start)
@@ -178,11 +180,11 @@ struct Index {
         Text(conversation.request !== null && conversation.request.kind === 'question' ? $r('app.string.asks_you') : $r('app.string.needs_approval'))
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Palette.waiting)
+          .fontColor(this.colors.waiting)
         Text(conversation.request !== null ? relativePath(conversation.request.title, conversation.projectPaths) : $r('app.string.waiting_short'))
           .fontSize(this.commandRequest(conversation) ? 13 : 14)
           .fontFamily(this.commandRequest(conversation) ? 'monospace' : undefined)
-          .fontColor(Palette.text)
+          .fontColor(this.colors.text)
           .maxLines(3)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -190,13 +192,13 @@ struct Index {
       .width('100%')
       .padding(Space.md)
       .borderRadius(Radius.md)
-      .backgroundColor(Palette.waitingSoft)
+      .backgroundColor(this.colors.waitingSoft)
       if (this.quickAnswer(conversation)) {
         Row({ space: Space.sm }) {
           Button($r('app.string.deny'))
             .layoutWeight(1)
-            .backgroundColor(Palette.raised)
-            .fontColor(Palette.text)
+            .backgroundColor(this.colors.raised)
+            .fontColor(this.colors.text)
             .enabled(this.busy.length === 0)
             .opacity(this.busy === `${conversation.id}:deny` ? 0.5 : 1)
             .onClick(() => {
@@ -204,8 +206,8 @@ struct Index {
             })
           Button($r('app.string.allow'))
             .layoutWeight(1)
-            .backgroundColor(Palette.accent)
-            .fontColor(Palette.accentText)
+            .backgroundColor(this.colors.accent)
+            .fontColor(this.colors.accentText)
             .enabled(this.busy.length === 0)
             .opacity(this.busy === `${conversation.id}:allow` ? 0.5 : 1)
             .onClick(() => {
@@ -218,8 +220,8 @@ struct Index {
     .width('100%')
     .padding(Space.lg)
     .borderRadius(Radius.lg)
-    .backgroundColor(Palette.surface)
-    .border({ width: 1, color: Palette.border })
+    .backgroundColor(this.colors.surface)
+    .border({ width: 1, color: this.colors.border })
     .onClick(() => this.open(conversation))
   }
 
@@ -230,17 +232,17 @@ struct Index {
         .width(8)
         .height(8)
         .borderRadius(4)
-        .backgroundColor(running ? Palette.running : conversationCrashed(conversation) ? Palette.danger : Palette.sunken)
+        .backgroundColor(running ? this.colors.running : conversationCrashed(conversation) ? this.colors.danger : this.colors.sunken)
         .accessibilityLevel('no')
       Column({ space: 2 }) {
         Text(conversation.title.length > 0 ? conversation.title : $r('app.string.untitled'))
           .fontSize(16)
-          .fontColor(Palette.text)
+          .fontColor(this.colors.text)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(running && conversation.doing !== null ? conversation.doing : where(conversation))
           .fontSize(13)
-          .fontColor(running ? Palette.running : Palette.textMuted)
+          .fontColor(running ? this.colors.running : this.colors.textMuted)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -249,7 +251,7 @@ struct Index {
       if (!running) {
         Text(ago(conversation.updatedAt, this.now))
           .fontSize(13)
-          .fontColor(Palette.text3)
+          .fontColor(this.colors.text3)
       }
     }
     .width('100%')
@@ -265,7 +267,7 @@ struct Index {
       Text(running ? $r('app.string.section_running') : $r('app.string.section_recent'))
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
-        .fontColor(Palette.textMuted)
+        .fontColor(this.colors.textMuted)
         .padding({ left: Space.xs, bottom: Space.sm })
         .width('100%')
       Column() {
@@ -275,7 +277,7 @@ struct Index {
       }
       .width('100%')
       .borderRadius(Radius.lg)
-      .backgroundColor(Palette.surface)
+      .backgroundColor(this.colors.surface)
     }
     .width('100%')
   }
@@ -286,15 +288,15 @@ struct Index {
       Text($r('app.string.no_computer_title'))
         .fontSize(17)
         .fontWeight(FontWeight.Medium)
-        .fontColor(Palette.text)
+        .fontColor(this.colors.text)
       Text($r('app.string.no_computer_body'))
         .fontSize(14)
         .lineHeight(20)
-        .fontColor(Palette.textMuted)
+        .fontColor(this.colors.textMuted)
         .textAlign(TextAlign.Center)
       Button($r('app.string.pair_computer'))
-        .backgroundColor(Palette.accent)
-        .fontColor(Palette.accentText)
+        .backgroundColor(this.colors.accent)
+        .fontColor(this.colors.accentText)
         .onClick(() => this.pair())
     }
     .width('100%')
@@ -309,25 +311,25 @@ struct Index {
           Text($r('app.string.offline_hint'))
             .fontSize(13)
             .lineHeight(18)
-            .fontColor(Palette.textMuted)
+            .fontColor(this.colors.textMuted)
             .padding(Space.md)
             .borderRadius(Radius.md)
-            .backgroundColor(Palette.raised)
+            .backgroundColor(this.colors.raised)
             .width('100%')
         }
         if (this.live().status === 'revoked') {
           Text($r('app.string.revoked_hint'))
             .fontSize(13)
-            .fontColor(Palette.danger)
+            .fontColor(this.colors.danger)
             .padding(Space.md)
             .borderRadius(Radius.md)
-            .backgroundColor(Palette.dangerSoft)
+            .backgroundColor(this.colors.dangerSoft)
             .width('100%')
         }
         if (this.live().notice !== null) {
           Text(this.live().notice)
             .fontSize(13)
-            .fontColor(Palette.danger)
+            .fontColor(this.colors.danger)
             .width('100%')
             .onClick(() => this.live().dismissNotice())
         }
@@ -339,7 +341,7 @@ struct Index {
             Text($r('app.string.section_waiting', this.groups().waiting.length))
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
-              .fontColor(Palette.waiting)
+              .fontColor(this.colors.waiting)
               .width('100%')
             ForEach(this.groups().waiting, (conversation: Conversation) => {
               this.Waiting(conversation)
@@ -355,7 +357,7 @@ struct Index {
         if (this.live().status === 'online' && this.live().conversations.size === 0) {
           Text($r('app.string.no_conversations'))
             .fontSize(14)
-            .fontColor(Palette.textMuted)
+            .fontColor(this.colors.textMuted)
         }
       }
       .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.xxl })
@@ -375,14 +377,14 @@ struct Index {
     Column({ space: Space.lg }) {
       SymbolGlyph($r('sys.symbol.lock'))
         .fontSize(40)
-        .fontColor([Palette.accent])
+        .fontColor([this.colors.accent])
       Text($r('app.string.app_name'))
         .fontSize(22)
         .fontWeight(FontWeight.Bold)
-        .fontColor(Palette.text)
+        .fontColor(this.colors.text)
       Button($r('app.string.unlock'))
-        .backgroundColor(Palette.accent)
-        .fontColor(Palette.accentText)
+        .backgroundColor(this.colors.accent)
+        .fontColor(this.colors.accentText)
         .onClick(() => {
           this.unlock();
         })
@@ -390,7 +392,7 @@ struct Index {
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
-    .backgroundColor(Palette.bg)
+    .backgroundColor(this.colors.bg)
     .onAppear(() => {
       this.unlock();
     })
@@ -409,7 +411,7 @@ struct Index {
       .titleMode(NavigationTitleMode.Full)
       .menus(this.Menu())
       .mode(NavigationMode.Auto)
-      .backgroundColor(Palette.bg)
+      .backgroundColor(this.colors.bg)
       if (this.live().locked) {
         this.Locked()
       }

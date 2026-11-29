@@ -4,7 +4,8 @@ import { decodePairingCode } from '../link/pairing';
 import { Session } from '../session/session';
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
-import { Palette, Radius, Space } from '../common/Theme';
+import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
+import { PaletteColors } from '../model/palettes';
 import { scanCode, scannerAvailable } from '../platform/HmsKits';
 import { confirmTap, tap } from '../platform/Haptics';
 
@@ -17,6 +18,7 @@ export function PairBuilder(name: string, param: Object) {
 // both screens show while the user allows it on the computer.
 @Component
 struct PairPage {
+  @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
   @State link: string = '';
   @State code: string = '';
   @State error: string = '';
@@ -88,12 +90,12 @@ struct PairPage {
           .fontSize(26)
           .fontWeight(FontWeight.Bold)
           .fontFamily('monospace')
-          .fontColor(Palette.text)
+          .fontColor(this.colors.text)
           .textAlign(TextAlign.Center)
           .width(42)
           .height(54)
           .borderRadius(Radius.md)
-          .backgroundColor(Palette.raised)
+          .backgroundColor(this.colors.raised)
           .margin({ left: index === 3 ? Space.md : 0 })
       }, (digit: string, index: number) => `${index}:${digit}`)
     }
@@ -110,36 +112,36 @@ struct PairPage {
             Text($r('app.string.confirm_on_computer'))
               .fontSize(17)
               .fontWeight(FontWeight.Medium)
-              .fontColor(Palette.text)
+              .fontColor(this.colors.text)
             this.Digits()
             Text($r('app.string.confirm_on_computer_hint'))
               .fontSize(14)
-              .fontColor(Palette.textMuted)
+              .fontColor(this.colors.textMuted)
               .textAlign(TextAlign.Center)
             LoadingProgress()
               .width(28)
               .height(28)
-              .color(Palette.textMuted)
+              .color(this.colors.textMuted)
               .accessibilityLevel('no')
           }
           .width('100%')
           .padding({ top: Space.xxl, bottom: Space.xxl, left: Space.lg, right: Space.lg })
-          .backgroundColor(Palette.surface)
+          .backgroundColor(this.colors.surface)
           .borderRadius(Radius.lg)
         } else {
           if (this.canScan) {
             Column({ space: Space.md }) {
               SymbolGlyph($r('sys.symbol.qrcode'))
                 .fontSize(44)
-                .fontColor([Palette.accent])
+                .fontColor([this.colors.accent])
               Text($r('app.string.scan_hint'))
                 .fontSize(14)
                 .lineHeight(20)
-                .fontColor(Palette.textMuted)
+                .fontColor(this.colors.textMuted)
                 .textAlign(TextAlign.Center)
               Button($r('app.string.scan_to_pair'))
-                .backgroundColor(Palette.accent)
-                .fontColor(Palette.accentText)
+                .backgroundColor(this.colors.accent)
+                .fontColor(this.colors.accentText)
                 .enabled(!this.busy)
                 .onClick(() => {
                   this.scan();
@@ -148,43 +150,43 @@ struct PairPage {
             .width('100%')
             .padding({ top: Space.xl, bottom: Space.xl, left: Space.lg, right: Space.lg })
             .borderRadius(Radius.lg)
-            .backgroundColor(Palette.surface)
+            .backgroundColor(this.colors.surface)
             Text($r('app.string.or_paste'))
               .fontSize(13)
-              .fontColor(Palette.text3)
+              .fontColor(this.colors.text3)
               .width('100%')
               .textAlign(TextAlign.Center)
           } else {
             Text($r('app.string.pair_hint'))
               .fontSize(14)
               .lineHeight(20)
-              .fontColor(Palette.textMuted)
+              .fontColor(this.colors.textMuted)
           }
           TextArea({ text: this.link, placeholder: $r('app.string.pair_placeholder') })
             .fontSize(14)
             .fontFamily('monospace')
-            .fontColor(Palette.text)
+            .fontColor(this.colors.text)
             .constraintSize({ minHeight: 120 })
-            .backgroundColor(Palette.surface)
+            .backgroundColor(this.colors.surface)
             .borderRadius(Radius.md)
-            .border({ width: 1, color: Palette.border })
+            .border({ width: 1, color: this.colors.border })
             .onChange((value: string) => {
               this.link = value;
               this.error = '';
             })
           Row({ space: Space.sm }) {
             PasteButton({ icon: PasteIconStyle.LINES, text: PasteDescription.PASTE, buttonType: ButtonType.Capsule })
-              .backgroundColor(Palette.raised)
-              .fontColor(Palette.text)
-              .iconColor(Palette.text)
+              .backgroundColor(this.colors.raised)
+              .fontColor(this.colors.text)
+              .iconColor(this.colors.text)
               .onClick((event: ClickEvent, result: PasteButtonOnClickResult) => {
                 if (result === PasteButtonOnClickResult.SUCCESS) this.pasteFrom();
               })
             Blank()
             Button(this.busy ? $r('app.string.pairing') : $r('app.string.pair'))
               .enabled(!this.busy && this.link.trim().length > 0)
-              .backgroundColor(Palette.accent)
-              .fontColor(Palette.accentText)
+              .backgroundColor(this.colors.accent)
+              .fontColor(this.colors.accentText)
               .onClick(() => {
                 this.start();
               })
@@ -194,7 +196,7 @@ struct PairPage {
         if (this.error.length > 0) {
           Text(this.error)
             .fontSize(14)
-            .fontColor(Palette.danger)
+            .fontColor(this.colors.danger)
             .textAlign(TextAlign.Center)
             .width('100%')
         }
@@ -203,7 +205,7 @@ struct PairPage {
       .padding({ left: Space.lg, right: Space.lg, top: Space.sm })
     }
     .title($r('app.string.pair_computer'))
-    .backgroundColor(Palette.bg)
+    .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;
     })

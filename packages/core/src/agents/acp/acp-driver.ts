@@ -40,6 +40,12 @@ const Update = z.looseObject({
 const Permission = z.looseObject({ toolCall: Update.omit({ sessionUpdate: true }), options: z.array(z.looseObject({ optionId: z.string(), name: z.string(), kind: z.enum(['allow_once', 'allow_always', 'reject_once', 'reject_always']) })).min(1) })
 const Questions = z.looseObject({ title: z.string().optional(), toolCallId: z.string(), questions: z.array(z.looseObject({ id: z.string(), prompt: z.string(), allowMultiple: z.boolean().optional(), options: z.array(z.looseObject({ id: z.string(), label: z.string() })).catch([]) })).min(1) })
 const Plan = z.looseObject({ toolCallId: z.string(), plan: z.string(), name: z.string().optional(), overview: z.string().optional() })
+// A question asked as a form (ACP's elicitation/create, form mode): each field one question, its
+// choices the oneOf constants. A field with no choices of its own (TRAE's "Other") takes free text,
+// which Antumi does not offer, so it is left out.
+const FormChoice = z.looseObject({ const: z.string(), title: z.string().optional() })
+const FormField = z.looseObject({ title: z.string().optional(), description: z.string().optional(), oneOf: z.array(FormChoice).optional(), items: z.looseObject({ anyOf: z.array(FormChoice).optional(), oneOf: z.array(FormChoice).optional() }).optional() })
+const FormQuestion = z.looseObject({ mode: z.literal('form'), message: z.string(), requestedSchema: z.looseObject({ properties: z.record(z.string(), FormField) }) })
 const Prompt = z.looseObject({ sessionId: z.string(), prompt: z.array(Content) })
 // What a turn used, where the agent says (ACP's PromptResponse.usage): input apart from what the
 // cache served, so Antumi adds it back, and reasoning apart from the reply.
@@ -74,7 +80,8 @@ const SubagentState = z.looseObject({ subagentSessionId: z.string(), state: z.st
 // calls: those already counted, as an agent may announce a call more than once.
 type Subagent = { card: string; text: string; said: string; calls: Set<string> }
 const PermissionOutcome = z.looseObject({ outcome: z.looseObject({ outcome: z.string(), optionId: z.string().optional() }) })
-type Pending = { rawId: string | number; itemId: string; kind: 'permission' | 'permissionQuestion' | 'question' | 'plan'; options?: z.infer<typeof Permission>['options']; planRunMode?: ChatPermissionMode }
+type Pending = { rawId: string | number; itemId: string; kind: 'permission' | 'permissionQuestion' | 'question' | 'formQuestion' | 'plan'; options?: z.infer<typeof Permission>['options']; planRunMode?: ChatPermissionMode; multiple?: ReadonlySet<string> }
+const FORM = 'elicitation/create'
 type Request = { method: string; params: unknown }
 type ThoughtLevel = { id: string; name: string; values: AcpOptionValue[] }
 
@@ -188,7 +195,7 @@ export class AcpDriver implements ChatDriver {
   // The agent's own requests Antumi answers by asking the user.
   private asked(method: string | undefined): boolean {
     const requests = this.dialect.requests
-    return method === 'session/request_permission' || (method !== undefined && (method === requests?.question || method === requests?.plan?.method))
+    return method === 'session/request_permission' || (method !== undefined && (method === requests?.question || method === requests?.plan?.method)) || (method === FORM && this.dialect.formQuestions === true)
   }
 
   apply(record: ChatRecord): void {
@@ -224,7 +231,7 @@ export class AcpDriver implements ChatDriver {
     if (this.exited) return []
     const frames = [...this.owed.values()]
     if (this.startError) return frames
-    if (!this.initSent) return [...frames, rpc(this.id('init'), 'initialize', { protocolVersion: 1, clientInfo: { name: 'antumi', version: '1' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.dialect.clientMeta ? { _meta: this.dialect.clientMeta } : {}) } })]
+    if (!this.initSent) return [...frames, rpc(this.id('init'), 'initialize', { protocolVersion: 1, clientInfo: { name: 'antumi', version: '1' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, ...(this.dialect.formQuestions ? { elicitation: { form: {} } } : {}), ...(this.dialect.clientMeta ? { _meta: this.dialect.clientMeta } : {}) } })]
     if (!this.initialized) return frames
     if (this.auth && !this.authenticated) return this.authSent ? frames : [...frames, rpc(this.id('auth'), 'authenticate', { methodId: this.dialect.authMethod })]
     const listing = this.dialect.models
@@ -386,6 +393,20 @@ export class AcpDriver implements ChatDriver {
       const answers = Object.entries(answer.answers ?? {}).map(([questionId, selectedOptionIds]) => ({ questionId, selectedOptionIds }))
       return [result(pending.rawId, { outcome: answer.decision === 'deny' ? { outcome: 'cancelled' } : { outcome: 'answered', answers } })]
     }
+    if (pending.kind === 'formQuestion') {
+      if (answer.decision === 'deny') return [result(pending.rawId, { action: 'decline' })]
+      const item = this.items.get(pending.itemId)
+      const asked = item?.kind === 'question' ? item.questions : []
+      const content: Record<string, string | string[]> = {}
+      for (const question of asked) {
+        const picked = answer.answers?.[question.id] ?? []
+        if (picked.some((value) => !question.options.some((option) => option.id === value))) throw new Rejection('chat-option-invalid', '请选择提供的回答')
+        if (pending.multiple?.has(question.id)) content[question.id] = picked
+        else if (picked.length === 1 && picked[0] !== undefined) content[question.id] = picked[0]
+        else throw new Rejection('chat-option-invalid', '每个问题请选择一个回答')
+      }
+      return [result(pending.rawId, { action: 'accept', content })]
+    }
     if (answer.saved) return this.cancelFrames()
     if (answer.decision === 'deny') return [result(pending.rawId, { outcome: { outcome: 'rejected' } })]
     if (this.options.planOnly || this.options.readOnly) throw new Rejection('plan-only', '此阶段只能规划，请先保存计划')
@@ -401,7 +422,7 @@ export class AcpDriver implements ChatDriver {
   }
 
   private cancelFrames(): unknown[] {
-    return [...[...this.pending.values()].map((pending) => result(pending.rawId, { outcome: { outcome: 'cancelled' } })), { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.session } }]
+    return [...[...this.pending.values()].map((pending) => result(pending.rawId, pending.kind === 'formQuestion' ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } })), { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.session } }]
   }
 
   logged(frame: unknown): unknown | null {
@@ -464,6 +485,12 @@ export class AcpDriver implements ChatDriver {
       const plan = this.dialect.requests?.plan
       if (pending.kind === 'plan' && plan && outcome?.outcome === 'accepted') this.execution = { text: plan.prompt, images: [], ref: `${this.id('plan')}:${this.stageId}:${id}` }
     } else if (item?.kind === 'question') {
+      if (pending.kind === 'formQuestion') {
+        const accepted = z.looseObject({ action: z.literal('accept'), content: z.record(z.string(), z.union([z.string(), z.array(z.string())])) }).safeParse(frame.result).data
+        this.items.put({ ...item, answers: accepted ? Object.fromEntries(Object.entries(accepted.content).map(([field, value]) => [field, Array.isArray(value) ? value : [value]])) : null, resolution: accepted ? 'answered' : 'cancelled' }, at)
+        this.pending.delete(id)
+        return
+      }
       if (pending.kind === 'permissionQuestion') {
         const selected = pending.options?.find((option) => option.optionId === outcome?.optionId && option.kind === 'allow_once')
         this.items.put({ ...item, answers: selected ? { question: [selected.optionId] } : null, resolution: selected ? 'answered' : 'cancelled' }, at)
@@ -847,11 +874,13 @@ export class AcpDriver implements ChatDriver {
     const task = subagent ? z.looseObject({ description: z.string().optional() }).safeParse(update.rawInput).data : undefined
     const timing = subagent ? z.looseObject({ durationMs: z.number() }).safeParse(update.rawOutput).data : undefined
     const status = update.status === 'completed' ? 'done' : update.status === 'failed' ? 'failed' : old?.status ?? 'running'
-    const exitCode = z.looseObject({ exitCode: z.number().int().nullish() }).safeParse(update.rawOutput).data?.exitCode ?? null
+    const reported = update.rawOutput !== undefined ? this.dialect.toolOutput?.(update.rawOutput) : undefined
+    const exitCode = reported ? reported.exitCode : z.looseObject({ exitCode: z.number().int().nullish() }).safeParse(update.rawOutput).data?.exitCode ?? null
     this.items.put({
       id, kind: 'tool', name, title: raw?.command ?? raw?.path ?? task?.description ?? update.title ?? old?.title ?? name,
       input: input === undefined || (subagent && old?.input && old.input !== '{}') ? old?.input ?? null : shownInput(name, input), status,
-      output: output.text ? clip(output.text) : update.rawOutput !== undefined && !subagent ? clip(typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput)) : old?.output ?? null,
+      // A result the dialect reads replaces whatever the call showed before, as the approval's words.
+      output: reported ? (reported.text ? clip(reported.text) : null) : output.text ? clip(output.text) : update.rawOutput !== undefined && !subagent ? clip(typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput)) : old?.output ?? null,
       ...(timing ? { metrics: { tools: old?.metrics?.tools ?? 0, tokens: 0, durationMs: timing.durationMs } } : old?.metrics ? { metrics: old.metrics } : {}),
       diffs: content.some((entry) => entry.type === 'diff') ? content.flatMap((entry) => entry.type === 'diff' && entry.path ? [{ path: entry.path, change: entry.oldText == null ? 'add' as const : 'update' as const, patch: clip(`--- ${entry.path}\n+++ ${entry.path}\n@@\n${(entry.oldText ?? '').split('\n').map((line) => `-${line}`).join('\n')}\n${(entry.newText ?? '').split('\n').map((line) => `+${line}`).join('\n')}`, 50_000) }] : []) : old?.diffs ?? [],
       ...(images.length || output.images.length ? { images: [...images, ...output.images] } : old?.images ? { images: old.images } : {}),
@@ -902,7 +931,7 @@ export class AcpDriver implements ChatDriver {
     }
     const scope = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
     if (!this.turn || (scope && scope !== this.session && !this.subagents.has(scope))) {
-      this.owed.set(id, result(frame.id, { outcome: { outcome: 'cancelled' } })); return
+      this.owed.set(id, result(frame.id, frame.method === FORM ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } })); return
     }
     const requests = this.dialect.requests
     if (frame.method === 'session/request_permission') {
@@ -955,7 +984,12 @@ export class AcpDriver implements ChatDriver {
         const said = z.array(z.looseObject({ content: z.unknown().optional() })).safeParse(tool.content).data?.map((entry) => Content.safeParse(entry.content).data?.text ?? '').find(Boolean)
         const reason = said && !/^```[^\n]*\n[\s\S]*```$/.test(said.trim()) ? said : undefined
         const promptText = prompt && 'path' in prompt ? this.fileContents.get(prompt.path) ?? `计划文件：${prompt.path}` : prompt?.text
-        const detail = promptText ?? (announced ? (tool.rawInput === undefined ? reason ?? null : clip(JSON.stringify(tool.rawInput))) : said ? `子 Agent 的请求：${said}` : child && tool.rawInput !== undefined ? `子 Agent 的请求：${clip(JSON.stringify(tool.rawInput))}` : '子 Agent 的请求')
+        // The input as the call's card shows it, where the dialect unwraps it (TRAE's request carries
+        // its thread and turn ids around the command).
+        const shown = tool.rawInput === undefined ? undefined : this.dialect.toolInput ? this.dialect.toolInput(tool.rawInput, { ...tool, locations: tool.locations }) : tool.rawInput
+        // A command's own words say most: the input it runs is already the request's title.
+        const words = z.looseObject({ command: z.string(), description: z.string().optional() }).safeParse(shown).data
+        const detail = promptText ?? (announced ? (shown === undefined ? reason ?? null : words ? words.description ?? null : typeof shown === 'string' ? shown : clip(JSON.stringify(shown))) : said ? `子 Agent 的请求：${said}` : child && shown !== undefined ? `子 Agent 的请求：${clip(JSON.stringify(shown))}` : '子 Agent 的请求')
         // A command quoted in backticks (as Cursor does); the bare command is what the request line names.
         // Without a title of its own (CodeBuddy's), the call it announced names it.
         const title = tool.title?.match(/^`([\s\S]+)`$/)?.[1] ?? tool.title ?? (toolItem?.kind === 'tool' ? toolItem.title : null) ?? child?.title ?? `${this.name} 工具调用`
@@ -970,6 +1004,23 @@ export class AcpDriver implements ChatDriver {
         this.items.put({ id: itemId, kind: 'question', requestId: id, questions: request.data.questions.map((question) => ({ id: question.id, header: request.data.title ?? '', question: question.prompt, options: question.options.map((option) => ({ ...option, description: null })), multiSelect: question.allowMultiple ?? false })), answers: null, resolution: null }, at)
         return
       }
+    } else if (frame.method === FORM) {
+      const form = FormQuestion.safeParse(frame.params)
+      const fields = form.success ? Object.entries(form.data.requestedSchema.properties).flatMap(([field, schema]) => {
+        const many = schema.items?.anyOf ?? schema.items?.oneOf
+        const choices = schema.oneOf ?? many
+        return choices?.length ? [{ field, schema, choices, many: many !== undefined }] : []
+      }) : []
+      // The form's message is the question where it asks one; asking several, each field says its own.
+      const questions = fields.map(({ field, schema, choices, many }) => ({ id: field, header: schema.title ?? '', question: fields.length > 1 ? schema.description ?? schema.title ?? form.data?.message ?? '' : form.data?.message ?? '', options: choices.map((choice) => ({ id: choice.const, label: choice.title ?? choice.const, description: null })), multiSelect: many }))
+      if (questions.length) {
+        const itemId = `q:${id}`
+        this.pending.set(id, { rawId: frame.id, itemId, kind: 'formQuestion', multiple: new Set(questions.filter((question) => question.multiSelect).map((question) => question.id)) })
+        this.items.put({ id: itemId, kind: 'question', requestId: id, questions, answers: null, resolution: null }, at)
+        return
+      }
+      this.owed.set(id, result(frame.id, { action: 'decline' }))
+      return
     } else if (requests?.plan && frame.method === requests.plan.method) {
       const request = Plan.safeParse(frame.params)
       if (request.success) {

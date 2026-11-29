@@ -49,6 +49,9 @@ export interface AcpDialect {
   toolName?(rawInput: unknown, name: string | undefined, title?: string, toolCallId?: string): string | null
   // The input worth showing, where the agent wraps a call's arguments.
   toolInput?(rawInput: unknown, context: { kind?: string; title?: string; locations?: { path: string; line?: number }[] }): unknown
+  // What a finished call printed and how it exited, where the agent reports them in rawOutput
+  // fields of its own rather than as content; undefined leaves the output to the content.
+  toolOutput?(rawOutput: unknown): { text: string; exitCode: number | null } | undefined
   // A checklist carried by tools and an extension rather than ACP's standard plan update.
   createTodos?(): AcpTodos
   // Some agents carry questions and plan reviews over the standard permission request.
@@ -65,6 +68,9 @@ export interface AcpDialect {
   // Requests of its own: a question asked in passing, a plan to approve (accepted, it runs on in
   // the mode named), and requests Antumi just acknowledges.
   readonly requests?: { question?: string; plan?: { method: string; approvalTool?: string; runMode: ChatPermissionMode; runModeLabel: string; prompt: string }; acknowledged?: readonly string[] }
+  // Asks its questions as ACP form elicitation (elicitation/create), one choice per field: Antumi
+  // says it takes forms in initialize, and answers with the labels picked.
+  readonly formQuestions?: boolean
   // The longest line its ACP reads: a longer one is dropped unanswered and stalls the process, so a
   // prompt that long (its images, mostly) is refused before it goes.
   readonly maxLineBytes?: number

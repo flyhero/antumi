@@ -253,6 +253,52 @@ describe('ACP agents that run a little off the standard', () => {
     expect(items(driver, 'state').at(-1)).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'plan'] })
   })
 
+  it('asks a form (elicitation/create) only for a dialect that takes forms, one question per field with choices', () => {
+    const form = (id: number) => ({ id, method: 'elicitation/create', params: { mode: 'form', sessionId: 'session', message: 'Pick the stack', requestedSchema: { type: 'object', properties: {
+      db: { type: 'string', title: 'Database', description: 'Which database?', oneOf: [{ const: 'pg', title: 'Postgres' }, { const: 'sqlite', title: 'SQLite' }] },
+      tools: { type: 'array', title: 'Tools', description: 'Which tools?', items: { anyOf: [{ const: 'lint', title: 'Lint' }, { const: 'test', title: 'Test' }] } },
+      note: { type: 'string', title: 'Other' }
+    } } } })
+    const plainDriver = openedWith(plain)
+    prompt(plainDriver)
+    receive(plainDriver, form(8))
+    expect(items(plainDriver, 'question')).toEqual([])
+    expect(due(plainDriver)).toContainEqual(expect.objectContaining({ id: 8, error: expect.objectContaining({ code: -32601 }) }))
+    const dialect: AcpDialect = { ...plain, formQuestions: true }
+    const fresh = new AcpDriver(dialect, 'stage', OPTIONS)
+    expect(due(fresh)[0]).toMatchObject({ method: 'initialize', params: { clientCapabilities: { elicitation: { form: {} } } } })
+    const driver = openedWith(dialect)
+    prompt(driver)
+    receive(driver, form(9))
+    const asked = items(driver, 'question')[0]!
+    expect(asked.questions).toEqual([
+      { id: 'db', header: 'Database', question: 'Which database?', options: [{ id: 'pg', label: 'Postgres', description: null }, { id: 'sqlite', label: 'SQLite', description: null }], multiSelect: false },
+      { id: 'tools', header: 'Tools', question: 'Which tools?', options: [{ id: 'lint', label: 'Lint', description: null }, { id: 'test', label: 'Test', description: null }], multiSelect: true }
+    ])
+    expect(() => driver.respond(asked.requestId, { decision: 'allow', answers: { db: ['pg', 'sqlite'], tools: [] } })).toThrow()
+    const answer = driver.respond(asked.requestId, { decision: 'allow', answers: { db: ['sqlite'], tools: ['lint', 'test'] } })
+    expect(answer).toEqual([{ jsonrpc: '2.0', id: 9, result: { action: 'accept', content: { db: 'sqlite', tools: ['lint', 'test'] } } }])
+    answer.forEach((frame) => driver.apply({ dir: 'out', at: 4, frame }))
+    expect(items(driver, 'question')[0]).toMatchObject({ resolution: 'answered', answers: { db: ['sqlite'], tools: ['lint', 'test'] } })
+    // A form with nothing to choose from is declined rather than left waiting.
+    receive(driver, { id: 10, method: 'elicitation/create', params: { mode: 'form', sessionId: 'session', message: 'Your name?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } } })
+    expect(due(driver)).toContainEqual({ jsonrpc: '2.0', id: 10, result: { action: 'decline' } })
+  })
+  it('lets a dialect read a call\'s result and its input, for the card and the approval', () => {
+    const dialect: AcpDialect = {
+      ...plain,
+      toolInput: (raw) => z.looseObject({ command: z.string(), threadId: z.string() }).safeParse(raw).success ? { command: z.looseObject({ command: z.string() }).parse(raw).command, description: 'why' } : raw,
+      toolOutput: (raw) => { const out = z.looseObject({ code: z.number(), text: z.string() }).safeParse(raw).data; return out ? { text: out.text, exitCode: out.code } : undefined }
+    }
+    const driver = openedWith(dialect)
+    prompt(driver)
+    update(driver, { sessionUpdate: 'tool_call', toolCallId: 'run', title: 'make', kind: 'execute', rawInput: { command: 'make', threadId: 't' } })
+    receive(driver, { id: 6, method: 'session/request_permission', params: { sessionId: 'session', toolCall: { toolCallId: 'run', title: 'make', kind: 'execute', content: [{ type: 'content', content: { type: 'text', text: 'why\nProposed Amendment: make' } }], rawInput: { command: 'make', threadId: 't' } }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }] } })
+    expect(items(driver, 'approval')[0]).toMatchObject({ title: 'make', detail: 'why' })
+    update(driver, { sessionUpdate: 'tool_call_update', toolCallId: 'run', status: 'failed', rawOutput: { code: 2, text: '' } })
+    // The approval's words it showed while waiting give way to what the call reported: nothing.
+    expect(items(driver, 'tool')[0]).toMatchObject({ output: null, execution: { status: 'failed', exitCode: 2 } })
+  })
   it('says to sign in when opening a session needs one', () => {
     const driver = new AcpDriver(plain, 'stage', OPTIONS)
     due(driver)

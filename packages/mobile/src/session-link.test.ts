@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { base64Url, createRpcClient, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation } from '@antumi/protocol'
+import { base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NotificationTarget } from './conversation-notifications'
 
@@ -357,5 +357,76 @@ describe('phone link ownership', () => {
     expect(notices.show.mock.calls.map(([target, kind]) => [target.conversation, kind])).toEqual([[fresh.id, 'approval'], [done.id, 'finished']])
     expect(session.useSession.getState().conversations[old.id]?.title).toBe('Renamed')
     await session.disconnect()
+  })
+
+  it('opens ntfy and local notification taps through the App entry point', async () => {
+    const { reset, useNavigation } = await import('./navigation')
+    const localId = '21d98f36-e912-44ca-b990-bbac0f48895b'
+    const coldId = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+    const warmId = '7504e048-33ca-4672-8c77-75ad298eec6c'
+    const chat: Conversation = {
+      id: localId, title: '', titleLocked: false, agent: 'claude', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0
+    }
+    const chatLink = (id: string, key = computer.key) => encodeChatLink({ computer: key, conversation: id })
+    const removeUrl = vi.fn()
+    let openUrl: ((event: { url: string }) => void) | undefined
+    const cleanups: (() => void)[] = []
+    const mocks = {
+      'expo-status-bar': 'StatusBar', 'react-native-safe-area-context': 'SafeAreaProvider',
+      'react-native-keyboard-controller': 'KeyboardProvider', 'lucide-react-native': 'Fingerprint',
+      './components/ui': 'Button', './screens/ChatScreen': 'ChatScreen',
+      './screens/ComputersScreen': 'ComputersScreen', './screens/ConversationsScreen': 'ConversationsScreen',
+      './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
+      './screens/PairScreen': 'PairScreen', './screens/SettingsScreen': 'SettingsScreen',
+      './screens/NewTaskScreen': 'NewTaskScreen', './screens/TaskScreen': 'TaskScreen', './screens/TasksScreen': 'TasksScreen',
+      'expo-local-authentication': 'authenticateAsync', './status-bar': 'restoreStatusBar', './updates': 'checkDaily'
+    }
+    for (const [path, name] of Object.entries(mocks)) vi.doMock(path, () => ({ [name]: () => null }))
+    vi.doMock('./theme', () => ({ useTheme: () => ({}) }))
+    vi.doMock('react', () => ({
+      useEffect(effect: () => () => void) { cleanups.push(effect()) }
+    }))
+    vi.doMock('./session', () => ({
+      ...session,
+      useSession: Object.assign(() => false, { getState: session.useSession.getState })
+    }))
+    vi.doMock('react-native', () => ({
+      AppState: app, BackHandler: { addEventListener: () => ({ remove() {} }) },
+      Linking: {
+        getInitialURL: async () => chatLink(coldId),
+        addEventListener: (_event: string, listener: typeof openUrl) => {
+          openUrl = listener
+          return { remove: removeUrl }
+        }
+      },
+      StyleSheet: { create: (styles: unknown) => styles }, Text: 'Text', View: 'View'
+    }))
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'conversations.get' ? chat : [] }))
+    })
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: false, conversationAlerts: true })
+    transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
+    const currentRoute = () => useNavigation.getState().stack.at(-1)
+    try {
+      const { App } = await import('./App')
+      App()
+      await vi.waitFor(() => expect(currentRoute()).toEqual({ name: 'chat', id: coldId }))
+      openUrl?.({ url: chatLink(warmId) })
+      expect(currentRoute()).toEqual({ name: 'chat', id: warmId })
+      openUrl?.({ url: chatLink(coldId, otherKey) })
+      expect(currentRoute()).toEqual({ name: 'chat', id: warmId })
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce({ computer: computer.key, pairedAt: computer.pairedAt, conversation: localId })
+      notices.tap()
+      await vi.waitFor(() => expect(currentRoute()).toEqual({ name: 'chat', id: localId }))
+    } finally {
+      cleanups.forEach((cleanup) => cleanup())
+      for (const path of [...Object.keys(mocks), './theme', 'react', './session', 'react-native']) vi.doUnmock(path)
+      await session.disconnect()
+    }
+    expect(removeUrl).toHaveBeenCalledOnce()
   })
 })

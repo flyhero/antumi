@@ -36,6 +36,9 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'conversations.setModelProvider': 'operate',
   // A free conversation only, as on the computer (core refuses a task's chat).
   'conversations.handoff': 'operate',
+  // A reply put into the user's language by the conversation's agent: it runs a model, so not
+  // on a phone that only views.
+  'conversations.translate': 'operate',
   // Only in projects already among the recent ones (core checks the paths), as is the next.
   'conversations.create': 'operate',
   // Whether a project is a git repo, for offering a worktree.

@@ -20,9 +20,6 @@ export const ConversationRequest = z.object({
 })
 export type ConversationRequest = z.infer<typeof ConversationRequest>
 
-export const CompletedConversationTurn = z.object({ stageId: z.string().uuid(), itemId: z.string() })
-export type CompletedConversationTurn = z.infer<typeof CompletedConversationTurn>
-
 // What a running turn is doing right now: the call it waits on (its tool and title, as on its chat
 // item), or what the agent says it is doing, with tool null.
 export const ConversationDoing = z.object({ tool: z.string().nullable(), title: z.string() })

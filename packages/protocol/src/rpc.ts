@@ -19,7 +19,7 @@ import { AgentUsage, ResetCreditOutcome } from './usage'
 import { UsageFilter, UsageHistory, UsageScanStatus, UsageForecast, UsageAutomationPolicy, UsageAutomationState } from './usage-analytics'
 import { AgentStats, ConversationStats } from './agent-stats'
 import { DashboardParams, DashboardStats } from './dashboard'
-import { CommitPushResult, CommitResult, CompletedConversationTurn, Conversation, ConversationConfiguration, ConversationMessage, ConversationSearchHit, ConversationStage, ProjectBranches, ProjectHead, PushResult } from './conversation'
+import { CommitPushResult, CommitResult, Conversation, ConversationConfiguration, ConversationMessage, ConversationSearchHit, ConversationStage, ProjectBranches, ProjectHead, PushResult } from './conversation'
 import { ChatCatalog, ChatDecision, ChatItemList, ChatOption, ChatPermissionMode, ChatSettings, TaskLaunchOptions } from './chat'
 import { TranslateLanguage, Translation } from './translation'
 import { FileDiff, FolderChanges, RepoChanges } from './changes'
@@ -1122,8 +1122,7 @@ export const rpcNotifications = {
   'discussions.deleted': DiscussionRef,
   // Posts added or changed; to every connection, as there are few and they are short.
   'discussions.posts': z.object({ discussionId: z.string(), posts: z.array(DiscussionPost) }),
-  // Completed turns accompany live changes. Lists and history carry no notification trigger.
-  'conversations.changed': z.object({ conversation: Conversation, completedTurns: z.array(CompletedConversationTurn).optional(), requestOpened: z.boolean().optional() }),
+  'conversations.changed': z.object({ conversation: Conversation }),
   'conversations.deleted': ConversationRef,
   // A conversation's to-dos as they now stand; to every connection, as they are few and short.
   'todos.changed': z.object({ conversationId: z.string(), groups: TodoList }),

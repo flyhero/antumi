@@ -1,6 +1,7 @@
 import { requireOptionalNativeModule, type NativeModule } from 'expo'
 import { PermissionsAndroid, Platform } from 'react-native'
-import type { ConversationNotice, NotificationTarget } from './conversation-notifications'
+import type { ConversationAlert } from '@antumi/protocol'
+import type { NotificationTarget } from './conversation-notifications'
 import { t } from './i18n'
 
 type ServiceEvent = { owner: number; type: 'started' | 'failed' | 'stopped' | 'network' }
@@ -49,7 +50,7 @@ export const backgroundService = {
   listen: (onEvent: (event: ServiceEvent) => void) => native?.addListener('connectionService', onEvent)
 }
 
-const noticeText = { approval: 'noticeApproval', question: 'noticeQuestion', finished: 'noticeFinished' } as const
+const noticeText = { waiting: 'noticeWaiting', crashed: 'noticeCrashed', finished: 'noticeFinished', finishedAsking: 'noticeFinishedAsking' } as const
 export const androidNotices = {
   available: Boolean(native?.canNotify),
   async allowed(request = false): Promise<boolean> {
@@ -60,8 +61,8 @@ export const androidNotices = {
     }
     return native.canNotify(t('conversationAlerts'))
   },
-  show(target: NotificationTarget, kind: ConversationNotice): void {
-    void native?.showNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), t('appName'), t(noticeText[kind])).catch(() => {})
+  show(target: NotificationTarget, alert: ConversationAlert, title: string): void {
+    void native?.showNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), title.slice(0, 200) || t('appName'), t(noticeText[alert])).catch(() => {})
   },
   clear(computer = '', conversation = ''): void {
     void native?.clearNotices?.(computer, conversation).catch(() => {})

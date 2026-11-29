@@ -243,7 +243,7 @@ describe('phone link ownership', () => {
     await disconnect()
   })
 
-  it('routes cold and warm notification taps and consumes only new authenticated live events', async () => {
+  it('routes cold and warm notification taps and tells of live changes by the shared rule', async () => {
     const { reset, useNavigation } = await import('./navigation')
     const { boot, setBackgroundConnection, setConversationAlerts, startNotificationRouting, unlock, useSession } = session
     await boot()
@@ -261,8 +261,8 @@ describe('phone link ownership', () => {
       const { id, method } = JSON.parse(frame)
       rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: call(method) }))
     })
-    const changed = (value: Conversation, completedTurns?: { stageId: string; itemId: string }[]) => rpc.receive(JSON.stringify({
-      jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: value, completedTurns }
+    const changed = (value: Conversation) => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: value }
     }))
     transport.mockResolvedValueOnce({ ...connection, ...rpc })
     reset({ name: 'conversations' })
@@ -285,10 +285,8 @@ describe('phone link ownership', () => {
       changed(question)
       changed({ ...conversation, chat: { turn: 'awaiting', request: { ...approval, requestId: 'new' } } })
       changed({ ...conversation, chat: { turn: 'idle' } })
-      const completed = [{ stageId: 'ff27e37b-603c-4b6e-80c3-1bf5a97cac6a', itemId: 'turn:new' }]
-      changed({ ...conversation, chat: { turn: 'idle' } }, completed)
-      changed({ ...conversation, chat: { turn: 'idle' } }, completed)
-      expect(notices.show.mock.calls).toEqual([[target, 'question'], [target, 'approval'], [target, 'finished']])
+      changed({ ...conversation, chat: { turn: 'idle' } })
+      expect(notices.show.mock.calls).toEqual([[target, 'finishedAsking', ''], [target, 'waiting', ''], [target, 'finished', '']])
       expect(call).not.toHaveBeenCalledWith('conversations.get')
       foreground('active')
       unlock()
@@ -300,7 +298,7 @@ describe('phone link ownership', () => {
       await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: conversation.id }))
 
       await setConversationAlerts(false)
-      changed(question, [{ ...completed[0]!, itemId: 'turn:disabled' }])
+      changed({ ...conversation, chat: { turn: 'awaiting', request: { ...approval, requestId: 'disabled' } } })
       expect(notices.show).toHaveBeenCalledTimes(3)
       expect(notices.clear).toHaveBeenCalledWith(undefined, undefined)
       expect(useSession.getState().status).toBe('online')
@@ -317,18 +315,17 @@ describe('phone link ownership', () => {
     }
   })
 
-  it.each(['before', 'after'])('distinguishes old approvals from live events %s the initial list', async (order) => {
+  it('tells of live changes only after the list, and not while pushes or the screen already do', async () => {
+    const push = await import('./push')
     await session.boot()
     session.useSession.setState({ computers: [computer] })
     await session.setConversationAlerts(true)
-    const old: Conversation = {
-      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Before rename', titleLocked: false, agent: 'codex', workspacePath: '/work',
+    const build: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Fix the build', titleLocked: false, agent: 'codex', workspacePath: '/work',
       projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
       chat: { turn: 'awaiting', request: { requestId: 'offline', kind: 'approval', tool: null, title: 'tool', decisions: [], open: 1 } }
     }
-    const fresh: Conversation = { ...old, id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04' }
-    const done: Conversation = { ...old, id: '7504e048-33ca-4672-8c77-75ad298eec6c', chat: { turn: 'idle' } }
-    const turn = [{ stageId: 'ff27e37b-603c-4b6e-80c3-1bf5a97cac6a', itemId: 'turn:live' }]
+    const docs: Conversation = { ...build, id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', title: 'Write docs', chat: { turn: 'running' } }
     const list = deferred<void>()
     let listId: number | undefined
     const reply = (id: number, result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
@@ -337,34 +334,33 @@ describe('phone link ownership', () => {
       if (method === 'conversations.list') { listId = id; list.resolve() }
       else reply(id, [])
     })
-    const changed = (conversation: Conversation, requestOpened?: boolean, completedTurns?: typeof turn) => rpc.receive(JSON.stringify({
-      jsonrpc: '2.0', method: 'conversations.changed', params: { conversation, requestOpened, completedTurns }
+    const changed = (conversation: Conversation, turn: 'idle' | 'running' | 'awaiting') => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'conversations.changed',
+      params: { conversation: { ...conversation, chat: turn === 'awaiting' ? build.chat : { turn } } }
     }))
     transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
     const connecting = session.connect(computer.key)
     await list.promise
-    const snapshot = () => reply(listId!, order === 'before' ? [old, fresh] : [old])
-    if (order === 'after') {
-      snapshot()
-      await connecting
-    }
-    const renamed = { ...old, title: 'Renamed' }
-    const ambiguous = { ...old, id: '7d3c494e-2598-4f83-8640-3afe3e696cc2' }
-    if (order === 'before') changed(ambiguous)
-    changed(renamed) // Older core sends full snapshots with no request marker.
-    changed(renamed, false)
-    changed(fresh, true)
-    changed(done, false, turn)
-    if (order === 'before') {
-      snapshot()
-      await connecting
-    }
-    changed(renamed)
-    if (order === 'before') changed(ambiguous)
-    changed(fresh, true)
-    changed(done, false, turn)
-    expect(notices.show.mock.calls.map(([target, kind]) => [target.conversation, kind])).toEqual([[fresh.id, 'approval'], [done.id, 'finished']])
-    expect(session.useSession.getState().conversations[old.id]?.title).toBe('Renamed')
+    // Before the list there is nothing live to compare with; the frame still wins over the list.
+    changed(docs, 'idle')
+    reply(listId!, [build, docs])
+    await connecting
+    expect(session.useSession.getState().conversations[docs.id]?.chat?.turn).toBe('idle')
+    changed(docs, 'idle')
+    changed(build, 'running')
+    changed(build, 'idle')
+
+    push.usePush.setState({ state: { kind: 'on' } })
+    changed(docs, 'running')
+    changed(docs, 'awaiting')
+    push.usePush.setState({ state: { kind: 'off' } })
+    push.showingConversation(docs.id)
+    changed(docs, 'running')
+    changed(docs, 'idle')
+    push.showingConversation(null)
+    changed(docs, 'awaiting')
+    expect(notices.show.mock.calls.map(([target, alert, title]) => [target.conversation, alert, title]))
+      .toEqual([[build.id, 'finished', 'Fix the build'], [docs.id, 'waiting', 'Write docs']])
     await session.disconnect()
   })
 
@@ -391,11 +387,12 @@ describe('phone link ownership', () => {
         methods(method, params)
         const result = method === 'mobile.setPush' ? await unregister.promise
           : method === 'mobile.pushKey' ? await pushKey.promise
-            : method === 'conversations.get' ? (supportsPush ? await oldLookup.promise : chat) : []
+            : method === 'conversations.get' ? (supportsPush ? await oldLookup.promise : chat)
+              : method === 'conversations.list' ? [{ ...chat, chat: { turn: 'running' } }] : []
         rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
       })
-      const finished = (itemId: string) => rpc.receive(JSON.stringify({
-        jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: chat, completedTurns: [{ stageId: chat.id, itemId }] }
+      const finished = () => rpc.receive(JSON.stringify({
+        jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: { ...chat, chat: { turn: 'idle' } } }
       }))
       return { connection: { ...live.connection, ...rpc }, close: live.close, finished }
     }
@@ -423,7 +420,7 @@ describe('phone link ownership', () => {
       expect(oldLink.close).not.toHaveBeenCalled()
       expect(pushNative.unregister).toHaveBeenCalledExactlyOnceWith(computer.key)
       expect(notices.clear).toHaveBeenCalledWith(computer.key, undefined)
-      oldLink.finished('while-forgetting')
+      oldLink.finished()
       expect(notices.show).not.toHaveBeenCalled()
       expect(session.openComputer(computer.key)).toBe(false)
       notices.take.mockResolvedValueOnce(target)
@@ -434,9 +431,9 @@ describe('phone link ownership', () => {
       await session.connect(otherKey)
       expect(saveComputers).toHaveBeenLastCalledWith([other])
       pushKey.resolve({ key: 'late-key' })
-      otherLink.finished('other-pairing')
+      otherLink.finished()
       const otherTarget = { ...target, computer: otherKey }
-      expect(notices.show).toHaveBeenCalledExactlyOnceWith(otherTarget, 'finished')
+      expect(notices.show).toHaveBeenCalledExactlyOnceWith(otherTarget, 'finished', '')
       notices.take.mockResolvedValueOnce(otherTarget)
       notices.tap()
       await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: chat.id }))

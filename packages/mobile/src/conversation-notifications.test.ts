@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Conversation } from '@antumi/protocol'
-import { ConversationNotifications, ConversationUpdates, samePairing, routeNotification } from './conversation-notifications'
+import { ConversationUpdates, samePairing, routeNotification } from './conversation-notifications'
 
 function conversation(turn: 'idle' | 'running' | 'awaiting', requestId?: string): Conversation {
   return {
@@ -10,17 +10,7 @@ function conversation(turn: 'idle' | 'running' | 'awaiting', requestId?: string)
   }
 }
 
-describe('live conversation notifications', () => {
-  it('silences snapshots and retry duplicates while notifying consecutive request IDs in awaiting', () => {
-    const notifications = new ConversationNotifications()
-    notifications.baseline('computer', conversation('awaiting', '1'))
-    expect(notifications.changed('computer', conversation('awaiting', '1'), [])).toEqual([])
-    expect(notifications.changed('computer', conversation('awaiting', '2'), [])).toEqual(['approval'])
-    notifications.baseline('computer', conversation('awaiting', '2'))
-    expect(notifications.changed('computer', conversation('awaiting', '2'), [])).toEqual([])
-    expect(notifications.changed('other-computer', conversation('awaiting', '2'), [])).toEqual(['approval'])
-  })
-
+describe('live conversation updates', () => {
   it('keeps live updates and deletions received while requesting a list', () => {
     const updates = new ConversationUpdates()
     const merge = updates.snapshot()
@@ -28,18 +18,6 @@ describe('live conversation notifications', () => {
     updates.changed(live)
     updates.deleted('deleted')
     expect(merge([conversation('awaiting', '1'), { ...live, id: 'deleted' }])).toEqual({ conv: live })
-  })
-
-  it('needs a live successful turn identity and deduplicates it across reconnects', () => {
-    const notifications = new ConversationNotifications()
-    const idle = conversation('idle')
-    notifications.baseline('computer', conversation('running'))
-    expect(notifications.changed('computer', idle, [])).toEqual([])
-    const turn = { stageId: 'stage', itemId: 'turn:1' }
-    expect(notifications.changed('computer', idle, [turn])).toEqual(['finished'])
-    notifications.baseline('computer', idle)
-    expect(notifications.changed('computer', idle, [turn])).toEqual([])
-    expect(notifications.changed('computer', idle, [{ ...turn, itemId: 'turn:2' }])).toEqual(['finished'])
   })
 })
 

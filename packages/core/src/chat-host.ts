@@ -1,6 +1,6 @@
 import { stripAnsi } from './ansi-text'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type CompletedConversationTurn, type ConversationDoing, type ConversationRequest } from '@antumi/protocol'
+import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type ConversationDoing, type ConversationRequest } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
 import type { ChatAnswer, ChatDriver, ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions, StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
@@ -37,7 +37,7 @@ export type ChatSink = {
   messages(stage: ChatStage, messages: StageMessage[]): void
   // The provider session (Claude session, Codex thread) the stage turned out to run.
   provider(stage: ChatStage, providerSessionId: string): void
-  activity(conversationId: string, completedTurns?: CompletedConversationTurn[], openedRequestId?: string): void
+  activity(conversationId: string): void
   // How far the stage's output has been read, for picking up after a restart.
   offset(stageId: string, end: number): void
   // The agent's account limits, as it reported them while running.
@@ -73,8 +73,8 @@ type Live = ChatStage & {
   stderr: string
   activity: ChatTurnActivity
   suggestion: string | null
-  // Open requests and whether they still need a live notice when they become current.
-  requests: ReadonlyMap<string, boolean>
+  // The open requests while the turn awaits them, by id, as last told to the sink.
+  requests: string
   // What the running turn is doing, as last told to the sink.
   doing: string
   // Whether it ran only on background work, its turn over, as last told to the sink.
@@ -133,9 +133,8 @@ function doingOf(driver: ChatDriver): ConversationDoing | null {
   return state?.kind === 'state' && state.activity ? { tool: null, title: clip(state.activity, 200) } : null
 }
 
-function requestQueues(driver: ChatDriver, activity = driver.activity()) {
-  const blocking = activity === 'awaiting' ? openRequests(driver).filter((item) => !(item.kind === 'question' && item.async)) : []
-  return { blocking, questions: driver.asking?.() ?? [] }
+function asksOf(driver: ChatDriver): OpenRequest[] {
+  return driver.asking?.() ?? []
 }
 
 // Drives the chat-mode agents core has running: feeds each one's output to its driver, sends what
@@ -197,7 +196,7 @@ export class ChatHost {
       stderr: '',
       activity: driver.activity(),
       suggestion: driver.suggestion?.() ?? null,
-      requests: new Map(),
+      requests: '',
       doing: '',
       betweenTurns: false,
       provider: null,
@@ -253,7 +252,7 @@ export class ChatHost {
     live.queued = []
     live.attached = true
     if (!snapshot.exited && !live.exitedEarly) this.pump(live)
-    this.flush(live, false)
+    this.flush(live)
     const exitCode = snapshot.exited ? snapshot.exitCode : live.exitedEarly?.code
     if (exitCode !== undefined) this.end(live, exitCode)
   }
@@ -308,8 +307,8 @@ export class ChatHost {
   request(conversationId: string): ConversationRequest | null {
     const live = this.liveOf(conversationId)
     if (!live) return null
-    const { blocking, questions } = requestQueues(live.driver)
-    const open = blocking.length ? blocking : questions
+    const blocking = live.driver.activity() === 'awaiting' ? openRequests(live.driver).filter((item) => !(item.kind === 'question' && item.async)) : []
+    const open = blocking.length ? blocking : asksOf(live.driver)
     const first = open[0]
     if (!first) return null
     return first.kind === 'approval'
@@ -837,7 +836,7 @@ export class ChatHost {
     this.wire?.record(live.conversationId, live.stageId, entries)
   }
 
-  private flush(live: Live, reportLive = true): void {
+  private flush(live: Live): void {
     const changed = live.driver.items.drain()
     const progress = changed.deltas.length > 0 || changed.items.some((item) => item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'approval' || item.kind === 'question' || (item.kind === 'notice' && item.id !== `silent:${live.driver.activeTurnRef?.()}`))
     this.watchSilence(live, progress)
@@ -858,33 +857,19 @@ export class ChatHost {
     if (usage) this.sink.usage(live, usage)
     const activity = live.driver.activity()
     const suggestion = live.driver.suggestion?.() ?? null
-    const { blocking, questions } = requestQueues(live.driver, activity)
-    const requests = new Map<string, boolean>()
-    let hasNewRequest = false
-    for (const { requestId } of [...blocking, ...questions]) {
-      const pending = live.requests.get(requestId)
-      if (pending === undefined) hasNewRequest = true
-      requests.set(requestId, pending ?? reportLive)
-    }
-    const currentRequestId = (blocking[0] ?? questions[0])?.requestId
-    const openedRequestId = reportLive && currentRequestId !== undefined && requests.get(currentRequestId) ? currentRequestId : undefined
-    if (currentRequestId !== undefined) requests.set(currentRequestId, false)
+    const requests = [...(activity === 'awaiting' ? openRequests(live.driver).map((item) => item.requestId) : []), ...asksOf(live.driver).map((item) => item.requestId)].join(' ')
     const doing = activity === 'running' ? JSON.stringify(doingOf(live.driver)) : ''
     const between = betweenTurns(live.driver)
-    const completed = reportLive ? items.flatMap((item) => item.kind === 'turn' && item.state === 'completed'
-      ? [{ stageId: item.stageId, itemId: item.id }]
-      : []) : []
     const steering = this.steerState(live)
-    const activityChanged = activity !== live.activity || suggestion !== live.suggestion || hasNewRequest || openedRequestId !== undefined || requests.size !== live.requests.size || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering
-    live.requests = requests
-    if (activityChanged) {
+    if (activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering) {
       live.steering = steering
       live.activity = activity
       live.suggestion = suggestion
+      live.requests = requests
       live.doing = doing
       live.betweenTurns = between
+      this.sink.activity(live.conversationId)
     }
-    if (activityChanged || completed.length) this.sink.activity(live.conversationId, completed.length ? completed : undefined, openedRequestId)
     if (live.driver.ready()) {
       live.started?.resolve()
       live.started = null

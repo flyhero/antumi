@@ -128,11 +128,7 @@ describe('ChatHost', () => {
 
     // A new core: same log on disk, the daemon still holds all of the session's output.
     const second = recordingSink()
-    const opened: string[] = []
-    const restarted = new ChatHost(daemon, root, attachments, {
-      ...second.sink,
-      activity: (_conversationId, _completed, requestId) => { if (requestId !== undefined) opened.push(requestId) }
-    })
+    const restarted = new ChatHost(daemon, root, attachments, second.sink)
     daemon.deliver = (event) => {
       if (event.event === 'data') restarted.handleData(event.sessionId, event.offset, event.data)
     }
@@ -141,13 +137,10 @@ describe('ChatHost', () => {
       .toEqual(before.map(({ revision: _revision, ...item }) => item))
     expect(daemon.written(sessionId)).toHaveLength(sent)
     expect(restarted.activity(STAGE.conversationId)).toBe('awaiting')
-    expect(opened).toEqual([])
 
     await restarted.respond(STAGE.conversationId, 'req-1', { decision: 'allow' })
     expect(daemon.written(sessionId).at(-1)).toMatchObject({ type: 'control_response', response: { request_id: 'req-1' } })
     expect(restarted.items(STAGE).find((item) => item.kind === 'approval')).toMatchObject({ resolution: 'allowed' })
-    daemon.emit(sessionId, canUseTool('req-2'))
-    expect(opened).toEqual(['req-2'])
   })
 
   it('tells of a stage it picks up after a restart even when it is idle as it was', async () => {

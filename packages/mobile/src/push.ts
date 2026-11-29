@@ -102,4 +102,7 @@ export function showingConversation(id: string | null): void {
   onScreen = id
   native?.setOnScreen(AppState.currentState === 'active' ? id : null)
 }
+export function conversationOnScreen(): string | null {
+  return AppState.currentState === 'active' ? onScreen : null
+}
 if (native) AppState.addEventListener('change', (state) => native.setOnScreen(state === 'active' ? onScreen : null))

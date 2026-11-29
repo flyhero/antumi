@@ -11,6 +11,7 @@ import {
   RpcError,
   USAGE_WINDOW_KINDS,
   appendChatText,
+  conversationAlert,
   base64Url,
   decodePairingCode,
   mergeChatItems,
@@ -34,11 +35,11 @@ import { connectMobile, MobileConnectError, type MobileConnection, type MobileWe
 import { t } from './i18n'
 import { requestModelCatalog } from './model-catalog'
 import { androidNotices, backgroundService, scheduleLink } from './android-connection'
-import { ConversationNotifications, ConversationUpdates, routeNotification, samePairing, type NotificationTarget } from './conversation-notifications'
+import { ConversationUpdates, routeNotification, samePairing, type NotificationTarget } from './conversation-notifications'
 import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
-import { forgetPush, onPushChanged, stopPush, syncPush } from './push'
+import { conversationOnScreen, forgetPush, onPushChanged, stopPush, syncPush, usePush } from './push'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type Settings } from './storage'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
@@ -112,7 +113,6 @@ const watched = new Set<string>()
 const opened: string[] = []
 let computerWrites = Promise.resolve()
 let settingWrites = Promise.resolve()
-const notifications = new ConversationNotifications()
 let conversationUpdates = new ConversationUpdates()
 let refreshId = 0
 let routeTarget: NotificationTarget | null = null
@@ -519,15 +519,11 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     ? { ...each, name: welcome.computer, deviceId: welcome.deviceId, access: welcome.access, hosts, bridges, lastOnlineAt: Date.now() }
     : each)).catch(() => {})
   useSession.setState({ status: 'online', welcome })
-  link.on('conversations.changed', ({ conversation, completedTurns, requestOpened }) => {
+  link.on('conversations.changed', ({ conversation }) => {
     if (connection !== link) return
     updates.changed(conversation)
-    const legacyBeforeList = requestOpened === undefined && !updates.hasSnapshot
-    if (legacyBeforeList) notifications.baseline(computer.key, conversation)
-    const notices = notifications.changed(computer.key, conversation, completedTurns ?? [], legacyBeforeList ? false : requestOpened)
-    if (useSession.getState().settings.conversationAlerts && notices.length) {
-      androidNotices.show({ computer: computer.key, pairedAt: computer.pairedAt, conversation: conversation.id }, notices[0]!)
-    }
+    // Only from this link's list on: a cached copy may be hours old.
+    alertLocally(computer, updates.hasSnapshot ? useSession.getState().conversations[conversation.id] : undefined, conversation)
     useSession.setState((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } }))
     saveCacheSoon()
   })
@@ -596,6 +592,15 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   if (connection === link) void syncPush(link, computer.key, true, () => connection === link).catch(() => {})
 }
 
+// What the phone tells of itself while linked, by the rule the desktop and pushes follow; not while
+// this computer pushes to the phone, which tells of the same, nor of the conversation on screen.
+function alertLocally(computer: Computer, before: Conversation | undefined, conversation: Conversation): void {
+  const { settings, tasks } = useSession.getState()
+  if (!settings.conversationAlerts || usePush.getState().state.kind === 'on' || conversationOnScreen() === conversation.id) return
+  const alert = conversationAlert(before, conversation, (taskId) => Boolean(tasks[taskId]?.squadId))
+  if (alert) androidNotices.show({ computer: computer.key, pairedAt: computer.pairedAt, conversation: conversation.id }, alert, conversation.title)
+}
+
 // The distributor answered for a computer: tell it, if it is the one connected.
 onPushChanged((computerKey) => {
   const link = connection
@@ -619,7 +624,6 @@ export async function refresh(): Promise<void> {
   if (!link) return
   const id = ++refreshId
   const merge = conversationUpdates.snapshot()
-  const computer = useSession.getState().current
   try {
     if (useSession.getState().welcome?.features.includes('provider-selection-v2')) {
       const providers = await link.call('modelProviders.list', {})
@@ -628,9 +632,6 @@ export async function refresh(): Promise<void> {
     // Delegated members too: one waiting on the user is answered here, as on the computer.
     const list = await link.call('conversations.list', { includeTasks: true, includeDelegates: true })
     if (connection !== link || id !== refreshId) return
-    if (computer && !conversationUpdates.hasSnapshot) {
-      for (const conversation of list) notifications.baseline(computer, conversation)
-    }
     useSession.setState({ conversations: merge(list) })
     const tasks = await link.call('tasks.list', {})
     if (connection !== link || id !== refreshId) return

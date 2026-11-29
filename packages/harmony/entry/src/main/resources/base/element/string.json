@@ -1403,6 +1403,166 @@
     {
       "name": "not_connected",
       "value": "没连上电脑"
+    },
+    {
+      "name": "backdrop",
+      "value": "自定义背景"
+    },
+    {
+      "name": "backdrop_mode_hint",
+      "value": "关闭背景、选用渐变预设或手机上的图片。"
+    },
+    {
+      "name": "backdrop_mode_none",
+      "value": "关闭"
+    },
+    {
+      "name": "backdrop_mode_preset",
+      "value": "渐变预设"
+    },
+    {
+      "name": "backdrop_mode_image",
+      "value": "自定义图片"
+    },
+    {
+      "name": "backdrop_sea_glass",
+      "value": "Sea Glass"
+    },
+    {
+      "name": "backdrop_funky_fresh",
+      "value": "Funky Fresh"
+    },
+    {
+      "name": "backdrop_aurora",
+      "value": "极光紫蓝"
+    },
+    {
+      "name": "backdrop_sunset",
+      "value": "落日余晖"
+    },
+    {
+      "name": "backdrop_nebula",
+      "value": "静谧星云"
+    },
+    {
+      "name": "backdrop_forest",
+      "value": "深海森光"
+    },
+    {
+      "name": "backdrop_sea_glass_origin",
+      "value": "取自 Slack 的 Sea Glass 主题"
+    },
+    {
+      "name": "backdrop_funky_fresh_origin",
+      "value": "取自 Slack 的 Funky Fresh 主题"
+    },
+    {
+      "name": "backdrop_aurora_origin",
+      "value": "Antumi 内置渐变：极光般的紫蓝光晕"
+    },
+    {
+      "name": "backdrop_sunset_origin",
+      "value": "Antumi 内置渐变：落日般的暖色余晖"
+    },
+    {
+      "name": "backdrop_nebula_origin",
+      "value": "Antumi 内置渐变：静谧的星云色彩"
+    },
+    {
+      "name": "backdrop_forest_origin",
+      "value": "Antumi 内置渐变：深海与森林的微光"
+    },
+    {
+      "name": "backdrop_replace",
+      "value": "换一张图片"
+    },
+    {
+      "name": "backdrop_clear",
+      "value": "清除图片"
+    },
+    {
+      "name": "backdrop_fit",
+      "value": "填充模式"
+    },
+    {
+      "name": "backdrop_fit_cover",
+      "value": "铺满裁剪"
+    },
+    {
+      "name": "backdrop_fit_contain",
+      "value": "完整居中"
+    },
+    {
+      "name": "backdrop_opacity",
+      "value": "壁纸可见度"
+    },
+    {
+      "name": "backdrop_blur",
+      "value": "背景模糊度"
+    },
+    {
+      "name": "backdrop_surface",
+      "value": "界面底色浓度"
+    },
+    {
+      "name": "markdown_theme",
+      "value": "Markdown 主题"
+    },
+    {
+      "name": "markdown_theme_hint",
+      "value": "统一聊天回复的配色与装饰，字号和行距保持不变。"
+    },
+    {
+      "name": "markdown_theme_preview",
+      "value": "Markdown 主题预览"
+    },
+    {
+      "name": "markdown_theme_default",
+      "value": "默认"
+    },
+    {
+      "name": "markdown_theme_newsprint",
+      "value": "报刊"
+    },
+    {
+      "name": "markdown_theme_quiet",
+      "value": "静阅"
+    },
+    {
+      "name": "markdown_theme_sunset",
+      "value": "落日"
+    },
+    {
+      "name": "markdown_theme_ocean",
+      "value": "海盐"
+    },
+    {
+      "name": "markdown_theme_neon",
+      "value": "霓虹"
+    },
+    {
+      "name": "markdown_theme_default_description",
+      "value": "沿用界面配色，紧凑清晰。"
+    },
+    {
+      "name": "markdown_theme_newsprint_description",
+      "value": "字重层次与双线分节，鲜明的报刊风格。"
+    },
+    {
+      "name": "markdown_theme_quiet_description",
+      "value": "轻盈标题与柔和引用，安静而清晰。"
+    },
+    {
+      "name": "markdown_theme_sunset_description",
+      "value": "朱红标题与莓紫、金色点缀，像一本热烈的杂志。"
+    },
+    {
+      "name": "markdown_theme_ocean_description",
+      "value": "青绿标题与琥珀点缀，清透而鲜明。"
+    },
+    {
+      "name": "markdown_theme_neon_description",
+      "value": "亮粉标题与紫罗兰、电光青色，灵感大胆发光。"
     }
   ]
 }

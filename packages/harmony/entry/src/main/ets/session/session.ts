@@ -22,6 +22,9 @@ import type { Conversation } from '../model/conversation'
 import { say } from '../model/words'
 import { translateLanguageOf, translationKey } from '../model/translation'
 import { paletteOf, themeModeOf } from '../model/palettes'
+import { backdropSettingsJson, backdropSettingsOf } from '../model/backdrops'
+import type { BackdropSettings } from '../model/backdrops'
+import { markdownThemeOf } from '../model/markdown-themes'
 import type { TranslationState } from '../model/translation'
 import { computersJson, parseComputers } from './computers'
 import type { Computer } from './computers'
@@ -118,6 +121,11 @@ export class Session {
   // The look: a palette of the desktop's, and light, dark or as the system is (model/palettes.ts).
   palette: string = 'terracotta'
   themeMode: string = 'system'
+  // How replies are drawn (model/markdown-themes.ts), and what the app sits on (model/backdrops.ts).
+  markdownTheme: string = 'default'
+  backdrop: BackdropSettings = backdropSettingsOf(null)
+  // The user's picture for the background, kept as a file of the app's; '' while there is none.
+  backdropImage: string = ''
   // What a reply in another language is put into, and whether that happens as it comes on screen.
   translateTo: string = 'zh-CN'
   autoTranslate: boolean = false
@@ -202,6 +210,9 @@ export class Session {
     this.lockOnOpen = this.platform.store.read('lock-on-open') === 'true'
     this.palette = paletteOf(this.platform.store.read('palette'))
     this.themeMode = themeModeOf(this.platform.store.read('theme-mode'))
+    this.markdownTheme = markdownThemeOf(this.platform.store.read('markdown-theme'))
+    this.backdrop = backdropSettingsOf(this.platform.store.read('backdrop'))
+    this.backdropImage = this.platform.store.read('backdrop-image') ?? ''
     this.translateTo = translateLanguageOf(this.platform.store.read('translate-to'))
     this.autoTranslate = this.platform.store.read('auto-translate') === 'true'
     this.locked = this.lockOnOpen
@@ -747,6 +758,25 @@ export class Session {
   setPalette(palette: string): void {
     this.palette = paletteOf(palette)
     this.platform.store.write('palette', this.palette)
+    this.changed()
+  }
+
+  setMarkdownTheme(theme: string): void {
+    this.markdownTheme = markdownThemeOf(theme)
+    this.platform.store.write('markdown-theme', this.markdownTheme)
+    this.changed()
+  }
+
+  setBackdrop(settings: BackdropSettings): void {
+    this.backdrop = backdropSettingsOf(backdropSettingsJson(settings))
+    this.platform.store.write('backdrop', backdropSettingsJson(this.backdrop))
+    this.changed()
+  }
+
+  // The picture's path, once the platform has kept a copy; '' when it is cleared.
+  setBackdropImage(path: string): void {
+    this.backdropImage = path
+    this.platform.store.write('backdrop-image', path)
     this.changed()
   }
 

@@ -2,8 +2,10 @@ import { common } from '@kit.AbilityKit';
 import { MeasureOptions, MeasureUtils } from '@kit.ArkUI';
 import { Block, ListItem, Run, parseMarkdown, plainText } from '../model/markdown';
 import { TABLE_CELL_PADDING, fitColumns } from '../model/table-columns';
-import { PALETTE_KEY, Radius, Space, currentColors } from './Theme';
+import { MARKDOWN_KEY, MarkdownLook, PALETTE_KEY, Radius, Space, currentColors, currentMarkdown } from './Theme';
 import { PaletteColors } from '../model/palettes';
+import { withAlpha } from '../model/backdrops';
+import { brightMarkdownTheme } from '../model/markdown-themes';
 
 // A short fingerprint of what a block or row shows, for its key: a list item is drawn again only
 // when its key changes, and the same length is not the same text.
@@ -22,6 +24,11 @@ function blockText(block: Block): string {
   const children = block.children.map((child: Block) => plainText(child.runs)).join('\n');
   const styles = block.runs.map((run: Run) => `${run.bold ? 1 : 0}${run.italic ? 1 : 0}${run.strike ? 1 : 0}${run.code ? 1 : 0}${run.link ?? ''}`).join('');
   return `${block.kind}${block.level}${plainText(block.runs)}${styles}${block.code}${block.language}${items}${rows}${block.aligns.join(',')}${children}`;
+}
+
+// A block's key with the look it is drawn in, so a change of theme draws it again.
+function lookKey(block: Block, look: MarkdownLook): string {
+  return `${look.theme}:${look.accent}:${fingerprint(blockText(block))}`;
 }
 
 // Parsed replies, kept by their text: a streaming reply re-parses only as it grows.
@@ -50,6 +57,7 @@ function cellAlign(align: string): TextAlign {
 @Component
 export struct MarkdownView {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
+  @StorageProp(MARKDOWN_KEY) look: MarkdownLook = currentMarkdown();
   @Prop text: string;
   @Prop muted: boolean = false;
   // The reply's width, for fitting its tables' columns; 0 until laid out.
@@ -91,6 +99,22 @@ export struct MarkdownView {
     return made;
   }
 
+  // The bright themes (落日, 海盐, 霓虹) colour bold text, headings, list markers and table headers
+  // with the accent, inline code with the second colour, and set quotes and code on a tint.
+  private bright(): boolean {
+    return brightMarkdownTheme(this.look.theme);
+  }
+
+  private tint(share: number): string {
+    return withAlpha(this.look.accent, share);
+  }
+
+  private headingColor(level: number): string {
+    if (this.muted) return this.colors.textMuted;
+    if (!this.bright()) return this.colors.text;
+    return level === 3 ? this.look.secondary : this.look.accent;
+  }
+
   private openLink(link: string): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     context.openLink(link).catch((error: Error) => console.error(`[antumi] open link failed: ${error.message}`));
@@ -103,19 +127,19 @@ export struct MarkdownView {
         Span(each.text)
           .fontFamily('monospace')
           .fontSize(size - 1.5)
-          .fontColor(this.muted ? this.colors.textMuted : this.colors.text)
-          .textBackgroundStyle({ color: this.colors.codeBg, radius: 4 })
+          .fontColor(this.muted ? this.colors.textMuted : this.bright() ? this.look.secondary : this.colors.text)
+          .textBackgroundStyle({ color: this.bright() ? this.tint(0.1) : this.colors.codeBg, radius: 4 })
       } else if (each.link !== null) {
         Span(each.text)
           .fontSize(size)
-          .fontColor(this.colors.accent)
+          .fontColor(this.look.accent)
           .fontWeight(each.bold ? FontWeight.Bold : weight)
-          .decoration({ type: TextDecorationType.Underline, color: this.colors.accent })
+          .decoration({ type: TextDecorationType.Underline, color: this.look.accent })
           .onClick(() => this.openLink(each.link!))
       } else {
         Span(each.text)
           .fontSize(size)
-          .fontColor(this.muted ? this.colors.textMuted : this.colors.text)
+          .fontColor(this.muted ? this.colors.textMuted : each.bold && this.bright() ? this.look.accent : this.colors.text)
           .fontWeight(each.bold ? FontWeight.Bold : weight)
           .fontStyle(each.italic ? FontStyle.Italic : FontStyle.Normal)
           .decoration({ type: each.strike ? TextDecorationType.LineThrough : TextDecorationType.None })
@@ -141,7 +165,7 @@ export struct MarkdownView {
           Text(item.marker)
             .fontSize(16)
             .lineHeight(25)
-            .fontColor(this.colors.text3)
+            .fontColor(this.bright() ? this.look.accent : this.colors.text3)
             .constraintSize({ minWidth: 18 })
           Text() {
             this.Runs(item.runs, 16, FontWeight.Normal)
@@ -177,12 +201,12 @@ export struct MarkdownView {
           }
           // A cell shorter than one that wrapped starts at the top, as on the Android app.
           .alignItems(VerticalAlign.Top)
-          .backgroundColor(rowIndex === 0 ? this.colors.codeBg : Color.Transparent)
-          .border({ width: { top: rowIndex === 0 ? 0 : 0.5 }, color: this.colors.border })
+          .backgroundColor(rowIndex === 0 ? (this.bright() ? this.tint(0.08) : this.colors.codeBg) : Color.Transparent)
+          .border({ width: { top: rowIndex === 0 ? 0 : 0.5 }, color: this.bright() ? this.tint(0.2) : this.colors.border })
         }, (row: Run[][], index: number) => `${this.shownWidth}:${index}:${fingerprint(row.map(plainText).join('|'))}`)
       }
       .alignItems(HorizontalAlign.Start)
-      .border({ width: 0.5, color: this.colors.border, radius: Radius.sm })
+      .border({ width: 0.5, color: this.bright() ? this.tint(0.2) : this.colors.border, radius: this.look.theme === 'newsprint' ? 0 : Radius.sm })
       .clip(true)
     }
     .scrollable(ScrollDirection.Horizontal)
@@ -192,9 +216,71 @@ export struct MarkdownView {
   }
 
   @Builder
+  // A heading as the theme draws it: the size the level gives, and the theme's colour and rule.
+  @Builder
+  Heading(block: Block) {
+    Column() {
+      Text() {
+        ForEach(block.runs, (each: Run) => {
+          Span(each.text)
+            .fontSize(this.headingSize(block.level))
+            .fontWeight(this.look.theme === 'quiet' && block.level <= 1 ? FontWeight.Medium : FontWeight.Bold)
+            .fontStyle(each.italic ? FontStyle.Italic : FontStyle.Normal)
+            .fontFamily(each.code ? 'monospace' : '')
+            .fontColor(this.sunsetBanner(block) ? this.look.onAccent : this.headingColor(block.level))
+        }, (each: Run, index: number) => `${index}:${each.text.length}:${each.italic}${each.code}`)
+      }
+      .lineHeight(this.headingSize(block.level) * 1.4)
+      .letterSpacing(this.look.theme === 'quiet' && block.level <= 1 ? 0.4 : 0)
+      .copyOption(CopyOptions.LocalDevice)
+      .width('100%')
+    }
+    .width('100%')
+    .padding(this.headingPadding(block))
+    .backgroundColor(this.headingBackground(block))
+    .borderRadius(this.sunsetBanner(block) ? Radius.sm : 0)
+    .border(this.headingBorder(block))
+  }
+
+  private headingSize(level: number): number {
+    return level <= 1 ? 22 : level === 2 ? 19 : 17;
+  }
+
+  // 落日's first-level heading: a band of the accent with the text on it.
+  private sunsetBanner(block: Block): boolean {
+    return this.look.theme === 'sunset' && block.level <= 1 && !this.muted;
+  }
+
+  private headingBackground(block: Block): ResourceColor {
+    if (this.sunsetBanner(block)) return this.look.accent;
+    if (this.look.theme === 'neon' && block.level === 2) return this.tint(0.08);
+    return Color.Transparent;
+  }
+
+  private headingPadding(block: Block): Padding {
+    if (this.sunsetBanner(block)) return { left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md };
+    if (this.look.theme === 'neon' && block.level === 2) return { left: Space.md, right: Space.md, top: Space.sm, bottom: Space.sm };
+    if (this.look.theme === 'ocean' && block.level <= 1) return { top: Space.md, bottom: Space.md };
+    if (block.level === 2 && (this.look.theme === 'newsprint' || this.bright())) return { bottom: Space.sm };
+    if (this.look.theme === 'neon' && block.level <= 1) return { bottom: Space.md };
+    return {};
+  }
+
+  private headingBorder(block: Block): BorderOptions {
+    const none: BorderOptions = { width: 0 };
+    if (this.muted) return none;
+    if (this.look.theme === 'ocean' && block.level <= 1) return { width: { top: 3, bottom: 3 }, color: this.look.accent };
+    if (this.look.theme === 'neon' && block.level <= 1) return { width: { bottom: 4 }, color: this.look.secondary };
+    if (this.look.theme === 'neon' && block.level === 2) return { width: { left: 3 }, color: this.look.accent };
+    if (this.look.theme === 'newsprint' && block.level === 2) return { width: { bottom: 3 }, color: this.colors.border, style: BorderStyle.Solid };
+    if (this.bright() && block.level === 2) return { width: { bottom: 2 }, color: this.tint(0.4) };
+    return none;
+  }
+
+  @Builder
   BlockView(block: Block) {
     if (block.kind === 'heading') {
-      this.Paragraph(block.runs, block.level <= 1 ? 22 : block.level === 2 ? 19 : 17, FontWeight.Bold)
+      this.Heading(block)
     } else if (block.kind === 'code') {
       Column({ space: Space.xs }) {
         if (block.language.length > 0) {
@@ -219,21 +305,31 @@ export struct MarkdownView {
       .alignItems(HorizontalAlign.Start)
       .width('100%')
       .padding(Space.md)
-      .borderRadius(Radius.md)
-      .backgroundColor(this.colors.codeBg)
+      .borderRadius(this.look.theme === 'newsprint' ? 0 : Radius.md)
+      .backgroundColor(this.bright() ? this.tint(0.06) : this.colors.codeBg)
+      .border({ width: this.bright() ? 1 : 0, color: this.tint(0.2) })
     } else if (block.kind === 'quote') {
       Column({ space: Space.sm }) {
         ForEach(block.children, (child: Block) => {
           Text() {
-            this.Runs(child.kind === 'code' ? [] : child.runs, 16, FontWeight.Normal)
+            ForEach(child.kind === 'code' ? [] : child.runs, (each: Run) => {
+              Span(each.text)
+                .fontSize(16)
+                .fontWeight(each.bold ? FontWeight.Bold : FontWeight.Normal)
+                .fontStyle(each.italic || this.look.theme === 'newsprint' ? FontStyle.Italic : FontStyle.Normal)
+                .fontFamily(each.code ? 'monospace' : '')
+                .fontColor(this.bright() ? this.colors.text : this.colors.textMuted)
+            }, (each: Run, index: number) => `${index}:${each.text.length}:${each.bold}${each.italic}${each.code}`)
           }
           .lineHeight(25)
-          .fontColor(this.colors.textMuted)
+          .copyOption(CopyOptions.LocalDevice)
           .width('100%')
         }, (child: Block, index: number) => `${index}:${fingerprint(blockText(child))}`)
       }
-      .padding({ left: Space.md })
-      .border({ width: { left: 3 }, color: this.colors.border })
+      .padding(this.bright() || this.look.theme === 'quiet' ? { left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.sm } : { left: Space.md })
+      .backgroundColor(this.bright() ? this.tint(0.08) : this.look.theme === 'quiet' ? this.colors.codeBg : Color.Transparent)
+      .borderRadius(this.look.theme === 'quiet' ? { topRight: Radius.sm, bottomRight: Radius.sm } : 0)
+      .border({ width: { left: 3 }, color: this.bright() ? this.look.secondary : this.colors.border })
       .width('100%')
     } else if (block.kind === 'list') {
       this.ListView(block)
@@ -252,7 +348,7 @@ export struct MarkdownView {
     Column({ space: Space.md }) {
       ForEach(blocksOf(this.text), (block: Block) => {
         this.BlockView(block)
-      }, (block: Block, index: number) => `${index}:${fingerprint(blockText(block))}`)
+      }, (block: Block, index: number) => `${index}:${lookKey(block, this.look)}`)
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')

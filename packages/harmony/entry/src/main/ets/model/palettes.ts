@@ -69,7 +69,9 @@ export function themeModeOf(saved: string | null): string {
   return saved !== null && THEME_MODES.indexOf(saved) >= 0 ? saved : 'system'
 }
 
+// A copy: the caller may change it (a background makes some colours see-through).
 export function paletteColors(palette: string, dark: boolean): PaletteColors {
   const set = palette === 'indigo' ? INDIGO : palette === 'nord' ? NORD : palette === 'paper' ? PAPER : palette === 'catppuccin' ? CATPPUCCIN : TERRACOTTA
-  return dark ? set.dark : set.light
+  const c = dark ? set.dark : set.light
+  return { bg: c.bg, surface: c.surface, raised: c.raised, sunken: c.sunken, border: c.border, text: c.text, textMuted: c.textMuted, text3: c.text3, accent: c.accent, accentText: c.accentText, accentSoft: c.accentSoft, waiting: c.waiting, waitingSoft: c.waitingSoft, running: c.running, runningSoft: c.runningSoft, success: c.success, danger: c.danger, dangerSoft: c.dangerSoft, userBubble: c.userBubble, codeBg: c.codeBg }
 }

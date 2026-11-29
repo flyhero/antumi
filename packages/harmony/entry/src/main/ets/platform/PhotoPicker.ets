@@ -71,3 +71,58 @@ export async function pickPhotos(max: number): Promise<PickedPhoto[]> {
     return [];
   }
 }
+
+// A picture for the app's background: picked from the gallery, scaled to at most 2048 px on its
+// long side and kept as the app's own file, so it stays when the original is gone. A new one
+// replaces the last (a new name each time, so the page draws the new one). The path, or null when
+// the user picked none or it could not be read.
+const BACKDROP_SIDE = 2048;
+
+export async function pickBackdrop(dir: string): Promise<string | null> {
+  try {
+    const picker = new photoAccessHelper.PhotoViewPicker();
+    const result = await picker.select({ MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE, maxSelectNumber: 1 });
+    if (result.photoUris.length === 0) return null;
+    const source = image.createImageSource(readAll(result.photoUris[0]));
+    try {
+      const info = await source.getImageInfo();
+      const scale = Math.min(1, BACKDROP_SIDE / Math.max(info.size.width, info.size.height));
+      const pixels = await source.createPixelMap({ desiredSize: {
+        width: Math.max(1, Math.round(info.size.width * scale)), height: Math.max(1, Math.round(info.size.height * scale))
+      } });
+      const packer = image.createImagePacker();
+      try {
+        const packed = await packer.packToData(pixels, { format: 'image/jpeg', quality: 88 });
+        const path = `${dir}/backdrop-${Date.now()}.jpg`;
+        const file = fileIo.openSync(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+        try {
+          fileIo.writeSync(file.fd, packed);
+        } finally {
+          fileIo.closeSync(file);
+        }
+        clearBackdrops(dir, path);
+        return path;
+      } finally {
+        packer.release();
+        pixels.release();
+      }
+    } finally {
+      source.release();
+    }
+  } catch (error) {
+    console.error(`[antumi] backdrop pick failed: ${(error as BusinessError).message}`);
+    return null;
+  }
+}
+
+// Every kept background picture but `keep` ('' for none) goes.
+export function clearBackdrops(dir: string, keep: string): void {
+  try {
+    for (const name of fileIo.listFileSync(dir)) {
+      const path = `${dir}/${name}`;
+      if (name.startsWith('backdrop-') && name.endsWith('.jpg') && path !== keep) fileIo.unlinkSync(path);
+    }
+  } catch (error) {
+    console.info(`[antumi] old backgrounds not cleared: ${(error as BusinessError).message}`);
+  }
+}

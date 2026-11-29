@@ -16,7 +16,10 @@ function openFrom(want: Want, session: Session): void {
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     const session = appSession(this.context);
-    useTheme(this.context, session.palette, session.themeMode);
+    useTheme(this.context, {
+      palette: session.palette, themeMode: session.themeMode, markdownTheme: session.markdownTheme,
+      backdrop: session.backdrop, backdropImage: session.backdropImage
+    });
     openFrom(want, session);
   }
 

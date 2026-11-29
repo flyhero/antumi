@@ -6,6 +6,7 @@ import { say } from '../model/words';
 import { sessionFor, statusText } from '../common/SessionPage';
 import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
 import { PaletteColors } from '../model/palettes';
+import { BackdropView } from '../common/BackdropView';
 import { QuotaStrip } from '../common/QuotaView';
 import { askToUnlock } from '../platform/AppLock';
 import { confirmTap, tap } from '../platform/Haptics';
@@ -400,6 +401,8 @@ struct Index {
 
   build() {
     Stack() {
+      // The user's background, behind every page; the pages' ground is see-through over it.
+      BackdropView()
       Navigation(this.pathStack) {
         if (this.live().computers.length === 0) {
           this.Empty()

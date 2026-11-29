@@ -65,20 +65,21 @@ export async function stopPush(link: MobileConnection | null): Promise<void> {
 // On each connection (register), and whenever the distributor answers: hand the computer the
 // endpoint, or register with its key when there is none. Only a connection registers, so a
 // distributor that keeps failing is not asked again in a loop.
-export async function syncPush(link: MobileConnection, computerKey: string, register: boolean): Promise<void> {
+export async function syncPush(link: MobileConnection, computerKey: string, register: boolean, isCurrent: () => boolean): Promise<void> {
   if (!native) return
   if (!native.distributor()) return usePush.setState({ state: { kind: 'off' } })
   if (!link.welcome.features.includes('mobile-push')) return usePush.setState({ state: { kind: 'unsupported' } })
   const current = registration(computerKey)
   if (current && !('failed' in current)) {
     await link.call('mobile.setPush', { subscription: current })
-    return usePush.setState({ state: { kind: 'on' } })
+    if (isCurrent()) usePush.setState({ state: { kind: 'on' } })
+    return
   }
   if (current && (!register || current.failed === 'ACTION_REQUIRED')) return usePush.setState({ state: { kind: 'failed', reason: current.failed } })
   if (!register) return
   usePush.setState({ state: { kind: 'pending' } })
   const { key } = await link.call('mobile.pushKey', {})
-  native.register(computerKey, key)
+  if (isCurrent()) native.register(computerKey, key)
 }
 
 // A computer unpaired or that revoked this phone: its registration goes too.

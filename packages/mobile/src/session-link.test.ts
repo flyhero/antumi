@@ -21,9 +21,17 @@ const notices = vi.hoisted(() => ({
   tap: () => {},
   listen(onTap: () => void) { this.tap = onTap; return { remove: () => { this.tap = () => {} } } }
 }))
+const pushNative = vi.hoisted(() => ({
+  distributor: vi.fn((): string | null => null),
+  registration: vi.fn(() => null),
+  register: vi.fn(),
+  unregister: vi.fn(),
+  setOnScreen: vi.fn(),
+  addListener: () => ({ remove() {} })
+}))
 const transport = vi.hoisted(() => vi.fn<(options: MobileConnectOptions) => Promise<MobileConnection>>())
 vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
-vi.mock('expo', () => ({ requireOptionalNativeModule: () => null }))
+vi.mock('expo', () => ({ requireOptionalNativeModule: (name: string) => name === 'AntumiPush' ? pushNative : null }))
 vi.mock('expo-application', () => ({ nativeApplicationVersion: '0.1' }))
 vi.mock('expo-device', () => ({ deviceName: 'Phone' }))
 vi.mock('expo-crypto', () => ({}))
@@ -69,6 +77,7 @@ beforeEach(async () => {
   vi.resetModules()
   vi.clearAllMocks()
   transport.mockReset()
+  pushNative.distributor.mockReset()
   app.listeners.clear()
   app.currentState = 'active'
   native.later.mockImplementation((callback: () => void, delay: number) => {
@@ -357,6 +366,99 @@ describe('phone link ownership', () => {
     expect(notices.show.mock.calls.map(([target, kind]) => [target.conversation, kind])).toEqual([[fresh.id, 'approval'], [done.id, 'finished']])
     expect(session.useSession.getState().conversations[old.id]?.title).toBe('Renamed')
     await session.disconnect()
+  })
+
+  it.each(['replies', 'times out'])('quarantines a pairing while push unregisters and %s', async (outcome) => {
+    const { reset, useNavigation } = await import('./navigation')
+    const other = { ...computer, key: otherKey, name: 'Other' }
+    const chat: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: '', titleLocked: false, agent: 'claude', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0
+    }
+    const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: chat.id }
+    const staleTap = deferred<NotificationTarget>()
+    const unregister = deferred<unknown>()
+    const pushKey = deferred<{ key: string }>()
+    const oldLookup = deferred<Conversation>()
+    const methods = vi.fn()
+    const makeLink = (supportsPush: boolean) => {
+      const live = link()
+      if (supportsPush) live.connection.welcome.features.push('mobile-push')
+      const rpc = createRpcClient(async (frame) => {
+        const { id, method, params } = JSON.parse(frame)
+        methods(method, params)
+        const result = method === 'mobile.setPush' ? await unregister.promise
+          : method === 'mobile.pushKey' ? await pushKey.promise
+            : method === 'conversations.get' ? (supportsPush ? await oldLookup.promise : chat) : []
+        rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      })
+      const finished = (itemId: string) => rpc.receive(JSON.stringify({
+        jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: chat, completedTurns: [{ stageId: chat.id, itemId }] }
+      }))
+      return { connection: { ...live.connection, ...rpc }, close: live.close, finished }
+    }
+    const oldLink = makeLink(true)
+    const otherLink = makeLink(false)
+    pushNative.distributor.mockReturnValue('test-distributor')
+    transport.mockResolvedValueOnce(oldLink.connection).mockResolvedValueOnce(otherLink.connection)
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer, other])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: false, conversationAlerts: true })
+    await session.boot()
+    reset({ name: 'conversations' })
+    const stopRouting = session.startNotificationRouting()
+    try {
+      await vi.waitFor(() => expect(methods).toHaveBeenCalledWith('mobile.pushKey', {}))
+      notices.take.mockResolvedValueOnce(target)
+      notices.tap()
+      await vi.waitFor(() => expect(methods).toHaveBeenCalledWith('conversations.get', { id: chat.id }))
+      methods.mockClear()
+      notices.take.mockReturnValueOnce(staleTap.promise)
+      notices.tap()
+      const forgetting = session.forget(computer.key)
+      expect(methods).toHaveBeenCalledWith('mobile.setPush', { subscription: null })
+      expect(oldLink.close).not.toHaveBeenCalled()
+      expect(pushNative.unregister).toHaveBeenCalledExactlyOnceWith(computer.key)
+      expect(notices.clear).toHaveBeenCalledWith(computer.key, undefined)
+      oldLink.finished('while-forgetting')
+      expect(notices.show).not.toHaveBeenCalled()
+      expect(session.openComputer(computer.key)).toBe(false)
+      notices.take.mockResolvedValueOnce(target)
+      notices.tap()
+      await Promise.resolve()
+      expect(methods).not.toHaveBeenCalledWith('conversations.get', { id: chat.id })
+
+      await session.connect(otherKey)
+      pushKey.resolve({ key: 'late-key' })
+      otherLink.finished('other-pairing')
+      const otherTarget = { ...target, computer: otherKey }
+      expect(notices.show).toHaveBeenCalledExactlyOnceWith(otherTarget, 'finished')
+      notices.take.mockResolvedValueOnce(otherTarget)
+      notices.tap()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: chat.id }))
+      reset({ name: 'conversations' })
+      oldLookup.resolve(chat)
+      if (outcome === 'replies') unregister.resolve({ ok: true })
+      else {
+        const deadline = native.later.mock.calls.find(([, delay]) => delay === 10_000)
+        expect(deadline).toBeDefined()
+        deadline?.[0]()
+      }
+      await forgetting
+      staleTap.resolve(target)
+      await Promise.resolve()
+      expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+      expect(session.useSession.getState()).toMatchObject({ current: otherKey, status: 'online', computers: [{ key: otherKey }] })
+      expect(otherLink.close).not.toHaveBeenCalled()
+      expect(pushNative.register).not.toHaveBeenCalled()
+      expect(oldLink.close).toHaveBeenCalledOnce()
+    } finally {
+      unregister.resolve({ ok: true })
+      pushKey.resolve({ key: 'late-key' })
+      oldLookup.resolve(chat)
+      staleTap.resolve(target)
+      stopRouting()
+      await session.disconnect()
+    }
   })
 
   it('opens ntfy and local notification taps through the App entry point', async () => {

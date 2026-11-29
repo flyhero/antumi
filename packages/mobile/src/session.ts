@@ -116,7 +116,8 @@ const notifications = new ConversationNotifications()
 let conversationUpdates = new ConversationUpdates()
 let refreshId = 0
 let routeTarget: NotificationTarget | null = null
-let resolvingRoute = false
+let resolvingTarget: NotificationTarget | null = null
+const forgetting = new Set<string>()
 
 function hello(): MobileHello {
   return {
@@ -204,7 +205,7 @@ export async function boot(): Promise<void> {
 // Connects to a paired computer unless already on it; false when it is not paired here.
 export function openComputer(computerKey: string): boolean {
   const { computers, current, status } = useSession.getState()
-  if (!computers.some((computer) => computer.key === computerKey)) return false
+  if (forgetting.has(computerKey) || !computers.some((computer) => computer.key === computerKey)) return false
   if (computerKey !== current || status === 'offline' || status === 'idle') void connect(computerKey)
   return true
 }
@@ -227,7 +228,9 @@ export function startNotificationRouting(): () => void {
   if (!androidNotices.available) return () => {}
   const readTap = async () => {
     const target = await androidNotices.take().catch(() => null)
-    if (target && useSession.getState().settings.conversationAlerts) routeTarget = target
+    const { settings, computers } = useSession.getState()
+    if (target && settings.conversationAlerts && !forgetting.has(target.computer)
+      && samePairing(target, computers.find((computer) => computer.key === target.computer))) routeTarget = target
     void openNotification()
   }
   const tapped = androidNotices.listen(() => void readTap())
@@ -241,7 +244,7 @@ export function startNotificationRouting(): () => void {
 
 async function openNotification(): Promise<void> {
   const target = routeTarget
-  if (!target || resolvingRoute) return
+  if (!target || resolvingTarget === target) return
   const paired = () => useSession.getState().computers.find((computer) => computer.key === target.computer)
   const eligible = () => {
     const state = useSession.getState()
@@ -257,7 +260,7 @@ async function openNotification(): Promise<void> {
   }
   const link = connection
   let found: Conversation | undefined
-  resolvingRoute = true
+  resolvingTarget = target
   try {
     const result = await routeNotification(target, eligible, async ({ conversation }) => {
       if (!link) return false
@@ -278,7 +281,7 @@ async function openNotification(): Promise<void> {
       say(error instanceof RpcError && error.reason === 'conversation-not-found' ? t('noticeConversationGone') : failure(error))
     }
   } finally {
-    resolvingRoute = false
+    if (resolvingTarget === target) resolvingTarget = null
     if (routeTarget && (routeTarget !== target || connection !== link)) void openNotification()
   }
 }
@@ -393,7 +396,7 @@ function retryLater(computerKey: string): void {
   }, delay)
 }
 
-function closeLink(): void {
+function detachLink(): MobileConnection | null {
   generation += 1
   clearRetry()
   clearProbe()
@@ -402,7 +405,11 @@ function closeLink(): void {
   handshake = null
   const open = connection
   connection = null
-  open?.close()
+  return open
+}
+
+function closeLink(): void {
+  detachLink()?.close()
 }
 
 function suspendLink(): void {
@@ -438,7 +445,7 @@ async function showCached(computerKey: string, owner: number): Promise<void> {
 
 export async function connect(computerKey: string): Promise<void> {
   const computer = useSession.getState().computers.find((each) => each.key === computerKey)
-  if (!computer || computer.paused === 'revoked') return
+  if (!computer || computer.paused === 'revoked' || forgetting.has(computerKey)) return
   pairing?.cancel()
   if (routeTarget?.computer !== computerKey) routeTarget = null
   if (computer.paused) {
@@ -450,7 +457,7 @@ export async function connect(computerKey: string): Promise<void> {
 
 async function connectComputer(computer: Computer, explicit: boolean): Promise<void> {
   const staticKey = key
-  if (!staticKey || !mayConnect()) return
+  if (!staticKey || !mayConnect() || forgetting.has(computer.key)) return
   const computerKey = computer.key
   const switching = useSession.getState().current !== computerKey
   const previous = useSession.getState().current
@@ -536,6 +543,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     })
   })
   link.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => {
+    if (connection !== link) return
     useSession.setState((state) => {
       const chat = state.chats[conversationId]
       if (!chat) return {}
@@ -545,20 +553,31 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     saveCacheSoon()
   })
   link.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => {
+    if (connection !== link) return
     useSession.setState((state) => {
       const chat = state.chats[conversationId]
       return chat ? { chats: { ...state.chats, [conversationId]: { ...chat, items: appendChatText(chat.items, stageId, itemId, append) } } } : {}
     })
   })
-  link.on('usage.changed', ({ usage }) => useSession.setState((state) => ({
-    usage: [...(state.usage ?? []).filter((each) => each.agent !== usage.agent || each.account !== usage.account), usage]
-  })))
-  link.on('modelProviders.changed', ({ providers }) => useSession.setState({ providers }))
-  link.on('tasks.changed', ({ task }) => useSession.setState((state) => ({ tasks: { ...state.tasks, [task.id]: task } })))
-  link.on('tasks.deleted', ({ id }) => useSession.setState((state) => {
-    const { [id]: _gone, ...tasks } = state.tasks
-    return { tasks }
-  }))
+  link.on('usage.changed', ({ usage }) => {
+    if (connection !== link) return
+    useSession.setState((state) => ({
+      usage: [...(state.usage ?? []).filter((each) => each.agent !== usage.agent || each.account !== usage.account), usage]
+    }))
+  })
+  link.on('modelProviders.changed', ({ providers }) => {
+    if (connection === link) useSession.setState({ providers })
+  })
+  link.on('tasks.changed', ({ task }) => {
+    if (connection === link) useSession.setState((state) => ({ tasks: { ...state.tasks, [task.id]: task } }))
+  })
+  link.on('tasks.deleted', ({ id }) => {
+    if (connection !== link) return
+    useSession.setState((state) => {
+      const { [id]: _gone, ...tasks } = state.tasks
+      return { tasks }
+    })
+  })
   void link.closed.then((reason) => {
     if (connection !== link) return
     connection = null
@@ -574,19 +593,20 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   })
   scheduleProbe(link)
   await refresh()
-  void syncPush(link, computer.key, true).catch(() => {})
+  if (connection === link) void syncPush(link, computer.key, true, () => connection === link).catch(() => {})
 }
 
 // The distributor answered for a computer: tell it, if it is the one connected.
 onPushChanged((computerKey) => {
   const link = connection
-  if (link && useSession.getState().current === computerKey) void syncPush(link, computerKey, false).catch(() => {})
+  if (link && useSession.getState().current === computerKey) void syncPush(link, computerKey, false, () => connection === link).catch(() => {})
 })
 
 // Pushes turned on in settings: register with the computer connected now; others on connecting.
 export async function pushTurnedOn(): Promise<void> {
   const { current } = useSession.getState()
-  if (connection && current) await syncPush(connection, current, true)
+  const link = connection
+  if (link && current) await syncPush(link, current, true, () => connection === link)
 }
 
 export async function pushTurnedOff(): Promise<void> {
@@ -953,7 +973,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
   const code = decodePairingCode(text)
   if (!code) return t('notAPairingCode')
   if (!key) return t('notAPairingCode')
-  if (screen?.aborted || useNavigation.getState().stack.at(-1) !== route) return t('pairingCancelled')
+  if (forgetting.has(code.key) || screen?.aborted || useNavigation.getState().stack.at(-1) !== route) return t('pairingCancelled')
   pairing?.cancel()
   const abort = new AbortController()
   const cancel = () => {
@@ -1006,18 +1026,46 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
   }
 }
 
-export async function forget(computerKey: string): Promise<void> {
-  clearConversationNotices(computerKey)
-  if (pairing?.computer === computerKey || useSession.getState().current === computerKey) pairing?.cancel()
-  if (useSession.getState().current === computerKey) {
-    if (connection?.welcome.features.includes('mobile-push')) await connection.call('mobile.setPush', { subscription: null }).catch(() => {})
-    closeLink()
-    stopBackground()
-    useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+async function unregisterPush(link: MobileConnection): Promise<void> {
+  if (!link.welcome.features.includes('mobile-push')) return
+  let cancelDeadline = () => {}
+  const deadline = new Promise<void>((resolve) => { cancelDeadline = scheduleLink(resolve, 10_000) })
+  try {
+    await Promise.race([link.call('mobile.setPush', { subscription: null }).catch(() => {}), deadline])
+  } finally {
+    cancelDeadline()
   }
-  dropCache(computerKey)
-  forgetPush(computerKey)
-  await updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
+}
+
+export async function forget(computerKey: string): Promise<void> {
+  if (forgetting.has(computerKey)) return
+  forgetting.add(computerKey)
+  const current = useSession.getState().current === computerKey
+  if (pairing?.computer === computerKey) pairing.cancel()
+  // Keep the old transport only long enough to unregister on the computer.
+  const link = current ? detachLink() : null
+  const unregistered = link ? unregisterPush(link) : undefined
+  try {
+    clearConversationNotices(computerKey)
+    if (current) {
+      stopBackground()
+      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+    }
+    const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
+    try {
+      forgetPush(computerKey)
+      dropCache(computerKey)
+    } finally {
+      await saved
+    }
+  } finally {
+    try {
+      await unregistered
+    } finally {
+      link?.close()
+      forgetting.delete(computerKey)
+    }
+  }
 }
 
 export function dismissNotice(): void {

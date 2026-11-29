@@ -5,7 +5,7 @@ import { BatteryCharging, Bell, Download, Fingerprint, Info, Laptop, LogOut, Ref
 import { androidNotices, backgroundService } from '../android-connection'
 import { ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
-import { pop, reset } from '../navigation'
+import { pop, reset, useNavigation } from '../navigation'
 import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, startBackgroundConnection, useSession } from '../session'
 import { openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
 import { radius, type, useTheme } from '../theme'
@@ -100,7 +100,12 @@ export function SettingsScreen({ app }: { app: boolean }) {
     if (!computer) return
     Alert.alert(t('forget'), t('forgetConfirm', { name: computer.name }), [
       { text: t('back'), style: 'cancel' },
-      { text: t('forget'), style: 'destructive', onPress: () => void forget(computer.key).then(() => reset({ name: 'computers' })) }
+      { text: t('forget'), style: 'destructive', onPress: () => {
+        const route = useNavigation.getState().stack.at(-1)
+        void forget(computer.key).then(() => {
+          if (!useSession.getState().current && useNavigation.getState().stack.at(-1) === route) reset({ name: 'computers' })
+        })
+      } }
     ])
   }
   const updateText = update === 'checking' ? null : update === 'none' ? t('upToDate') : update === 'failed' ? t('updateFailed') : update ? t('updateAvailable', { version: update.version }) : null

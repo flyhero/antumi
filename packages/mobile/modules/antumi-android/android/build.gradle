@@ -9,3 +9,9 @@ version = '1.0.0'
 android {
   namespace 'app.antumi.android'
 }
+
+dependencies {
+  testImplementation project(':antumi-push')
+  testImplementation 'junit:junit:4.13.2'
+  testImplementation 'org.robolectric:robolectric:4.16.1'
+}

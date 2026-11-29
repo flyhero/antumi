@@ -87,7 +87,7 @@ internal class ConversationNotices(private val context: Context) {
     private fun entry(raw: String?): JSONObject? = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     companion object {
-        private const val CHANNEL = "conversation-alerts"
+        private const val CHANNEL = "local-conversation-alerts"
         private const val ID = 101
         private const val MAX_TARGETS = 64
     }

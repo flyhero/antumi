@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo
 import app.antumi.push.PushNotifications
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,8 +66,52 @@ class ConversationNoticesTest {
         assertEquals(0, manager.activeNotifications.size)
     }
 
+    @Test
+    fun replacementKeepsADeliveredIntentConsumableAfterModuleRecreation() {
+        post("A")
+        manager.activeNotifications.single().notification.contentIntent.send()
+        val tapA = shadowOf(context).nextStartedActivity
+        post("B")
+        val tapB = postedIntent()
+        val recreated = ConversationNotices(context)
+        assertEquals("B", manager.activeNotifications.single().notification.extras.getString("android.text"))
+        val tokenA = recreated.token(tapA)
+        assertNotNull(tokenA)
+        assertEquals(mapOf("computer" to "pc", "pairedAt" to 7.0, "conversation" to "chat"), recreated.take(requireNotNull(tokenA)))
+        assertNull(recreated.take(tokenA))
+        assertNotNull(recreated.token(tapB))
+    }
+
+    @Test
+    fun clearRevokesPostedAndReplacedTokensOnlyForMatchingTargets() {
+        post("A")
+        val tapA = postedIntent()
+        post("B")
+        val tapB = postedIntent()
+        notices.show("other", 8.0, "chat", "Conversation notifications", "Antumi", "Other")
+        notices.clear("pc", "chat")
+        assertNull(notices.token(tapA))
+        assertNull(notices.token(tapB))
+        assertNotNull(notices.token(postedIntent()))
+        notices.clear("", "")
+        assertEquals(0, manager.activeNotifications.size)
+        assertEquals(0, context.getSharedPreferences("conversation-notices", Context.MODE_PRIVATE).all.size)
+    }
+
+    @Test
+    fun replacementHistoryStaysBounded() {
+        notices.show("other", 8.0, "chat", "Conversation notifications", "Antumi", "Other")
+        val otherTap = postedIntent()
+        repeat(70) { post(it.toString()) }
+        assertEquals(2, manager.activeNotifications.size)
+        assertEquals(64, context.getSharedPreferences("conversation-notices", Context.MODE_PRIVATE).all.size)
+        assertNotNull(notices.token(otherTap))
+    }
+
     private fun post(text: String) {
         notices.show("pc", 7.0, "chat", "Conversation notifications", "Antumi", text)
     }
 
+    private fun postedIntent(): Intent =
+        shadowOf(manager.activeNotifications.single().notification.contentIntent).savedIntent
 }

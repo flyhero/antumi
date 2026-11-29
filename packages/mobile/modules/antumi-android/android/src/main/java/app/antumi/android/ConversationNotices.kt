@@ -28,7 +28,6 @@ internal class ConversationNotices(private val context: Context) {
     fun show(computer: String, pairedAt: Double, conversation: String, channelName: String, title: String, body: String) {
         if (!allowed(channelName)) return
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
-        clear(computer, conversation)
         val token = UUID.randomUUID().toString()
         launch.action = AntumiAndroidModule.OPEN_CONVERSATION_NOTICE
         launch.data = Uri.Builder().scheme("antumi-notification").authority("conversation").appendPath(token).build()
@@ -45,10 +44,21 @@ internal class ConversationNotices(private val context: Context) {
             .put("conversation", conversation)
             .put("postedAt", System.currentTimeMillis())
         val edit = targets.edit().putString(token, saved.toString())
-        entries().sortedByDescending { it.second.optLong("postedAt") }.drop(MAX_TARGETS - 1).forEach { (old, _) ->
+        val previous = entries()
+        for ((old, target) in previous) {
+            if (target.optBoolean("replaced") ||
+                target.optString("computer") != computer || target.optString("conversation") != conversation
+            ) continue
             manager.cancel(old, ID)
-            edit.remove(old)
+            // Android may already be delivering the old tap. Keep its target until JS takes it.
+            edit.putString(old, target.put("replaced", true).toString())
         }
+        previous.sortedWith(compareBy<Pair<String, JSONObject>> { it.second.optBoolean("replaced") }
+            .thenByDescending { it.second.optLong("postedAt") })
+            .drop(MAX_TARGETS - 1).forEach { (old, _) ->
+                manager.cancel(old, ID)
+                edit.remove(old)
+            }
         if (!edit.commit()) return
         manager.notify(token, ID, builder.setSmallIcon(R.drawable.ic_antumi_notification)
             .setContentTitle(title).setContentText(body).setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -61,7 +71,7 @@ internal class ConversationNotices(private val context: Context) {
 
     fun take(token: String): Map<String, Any>? {
         val target = entry(targets.getString(token, null)) ?: return null
-        targets.edit().remove(token).apply()
+        if (!targets.edit().remove(token).commit()) return null
         return mapOf(
             "computer" to target.getString("computer"),
             "pairedAt" to target.getDouble("pairedAt"),

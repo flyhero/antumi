@@ -195,7 +195,7 @@ release 包按架构拆成两个 APK，每部手机只下载自己那一份：`a
 
 鸿蒙原生版（`packages/harmony`）也不上应用商店，在 GitHub Releases 提供**未签名**的 HAP：鸿蒙手机只装给它签过名的包，签名用的是用户自己的华为账号，所以发布的人不签（见 `docs/MOBILE.md` 的「鸿蒙原生版」）。和 Android 版分开发版：版本号在 `packages/harmony/AppScope/app.json5`（`versionName`，`versionCode` 每次加一），标签用 `harmony-vX.Y.Z`。桌面端和 Android 版的检查更新都不认这种标签。
 
-打包要 HarmonyOS 命令行工具（hvigor 和 SDK），`packages/harmony/local.properties` 里写 `sdk.dir`。发布用的包不能带 `agc.local.json`：它会把自己的包名和客户端 ID 打进包里，`collect:hap` 发现了会拒绝。
+打包要 HarmonyOS 命令行工具（hvigor 和 SDK），`packages/harmony/local.properties` 里写 `sdk.dir`。发布的 HAP 由维护者自己从标签上的代码打包，不用别人打好的包。发布用的包不能带 `agc.local.json`：它会把自己的包名和客户端 ID 打进包里，`collect:hap` 发现了会拒绝。
 
 ```bash
 cd packages/harmony
@@ -216,7 +216,9 @@ HAP 和 `SHA256SUMS-harmony` 传到 Release，标题 `Antumi 鸿蒙版 vX.Y.Z`�
 鸿蒙手机只装给它签过名的包，这个 HAP 没有签名，要用自己的华为账号签名后安装：
 
 1. 手机打开开发者模式（设置 → 关于本机，连点版本号），并打开 USB 调试或无线调试。
-2. 用「小白调试助手」（https://github.com/likuai2010/auto-installer ）登录自己的华为开发者账号（要实名认证），连上手机，选中这个 HAP，它会签名并安装。
+2. 用自己的华为开发者账号（要实名认证）签名并安装，二选一：
+   - 华为官方的 DevEco Studio：申请调试证书和 profile，签名后安装到手机。
+   - 第三方的「小白调试助手」（https://github.com/likuai2010/auto-installer ）：登录华为开发者账号，连上手机，选中这个 HAP，它会签名并安装。它不开源，要在里面登录华为账号，是否信任请自己判断。
 3. 更新时下载新的 HAP，用同一个华为账号照样再装一次，配对和设置都在；换了账号签名的要先卸载旧的。
 
 这样装的版本 App 关着时收不到提醒；要推送需要自己构建，见 docs/MOBILE.md 的「鸿蒙原生版」。

@@ -23,6 +23,7 @@ const notices = vi.hoisted(() => ({
 }))
 const transport = vi.hoisted(() => vi.fn<(options: MobileConnectOptions) => Promise<MobileConnection>>())
 vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
+vi.mock('expo', () => ({ requireOptionalNativeModule: () => null }))
 vi.mock('expo-application', () => ({ nativeApplicationVersion: '0.1' }))
 vi.mock('expo-device', () => ({ deviceName: 'Phone' }))
 vi.mock('expo-crypto', () => ({}))
@@ -263,6 +264,11 @@ describe('phone link ownership', () => {
     try {
       foreground('active')
       await vi.waitFor(() => expect(useSession.getState().status).toBe('online'))
+      await setBackgroundConnection(true)
+      const initialOwner = native.start.mock.calls.at(-1)![0]
+      native.event({ owner: initialOwner, type: 'started' })
+      foreground('background')
+      expect(useSession.getState().backgroundState).toBe('running')
       changed(conversation)
       expect(notices.show).not.toHaveBeenCalled()
       const question = { ...conversation, chat: { turn: 'idle' as const, request: { ...approval, requestId: 'ask', kind: 'question' as const, async: true } } }
@@ -275,6 +281,7 @@ describe('phone link ownership', () => {
       changed({ ...conversation, chat: { turn: 'idle' } }, completed)
       expect(notices.show.mock.calls).toEqual([[target, 'question'], [target, 'approval'], [target, 'finished']])
       expect(call).not.toHaveBeenCalledWith('conversations.get')
+      foreground('active')
       unlock()
       await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: conversation.id }))
 

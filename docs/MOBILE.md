@@ -288,12 +288,12 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 
 `packages/harmony` 是 HarmonyOS NEXT 上的原生 App（ArkTS，stage 模型，API 26）。纯血鸿蒙不能装 APK（要经卓易通这类兼容层），所以另写了一个。它连同一个网关、走同一套配对和授权，电脑上把它当成又一部手机。
 
-- **功能**：和 Android 版一样有配对（扫码或粘贴配对链接）、会话列表、聊天、回答请求、发文字和图片、新建会话和移交、任务看板、额度、多台电脑、App 锁和离线缓存；另有和桌面端一样的配色、深浅色、自定义背景、Markdown 主题和回复翻译。界面照 Android 版的组件和桌面端的 `DESIGN.md` 画，颜色取所选配色。
+- **功能**：配对（扫码或粘贴配对链接）、会话列表、聊天、回答请求、发文字和图片、新建会话和移交、任务看板、额度、多台电脑、App 锁和离线缓存；另有和桌面端一样的配色、深浅色、自定义背景、Markdown 主题和回复翻译。界面照 Android 版的组件和桌面端的 `DESIGN.md` 画，颜色取所选配色。
 - **代码**：ArkTS 编译器不打包 npm 代码，所以 Noise 和它用的 BLAKE2s、ChaCha20-Poly1305、X25519 用 ArkTS 接受的普通 TypeScript 重写（`entry/src/main/ets/link/`），配对、会话、聊天合并等逻辑也在普通 `.ts` 里（`session/`、`model/`）。这些文件在 Node 里由 `packages/harmony/test` 测：对 RFC 和 cacophony 测试向量、和 @noble 逐字节对照、和 protocol 的 Noise 互相握手，会话对着真的网关和 core 跑。界面（`.ets`）只在手机上验证。根目录的 `pnpm typecheck` 和 `pnpm test` 包含这些。
 - **华为的 Kit**：扫码（Scan Kit）和推送（Push Kit）在手机上有，开放的 SDK 里没有，所以运行时按名字加载（`platform/HmsKits.ets`），类型手写；手机上没有时，配对页只给粘贴链接。
 - **构建**：用 HarmonyOS 命令行工具里的 hvigor 在 `packages/harmony` 里跑 `assembleHap -p product=default`，SDK 的位置写在 `local.properties` 的 `sdk.dir`（git 忽略）。打出的是未签名的 HAP，发布步骤见 `docs/RELEASING.md` 的「鸿蒙手机端」。
 - **分发**：鸿蒙手机的普通用户只能从华为应用市场装 App，从外面拿到的包要手机开着开发者模式、并且是给这部手机签过名的才装得上（华为文档 bm 工具的错误码 9568401）。所以 Releases 里放的是**未签名**的 HAP（`Antumi-X.Y.Z-harmony-unsigned.hap`），用户用自己的华为开发者账号（要实名认证）签名后装到自己的手机上。最省事的是「小白调试助手」这类第三方工具（likuai2010/auto-installer，免费，不开源，要登录华为账号）：选中 HAP，它申请调试证书和 profile、签名并安装。用 DevEco Studio 或 SDK 里的 `hap-sign-tool` 手动签也可以。调试签名的包只能装在 profile 里登记过的手机上（每个 profile 最多 100 台），手机要一直开着开发者模式。
-- **推送要自己登记**：推送令牌只发给在 AppGallery Connect 登记过、开了推送服务的 App，电脑也要用同一个项目的服务账号才发得出去（见「鸿蒙推送（Push Kit）」）。下载的包没有客户端 ID，装上后其余功能照常，App 关着时收不到提醒。要推送就自己构建：在自己的 AGC 里建 App、开推送服务，在 `packages/harmony/agc.local.json`（git 忽略）里写 `{ "bundleName": "…", "clientId": "…" }`（`clientId` 是该 App 的 OAuth 客户端 ID），`hvigorfile.ts` 构建时把它们写进 app.json 和 module.json，再用这个包名的 profile 签名。不写时包名是 `app.antumi.harmony`：AGC 不让登记带 harmony 的包名，没有哪个开发者占着它，所以谁都能用自己的账号给它签调试证书，但它也拿不到推送令牌。
+- **推送要自己登记**：推送令牌只发给在 AppGallery Connect 登记过、开了推送服务的 App，电脑也要用同一个项目的服务账号才发得出去（见「鸿蒙推送（Push Kit）」）。下载的包没有客户端 ID，装上后其余功能照常，App 关着时收不到提醒。要推送就自己构建：在自己的 AGC 里建 App、开推送服务，在 `packages/harmony/agc.local.json`（git 忽略）里写 `{ "bundleName": "…", "clientId": "…" }`（`clientId` 是该 App 的 OAuth 客户端 ID），`hvigorfile.ts` 构建时把它们写进 app.json 和 module.json，再用这个包名的 profile 签名。不写时包名是 `app.antumi.harmony`，不关联任何人的 AGC 应用：用不关联 AGC 应用的调试 profile 就能给它签名（`verify-app` 通过），谁都能用自己的账号签，但它也拿不到推送令牌。
 - **限制**：App 离开前台后很快被系统冻结，连接和本地通知都停，App 关着时只靠电脑经华为推送；华为不允许 App 为此保活。界面文字只有中文；没有检查更新，新版本要到 Releases 下载、重新签名安装。
 - **验证**：`packages/harmony/test` 的 70 个测试。HarmonyOS 7（API 26）真机上装调试证书签名的包：配对、会话列表、读聊天、翻译回复，经华为推送收到提醒、点开进入那个会话。没在真机上试过：在手机上新建会话或任务、移交、App 锁、第二台电脑、背景图片。
 

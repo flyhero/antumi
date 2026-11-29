@@ -5,9 +5,9 @@ import { appTasks, OhosAppContext, OhosHapContext, OhosPluginId } from '@ohos/hv
 
 // A build gets push tokens only as an app registered in AppGallery Connect, which is the builder's
 // own: its bundle name and OAuth client ID come from agc.local.json beside this file, which git
-// ignores. Without the file the app builds as app.antumi.harmony, a name AppGallery Connect lets no
-// one register (it refuses "harmony" in one), so anyone can sign it for their own phone, though
-// the push service hands it no token.
+// ignores. Without the file the app builds as app.antumi.harmony, tied to no one's app there: a
+// debug profile not linked to an AppGallery Connect app signs it, so anyone can sign it for their
+// own phone, though the push service hands it no token.
 interface Registration {
   bundleName?: string;
   clientId?: string;

@@ -193,7 +193,7 @@ release 包按架构拆成两个 APK，每部手机只下载自己那一份：`a
 
 ## 鸿蒙手机端
 
-鸿蒙原生版（`packages/harmony`）也不上应用商店，在 GitHub Releases 提供**未签名**的 HAP：鸿蒙手机只装给它签过名的包，签名用的是用户自己的华为账号，所以发布的人不签（见 `docs/MOBILE.md` 的「鸿蒙原生版」）。和 Android 版分开发版：版本号在 `packages/harmony/AppScope/app.json5`（`versionName`，`versionCode` 每次加一），标签用 `harmony-vX.Y.Z`。桌面端和 Android 版的检查更新都不认这种标签。
+鸿蒙原生版（`packages/harmony`）也不上应用商店，在 GitHub Releases 提供**未签名**的 HAP：鸿蒙手机只装给它签过名的包，签名用的是用户自己的华为账号，所以发布的人不签（见 `docs/MOBILE.md` 的「鸿蒙原生版」）。和 Android 版分开发版：版本号在 `packages/harmony/AppScope/app.json5`（`versionName`，`versionCode` 每次加一），`packages/harmony/package.json` 的 `version` 跟着改成同一个，标签用 `harmony-vX.Y.Z`。桌面端和 Android 版的检查更新都不认这种标签。
 
 打包要 HarmonyOS 命令行工具（hvigor 和 SDK），`packages/harmony/local.properties` 里写 `sdk.dir`。发布的 HAP 由维护者自己从标签上的代码打包，不用别人打好的包。发布用的包不能带 `agc.local.json`：它会把自己的包名和客户端 ID 打进包里，`collect:hap` 发现了会拒绝。
 

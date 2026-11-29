@@ -151,6 +151,7 @@ https://github.com/user-attachments/assets/74747188-10e9-4d1d-b444-86c867f25c58
 | Windows · x64 | `windows-x64.exe` | SmartScreen 拦一下，点「更多信息 → 仍要运行」 |
 | Linux · x64 | `linux-amd64.deb`<br>`linux-x86_64.AppImage` | deb 用 `sudo apt install ./文件名` 装；AppImage 加执行权限后运行 |
 | Android | `android-arm64-v8a.apk` | 在[手机端的版本](https://github.com/flyhero/antumi/releases?q=mobile-v&expanded=true)里，装好后[和电脑配对](docs/GETTING-STARTED.md#在手机上使用) |
+| 鸿蒙 | `harmony-unsigned.hap` | 在[鸿蒙版的版本](https://github.com/flyhero/antumi/releases?q=harmony-v&expanded=true)里；没有签名，要开开发者模式、用自己的华为账号签名后安装，见版本说明 |
 
 macOS 只有 ad-hoc 签名，装好后先运行一次：
 
@@ -213,7 +214,7 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 
 | | |
 |---|---|
-| **手机端** | 在 Android 手机上看会话、回答确认、发消息和图片、新建和开始任务。Agent 仍在电脑上运行。不在同一个 Wi‑Fi 时可以走 Tailscale 或自己的服务器。[说明](docs/GETTING-STARTED.md#在手机上使用) |
+| **手机端** | 在 Android 或鸿蒙手机上看会话、回答确认、发消息和图片、新建和开始任务。Agent 仍在电脑上运行。不在同一个 Wi‑Fi 时可以走 Tailscale 或自己的服务器。[说明](docs/GETTING-STARTED.md#在手机上使用) |
 | **定时与预约** | 按每天、工作日或每周跑；也可以把一条消息预约到指定时间。Cursor 与 Antigravity 暂不支持。[说明](docs/GETTING-STARTED.md#预约额度恢复后或到点再发) |
 | **智能体** | 把角色、模型、技能和 MCP 存成「我的智能体」，直接聊天、被 `@` 委派或加入团队，还能固定在侧栏。[说明](docs/ARCHITECTURE.md#智能体与委派) |
 | **分屏** | 按住 ⌘ 点另一个会话，一边实现，一边看另一个 Agent 的建议。[说明](docs/GETTING-STARTED.md#分屏两个会话并排) |

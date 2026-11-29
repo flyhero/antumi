@@ -1563,6 +1563,114 @@
     {
       "name": "markdown_theme_neon_description",
       "value": "亮粉标题与紫罗兰、电光青色，灵感大胆发光。"
+    },
+    {
+      "name": "customized_count",
+      "value": "本组有 %d 项自定义设置"
+    },
+    {
+      "name": "customized_none",
+      "value": "本组使用默认设置"
+    },
+    {
+      "name": "compare_defaults",
+      "value": "对比本组默认效果"
+    },
+    {
+      "name": "show_current",
+      "value": "返回当前效果"
+    },
+    {
+      "name": "comparing_defaults",
+      "value": "正在预览本组默认效果，已保存的设置不会改变。"
+    },
+    {
+      "name": "reset_group",
+      "value": "恢复本组默认"
+    },
+    {
+      "name": "markdown_theme_library",
+      "value": "我的主题"
+    },
+    {
+      "name": "markdown_theme_library_empty",
+      "value": "还没有自己的主题。可以基于当前主题新建一款，改名字、基础样式和点缀色。"
+    },
+    {
+      "name": "markdown_theme_create",
+      "value": "基于当前主题新建"
+    },
+    {
+      "name": "markdown_theme_new_name",
+      "value": "我的新主题"
+    },
+    {
+      "name": "markdown_theme_copy",
+      "value": "%s 副本"
+    },
+    {
+      "name": "markdown_theme_custom",
+      "value": "自定义主题"
+    },
+    {
+      "name": "markdown_theme_draft_hint",
+      "value": "正在实时预览草稿；保存后才会应用到聊天回复。"
+    },
+    {
+      "name": "markdown_theme_name",
+      "value": "主题名称"
+    },
+    {
+      "name": "markdown_theme_author",
+      "value": "作者"
+    },
+    {
+      "name": "markdown_theme_summary",
+      "value": "主题说明"
+    },
+    {
+      "name": "markdown_theme_base",
+      "value": "基础样式"
+    },
+    {
+      "name": "markdown_theme_primary",
+      "value": "自定义深浅点缀色"
+    },
+    {
+      "name": "markdown_theme_secondary",
+      "value": "自定义第二点缀色"
+    },
+    {
+      "name": "markdown_theme_invalid",
+      "value": "请检查主题名称和颜色：颜色写成 #RRGGBB，浅色和深色都要填。"
+    },
+    {
+      "name": "markdown_theme_save",
+      "value": "保存并使用"
+    },
+    {
+      "name": "markdown_theme_cancel",
+      "value": "取消编辑"
+    },
+    {
+      "name": "markdown_theme_saved",
+      "value": "主题已保存并应用。"
+    },
+    {
+      "name": "markdown_theme_library_full",
+      "value": "最多保存 %d 款主题，请先移除不再使用的主题。"
+    },
+    {
+      "name": "markdown_theme_remove",
+      "value": "移除"
+    },
+    {
+      "name": "markdown_theme_remove_confirm",
+      "value": "移除主题「%s」？正在使用时会回到默认主题。"
+    },
+    {
+      "name": "edit",
+      "value": "编辑"
     }
   ]
 }

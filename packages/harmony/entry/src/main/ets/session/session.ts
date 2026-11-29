@@ -22,9 +22,10 @@ import type { Conversation } from '../model/conversation'
 import { say } from '../model/words'
 import { translateLanguageOf, translationKey } from '../model/translation'
 import { paletteOf, themeModeOf } from '../model/palettes'
-import { backdropSettingsJson, backdropSettingsOf } from '../model/backdrops'
+import { DEFAULT_BACKDROP, backdropSettingsJson, backdropSettingsOf } from '../model/backdrops'
 import type { BackdropSettings } from '../model/backdrops'
-import { markdownThemeOf } from '../model/markdown-themes'
+import { markdownPacksJson, markdownPacksOf, markdownThemeOf } from '../model/markdown-themes'
+import type { MarkdownThemePack } from '../model/markdown-themes'
 import type { TranslationState } from '../model/translation'
 import { computersJson, parseComputers } from './computers'
 import type { Computer } from './computers'
@@ -123,6 +124,8 @@ export class Session {
   themeMode: string = 'system'
   // How replies are drawn (model/markdown-themes.ts), and what the app sits on (model/backdrops.ts).
   markdownTheme: string = 'default'
+  // The user's own Markdown themes (model/markdown-themes.ts), picked as 'user:<id>'.
+  markdownPacks: MarkdownThemePack[] = []
   backdrop: BackdropSettings = backdropSettingsOf(null)
   // The user's picture for the background, kept as a file of the app's; '' while there is none.
   backdropImage: string = ''
@@ -210,7 +213,8 @@ export class Session {
     this.lockOnOpen = this.platform.store.read('lock-on-open') === 'true'
     this.palette = paletteOf(this.platform.store.read('palette'))
     this.themeMode = themeModeOf(this.platform.store.read('theme-mode'))
-    this.markdownTheme = markdownThemeOf(this.platform.store.read('markdown-theme'))
+    this.markdownPacks = markdownPacksOf(this.platform.store.read('markdown-packs'))
+    this.markdownTheme = markdownThemeOf(this.platform.store.read('markdown-theme'), this.markdownPacks)
     this.backdrop = backdropSettingsOf(this.platform.store.read('backdrop'))
     this.backdropImage = this.platform.store.read('backdrop-image') ?? ''
     this.translateTo = translateLanguageOf(this.platform.store.read('translate-to'))
@@ -762,9 +766,58 @@ export class Session {
   }
 
   setMarkdownTheme(theme: string): void {
-    this.markdownTheme = markdownThemeOf(theme)
+    this.markdownTheme = markdownThemeOf(theme, this.markdownPacks)
     this.platform.store.write('markdown-theme', this.markdownTheme)
     this.changed()
+  }
+
+  // How many settings of a group differ from the default, as the desktop counts them for its
+  // 「本组有 N 项自定义设置」: colours (palette, light or dark), backdrop or markdown.
+  customizedCount(group: string): number {
+    if (group === 'colors') return (this.palette !== 'terracotta' ? 1 : 0) + (this.themeMode !== 'system' ? 1 : 0)
+    if (group === 'markdown') return this.markdownTheme !== 'default' ? 1 : 0
+    if (group !== 'backdrop') return 0
+    const now = this.backdrop
+    let count = 0
+    if (now.mode !== DEFAULT_BACKDROP.mode) count += 1
+    if (now.preset !== DEFAULT_BACKDROP.preset) count += 1
+    if (now.opacity !== DEFAULT_BACKDROP.opacity) count += 1
+    if (now.blur !== DEFAULT_BACKDROP.blur) count += 1
+    if (now.surfaceOpacity !== DEFAULT_BACKDROP.surfaceOpacity) count += 1
+    if (now.fit !== DEFAULT_BACKDROP.fit) count += 1
+    return count
+  }
+
+  // A group back to its defaults; the user's own themes and picture stay, only no longer in use.
+  resetGroup(group: string): void {
+    if (group === 'colors') {
+      this.setPalette('terracotta')
+      this.setThemeMode('system')
+    } else if (group === 'markdown') {
+      this.setMarkdownTheme('default')
+    } else if (group === 'backdrop') {
+      this.setBackdrop(backdropSettingsOf(null))
+    }
+  }
+
+  // A theme of the user's, added or saved over the one with its id, and picked, as the desktop does.
+  // False when the library is full.
+  saveMarkdownPack(pack: MarkdownThemePack): boolean {
+    const exists = this.markdownPacks.some((each: MarkdownThemePack) => each.id === pack.id)
+    if (!exists && this.markdownPacks.length >= 24) return false
+    const next = exists ? this.markdownPacks.map((each: MarkdownThemePack) => each.id === pack.id ? pack : each) : this.markdownPacks.concat([pack])
+    this.markdownPacks = markdownPacksOf(markdownPacksJson(next))
+    this.platform.store.write('markdown-packs', markdownPacksJson(this.markdownPacks))
+    this.setMarkdownTheme(`user:${pack.id}`)
+    return true
+  }
+
+  // Removed from the library; when it was in use, replies go back to the default theme.
+  removeMarkdownPack(id: string): void {
+    this.markdownPacks = this.markdownPacks.filter((each: MarkdownThemePack) => each.id !== id)
+    this.platform.store.write('markdown-packs', markdownPacksJson(this.markdownPacks))
+    if (this.markdownTheme === `user:${id}`) this.setMarkdownTheme('default')
+    else this.changed()
   }
 
   setBackdrop(settings: BackdropSettings): void {

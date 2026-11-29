@@ -1,7 +1,7 @@
 import { ConfigurationConstant, common } from '@kit.AbilityKit';
 import { PaletteColors, paletteColors, paletteOf, themeModeOf } from '../model/palettes';
 import { BackdropPainting, BackdropSettings, backdropPainting, surfaceShares, withAlpha } from '../model/backdrops';
-import { MarkdownColors, markdownColors, markdownThemeOf } from '../model/markdown-themes';
+import { MarkdownColors, MarkdownThemePack, markdownBaseOf, markdownThemeOf, pickedMarkdownColors } from '../model/markdown-themes';
 
 // The phone's look, as the Android app's theme.ts: quiet neutrals, one warm accent for actions,
 // colour for state. The palette, light or dark, the background and the Markdown theme are the
@@ -28,6 +28,7 @@ export interface Backdrop {
 
 // A reply's look: the theme, and its colours with the palette's filled in where it keeps them.
 export interface MarkdownLook {
+  // The built-in theme it draws as: a theme of the user's draws as the one it starts from.
   theme: string;
   // Whether the app shows dark, for drawing other themes' colours in the mode on screen.
   dark: boolean;
@@ -39,6 +40,7 @@ export interface MarkdownLook {
 let palette = 'terracotta';
 let mode = 'system';
 let markdownTheme = 'default';
+let markdownPacks: MarkdownThemePack[] = [];
 let backdrop: BackdropSettings = { mode: 'none', preset: 'aurora', opacity: 65, blur: 0, surfaceOpacity: 68, fit: 'cover' };
 let backdropImage = '';
 // The system's own mode. While the app pins one, the configuration reports the pin instead, so
@@ -74,9 +76,9 @@ function apply(): void {
   }
   AppStorage.setOrCreate<PaletteColors>(PALETTE_KEY, colors);
   AppStorage.setOrCreate<Backdrop>(BACKDROP_KEY, behind);
-  const themed: MarkdownColors = markdownColors(markdownTheme, dark);
+  const themed: MarkdownColors = pickedMarkdownColors(markdownTheme, markdownPacks, dark);
   AppStorage.setOrCreate<MarkdownLook>(MARKDOWN_KEY, {
-    theme: markdownTheme,
+    theme: markdownBaseOf(markdownTheme, markdownPacks),
     dark: dark,
     accent: themed.accent.length > 0 ? themed.accent : colors.accent,
     secondary: themed.secondary.length > 0 ? themed.secondary : (themed.accent.length > 0 ? themed.accent : colors.accent),
@@ -89,6 +91,7 @@ export interface LookChoice {
   palette: string;
   themeMode: string;
   markdownTheme: string;
+  markdownPacks: MarkdownThemePack[];
   backdrop: BackdropSettings;
   // The picture's path in the app's own storage, '' for none.
   backdropImage: string;
@@ -98,7 +101,8 @@ export interface LookChoice {
 export function useTheme(context: common.UIAbilityContext, choice: LookChoice): void {
   palette = paletteOf(choice.palette);
   mode = themeModeOf(choice.themeMode);
-  markdownTheme = markdownThemeOf(choice.markdownTheme);
+  markdownPacks = choice.markdownPacks;
+  markdownTheme = markdownThemeOf(choice.markdownTheme, markdownPacks);
   backdrop = choice.backdrop;
   backdropImage = choice.backdropImage;
   systemDark = context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
@@ -120,8 +124,9 @@ export function showPalette(next: string): void {
   apply();
 }
 
-export function showMarkdownTheme(next: string): void {
-  markdownTheme = markdownThemeOf(next);
+export function showMarkdownTheme(next: string, packs: MarkdownThemePack[]): void {
+  markdownPacks = packs;
+  markdownTheme = markdownThemeOf(next, packs);
   apply();
 }
 

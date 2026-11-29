@@ -17,7 +17,7 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     const session = appSession(this.context);
     useTheme(this.context, {
-      palette: session.palette, themeMode: session.themeMode, markdownTheme: session.markdownTheme,
+      palette: session.palette, themeMode: session.themeMode, markdownTheme: session.markdownTheme, markdownPacks: session.markdownPacks,
       backdrop: session.backdrop, backdropImage: session.backdropImage
     });
     openFrom(want, session);

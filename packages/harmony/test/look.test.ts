@@ -3,7 +3,10 @@ import { TRANSLATE_LANGUAGES as DESKTOP_LANGUAGES, LANGUAGE_NAMES } from '@antum
 import { TRANSLATE_LANGUAGES, languageName, needsTranslation, translateLanguageOf } from '../entry/src/main/ets/model/translation'
 import { PALETTES, THEME_MODES, paletteColors, paletteOf, themeModeOf } from '../entry/src/main/ets/model/palettes'
 import { BACKDROPS, DEFAULT_BACKDROP, backdropPainting, backdropSettingsJson, backdropSettingsOf, surfaceShares, withAlpha } from '../entry/src/main/ets/model/backdrops'
-import { MARKDOWN_SAMPLE, MARKDOWN_THEMES, brightMarkdownTheme, markdownColors, markdownThemeOf } from '../entry/src/main/ets/model/markdown-themes'
+import { MARKDOWN_SAMPLE, MARKDOWN_THEMES, MAX_THEME_PACKS, brightMarkdownTheme, markdownBaseOf, markdownColors, markdownPacksJson, markdownPacksOf, markdownThemeOf,
+  pickedMarkdownColors, type MarkdownThemePack } from '../entry/src/main/ets/model/markdown-themes'
+import { Session, type SessionStore } from '../entry/src/main/ets/session/session'
+import { HELLO, nodeSocket, random } from './fixture'
 import { parseMarkdown } from '../entry/src/main/ets/model/markdown'
 
 // The phone's translating and colours, against the desktop's: the same languages, the same rule for
@@ -109,5 +112,91 @@ describe('the HarmonyOS app\'s Markdown themes', () => {
     const kinds = parseMarkdown(MARKDOWN_SAMPLE).map((block) => block.kind)
     for (const kind of ['heading', 'paragraph', 'quote', 'list', 'table']) expect(kinds).toContain(kind)
     expect(parseMarkdown(MARKDOWN_SAMPLE).filter((block) => block.kind === 'heading').map((block) => block.level)).toEqual([1, 2, 3])
+  })
+})
+
+const PACK: MarkdownThemePack = {
+  id: '0b8f6c2e-3a14-4d5b-9e7f-1c2d3e4f5a6b', name: '我的落日', description: '更红一点', author: 'me', base: 'sunset',
+  primaryLight: '#C0392B', primaryDark: '#FF7F6E', secondaryLight: '', secondaryDark: ''
+}
+
+class Store implements SessionStore {
+  readonly files = new Map<string, string>()
+  readSecret(): string | null { return null }
+  writeSecret(): void {}
+  read(name: string): string | null { return this.files.get(name) ?? null }
+  write(name: string, value: string): void { this.files.set(name, value) }
+  readFile(): string | null { return null }
+  writeFile(): void {}
+  deleteFile(): void {}
+}
+
+describe('the HarmonyOS app\'s own Markdown themes', () => {
+  it('keeps a library as the desktop writes one, skipping what it cannot read', () => {
+    const saved = markdownPacksJson([PACK])
+    // The desktop's shape: colours as { light, dark } pairs, only where the theme sets them.
+    expect(JSON.parse(saved)).toEqual([{ id: PACK.id, name: '我的落日', description: '更红一点', author: 'me', base: 'sunset', primary: { light: '#C0392B', dark: '#FF7F6E' } }])
+    expect(markdownPacksOf(saved)).toEqual([{ ...PACK, primaryLight: '#C0392B', primaryDark: '#FF7F6E' }])
+    const damaged = JSON.stringify([{ id: 'nope', name: 'x' }, { id: PACK.id, name: '' }, JSON.parse(saved)[0], JSON.parse(saved)[0]])
+    expect(markdownPacksOf(damaged).map((pack) => pack.name)).toEqual(['我的落日'])
+    expect(markdownPacksOf('not json')).toEqual([])
+  })
+
+  it('draws a theme of the user\'s as its base, with its own colours over the base\'s', () => {
+    const packs = [PACK]
+    expect(markdownThemeOf(`user:${PACK.id}`, packs)).toBe(`user:${PACK.id}`)
+    expect(markdownThemeOf('user:0b8f6c2e-0000-4d5b-9e7f-1c2d3e4f5a6b', packs)).toBe('default')
+    expect(markdownBaseOf(`user:${PACK.id}`, packs)).toBe('sunset')
+    // Its own accent; the second colour and the heading band's text stay the base's.
+    expect(pickedMarkdownColors(`user:${PACK.id}`, packs, false)).toEqual({ accent: '#FFC0392B', secondary: markdownColors('sunset', false).secondary, onAccent: markdownColors('sunset', false).onAccent })
+    expect(pickedMarkdownColors(`user:${PACK.id}`, packs, true).accent).toBe('#FFFF7F6E')
+    expect(pickedMarkdownColors('ocean', packs, true)).toEqual(markdownColors('ocean', true))
+  })
+
+  it('saves, picks and removes themes, falling back to the default when the one in use goes', () => {
+    const store = new Store()
+    const phone = new Session({ socket: nodeSocket, random, store, hello: HELLO, now: () => Date.now() })
+    phone.boot()
+    expect(phone.saveMarkdownPack(PACK)).toBe(true)
+    expect(phone.markdownTheme).toBe(`user:${PACK.id}`)
+    expect(markdownPacksOf(store.files.get('markdown-packs') ?? null)).toHaveLength(1)
+    // Saved again under its id: edited in place, not added.
+    expect(phone.saveMarkdownPack({ ...PACK, name: '改了名' })).toBe(true)
+    expect(phone.markdownPacks.map((pack) => pack.name)).toEqual(['改了名'])
+    // A new start reads the same.
+    const again = new Session({ socket: nodeSocket, random, store, hello: HELLO, now: () => Date.now() })
+    again.boot()
+    expect(again.markdownTheme).toBe(`user:${PACK.id}`)
+    again.close()
+    phone.removeMarkdownPack(PACK.id)
+    expect(phone.markdownPacks).toEqual([])
+    expect(phone.markdownTheme).toBe('default')
+    // The library holds 24.
+    for (let index = 0; index < MAX_THEME_PACKS; index++) {
+      expect(phone.saveMarkdownPack({ ...PACK, id: `0b8f6c2e-3a14-4d5b-9e7f-${String(index).padStart(12, '0')}` })).toBe(true)
+    }
+    expect(phone.saveMarkdownPack({ ...PACK, id: '0b8f6c2e-3a14-4d5b-9e7f-999999999999' })).toBe(false)
+    phone.close()
+  })
+
+  it('counts each group\'s settings that differ from the default, and resets a group alone', () => {
+    const phone = new Session({ socket: nodeSocket, random, store: new Store(), hello: HELLO, now: () => Date.now() })
+    phone.boot()
+    expect([phone.customizedCount('colors'), phone.customizedCount('backdrop'), phone.customizedCount('markdown')]).toEqual([0, 0, 0])
+    phone.setPalette('nord')
+    phone.setThemeMode('dark')
+    phone.setBackdrop({ ...DEFAULT_BACKDROP, mode: 'preset', preset: 'forest', blur: 6 })
+    phone.saveMarkdownPack(PACK)
+    expect([phone.customizedCount('colors'), phone.customizedCount('backdrop'), phone.customizedCount('markdown')]).toEqual([2, 3, 1])
+    phone.resetGroup('backdrop')
+    expect(phone.backdrop).toEqual(DEFAULT_BACKDROP)
+    expect([phone.customizedCount('colors'), phone.customizedCount('markdown')]).toEqual([2, 1])
+    phone.resetGroup('markdown')
+    // The theme is no longer in use, but stays in the library.
+    expect(phone.markdownTheme).toBe('default')
+    expect(phone.markdownPacks).toHaveLength(1)
+    phone.resetGroup('colors')
+    expect([phone.palette, phone.themeMode]).toEqual(['terracotta', 'system'])
+    phone.close()
   })
 })

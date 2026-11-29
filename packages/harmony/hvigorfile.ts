@@ -3,10 +3,11 @@ import * as path from 'path';
 import { hvigor, HvigorNode } from '@ohos/hvigor';
 import { appTasks, OhosAppContext, OhosHapContext, OhosPluginId } from '@ohos/hvigor-ohos-plugin';
 
-// A build is signed as, and gets push tokens for, an app registered in AppGallery Connect, which is
-// the builder's own: its bundle name and OAuth client ID come from agc.local.json beside this file,
-// which git ignores. Without the file the app builds as app.antumi.next with no client ID, and the
-// push service hands it no token.
+// A build gets push tokens only as an app registered in AppGallery Connect, which is the builder's
+// own: its bundle name and OAuth client ID come from agc.local.json beside this file, which git
+// ignores. Without the file the app builds as app.antumi.harmony, a name AppGallery Connect lets no
+// one register (it refuses "harmony" in one), so anyone can sign it for their own phone, though
+// the push service hands it no token.
 interface Registration {
   bundleName?: string;
   clientId?: string;

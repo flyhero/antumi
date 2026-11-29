@@ -8,3 +8,4 @@
 /signing/
 *.hap
 /agc.local.json
+/dist/

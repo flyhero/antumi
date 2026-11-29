@@ -2,10 +2,11 @@
   "name": "@antumi/harmony",
   "private": true,
   "version": "0.1.0",
-  "description": "The phone app on HarmonyOS NEXT. Built with hvigor (see README); this package.json only gives the Node tests and typecheck their dependencies.",
+  "description": "The phone app on HarmonyOS NEXT. Built with hvigor (see docs/MOBILE.md, 鸿蒙原生版); this package.json only gives the Node tests, typecheck and release script their dependencies.",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "collect:hap": "node scripts/collect-hap.mjs"
   },
   "devDependencies": {
     "@antumi/protocol": "workspace:*",

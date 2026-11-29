@@ -191,6 +191,37 @@ release 包按架构拆成两个 APK，每部手机只下载自己那一份：`a
 不确定就先装 arm64-v8a；提示「应用未安装」或「与设备不兼容」时，换另一个装就行。已经装了 Antumi 的，到 App 的 设置 → 检查更新，会直接给出适合这部手机的那个。
 ```
 
+## 鸿蒙手机端
+
+鸿蒙原生版（`packages/harmony`）也不上应用商店，在 GitHub Releases 提供**未签名**的 HAP：鸿蒙手机只装给它签过名的包，签名用的是用户自己的华为账号，所以发布的人不签（见 `docs/MOBILE.md` 的「鸿蒙原生版」）。和 Android 版分开发版：版本号在 `packages/harmony/AppScope/app.json5`（`versionName`，`versionCode` 每次加一），标签用 `harmony-vX.Y.Z`。桌面端和 Android 版的检查更新都不认这种标签。
+
+打包要 HarmonyOS 命令行工具（hvigor 和 SDK），`packages/harmony/local.properties` 里写 `sdk.dir`。发布用的包不能带 `agc.local.json`：它会把自己的包名和客户端 ID 打进包里，`collect:hap` 发现了会拒绝。
+
+```bash
+cd packages/harmony
+mv agc.local.json /tmp/ 2>/dev/null   # 有的话先挪开
+node <hvigor.js> assembleHap --cwd . -p product=default --no-daemon
+pnpm collect:hap                      # 复制到 dist/，并写 SHA256SUMS-harmony
+mv /tmp/agc.local.json . 2>/dev/null
+# → dist/Antumi-X.Y.Z-harmony-unsigned.hap
+```
+
+发布前用自己的调试证书签一份装到真机上，至少过一遍：扫码配对、确认码一致、看会话、回答确认、发消息和图片。推标签前先问用户。
+
+HAP 和 `SHA256SUMS-harmony` 传到 Release，标题 `Antumi 鸿蒙版 vX.Y.Z`，加 `--latest=false`，免得它顶替桌面端成为 Latest（README 的「最新版本」链接指向 Latest）。说明里写清需要的桌面端最低版本，再放上这段：
+
+```markdown
+### 怎么装
+
+鸿蒙手机只装给它签过名的包，这个 HAP 没有签名，要用自己的华为账号签名后安装：
+
+1. 手机打开开发者模式（设置 → 关于本机，连点版本号），并打开 USB 调试或无线调试。
+2. 用「小白调试助手」（https://github.com/likuai2010/auto-installer ）登录自己的华为开发者账号（要实名认证），连上手机，选中这个 HAP，它会签名并安装。
+3. 更新时下载新的 HAP，用同一个华为账号照样再装一次，配对和设置都在；换了账号签名的要先卸载旧的。
+
+这样装的版本 App 关着时收不到提醒；要推送需要自己构建，见 docs/MOBILE.md 的「鸿蒙原生版」。
+```
+
 ## 出错时
 
 - **工作流报 `does not match`**：有 `package.json` 的版本和标签不一致。不要移动已推送的标签：补一个修正提交，打下一个版本号（或下一个 `-beta.N`）重新发。

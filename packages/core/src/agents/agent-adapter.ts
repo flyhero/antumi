@@ -15,6 +15,8 @@ export type AgentLaunch = {
   providerSessionId: string | null
   resume: boolean
   handoffPath: string | null
+  // The folder it works in, where it starts; unset where the caller has none to give.
+  cwd?: string
   extraProjects: readonly string[]
   preferred?: ChatPreferences
   allowBypass?: boolean

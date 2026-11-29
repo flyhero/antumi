@@ -32,7 +32,8 @@ Antumi is a desktop workbench: it takes on new tasks and bugs as they come in, a
   <a href="#supported-agents" title="Kimi Code"><img src="docs/assets/agents/kimi.svg" alt="Kimi Code" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#supported-agents" title="Gemini CLI"><img src="docs/assets/agents/gemini.svg" alt="Gemini CLI" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#supported-agents" title="CodeBuddy"><img src="docs/assets/agents/codebuddy.svg" alt="CodeBuddy" width="32" height="32" /></a>&nbsp;&nbsp;
-  <a href="#supported-agents" title="CodeArts"><img src="docs/assets/agents/codearts.svg" alt="CodeArts" width="32" height="32" /></a>
+  <a href="#supported-agents" title="CodeArts"><img src="docs/assets/agents/codearts.svg" alt="CodeArts" width="32" height="32" /></a>&nbsp;&nbsp;
+  <a href="#supported-agents" title="TRAE CLI"><img src="docs/assets/agents/trae.svg" alt="TRAE CLI" width="32" height="32" /></a>
 </p>
 
 <img src="docs/assets/showcase.png" alt="Antumi on the desktop, the same conversation carried on from a phone, and colleagues asking an agent in Slack, Feishu and DingTalk" />
@@ -176,7 +177,7 @@ Routines, scheduled sends, automation and chat-platform answers only run while t
 
 ## Supported agents
 
-Twelve: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy and CodeArts. Use whichever you have installed; any of them can hand off to another, and any can be delegated to with `@`.
+Thirteen: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts and TRAE CLI. Use whichever you have installed; any of them can hand off to another, and any can be delegated to with `@`.
 
 <details>
 <summary><b>Each agent's permission modes and what it supports</b></summary>
@@ -195,6 +196,7 @@ Twelve: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity,
 | [**Gemini CLI**](docs/GEMINI.md) (0.66.0+) | Default · Auto Edit · Plan | ✓ | — | ✓ | — |
 | [**CodeBuddy**](docs/CODEBUDDY.md) | Always Ask · Accept Edits · Plan · Auto | ✓ | — | ✓ | ✓ |
 | [**CodeArts**](docs/CODEARTS.md) | Build · Automatic · Plan · Read only | — | ✓ | ✓ | — |
+| [**TRAE CLI**](docs/TRAE.md) (2.0, 0.217.0+) | Workspace Edit · Plan · Auto | ✓ | — | ✓ | — |
 
 - An agent marked — for read-only delegation can only be delegated work that may change code.
 - In conversations you run yourself, Allow everything is never selected by default. Unattended runs such as routines and scheduled sends default to Allow everything on a fresh install; switch to the more cautious Careful under Settings → Permissions.

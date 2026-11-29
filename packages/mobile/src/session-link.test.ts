@@ -43,7 +43,7 @@ vi.mock('./storage', () => ({
   dropCache: vi.fn(), writeCache: vi.fn(async () => {})
 }))
 
-import { loadComputers, loadSettings } from './storage'
+import { loadComputers, loadSettings, saveComputers } from './storage'
 
 const computer = { key: base64Url.encode(new Uint8Array(32)), name: 'Computer', port: 8000, hosts: ['localhost'], bridges: [], deviceId: 'phone', access: 'view' as const, pairedAt: 1, lastOnlineAt: null }
 const pairingCode = encodePairingCode({ v: MOBILE_PROTOCOL_VERSION, ...computer, pairing: 'pair', psk: computer.key })
@@ -368,7 +368,7 @@ describe('phone link ownership', () => {
     await session.disconnect()
   })
 
-  it.each(['replies', 'times out'])('quarantines a pairing while push unregisters and %s', async (outcome) => {
+  it.each(['replies', 'times out'])('closes only the forgotten link when push unregister %s during a pending save', async (outcome) => {
     const { reset, useNavigation } = await import('./navigation')
     const other = { ...computer, key: otherKey, name: 'Other' }
     const chat: Conversation = {
@@ -378,6 +378,8 @@ describe('phone link ownership', () => {
     const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: chat.id }
     const staleTap = deferred<NotificationTarget>()
     const unregister = deferred<unknown>()
+    const saved = deferred<void>()
+    const forgetSettled = vi.fn()
     const pushKey = deferred<{ key: string }>()
     const oldLookup = deferred<Conversation>()
     const methods = vi.fn()
@@ -414,7 +416,9 @@ describe('phone link ownership', () => {
       methods.mockClear()
       notices.take.mockReturnValueOnce(staleTap.promise)
       notices.tap()
+      vi.mocked(saveComputers).mockImplementationOnce(() => saved.promise)
       const forgetting = session.forget(computer.key)
+      void forgetting.then(forgetSettled, forgetSettled)
       expect(methods).toHaveBeenCalledWith('mobile.setPush', { subscription: null })
       expect(oldLink.close).not.toHaveBeenCalled()
       expect(pushNative.unregister).toHaveBeenCalledExactlyOnceWith(computer.key)
@@ -428,6 +432,7 @@ describe('phone link ownership', () => {
       expect(methods).not.toHaveBeenCalledWith('conversations.get', { id: chat.id })
 
       await session.connect(otherKey)
+      expect(saveComputers).toHaveBeenLastCalledWith([other])
       pushKey.resolve({ key: 'late-key' })
       otherLink.finished('other-pairing')
       const otherTarget = { ...target, computer: otherKey }
@@ -443,6 +448,10 @@ describe('phone link ownership', () => {
         expect(deadline).toBeDefined()
         deadline?.[0]()
       }
+      await vi.waitFor(() => expect(oldLink.close).toHaveBeenCalledOnce())
+      expect(otherLink.close).not.toHaveBeenCalled()
+      expect(forgetSettled).not.toHaveBeenCalled()
+      saved.resolve()
       await forgetting
       staleTap.resolve(target)
       await Promise.resolve()
@@ -452,6 +461,7 @@ describe('phone link ownership', () => {
       expect(pushNative.register).not.toHaveBeenCalled()
       expect(oldLink.close).toHaveBeenCalledOnce()
     } finally {
+      saved.resolve()
       unregister.resolve({ ok: true })
       pushKey.resolve({ key: 'late-key' })
       oldLookup.resolve(chat)

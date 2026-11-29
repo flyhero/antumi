@@ -1044,7 +1044,9 @@ export async function forget(computerKey: string): Promise<void> {
   if (pairing?.computer === computerKey) pairing.cancel()
   // Keep the old transport only long enough to unregister on the computer.
   const link = current ? detachLink() : null
-  const unregistered = link ? unregisterPush(link) : undefined
+  const closed = link ? unregisterPush(link).finally(() => link.close()) : undefined
+  // Closing can finish before the queued write. Observe failures until the final await.
+  void closed?.catch(() => {})
   try {
     clearConversationNotices(computerKey)
     if (current) {
@@ -1060,9 +1062,8 @@ export async function forget(computerKey: string): Promise<void> {
     }
   } finally {
     try {
-      await unregistered
+      await closed
     } finally {
-      link?.close()
       forgetting.delete(computerKey)
     }
   }

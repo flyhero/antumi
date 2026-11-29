@@ -4,7 +4,7 @@
 
 手机端是 Antumi 的又一个客户端，用来离开电脑时跟进会话：看 Agent 在做什么、回答它的确认和提问、发一句话让它继续、必要时打断它。写代码、看 diff、管理 Git 和设置仍在电脑上做。
 
-目前只有 Android 版，不上应用商店，在 GitHub Releases 提供 APK 下载；iOS 见「分发」。
+目前有 Android 版和鸿蒙原生版，都不上应用商店：Android 版在 GitHub Releases 提供 APK 下载，鸿蒙版要用自己的华为开发者账号构建签名（见「鸿蒙原生版」）；iOS 见「分发」。
 
 不需要服务器：手机和电脑在同一个局域网，或者都连着用户自己的 Tailscale / ZeroTier 时可用；有自己的服务器时也可以经它转发（见「经自己服务器上的 Antumi 中转」和「经自己的服务器中转」）。Android 开着「后台连接」时，不装推送工具也能收到本地会话通知。App 关着时的提醒经手机上的 UnifiedPush 应用（如 ntfy）推给 App，或者发到一个 ntfy 这类推送地址（见「通知」）。不装这类工具、在外面直接连回电脑，不在范围内。
 
@@ -284,6 +284,19 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 - **iOS**（做 iOS 版时才涉及）：`app.json` 已写好本地网络、相机、面容的用途说明；还要处理 ATS 对明文 `ws://` 的限制。进入后台后连接能维持多久由系统决定，回到前台一律重新同步。
 - 真机验证清单：拒绝和恢复本地网络授权、Wi‑Fi 与蜂窝切换、和其他 VPN 同时开着、电脑换 IP、电脑休眠唤醒。
 
+## 鸿蒙原生版
+
+`packages/harmony` 是 HarmonyOS NEXT 上的原生 App（ArkTS，stage 模型，API 26）。纯血鸿蒙不能装 APK（要经卓易通这类兼容层），所以另写了一个。它连同一个网关、走同一套配对和授权，电脑上把它当成又一部手机。
+
+- **功能**：和 Android 版一样有配对（扫码或粘贴配对链接）、会话列表、聊天、回答请求、发文字和图片、新建会话和移交、任务看板、额度、多台电脑、App 锁和离线缓存；另有和桌面端一样的配色、深浅色、自定义背景、Markdown 主题和回复翻译。界面照 Android 版的组件和桌面端的 `DESIGN.md` 画，颜色取所选配色。
+- **代码**：ArkTS 编译器不打包 npm 代码，所以 Noise 和它用的 BLAKE2s、ChaCha20-Poly1305、X25519 用 ArkTS 接受的普通 TypeScript 重写（`entry/src/main/ets/link/`），配对、会话、聊天合并等逻辑也在普通 `.ts` 里（`session/`、`model/`）。这些文件在 Node 里由 `packages/harmony/test` 测：对 RFC 和 cacophony 测试向量、和 @noble 逐字节对照、和 protocol 的 Noise 互相握手，会话对着真的网关和 core 跑。界面（`.ets`）只在手机上验证。根目录的 `pnpm typecheck` 和 `pnpm test` 包含这些。
+- **华为的 Kit**：扫码（Scan Kit）和推送（Push Kit）在手机上有，开放的 SDK 里没有，所以运行时按名字加载（`platform/HmsKits.ets`），类型手写；手机上没有时，配对页只给粘贴链接。
+- **构建**：用 HarmonyOS 命令行工具里的 hvigor 在 `packages/harmony` 里跑 `assembleHap -p product=default`，SDK 的位置写在 `local.properties` 的 `sdk.dir`（git 忽略）。打出的是未签名的 HAP。
+- **签名和推送**：鸿蒙 App 要用在 AppGallery Connect 登记过的包名和证书签名，推送令牌也只发给登记过、开了推送服务的 App，所以每个人用自己华为开发者账号下的 App。在 `packages/harmony/agc.local.json`（git 忽略）里写 `{ "bundleName": "…", "clientId": "…" }`（`clientId` 是 AGC 里该 App 的 OAuth 客户端 ID），`hvigorfile.ts` 构建时把它们写进 app.json 和 module.json；不写时包名是 `app.antumi.next`，没有客户端 ID，拿不到推送令牌，其余照常。签名用自己的证书和 profile（如 SDK 里的 `hap-sign-tool`），证书和 profile 不进仓库。电脑一侧要放好同一个项目的服务账号，见「鸿蒙推送（Push Kit）」。
+- **分发**：不上架，也不提供安装包：调试证书签的包只能装在 profile 里登记过的手机上，所以每人自己构建、签名、安装。
+- **限制**：App 离开前台后很快被系统冻结，连接和本地通知都停，App 关着时只靠电脑经华为推送；华为不允许 App 为此保活。界面文字只有中文；没有检查更新。
+- **验证**：`packages/harmony/test` 的 66 个测试。HarmonyOS 7（API 26）真机上装调试证书签名的包：配对、会话列表、读聊天、翻译回复，经华为推送收到提醒、点开进入那个会话。没在真机上试过：在手机上新建会话或任务、移交、App 锁、第二台电脑、背景图片。
+
 ## 代码组织
 
 - 手机端在 `packages/mobile`，是 pnpm workspace 的正式成员。根目录的 `pnpm typecheck` 包含它；`pnpm test` 跑它不依赖 React Native 的纯逻辑测试。
@@ -337,14 +350,14 @@ Android 的「会话通知」默认关闭，可在手机设置里单独开启。
 
 ### 鸿蒙推送（Push Kit）
 
-鸿蒙原生版手机端不能用 UnifiedPush：HarmonyOS NEXT 上 App 关着时只有系统收得到推送，而系统只收华为 Push Kit 发来的。所以 core 用用户自己的华为服务账号直接调 Push Kit。
+鸿蒙原生版（`packages/harmony`）不能用 UnifiedPush：HarmonyOS NEXT 上 App 关着时只有系统收得到推送，而系统只收华为 Push Kit 发来的。所以 core 用用户自己的华为服务账号直接调 Push Kit。
 
 - **准备**：在 AppGallery Connect 为 App 开通推送服务，在 API Console 建「服务账号密钥」。建密钥时把公钥以**不带页头页尾的一行 base64** 交给华为：带 `-----BEGIN PUBLIC KEY-----` 页头的 PEM 会被华为存坏，此后签的令牌都报 80200001 认证错误。把下载的 JSON 补上私钥（`private_key`），存成 `<home>/mobile/harmony-push.json`（0600）。core 启动时读一次；没有这个文件或读不出时，welcome 里不带 `mobile-push-harmony`，手机不交令牌。
 - **登记**：手机每次连上电脑都调 `pushService.getToken()`，再经同一个 `mobile.setPush` 交给电脑，订阅是 `{ harmony: <token> }`，和 Android 的 `{ endpoint, p256dh, auth }` 并列存在 `mobile_settings.subscriptions`。令牌可能变，所以每次都交。core 没有服务账号时拒绝这种订阅（`mobile-push-unsupported`）。
-- **发送**：和 Web Push 同一时刻、同一组提醒（`conversationAlert`）。Huawei 替 App 显示通知，所以通知带文字：标题是会话标题，正文按提醒种类用中文写，和 ntfy 的说法一致。`notifyId` 取自会话 ID，同一会话新的提醒替换旧的；`foregroundShow: false`，App 在前台时不弹；`clickAction.data.open` 带 `encodeChatLink` 的链接，App 被点开时从 want 里取出，连上那台电脑并打开会话。华为能看到标题，和经它推送的任何 App 一样。华为答 80300007 且令牌格式不对时删掉这个订阅，手机下次连上会再交。
+- **发送**：和 Web Push 同一时刻、同一组提醒（`conversationAlert`）。Huawei 替 App 显示通知，所以通知带文字：标题是会话标题，正文按提醒种类用中文写，和 ntfy 的说法一致。`notifyId` 取自会话 ID，同一会话新的提醒替换旧的；`foregroundShow: false`，App 在前台时不弹；`clickAction.data.open` 带 `encodeChatLink` 的链接，点开时 `EntryAbility`（`launchType: singleton`）从 want 里取出，连上那台电脑并打开会话。华为能看到标题，和经它推送的任何 App 一样。华为答 80300007 且令牌格式不对时删掉这个订阅，手机下次连上会再交。
 - **通知类别**：没开「通知消息自分类权益」的 App，所有通知都按资讯营销类（`MARKETING`）处理：静默，只在通知中心的「更多通知」里，每台手机每天 2 到 5 条。所以默认发**测试消息**（`testMessage: true`，整个项目每天 1000 条，不受这个限制）。在 AGC 申请到「工作事项提醒」后，在 `harmony-push.json` 里加 `"category": "WORK"`，通知就会响铃、弹横幅，测试消息随之关闭；`"test_message"` 可以单独指定。
 - **撤销与停用**：电脑上撤销设备时删掉它的令牌；手机忘掉电脑前先发 `mobile.setPush(null)`，最多等 3 秒。
-- **验证**：服务账号签名、请求体和失效令牌的处理有单测（`core/src/harmony-push.test.ts`），推送的文字和链接、令牌失效后删掉订阅、没有服务账号时拒绝令牌在 `core/src/mobile-service.test.ts` 里。鸿蒙真机上用调试证书的 App：Push Kit 返回 80000000，通知出现在「更多通知」里。
+- **验证**：服务账号签名、请求体和失效令牌的处理有单测（`core/src/harmony-push.test.ts`），推送的文字和链接、令牌失效后删掉订阅、没有服务账号时拒绝令牌在 `core/src/mobile-service.test.ts` 里；手机交令牌、忘掉电脑时撤回、点开链接打开会话在 `packages/harmony/test/session.test.ts` 里对着真的网关和 core 测。鸿蒙真机上用调试证书的 App：Push Kit 返回 80000000，通知出现在「更多通知」里。
 
 ## 分阶段
 

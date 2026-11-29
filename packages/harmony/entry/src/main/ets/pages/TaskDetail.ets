@@ -6,8 +6,9 @@ import { sessionFor } from '../common/SessionPage';
 import { MarkdownView } from '../common/MarkdownView';
 import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
 import { PaletteColors } from '../model/palettes';
+import { EmptyState, StatusPill, TypeSize } from '../common/Ui';
 import { confirmTap } from '../platform/Haptics';
-import { statusColor, statusName } from './Tasks';
+import { statusName, statusTone } from './Tasks';
 
 @Builder
 export function TaskBuilder(name: string, param: Object) {
@@ -104,12 +105,18 @@ struct TaskPage {
     });
   }
 
+  // The Android app's buttons: the one main action in the accent, the rest quiet, cancelling on
+  // a soft red.
   @Builder
   ActionButton(kind: string, label: string, primary: boolean, danger: boolean, action: () => void) {
     Button(label)
       .width('100%')
+      .height(46)
+      .fontSize(15)
+      .fontWeight(FontWeight.Medium)
+      .borderRadius(Radius.md)
       .fontColor(primary ? this.colors.accentText : danger ? this.colors.danger : this.colors.text)
-      .backgroundColor(primary ? this.colors.accent : this.colors.raised)
+      .backgroundColor(primary ? this.colors.accent : danger ? this.colors.dangerSoft : this.colors.raised)
       .enabled(this.busy.length === 0)
       .opacity(this.busy === kind ? 0.5 : 1)
       .onClick(action)
@@ -118,29 +125,21 @@ struct TaskPage {
   build() {
     NavDestination() {
       if (this.task() === null) {
-        Text($r('app.string.task_gone'))
-          .fontSize(15)
-          .fontColor(this.colors.textMuted)
-          .padding(Space.xl)
+        EmptyState({ icon: $r('sys.symbol.checkmark_square_on_square'), title: say('task_gone') })
       } else {
         Scroll() {
           Column({ space: Space.lg }) {
             Column({ space: Space.md }) {
               Text(this.task()!.title)
                 .fontSize(22)
+                .lineHeight(29)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors.text)
                 .copyOption(CopyOptions.LocalDevice)
               Row({ space: Space.sm }) {
-                Text(statusName(this.task()!.status))
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(statusColor(this.task()!.status, this.colors))
-                  .padding({ left: Space.sm, right: Space.sm, top: 3, bottom: 3 })
-                  .borderRadius(Radius.pill)
-                  .backgroundColor(this.colors.raised)
+                StatusPill({ label: statusName(this.task()!.status), tone: statusTone(this.task()!.status) === 'muted' ? 'neutral' : statusTone(this.task()!.status) })
                 Text(taskWhere(this.task()!))
-                  .fontSize(14)
+                  .fontSize(TypeSize.secondary)
                   .fontColor(this.colors.textMuted)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -158,6 +157,7 @@ struct TaskPage {
               .padding(Space.lg)
               .borderRadius(Radius.lg)
               .backgroundColor(this.colors.surface)
+              .border({ width: 0.5, color: this.colors.border })
             }
             Column({ space: Space.sm }) {
               if (this.operates() && startBlocker(this.task()!, this.live().tasks) === null) {
@@ -193,7 +193,7 @@ struct TaskPage {
         .height('100%')
       }
     }
-    .title($r('app.string.task'))
+    .title(say('task'))
     .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;

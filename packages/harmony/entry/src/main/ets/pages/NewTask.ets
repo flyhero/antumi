@@ -118,6 +118,7 @@ struct NewTaskPage {
         }
         .borderRadius(Radius.lg)
         .backgroundColor(this.colors.surface)
+        .border({ width: 0.5, color: this.colors.border })
       }
       .alignItems(HorizontalAlign.Start)
       .padding({ left: Space.lg, right: Space.lg, bottom: Space.xxl })
@@ -208,6 +209,7 @@ struct NewTaskPage {
               .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
               .borderRadius(Radius.lg)
               .backgroundColor(this.colors.surface)
+              .border({ width: 0.5, color: this.colors.border })
               .onClick(() => {
                 this.choosingProjects = true;
               })
@@ -223,6 +225,10 @@ struct NewTaskPage {
             .alignItems(HorizontalAlign.Start)
             .width('100%')
             Button($r('app.string.create_task'))
+              .height(46)
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .borderRadius(Radius.md)
               .width('100%')
               .enabled(this.ready())
               .opacity(this.busy ? 0.5 : 1)

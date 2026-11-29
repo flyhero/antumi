@@ -128,6 +128,7 @@ struct PairPage {
           .padding({ top: Space.xxl, bottom: Space.xxl, left: Space.lg, right: Space.lg })
           .backgroundColor(this.colors.surface)
           .borderRadius(Radius.lg)
+          .border({ width: 0.5, color: this.colors.border })
         } else {
           if (this.canScan) {
             Column({ space: Space.md }) {
@@ -140,6 +141,10 @@ struct PairPage {
                 .fontColor(this.colors.textMuted)
                 .textAlign(TextAlign.Center)
               Button($r('app.string.scan_to_pair'))
+                .height(46)
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .borderRadius(Radius.md)
                 .backgroundColor(this.colors.accent)
                 .fontColor(this.colors.accentText)
                 .enabled(!this.busy)
@@ -151,6 +156,7 @@ struct PairPage {
             .padding({ top: Space.xl, bottom: Space.xl, left: Space.lg, right: Space.lg })
             .borderRadius(Radius.lg)
             .backgroundColor(this.colors.surface)
+            .border({ width: 0.5, color: this.colors.border })
             Text($r('app.string.or_paste'))
               .fontSize(13)
               .fontColor(this.colors.text3)

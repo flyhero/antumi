@@ -15,6 +15,7 @@ import { say } from '../model/words';
 import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
 import { PaletteColors } from '../model/palettes';
 import { TranslationState, needsTranslation } from '../model/translation';
+import { AgentAvatar, TypeSize } from '../common/Ui';
 
 interface ProviderOption {
   id: string | null;
@@ -638,12 +639,15 @@ struct ChatPage {
   @Builder
   Row(row: ChatRow) {
     if (row.kind === 'turn') {
-      Text(this.conversation() !== null ? agentName(this.conversation()!.agent) : '')
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.colors.accent)
-        .width('100%')
-        .margin({ top: Space.xs })
+      Row({ space: Space.sm }) {
+        AgentAvatar({ agent: this.conversation() !== null ? this.conversation()!.agent : '', side: 22 })
+        Text(this.conversation() !== null ? agentName(this.conversation()!.agent) : '')
+          .fontSize(TypeSize.caption)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.textMuted)
+      }
+      .width('100%')
+      .margin({ top: Space.xs })
     } else if (row.kind === 'working') {
       Row({ space: Space.sm }) {
         LoadingProgress()
@@ -1159,6 +1163,17 @@ struct ChatPage {
         }
         .width('100%')
       }
+      TextArea({ text: this.draft, placeholder: this.working() ? $r('app.string.queue_placeholder') : $r('app.string.message_placeholder') })
+        .fontSize(TypeSize.body)
+        .fontColor(this.colors.text)
+        .placeholderColor(this.colors.text3)
+        .backgroundColor(Color.Transparent)
+        .padding({ left: Space.xs, right: Space.xs, top: 0, bottom: 0 })
+        .constraintSize({ minHeight: 28, maxHeight: 150 })
+        .width('100%')
+        .onChange((value: string) => {
+          this.draft = value;
+        })
       Row({ space: Space.sm }) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.plus'))
@@ -1172,23 +1187,54 @@ struct ChatPage {
         .onClick(() => {
           this.addPhotos();
         })
-        TextArea({ text: this.draft, placeholder: this.working() ? $r('app.string.queue_placeholder') : $r('app.string.message_placeholder') })
-          .fontSize(16)
-          .fontColor(this.colors.text)
-          .backgroundColor(Color.Transparent)
-          .constraintSize({ minHeight: 40, maxHeight: 150 })
-          .layoutWeight(1)
-          .onChange((value: string) => {
-            this.draft = value;
+        if (this.stage() !== null) {
+          Row({ space: 6 }) {
+            SymbolGlyph($r('sys.symbol.slider_horizontal_2_square'))
+              .fontSize(14)
+              .fontColor([this.colors.textMuted])
+            Text(this.chip())
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.text)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 260 })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12)
+              .fontColor([this.colors.textMuted])
+          }
+          .height(30)
+          .padding({ left: Space.md, right: Space.md })
+          .borderRadius(Radius.pill)
+          .backgroundColor(this.colors.raised)
+          .accessibilityGroup(true)
+          .accessibilityText(say('options'))
+          .accessibilityDescription(this.chip())
+          .onClick(() => {
+            this.picking = '';
+            this.optionsOpen = true;
           })
+          .bindSheet(this.optionsOpen, this.OptionsSheet(), {
+            height: SheetSize.MEDIUM,
+            title: { title: $r('app.string.options') },
+            backgroundColor: this.colors.bg,
+            onDisappear: () => {
+              this.optionsOpen = false;
+              this.picking = '';
+            }
+          })
+          .layoutWeight(1)
+          .constraintSize({ maxWidth: 260 })
+        }
+        Blank()
         if (this.working() && this.draft.trim().length === 0 && this.draftImages.length === 0) {
           Button() {
             SymbolGlyph($r('sys.symbol.square_fill'))
               .fontSize(14)
-              .fontColor([this.colors.surface])
+              .fontColor([this.colors.bg])
           }
-          .width(38)
-          .height(38)
+          .width(36)
+          .height(36)
           .backgroundColor(this.colors.text)
           .accessibilityText($r('app.string.stop'))
           .onClick(() => {
@@ -1201,8 +1247,8 @@ struct ChatPage {
               .fontSize(18)
               .fontColor([this.hasDraft() ? this.colors.accentText : this.colors.text3])
           }
-          .width(38)
-          .height(38)
+          .width(36)
+          .height(36)
           .accessibilityText($r('app.string.send'))
           .enabled(this.hasDraft())
           .backgroundColor(this.hasDraft() ? this.colors.accent : this.colors.sunken)
@@ -1210,50 +1256,12 @@ struct ChatPage {
         }
       }
       .width('100%')
-      .alignItems(VerticalAlign.Bottom)
-      if (this.stage() !== null) {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.slider_horizontal_2_square'))
-            .fontSize(14)
-            .fontColor([this.colors.textMuted])
-          Text(this.chip())
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.colors.text)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 260 })
-          SymbolGlyph($r('sys.symbol.chevron_down'))
-            .fontSize(12)
-            .fontColor([this.colors.textMuted])
-        }
-        .height(30)
-        .padding({ left: Space.md, right: Space.md })
-        .borderRadius(Radius.pill)
-        .backgroundColor(this.colors.raised)
-        .accessibilityGroup(true)
-        .accessibilityText(say('options'))
-        .accessibilityDescription(this.chip())
-        .onClick(() => {
-          this.picking = '';
-          this.optionsOpen = true;
-        })
-        .bindSheet(this.optionsOpen, this.OptionsSheet(), {
-          height: SheetSize.MEDIUM,
-          title: { title: $r('app.string.options') },
-          backgroundColor: this.colors.bg,
-          onDisappear: () => {
-            this.optionsOpen = false;
-            this.picking = '';
-          }
-        })
-      }
     }
     .width('100%')
-    .padding({ left: Space.md, right: Space.md, top: Space.sm, bottom: Space.sm })
+    .padding({ left: Space.md, right: Space.md, top: Space.md, bottom: Space.sm })
     .borderRadius(Radius.xl)
     .backgroundColor(this.colors.surface)
-    .border({ width: 1, color: this.colors.border })
+    .border({ width: 0.5, color: this.colors.border })
   }
 
   build() {

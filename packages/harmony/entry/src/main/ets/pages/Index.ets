@@ -9,6 +9,7 @@ import { PaletteColors } from '../model/palettes';
 import { BackdropView } from '../common/BackdropView';
 import { QuotaStrip } from '../common/QuotaView';
 import { askToUnlock } from '../platform/AppLock';
+import { AgentAvatar, FloatingButton, IconButton, SectionLabel, StatusPill, TypeSize } from '../common/Ui';
 import { confirmTap, tap } from '../platform/Haptics';
 
 interface Groups {
@@ -120,39 +121,25 @@ struct Index {
     return request.kind === 'approval' && request.decisions.indexOf('allow') >= 0 && request.tool !== null && !/ExitPlanMode|plan/i.test(request.tool);
   }
 
-  private titleOf(): NavigationCommonTitle {
+  private titleOf(): string {
     const computer = this.live().computer();
-    return { main: computer !== null ? computer.name : say('app_name'), sub: statusText(this.live().status) };
+    return computer !== null ? computer.name : say('app_name');
   }
 
-  // Drawn here rather than as menu items: the system's menu does not give its icons the item's
-  // text for a screen reader.
-  @Builder
-  MenuButton(icon: Resource, label: Resource, action: () => void) {
-    Button({ type: ButtonType.Circle }) {
-      SymbolGlyph(icon)
-        .fontSize(20)
-        .fontColor([this.colors.text])
-    }
-    .width(40)
-    .height(40)
-    .backgroundColor(this.colors.raised)
-    .accessibilityText(label)
-    .onClick(action)
+  private statusTone(): string {
+    const status = this.live().status;
+    return status === 'online' ? 'success' : status === 'connecting' ? 'running' : 'neutral';
   }
 
   @Builder
   Menu() {
     if (this.live().computers.length > 0) {
-      Row({ space: Space.xs }) {
-        if (this.live().status === 'online' && this.live().canOperate()) {
-          this.MenuButton($r('sys.symbol.plus'), $r('app.string.new_conversation'), () => this.pathStack.pushPathByName('new', ''))
-        }
-        this.MenuButton($r('sys.symbol.arrow_clockwise'), $r('app.string.refresh'), () => this.reconnect())
-        this.MenuButton($r('sys.symbol.checkmark_square_on_square'), $r('app.string.tasks'), () => this.pathStack.pushPathByName('tasks', ''))
-        this.MenuButton($r('sys.symbol.list_bullet'), $r('app.string.switch_computer'), () => this.pathStack.pushPathByName('computers', ''))
-        this.MenuButton($r('sys.symbol.gearshape'), $r('app.string.settings'), () => this.pathStack.pushPathByName('settings', ''))
+      Row({ space: Space.sm }) {
+        IconButton({ icon: $r('sys.symbol.checkmark_square_on_square'), label: say('tasks'), onTap: () => this.pathStack.pushPathByName('tasks', '') })
+        IconButton({ icon: $r('sys.symbol.list_bullet'), label: say('switch_computer'), onTap: () => this.pathStack.pushPathByName('computers', '') })
+        IconButton({ icon: $r('sys.symbol.gearshape'), label: say('settings'), onTap: () => this.pathStack.pushPathByName('settings', '') })
       }
+      .padding({ right: Space.md })
     }
   }
 
@@ -163,19 +150,24 @@ struct Index {
   @Builder
   Waiting(conversation: Conversation) {
     Column({ space: Space.md }) {
-      Column({ space: 2 }) {
-        Text(conversation.title.length > 0 ? conversation.title : $r('app.string.untitled'))
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.colors.text)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(`${where(conversation)} · ${ago(conversation.updatedAt, this.now)}`)
-          .fontSize(13)
-          .fontColor(this.colors.textMuted)
-          .maxLines(1)
+      Row({ space: Space.md }) {
+        AgentAvatar({ agent: conversation.agent, side: 34, status: 'waiting' })
+        Column({ space: 2 }) {
+          Text(conversation.title.length > 0 ? conversation.title : $r('app.string.untitled'))
+            .fontSize(TypeSize.rowTitle)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.text)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(`${where(conversation)} · ${ago(conversation.updatedAt, this.now)}`)
+            .fontSize(TypeSize.caption)
+            .fontColor(this.colors.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
       }
-      .alignItems(HorizontalAlign.Start)
       .width('100%')
       Column({ space: 2 }) {
         Text(conversation.request !== null && conversation.request.kind === 'question' ? $r('app.string.asks_you') : $r('app.string.needs_approval'))
@@ -222,41 +214,49 @@ struct Index {
     .padding(Space.lg)
     .borderRadius(Radius.lg)
     .backgroundColor(this.colors.surface)
-    .border({ width: 1, color: this.colors.border })
+    .border({ width: 0.5, color: this.colors.border })
     .onClick(() => this.open(conversation))
   }
 
   @Builder
-  Line(conversation: Conversation, running: boolean) {
-    Row({ space: Space.md }) {
-      Column()
-        .width(8)
-        .height(8)
-        .borderRadius(4)
-        .backgroundColor(running ? this.colors.running : conversationCrashed(conversation) ? this.colors.danger : this.colors.sunken)
-        .accessibilityLevel('no')
-      Column({ space: 2 }) {
-        Text(conversation.title.length > 0 ? conversation.title : $r('app.string.untitled'))
-          .fontSize(16)
-          .fontColor(this.colors.text)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(running && conversation.doing !== null ? conversation.doing : where(conversation))
-          .fontSize(13)
-          .fontColor(running ? this.colors.running : this.colors.textMuted)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+  Line(conversation: Conversation, running: boolean, first: boolean) {
+    Column() {
+      if (!first) {
+        // A hairline that starts where the text does.
+        Divider()
+          .color(this.colors.border)
+          .strokeWidth(0.5)
+          .margin({ left: 68 })
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      if (!running) {
-        Text(ago(conversation.updatedAt, this.now))
-          .fontSize(13)
-          .fontColor(this.colors.text3)
+      Row({ space: Space.md }) {
+        AgentAvatar({ agent: conversation.agent, side: 40, status: running ? 'running' : conversationCrashed(conversation) ? 'failed' : '' })
+        Column({ space: 3 }) {
+          Text(conversation.title.length > 0 ? conversation.title : $r('app.string.untitled'))
+            .fontSize(TypeSize.rowTitle)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.text)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(running && conversation.doing !== null ? conversation.doing : where(conversation))
+            .fontSize(TypeSize.secondary)
+            .fontColor(running ? this.colors.running : this.colors.textMuted)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        if (!running) {
+          Text(ago(conversation.updatedAt, this.now))
+            .fontSize(TypeSize.caption)
+            .fontColor(this.colors.text3)
+        }
       }
+      .width('100%')
+      .constraintSize({ minHeight: 64 })
+      .padding({ top: Space.md, bottom: Space.md, left: Space.lg, right: Space.lg })
     }
     .width('100%')
-    .padding({ top: Space.md, bottom: Space.md, left: Space.lg, right: Space.lg })
+    .stateStyles({ pressed: { .backgroundColor(this.colors.raised) }, normal: { .backgroundColor(Color.Transparent) } })
     .onClick(() => this.open(conversation))
   }
 
@@ -264,86 +264,155 @@ struct Index {
   // conversation that starts or stops running moves between them.
   @Builder
   Section(running: boolean) {
-    Column() {
-      Text(running ? $r('app.string.section_running') : $r('app.string.section_recent'))
-        .fontSize(13)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.colors.textMuted)
-        .padding({ left: Space.xs, bottom: Space.sm })
-        .width('100%')
+    Column({ space: Space.sm }) {
+      SectionLabel({ title: running ? say('section_running') : say('section_recent') })
       Column() {
-        ForEach(running ? this.groups().running : this.groups().recent, (conversation: Conversation) => {
-          this.Line(conversation, running)
-        }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${conversation.title}:${conversation.turn}:${conversation.doing ?? ''}:${conversation.lastExitCode ?? ''}:${this.now}`)
+        ForEach(running ? this.groups().running : this.groups().recent, (conversation: Conversation, index: number) => {
+          this.Line(conversation, running, index === 0)
+        }, (conversation: Conversation, index: number) => `${index === 0}:${conversation.id}:${conversation.updatedAt}:${conversation.title}:${conversation.turn}:${conversation.doing ?? ''}:${conversation.lastExitCode ?? ''}:${this.now}`)
       }
       .width('100%')
       .borderRadius(Radius.lg)
       .backgroundColor(this.colors.surface)
+      .border({ width: 0.5, color: this.colors.border })
+      .clip(true)
     }
     .width('100%')
   }
 
   @Builder
   Empty() {
-    Column({ space: Space.lg }) {
+    Column({ space: Space.md }) {
+      Image($r('app.media.start_icon'))
+        .width(88)
+        .height(88)
+        .borderRadius(22)
+        .margin({ bottom: Space.sm })
       Text($r('app.string.no_computer_title'))
-        .fontSize(17)
-        .fontWeight(FontWeight.Medium)
+        .fontSize(TypeSize.title)
+        .fontWeight(FontWeight.Bold)
         .fontColor(this.colors.text)
       Text($r('app.string.no_computer_body'))
-        .fontSize(14)
+        .fontSize(TypeSize.secondary)
         .lineHeight(20)
         .fontColor(this.colors.textMuted)
         .textAlign(TextAlign.Center)
-      Button($r('app.string.pair_computer'))
-        .backgroundColor(this.colors.accent)
-        .fontColor(this.colors.accentText)
-        .onClick(() => this.pair())
+      Button() {
+        Row({ space: Space.sm }) {
+          SymbolGlyph($r('sys.symbol.qrcode'))
+            .fontSize(18)
+            .fontColor([this.colors.accentText])
+          Text($r('app.string.pair_computer'))
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.colors.accentText)
+        }
+      }
+      .width('100%')
+      .height(46)
+      .margin({ top: Space.sm })
+      .borderRadius(Radius.md)
+      .backgroundColor(this.colors.accent)
+      .onClick(() => this.pair())
     }
     .width('100%')
-    .padding({ top: 80, left: Space.xl, right: Space.xl })
+    .padding({ top: 48, left: Space.xxl, right: Space.xxl })
+  }
+
+  // The large title's under-line: the link's state as a pill, then each agent's usage.
+  @Builder
+  Heading() {
+    Column({ space: Space.sm }) {
+      Text(this.titleOf())
+        .fontSize(TypeSize.largeTitle)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.colors.text)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Row() {
+        StatusPill({ label: say(`status_${this.live().status}`), tone: this.statusTone() })
+      }
+      if (this.live().usage !== null) {
+        QuotaStrip({ usage: this.live().usage!, now: this.now })
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+  }
+
+  // The link when it is not simply up, with what to do about it.
+  @Builder
+  LinkBanner() {
+    Column({ space: Space.sm }) {
+      Row({ space: Space.sm }) {
+        if (this.live().status === 'connecting') {
+          LoadingProgress()
+            .width(18)
+            .height(18)
+            .color(this.colors.textMuted)
+        } else {
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+            .fontSize(18)
+            .fontColor([this.live().status === 'revoked' ? this.colors.danger : this.colors.textMuted])
+        }
+        Text(statusText(this.live().status))
+          .fontSize(TypeSize.secondary)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.text)
+          .layoutWeight(1)
+      }
+      .width('100%')
+      if (this.live().status === 'offline') {
+        Text($r('app.string.offline_hint'))
+          .fontSize(TypeSize.caption)
+          .lineHeight(18)
+          .fontColor(this.colors.textMuted)
+        Button($r('app.string.refresh'))
+          .height(38)
+          .fontSize(14)
+          .borderRadius(Radius.md)
+          .backgroundColor(this.colors.raised)
+          .fontColor(this.colors.text)
+          .onClick(() => this.reconnect())
+      } else if (this.live().status === 'revoked') {
+        Text($r('app.string.revoked_hint'))
+          .fontSize(TypeSize.caption)
+          .fontColor(this.colors.textMuted)
+        Button($r('app.string.pair_computer'))
+          .height(38)
+          .fontSize(14)
+          .borderRadius(Radius.md)
+          .backgroundColor(this.colors.raised)
+          .fontColor(this.colors.text)
+          .onClick(() => this.pair())
+      }
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(Space.md)
+    .borderRadius(Radius.lg)
+    .backgroundColor(this.live().status === 'revoked' ? this.colors.dangerSoft : this.colors.surface)
+    .border({ width: 0.5, color: this.colors.border })
   }
 
   @Builder
   Conversations() {
     Scroll() {
-      Column({ space: Space.xl }) {
-        if (this.live().status === 'offline') {
-          Text($r('app.string.offline_hint'))
-            .fontSize(13)
-            .lineHeight(18)
-            .fontColor(this.colors.textMuted)
-            .padding(Space.md)
-            .borderRadius(Radius.md)
-            .backgroundColor(this.colors.raised)
-            .width('100%')
-        }
-        if (this.live().status === 'revoked') {
-          Text($r('app.string.revoked_hint'))
-            .fontSize(13)
-            .fontColor(this.colors.danger)
-            .padding(Space.md)
-            .borderRadius(Radius.md)
-            .backgroundColor(this.colors.dangerSoft)
-            .width('100%')
+      Column({ space: Space.lg }) {
+        this.Heading()
+        if (this.live().status === 'offline' || this.live().status === 'revoked' || this.live().status === 'connecting') {
+          this.LinkBanner()
         }
         if (this.live().notice !== null) {
           Text(this.live().notice)
-            .fontSize(13)
+            .fontSize(TypeSize.caption)
             .fontColor(this.colors.danger)
             .width('100%')
             .onClick(() => this.live().dismissNotice())
         }
-        if (this.live().usage !== null) {
-          QuotaStrip({ usage: this.live().usage!, now: this.now })
-        }
         if (this.groups().waiting.length > 0) {
           Column({ space: Space.sm }) {
-            Text($r('app.string.section_waiting', this.groups().waiting.length))
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.colors.waiting)
-              .width('100%')
+            SectionLabel({ title: say('section_waiting_label'), count: this.groups().waiting.length, tone: 'waiting' })
             ForEach(this.groups().waiting, (conversation: Conversation) => {
               this.Waiting(conversation)
             }, (conversation: Conversation) => `${conversation.id}:${conversation.updatedAt}:${conversation.title}:${conversation.turn}:${conversation.request !== null ? conversation.request.requestId : ''}:${this.busy}`)
@@ -356,12 +425,28 @@ struct Index {
           this.Section(false)
         }
         if (this.live().status === 'online' && this.live().conversations.size === 0) {
-          Text($r('app.string.no_conversations'))
-            .fontSize(14)
-            .fontColor(this.colors.textMuted)
+          Column({ space: Space.md }) {
+            Column() {
+              SymbolGlyph($r('sys.symbol.ellipsis_message'))
+                .fontSize(28)
+                .fontColor([this.colors.accent])
+            }
+            .width(64)
+            .height(64)
+            .borderRadius(32)
+            .backgroundColor(this.colors.accentSoft)
+            .justifyContent(FlexAlign.Center)
+            Text($r('app.string.no_conversations'))
+              .fontSize(TypeSize.title)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.colors.text)
+          }
+          .width('100%')
+          .padding({ top: 48 })
         }
       }
-      .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.xxl })
+      // Room under the last row for the floating button.
+      .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: 96 })
     }
     .scrollBar(BarState.Off)
     .width('100%')
@@ -404,14 +489,21 @@ struct Index {
       // The user's background, behind every page; the pages' ground is see-through over it.
       BackdropView()
       Navigation(this.pathStack) {
-        if (this.live().computers.length === 0) {
-          this.Empty()
-        } else {
-          this.Conversations()
+        Stack({ alignContent: Alignment.Bottom }) {
+          if (this.live().computers.length === 0) {
+            this.Empty()
+          } else {
+            this.Conversations()
+          }
+          if (this.live().computers.length > 0 && this.live().status === 'online' && this.live().canOperate()) {
+            FloatingButton({ icon: $r('sys.symbol.plus'), label: say('new_conversation'), onTap: () => this.pathStack.pushPathByName('new', '') })
+              .margin({ bottom: Space.xl })
+          }
         }
+        .width('100%')
+        .height('100%')
       }
-      .title(this.titleOf())
-      .titleMode(NavigationTitleMode.Full)
+      .titleMode(NavigationTitleMode.Mini)
       .menus(this.Menu())
       .mode(NavigationMode.Auto)
       .backgroundColor(this.colors.bg)

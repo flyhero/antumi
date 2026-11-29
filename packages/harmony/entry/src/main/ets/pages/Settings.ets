@@ -12,6 +12,7 @@ import { BACKDROPS, BACKDROP_FITS, BACKDROP_MODES, BackdropPainting, BackdropSet
 import { MARKDOWN_SAMPLE, MARKDOWN_THEMES, MarkdownThemePack, markdownBaseOf, markdownColors, pickedMarkdownColors,
   resolveMarkdownTheme } from '../model/markdown-themes';
 import { util } from '@kit.ArkTS';
+import { LargeTitle } from '../common/Ui';
 import { MarkdownView } from '../common/MarkdownView';
 import { clearBackdrops, pickBackdrop } from '../platform/PhotoPicker';
 import { TRANSLATE_LANGUAGES, languageName } from '../model/translation';
@@ -1101,6 +1102,7 @@ struct SettingsPage {
     NavDestination() {
       Scroll() {
         Column({ space: Space.xl }) {
+          LargeTitle({ title: say('settings') })
           Column({ space: Space.sm }) {
             this.GroupTitle($r('app.string.appearance'))
             Column() {
@@ -1110,6 +1112,8 @@ struct SettingsPage {
             .width('100%')
             .borderRadius(Radius.lg)
             .backgroundColor(this.colors.surface)
+            .border({ width: 0.5, color: this.colors.border })
+            .clip(true)
           }
           .alignItems(HorizontalAlign.Start)
           Column({ space: Space.sm }) {
@@ -1121,6 +1125,8 @@ struct SettingsPage {
             .width('100%')
             .borderRadius(Radius.lg)
             .backgroundColor(this.colors.surface)
+            .border({ width: 0.5, color: this.colors.border })
+            .clip(true)
           }
           .alignItems(HorizontalAlign.Start)
           Column({ space: Space.sm }) {
@@ -1132,6 +1138,8 @@ struct SettingsPage {
             .width('100%')
             .borderRadius(Radius.lg)
             .backgroundColor(this.colors.surface)
+            .border({ width: 0.5, color: this.colors.border })
+            .clip(true)
           }
           .alignItems(HorizontalAlign.Start)
           Column({ space: Space.sm }) {
@@ -1142,6 +1150,8 @@ struct SettingsPage {
             .width('100%')
             .borderRadius(Radius.lg)
             .backgroundColor(this.colors.surface)
+            .border({ width: 0.5, color: this.colors.border })
+            .clip(true)
           }
           .alignItems(HorizontalAlign.Start)
           Column({ space: Space.sm }) {
@@ -1152,6 +1162,8 @@ struct SettingsPage {
             .width('100%')
             .borderRadius(Radius.lg)
             .backgroundColor(this.colors.surface)
+            .border({ width: 0.5, color: this.colors.border })
+            .clip(true)
           }
           .alignItems(HorizontalAlign.Start)
           if (this.live().computer() !== null) {
@@ -1163,6 +1175,8 @@ struct SettingsPage {
               .width('100%')
               .borderRadius(Radius.lg)
               .backgroundColor(this.colors.surface)
+              .border({ width: 0.5, color: this.colors.border })
+              .clip(true)
             }
             .alignItems(HorizontalAlign.Start)
           }
@@ -1174,6 +1188,8 @@ struct SettingsPage {
             .width('100%')
             .borderRadius(Radius.lg)
             .backgroundColor(this.colors.surface)
+            .border({ width: 0.5, color: this.colors.border })
+            .clip(true)
           }
           .alignItems(HorizontalAlign.Start)
           Text($r('app.string.settings_footer'))
@@ -1188,7 +1204,7 @@ struct SettingsPage {
       .align(Alignment.Top)
       .height('100%')
     }
-    .title($r('app.string.settings'))
+    .title('')
     .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;

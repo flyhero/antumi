@@ -6,6 +6,7 @@ import { say } from '../model/words';
 import { sessionFor, statusText } from '../common/SessionPage';
 import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
 import { PaletteColors } from '../model/palettes';
+import { IconButton, LargeTitle, RowIcon, TypeSize } from '../common/Ui';
 
 @Builder
 export function ComputersBuilder(name: string, param: Object) {
@@ -55,55 +56,76 @@ struct ComputersPage {
     return say('offline_since', ago(computer.lastOnlineAt, this.now));
   }
 
+  @Builder
+  Menu() {
+    Row() {
+      IconButton({ icon: $r('sys.symbol.plus'), label: say('pair_computer'), onTap: () => {
+        if (this.pathStack !== null) this.pathStack.pushPathByName('pair', '');
+      } })
+    }
+    .padding({ right: Space.md })
+  }
+
   build() {
     NavDestination() {
       Scroll() {
         Column({ space: Space.lg }) {
+          LargeTitle({ title: say('computers') })
           Column() {
-            ForEach(this.live().computers, (computer: Computer) => {
-              Row({ space: Space.md }) {
-                Column()
-                  .width(8)
-                  .height(8)
-                  .borderRadius(4)
-                  .backgroundColor(this.live().current === computer.key && this.live().status === 'online' ? this.colors.success : this.colors.sunken)
-                  .accessibilityLevel('no')
-                Column({ space: 2 }) {
-                  Text(computer.name)
-                    .fontSize(16)
-                    .fontWeight(this.live().current === computer.key ? FontWeight.Medium : FontWeight.Normal)
-                    .fontColor(this.colors.text)
-                  Text(this.subtitle(computer))
-                    .fontSize(13)
-                    .fontColor(this.colors.textMuted)
+            ForEach(this.live().computers, (computer: Computer, index: number) => {
+              Column() {
+                if (index > 0) {
+                  Divider()
+                    .color(this.colors.border)
+                    .strokeWidth(0.5)
+                    .margin({ left: 68 })
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Text(computer.access === 'operate' ? $r('app.string.access_operate') : $r('app.string.access_view'))
-                  .fontSize(13)
-                  .fontColor(this.colors.text3)
+                Row({ space: Space.md }) {
+                  RowIcon({ icon: $r('sys.symbol.computer'),
+                    tone: this.live().current === computer.key && this.live().status === 'online' ? 'accent' : 'muted' })
+                  Column({ space: 3 }) {
+                    Text(computer.name)
+                      .fontSize(TypeSize.rowTitle)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.colors.text)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(this.subtitle(computer))
+                      .fontSize(TypeSize.secondary)
+                      .fontColor(this.live().current === computer.key && this.live().status === 'revoked' ? this.colors.danger : this.colors.textMuted)
+                      .maxLines(1)
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  Text(computer.access === 'operate' ? $r('app.string.access_operate') : $r('app.string.access_view'))
+                    .fontSize(TypeSize.caption)
+                    .fontColor(this.colors.text3)
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(16)
+                    .fontColor([this.colors.text3])
+                }
+                .width('100%')
+                .constraintSize({ minHeight: 64 })
+                .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
               }
               .width('100%')
-              .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
+              .stateStyles({ pressed: { .backgroundColor(this.colors.raised) }, normal: { .backgroundColor(Color.Transparent) } })
               .onClick(() => this.pick(computer))
-            }, (computer: Computer) => `${computer.key}:${computer.name}:${this.live().current === computer.key}:${this.live().status}`)
+            }, (computer: Computer, index: number) => `${index}:${computer.key}:${computer.name}:${this.live().current === computer.key}:${this.live().status}`)
           }
           .width('100%')
           .borderRadius(Radius.lg)
           .backgroundColor(this.colors.surface)
-          Button($r('app.string.pair_computer'))
-            .backgroundColor(this.colors.raised)
-            .fontColor(this.colors.text)
-            .onClick(() => {
-              if (this.pathStack !== null) this.pathStack.pushPathByName('pair', '');
-            })
+          .border({ width: 0.5, color: this.colors.border })
+          .clip(true)
         }
         .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.xxl })
       }
       .align(Alignment.Top)
       .height('100%')
     }
-    .title($r('app.string.computers'))
+    .title('')
+    .menus(this.Menu())
     .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;

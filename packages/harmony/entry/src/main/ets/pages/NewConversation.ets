@@ -201,6 +201,7 @@ struct NewConversationPage {
         }
         .borderRadius(Radius.lg)
         .backgroundColor(this.colors.surface)
+        .border({ width: 0.5, color: this.colors.border })
       }
       .alignItems(HorizontalAlign.Start)
       .padding({ left: Space.lg, right: Space.lg, bottom: Space.xxl })
@@ -286,6 +287,10 @@ struct NewConversationPage {
                   .fontSize(13)
                   .fontColor(this.colors.textMuted)
                 Button($r('app.string.retry'))
+                  .height(46)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(Radius.md)
                   .backgroundColor(this.colors.raised)
                   .fontColor(this.colors.text)
                   .onClick(() => {

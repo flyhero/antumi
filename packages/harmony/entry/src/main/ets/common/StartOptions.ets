@@ -6,6 +6,7 @@ import { modeName } from '../model/chat-text';
 import { say } from '../model/words';
 import { PALETTE_KEY, Radius, Space, currentColors } from './Theme';
 import { PaletteColors } from '../model/palettes';
+import { agentMark, colouredMark, hasAgentMark } from './Ui';
 
 // What an agent starts with, held by the page that starts it: the provider, model, effort and
 // mode picked, each falling back to the agent's own default.
@@ -80,14 +81,26 @@ export struct AgentChips {
     Scroll() {
       Row({ space: Space.sm }) {
         ForEach(this.agents, (agent: string) => {
-          Text(agentName(agent))
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(agent === this.picked ? this.colors.accent : this.colors.text)
-            .padding({ left: Space.md, right: Space.md, top: Space.sm, bottom: Space.sm })
+          Row({ space: 6 }) {
+            if (hasAgentMark(agent)) {
+              Image(agentMark(agent))
+                .width(16)
+                .height(16)
+                .objectFit(ImageFit.Contain)
+                .fillColor(colouredMark(agent) ? undefined : (agent === this.picked ? this.colors.accent : this.colors.text))
+                .draggable(false)
+            }
+            Text(agentName(agent))
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(agent === this.picked ? this.colors.accent : this.colors.text)
+          }
+            .height(36)
+            .padding({ left: Space.md, right: Space.md })
             .borderRadius(Radius.pill)
-            .backgroundColor(agent === this.picked ? this.colors.accentSoft : this.colors.surface)
-            .border({ width: 1, color: agent === this.picked ? this.colors.accent : this.colors.border })
+            .backgroundColor(agent === this.picked ? this.colors.accentSoft : this.colors.raised)
+            .accessibilityGroup(true)
+            .accessibilityText(agentName(agent))
             .accessibilityDescription(agent === this.picked ? say('current') : '')
             .onClick(() => this.onPick(agent))
         }, (agent: string) => `${agent}:${agent === this.picked}`)

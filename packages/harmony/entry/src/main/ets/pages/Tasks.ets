@@ -6,6 +6,7 @@ import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
 import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
 import { PaletteColors } from '../model/palettes';
+import { EmptyState, FloatingButton, LargeTitle, RowIcon, TypeSize } from '../common/Ui';
 import { tap } from '../platform/Haptics';
 
 @Builder
@@ -15,6 +16,22 @@ export function TasksBuilder(name: string, param: Object) {
 
 export function statusName(status: string): string {
   return say(`task_status_${status}`);
+}
+
+// The symbol and tone a task's status shows with, as the Android app's StatusIcon.
+export function statusIcon(status: string): Resource {
+  if (status === 'running') return $r('sys.symbol.dot_circle');
+  if (status === 'review') return $r('sys.symbol.eye');
+  if (status === 'done') return $r('sys.symbol.checkmark_circle');
+  if (status === 'abandoned') return $r('sys.symbol.xmark_circle');
+  return $r('sys.symbol.circle_dashed');
+}
+
+export function statusTone(status: string): string {
+  if (status === 'running') return 'running';
+  if (status === 'review') return 'waiting';
+  if (status === 'done') return 'success';
+  return 'muted';
 }
 
 export function statusColor(status: string, colors: PaletteColors): string {
@@ -70,94 +87,94 @@ struct TasksPage {
     return this.live().status === 'online' && this.live().canOperate();
   }
 
-  @Builder
-  NewButton() {
-    if (this.operates()) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(20)
-          .fontColor([this.colors.text])
-      }
-      .width(40)
-      .height(40)
-      .backgroundColor(this.colors.raised)
-      .accessibilityText($r('app.string.new_task'))
-      .onClick(() => {
-        tap();
-        if (this.pathStack !== null) this.pathStack.pushPathByName('newTask', '');
-      })
-    }
-  }
-
   build() {
     NavDestination() {
-      if (this.statuses().length === 0) {
-        Text($r('app.string.no_tasks'))
-          .fontSize(15)
-          .fontColor(this.colors.textMuted)
-          .padding(Space.xl)
-      } else {
+      Stack({ alignContent: Alignment.Bottom }) {
         Scroll() {
-          Column({ space: Space.xl }) {
+          Column({ space: Space.lg }) {
+            LargeTitle({ title: say('tasks') })
+            if (this.statuses().length === 0) {
+              EmptyState({ icon: $r('sys.symbol.checkmark_square_on_square'), title: say('no_tasks') })
+            }
             ForEach(this.statuses(), (status: string) => {
               Column({ space: Space.sm }) {
                 Text(`${statusName(status)} · ${this.inStatus(status).length}`)
-                  .fontSize(13)
+                  .fontSize(TypeSize.caption)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(statusColor(status, this.colors))
+                  .fontColor(this.colors.textMuted)
                   .padding({ left: Space.xs })
                 Column() {
-                  ForEach(this.inStatus(status), (task: Task) => {
-                    Row({ space: Space.md }) {
-                      Column()
-                        .width(8)
-                        .height(8)
-                        .borderRadius(4)
-                        .backgroundColor(statusColor(task.status, this.colors))
-                        .accessibilityLevel('no')
-                      Column({ space: 2 }) {
-                        Text(task.title)
-                          .fontSize(16)
-                          .fontColor(this.colors.text)
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        if (taskWhere(task).length > 0) {
-                          Text(taskWhere(task))
-                            .fontSize(13)
-                            .fontColor(this.colors.textMuted)
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        }
+                  ForEach(this.inStatus(status), (task: Task, index: number) => {
+                    Column() {
+                      if (index > 0) {
+                        Divider()
+                          .color(this.colors.border)
+                          .strokeWidth(0.5)
+                          .margin({ left: 60 })
                       }
-                      .alignItems(HorizontalAlign.Start)
-                      .layoutWeight(1)
-                      Text(ago(task.updatedAt, this.now))
-                        .fontSize(13)
-                        .fontColor(this.colors.text3)
+                      Row({ space: Space.md }) {
+                        RowIcon({ icon: statusIcon(task.status), tone: statusTone(task.status), side: 32 })
+                        Column({ space: 3 }) {
+                          Text(task.title)
+                            .fontSize(TypeSize.rowTitle)
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor(this.colors.text)
+                            .maxLines(2)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          if (taskWhere(task).length > 0) {
+                            Text(taskWhere(task))
+                              .fontSize(TypeSize.secondary)
+                              .fontColor(this.colors.textMuted)
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          }
+                        }
+                        .alignItems(HorizontalAlign.Start)
+                        .layoutWeight(1)
+                        Text(ago(task.updatedAt, this.now))
+                          .fontSize(TypeSize.caption)
+                          .fontColor(this.colors.text3)
+                        SymbolGlyph($r('sys.symbol.chevron_right'))
+                          .fontSize(16)
+                          .fontColor([this.colors.text3])
+                      }
+                      .width('100%')
+                      .constraintSize({ minHeight: 64 })
+                      .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
                     }
                     .width('100%')
-                    .padding({ left: Space.lg, right: Space.lg, top: Space.md, bottom: Space.md })
+                    .stateStyles({ pressed: { .backgroundColor(this.colors.raised) }, normal: { .backgroundColor(Color.Transparent) } })
                     .onClick(() => {
                       tap();
                       if (this.pathStack !== null) this.pathStack.pushPathByName('task', task.id);
                     })
-                  }, (task: Task) => `${task.id}:${task.updatedAt}:${task.status}:${task.title}:${this.now}`)
+                  }, (task: Task, index: number) => `${index}:${task.id}:${task.updatedAt}:${task.status}:${task.title}:${this.now}`)
                 }
                 .width('100%')
                 .borderRadius(Radius.lg)
                 .backgroundColor(this.colors.surface)
+                .border({ width: 0.5, color: this.colors.border })
+                .clip(true)
               }
               .alignItems(HorizontalAlign.Start)
             }, (status: string) => `${status}:${this.version}`)
           }
-          .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: Space.xxl })
+          .padding({ left: Space.lg, right: Space.lg, top: Space.sm, bottom: 96 })
         }
         .align(Alignment.Top)
+        .width('100%')
         .height('100%')
+        if (this.operates()) {
+          FloatingButton({ icon: $r('sys.symbol.plus'), label: say('new_task'), onTap: () => {
+            if (this.pathStack !== null) this.pathStack.pushPathByName('newTask', '');
+          } })
+            .margin({ bottom: Space.xl })
+        }
       }
+      .width('100%')
+      .height('100%')
     }
-    .title($r('app.string.tasks'))
-    .menus(this.NewButton())
+    .title('')
     .backgroundColor(this.colors.bg)
     .onReady((context: NavDestinationContext) => {
       this.pathStack = context.pathStack;

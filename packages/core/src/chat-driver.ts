@@ -18,7 +18,7 @@ export type ChatRecord =
   // ref names the item an outgoing user message becomes, images what it showed the agent.
   // strict: a message for the running turn alone (ChatHost.steerInto): an agent that refuses it
   // drops it, saying so in a notice named `steer-refused:<ref>`, rather than keep it for the next turn.
-  | { dir: 'out'; at: number; frame: unknown; ref?: string; images?: ChatImage[]; references?: ChatReference[]; strict?: boolean; deliveryAttempt?: string }
+  | { dir: 'out'; at: number; frame: unknown; ref?: string; images?: ChatImage[]; references?: ChatReference[]; strict?: boolean; deliveryAttempt?: string; literalSlashPrompt?: boolean }
   | {
       dir: 'note'
       at: number

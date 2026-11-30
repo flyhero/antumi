@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, canReuseConversation, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
@@ -2255,17 +2255,19 @@ export class ConversationService {
 
   // strict: into the running turn or not at all. writing: the members editing the directories it
   // shares, which the message tells its agent of.
-  private async sendNow(id: string, text: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void; deliveryAttempt?: string }, ref?: string, references?: ChatReference[]): Promise<void> {
+  private async sendNow(id: string, text: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void; deliveryAttempt?: string; retry?: { literalSlashPrompt: boolean } }, ref?: string, references?: ChatReference[]): Promise<void> {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
       await this.gitGuard?.(this.get(id).projectPaths)
       if (ref && this.checkSentRef(id, ref, 0, true)) return
       const note = this.switchNote(id)
-      const literal = note || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined
-      const switched = note ? branchSwitchMessage(note, text) : text
+      const literal = how.retry?.literalSlashPrompt
+        ?? (note || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
+      const prefix = note && branchSwitchMessage(note, '')
+      const switched = prefix && (!how.retry || !withoutDelegationWritingNote(text).startsWith(prefix)) ? prefix + text : text
       const message = how.writing?.length ? delegationWritingMessage(how.writing, switched) : switched
       const images = await this.chatImages(imageIds)
-      const placed = chatReferencesFor(text, message, references)
+      const placed = how.retry && message === text ? references : chatReferencesFor(text, message, references)
       // A message written to an agent being stopped would fail its turn when the process goes.
       const sessionId = this.store.get(id)?.sessionId
       if (sessionId && this.stopping.has(sessionId)) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
@@ -2713,7 +2715,8 @@ export class ConversationService {
       if (!stage) throw new Rejection('stage-not-found', `no chat stage ${stageId}`)
       const origin = this.chatStage(conversation, stage)
       const log = ChatLog.of(this.sessionsRoot, id, stageId)
-      const attempt = log.read().records.findLast((record) => record.dir === 'retry' && record.noticeId === itemId)
+      const { records } = log.read()
+      const attempt = records.findLast((record) => record.dir === 'retry' && record.noticeId === itemId)
       const items = this.chats.items(origin)
       const notice = items.find((item) => item.id === itemId)
       const confirmed = () => this.chats.updateNotice(origin, {
@@ -2769,7 +2772,12 @@ export class ConversationService {
       if (task) await task.resume()
       else await this.start(id, agent, '', false, { planOnly: ready.planOnly })
       try {
-        await this.sendNow(id, user.text, user.images.map((image) => image.id), { beforeSend: task?.checkSend }, attemptRef, user.references)
+        const marked = records.findLast((record) => (record.dir === 'out' || record.dir === 'queue') && record.ref === ref && record.literalSlashPrompt !== undefined)
+        const literal = marked?.dir === 'out' || marked?.dir === 'queue' ? marked.literalSlashPrompt : undefined
+        // Old logs can still identify quotes and leading references after removing core's notes.
+        const originalText = withoutBranchSwitchNote(withoutDelegationWritingNote(user.text))
+        const literalSlashPrompt = literal ?? isLiteralSlashPrompt(originalText, chatReferencesIn(user.text, originalText, user.references))
+        await this.sendNow(id, user.text, user.images.map((image) => image.id), { beforeSend: task?.checkSend, retry: { literalSlashPrompt } }, attemptRef, user.references)
       } catch (error) {
         if (error instanceof Rejection && error.reason === 'delivery-uncertain') {
           this.chats.updateNotice(origin, {

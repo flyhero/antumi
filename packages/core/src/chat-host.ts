@@ -455,7 +455,7 @@ export class ChatHost {
     const files = this.files(images)
     const outgoing = busy && steer ? live.driver.steer(text, files, references, literalSlashPrompt)
       : live.driver.send(text, files, references, literalSlashPrompt)
-    const sent = this.dispatch(live, outgoing, ref, images, references, false, deliveryAttempt)
+    const sent = this.dispatch(live, outgoing, ref, images, references, false, deliveryAttempt, literalSlashPrompt)
     this.flush(live)
     await sent
   }
@@ -473,7 +473,7 @@ export class ChatHost {
     if (live.driver.items.delivery(ref) === 'submitted' || live.driver.items.get(`u:${ref}`)) return
     const files = this.files(images)
     if (!inTurn(live.driver) || !live.driver.canSteer()) throw new Rejection('chat-no-steer', '这一轮已经结束或现在不能插话，消息没有发送')
-    const sent = this.dispatch(live, live.driver.steer(text, files, references, literalSlashPrompt), ref, images, references, true, deliveryAttempt)
+    const sent = this.dispatch(live, live.driver.steer(text, files, references, literalSlashPrompt), ref, images, references, true, deliveryAttempt, literalSlashPrompt)
     this.flush(live)
     await sent
   }
@@ -550,7 +550,7 @@ export class ChatHost {
         const files = this.files(entry.images)
         const message = inTurn(live.driver) ? live.driver.steer(entry.text, files, entry.references, entry.literalSlashPrompt)
           : live.driver.send(entry.text, files, entry.references, entry.literalSlashPrompt)
-        const sent = this.dispatch(live, message, entry.ref, entry.images, entry.references, false, entry.deliveryAttempt)
+        const sent = this.dispatch(live, message, entry.ref, entry.images, entry.references, false, entry.deliveryAttempt, entry.literalSlashPrompt)
         this.flush(live)
         await sent
       }
@@ -846,7 +846,7 @@ export class ChatHost {
         this.pump(live)
         return
       }
-      void this.dispatch(live, live.driver.send(queued.text, this.files(queued.images), queued.references, queued.literalSlashPrompt), queued.ref, queued.images, queued.references, false, queued.deliveryAttempt).catch(ignore)
+      void this.dispatch(live, live.driver.send(queued.text, this.files(queued.images), queued.references, queued.literalSlashPrompt), queued.ref, queued.images, queued.references, false, queued.deliveryAttempt, queued.literalSlashPrompt).catch(ignore)
     } catch (error) {
       // Keep the message and its attachments for an explicit retry, including offline sends.
       this.holdQueued(live, queued, queue)
@@ -868,13 +868,13 @@ export class ChatHost {
   }
 
   // Logged and applied before it is written, so a crash in between cannot send it twice.
-  private dispatch(live: Live, message: ChatOutgoing, ref?: string, images: readonly ChatImage[] = [], references?: ChatReference[], strict = false, deliveryAttempt?: string): Promise<unknown> {
+  private dispatch(live: Live, message: ChatOutgoing, ref?: string, images: readonly ChatImage[] = [], references?: ChatReference[], strict = false, deliveryAttempt?: string, literalSlashPrompt?: boolean): Promise<unknown> {
     // A disconnected daemon must not leave a logged message that deduplication treats as sent.
     this.daemon.assertConnected?.()
     const queue = this.queued(live)
     const queued = ref ? queue.find((entry) => entry.ref === ref) : undefined
     if (ref && !inTurn(live.driver)) this.sink.prompt?.(live, ref)
-    this.record(live, { dir: 'out', at: this.now(), frame: message.logged, deliveryAttempt, ...(ref ? { ref } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}), ...(strict ? { strict } : {}) })
+    this.record(live, { dir: 'out', at: this.now(), frame: message.logged, deliveryAttempt, literalSlashPrompt, ...(ref ? { ref } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}), ...(strict ? { strict } : {}) })
     if (strict && ref) {
       live.steers.set(ref, this.now())
       this.flushAfter(live, STEER_TIMING.answerMs)

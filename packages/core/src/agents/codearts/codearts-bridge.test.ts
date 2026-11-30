@@ -5,11 +5,13 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { composeMessage, type ChatReference } from '@antumi/protocol'
 import { AttachmentStore } from '../../attachment-store'
+import { ChatLog } from '../../chat-log'
 import { ConversationService } from '../../conversation-service'
 import { ConversationStore } from '../../conversation-store'
 import { fakeChatDaemon } from '../../fake-chat-agent'
 import { pngBytes } from '../../image-fixtures'
 import { ProjectRegistry } from '../../project-registry'
+import { Rejection } from '../../rejection'
 import { TaskStore } from '../../task-store'
 import { codearts } from './codearts-adapter'
 import { AcpDriver } from '../acp/acp-driver'
@@ -161,7 +163,11 @@ describe('CodeArts bridge', () => {
   })
 
 
-  it.each(['steer', 'steer without quote', 'queue now', 'queue after the turn', 'queued with branch note', 'branch with quote', 'branch without quote', 'branch with command'])('dispatches CodeArts chat content through the bridge (%s)', async (route) => {
+  it.each([
+    'steer', 'steer without quote', 'queue now', 'queue after the turn', 'queued with branch note',
+    'queue retry with quote', 'queue retry without quote', 'queue retry with command', 'queue retry legacy without quote',
+    'direct retry without quote', 'branch with quote', 'branch without quote', 'branch with command'
+  ])('dispatches CodeArts chat content through the bridge (%s)', async (route) => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'codearts-dispatch-'))
     const database = path.join(root, 'antumi.db')
     const repo = path.join(root, 'project')
@@ -172,14 +178,18 @@ describe('CodeArts bridge', () => {
     mkdirSync(attachmentDir)
     const attachments = new AttachmentStore(attachmentDir)
     const daemon = fakeChatDaemon()
-    const service = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects, attachments, null, path.join(root, 'worktrees'))
-    daemon.deliver = (event) => {
-      if (event.event === 'data') service.handleData(event)
+    const serve = () => {
+      const service = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects, attachments, null, path.join(root, 'worktrees'))
+      daemon.deliver = (event) => {
+        if (event.event === 'data') service.handleData(event)
+      }
+      return service
     }
-    const prepare = vi.spyOn(codearts.launch!, 'prepare').mockResolvedValue({})
-    const ready = vi.spyOn(codearts.launch!, 'ready').mockResolvedValue()
+    let service = serve()
+    vi.spyOn(codearts.launch!, 'prepare').mockResolvedValue({})
+    vi.spyOn(codearts.launch!, 'ready').mockResolvedValue()
     const { bridge, calls, event, sent } = server([], [{ name: 'compact', template: 'Compact: $ARGUMENTS' }])
-    const sessionId = 'pipe-1'
+    let sessionId = 'pipe-1'
     let read = 0
     const openRequest = async (method: string) => {
       await expect.poll(() => daemon.written(sessionId).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))).toBe(true)
@@ -200,17 +210,23 @@ describe('CodeArts bridge', () => {
       await openRequest('initialize')
       await openRequest('session/new')
       const opened = await opening
-      const switched = route.startsWith('branch')
-      const noted = switched || route === 'queued with branch note'
+      const directRetry = route.startsWith('direct retry')
+      const switched = route.startsWith('branch') || directRetry
+      const retrying = route.startsWith('queue retry') || directRetry
+      const noted = switched || retrying || route === 'queued with branch note'
       const steering = route.startsWith('steer') || route === 'queue now'
-      const command = route === 'branch with command'
+      const command = route.endsWith('with command')
+      const uncertain = route === 'queue retry with quote'
       let previous: Promise<void> | undefined
       if (switched) await service.switchBranch(opened.id, opened.workspacePath, 'refs/heads/fixture')
       else {
         await service.send(opened.id, 'First turn')
         previous = bridge.receive(daemon.written(sessionId)[read++])
         await flush()
-        if (noted) service.recordGitChange(opened.id, opened.workspacePath, 'fixture')
+        if (noted) {
+          execFileSync('git', ['-C', repo, 'switch', '-q', 'fixture'])
+          service.recordGitChange(opened.id, opened.workspacePath, 'fixture')
+        }
       }
 
       const file = '/compact'
@@ -222,10 +238,74 @@ describe('CodeArts bridge', () => {
       const photo = await attachments.put(pngBytes(4, 3))
       const ref = 'selected-root-file'
       const queued = route.startsWith('queue')
-      await service.send(opened.id, text, [photo.id], queued, steering && !queued, ref, references)
-      if (queued) expect(daemon.written(sessionId)).toHaveLength(read)
-      if (route === 'queue now') await service.sendQueued(opened.id, ref, true)
-      else if (queued) await finish(previous!)
+      const prefix = noted ? '（我切换了分支：project 现在在分支 fixture。文件已经变了，需要时请重新读。）\n\n' : ''
+      const placed = command ? [] : [{ start: begin + prefix.length, end: begin + prefix.length + file.length, target }]
+      const posts = () => calls.filter((call) => call.path === '/session/ses_1/prompt_async')
+      const request = daemon.request
+      const originalStage = service.stages(opened.id).at(-1)!
+      const noticeId = 'send-failed:' + ref
+      const send = () => service.send(opened.id, text, [photo.id], queued, steering && !queued, ref, references)
+      if (directRetry) {
+        vi.spyOn(daemon, 'request').mockRejectedValueOnce(new Rejection('session-not-found'))
+        await expect(send()).rejects.toMatchObject({ reason: 'session-not-found' })
+      } else await send()
+      if (queued) {
+        expect(daemon.written(sessionId)).toHaveLength(read)
+        if (retrying) {
+          expect(service.chatPage(opened.id).items.findLast((item) => item.kind === 'state')).toMatchObject({
+            queue: [{ ref, text: prefix + text, ...(command ? {} : { references: placed }), literalSlashPrompt: !command }]
+          })
+          vi.spyOn(daemon, 'request').mockRejectedValueOnce(new Rejection('session-not-found'))
+        }
+        if (steering) await service.sendQueued(opened.id, ref, true)
+        else await finish(previous!)
+      }
+      if (retrying) {
+        await expect.poll(() => service.get(opened.id).sessionId).toBeNull()
+        expect(daemon.written(sessionId)).toHaveLength(read)
+        expect(posts()).toHaveLength(directRetry ? 0 : 1)
+        const failed = service.stageChatItems(opened.id, originalStage.id)
+        expect(failed.find((item) => item.id === 'u:' + ref)).toMatchObject({
+          text: prefix + text, images: [{ id: photo.id }], delivery: 'undelivered', ...(command ? {} : { references: placed })
+        })
+        expect(failed.find((item) => item.id === noticeId)).toMatchObject({ action: { kind: 'retryTurn', userItemId: 'u:' + ref } })
+        const log = ChatLog.of(path.join(root, 'sessions'), opened.id, originalStage.id)
+        const { records } = log.read()
+        expect(records.find((record) => record.dir === 'out' && record.ref === ref)).toMatchObject({ literalSlashPrompt: !command })
+        if (route.includes('legacy')) {
+          const oldRecords = records.map((record) => (record.dir === 'queue' || record.dir === 'out') && record.ref === ref
+            ? { ...record, literalSlashPrompt: undefined } : record)
+          writeFileSync(log.file, oldRecords.map((record) => JSON.stringify(record) + '\n').join(''))
+        }
+
+        service = serve()
+        await service.reconcile([])
+        sessionId = 'pipe-2'
+        read = 0
+        if (uncertain) vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+          const result = await request(method, params)
+          if (method === 'write' && JSON.stringify(params).includes('/compact now')) throw new Error('lost write receipt')
+          return result
+        })
+        const retry = () => service.retryTurn(opened.id, originalStage.id, noticeId)
+        const retries = Promise.allSettled([retry(), retry()])
+        await openRequest('initialize')
+        await openRequest('session/load')
+        await expect.poll(() => daemon.written(sessionId).length).toBeGreaterThan(read)
+        const result = await retries
+        if (uncertain) {
+          expect(result).toMatchObject([
+            { status: 'rejected', reason: { reason: 'delivery-uncertain' } },
+            { status: 'rejected', reason: { reason: 'delivery-uncertain' } }
+          ])
+          service = serve()
+          await service.reconcile((await daemon.request('list', {})).sessions)
+          await expect(service.retryTurn(opened.id, originalStage.id, noticeId, undefined, true)).rejects.toMatchObject({ reason: 'delivery-uncertain' })
+        } else {
+          expect(result).toEqual([{ status: 'fulfilled', value: undefined }, { status: 'fulfilled', value: undefined }])
+        }
+        expect(daemon.written(sessionId).slice(read)).toHaveLength(1)
+      }
       const turn = bridge.receive(daemon.written(sessionId)[read++])
       await flush()
       if (steering) {
@@ -233,19 +313,16 @@ describe('CodeArts bridge', () => {
         await finish(previous!)
       } else await finish(turn)
 
-      const prefix = noted ? '（我切换了分支：project 现在在分支 fixture。文件已经变了，需要时请重新读。）\n\n' : ''
-      const user = service.chatPage(opened.id).items.find((item) => item.id === 'u:' + ref)
+      const user = service.chatPage(opened.id).items.findLast((item) => item.id === 'u:' + ref)
       expect(user).toMatchObject({ text: prefix + text, images: [{ id: photo.id }] })
-      if (!command) expect(user).toHaveProperty('references', [{ start: begin + prefix.length, end: begin + prefix.length + file.length, target }])
-      const posts = calls.filter((call) => call.path === '/session/ses_1/prompt_async')
-      expect(posts).toHaveLength(switched ? 1 : 2)
-      expect(posts.at(-1)?.body).toMatchObject({ parts: [
+      if (!command) expect(user).toHaveProperty('references', placed)
+      expect(posts()).toHaveLength(switched ? 1 : 2)
+      expect(posts().at(-1)?.body).toMatchObject({ parts: [
         { type: 'text', text: prefix + (command ? 'Compact: now' : text) },
         { type: 'file', mime: 'image/png', url: `data:image/png;base64,${Buffer.from(pngBytes(4, 3)).toString('base64')}` }
       ] })
     } finally {
-      prepare.mockRestore()
-      ready.mockRestore()
+      vi.restoreAllMocks()
       projects.close()
       store.close()
       tasks.close()

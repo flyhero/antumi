@@ -399,9 +399,22 @@ struct ChatPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         if (diffCounts(tool) !== null) {
-          Text(diffCounts(tool)!)
-            .fontSize(12)
-            .fontColor(this.colors.success)
+          // Added in green, removed in red, each only where there is any, as the desktop shows them.
+          Text() {
+            if (diffCounts(tool)!.added > 0) {
+              Span(`+${diffCounts(tool)!.added}`)
+                .fontColor(this.colors.success)
+            }
+            if (diffCounts(tool)!.added > 0 && diffCounts(tool)!.removed > 0) {
+              Span(' ')
+            }
+            if (diffCounts(tool)!.removed > 0) {
+              Span(`−${diffCounts(tool)!.removed}`)
+                .fontColor(this.colors.danger)
+            }
+          }
+          .fontSize(12)
+          .fontFamily('monospace')
         }
         if (exitCode(tool) !== null && exitCode(tool) !== 0) {
           Text(`exit ${exitCode(tool)}`)

@@ -62,7 +62,13 @@ export function isSubagent(name: string): boolean {
   return name === 'Task' || name === 'Agent' || name === 'spawnAgent'
 }
 
-export function diffCounts(tool: ToolCall): string | null {
+export interface DiffCounts {
+  added: number
+  removed: number
+}
+
+// Lines a call's changes add and remove, shown as +N in green and −M in red as on the desktop.
+export function diffCounts(tool: ToolCall): DiffCounts | null {
   if (tool.diffs.length === 0) return null
   let added = 0
   let removed = 0
@@ -72,7 +78,7 @@ export function diffCounts(tool: ToolCall): string | null {
       else if (line.startsWith('-') && !line.startsWith('---')) removed++
     }
   }
-  return `+${added} −${removed}`
+  return { added: added, removed: removed }
 }
 
 const RUN_KIND: Record<string, string> = {

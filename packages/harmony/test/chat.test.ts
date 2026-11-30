@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { AGENT_KINDS, ChatItem as ProtocolChatItem, agentDescriptor, appendChatText as protocolAppend, mergeChatItems as protocolMerge, prependChatItems as protocolPrepend, replaceChatStage as protocolReplace } from '@antumi/protocol'
 import { appendChatText, chatItemKey, mergeChatItems, openRequest, parseChatItems, prependChatItems, replaceChatStage } from '../entry/src/main/ets/model/chat'
 import { chatRows } from '../entry/src/main/ets/model/chat-rows'
-import { modeName, runSummary, toolLabel, toolStatus, turnText, usageLimitText } from '../entry/src/main/ets/model/chat-text'
+import { diffCounts, modeName, runSummary, toolLabel, toolStatus, turnText, usageLimitText } from '../entry/src/main/ets/model/chat-text'
 import { listed, parseConversation, where } from '../entry/src/main/ets/model/conversation'
 import { useResourceWords } from './words'
 
@@ -74,6 +74,12 @@ describe('the HarmonyOS chat model', () => {
         if (label) expect(modeName(kind, mode), `${kind} ${mode}`).toBe(label)
       }
     }
+  })
+
+  it('counts a call\'s added and removed lines apart, to colour them apart', () => {
+    const items = parseChatItems(raw)
+    expect(diffCounts(items[5]!.tool!)).toEqual({ added: 2, removed: 1 })
+    expect(diffCounts(items[2]!.tool!)).toBeNull()
   })
 
   it('reads a conversation leniently and lists what the Android app lists', () => {

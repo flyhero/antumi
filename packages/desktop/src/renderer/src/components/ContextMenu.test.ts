@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { generate, parse, walk } from 'css-tree'
 import { describe, expect, it, vi } from 'vitest'
-import { liftMenuPopover, menuPortalHost, placeContextMenu, placeSubmenu } from './ContextMenu'
+import { liftMenuPopover, menuPortalHost, originScrollers, placeContextMenu, placeSubmenu } from './ContextMenu'
 
 function menuElement({ isConnected = true, open = false } = {}) {
   return {
@@ -123,6 +123,41 @@ describe('menuPortalHost', () => {
     expect(menuPortalHost(null, fallback)).toBe(fallback)
     expect(menuPortalHost(undefined, fallback)).toBe(fallback)
     expect(menuPortalHost({ closest: () => null }, fallback)).toBe(fallback)
+  })
+})
+
+describe('originScrollers', () => {
+  type Node = { parentNode: Node | null }
+  const document: Node = { parentNode: null }
+  const app: Node = { parentNode: document }
+  const sidebar: Node = { parentNode: app }
+  const row: Node = { parentNode: sidebar }
+  const chat: Node = { parentNode: app }
+  const thinking: Node = { parentNode: chat }
+
+  it('closes the menu for a scroll of its origin, a scroller around it or the document', () => {
+    const scrollers = originScrollers(row)
+    expect(scrollers?.has(row)).toBe(true)
+    expect(scrollers?.has(sidebar)).toBe(true)
+    expect(scrollers?.has(document)).toBe(true)
+  })
+
+  it('keeps it open while another pane scrolls, as a streaming chat does', () => {
+    const scrollers = originScrollers(row)
+    expect(scrollers?.has(chat)).toBe(false)
+    expect(scrollers?.has(thinking)).toBe(false)
+  })
+
+  it('remembers the scrollers after the origin is rendered again elsewhere', () => {
+    const moved: Node = { parentNode: sidebar }
+    const scrollers = originScrollers(moved)
+    moved.parentNode = null
+    expect(scrollers?.has(sidebar)).toBe(true)
+  })
+
+  it('has none without an origin, so any scroll closes the menu', () => {
+    expect(originScrollers(null)).toBeNull()
+    expect(originScrollers(undefined)).toBeNull()
   })
 })
 

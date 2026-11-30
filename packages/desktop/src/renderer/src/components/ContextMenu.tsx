@@ -1,17 +1,31 @@
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { CheckIcon, ChevronRightIcon } from './icons'
 import { useOccludesBrowser } from '../browser-occlusion'
 
-export type MenuPoint = { x: number; y: number }
+// origin: what the menu was opened on, so that only a scroll moving it closes the menu.
+export type MenuPoint = { x: number; y: number; origin?: Element }
 
 // Opened from the keyboard (context-menu key, Shift+F10) there is no pointer, so it opens under the row.
 export function menuPoint(event: MouseEvent<HTMLElement>, anchor = event.currentTarget): MenuPoint {
   if (event.clientX === 0 && event.clientY === 0) {
     const box = anchor.getBoundingClientRect()
-    return { x: box.left + 12, y: box.bottom }
+    return { x: box.left + 12, y: box.bottom, origin: anchor }
   }
-  return { x: event.clientX, y: event.clientY }
+  return { x: event.clientX, y: event.clientY, origin: anchor }
+}
+
+type Nested = { parentNode: Nested | null }
+
+// The scrollers that would carry the menu's origin away: the origin and everything around it, up to
+// the document. A chat streaming in another pane scrolls too, and must leave the menu open. Taken
+// when the menu opens, as the origin's row may be rendered again while it is open. null when the
+// origin is unknown, and then any scroll closes the menu.
+export function originScrollers(origin: Nested | null | undefined): ReadonlySet<unknown> | null {
+  if (!origin) return null
+  const scrollers = new Set<unknown>()
+  for (let node: Nested | null = origin; node; node = node.parentNode) scrollers.add(node)
+  return scrollers
 }
 
 const EDGE = 8
@@ -86,6 +100,7 @@ export function ContextMenu({ at, align = 'start', above = false, anchor, trigge
   anchor?: HTMLElement | null
   // The button that toggles the menu; pressing it isn't an outside click.
   trigger?: HTMLElement | null
+  // The scroller whose scrolling closes the menu, when not the one around `anchor`, `trigger` or `at.origin`.
   scrollBoundary?: HTMLElement | null
   // Form pickers keep their menu as wide as the field, including in narrow dialogs.
   width?: number
@@ -98,6 +113,8 @@ export function ContextMenu({ at, align = 'start', above = false, anchor, trigge
   const [place, setPlace] = useState(at)
   const [opener] = useState(() => document.activeElement)
   const host = menuPortalHost(anchor ?? trigger, document.body)
+  const origin = scrollBoundary ?? anchor ?? trigger ?? at.origin
+  const scrollers = useMemo(() => originScrollers(origin), [origin])
 
   useLayoutEffect(() => {
     const element = panel.current
@@ -130,7 +147,7 @@ export function ContextMenu({ at, align = 'start', above = false, anchor, trigge
       if (outside(event)) onClose()
     }
     const onScroll = (event: Event) => {
-      if (outside(event) && (!scrollBoundary || (event.target instanceof Node && event.target.contains(scrollBoundary)))) onClose()
+      if (outside(event) && (!scrollers || scrollers.has(event.target))) onClose()
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -158,7 +175,7 @@ export function ContextMenu({ at, align = 'start', above = false, anchor, trigge
       window.removeEventListener('blur', onClose)
       window.removeEventListener('resize', onClose)
     }
-  }, [onClose, opener, trigger, scrollBoundary])
+  }, [onClose, opener, trigger, scrollers])
 
   return createPortal(
     <div

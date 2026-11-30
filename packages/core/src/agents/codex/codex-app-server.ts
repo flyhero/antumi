@@ -1181,8 +1181,9 @@ export class CodexAppServer implements ChatDriver {
         const message = state === 'failed' ? (error?.message ?? null) : null
         // Codex says nothing of when the limit lifts; core's usage reading does.
         const limited = state === 'failed' && (this.limited !== null || isUsageLimit(error?.codexErrorInfo))
-        const reason = state === 'failed' && !limited
-          ? (error ? providerFailure(error) : this.turn?.failureReason)
+        // Codex can report the provider details before a generic terminal error.
+        const reason = state === 'failed' && !limited && error?.codexErrorInfo !== 'rateLimitExceeded'
+          ? providerFailure(error) ?? this.turn?.failureReason
           : undefined
         return this.endTurn(state, message, durationMs ?? null, at, limited ? { message: message ?? this.limited, resetsAt: null } : null, reason)
       }

@@ -1065,6 +1065,36 @@ describe('CodexAppServer usage limits', () => {
     expect(recovered?.failureReason).toBeUndefined()
   })
 
+  it.each([
+    { change: 'an error from another turn', turnId: 'turn-other', willRetry: false, terminalStatus: 'failed' },
+    { change: 'a retryable error', turnId: 'turn-a', willRetry: true, terminalStatus: 'failed' },
+    { change: 'an error without retry status', turnId: 'turn-a', willRetry: undefined, terminalStatus: 'failed' },
+    { change: 'a recovered turn', turnId: 'turn-a', willRetry: false, terminalStatus: 'completed' },
+    { change: 'an interrupted turn', turnId: 'turn-a', willRetry: false, terminalStatus: 'interrupted' }
+  ])('does not carry an earlier classification from $change', ({ turnId, willRetry, terminalStatus }) => {
+    const driver = replay([
+      { dir: 'out', at, frame: { method: 'turn/start', params: {} }, ref: 'ref-1' },
+      frame({ method: 'turn/started', params: { turn: { id: 'turn-a' } } }),
+      frame({ method: 'error', params: { error: { codexErrorInfo: 'unauthorized' }, turnId, willRetry } }),
+      frame({ method: 'turn/completed', params: { turn: { id: 'turn-a', status: terminalStatus, error: { message: 'Turn ended' } } } }),
+      { dir: 'out', at, frame: { method: 'turn/start', params: { input: [{ type: 'text', text: 'unexpected status 503 Service Unavailable' }] } }, ref: 'ref-2' },
+      frame({ method: 'turn/started', params: { turn: { id: 'turn-b' } } }),
+      frame({ method: 'error', params: { error: { codexErrorInfo: 'unauthorized' }, turnId: 'turn-a', willRetry: false } }),
+      frame({ method: 'item/completed', params: { turnId: 'turn-b', item: { id: 'reply', type: 'agentMessage', text: 'unexpected status 503 Service Unavailable' } } }),
+      frame({ method: 'turn/completed', params: { turn: { id: 'turn-b', status: 'failed', error: { message: 'Turn failed' } } } })
+    ])
+    expect(ofKind(driver.items.list(), 'turn').map(({ state, failureReason }) => [state, failureReason]))
+      .toEqual([[terminalStatus, undefined], ['failed', undefined]])
+  })
+
+  it.each(['usageLimitExceeded', 'rateLimitExceeded'])('keeps a terminal %s separate from a previous provider failure', (codexErrorInfo) => {
+    const prior = records({ codexErrorInfo: 'unauthorized' }, false).slice(0, -1)
+    const driver = replay([...prior, frame({ method: 'turn/completed', params: { turn: { id: 'turn-a', status: 'failed', error: { codexErrorInfo } } } })])
+    const [terminal] = ofKind(driver.items.list(), 'turn')
+    expect(terminal?.state).toBe('failed')
+    expect(terminal?.failureReason).toBeUndefined()
+  })
+
   it('shows the plan limit once, as a limit item after the turn instead of an error notice', () => {
     const driver = replay(records({ message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' }, false))
     const items = driver.items.list()

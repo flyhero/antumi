@@ -5,7 +5,7 @@ import { mergeComposerImages } from '../browser-context'
 import { getLocale, t, tr } from '../i18n'
 import { HelperStartOptions } from './HelperModelPicker'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { chatReferencesIn, chatReferencesFor, hasLeadingChatReference, type ChatReference, agentDescriptor, canReuseConversation, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
+import { chatReferencesIn, chatReferencesFor, hasLeadingChatReference, commandOf, type ChatReference, agentDescriptor, canReuseConversation, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { useComposerFiles } from '../composer-files'
 import { agentEntries, antumiEntries, expandPrompt, isAgentCommand, takesArguments } from '../chat-commands'
@@ -13,7 +13,7 @@ import { composeMessage, parseQuotes, readQuotes, removeQuote, replaceQuotes, se
 import { takeDraft } from '../chat-drafts'
 import { endMessageEdit, messageEditOf, setMessageEditSubmitting, setRestoreFiles, useMessageEdit, type MessageEdit } from '../message-edits'
 import { messageReferences, shiftMentions, readMentionedText, writeMentionedText } from '../chat-mentions'
-import { saidText, usePlans } from '../chat-state'
+import { saidText, useChat, usePlans } from '../chat-state'
 import { QuoteCards } from './ChatQuoteCards'
 import { agentLabel } from '../labels'
 import { currentShortcutLabel, isShortcut, recordingShortcut, useShortcutLabel } from '../keyboard-shortcuts'
@@ -467,8 +467,8 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
     input: mentionMenu.inputProps.input,
     sendCommand: (command) => void send(false, command)
   })
-  const shouldQuote = (message: string, startsWithReference: boolean) =>
-    quotes.length > 0 && (startsWithReference || !isAgentCommand(message, commandEntries))
+  const shouldQuote = (message: string, startsWithReference: boolean, entries = commandEntries) =>
+    quotes.length > 0 && (startsWithReference || !isAgentCommand(message, entries))
   // steer: into the running turn now; interrupting: the turn is stopped first and the message goes
   // as the next once it has ended; otherwise a message while the agent works waits its turn.
   // The user's own command expands into the input to be read over, rather than going.
@@ -479,13 +479,11 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
       setText(expanded)
       return
     }
-    // Quotes go before what the user wrote; a command must open its message, so it goes alone.
-    const quoting = shouldQuote(message, startsWithReference)
-    const composed = quoting ? composeMessage(quotes, message) : message.trim()
-    if (!canTake || submitting.current || (composed === '' && attached.images.length === 0) || (steer && !canSteer) || (interrupting && !canInterruptSend)) return
+    if (!canTake || submitting.current || (!message.trim() && !quotes.length && !attached.images.length) || (steer && !canSteer) || (interrupting && !canInterruptSend)) return
     const images = attached.images
     // Keep the edit in memory on a failed or missing reply. The ordinary draft is independent.
     if (editing) {
+      const composed = shouldQuote(message, startsWithReference) ? composeMessage(quotes, message) : message.trim()
       if (messageEditOf(id)?.submitting) return
       setMessageEditSubmitting(id, true)
       const sent = await perform((rpc) => rpc.call('conversations.rewind', {
@@ -502,15 +500,34 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
     }
     submitting.current = true
     setBusy(true)
-    const clear = () => {
-      setText('')
-      attached.setImages([])
-      if (quoting) setQuotes(id, [])
-      saveComposerDraft(id, quoting ? EMPTY_DRAFT : { ...EMPTY_DRAFT, quotes: readQuotes(id) })
-    }
+    const draft = composerDraft(id)
     try {
+      let prepareSend = surface.prepareSend
+      let latestState = state
+      let entries = commandEntries
+      const stoppedForSend = !useCore.getState().conversations[id]?.sessionId
+      const maybeCommand = quotes.length > 0 && !startsWithReference && commandOf(message) !== null
+      const refreshCommands = stoppedForSend && maybeCommand
+      // Resuming can change which slash commands the agent offers before it accepts a message.
+      if (refreshCommands) {
+        if (!await prepareSend(true)) return
+        prepareSend = async () => true
+      }
+      if (maybeCommand) {
+        latestState = useChat.getState()[id]?.items.findLast((item) => item.kind === 'state') ?? (refreshCommands ? null : state)
+        entries = agentEntries(latestState?.commands ?? builtInCommands ?? [], builtInCommands)
+      }
+      const quoting = shouldQuote(message, startsWithReference, entries)
+      const composed = quoting ? composeMessage(quotes, message) : message.trim()
+      const clear = () => {
+        if (refreshCommands && composerDraft(id) !== draft) return
+        setText('')
+        attached.setImages([])
+        if (quoting) setQuotes(id, [])
+        saveComposerDraft(id, quoting ? EMPTY_DRAFT : { ...EMPTY_DRAFT, quotes: readQuotes(id) })
+      }
       if (!deliveryRefsSupported && !interrupting) {
-        const ready = await surface.prepareSend(stopped)
+        const ready = await prepareSend(stoppedForSend)
         const sent = ready && await perform((rpc) => rpc.call('conversations.send', {
           id, text: composed,
           ...(steer ? { steer: true } : queueable || stopped ? { queue: true } : {}),
@@ -523,12 +540,12 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
         onSendNow()
         keepChatDelivery(id, {
           ref, text: composed, images, references: messageReferences(writtenMessage, composed),
-          stageId: state?.stageId ?? 'pending', at: Date.now(), ...(steer ? { steer: true } : {})
+          stageId: latestState?.stageId ?? 'pending', at: Date.now(), ...(steer ? { steer: true } : {})
         })
         clear()
         // Sent however the stop went: to the turn's end, or after it, still running, in the queue.
         if (interrupting) await perform((rpc) => rpc.call('conversations.interrupt', { id, settle: true }))
-        await sendChatDelivery(id, ref, surface.prepareSend)
+        await sendChatDelivery(id, ref, prepareSend)
       }
     } finally {
       submitting.current = false

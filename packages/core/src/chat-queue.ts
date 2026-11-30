@@ -11,13 +11,16 @@ export class ChatQueue {
   // or, with no ref, every one dropped.
   apply(record: Extract<ChatRecord, { dir: 'queue' }>): void {
     if (record.move && record.ref) this.move(record.ref, record.move)
-    else if (record.text !== null && record.ref) this.add(record.text, record.ref, record.images, record.held, record.references, record.before, record.deliveryAttempt)
+    else if (record.text !== null && record.ref) this.add(record.text, record.ref, record.images, record.held, record.references, record.before, record.deliveryAttempt, record.literalSlashPrompt)
     else if (record.release && record.ref) this.release(record.ref)
     else this.drop(record.ref)
   }
 
-  add(text: string, ref: string, images: readonly ChatImage[] = [], held = false, references?: ChatReference[], before?: string, deliveryAttempt?: string): void {
-    const entry = { text, images: [...images], ref, held, ...(references?.length ? { references } : {}), ...(deliveryAttempt ? { deliveryAttempt } : {}) }
+  add(text: string, ref: string, images: readonly ChatImage[] = [], held = false, references?: ChatReference[], before?: string, deliveryAttempt?: string, literalSlashPrompt?: boolean): void {
+    const entry = {
+      text, images: [...images], ref, held, ...(references?.length ? { references } : {}),
+      ...(deliveryAttempt ? { deliveryAttempt } : {}), ...(literalSlashPrompt !== undefined ? { literalSlashPrompt } : {})
+    }
     const existing = this.entries.findIndex((each) => each.ref === ref)
     if (existing >= 0) {
       this.entries[existing] = entry

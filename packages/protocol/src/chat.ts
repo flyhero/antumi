@@ -216,7 +216,12 @@ export type ChatImage = z.infer<typeof ChatImage>
 
 // A message waiting for the turn to end, in the order the user wrote them; held after an
 // interrupted or failed turn until the user sends or drops it. ref names the user item it becomes.
-export const ChatQueued = z.object({ ref: z.string(), text: z.string(), held: z.boolean(), images: z.array(ChatImage).default([]), references: z.array(ChatReference).optional(), deliveryAttempt: z.string().uuid().optional() })
+export const ChatQueued = z.object({
+  ref: z.string(), text: z.string(), held: z.boolean(), images: z.array(ChatImage).default([]),
+  references: z.array(ChatReference).optional(), deliveryAttempt: z.string().uuid().optional(),
+  // A core-added note may hide the user-supplied reference or quote that made this a literal prompt.
+  literalSlashPrompt: z.boolean().optional()
+})
 export type ChatQueued = z.infer<typeof ChatQueued>
 
 // waiting: for the limit to lift, or for the user · retrying: the continue message is going out

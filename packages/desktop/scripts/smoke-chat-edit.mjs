@@ -1,6 +1,6 @@
 // From the repository root: node packages/desktop/scripts/smoke-chat-edit.mjs
 // Use ANTUMI_CHROMIUM for a locally installed Chromium or Chrome executable.
-// Use --uploads, --drafts or --commands to run one group.
+// Use --uploads, --drafts, --commands or --resume-commands to run one group.
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -92,8 +92,12 @@ try {
     { leading: 'command', body: '/INSPECT this path', expanded: 'Inspect: this path' },
     { leading: 'agent-command', body: '/compact with instructions' }
   ].map((entry) => ({ ...entry, name: `${entry.leading} ${JSON.stringify(entry.body)}` }))
-  const cases = process.argv.includes('--uploads') ? uploadCases : process.argv.includes('--drafts') ? draftCases
-    : process.argv.includes('--commands') ? commandCases : [...draftCases, ...uploadCases, ...commandCases]
+  const resumeCases = [
+    { resume: 'added' }, { resume: 'added', legacy: true }, { resume: 'added', task: true },
+    { resume: 'removed' }, { resume: 'path' }, { resume: 'reference' }
+  ].map((entry) => ({ ...entry, name: `resume ${entry.resume}${entry.legacy ? ' with legacy delivery' : ''}${entry.task ? ' in task chat' : ''}` }))
+  const cases = process.argv.includes('--resume-commands') ? resumeCases : process.argv.includes('--uploads') ? uploadCases : process.argv.includes('--drafts') ? draftCases
+    : process.argv.includes('--commands') ? commandCases : [...draftCases, ...uploadCases, ...commandCases, ...resumeCases]
 
   const atMiddle = async (editor) => {
     await editor.press('Home')
@@ -224,6 +228,43 @@ try {
     checkUploadWire(params, { text: expectedText, images: history ? [image('c')] : undefined, references: refs })
     if (!quoted) assert.deepEqual(await quoteNotes(page), [note], 'a native command leaves the quote in the draft')
   }
+  const runResumedCommand = async (page, { resume, legacy, task }) => {
+    const editor = input(page)
+    const resumeMethod = task ? 'tasks.resumeChat' : 'conversations.continue'
+    await editor.waitFor()
+    const body = resume === 'path' ? '/etc/hosts please read' : '/compact now'
+    const shown = resume === 'reference' ? 'compact now' : body
+    if (resume !== 'reference') await editor.evaluate((element, text) => {
+      const data = new DataTransfer()
+      data.setData('text/plain', text)
+      element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+    }, body)
+    await showText(page, shown)
+    assert.deepEqual(await quoteNotes(page), ['original note'])
+    assert.deepEqual(await calls(page, resumeMethod), [])
+    assert.deepEqual(await calls(page, 'conversations.send'), [])
+    await editor.press('Enter')
+    await page.waitForFunction((method) => window.trace.some((call) => call.method === method), resumeMethod)
+    await editor.press('Enter')
+    assert.deepEqual(await calls(page, 'conversations.send'), [], 'waits until the available commands are refreshed')
+    await page.evaluate(() => window.finishResume())
+    await page.waitForFunction(() => window.trace.some((call) => call.method === 'conversations.send'))
+    await editor.locator('.cm-placeholder').waitFor()
+    assert.equal((await calls(page, resumeMethod)).length, 1)
+    const sent = await calls(page, 'conversations.send')
+    assert.equal(sent.length, 1, 'one explicit send')
+    const [params] = sent
+    console.log(JSON.stringify({ resume, legacy: Boolean(legacy), resumeMethod, ...params }))
+    const command = resume === 'added'
+    checkUploadWire(params, {
+      text: command ? body : '<!-- quote 1 -->\n> original quote\n\noriginal note\n\n\n' + body,
+      images: [image('a')], references: resume === 'reference' ? [{ path: '/compact', relative: null }] : []
+    })
+    const expectedNotes = command ? ['original note'] : []
+    assert.deepEqual(await quoteNotes(page), expectedNotes)
+    assert.deepEqual((await ordinaryDraft(page))?.quotes?.map(({ note }) => note) ?? [], expectedNotes)
+    assert.deepEqual(await calls(page, 'conversations.rewind'), [])
+  }
   const runUpload = async (page, { upload, finish, resolution, fromHistory }) => {
     const original = {
       text: '<!-- quote 1 -->\n> original quote\n\noriginal note\n\n\noriginal draft original.ts',
@@ -307,12 +348,17 @@ try {
 
   const failures = []
   for (const entry of cases) {
-    const { name, resolution, rich, task, copy, upload, leading } = entry
+    const { name, resolution, rich, task, copy, upload, leading, resume, legacy } = entry
     const context = await browser.newContext({ locale: 'zh-CN' })
     try {
-      const flags = new URLSearchParams({ ...(resolution ? { resolution } : {}), ...(rich || upload ? { rich: '' } : {}), ...(task ? { task: '' } : {}), ...(copy ? { copy: '' } : {}), ...(upload ? { upload } : {}), ...(leading ? { leading } : {}) })
+      const flags = new URLSearchParams({ ...(resolution ? { resolution } : {}), ...(rich || upload ? { rich: '' } : {}), ...(task ? { task: '' } : {}), ...(copy ? { copy: '' } : {}), ...(upload ? { upload } : {}), ...(leading ? { leading } : {}), ...(resume ? { resume } : {}), ...(legacy ? { legacy: '' } : {}) })
       const page = await open(context, flags)
       page.setDefaultTimeout(9000)
+      if (resume) {
+        await runResumedCommand(page, entry)
+        console.log('PASS', name)
+        continue
+      }
       if (leading) {
         await runLeading(page, entry)
         console.log('PASS', name)

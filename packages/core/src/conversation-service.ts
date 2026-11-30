@@ -12,7 +12,7 @@ import { ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, canReuseConversation, DEFAULT_ACCO
 import { channelPrompt } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
-import { WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
+import { isLiteralSlashPrompt, WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog } from './chat-catalog'
 import { ChatHost, type ChatStage } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
@@ -2261,6 +2261,7 @@ export class ConversationService {
       await this.gitGuard?.(this.get(id).projectPaths)
       if (ref && this.checkSentRef(id, ref, 0, true)) return
       const note = this.switchNote(id)
+      const literal = note || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined
       const switched = note ? branchSwitchMessage(note, text) : text
       const message = how.writing?.length ? delegationWritingMessage(how.writing, switched) : switched
       const images = await this.chatImages(imageIds)
@@ -2270,8 +2271,8 @@ export class ConversationService {
       if (sessionId && this.stopping.has(sessionId)) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
       how.beforeSend?.()
       if (sessionId) this.readied.delete(sessionId)
-      if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt)
-      else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed, how.deliveryAttempt)
+      if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt, literal)
+      else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed, how.deliveryAttempt, literal)
       if (note) this.store.setSwitchedBranches(id, {})
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }

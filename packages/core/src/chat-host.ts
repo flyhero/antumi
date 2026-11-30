@@ -441,7 +441,7 @@ export class ChatHost {
   // While a turn runs: with steer, the message goes into it (an agent that takes none rejects);
   // with queue, it waits its turn behind any already waiting. Idle, it starts a turn either way.
   // A caller that names the message's ref sends it at most once per stage: again, it is a no-op.
-  async send(conversationId: string, text: string, images: readonly ChatImage[] = [], queue = false, steer = false, ref: string = randomUUID(), references?: ChatReference[], deliveryAttempt?: string): Promise<void> {
+  async send(conversationId: string, text: string, images: readonly ChatImage[] = [], queue = false, steer = false, ref: string = randomUUID(), references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean): Promise<void> {
     const live = this.running(conversationId)
     this.assertDelivery(live, ref)
     if (live.driver.items.delivery(ref) === 'submitted') return
@@ -449,10 +449,12 @@ export class ChatHost {
     if (this.queued(live).some((entry) => entry.ref === ref)) return
     const busy = inTurn(live.driver)
     if (busy && queue && !steer) {
-      this.enqueue(live, text, images, ref, references, deliveryAttempt)
+      this.enqueue(live, text, images, ref, references, deliveryAttempt, literalSlashPrompt)
       return
     }
-    const outgoing = busy && steer ? live.driver.steer(text, this.files(images)) : live.driver.send(text, this.files(images), references)
+    const files = this.files(images)
+    const outgoing = busy && steer ? live.driver.steer(text, files, references, literalSlashPrompt)
+      : live.driver.send(text, files, references, literalSlashPrompt)
     const sent = this.dispatch(live, outgoing, ref, images, references, false, deliveryAttempt)
     this.flush(live)
     await sent
@@ -463,7 +465,7 @@ export class ChatHost {
   // result, so the message must not start a turn of its own. With no turn under way, or an agent
   // that takes none into it, it is refused; it never waits in the queue. Checked and written in one
   // go, so the turn cannot end in between.
-  async steerInto(conversationId: string, text: string, images: readonly ChatImage[] = [], ref: string = randomUUID(), references?: ChatReference[], deliveryAttempt?: string): Promise<void> {
+  async steerInto(conversationId: string, text: string, images: readonly ChatImage[] = [], ref: string = randomUUID(), references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean): Promise<void> {
     const live = this.running(conversationId)
     const { label, capabilities } = agentDescriptor(live.agent)
     if (!capabilities.managedSteer) throw new Rejection('chat-no-steer', `${label} 不能在这类会话里接收插话`)
@@ -471,7 +473,7 @@ export class ChatHost {
     if (live.driver.items.delivery(ref) === 'submitted' || live.driver.items.get(`u:${ref}`)) return
     const files = this.files(images)
     if (!inTurn(live.driver) || !live.driver.canSteer()) throw new Rejection('chat-no-steer', '这一轮已经结束或现在不能插话，消息没有发送')
-    const sent = this.dispatch(live, live.driver.steer(text, files), ref, images, references, true, deliveryAttempt)
+    const sent = this.dispatch(live, live.driver.steer(text, files, references, literalSlashPrompt), ref, images, references, true, deliveryAttempt)
     this.flush(live)
     await sent
   }
@@ -545,7 +547,9 @@ export class ChatHost {
       if (live.driver.activity() !== 'idle' && !live.driver.canSteer()) throw new Rejection('chat-no-steer', 'the agent takes no message into a running turn')
       this.record(live, { dir: 'queue', at: this.now(), text: null, ref: entry.ref })
       try {
-        const message = inTurn(live.driver) ? live.driver.steer(entry.text, this.files(entry.images)) : live.driver.send(entry.text, this.files(entry.images), entry.references)
+        const files = this.files(entry.images)
+        const message = inTurn(live.driver) ? live.driver.steer(entry.text, files, entry.references, entry.literalSlashPrompt)
+          : live.driver.send(entry.text, files, entry.references, entry.literalSlashPrompt)
         const sent = this.dispatch(live, message, entry.ref, entry.images, entry.references, false, entry.deliveryAttempt)
         this.flush(live)
         await sent
@@ -581,8 +585,8 @@ export class ChatHost {
     if (changed.length) this.sink.items(stage.conversationId, changed)
   }
 
-  private enqueue(live: Live, text: string, images: readonly ChatImage[], ref: string, references?: ChatReference[], deliveryAttempt?: string): void {
-    this.record(live, { dir: 'queue', at: this.now(), text, ref, deliveryAttempt, ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}) })
+  private enqueue(live: Live, text: string, images: readonly ChatImage[], ref: string, references?: ChatReference[], deliveryAttempt?: string, literalSlashPrompt?: boolean): void {
+    this.record(live, { dir: 'queue', at: this.now(), text, ref, deliveryAttempt, ...(literalSlashPrompt !== undefined ? { literalSlashPrompt } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}) })
     this.pump(live)
     this.flush(live)
   }
@@ -842,7 +846,7 @@ export class ChatHost {
         this.pump(live)
         return
       }
-      void this.dispatch(live, live.driver.send(queued.text, this.files(queued.images), queued.references), queued.ref, queued.images, queued.references, false, queued.deliveryAttempt).catch(ignore)
+      void this.dispatch(live, live.driver.send(queued.text, this.files(queued.images), queued.references, queued.literalSlashPrompt), queued.ref, queued.images, queued.references, false, queued.deliveryAttempt).catch(ignore)
     } catch (error) {
       // Keep the message and its attachments for an explicit retry, including offline sends.
       this.holdQueued(live, queued, queue)

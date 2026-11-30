@@ -3,7 +3,7 @@ import { composeMessage, createRpcClient, Task, type ChatItem, type ChatReferenc
 import { ConversationChat } from '../src/renderer/src/components/ConversationChat'
 import { TaskChat } from '../src/renderer/src/components/TaskChat'
 import { saveComposerDraft } from '../src/renderer/src/composer-drafts'
-import { useChat } from '../src/renderer/src/chat-state'
+import { receiveChatItems, useChat } from '../src/renderer/src/chat-state'
 import { useCore } from '../src/renderer/src/core-store'
 import { backendAccess } from '../src/renderer/src/desktop-bridge'
 import { codexCommands } from '../../core/src/agents/codex/codex-commands'
@@ -17,14 +17,16 @@ const taskId = 'a0000000-0000-4000-8000-000000000025'
 const taskChat = query.has('task')
 const upload = query.get('upload')
 const leading = query.get('leading')
+const resume = query.get('resume')
+const compact = { name: 'compact', description: 'Compact with instructions', argumentHint: '[instructions]' }
 const conversation: Conversation = {
-  id, agent: leading === 'agent-command' ? 'zcode' : 'codex', ...(taskChat ? { taskId } : {}), title: 'Example', titleLocked: true,
-  sessionId: 'session', workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false,
-  createdAt: 0, updatedAt: 0, chat: { turn: upload || leading ? 'idle' : 'running' }
+  id, agent: resume ? 'codearts' : leading === 'agent-command' ? 'zcode' : 'codex', ...(taskChat ? { taskId } : {}), title: 'Example', titleLocked: true,
+  sessionId: resume ? null : 'session', workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false,
+  createdAt: 0, updatedAt: 0, chat: resume ? null : { turn: upload || leading ? 'idle' : 'running' }
 }
 const task = Task.parse({
   id: taskId, title: 'Example task', details: '', status: 'running',
-  repos: [{ path: '/project', worktreePath: null, branch: null }], dependsOn: [], agent: 'codex',
+  repos: [{ path: '/project', worktreePath: null, branch: null }], dependsOn: [], agent: resume ? 'codearts' : 'codex',
   conversationId: id, createdAt: 0, updatedAt: 0
 })
 const image = (key: string) => ({ id: key.repeat(64) + '.png', width: 20, height: 10 })
@@ -54,18 +56,20 @@ const historic: ChatItem = {
   kind: 'user', id: 'u:historical', stageId, revision: 1, at: 1, text: historyText,
   images: [image('c')], ...(richHistory ? { references: historyReferences } : {})
 }
-function items(): ChatItem[] {
+function items(resumed = false): ChatItem[] {
   const withdrawn = localStorage.getItem('withdrawn')
   return [historic, {
-    kind: 'state', id: 'state', stageId, revision: withdrawn ? 2 : 1, at: 2,
-    queue: withdrawn || upload || leading || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
+    kind: 'state', id: 'state', stageId, revision: withdrawn || resumed ? 2 : 1, at: 2,
+    queue: withdrawn || upload || leading || resume || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
     permissionMode: null, model: null, effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, steerable: false,
-    commands: leading === 'agent-command' ? [{ name: 'compact', description: 'Compact with instructions', argumentHint: '[instructions]' }]
+    commands: resume ? ((resume === 'removed') !== resumed ? [compact] : [])
+      : leading === 'agent-command' ? [compact]
       : leading ? codexCommands([{ name: 'simplify', description: 'Simplify code.', path: '/skills/simplify/SKILL.md' }]) : []
   }]
 }
 
 const trace: { method: string; params: unknown }[] = []
+let finishResume: (() => void) | undefined
 let finishWithdrawal: (() => void) | undefined
 let finishUpload: (() => void) | undefined
 if (upload === 'remote-file') {
@@ -103,6 +107,15 @@ const client = createRpcClient((raw) => {
       return
     case 'conversations.watchChat':
       return reply({ items: items(), before: null })
+    case 'conversations.continue':
+    case 'tasks.resumeChat':
+      finishResume = () => {
+        const opened = { ...conversation, sessionId: 'resumed', chat: { turn: 'idle' as const } }
+        receiveChatItems(id, items(true))
+        useCore.setState({ conversations: { [id]: opened } })
+        reply(frame.method === 'tasks.resumeChat' ? task : opened)
+      }
+      return
     case 'conversations.stages':
       return reply([])
     case 'projects.recent':
@@ -125,14 +138,14 @@ const client = createRpcClient((raw) => {
       }))
       return reply({ files: null })
     case 'conversations.send':
-      return reply({ queued: true })
+      return reply(resume ? { ok: true } : { queued: true })
     default:
       return reply({ ok: true })
   }
 })
 const rpc = {
   ...client,
-  features: ['deferred-conversation-start', 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt', ...(upload ? ['pasted-text', 'file-mentions'] : [])],
+  features: [...(query.has('legacy') ? [] : ['deferred-conversation-start']), 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt', ...(upload ? ['pasted-text', 'file-mentions'] : [])],
   close() {}, closed: new Promise<void>(() => {})
 }
 useCore.setState({ rpc, conversations: { [id]: conversation }, tasks: { [taskId]: task }, chatCommands: leading ? [{
@@ -143,11 +156,19 @@ useChat.setState({ [id]: { items: items(), before: null } })
 if (leading === 'literal' || leading === 'command' || leading === 'agent-command') saveComposerDraft(id, {
   text: '', images: [], mentions: [], quotes: [originalQuote]
 })
-if (!leading && !query.has('reopen')) saveComposerDraft(id, {
+if (resume) {
+  const file = '/compact'
+  saveComposerDraft(id, {
+    text: resume === 'reference' ? file + ' now' : '', images: [image('a')],
+    mentions: resume === 'reference' ? [{ start: 0, end: file.length, target: { kind: 'file', path: file, relative: null } }] : [],
+    quotes: [originalQuote]
+  })
+}
+if (!leading && !resume && !query.has('reopen')) saveComposerDraft(id, {
   text: originalText, images: [image('a')], mentions: [reference(originalText, 'original.ts')], quotes: [originalQuote]
 })
 Object.assign(window, {
-  trace, finishWithdrawal: () => finishWithdrawal?.(), coreError: () => useCore.getState().error,
+  trace, finishResume: () => finishResume?.(), finishWithdrawal: () => finishWithdrawal?.(), coreError: () => useCore.getState().error,
   finishUpload: () => {
     if (!finishUpload) throw new Error('No upload is pending')
     finishUpload()

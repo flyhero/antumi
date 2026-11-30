@@ -1,8 +1,17 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
-import type { ChatReference } from '@antumi/protocol'
+import { describe, expect, it, vi } from 'vitest'
+import { composeMessage, type ChatReference } from '@antumi/protocol'
+import { AttachmentStore } from '../../attachment-store'
+import { ConversationService } from '../../conversation-service'
+import { ConversationStore } from '../../conversation-store'
+import { fakeChatDaemon } from '../../fake-chat-agent'
+import { pngBytes } from '../../image-fixtures'
+import { ProjectRegistry } from '../../project-registry'
+import { TaskStore } from '../../task-store'
+import { codearts } from './codearts-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { codeartsDialect } from './codearts-dialect'
 import { CodeartsApiError, CodeartsBridge, type CodeartsApi } from './codearts-bridge'
@@ -151,6 +160,99 @@ describe('CodeArts bridge', () => {
     }
   })
 
+
+  it.each(['steer', 'steer without quote', 'queue now', 'queue after the turn', 'queued with branch note', 'branch with quote', 'branch without quote', 'branch with command'])('dispatches CodeArts chat content through the bridge (%s)', async (route) => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'codearts-dispatch-'))
+    const database = path.join(root, 'antumi.db')
+    const repo = path.join(root, 'project')
+    const tasks = new TaskStore(database)
+    const store = new ConversationStore(database)
+    const projects = new ProjectRegistry(database)
+    const attachmentDir = path.join(root, 'attachments')
+    mkdirSync(attachmentDir)
+    const attachments = new AttachmentStore(attachmentDir)
+    const daemon = fakeChatDaemon()
+    const service = new ConversationService(store, daemon, path.join(root, 'sessions'), () => {}, projects, attachments, null, path.join(root, 'worktrees'))
+    daemon.deliver = (event) => {
+      if (event.event === 'data') service.handleData(event)
+    }
+    const prepare = vi.spyOn(codearts.launch!, 'prepare').mockResolvedValue({})
+    const ready = vi.spyOn(codearts.launch!, 'ready').mockResolvedValue()
+    const { bridge, calls, event, sent } = server([], [{ name: 'compact', template: 'Compact: $ARGUMENTS' }])
+    const sessionId = 'pipe-1'
+    let read = 0
+    const openRequest = async (method: string) => {
+      await expect.poll(() => daemon.written(sessionId).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))).toBe(true)
+      await bridge.receive(daemon.written(sessionId)[read++])
+      for (const frame of sent.splice(0)) daemon.emit(sessionId, frame)
+    }
+    const finish = async (turn: Promise<void>) => {
+      await event('session.idle', { sessionID: 'ses_1' })
+      await turn
+      for (const frame of sent.splice(0)) daemon.emit(sessionId, frame)
+    }
+    try {
+      execFileSync('git', ['init', '-q', '-b', 'main', repo])
+      execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'])
+      execFileSync('git', ['-C', repo, 'branch', 'fixture'])
+      const conversation = await service.create('codearts', [repo], undefined, { deferStart: true })
+      const opening = service.continue(conversation.id)
+      await openRequest('initialize')
+      await openRequest('session/new')
+      const opened = await opening
+      const switched = route.startsWith('branch')
+      const noted = switched || route === 'queued with branch note'
+      const steering = route.startsWith('steer') || route === 'queue now'
+      const command = route === 'branch with command'
+      let previous: Promise<void> | undefined
+      if (switched) await service.switchBranch(opened.id, opened.workspacePath, 'refs/heads/fixture')
+      else {
+        await service.send(opened.id, 'First turn')
+        previous = bridge.receive(daemon.written(sessionId)[read++])
+        await flush()
+        if (noted) service.recordGitChange(opened.id, opened.workspacePath, 'fixture')
+      }
+
+      const file = '/compact'
+      const body = file + ' now'
+      const text = route.endsWith('without quote') || command ? body : composeMessage([{ source: null, text: 'history quote', note: 'my note' }], body)
+      const begin = text.indexOf(file)
+      const target = { kind: 'file' as const, path: file, relative: null }
+      const references: ChatReference[] = command ? [] : [{ start: begin, end: begin + file.length, target }]
+      const photo = await attachments.put(pngBytes(4, 3))
+      const ref = 'selected-root-file'
+      const queued = route.startsWith('queue')
+      await service.send(opened.id, text, [photo.id], queued, steering && !queued, ref, references)
+      if (queued) expect(daemon.written(sessionId)).toHaveLength(read)
+      if (route === 'queue now') await service.sendQueued(opened.id, ref, true)
+      else if (queued) await finish(previous!)
+      const turn = bridge.receive(daemon.written(sessionId)[read++])
+      await flush()
+      if (steering) {
+        await turn
+        await finish(previous!)
+      } else await finish(turn)
+
+      const prefix = noted ? '（我切换了分支：project 现在在分支 fixture。文件已经变了，需要时请重新读。）\n\n' : ''
+      const user = service.chatPage(opened.id).items.find((item) => item.id === 'u:' + ref)
+      expect(user).toMatchObject({ text: prefix + text, images: [{ id: photo.id }] })
+      if (!command) expect(user).toHaveProperty('references', [{ start: begin + prefix.length, end: begin + prefix.length + file.length, target }])
+      const posts = calls.filter((call) => call.path === '/session/ses_1/prompt_async')
+      expect(posts).toHaveLength(switched ? 1 : 2)
+      expect(posts.at(-1)?.body).toMatchObject({ parts: [
+        { type: 'text', text: prefix + (command ? 'Compact: now' : text) },
+        { type: 'file', mime: 'image/png', url: `data:image/png;base64,${Buffer.from(pngBytes(4, 3)).toString('base64')}` }
+      ] })
+    } finally {
+      prepare.mockRestore()
+      ready.mockRestore()
+      projects.close()
+      store.close()
+      tasks.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('sends a prompt without waiting on it, streams its words and thoughts, and answers once the session is idle', async () => {
     const { bridge, event, calls, updates, answer } = server([assistant])
     await bridge.receive(newSession())
@@ -257,6 +359,23 @@ describe('CodeArts bridge', () => {
     expect(answer('load')?.result).toMatchObject({ configOptions: [{ currentValue: 'huaweicloud-maas/glm-5.3' }, { currentValue: 'antumi-auto' }] })
     await bridge.receive({ jsonrpc: '2.0', id: 'gone', method: 'session/load', params: { sessionId: 'ses_gone', cwd: '/work', mcpServers: [] } })
     expect(answer('gone')).toMatchObject({ error: { code: -32002, message: 'Session not found: ses_gone' } })
+  })
+
+  it('announces newly available commands before a resumed session accepts its next prompt', async () => {
+    const { bridge, calls, event, sent } = server([], [{ name: 'compact', template: 'Compact: $ARGUMENTS' }])
+    await bridge.receive({ jsonrpc: '2.0', id: 'resume', method: 'session/load', params: { sessionId: 'ses_1', cwd: '/work', mcpServers: [] } })
+    expect(sent).toMatchObject([
+      { method: 'session/update', params: { update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact' }] } } },
+      { id: 'resume', result: { configOptions: expect.any(Array) } }
+    ])
+    expect(calls.filter((call) => call.path.endsWith('/prompt_async'))).toEqual([])
+    const running = bridge.receive(prompt('/compact now'))
+    await flush()
+    await event('session.idle', { sessionID: 'ses_1' })
+    await running
+    expect(calls.filter((call) => call.path.endsWith('/prompt_async'))).toMatchObject([
+      { body: { parts: [{ type: 'text', text: 'Compact: now' }] } }
+    ])
   })
 
   it('answers a start the server could not make with its reason', async () => {

@@ -365,7 +365,7 @@ describe('phone link ownership', () => {
     await session.disconnect()
   })
 
-  it.each(['cold start', 'computer switch'])('keeps local Codex notices across push registration after %s', async (entry) => {
+  it.each(['cold start', 'computer switch'])('keeps the push path exclusive across registration after %s', async (entry) => {
     const subscription = { endpoint: 'https://push.invalid/test', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
     pushNative.distributor.mockReturnValue('test-distributor')
     pushNative.registration.mockReturnValue(subscription)
@@ -421,22 +421,42 @@ describe('phone link ownership', () => {
       await session.connect(other.key)
       expect(next.pending).toHaveLength(1)
       expect(session.useSession.getState().conversations[running.id]?.chat?.turn).toBe('running')
-      const target = { computer: other.key, pairedAt: other.pairedAt, conversation: running.id }
       next.finish('pending')
       next.finish('pending')
-      expect(notices.show).toHaveBeenCalledExactlyOnceWith(target, 'finished', running.title)
+      expect(notices.show).not.toHaveBeenCalled()
 
       next.pushReply(false)
       await vi.waitFor(() => expect(usePush.getState().state.kind).toBe('failed'))
       next.finish('rejected')
-      expect(notices.show).toHaveBeenCalledTimes(2)
+      expect(notices.show).not.toHaveBeenCalled()
 
       const retry = session.pushTurnedOn()
       next.pushReply(true)
       await retry
       expect(usePush.getState().state.kind).toBe('on')
       next.finish('accepted')
-      expect(notices.show).toHaveBeenCalledTimes(3)
+      expect(notices.show).not.toHaveBeenCalled()
+
+      pushNative.registration.mockReturnValue(null)
+      pushNative.changed({ instance: other.key })
+      next.finish('unregister-pending')
+      expect(notices.show).not.toHaveBeenCalled()
+      next.pushReply(false)
+      next.finish('unregister-rejected')
+      expect(notices.show).not.toHaveBeenCalled()
+      pushNative.changed({ instance: other.key })
+      next.pushReply(true)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      next.finish('unregister-confirmed')
+      next.finish('unregister-confirmed')
+      const target = { computer: other.key, pairedAt: other.pairedAt, conversation: running.id }
+      expect(notices.show).toHaveBeenCalledExactlyOnceWith(target, 'finished', running.title)
+
+      pushNative.registration.mockReturnValue(subscription)
+      pushNative.changed({ instance: other.key })
+      next.finish('replacement-pending')
+      next.pushReply(true)
+      expect(notices.show).toHaveBeenCalledTimes(1)
     } finally {
       await session.disconnect()
     }
@@ -523,7 +543,7 @@ describe('phone link ownership', () => {
     }
   })
 
-  it.each(['first connection', 'reconnect'])('waits for task ownership before telling of a finished turn after %s', async (entry) => {
+  it.each(['first connection', 'reconnect', 'task change', 'task list rejection', 'task change then disconnect', 'ownership in frame before disconnect', 'disconnect before ownership', 'legacy reassignment'])('keeps both observed rounds until task ownership is known after %s', async (entry) => {
     await session.boot()
     session.useSession.setState({ computers: [computer] })
     await session.setConversationAlerts(true)
@@ -537,7 +557,7 @@ describe('phone link ownership', () => {
     const team: Conversation = { ...running, id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', taskId: teamTask, title: 'Coordination' }
     const row = { title: '', details: '', status: 'pending', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0 }
     const teamRow = { ...row, id: teamTask, squadId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }
-    const taskRows = [{ ...row, id: ordinaryTask }, teamRow]
+    const taskRows = [{ ...row, id: ordinaryTask, status: 'running', squadId: null }, teamRow]
     if (entry === 'reconnect') {
       const first = link()
       first.call.mockImplementation(async (method?: string) => method === 'tasks.list' ? [{ id: teamTask }] : [])
@@ -547,16 +567,16 @@ describe('phone link ownership', () => {
       await vi.waitFor(() => expect(session.useSession.getState().status).toBe('offline'))
     }
     const tasksRequested = deferred<number>()
-    const { connection } = link()
+    const { connection, ended } = link()
     const result = (id: number, value: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: value }))
     const rpc = createRpcClient((frame) => {
       const { id, method } = JSON.parse(frame)
       if (method === 'tasks.list') tasksRequested.resolve(id)
       else result(id, method === 'conversations.list' ? [running, team] : [])
     })
-    const finish = (conversation: Conversation) => rpc.receive(JSON.stringify({
+    const finish = (conversation: Conversation, turn = 'turn', ordinaryTask?: boolean) => rpc.receive(JSON.stringify({
       jsonrpc: '2.0', method: 'conversations.changed',
-      params: { conversation: { ...conversation, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: 'turn', state: 'completed' } } }
+      params: { ordinaryTask, conversation: { ...conversation, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: turn, state: 'completed' } } }
     }))
     transport.mockResolvedValueOnce({ ...connection, ...rpc })
     try {
@@ -564,12 +584,66 @@ describe('phone link ownership', () => {
       const taskListId = await tasksRequested.promise
       finish(team)
       finish(running)
+      finish(running, 'second-turn')
+      finish(running, 'second-turn')
       expect(notices.show).not.toHaveBeenCalled()
-      result(taskListId, taskRows)
-      await connecting
-      expect(notices.show).toHaveBeenCalledExactlyOnceWith(
+      if (entry.endsWith('before disconnect') || entry === 'disconnect before ownership') {
+        if (entry === 'ownership in frame before disconnect') {
+          finish(team, 'known-team', false)
+          finish(running, 'known-ordinary', true)
+        }
+        ended.resolve('lost')
+        await vi.waitFor(() => expect(session.useSession.getState().status).toBe('offline'))
+        result(taskListId, taskRows)
+        await connecting
+        const next = link()
+        next.call.mockImplementation(async (method) => method === 'tasks.list' ? taskRows : [])
+        transport.mockResolvedValueOnce(next.connection)
+        await session.connect(computer.key)
+        expect(notices.show).toHaveBeenCalledTimes(entry === 'ownership in frame before disconnect' ? 1 : 0)
+        return
+      }
+      const changeTask = (task: { id: string; status: string; squadId: string | null }) => rpc.receive(JSON.stringify({
+        jsonrpc: '2.0', method: 'tasks.changed', params: { task }
+      }))
+      if (entry === 'legacy reassignment') {
+        changeTask({ ...teamRow, squadId: null })
+        expect(notices.show).not.toHaveBeenCalled()
+        result(taskListId, taskRows)
+        await connecting
+        expect(notices.show).toHaveBeenCalledTimes(2)
+        return
+      }
+      if (entry === 'task list rejection') {
+        rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: taskListId, error: { code: -32603, message: 'list rejected' } }))
+        await connecting
+      }
+      if (entry.startsWith('task')) {
+        changeTask(teamRow)
+        changeTask(taskRows[0]!)
+        expect(notices.show).toHaveBeenCalledTimes(2)
+        finish(running, 'third-turn')
+        expect(notices.show).toHaveBeenCalledTimes(3)
+        if (entry === 'task change then disconnect') {
+          ended.resolve('lost')
+          await vi.waitFor(() => expect(session.useSession.getState().status).toBe('offline'))
+          result(taskListId, taskRows)
+          await connecting
+          expect(notices.show).toHaveBeenCalledTimes(3)
+        } else if (entry !== 'task list rejection') {
+          result(taskListId, [])
+          await connecting
+          finish(running, 'fourth-turn')
+          expect(notices.show).toHaveBeenCalledTimes(4)
+        }
+      } else {
+        result(taskListId, taskRows)
+        await connecting
+        expect(notices.show).toHaveBeenCalledTimes(2)
+      }
+      for (const call of notices.show.mock.calls) expect(call).toEqual([
         { computer: computer.key, pairedAt: computer.pairedAt, conversation: running.id }, 'finished', running.title
-      )
+      ])
     } finally {
       await session.disconnect()
     }

@@ -17,7 +17,7 @@ declare class AntumiAndroidModule extends NativeModule<Events> {
   startConnection(owner: number, channel: string, title: string, body: string): Promise<boolean>
   stopConnection(owner: number): Promise<void>
   canNotify(channel: string): Promise<boolean>
-  showNotice(computer: string, pairedAt: number, conversation: string, channel: string, alert: ConversationAlert, title: string, body: string): Promise<void>
+  showNotice(computer: string, pairedAt: number, conversation: string, channel: string, title: string, body: string): Promise<void>
   clearNotices(computer: string, conversation: string): Promise<void>
   takeNotice(): Promise<NotificationTarget | null>
 }
@@ -62,7 +62,7 @@ export const androidNotices = {
     return native.canNotify(t('conversationAlerts'))
   },
   show(target: NotificationTarget, alert: ConversationAlert, title: string): void {
-    void native?.showNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), alert, title.slice(0, 200) || t('appName'), t(noticeText[alert])).catch(() => {})
+    void native?.showNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), title.slice(0, 200) || t('appName'), t(noticeText[alert])).catch(() => {})
   },
   clear(computer = '', conversation = ''): void {
     void native?.clearNotices?.(computer, conversation).catch(() => {})

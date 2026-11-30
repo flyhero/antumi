@@ -1,7 +1,6 @@
 package app.antumi.android
 
 import android.app.Application
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -19,8 +18,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.shadows.ShadowSystemClock
-import java.time.Duration
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
@@ -50,13 +47,13 @@ class ConversationNoticesTest {
     fun checkingLocalPermissionFirstLeavesThePushChannelForUnifiedPush() {
         assertTrue(notices.allowed("Conversation notifications"))
         assertNull(manager.getNotificationChannel("conversation-alerts"))
-        PushNotifications.show(context, "pc", "other-chat", "waiting", "Push")
+        PushNotifications.show(context, "pc", "chat", "waiting", "Push")
         post("A")
-        val local = manager.activeNotifications.single { it.notification.channelId == "local-conversation-alerts" }.notification.channelId
+        val local = manager.activeNotifications.single { it.tag != null }.notification.channelId
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, manager.getNotificationChannel(local).importance)
         val push = manager.getNotificationChannel("conversation-alerts")
         assertEquals(NotificationManager.IMPORTANCE_HIGH, push.importance)
-        assertEquals("conversation-alerts", manager.activeNotifications.single { it.notification.channelId == "conversation-alerts" }.notification.channelId)
+        assertEquals("conversation-alerts", manager.activeNotifications.single { it.tag == null }.notification.channelId)
     }
 
     @Test
@@ -91,7 +88,7 @@ class ConversationNoticesTest {
         val tapA = postedIntent()
         post("B")
         val tapB = postedIntent()
-        notices.show("other", 8.0, "chat", "Conversation notifications", "finished", "Antumi", "Other")
+        notices.show("other", 8.0, "chat", "Conversation notifications", "Antumi", "Other")
         notices.clear("pc", "chat")
         assertNull(notices.token(tapA))
         assertNull(notices.token(tapB))
@@ -103,7 +100,7 @@ class ConversationNoticesTest {
 
     @Test
     fun replacementHistoryStaysBounded() {
-        notices.show("other", 8.0, "chat", "Conversation notifications", "finished", "Antumi", "Other")
+        notices.show("other", 8.0, "chat", "Conversation notifications", "Antumi", "Other")
         val otherTap = postedIntent()
         repeat(70) { post(it.toString()) }
         assertEquals(2, manager.activeNotifications.size)
@@ -111,49 +108,8 @@ class ConversationNoticesTest {
         assertNotNull(notices.token(otherTap))
     }
 
-    @Test
-    fun localThenPushForTheSameAlertUpdatesOneSlotWithoutRealerting() {
-        post("A")
-        val first = postedIntent()
-        PushNotifications.show(context, "pc", "chat", "finished", "Push")
-        val active = manager.activeNotifications.single().notification
-        assertTrue(active.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-        assertEquals(first, postedIntent())
-        post("Next local turn")
-        assertFalse(manager.activeNotifications.single().notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-    }
-
-    @Test
-    fun pushThenLocalForTheSameAlertUpdatesOneSlotWithoutRealerting() {
-        PushNotifications.show(context, "pc", "chat", "finished", "Push")
-        post("A")
-        val active = manager.activeNotifications.single().notification
-        assertTrue(active.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-        assertNotNull(notices.token(postedIntent()))
-    }
-
-    @Test
-    fun differentAlertAndClearingLocalDoNotSilencePush() {
-        post("A")
-        PushNotifications.show(context, "pc", "chat", "waiting", "Push")
-        notices.clear("pc", "chat")
-        val active = manager.activeNotifications.single().notification
-        assertFalse(active.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-        assertEquals("conversation-alerts", active.channelId)
-    }
-
-    @Test
-    fun aLatePushStillShowsWithoutSilencingTheNextAlert() {
-        post("A")
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(6))
-        PushNotifications.show(context, "pc", "chat", "finished", "Push after the matching window")
-        val active = manager.activeNotifications.single().notification
-        assertEquals("conversation-alerts", active.channelId)
-        assertFalse(active.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
-    }
-
     private fun post(text: String) {
-        notices.show("pc", 7.0, "chat", "Conversation notifications", "finished", "Antumi", text)
+        notices.show("pc", 7.0, "chat", "Conversation notifications", "Antumi", text)
     }
 
     private fun postedIntent(): Intent =

@@ -164,14 +164,6 @@ const mobile = new MobileService(mobileStore, {
   changed: (status) => server?.broadcast('mobile.changed', { status }),
   harmonyPush: harmonyAccount ? harmonyPushSender(harmonyAccount) : null
 })
-// Whether a task is a team's, whose members the phone is told of only when held up.
-const inSquad = (taskId: string) => {
-  try {
-    return Boolean(service.get(taskId).squadId)
-  } catch {
-    return false
-  }
-}
 let awake: ComputerAwakeService | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.
 const pullRequests: { current: PullRequestService | null } = { current: null }
@@ -215,8 +207,11 @@ const conversations = new ConversationService(
     if (event.type === 'deleted') channels?.conversationEnded(event.id)
     if (event.type === 'changed') {
       if (event.conversation.autoInvestigationId) sourceInvestigations?.created(event.conversation.id, event.conversation.createdAt)
-      server?.broadcast('conversations.changed', { conversation: event.conversation })
-      mobile.conversationChanged(event.conversation, inSquad)
+      const { conversation } = event
+      const task = conversation.taskId ? store.get(conversation.taskId) : null
+      const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
+      server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)

@@ -17,12 +17,8 @@ object PushNotifications {
   private const val CHANNEL = "conversation-alerts"
 
   fun show(context: Context, computer: String, conversation: String, alert: String, title: String) {
-    val manager = context.getSystemService(NotificationManager::class.java)
     val chinese = Locale.getDefault().language == "zh"
-    ensureChannel(manager, chinese)
-    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-      manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
+    ensureChannel(context, chinese)
     val link = Uri.parse("antumi://chat?c=${Uri.encode(computer)}&id=${Uri.encode(conversation)}")
     // A fresh task: one left from before, its process gone, would come back with the link that
     // first opened it (a pairing link, say) rather than this one.
@@ -41,7 +37,7 @@ object PushNotifications {
       .build()
     // One per conversation: a newer alert replaces the older. Without the permission, nothing shows.
     try {
-      ConversationNoticeSlot.post(manager, computer, conversation, alert, null, notification)
+      NotificationManagerCompat.from(context).notify(id, notification)
     } catch (_: SecurityException) {
     }
   }
@@ -53,8 +49,9 @@ object PushNotifications {
     else -> if (chinese) "本轮结束了" else "Turn finished"
   }
 
-  private fun ensureChannel(manager: NotificationManager, chinese: Boolean) {
+  private fun ensureChannel(context: Context, chinese: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = context.getSystemService(NotificationManager::class.java)
     val name = if (chinese) "会话提醒" else "Conversation alerts"
     manager.createNotificationChannel(NotificationChannel(CHANNEL, name, NotificationManager.IMPORTANCE_HIGH))
   }

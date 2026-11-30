@@ -1169,7 +1169,8 @@ export const rpcNotifications = {
   'discussions.deleted': DiscussionRef,
   // Posts added or changed; to every connection, as there are few and they are short.
   'discussions.posts': z.object({ discussionId: z.string(), posts: z.array(DiscussionPost) }),
-  'conversations.changed': z.object({ conversation: Conversation }),
+  // Task ownership as of the change. Older cores leave it out.
+  'conversations.changed': z.object({ conversation: Conversation, ordinaryTask: z.boolean().optional() }),
   'conversations.deleted': ConversationRef,
   // A conversation's to-dos as they now stand; to every connection, as they are few and short.
   'todos.changed': z.object({ conversationId: z.string(), groups: TodoList }),

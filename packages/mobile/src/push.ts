@@ -33,6 +33,15 @@ export type PushState = { kind: 'off' } | { kind: 'pending' } | { kind: 'on'; co
 export const usePush = create<{ state: PushState }>()(() => ({ state: native?.distributor() ? { kind: 'pending' } : { kind: 'off' } }))
 
 let pushRequest: { computerKey: string } | null = null
+const withoutSubscription = new WeakSet<MobileConnection>()
+
+export function pushOwnsAlert(link: MobileConnection, computerKey: string, finished: boolean): boolean {
+  if (!native?.distributor() || !link.welcome.features.includes('mobile-push')) return false
+  // Registering or having an endpoint says nothing about any individual delivery.
+  if (finished) return !withoutSubscription.has(link)
+  const current = registration(computerKey)
+  return current !== null && !('failed' in current)
+}
 
 export function pushAvailable(): boolean {
   return native !== null
@@ -77,6 +86,7 @@ export async function syncPush(link: MobileConnection, computerKey: string, regi
   const active = () => isCurrent() && pushRequest === request && native.distributor() === distributor
   const current = registration(computerKey)
   if (current && !('failed' in current)) {
+    withoutSubscription.delete(link)
     usePush.setState({ state: { kind: 'pending' } })
     const sameEndpoint = () => {
       const latest = registration(computerKey)
@@ -94,7 +104,10 @@ export async function syncPush(link: MobileConnection, computerKey: string, regi
   if (current && (!register || current.failed === 'ACTION_REQUIRED')) return usePush.setState({ state: { kind: 'failed', reason: current.failed } })
   usePush.setState({ state: { kind: 'pending' } })
   if (!register) {
+    // The distributor has unregistered this instance. Only the core's acknowledgement
+    // establishes that subsequent live turns cannot also start a push on this link.
     await link.call('mobile.setPush', { subscription: null })
+    if (active() && registration(computerKey) === null) withoutSubscription.add(link)
     return
   }
   const { key } = await link.call('mobile.pushKey', {})

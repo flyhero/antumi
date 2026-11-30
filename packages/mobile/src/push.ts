@@ -26,12 +26,11 @@ type Native = {
 // Absent on iOS, and from a build made before the module.
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('AntumiPush') : null
 
-// For the computer connected to: on, waiting on the distributor, failed with its reason, off, or
-// unsupported by that computer's core.
-export type PushState = { kind: 'off' } | { kind: 'pending' } | { kind: 'on' } | { kind: 'failed'; reason: string } | { kind: 'unsupported' }
+// Pushes are on only once the connected computer has saved this phone's subscription.
+export type PushState = { kind: 'off' } | { kind: 'pending' } | { kind: 'on'; computerKey: string } | { kind: 'failed'; reason: string } | { kind: 'unsupported' }
 
-// Until a computer connects, on is as far as the phone knows.
-export const usePush = create<{ state: PushState }>()(() => ({ state: native?.distributor() ? { kind: 'on' } : { kind: 'off' } }))
+// Picking a distributor is only the first step. Each computer must accept its subscription.
+export const usePush = create<{ state: PushState }>()(() => ({ state: native?.distributor() ? { kind: 'pending' } : { kind: 'off' } }))
 
 export function pushAvailable(): boolean {
   return native !== null
@@ -69,15 +68,21 @@ export async function syncPush(link: MobileConnection, computerKey: string, regi
   if (!native) return
   if (!native.distributor()) return usePush.setState({ state: { kind: 'off' } })
   if (!link.welcome.features.includes('mobile-push')) return usePush.setState({ state: { kind: 'unsupported' } })
+  const state = usePush.getState().state
+  if (state.kind === 'on' && state.computerKey !== computerKey) usePush.setState({ state: { kind: 'pending' } })
   const current = registration(computerKey)
   if (current && !('failed' in current)) {
-    await link.call('mobile.setPush', { subscription: current })
-    if (isCurrent()) usePush.setState({ state: { kind: 'on' } })
+    try {
+      await link.call('mobile.setPush', { subscription: current })
+      if (isCurrent() && native.distributor()) usePush.setState({ state: { kind: 'on', computerKey } })
+    } catch {
+      if (isCurrent() && native.distributor()) usePush.setState({ state: { kind: 'failed', reason: 'REGISTRATION_REJECTED' } })
+    }
     return
   }
   if (current && (!register || current.failed === 'ACTION_REQUIRED')) return usePush.setState({ state: { kind: 'failed', reason: current.failed } })
-  if (!register) return
   usePush.setState({ state: { kind: 'pending' } })
+  if (!register) return
   const { key } = await link.call('mobile.pushKey', {})
   if (isCurrent()) native.register(computerKey, key)
 }
@@ -85,6 +90,10 @@ export async function syncPush(link: MobileConnection, computerKey: string, regi
 // A computer unpaired or that revoked this phone: its registration goes too.
 export function forgetPush(computerKey: string): void {
   native?.unregister(computerKey)
+  const state = usePush.getState().state
+  if (state.kind === 'on' && state.computerKey === computerKey) {
+    usePush.setState({ state: native?.distributor() ? { kind: 'pending' } : { kind: 'off' } })
+  }
 }
 
 export function onPushChanged(listener: (computerKey: string) => void): () => void {

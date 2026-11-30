@@ -588,15 +588,17 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     retryLater(computer.key)
   })
   scheduleProbe(link)
+  void syncPush(link, computer.key, true, () => connection === link).catch(() => {})
   await refresh()
-  if (connection === link) void syncPush(link, computer.key, true, () => connection === link).catch(() => {})
 }
 
 // What the phone tells of itself while linked, by the rule the desktop and pushes follow; not while
 // this computer pushes to the phone, which tells of the same, nor of the conversation on screen.
 function alertLocally(computer: Computer, before: Conversation | undefined, conversation: Conversation): void {
   const { settings, tasks } = useSession.getState()
-  if (!settings.conversationAlerts || usePush.getState().state.kind === 'on' || conversationOnScreen() === conversation.id) return
+  if (!settings.conversationAlerts || conversationOnScreen() === conversation.id) return
+  const push = usePush.getState().state
+  if (push.kind === 'on' && push.computerKey === computer.key) return
   const alert = conversationAlert(before, conversation, (taskId) => Boolean(tasks[taskId]?.squadId))
   if (alert) androidNotices.show({ computer: computer.key, pairedAt: computer.pairedAt, conversation: conversation.id }, alert, conversation.title)
 }

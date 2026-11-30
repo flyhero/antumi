@@ -23,7 +23,7 @@ const notices = vi.hoisted(() => ({
 }))
 const pushNative = vi.hoisted(() => ({
   distributor: vi.fn((): string | null => null),
-  registration: vi.fn(() => null),
+  registration: vi.fn((): Record<string, unknown> | null => null),
   register: vi.fn(),
   unregister: vi.fn(),
   setOnScreen: vi.fn(),
@@ -78,6 +78,7 @@ beforeEach(async () => {
   vi.clearAllMocks()
   transport.mockReset()
   pushNative.distributor.mockReset()
+  pushNative.registration.mockReset()
   app.listeners.clear()
   app.currentState = 'active'
   native.later.mockImplementation((callback: () => void, delay: number) => {
@@ -350,7 +351,7 @@ describe('phone link ownership', () => {
     changed(build, 'running')
     changed(build, 'idle')
 
-    push.usePush.setState({ state: { kind: 'on' } })
+    push.usePush.setState({ state: { kind: 'on', computerKey: computer.key } })
     changed(docs, 'running')
     changed(docs, 'awaiting')
     push.usePush.setState({ state: { kind: 'off' } })
@@ -362,6 +363,83 @@ describe('phone link ownership', () => {
     expect(notices.show.mock.calls.map(([target, alert, title]) => [target.conversation, alert, title]))
       .toEqual([[build.id, 'finished', 'Fix the build'], [docs.id, 'waiting', 'Write docs']])
     await session.disconnect()
+  })
+
+  it.each(['cold start', 'computer switch'])('keeps local Codex notices until this computer accepts push registration after %s', async (entry) => {
+    const subscription = { endpoint: 'https://push.invalid/test', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
+    pushNative.distributor.mockReturnValue('test-distributor')
+    pushNative.registration.mockReturnValue(subscription)
+    vi.resetModules()
+    app.listeners.clear()
+    session = await import('./session')
+    const { usePush } = await import('./push')
+    await session.boot()
+    const other = { ...computer, key: otherKey }
+    session.useSession.setState({ computers: [computer, other] })
+    await session.setConversationAlerts(true)
+
+    const running: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Codex reply', titleLocked: false, agent: 'codex', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
+      chat: { turn: 'running' }, lastTurn: null
+    }
+    function pushLink() {
+      const pending: number[] = []
+      const { connection } = link()
+      connection.welcome.serverVersion = '0.22.2'
+      connection.welcome.features.push('mobile-push')
+      const rpc = createRpcClient((frame) => {
+        const { id, method } = JSON.parse(frame)
+        if (method === 'mobile.setPush') pending.push(id)
+        else rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'conversations.list' ? [running] : [] }))
+      })
+      function pushReply(accepted: boolean) {
+        const id = pending.shift()
+        expect(id).toBeDefined()
+        rpc.receive(JSON.stringify(accepted
+          ? { jsonrpc: '2.0', id, result: { ok: true } }
+          : { jsonrpc: '2.0', id, error: { code: -32603, message: 'registration refused' } }))
+      }
+      const finish = (id: string) => rpc.receive(JSON.stringify({
+        jsonrpc: '2.0', method: 'conversations.changed',
+        params: { conversation: { ...running, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id, state: 'completed' } } }
+      }))
+      return { connection: { ...connection, ...rpc }, finish, pending, pushReply }
+    }
+
+    try {
+      if (entry === 'computer switch') {
+        const first = pushLink()
+        transport.mockResolvedValueOnce(first.connection)
+        await session.connect(computer.key)
+        first.pushReply(true)
+        await vi.waitFor(() => expect(usePush.getState().state.kind).toBe('on'))
+      }
+
+      const next = pushLink()
+      transport.mockResolvedValueOnce(next.connection)
+      await session.connect(other.key)
+      expect(next.pending).toHaveLength(1)
+      expect(session.useSession.getState().conversations[running.id]?.chat?.turn).toBe('running')
+      const target = { computer: other.key, pairedAt: other.pairedAt, conversation: running.id }
+      next.finish('pending')
+      next.finish('pending')
+      expect(notices.show).toHaveBeenCalledExactlyOnceWith(target, 'finished', running.title)
+
+      next.pushReply(false)
+      await vi.waitFor(() => expect(usePush.getState().state.kind).toBe('failed'))
+      next.finish('rejected')
+      expect(notices.show).toHaveBeenCalledTimes(2)
+
+      const retry = session.pushTurnedOn()
+      next.pushReply(true)
+      await retry
+      expect(usePush.getState().state.kind).toBe('on')
+      next.finish('accepted')
+      expect(notices.show).toHaveBeenCalledTimes(2)
+    } finally {
+      await session.disconnect()
+    }
   })
 
   it.each(['replies', 'times out'])('closes only the forgotten link when push unregister %s during a pending save', async (outcome) => {

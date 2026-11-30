@@ -65,6 +65,7 @@ export function SettingsScreen({ app }: { app: boolean }) {
   const background = useSession((s) => s.backgroundState)
   const pushState = usePush((s) => s.state)
   const current = useSession(computerOf)
+  const alertsByPush = pushState.kind === 'on' && pushState.computerKey === current?.key
   const computer = app ? null : current
   const backgroundText = background === 'running' ? t('backgroundRunning') : background === 'starting' ? t('backgroundStarting')
     : background === 'failed' ? t('backgroundFailed') : t('backgroundStopped')
@@ -129,7 +130,7 @@ export function SettingsScreen({ app }: { app: boolean }) {
       {androidNotices.available ? (
         <ListGroup>
           <ListRow leading={<RowIcon icon={Bell} />} title={t('conversationAlerts')}
-            subtitle={!settings.conversationAlerts ? null : noticesAllowed === false ? t('noticesBlocked') : pushState.kind === 'on' ? t('alertsByPush') : null} chevron={false}
+            subtitle={!settings.conversationAlerts ? null : noticesAllowed === false ? t('noticesBlocked') : alertsByPush ? t('alertsByPush') : null} chevron={false}
             trailing={<Switch accessibilityLabel={t('conversationAlerts')} value={settings.conversationAlerts} onValueChange={toggleNotices} trackColor={{ true: theme.accent, false: theme.sunken }} />} />
           {settings.conversationAlerts && noticesAllowed === false ? (
             <ListRow title={t('systemNotificationSettings')} onPress={() => void Linking.openSettings()} />

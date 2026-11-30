@@ -1,0 +1,98 @@
+import { createRoot } from 'react-dom/client'
+import { composeMessage, createRpcClient, Task, type ChatItem, type ChatReference, type ChatQueued, type Conversation } from '@antumi/protocol'
+import { ConversationChat } from '../src/renderer/src/components/ConversationChat'
+import { TaskChat } from '../src/renderer/src/components/TaskChat'
+import { saveComposerDraft } from '../src/renderer/src/composer-drafts'
+import { useChat } from '../src/renderer/src/chat-state'
+import { useCore } from '../src/renderer/src/core-store'
+import '../src/renderer/src/styles.css'
+
+const query = new URLSearchParams(location.search)
+const id = 'a0000000-0000-4000-8000-000000000021'
+const stageId = 'a0000000-0000-4000-8000-000000000022'
+const queueRef = 'a0000000-0000-4000-8000-000000000024'
+const taskId = 'a0000000-0000-4000-8000-000000000025'
+const taskChat = query.has('task')
+const conversation: Conversation = {
+  id, agent: 'codex', ...(taskChat ? { taskId } : {}), title: 'Example', titleLocked: true,
+  sessionId: 'session', workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false,
+  createdAt: 0, updatedAt: 0, chat: { turn: 'running' }
+}
+const task = Task.parse({
+  id: taskId, title: 'Example task', details: '', status: 'running',
+  repos: [{ path: '/project', worktreePath: null, branch: null }], dependsOn: [], agent: 'codex',
+  conversationId: id, createdAt: 0, updatedAt: 0
+})
+const image = (key: string) => ({ id: key.repeat(64) + '.png', width: 20, height: 10 })
+function reference(text: string, name: string): ChatReference {
+  const start = text.indexOf(name)
+  return { start, end: start + name.length, target: { kind: 'file', path: '/project/' + name, relative: name } }
+}
+const originalText = 'original draft original.ts'
+const originalQuote = { id: 'original-quote', text: 'original quote', note: 'original note', source: null }
+const queuedText = composeMessage([{ text: 'queued quote', note: 'queued note', source: null }], 'queued file.ts')
+const queue: ChatQueued = {
+  ref: queueRef, text: queuedText, images: [image('b')], references: [reference(queuedText, 'file.ts')], held: false
+}
+const richHistory = query.has('rich')
+const historyText = richHistory
+  ? composeMessage([{ text: 'history quote', note: 'history note', source: null }], 'historical prompt history.ts')
+  : 'historical prompt'
+const historic: ChatItem = {
+  kind: 'user', id: 'u:historical', stageId, revision: 1, at: 1, text: historyText,
+  images: [image('c')], ...(richHistory ? { references: [reference(historyText, 'history.ts')] } : {})
+}
+function items(): ChatItem[] {
+  const withdrawn = localStorage.getItem('withdrawn')
+  return [historic, {
+    kind: 'state', id: 'state', stageId, revision: withdrawn ? 2 : 1, at: 2,
+    queue: withdrawn || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
+    permissionMode: null, model: null, effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, steerable: false, commands: []
+  }]
+}
+
+const trace: { method: string; params: unknown }[] = []
+let finishWithdrawal: (() => void) | undefined
+const client = createRpcClient((raw) => {
+  const frame = JSON.parse(raw)
+  trace.push({ method: frame.method, params: frame.params })
+  const reply = (result: unknown) => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result }))
+  switch (frame.method) {
+    case 'conversations.watchChat':
+      return reply({ items: items(), before: null })
+    case 'conversations.stages':
+      return reply([])
+    case 'conversations.cancelQueued': {
+      const withdrawn = localStorage.getItem('withdrawn')
+      localStorage.setItem('withdrawn', 'yes')
+      useChat.setState({ [id]: { items: items(), before: null } })
+      if (withdrawn) return reply({ ok: true })
+      finishWithdrawal = () => reply({ ok: true })
+      return
+    }
+    case 'conversations.rewindCheck':
+      return reply({ inPlace: true, reason: null, files: false, preview: null })
+    case 'conversations.rewind':
+      if (query.get('resolution') === 'unknown') return client.failAll(new Error('fixture connection closed before rewind reply'))
+      if (query.get('resolution') === 'rejected') return client.receive(JSON.stringify({
+        jsonrpc: '2.0', id: frame.id, error: { code: -32000, message: 'fixture rewind rejected', data: { reason: 'rewind-unsupported' } }
+      }))
+      return reply({ files: null })
+    case 'conversations.send':
+      return reply({ queued: true })
+    default:
+      return reply({ ok: true })
+  }
+})
+const rpc = {
+  ...client,
+  features: ['deferred-conversation-start', 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt'],
+  close() {}, closed: new Promise<void>(() => {})
+}
+useCore.setState({ rpc, conversations: { [id]: conversation }, tasks: { [taskId]: task } })
+useChat.setState({ [id]: { items: items(), before: null } })
+if (!query.has('reopen')) saveComposerDraft(id, {
+  text: originalText, images: [image('a')], mentions: [reference(originalText, 'original.ts')], quotes: [originalQuote]
+})
+Object.assign(window, { trace, finishWithdrawal: () => finishWithdrawal?.(), coreError: () => useCore.getState().error })
+createRoot(document.getElementById('root')!).render(taskChat ? <TaskChat taskId={taskId} /> : <ConversationChat conversation={conversation} />)

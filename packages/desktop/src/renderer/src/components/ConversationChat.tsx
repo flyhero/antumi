@@ -201,9 +201,10 @@ function ForkButton({ item }: { item: ChatItem }) {
 
 // Edits the message where it is, the chat going on from it with the new text in its place, or,
 // where that cannot be, forks before it.
-function EditButton({ item }: { item: UserItem }) {
+function EditButton({ conversationId, item }: { conversationId: string; item: UserItem }) {
   const surface = useChatSurface()
-  if (!surface.edit) return null
+  const editing = useMessageEdit(conversationId)
+  if (!surface.edit || editing) return null
   return (
     <button type="button" className="copy-button fork-button" aria-label={t('ConversationChat.editMessageTooltip')} data-tooltip={t('ConversationChat.editMessageTooltip')} onClick={() => surface.edit?.(item)}>
       <PencilIcon />
@@ -240,7 +241,7 @@ function UserMessageFooter({ conversationId, item }: { conversationId: string; i
       {(saidText(item.text) || item.images.length > 0) && <EditInComposerButton conversationId={conversationId} message={item} />}
       <span className="chat-user-secondary-actions">
         {saidText(item.text) && <CopyButton text={withoutQuoteMarkers(saidText(item.text))} label={t('ConversationChat.copyMessage')} />}
-        <EditButton item={item} />
+        <EditButton conversationId={conversationId} item={item} />
         <ForkButton item={item} />
       </span>
     </div>

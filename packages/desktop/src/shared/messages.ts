@@ -134,6 +134,22 @@ export const MESSAGES = {
   "ChatDelivery.hideDetails": { zh: "收起详情", en: "Hide details" },
   "ChatDelivery.uncertain": { zh: "提交结果待确认，消息可能已经送达。请先检查本轮输出，再决定是否重新发送。", en: "Delivery is unconfirmed; the message may have reached the agent. Check this turn before sending it again." },
   "ChatDelivery.editAndSend": { zh: "编辑后发送", en: "Edit to send" },
+  "ChatDelivery.editImagesFull": {
+    "zh": "当前草稿没有足够的图片位置。移除几张图片或发出当前草稿后，可继续编辑原消息。",
+    "en": "There is not enough room for the images in this draft. Remove some images or send this draft before editing the original message."
+  },
+  "ChatDelivery.editStorageUnavailable": {
+    "zh": "无法保存编辑草稿，已保留原消息。",
+    "en": "The draft could not be saved. The original message was kept."
+  },
+  "ChatDelivery.recoverQueuedEdit": {
+    "zh": "恢复排队编辑：{message}",
+    "en": "Recover queued edit: {message}"
+  },
+  "ChatDelivery.unlockInput": {
+    "zh": "解除输入锁定",
+    "en": "Unlock input"
+  },
   "ChatDelivery.syncStatus": { zh: "同步发送状态", en: "Sync delivery status" },
   "ChatDelivery.removeLocal": { zh: "移除本地记录", en: "Remove local record" },
   "ChatDelivery.removeLocalHint": { zh: "仅移除这条本地发送记录，不会停止或撤销 Agent 的执行", en: "Only removes this local delivery record; it does not stop or undo the agent's work." },

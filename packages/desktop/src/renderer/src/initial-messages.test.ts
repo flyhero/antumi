@@ -1,7 +1,7 @@
 import { useProjectTrust } from './project-trust'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createRpcClient, RpcRequest, type ChatImage, type ChatReference, type Conversation, type RpcConnection } from '@antumi/protocol'
-import { acknowledgeInitialMessage, keepInitialMessage, restoredInitialMessages, sendInitialMessage, useInitialMessages } from './initial-messages'
+import { acknowledgeInitialMessage, keepInitialMessage, releaseInitialMessage, restoredInitialMessages, sendInitialMessage, useInitialMessages } from './initial-messages'
 
 const id = 'd964b86b-6a8c-4e23-9b79-dff4fdb4a3ad'
 const image: ChatImage = { id: `${'a'.repeat(64)}.png`, width: 4, height: 3 }
@@ -143,6 +143,28 @@ describe('initial message delivery', () => {
     reply(2, { ok: true })
     await retry
     expect(restored[id]).toMatchObject({ phase: 'failed', uncertain: true, images: [image] })
+  })
+
+  it('does not reuse a prior undelivered receipt for a new attempt after reload', async () => {
+    const { rpc, reply } = connection()
+    keepInitialMessage(id, 'keep the same ref', [image])
+    const message = useInitialMessages.getState()[id]!
+    const receipt = { kind: 'user' as const, stageId: 'old', id: `u:${message.ref}`, revision: 0, at: 0, text: message.text, images: [image], delivery: 'undelivered' as const }
+    useInitialMessages.setState({ [id]: { ...message, phase: 'failed', uncertain: true } })
+    acknowledgeInitialMessage(id, [receipt])
+    expect(useInitialMessages.getState()[id]?.uncertain).toBe(false)
+    const retry = sendInitialMessage(id, rpc)
+    reply(0, conversation)
+    await settle()
+    rpc.failAll(new Error('connection closed'))
+    await retry
+    useInitialMessages.setState(restoredInitialMessages(JSON.stringify(useInitialMessages.getState())), true)
+    acknowledgeInitialMessage(id, [receipt])
+    expect(useInitialMessages.getState()[id]?.uncertain).toBe(true)
+    releaseInitialMessage(id, message.ref)
+    expect(useInitialMessages.getState()[id]).toMatchObject({ ref: message.ref, text: message.text, images: [image], released: true })
+    acknowledgeInitialMessage(id, [receipt, { ...receipt, stageId: 'new' }])
+    expect(useInitialMessages.getState()[id]?.uncertain).toBe(false)
   })
 
   it('restores interrupted delivery for manual retry, including images', () => {

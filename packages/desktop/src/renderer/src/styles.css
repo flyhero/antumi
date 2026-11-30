@@ -7157,6 +7157,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-user-delivery[data-uncertain] .chat-user-delivery-label { color: var(--warning); }
 .chat-user-delivery .link-button { flex-shrink: 0; margin: 0; font: inherit; white-space: nowrap; text-decoration: none; }
 .chat-user-delivery .link-button:hover { text-decoration: underline; }
+.chat-user-footer .link-button:focus-visible,
+.chat-user-delivery .link-button:focus-visible,
+.chat-queued-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .chat-user-delivery .chat-user-delivery-secondary { color: var(--text-muted); }
 .chat-user-delivery-details { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: fit-content; max-width: min(100%, 560px); padding: 8px 12px; border-radius: var(--radius-sm); background: var(--fill); color: var(--text-muted); text-align: left; }
 .chat-user-delivery-details p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -7915,7 +7918,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-divider::before,
 .chat-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .chat-notice[data-level='error'] { color: var(--danger); }
-.chat-initial-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chat-initial-error { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .chat-initial-error .button { flex-shrink: 0; }
 
 /* While the chat is read: rows in the shape of messages and replies. */
@@ -9035,6 +9038,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-queued-actions { flex: none; display: flex; gap: 2px; }
 .chat-queued-action { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-muted); cursor: pointer; }
 .chat-queued-action:hover:not(:disabled), .chat-queued-action:focus-visible { background: var(--fill-2); color: var(--text); }
+.chat-queued-recover { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-queued-action:disabled { opacity: .35; cursor: default; }
 .chat-queued-action svg { width: 14px; height: 14px; }
 .chat-queue .link-button { margin-left: 0; }

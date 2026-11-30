@@ -13,7 +13,9 @@ const InitialMessage = z.object({
   at: z.number(),
   phase: z.enum(['starting', 'sending', 'failed']),
   error: z.string().nullable(),
-  uncertain: z.boolean().optional()
+  uncertain: z.boolean().optional(),
+  released: z.boolean().optional(),
+  undeliveredStage: z.string().optional()
 })
 export type InitialMessage = z.infer<typeof InitialMessage>
 const Messages = z.record(z.string(), InitialMessage)
@@ -53,18 +55,23 @@ function discard(id: string): void {
 export function acknowledgeInitialMessage(id: string, items: readonly ChatItem[]): void {
   const message = useInitialMessages.getState()[id]
   if (!message) return
-  const user = items.find((item) => item.kind === 'user' && item.id === `u:${message.ref}`)
+  const user = items.findLast((item) => item.kind === 'user' && item.id === `u:${message.ref}`)
   if (user?.kind !== 'user') return
-  if (user.delivery === 'undelivered' && message.phase === 'failed') {
-    if (message.uncertain) useInitialMessages.setState({ [id]: { ...message, uncertain: false, error: t('ChatDelivery.notSent') } })
-  } else if (user.delivery === 'submitted' || (!message.uncertain && message.phase !== 'sending')) discard(id)
+  if (user.delivery === 'undelivered' && message.phase === 'failed' && user.stageId !== message.undeliveredStage) {
+    useInitialMessages.setState({ [id]: { ...message, uncertain: false, undeliveredStage: user.stageId, error: t('ChatDelivery.notSent') } })
+  } else if (user.delivery === 'submitted') discard(id)
 }
 
-export function takeFailedInitialMessage(id: string): InitialMessage | null {
+export function releaseInitialMessage(id: string, ref: string): void {
   const message = useInitialMessages.getState()[id]
-  if (!message || message.phase !== 'failed' || message.uncertain) return null
-  discard(id)
-  return message
+  if (message?.ref === ref && message.phase === 'failed') {
+    useInitialMessages.setState({ [id]: { ...message, released: true } })
+  }
+}
+
+export function discardFailedInitialMessage(id: string, ref: string): void {
+  const message = useInitialMessages.getState()[id]
+  if (message?.ref === ref && message.phase === 'failed' && !message.uncertain) discard(id)
 }
 
 // Delivery belongs to the message, so leaving its page cannot start it again.

@@ -1,0 +1,43 @@
+import { RpcError, type ChatQueued, type RpcConnection } from '@antumi/protocol'
+import { forgetQueuedEdit, queueEditsOf, rememberQueuedEdit } from './composer-drafts'
+import { canEditInComposer, editInComposer } from './composer-insertions'
+import { perform, useCore } from './core-store'
+import { t } from './i18n'
+
+const recovering = new Map<string, Promise<boolean>>()
+
+export function beginQueuedEdit(id: string, entry: ChatQueued): Promise<boolean> {
+  if (!canEditInComposer(id, entry)) return Promise.resolve(false)
+  if (!rememberQueuedEdit(id, entry)) {
+    useCore.setState({ error: t('ChatDelivery.editStorageUnavailable') })
+    return Promise.resolve(false)
+  }
+  return recoverQueuedEdit(id, entry.ref)
+}
+
+export function recoverQueuedEdits(id: string): void {
+  for (const { ref } of queueEditsOf(id)) void recoverQueuedEdit(id, ref)
+}
+
+export function queueEditConnection(rpc: RpcConnection | null): RpcConnection | null {
+  return rpc?.features.includes('chat-queue-edit-receipt') ? rpc : null
+}
+
+export function recoverQueuedEdit(id: string, ref: string): Promise<boolean> {
+  const entry = queueEditsOf(id).find((pending) => pending.ref === ref)
+  if (!entry || !queueEditConnection(useCore.getState().rpc)) return Promise.resolve(false)
+  const key = `${id}:${ref}`
+  const current = recovering.get(key)
+  if (current) return current
+  const recovery = perform(async (rpc) => {
+    try {
+      await rpc.call('conversations.cancelQueued', { id, ref, requireQueued: true })
+    } catch (error) {
+      if (error instanceof RpcError && error.reason === 'chat-nothing-queued') forgetQueuedEdit(id, ref)
+      throw error
+    }
+    return editInComposer(id, entry, ref)
+  }).then((restored) => Boolean(restored)).finally(() => recovering.delete(key))
+  recovering.set(key, recovery)
+  return recovery
+}

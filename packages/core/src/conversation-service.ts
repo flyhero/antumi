@@ -2443,6 +2443,11 @@ export class ConversationService {
 
   cancelQueued(id: string, ref?: string, requireQueued = false): void {
     this.get(id)
+    if (requireQueued && ref && this.store.stages(id).some((stage) => ChatLog.of(this.sessionsRoot, id, stage.id)
+      .read().records.some((record) => record.dir === 'queue' && record.ref === ref && record.edit))) return
+    if (requireQueued && this.chats.activity(id) === null) {
+      throw new Rejection('chat-nothing-queued', 'the message is no longer waiting in the queue')
+    }
     this.chats.cancelQueued(id, ref, requireQueued)
   }
 
@@ -2689,45 +2694,82 @@ export class ConversationService {
     await this.chats.stopBackground(id, itemId)
   }
 
-  async retryTurn(id: string, stageId: string, itemId: string, restartTask?: () => Promise<unknown>): Promise<void> {
+  async retryTurn(id: string, stageId: string, itemId: string, task?: { resume: () => Promise<unknown>; checkSend: () => void }, syncOnly = false): Promise<void> {
     await this.serially(id, async () => {
       const conversation = this.get(id)
       const { agent } = conversation
       const stage = this.store.stages(id).find((candidate) => candidate.id === stageId)
       if (!stage) throw new Rejection('stage-not-found', `no chat stage ${stageId}`)
-      const notice = this.chats.items(this.chatStage(conversation, stage)).find((item) => item.id === itemId)
+      const origin = this.chatStage(conversation, stage)
+      const log = ChatLog.of(this.sessionsRoot, id, stageId)
+      const attempt = log.read().records.findLast((record) => record.dir === 'retry' && record.noticeId === itemId)
+      const items = this.chats.items(origin)
+      const notice = items.find((item) => item.id === itemId)
+      const confirmed = () => this.chats.updateNotice(origin, {
+        dir: 'note', at: Date.now(), id: itemId, level: 'info', text: '这条消息已在重新连接后送达。', action: null
+      })
+      if (attempt?.dir === 'retry') {
+        const delivery = this.delegationReceipt(id, attempt.ref)
+        if (delivery === 'submitted') {
+          if (notice?.kind === 'notice' && notice.action) confirmed()
+          return
+        }
+        if (delivery === 'uncertain') {
+          throw new Rejection('delivery-uncertain', '重试消息的提交结果尚未确认，请查看本轮输出。')
+        }
+      }
       if (notice?.kind !== 'notice' || notice.action?.kind !== 'retryTurn') {
         throw new Rejection('chat-item-not-found', `no retry action ${itemId}`)
       }
-      const user = this.chats.items(this.chatStage(conversation, stage)).find((item) => item.id === notice.action?.userItemId)
-      if (user?.kind !== 'user') throw new Rejection('chat-item-not-found', 'the message to retry is no longer available')
-      const ref = user.id.slice(2)
-      const undelivered = this.chats.undelivered(this.chatStage(conversation, stage), ref)
-      if (!adapterOf(agent).turns?.retryByRestart && !undelivered) throw new Rejection('chat-option-invalid', `${agent} turns cannot reconnect this way`)
-      if (undelivered && this.sentRef(id, ref, 0)) {
-        this.chats.updateNotice(this.chatStage(conversation, stage), { dir: 'note', at: Date.now(), id: notice.id, level: 'info', text: '这条消息已在重新连接后送达。', action: null })
+      const action = notice.action
+      if (syncOnly) {
+        if (action.sync) this.chats.updateNotice(origin, {
+          dir: 'note', at: Date.now(), id: notice.id, level: 'warning',
+          text: '重试消息未送达，可以再次重试。', action: { kind: 'retryTurn', userItemId: action.userItemId }
+        })
         return
       }
+      const user = items.find((item) => item.id === action.userItemId)
+      if (user?.kind !== 'user') throw new Rejection('chat-item-not-found', 'the message to retry is no longer available')
+      const ref = user.id.slice(2)
+      const undelivered = this.chats.undelivered(origin, ref)
+      if (!adapterOf(agent).turns?.retryByRestart && !undelivered) throw new Rejection('chat-option-invalid', `${agent} turns cannot reconnect this way`)
+      if (undelivered) {
+        const delivery = this.delegationReceipt(id, ref)
+        if (delivery === 'submitted') {
+          confirmed()
+          return
+        }
+        if (delivery === 'uncertain') throw new Rejection('delivery-uncertain', '重试消息的提交结果尚未确认，请查看本轮输出。')
+      }
+      this.writable(id)
+      if (conversation.taskId && !task) throw new Rejection('task-conversation')
 
-      // Offered while the turn was still silent: stopped first, if it still is.
+      // A notice owns one attempt, including across stops and restarts of core.
+      const attemptRef = attempt?.dir === 'retry' ? attempt.ref : undelivered ? ref : randomUUID()
+      if (!attempt) log.append([{ dir: 'retry', at: Date.now(), noticeId: itemId, ref: attemptRef }])
       const silent = this.chats.silentTurn(id)
-      if (notice.action.stop && silent !== null && `u:${silent}` === notice.action.userItemId) await this.interrupt(id)
+      if (action.stop && silent !== null && `u:${silent}` === action.userItemId) await this.interrupt(id)
       const active = this.get(id)
       if (active.sessionId) await this.cancelStops.get(active.sessionId)
       const ready = this.get(id)
       if (ready.sessionId && !this.chats.idle(id)) throw new Rejection('chat-busy', `${agent} is already working on another turn`)
       if (ready.sessionId) await this.stop(id)
-      if (restartTask) await restartTask()
+      if (task) await task.resume()
       else await this.start(id, agent, '', false, { planOnly: ready.planOnly })
-      await this.sendNow(id, user.text, user.images.map((image) => image.id), {}, undelivered ? ref : randomUUID(), user.references)
-      this.chats.updateNotice(this.chatStage(conversation, stage), {
-        dir: 'note',
-        at: Date.now(),
-        id: notice.id,
-        level: notice.level,
-        text: `已重新连接 ${agentDescriptor(agent).label}，并重新发送这条消息。`,
-        action: null
-      })
+      try {
+        await this.sendNow(id, user.text, user.images.map((image) => image.id), { beforeSend: task?.checkSend }, attemptRef, user.references)
+      } catch (error) {
+        if (error instanceof Rejection && error.reason === 'delivery-uncertain') {
+          this.chats.updateNotice(origin, {
+            dir: 'note', at: Date.now(), id: itemId, level: 'warning',
+            text: '重试消息的提交结果尚未确认，请同步状态或查看本轮输出。',
+            action: { kind: 'retryTurn', userItemId: action.userItemId, sync: true }
+          })
+        }
+        throw error
+      }
+      confirmed()
     })
   }
 

@@ -9,6 +9,7 @@ import type { AgentMcpServer, McpServer } from './agent-command'
 export type ChatRecord =
   | { dir: 'receipt'; at: number; ref: string }
   | { dir: 'undelivered'; at: number; ref: string }
+  | { dir: 'retry'; at: number; noticeId: string; ref: string }
   | { dir: 'in'; at: number; frame: unknown }
   // ref names the item an outgoing user message becomes, images what it showed the agent.
   // strict: a message for the running turn alone (ChatHost.steerInto): an agent that refuses it
@@ -20,7 +21,7 @@ export type ChatRecord =
       level: 'info' | 'warning' | 'error'
       text: string
       id?: string
-      action?: { kind: 'retryTurn'; userItemId: string; stop?: boolean } | null
+      action?: { kind: 'retryTurn'; userItemId: string; stop?: boolean; sync?: boolean } | null
     }
   // The user switched an option; an agent that takes options per turn applies it from here.
   | { dir: 'option'; at: number; option: ChatOption; value: string }
@@ -28,7 +29,7 @@ export type ChatRecord =
   // that one, or with release lets a held one go; text null alone drops them all.
   // before restores a failed send to its original position without clearing the queue; move
   // reorders without releasing it.
-  | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down' }
+  | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down'; edit?: boolean }
   | { dir: 'exit'; at: number; code: number | null; stderr: string }
   // An item as another record showed it: a session run outside Antumi, imported.
   | { dir: 'item'; at: number; item: ChatItem }

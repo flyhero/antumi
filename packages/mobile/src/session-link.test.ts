@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation } from '@antumi/protocol'
+import { RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation, type Task } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NotificationTarget } from './conversation-notifications'
 
@@ -156,6 +156,45 @@ describe('sending from a task chat', () => {
         expect(phone.call).not.toHaveBeenCalledWith('conversations.send', expect.anything())
       }
       expect(phone.call).not.toHaveBeenCalledWith('conversations.continue', { id })
+    } finally {
+      await session.disconnect()
+    }
+  })
+})
+
+describe('task actions from the Android session', () => {
+  it.each([false, true])('does not retry through a legacy task path (safe feature=%s)', async (supported) => {
+    const phone = link()
+    phone.connection.welcome.access = 'operate'
+    if (supported) phone.connection.welcome.features.push('task-turn-retry')
+    const id = '21d98f36-e912-44ca-b990-bbac0f48895b'
+    const conversation: Conversation = { id, taskId: 'task', title: 'Task', titleLocked: true, agent: 'codex', workspacePath: '/work', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0 }
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+    transport.mockResolvedValue(phone.connection)
+    try {
+      await session.connect(computer.key)
+      session.useSession.setState({ conversations: { [id]: conversation } })
+      await session.retryTurn(id, 'stage', 'item')
+      const calls = phone.call.mock.calls.filter(([method]) => method === 'conversations.retryTurn')
+      expect(calls).toHaveLength(supported ? 1 : 0)
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('starts a task in ask mode without granting full access', async () => {
+    const phone = link()
+    phone.connection.welcome.access = 'operate'
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+    const task = { id: 'task', status: 'pending' } as Task
+    phone.call.mockImplementation(async (method) => method === 'tasks.start' ? { ...task, status: 'running' } : [])
+    transport.mockResolvedValue(phone.connection)
+    try {
+      await session.connect(computer.key)
+      await session.startTask(task, 'ask')
+      expect(phone.call).toHaveBeenCalledWith('tasks.start', { id: task.id, permissionMode: 'ask' })
     } finally {
       await session.disconnect()
     }

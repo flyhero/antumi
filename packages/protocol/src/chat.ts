@@ -337,7 +337,8 @@ export const ChatItem = z.discriminatedUnion('kind', [
       kind: z.literal('retryTurn'),
       userItemId: z.string(),
       // The turn is still running, silent: retrying stops it first.
-      stop: z.boolean().optional()
+      stop: z.boolean().optional(),
+      sync: z.boolean().optional()
     }).nullable().optional()
   }),
   // The turn before it (turn:<ref> for limit:<ref>) failed because the account's usage limit was

@@ -516,11 +516,15 @@ export class ChatHost {
   cancelQueued(conversationId: string, ref?: string, requireQueued = false): void {
     const live = this.running(conversationId)
     if (requireQueued) {
+      const records = live.log.read().records
+      if (ref && records.some((record) => record.dir === 'queue' && record.ref === ref && record.edit)) return
       const waiting = ref && this.queued(live).some((entry) => entry.ref === ref)
-      const started = ref && live.driver.items.get(`u:${ref}`) && live.driver.items.delivery(ref) !== 'undelivered'
-      if (!waiting || started) throw new Rejection('chat-nothing-queued', 'the message is no longer waiting in the queue')
+      const delivery = ref ? chatDeliveryStatus(records, ref) : null
+      if (!waiting || (delivery !== null && delivery !== 'undelivered')) {
+        throw new Rejection('chat-nothing-queued', 'the message is no longer waiting in the queue')
+      }
     }
-    this.record(live, { dir: 'queue', at: this.now(), text: null, ...(ref ? { ref } : {}) })
+    this.record(live, { dir: 'queue', at: this.now(), text: null, ...(ref ? { ref } : {}), ...(requireQueued ? { edit: true } : {}) })
     this.flush(live)
   }
 

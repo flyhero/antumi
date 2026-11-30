@@ -465,7 +465,7 @@ describe('ChatHost', () => {
     await host.send(STAGE.conversationId, 'to edit', [], true, false, 'edit')
     await host.send(STAGE.conversationId, 'to send', [], true, false, 'send')
     host.cancelQueued(STAGE.conversationId, 'edit', true)
-    expect(() => host.cancelQueued(STAGE.conversationId, 'edit', true)).toThrow('no longer waiting')
+    expect(() => host.cancelQueued(STAGE.conversationId, 'edit', true)).not.toThrow()
     finish(sessionId, 'completed')
     await flushMicrotasks()
     expect(() => host.cancelQueued(STAGE.conversationId, 'send', true)).toThrow('no longer waiting')

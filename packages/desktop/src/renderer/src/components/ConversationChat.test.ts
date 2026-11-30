@@ -72,6 +72,22 @@ describe('outgoing messages', () => {
   })
 })
 
+describe('recovering the first message after a reload', () => {
+  it.each([undefined, 'undelivered', 'missing'] as const)('keeps recovery controls for %s delivery', (delivery) => {
+    const ref = '33333333-3333-4333-8333-333333333333'
+    useInitialMessages.setState({ [conversation.id]: { ref, text: '首条消息', at: 2, images: [], phase: 'failed', uncertain: delivery !== 'undelivered', error: '离线' } })
+    const user = { ...message(`u:${ref}`, '首条消息'), delivery: delivery === 'undelivered' ? delivery : undefined }
+    useChat.setState({ [conversation.id]: { items: delivery === 'missing' ? [] : [user], before: null } }, true)
+    const html = render()
+    expect(html.match(/首条消息/g)?.length).toBeGreaterThan(0)
+    if (delivery === 'undelivered') expect(html).toContain('重试')
+    else {
+      expect(html).toContain('同步发送状态')
+      expect(html).toContain('解除输入锁定')
+    }
+  })
+})
+
 describe('private chat errors', () => {
   const privateError = '内部项目 /repo/private：连接失败'
   const failures: ChatItem[] = [

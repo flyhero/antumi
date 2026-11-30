@@ -484,10 +484,10 @@ export function ChatNotice({ item, conversationId }: { item: Extract<ChatItem, {
         <Pressable disabled={retrying} onPress={() => {
           confirmTap()
           setRetrying(true)
-          void retryTurn(conversationId, item.stageId, item.id).finally(() => setRetrying(false))
+          void retryTurn(conversationId, item.stageId, item.id, retry.sync).finally(() => setRetrying(false))
         }} style={[styles.retry, { backgroundColor: theme.raised }]}>
           <RotateCcw size={14} color={theme.text} />
-          <Text style={[type.caption, styles.stepName, { color: theme.text }]}>{retry.stop ? (retrying ? t('stopping') : t('stopAndRetry')) : retrying ? t('reconnecting') : t('reconnectAndRetry')}</Text>
+          <Text style={[type.caption, styles.stepName, { color: theme.text }]}>{retry.sync ? t('syncDelivery') : retry.stop ? (retrying ? t('stopping') : t('stopAndRetry')) : retrying ? t('reconnecting') : t('reconnectAndRetry')}</Text>
         </Pressable>
       ) : null}
     </View>

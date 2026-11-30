@@ -924,8 +924,18 @@ export async function respond(id: string, requestId: string, decision: ChatDecis
 }
 
 // A turn the connection to its agent dropped, sent again; core stops it first where it still runs.
-export async function retryTurn(id: string, stageId: string, itemId: string): Promise<void> {
-  await call('conversations.retryTurn', { id, stageId, itemId })
+export async function retryTurn(id: string, stageId: string, itemId: string, syncOnly = false): Promise<void> {
+  if (connection) {
+    if (useSession.getState().conversations[id]?.taskId && !connection.welcome.features.includes('task-turn-retry')) {
+      say(t('taskChatRetryUpgrade'))
+      return
+    }
+    if (syncOnly && !connection.welcome.features.includes('chat-turn-retry-receipt')) {
+      say(t('incompatibleResponse'))
+      return
+    }
+  }
+  await call('conversations.retryTurn', { id, stageId, itemId, ...(syncOnly ? { syncOnly } : {}) })
 }
 
 export async function interrupt(id: string): Promise<void> {
@@ -977,9 +987,8 @@ export async function createTask(options: { title: string; details: string; repo
   return task
 }
 
-// allowBypass as from the computer: a task kept in that mode was set so there.
 export async function startTask(task: Task, mode: ChatPermissionMode): Promise<Task | null> {
-  const started = await call('tasks.start', { id: task.id, allowBypass: true, permissionMode: mode })
+  const started = await call('tasks.start', { id: task.id, permissionMode: mode })
   if (started) keepTask(started)
   return started
 }

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { ChatItem as ProtocolChatItem, appendChatText as protocolAppend, mergeChatItems as protocolMerge, prependChatItems as protocolPrepend, replaceChatStage as protocolReplace } from '@antumi/protocol'
+import { AGENT_KINDS, ChatItem as ProtocolChatItem, agentDescriptor, appendChatText as protocolAppend, mergeChatItems as protocolMerge, prependChatItems as protocolPrepend, replaceChatStage as protocolReplace } from '@antumi/protocol'
 import { appendChatText, chatItemKey, mergeChatItems, openRequest, parseChatItems, prependChatItems, replaceChatStage } from '../entry/src/main/ets/model/chat'
 import { chatRows } from '../entry/src/main/ets/model/chat-rows'
 import { modeName, runSummary, toolLabel, toolStatus, turnText, usageLimitText } from '../entry/src/main/ets/model/chat-text'
@@ -68,6 +68,12 @@ describe('the HarmonyOS chat model', () => {
     expect(usageLimitText({ status: 'waiting', resetsAt: null, autoContinue: false, continueAt: null, continuedAt: null }, 0)).toBe('额度已用完')
     expect(modeName('claude', 'acceptEdits')).toBe('自动接受编辑')
     expect(modeName('newagent', 'turbo')).toBe('turbo')
+    // Every agent's modes by the names the computer gives them.
+    for (const kind of AGENT_KINDS) {
+      for (const [mode, { label }] of Object.entries(agentDescriptor(kind).modes)) {
+        if (label) expect(modeName(kind, mode), `${kind} ${mode}`).toBe(label)
+      }
+    }
   })
 
   it('reads a conversation leniently and lists what the Android app lists', () => {

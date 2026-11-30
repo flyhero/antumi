@@ -18,8 +18,9 @@ export class TypeSize {
   static readonly micro: number = 12;
 }
 
-// The agents whose marks ship as the app's media (resources/base/media/agent_<id>.svg).
-const MARKED: string[] = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'dsh', 'antigravity', 'zcode', 'kimi', 'gemini', 'codebuddy', 'codearts'];
+// The agents whose marks ship as the app's media (resources/base/media/agent_<id>.svg). TRAE's is
+// Simple Icons 16.39.0's, as the desktop's (the drawing is CC0; the logo is ByteDance's trademark).
+const MARKED: string[] = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'dsh', 'antigravity', 'zcode', 'kimi', 'gemini', 'codebuddy', 'codearts', 'trae'];
 // Marks drawn in their own colours rather than the text's.
 const COLOURED: string[] = ['dsh', 'antigravity', 'gemini', 'codebuddy', 'codearts'];
 
@@ -35,6 +36,7 @@ export function agentMark(agent: string): Resource {
   if (agent === 'kimi') return $r('app.media.agent_kimi');
   if (agent === 'gemini') return $r('app.media.agent_gemini');
   if (agent === 'codebuddy') return $r('app.media.agent_codebuddy');
+  if (agent === 'trae') return $r('app.media.agent_trae');
   return $r('app.media.agent_codearts');
 }
 

@@ -133,7 +133,8 @@ const AGENT_NAMES: Record<string, string> = {
   kimi: 'Kimi Code',
   gemini: 'Gemini CLI',
   codebuddy: 'CodeBuddy',
-  codearts: 'CodeArts'
+  codearts: 'CodeArts',
+  trae: 'TRAE CLI'
 }
 
 // An agent a newer core added shows by its id.

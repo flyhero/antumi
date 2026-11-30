@@ -825,6 +825,22 @@
       "value": "全部放行"
     },
     {
+      "name": "mode_trae_acceptedits",
+      "value": "工作区编辑"
+    },
+    {
+      "name": "mode_trae_plan",
+      "value": "规划"
+    },
+    {
+      "name": "mode_trae_auto",
+      "value": "自动审查"
+    },
+    {
+      "name": "mode_trae_bypass",
+      "value": "完全访问"
+    },
+    {
       "name": "chat_image",
       "value": "聊天图片"
     },

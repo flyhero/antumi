@@ -7,6 +7,7 @@ export type ChatDelivery = {
   at: number
   phase: 'sending' | 'sent' | 'failed'
   error: string | null
+  uncertain?: boolean
 }
 
 // A submitted receipt wins even if the request timed out. A bare user item may still fail.

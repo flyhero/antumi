@@ -4,6 +4,14 @@ import { t } from './i18n'
 
 export function requestFailure(error: unknown): string {
   if (error instanceof ZodError) return t('incompatibleResponse')
-  if (error instanceof RpcError && error.reason === 'chat-request-gone') return t('requestGone')
+  if (error instanceof RpcError) {
+    switch (error.reason) {
+      case 'chat-request-gone': return t('requestGone')
+      case 'task-conversation':
+      case 'task-chat-needs-resume':
+      case 'no-chat': return t('taskChatOpenFromTask')
+      case 'mobile-bypass-confirmation': return t('taskChatConfirmAccess')
+    }
+  }
   return t('error', { message: error instanceof Error ? error.message : String(error) })
 }

@@ -303,6 +303,25 @@ export function createRpcHandlers(
     sources.automatic?.takeover(id)
     return result
   }
+  const taskChatReadyForPhone = (id: string): void => {
+    const conversation = conversations.get(id)
+    if (conversation.taskId) service.checkChatSend(conversation.taskId, conversation)
+  }
+  const resumeTaskChat = (id: string, allowBypass?: boolean, fromPhone = false) => {
+    const task = service.get(id)
+    const { conversationId } = task
+    if (fromPhone) {
+      if (!conversationId) throw new Rejection('no-chat')
+      const conversation = conversations.get(conversationId)
+      if (conversation.taskId !== task.id) throw new Rejection('task-conversation')
+      notChannel(conversationId)
+      profiles?.guardUser(conversationId, true)
+      squads?.guardUser(conversationId, true)
+      if (conversation.archivedAt != null) throw new Rejection('conversation-archived')
+      if (allowBypass === true && !conversations.allowsBypass(conversationId)) throw new Rejection('mobile-bypass-confirmation', 'confirm full access on the computer first')
+    }
+    return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass, true)) : service.resumeChat(id, allowBypass, true)
+  }
   const sendUserMessage = ({ id, text, images, queue, steer, ref, references }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void) => {
     notChannel(id)
     return userSent(id, async () => {
@@ -688,10 +707,7 @@ export function createRpcHandlers(
     'tasks.reopen': ({ id }) => userTask(id, () => service.reopen(id)),
     'tasks.start': ({ id, allowBypass, ...options }) => userTask(id, () => service.start(id, allowBypass, undefined, options)),
     // Going on by hand in a task's chat is the user acting there, as in a free conversation.
-    'tasks.resumeChat': ({ id, allowBypass }) => {
-      const { conversationId } = service.get(id)
-      return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass, true)) : service.resumeChat(id, allowBypass, true)
-    },
+    'tasks.resumeChat': ({ id, allowBypass }, connection) => resumeTaskChat(id, allowBypass, Boolean(connection.mobile)),
     'tasks.submit': ({ id }) => userTask(id, () => service.submitChecked(id)),
     'tasks.handoff': ({ id, agent, note, allowBypass, permissionMode, model, effort, references, images, modelProvider }) => service.handoff(id, agent, note, allowBypass, { permissionMode, model, effort, references, images, modelProvider }),
     'tasks.savePlan': ({ id, stageId, requestId }) => service.savePlan(id, stageId, requestId),
@@ -753,17 +769,40 @@ export function createRpcHandlers(
     'conversations.setModelProvider': ({ id, modelProvider }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setModelProvider(id, modelProvider) },
     'conversations.setAccount': ({ id, account }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setAccount(id, account) },
     'conversations.setOption': async ({ id, option, value }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); if (option === 'permissionMode') conversations.attend(id); await conversations.setOption(id, option, value); return OK },
-    'conversations.send': (params) => sendUserMessage(params),
+    'conversations.send': (params, connection) => {
+      const check = connection.mobile ? () => taskChatReadyForPhone(params.id) : undefined
+      check?.()
+      return sendUserMessage(params, check)
+    },
     'conversations.moveQueued': ({ id, ref, direction }) => { notChannel(id); conversations.moveQueued(id, ref, direction); return OK },
-    'conversations.cancelQueued': ({ id, ref }) => { notChannel(id); conversations.cancelQueued(id, ref); return OK },
-    'conversations.sendQueued': ({ id, ref, now }) => { notChannel(id); return userSent(id, async () => { await conversations.sendQueued(id, ref, now); return OK }) },
+    'conversations.cancelQueued': ({ id, ref, requireQueued }) => { notChannel(id); conversations.cancelQueued(id, ref, requireQueued); return OK },
+    'conversations.sendQueued': ({ id, ref, now }, connection) => {
+      notChannel(id)
+      if (connection.mobile) {
+        taskChatReadyForPhone(id)
+        profiles?.guardUser(id, true)
+        squads?.guardUser(id, true)
+      }
+      return userSent(id, async () => { await conversations.sendQueued(id, ref, now); return OK })
+    },
     'conversations.setUsageLimitAutoContinue': ({ id, stageId, itemId, autoContinue }) => { notChannel(id);
       if (autoContinue) sources.automatic?.takeover(id)
       limits.setAutoContinue(id, stageId, itemId, autoContinue)
       return OK
     },
     'conversations.retryUsageLimit': async ({ id, stageId, itemId }) => { notChannel(id); await limits.retry(id, stageId, itemId); sources.automatic?.answered(id); return OK },
-    'conversations.retryTurn': async ({ id, stageId, itemId }) => { notChannel(id); await conversations.retryTurn(id, stageId, itemId); sources.automatic?.answered(id); return OK },
+    'conversations.retryTurn': async ({ id, stageId, itemId }, connection) => {
+      notChannel(id)
+      const taskId = connection.mobile ? conversations.get(id).taskId : undefined
+      if (connection.mobile) {
+        profiles?.guardUser(id, true)
+        squads?.guardUser(id, true)
+      }
+      if (taskId) service.checkResumeChat(taskId, id)
+      await conversations.retryTurn(id, stageId, itemId, taskId ? () => resumeTaskChat(taskId, undefined, true) : undefined)
+      sources.automatic?.answered(id)
+      return OK
+    },
     'conversations.resolveDelegationDelivery': async ({ id, batchId, action }) => { notChannel(id); await conversations.resolveDelegationDelivery(id, batchId, action); return OK },
     'conversations.interrupt': ({ id, settle }) => interruptUserTurn(id, undefined, settle),
     'conversations.stopBackground': async ({ id, itemId }) => { notChannel(id); await conversations.stopBackground(id, itemId); return OK },

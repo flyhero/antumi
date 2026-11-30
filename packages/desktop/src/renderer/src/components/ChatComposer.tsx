@@ -1,4 +1,4 @@
-import { appendComposerInsertion, useComposerInsertions } from '../composer-insertions'
+import { appendComposerInsertion, editInComposer, useComposerInsertions } from '../composer-insertions'
 import { useComposerCommandRuns } from '../composer-command-runs'
 import { mergeComposerImages } from '../browser-context'
 import { getLocale, t, tr } from '../i18n'
@@ -152,7 +152,7 @@ function QueuedRow({ entry, index, count, now, onMove, onEdit, onRelease, onNow,
   count?: number
   onMove?: (ref: string, direction: 'up' | 'down') => void
   now: SendNow
-  onEdit: (entry: ChatQueued) => void
+  onEdit?: (entry: ChatQueued) => void
   onRelease: (ref: string) => void
   onNow: (ref: string) => void
   onCancel: (ref: string) => void
@@ -173,7 +173,7 @@ function QueuedRow({ entry, index, count, now, onMove, onEdit, onRelease, onNow,
         {now && (
           <button type="button" className="chat-queued-action" aria-label={t(now === 'steer' ? 'ChatComposer.insertIntoTheCurrentTurnImmediately' : 'ChatComposer.interruptAndSendQueued')} data-tooltip={t(now === 'steer' ? 'ChatComposer.insertNow' : 'ChatComposer.interruptAndSend')} data-tooltip-side="top-end" onClick={() => onNow(entry.ref)}><EnterIcon /></button>
         )}
-        <button type="button" className="chat-queued-action" aria-label={t('ChatComposer.editInComposer')} data-tooltip={t('chatTools.edit')} data-tooltip-side="top-end" onClick={() => onEdit(entry)}><PencilIcon /></button>
+        {onEdit && entry.ref && <button type="button" className="chat-queued-action" aria-label={t('ChatComposer.editInComposer')} data-tooltip={t('chatTools.edit')} data-tooltip-side="top-end" onClick={() => onEdit(entry)}><PencilIcon /></button>}
         <button type="button" className="chat-queued-action" aria-label={t('ChatCommandSettings.delete')} data-tooltip={t('ChatCommandSettings.delete')} data-tooltip-side="top-end" onClick={() => onCancel(entry.ref)}><CloseIcon /></button>
       </span>
     </>
@@ -189,7 +189,7 @@ function QueuedList({ queue, held, now, ...actions }: {
   onMove?: (ref: string, direction: 'up' | 'down') => void
   held: boolean
   now: SendNow
-  onEdit: (entry: ChatQueued) => void
+  onEdit?: (entry: ChatQueued) => void
   onRelease: (ref: string) => void
   onNow: (ref: string) => void
   onCancel: (ref: string) => void
@@ -312,6 +312,7 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
   const submitting = useRef(false)
   const delivering = useChatDeliveries((messages) => messages[id]?.some((message) => message.phase === 'sending') ?? false)
   const quotes = useQuotes(id)
+  const queueEditSupported = useCore((state) => state.rpc?.features.includes('chat-queue-edit') ?? false)
   const queueOrderSupported = useCore((state) => state.rpc?.features.includes('chat-queue-order') ?? false)
   // A member editing this conversation's directories: an older core refuses any message meanwhile;
   // a newer one takes the user's, telling the agent to keep its hands off the files.
@@ -443,7 +444,7 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
         }
         return
       }
-      if (((queueable && !steer) || !deliveryRefsSupported) && !interrupting) {
+      if (!deliveryRefsSupported && !interrupting) {
         const ready = await surface.prepareSend(stopped)
         const sent = ready && await perform((rpc) => rpc.call('conversations.send', {
           id, text: composed,
@@ -546,16 +547,15 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
     if (!useCore.getState().conversations[id]?.sessionId && !await surface.prepareSend(true)) return
     sendQueuedNow(ref)
   }
+  const editingQueue = useRef(new Set<string>())
   const editQueued = async (entry: ChatQueued) => {
-    if (await cancelQueued(entry.ref)) {
-      const parsed = parseQuotes(entry.text)
-      if (parsed.quotes.length) setQuotes(id, [...parsed.quotes, ...quotes])
-      const restored = readMentionedText(parsed.body, chatReferencesIn(entry.text, parsed.body, entry.references))
-      setValue((current) => {
-        const prefix = restored.text + (restored.text && current.text ? '\n\n' : '')
-        return { text: prefix + current.text, mentions: [...restored.mentions, ...current.mentions.map((mention) => ({ ...mention, start: mention.start + prefix.length, end: mention.end + prefix.length }))] }
-      })
-      attached.setImages((current) => mergeImages(entry.images, current))
+    if (editing || editingQueue.current.has(entry.ref)) return
+    editingQueue.current.add(entry.ref)
+    try {
+      const canceled = await perform((rpc) => rpc.call('conversations.cancelQueued', { id, ref: entry.ref, requireQueued: true }))
+      if (canceled) editInComposer(id, entry)
+    } finally {
+      editingQueue.current.delete(entry.ref)
     }
   }
   const interrupt = () => void perform((rpc) => rpc.call('conversations.interrupt', { id }))
@@ -582,7 +582,7 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
         queue={queue}
         held={queue.some((entry) => entry.held)}
         now={!working ? null : steerable ? 'steer' : interruptSendable && queueable ? 'interrupt' : null}
-        onEdit={(entry) => void editQueued(entry)}
+        onEdit={queueEditSupported ? (entry) => void editQueued(entry) : undefined}
         onRelease={releaseQueued}
         onMove={queueOrderSupported ? (ref, direction) => { void perform((rpc) => rpc.call('conversations.moveQueued', { id, ref, direction })) } : undefined}
         onNow={(ref) => void (steerable ? sendQueuedNow(ref) : interruptThenSendQueued(ref))}

@@ -2441,9 +2441,9 @@ export class ConversationService {
     this.chats.moveQueued(id, ref, direction)
   }
 
-  cancelQueued(id: string, ref?: string): void {
+  cancelQueued(id: string, ref?: string, requireQueued = false): void {
     this.get(id)
-    this.chats.cancelQueued(id, ref)
+    this.chats.cancelQueued(id, ref, requireQueued)
   }
 
   async sendQueued(id: string, ref?: string, now = false): Promise<void> {
@@ -2689,7 +2689,7 @@ export class ConversationService {
     await this.chats.stopBackground(id, itemId)
   }
 
-  async retryTurn(id: string, stageId: string, itemId: string): Promise<void> {
+  async retryTurn(id: string, stageId: string, itemId: string, restartTask?: () => Promise<unknown>): Promise<void> {
     await this.serially(id, async () => {
       const conversation = this.get(id)
       const { agent } = conversation
@@ -2717,7 +2717,8 @@ export class ConversationService {
       const ready = this.get(id)
       if (ready.sessionId && !this.chats.idle(id)) throw new Rejection('chat-busy', `${agent} is already working on another turn`)
       if (ready.sessionId) await this.stop(id)
-      await this.start(id, agent, '', false)
+      if (restartTask) await restartTask()
+      else await this.start(id, agent, '', false, { planOnly: ready.planOnly })
       await this.sendNow(id, user.text, user.images.map((image) => image.id), {}, undelivered ? ref : randomUUID(), user.references)
       this.chats.updateNotice(this.chatStage(conversation, stage), {
         dir: 'note',

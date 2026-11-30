@@ -608,6 +608,23 @@ export class TaskService {
   // Readies a chat task's agent before a message goes to it: planning goes on read-only, work goes on
   // in the worktrees (laid out again, so one the user removed comes back), on the same session. A
   // finished task goes back to running, as continuing it does.
+  checkResumeChat(id: string, conversationId: string): void {
+    const task = this.get(id)
+    if (task.conversationId !== conversationId) throw new Rejection('task-conversation')
+    const blocker = checkChatResume(task, this.dependenciesOf(task))
+    if (blocker) throw new Rejection(blocker)
+    if (this.isLaunching(id)) throw new Rejection('run-in-progress')
+  }
+
+  // Phone sends (including older apps) can only use an already prepared task chat.
+  checkChatSend(taskId: string, conversation: Pick<Conversation, 'id' | 'sessionId' | 'planOnly'>): void {
+    this.checkResumeChat(taskId, conversation.id)
+    const task = this.get(taskId)
+    if (!conversation.sessionId || (task.status === 'pending' ? !conversation.planOnly : task.status !== 'running' || conversation.planOnly)) {
+      throw new Rejection('task-chat-needs-resume', 'resume this chat from its task before sending')
+    }
+  }
+
   // byUser: the user going on in the chat themselves (ConversationService.setSquadGuard).
   async resumeChat(id: string, allowBypass?: boolean, byUser = false): Promise<Task> {
     const task = this.get(id)

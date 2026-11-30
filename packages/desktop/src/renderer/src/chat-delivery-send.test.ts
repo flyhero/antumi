@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, RpcRequest, type Conversation, type RpcConnection } from '@antumi/protocol'
-import { keepChatDelivery, useChatDeliveries } from './chat-deliveries'
+import { keepChatDelivery, restoredChatDeliveries, useChatDeliveries } from './chat-deliveries'
 import { sendChatDelivery } from './chat-delivery-send'
 import { useCore } from './core-store'
 
@@ -25,6 +25,27 @@ beforeEach(() => {
 })
 
 describe('sending a chat delivery', () => {
+  it('restores an interrupted send as uncertain, including a record from an older desktop', () => {
+    const [message] = useChatDeliveries.getState()[id]!
+    for (const submitting of [undefined, true, false]) {
+      const saved = JSON.stringify({ [id]: [{ ...message, submitting }] })
+      expect(restoredChatDeliveries(saved)[id]?.[0]).toMatchObject({ phase: 'failed', uncertain: submitting !== false })
+    }
+  })
+
+  it('requires synchronization after losing the connection during the send', async () => {
+    const { rpc, requests } = connect()
+    const prepare = vi.fn(async () => true)
+    const delivery = sendChatDelivery(id, ref, prepare)
+    await settle()
+    expect(requests).toHaveLength(1)
+    rpc.failAll(new Error('connection closed'))
+    await delivery
+    expect(useChatDeliveries.getState()[id]?.[0]).toMatchObject({ phase: 'failed', uncertain: true })
+    await sendChatDelivery(id, ref, prepare)
+    expect(requests).toHaveLength(1)
+  })
+
   it('waits for readiness while keeping the local message and sends its fixed reference', async () => {
     const { requests, reply } = connect()
     const ready = Promise.withResolvers<boolean>()

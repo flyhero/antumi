@@ -38,6 +38,12 @@ beforeEach(() => {
   useChatDeliveries.setState({}, true)
 })
 
+it('offers a visible edit-to-input action in both free and task chat', () => {
+  for (const taskId of [undefined, 'task']) {
+    expect(render({ ...conversation, taskId })).toContain('编辑后发送')
+  }
+})
+
 describe('outgoing messages', () => {
   const ref = '22222222-2222-4222-8222-222222222222'
   const outgoing = { ref, text: '立即发送的内容', images: [], stageId: 'pending', at: 2 }
@@ -60,6 +66,7 @@ describe('outgoing messages', () => {
     expect(html).toContain('aria-expanded="false"')
     expect(html).not.toContain('网络断开')
     expect(html).toContain('重试')
+    expect(html).toContain('编辑后发送')
     expect(html).not.toContain('support-actions')
     expect(html.indexOf('立即发送的内容')).toBeLessThan(html.indexOf('发送失败'))
   })
@@ -88,6 +95,7 @@ describe('private chat errors', () => {
     const html = render()
     expect(html).toContain(privateError)
     expect(html).toContain('重试')
+    expect(html).toContain('编辑后发送')
     expect(html).not.toContain('support-actions')
     expect(html).not.toContain('GitHub Issue')
   })

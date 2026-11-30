@@ -112,18 +112,37 @@ describe('initial message delivery', () => {
     await retry
   })
 
-  it('recognizes a delivered message even if its RPC reply is lost', async () => {
-    const { rpc, reply, fail } = connection()
+  it('recognizes a submitted receipt even if its RPC reply is lost', async () => {
+    const { rpc, reply } = connection()
     keepInitialMessage(id, 'once', [])
     const message = useInitialMessages.getState()[id]
     if (!message) throw new Error('missing pending message')
     const first = sendInitialMessage(id, rpc)
     reply(0, conversation)
     await settle()
-    acknowledgeInitialMessage(id, [{ kind: 'user', id: `u:${message.ref}`, stageId: 'stage', revision: 0, at: 0, text: 'once', images: [] }])
-    fail(1)
+    const entry = { kind: 'user', id: `u:${message.ref}`, stageId: 'stage', revision: 0, at: 0, text: 'once', images: [] } as const
+    acknowledgeInitialMessage(id, [{ ...entry, images: [] }])
+    expect(useInitialMessages.getState()[id]?.phase).toBe('sending')
+    acknowledgeInitialMessage(id, [{ ...entry, images: [], delivery: 'submitted' }])
+    rpc.failAll(new Error('connection closed'))
     await first
     expect(useInitialMessages.getState()[id]).toBeUndefined()
+  })
+
+  it('requires reconciliation after a reload during the retry of a known failure', async () => {
+    const { rpc, sent, reply, fail } = connection()
+    keepInitialMessage(id, 'once', [image])
+    const first = sendInitialMessage(id, rpc)
+    fail(0)
+    await first
+    const retry = sendInitialMessage(id, rpc)
+    reply(1, conversation)
+    await settle()
+    expect(sent[2]?.method).toBe('conversations.send')
+    const restored = restoredInitialMessages(JSON.stringify(useInitialMessages.getState()))
+    reply(2, { ok: true })
+    await retry
+    expect(restored[id]).toMatchObject({ phase: 'failed', uncertain: true, images: [image] })
   })
 
   it('restores interrupted delivery for manual retry, including images', () => {

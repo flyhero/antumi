@@ -8,6 +8,7 @@ import {
   AgentKind,
   ChatItem,
   Conversation,
+  RPC_ERROR,
   RpcError,
   USAGE_WINDOW_KINDS,
   appendChatText,
@@ -773,7 +774,11 @@ export async function loadOlder(id: string): Promise<void> {
     if (connection !== link) return
     useSession.setState((state) => {
       const current = state.chats[id]
-      return current ? { chats: { ...state.chats, [id]: { items: prependChatItems(current.items, page.items), before: page.before, truncated: page.truncated ?? false } } } : {}
+      if (!current) return {}
+      return {
+        chats: { ...state.chats, [id]: { items: prependChatItems(current.items, page.items), before: page.before, truncated: page.truncated ?? false } },
+        deliveries: { ...state.deliveries, [id]: reconcileDeliveries(state.deliveries[id] ?? [], page.items) }
+      }
     })
   } catch (error) {
     say(failure(error))
@@ -826,36 +831,81 @@ const outgoing = new Map<string, Promise<void>>()
 export function submitDraft(id: string): void {
   const draft = useSession.getState().drafts[id] ?? EMPTY_DRAFT
   if (!draft.text.trim() && !draft.images.length) return
+  if (viewsOnly()) { say(t('viewOnly')); return }
+  const origin = useSession.getState().current
   const message: ChatDelivery = { ref: randomUUID(), text: draft.text.trim(), images: [...draft.images], at: Date.now(), phase: 'sending', error: null }
   const link = connection
   useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: [...(state.deliveries[id] ?? []), message] } }))
   setDraft(id, () => EMPTY_DRAFT)
-  const update = (phase: ChatDelivery['phase'], error: string | null) => {
-    useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: reconcileDeliveries((state.deliveries[id] ?? []).map((each) => each.ref === message.ref ? { ...each, phase, error } : each), state.chats[id]?.items ?? []) } }))
+  const update = (phase: ChatDelivery['phase'], error: string | null, uncertain = false) => {
+    useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: reconcileDeliveries((state.deliveries[id] ?? []).map((each) => each.ref === message.ref ? { ...each, phase, error, uncertain } : each), state.chats[id]?.items ?? []) } }))
   }
   const delivery = (outgoing.get(id) ?? Promise.resolve()).then(async () => {
+    let submitting = false
     try {
       if (!link || connection !== link) throw new Error(t('offline'))
-      if (useSession.getState().conversations[id]?.sessionId === null) {
-        const conversation = await link.call('conversations.continue', { id })
+      if (link.welcome.access !== 'operate') throw new Error(t('viewOnly'))
+      const { conversations, tasks } = useSession.getState()
+      const conversation = conversations[id]
+      const task = conversation?.taskId ? tasks[conversation.taskId] : undefined
+      const stopped = conversation && (!conversation.sessionId || conversation.chat === null)
+      if (conversation?.taskId && (stopped || conversation.planOnly || (task && task.status !== 'running'))) {
+        if (!link.welcome.features.includes('mobile-task-chat-resume')) throw new Error(t('taskChatUpgrade'))
+        const resumed = await link.call('tasks.resumeChat', { id: conversation.taskId })
         if (connection !== link) throw new Error(t('offline'))
-        useSession.setState((state) => ({ conversations: { ...state.conversations, [id]: conversation } }))
+        if (resumed.conversationId !== id) throw new Error(t('taskChatOpenFromTask'))
+        useSession.setState((state) => ({ tasks: { ...state.tasks, [resumed.id]: resumed } }))
+      } else if (stopped) {
+        const resumed = await link.call('conversations.continue', { id })
+        if (connection !== link) throw new Error(t('offline'))
+        useSession.setState((state) => ({ conversations: { ...state.conversations, [id]: resumed } }))
       }
       if (connection !== link) throw new Error(t('offline'))
+      submitting = true
       await link.call('conversations.send', { id, ref: message.ref, text: message.text, images: message.images.map((image) => image.id), queue: true })
-      update('sent', null)
+      if (useSession.getState().current === origin) update('sent', null)
     } catch (error) {
-      update('failed', failure(error))
+      if (useSession.getState().current !== origin) return
+      const uncertain = submitting && (!(error instanceof RpcError) || error.code === RPC_ERROR.internal || error.reason === 'delivery-uncertain')
+      update('failed', failure(error), uncertain)
+      if (link && !uncertain) {
+        restoreDelivery(id, message.ref)
+        say(failure(error))
+      }
     }
   }).finally(() => { if (outgoing.get(id) === delivery) outgoing.delete(id) })
   outgoing.set(id, delivery)
 }
 
 export function restoreDelivery(id: string, ref: string): void {
-  const message = useSession.getState().deliveries[id]?.find((each) => each.ref === ref && each.phase === 'failed')
+  const message = useSession.getState().deliveries[id]?.find((each) => each.ref === ref && each.phase === 'failed' && !each.uncertain)
   if (!message) return
   setDraft(id, (draft) => ({ text: [draft.text, message.text].filter(Boolean).join('\n'), images: [...draft.images, ...message.images.filter((image) => !draft.images.some((each) => each.id === image.id))] }))
   useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: (state.deliveries[id] ?? []).filter((each) => each.ref !== ref) } }))
+}
+
+export async function synchronizeDelivery(id: string, ref: string): Promise<void> {
+  const link = connection
+  if (!link) { say(t('offline')); return }
+  try {
+    await loadChat(id)
+    while (connection === link) {
+      const { chats, deliveries } = useSession.getState()
+      const delivery = deliveries[id]?.find((entry) => entry.ref === ref)
+      if (!delivery) return
+      const item = chats[id]?.items.find((entry) => entry.kind === 'user' && entry.id === `u:${ref}`)
+      if (item?.kind === 'user' && item.delivery === 'undelivered') {
+        useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: (state.deliveries[id] ?? []).map((entry) => entry.ref === ref ? { ...entry, uncertain: false, error: null } : entry) } }))
+        return
+      }
+      const before = chats[id]?.before
+      if (item || !before) return
+      await loadOlder(id)
+      if (useSession.getState().chats[id]?.before === before) return
+    }
+  } catch (error) {
+    if (connection === link) say(failure(error))
+  }
 }
 
 export async function cancelQueued(id: string, ref: string): Promise<void> {

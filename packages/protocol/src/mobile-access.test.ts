@@ -22,6 +22,8 @@ describe('the phone allowlist', () => {
     expect(mobileMayCall('conversations.send', 'operate')).toBe(true)
     expect(mobileMayCall('tasks.create', 'view')).toBe(false)
     expect(mobileMayCall('tasks.create', 'operate')).toBe(true)
+    expect(mobileMayCall('tasks.resumeChat', 'view')).toBe(false)
+    expect(mobileMayCall('tasks.resumeChat', 'operate')).toBe(true)
     expect(mobileMayCall('conversations.handoff', 'view')).toBe(false)
     expect(mobileMayCall('conversations.handoff', 'operate')).toBe(true)
     expect(mobileMayCall('conversations.translate', 'view')).toBe(false)

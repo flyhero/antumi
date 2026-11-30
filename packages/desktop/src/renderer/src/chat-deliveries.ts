@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { z } from 'zod'
-import { ChatImage, ChatReference, RpcError, type ChatItem } from '@antumi/protocol'
+import { ChatImage, ChatReference, RPC_ERROR, RpcError, type ChatItem } from '@antumi/protocol'
 import { t } from './i18n'
 import { reasonText } from './labels'
 
@@ -15,7 +15,8 @@ const Delivery = z.object({
   phase: z.enum(['sending', 'sent', 'failed']),
   error: z.string().nullable(),
   uncertain: z.boolean().optional(),
-  acknowledged: z.boolean().optional()
+  acknowledged: z.boolean().optional(),
+  submitting: z.boolean().optional()
 })
 export type ChatDelivery = z.infer<typeof Delivery>
 const Deliveries = z.record(z.string(), z.array(Delivery))
@@ -27,7 +28,8 @@ export function restoredChatDeliveries(raw: string | null): Record<string, ChatD
     const parsed = Deliveries.safeParse(JSON.parse(raw ?? '{}'))
     if (!parsed.success) return {}
     return Object.fromEntries(Object.entries(parsed.data).map(([id, messages]) => [id, messages.map((message): ChatDelivery => message.acknowledged ? { ...message, phase: 'sent', error: null } : message.phase === 'sent' ? message : {
-      ...message, phase: 'failed', error: message.error ?? t('initialMessages.sendIsUnfinishedTryAgain')
+      ...message, phase: 'failed', uncertain: message.uncertain === true || (message.phase === 'sending' && message.submitting !== false),
+      error: message.error ?? t('initialMessages.sendIsUnfinishedTryAgain')
     })]))
   } catch { return {} }
 }
@@ -42,14 +44,14 @@ useChatDeliveries.subscribe((messages) => {
 })
 
 export function keepChatDelivery(id: string, message: Omit<ChatDelivery, 'phase' | 'error'>): void {
-  useChatDeliveries.setState((state) => ({ [id]: [...(state[id] ?? []), { ...message, phase: 'sending', error: null }] }))
+  useChatDeliveries.setState((state) => ({ [id]: [...(state[id] ?? []), { ...message, phase: 'sending', error: null, submitting: false }] }))
 }
 
 export function discardChatDelivery(id: string, ref: string): void {
   useChatDeliveries.setState((state) => ({ [id]: (state[id] ?? []).filter((message) => message.ref !== ref || message.phase !== 'failed') }))
 }
 
-function update(id: string, ref: string, change: Partial<Pick<ChatDelivery, 'phase' | 'error' | 'uncertain' | 'acknowledged'>>): void {
+function update(id: string, ref: string, change: Partial<Pick<ChatDelivery, 'phase' | 'error' | 'uncertain' | 'acknowledged' | 'submitting'>>): void {
   useChatDeliveries.setState((state) => ({ [id]: (state[id] ?? []).map((message) => message.ref === ref ? { ...message, ...change } : message) }))
 }
 
@@ -65,27 +67,39 @@ export function acknowledgeChatDeliveries(id: string, items: readonly ChatItem[]
   const messages = useChatDeliveries.getState()[id]
   if (!messages) return
   const delivered = new Set(items.flatMap((item) => item.kind === 'user' ? [item.id] : item.kind === 'state' ? item.queue.map((entry) => `u:${entry.ref}`) : []))
-  const receipts = new Set(items.flatMap((item) => item.kind === 'user' && item.delivery === 'submitted' ? [item.id] : []))
+  const receipts = new Set(items.flatMap((item) => item.kind === 'user' && item.delivery === 'submitted' ? [item.id]
+    : item.kind === 'state' ? item.queue.map((entry) => `u:${entry.ref}`) : []))
   const remaining = messages.filter((message) => message.phase === 'sending' || !(receipts.has(`u:${message.ref}`) || (message.phase === 'sent' && delivered.has(`u:${message.ref}`))))
     .map((message) => !message.acknowledged && receipts.has(`u:${message.ref}`) ? { ...message, acknowledged: true } : message)
   if (remaining.length !== messages.length || remaining.some((message, index) => message !== messages[index])) useChatDeliveries.setState({ [id]: remaining })
 }
 
 const deliveries = new Map<string, Promise<void>>()
-export function deliverChatMessage(id: string, ref: string, send: (message: ChatDelivery) => Promise<void>): Promise<void> {
+export function confirmUndelivered(id: string, ref: string): void {
+  if (useChatDeliveries.getState()[id]?.some((message) => message.ref === ref && message.phase === 'failed')) {
+    update(id, ref, { uncertain: false, error: t('ChatDelivery.notSent') })
+  }
+}
+
+export function deliverChatMessage(id: string, ref: string, send: (message: ChatDelivery, submitting: () => void) => Promise<void>): Promise<void> {
   const pending = deliveries.get(ref)
   if (pending) return pending
   const message = useChatDeliveries.getState()[id]?.find((entry) => entry.ref === ref)
-  if (!message) return Promise.resolve()
-  update(id, ref, { phase: 'sending', error: null })
-  const delivery = Promise.resolve().then(() => send(message)).then(() => {
+  if (!message || message.uncertain || message.phase === 'sent') return Promise.resolve()
+  let submitted = false
+  update(id, ref, { phase: 'sending', error: null, submitting: false })
+  const delivery = Promise.resolve().then(() => send(message, () => {
+    submitted = true
+    update(id, ref, { submitting: true })
+  })).then(() => {
     if (clearAcknowledged(id, ref)) return
     update(id, ref, { phase: 'sent', error: null })
   }, (error: unknown) => {
     if (clearAcknowledged(id, ref)) return
     const detail = error instanceof RpcError && error.reason ? reasonText(error.reason, error.message)
       : error instanceof Error ? error.message : String(error)
-    update(id, ref, { phase: 'failed', error: detail, uncertain: error instanceof RpcError && error.reason === 'delivery-uncertain' })
+    const uncertain = submitted && (!(error instanceof RpcError) || error.code === RPC_ERROR.internal || error.reason === 'delivery-uncertain')
+    update(id, ref, { phase: 'failed', error: detail, uncertain, submitting: false })
   }).finally(() => deliveries.delete(ref))
   deliveries.set(ref, delivery)
   return delivery

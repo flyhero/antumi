@@ -43,6 +43,10 @@ export function setQuotes(conversationId: string, quotes: readonly Omit<ChatQuot
   update(conversationId, () => quotes.map((quote) => ({ ...quote, id: `q${++nextId}` })))
 }
 
+export function appendQuotes(conversationId: string, quotes: readonly Omit<ChatQuote, 'id'>[]): void {
+  if (quotes.length) update(conversationId, (current) => [...current, ...quotes.map((quote) => ({ ...quote, id: `q${++nextId}` }))])
+}
+
 // The message form, shared with the phone, which shows quotes as the chat here does.
 export { composeMessage, parseQuotes, withoutQuoteMarkers } from '@antumi/protocol'
 

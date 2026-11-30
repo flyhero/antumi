@@ -7147,9 +7147,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-entry:hover > .chat-message-actions,
 .chat-message-actions:focus-within { opacity: 1; }
 /* The time and the copy button show together, on hover, as a reply's actions do. */
-.chat-user-footer { display: flex; align-items: center; justify-content: flex-end; gap: 4px; height: 22px; margin-top: 4px; opacity: 0; transition: opacity 0.12s; }
-.chat-entry:hover > .chat-user-footer,
-.chat-user-footer:focus-within { opacity: 1; }
+.chat-user-footer { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-height: 22px; margin-top: 4px; }
+.chat-user-secondary-actions { display: flex; align-items: center; gap: 4px; opacity: 0; transition: opacity 0.12s; }
+.chat-entry:hover > .chat-user-footer .chat-user-secondary-actions,
+.chat-user-footer:focus-within .chat-user-secondary-actions { opacity: 1; }
 .chat-user-delivery { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; margin-top: 4px; font-size: var(--chat-font-small); color: var(--text-3); }
 .chat-user-delivery-row { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px; min-height: 22px; max-width: 100%; }
 .chat-user-delivery[data-failed] .chat-user-delivery-label { color: var(--danger); }

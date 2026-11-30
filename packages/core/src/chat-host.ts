@@ -513,8 +513,13 @@ export class ChatHost {
   }
 
   // Drops the waiting message with this ref, or all of them.
-  cancelQueued(conversationId: string, ref?: string): void {
+  cancelQueued(conversationId: string, ref?: string, requireQueued = false): void {
     const live = this.running(conversationId)
+    if (requireQueued) {
+      const waiting = ref && this.queued(live).some((entry) => entry.ref === ref)
+      const started = ref && live.driver.items.get(`u:${ref}`) && live.driver.items.delivery(ref) !== 'undelivered'
+      if (!waiting || started) throw new Rejection('chat-nothing-queued', 'the message is no longer waiting in the queue')
+    }
     this.record(live, { dir: 'queue', at: this.now(), text: null, ...(ref ? { ref } : {}) })
     this.flush(live)
   }

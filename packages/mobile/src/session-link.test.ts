@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation } from '@antumi/protocol'
+import { RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NotificationTarget } from './conversation-notifications'
 
@@ -38,7 +38,7 @@ vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
 vi.mock('expo', () => ({ requireOptionalNativeModule: (name: string) => name === 'AntumiPush' ? pushNative : null }))
 vi.mock('expo-application', () => ({ nativeApplicationVersion: '0.1' }))
 vi.mock('expo-device', () => ({ deviceName: 'Phone' }))
-vi.mock('expo-crypto', () => ({}))
+vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
 vi.mock('./android-connection', () => ({ androidNotices: notices, backgroundService: native, scheduleLink: native.later }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 vi.mock('./storage', () => ({
@@ -63,7 +63,7 @@ function deferred<T>() {
 
 function link() {
   const close = vi.fn()
-  const call = vi.fn(async (_method?: string): Promise<unknown[]> => [])
+  const call = vi.fn(async (_method?: string): Promise<unknown> => [])
   const ended = deferred<string>()
   const connection: MobileConnection = {
     welcome: { type: 'welcome', computer: computer.name, deviceId: 'phone', access: 'view', serverVersion: '0.1', features: [] },
@@ -123,6 +123,42 @@ describe('local alerts while a push registration is unconfirmed', () => {
       params: { conversation: { ...running, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: 't1', state: 'completed' } } } }))
     expect(notices.show).toHaveBeenCalledOnce()
     await session.disconnect()
+  })
+})
+
+describe('sending from a task chat', () => {
+  it.each([true, false])('prepares a stopped task through its owner when feature supported=%s', async (supported) => {
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+    const phone = link()
+    phone.connection.welcome.access = 'operate'
+    if (supported) phone.connection.welcome.features.push('mobile-task-chat-resume')
+    const id = '21d98f36-e912-44ca-b990-bbac0f48895b'
+    const conversation: Conversation = { id, taskId: 'task', title: 'Codex task', titleLocked: true, agent: 'codex', workspacePath: '/work', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0 }
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'conversations.list') return [conversation]
+      if (method === 'conversations.continue') throw new RpcError('this conversation runs a task; go on from the task', -32000, 'task-conversation')
+      if (method === 'tasks.resumeChat') return { id: 'task', conversationId: id, status: 'running' }
+      if (method === 'conversations.send') return { ok: true }
+      return []
+    })
+    transport.mockResolvedValue(phone.connection)
+    try {
+      await session.connect(computer.key)
+      session.useSession.setState({ conversations: { [id]: conversation } })
+      session.setDraft(id, () => ({ text: 'Reply only with ANTUMI_TEST', images: [] }))
+      session.submitDraft(id)
+      if (supported) {
+        await vi.waitFor(() => expect(phone.call).toHaveBeenCalledWith('conversations.send', expect.objectContaining({ id, text: 'Reply only with ANTUMI_TEST' })))
+        expect(phone.call).toHaveBeenCalledWith('tasks.resumeChat', { id: 'task' })
+      } else {
+        await vi.waitFor(() => expect(session.useSession.getState().drafts[id]?.text).toBe('Reply only with ANTUMI_TEST'))
+        expect(phone.call).not.toHaveBeenCalledWith('conversations.send', expect.anything())
+      }
+      expect(phone.call).not.toHaveBeenCalledWith('conversations.continue', { id })
+    } finally {
+      await session.disconnect()
+    }
   })
 })
 

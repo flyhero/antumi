@@ -17,7 +17,7 @@ import { ProviderChoice, useStartOptions } from '../components/pickers'
 import { switchProvider } from '../session'
 import { agentName, effortName, modeName, where } from '../labels'
 import { pop, push, useNavigation } from '../navigation'
-import { canHandOff, canOperate, cancelQueued, EMPTY_DRAFT, interrupt, loadOlder, releaseQueued, restoreDelivery, submitDraft, setDraft, setOption, unwatch, uploadImage, useSession, viewsOnly, watch } from '../session'
+import { canHandOff, canOperate, cancelQueued, EMPTY_DRAFT, interrupt, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setOption, unwatch, uploadImage, useSession, viewsOnly, watch } from '../session'
 import { withDeliveries } from '../chat-deliveries'
 import { showingConversation } from '../push'
 import { radius, space, type, useTheme } from '../theme'
@@ -122,12 +122,12 @@ function DeliveryMessage({ item, conversation }: { item: Extract<ChatItem, { kin
         <View style={styles.deliveryStatus}>
           {delivery.phase === 'sending' ? <ActivityIndicator size="small" color={theme.textMuted} /> : null}
           <Text style={[type.caption, styles.statusText, { color: delivery.phase === 'failed' ? theme.danger : theme.textMuted }]}>
-            {t(delivery.phase === 'sending' ? 'messageSending' : delivery.phase === 'sent' ? 'messageSent' : 'messageFailed')}
+            {t(delivery.phase === 'sending' ? 'messageSending' : delivery.phase === 'sent' ? 'messageSent' : delivery.uncertain ? 'messageFailed' : 'messageNotSent')}
             {delivery.error ? ` · ${delivery.error}` : ''}
           </Text>
-          {delivery.phase === 'failed' && canOperate() ? <Pressable accessibilityRole="button" onPress={() => restoreDelivery(conversation.id, delivery.ref)}><Text style={[type.caption, { color: theme.accent }]}>{t('restoreMessage')}</Text></Pressable> : null}
+          {delivery.phase === 'failed' && canOperate() ? <Pressable accessibilityRole="button" onPress={() => delivery.uncertain ? void synchronizeDelivery(conversation.id, delivery.ref) : restoreDelivery(conversation.id, delivery.ref)}><Text style={[type.caption, { color: theme.accent }]}>{t(delivery.uncertain ? 'syncDelivery' : 'restoreMessage')}</Text></Pressable> : null}
         </View>
-      ) : item.delivery === 'undelivered' ? <Text style={[type.caption, { color: theme.danger, textAlign: 'right' }]}>{t('messageFailed')}</Text> : null}
+      ) : item.delivery === 'undelivered' ? <Text style={[type.caption, { color: theme.danger, textAlign: 'right' }]}>{t('messageNotSent')}</Text> : null}
     </View>
   )
 }

@@ -1,4 +1,4 @@
-import type { Conversation } from '@antumi/protocol'
+import type { Conversation, ConversationAlert } from '@antumi/protocol'
 
 export type NotificationTarget = { computer: string; pairedAt: number; conversation: string }
 type Pairing = { key: string; pairedAt: number; paused?: string | undefined }
@@ -23,6 +23,8 @@ export async function routeNotification(
 // A live frame received during a list request takes priority over that request's snapshot.
 export class ConversationUpdates {
   hasSnapshot = false
+  hasTasks = false
+  readonly taskNotices = new Map<string, { target: NotificationTarget; taskId: string; alert: ConversationAlert; title: string }>()
   private revision = 0
   private latest = new Map<string, { at: number; conversation: Conversation | null }>()
 
@@ -31,6 +33,7 @@ export class ConversationUpdates {
   }
 
   deleted(id: string): void {
+    this.taskNotices.delete(id)
     this.latest.set(id, { at: ++this.revision, conversation: null })
   }
 

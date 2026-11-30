@@ -25,9 +25,11 @@ const pushNative = vi.hoisted(() => ({
   distributor: vi.fn((): string | null => null),
   registration: vi.fn((): Record<string, unknown> | null => null),
   register: vi.fn(),
+  stop: vi.fn(),
   unregister: vi.fn(),
   setOnScreen: vi.fn(),
-  addListener: () => ({ remove() {} })
+  changed: (_event: { instance: string }) => {},
+  addListener(_event: string, listener: (event: { instance: string }) => void) { this.changed = listener; return { remove() {} } }
 }))
 const transport = vi.hoisted(() => vi.fn<(options: MobileConnectOptions) => Promise<MobileConnection>>())
 vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
@@ -59,7 +61,7 @@ function deferred<T>() {
 
 function link() {
   const close = vi.fn()
-  const call = vi.fn(async () => [])
+  const call = vi.fn(async (_method?: string): Promise<unknown[]> => [])
   const ended = deferred<string>()
   const connection: MobileConnection = {
     welcome: { type: 'welcome', computer: computer.name, deviceId: 'phone', access: 'view', serverVersion: '0.1', features: [] },
@@ -316,7 +318,7 @@ describe('phone link ownership', () => {
     }
   })
 
-  it('tells of live changes only after the list, and not while pushes or the screen already do', async () => {
+  it('tells of live changes only after the list and outside the conversation on screen', async () => {
     const push = await import('./push')
     await session.boot()
     session.useSession.setState({ computers: [computer] })
@@ -351,21 +353,19 @@ describe('phone link ownership', () => {
     changed(build, 'running')
     changed(build, 'idle')
 
-    push.usePush.setState({ state: { kind: 'on', computerKey: computer.key } })
     changed(docs, 'running')
     changed(docs, 'awaiting')
-    push.usePush.setState({ state: { kind: 'off' } })
     push.showingConversation(docs.id)
     changed(docs, 'running')
     changed(docs, 'idle')
     push.showingConversation(null)
     changed(docs, 'awaiting')
     expect(notices.show.mock.calls.map(([target, alert, title]) => [target.conversation, alert, title]))
-      .toEqual([[build.id, 'finished', 'Fix the build'], [docs.id, 'waiting', 'Write docs']])
+      .toEqual([[build.id, 'finished', 'Fix the build'], [docs.id, 'waiting', 'Write docs'], [docs.id, 'waiting', 'Write docs']])
     await session.disconnect()
   })
 
-  it.each(['cold start', 'computer switch'])('keeps local Codex notices until this computer accepts push registration after %s', async (entry) => {
+  it.each(['cold start', 'computer switch'])('keeps local Codex notices across push registration after %s', async (entry) => {
     const subscription = { endpoint: 'https://push.invalid/test', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
     pushNative.distributor.mockReturnValue('test-distributor')
     pushNative.registration.mockReturnValue(subscription)
@@ -436,7 +436,140 @@ describe('phone link ownership', () => {
       await retry
       expect(usePush.getState().state.kind).toBe('on')
       next.finish('accepted')
-      expect(notices.show).toHaveBeenCalledTimes(2)
+      expect(notices.show).toHaveBeenCalledTimes(3)
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+
+  it.each(['turned off', 'unregistered', 'failed', 'replacement', 'out of order', 're-paired'])('discards an obsolete push reply after %s', async (change) => {
+    const first = { endpoint: 'https://push.invalid/a', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
+    const second = { ...first, endpoint: 'https://push.invalid/b' }
+    pushNative.distributor.mockReturnValue('test-distributor')
+    pushNative.registration.mockReturnValue(first)
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const { usePush } = await import('./push')
+    const pending: { id: number; subscription: unknown; receive: (frame: string) => void }[] = []
+    function pushLink() {
+      const { connection } = link()
+      connection.welcome.features.push('mobile-push')
+      const rpc = createRpcClient((frame) => {
+        const { id, method, params } = JSON.parse(frame)
+        if (method === 'mobile.setPush') pending.push({ id, subscription: params.subscription, receive: rpc.receive })
+        else rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'mobile.pushKey' ? { key: computer.key } : [] }))
+      })
+      return { ...connection, ...rpc }
+    }
+    function reply(index: number, accepted = true) {
+      const { id, receive } = pending[index]!
+      receive(JSON.stringify(accepted ? { jsonrpc: '2.0', id, result: { ok: true } }
+        : { jsonrpc: '2.0', id, error: { code: -32603, message: 'registration refused' } }))
+    }
+    const { push } = await import('./navigation')
+    transport.mockResolvedValueOnce(pushLink())
+    try {
+      await session.connect(computer.key)
+      expect(pending[0]?.subscription).toEqual(first)
+      const expected = change === 'turned off' ? 'off' : change === 'failed' || change === 'out of order' ? 'failed' : 'pending'
+      switch (change) {
+        case 'turned off': {
+          const stopping = session.pushTurnedOff()
+          expect(pending[1]?.subscription).toBeNull()
+          reply(1)
+          await stopping
+          break
+        }
+        case 'unregistered':
+          pushNative.registration.mockReturnValue(null)
+          pushNative.changed({ instance: computer.key })
+          break
+        case 'failed':
+          pushNative.registration.mockReturnValue({ failed: 'ACTION_REQUIRED' })
+          pushNative.changed({ instance: computer.key })
+          break
+        case 'replacement':
+        case 'out of order':
+          pushNative.registration.mockReturnValue(second)
+          pushNative.changed({ instance: computer.key })
+          expect(pending[1]?.subscription).toEqual(second)
+          if (change === 'out of order') reply(1, false)
+          break
+        case 're-paired': {
+          pushNative.registration.mockReturnValue(second)
+          transport.mockResolvedValueOnce(pushLink())
+          const route = { name: 'pair' } as const
+          push(route)
+          expect(await session.pair(pairingCode, () => {}, route)).toBeNull()
+          expect(pending[1]?.subscription).toEqual(second)
+          expect(session.useSession.getState().computers.find((entry) => entry.key === computer.key)?.pairedAt).not.toBe(computer.pairedAt)
+          break
+        }
+      }
+      reply(0)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(usePush.getState().state.kind).toBe(expected)
+      if (change === 'unregistered') {
+        expect(pending[1]?.subscription).toBeNull()
+        reply(1)
+      }
+      if (change === 'replacement' || change === 're-paired') {
+        reply(1)
+        await vi.waitFor(() => expect(usePush.getState().state).toEqual({ kind: 'on', computerKey: computer.key }))
+      }
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it.each(['first connection', 'reconnect'])('waits for task ownership before telling of a finished turn after %s', async (entry) => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    await session.setConversationAlerts(true)
+    const ordinaryTask = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const teamTask = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const running: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Ordinary', titleLocked: false, agent: 'codex', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0, taskId: ordinaryTask,
+      chat: { turn: 'running' }, lastTurn: null
+    }
+    const team: Conversation = { ...running, id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', taskId: teamTask, title: 'Coordination' }
+    const row = { title: '', details: '', status: 'pending', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0 }
+    const teamRow = { ...row, id: teamTask, squadId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }
+    const taskRows = [{ ...row, id: ordinaryTask }, teamRow]
+    if (entry === 'reconnect') {
+      const first = link()
+      first.call.mockImplementation(async (method?: string) => method === 'tasks.list' ? [{ id: teamTask }] : [])
+      transport.mockResolvedValueOnce(first.connection)
+      await session.connect(computer.key)
+      first.ended.resolve('lost')
+      await vi.waitFor(() => expect(session.useSession.getState().status).toBe('offline'))
+    }
+    const tasksRequested = deferred<number>()
+    const { connection } = link()
+    const result = (id: number, value: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: value }))
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      if (method === 'tasks.list') tasksRequested.resolve(id)
+      else result(id, method === 'conversations.list' ? [running, team] : [])
+    })
+    const finish = (conversation: Conversation) => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'conversations.changed',
+      params: { conversation: { ...conversation, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: 'turn', state: 'completed' } } }
+    }))
+    transport.mockResolvedValueOnce({ ...connection, ...rpc })
+    try {
+      const connecting = session.connect(computer.key)
+      const taskListId = await tasksRequested.promise
+      finish(team)
+      finish(running)
+      expect(notices.show).not.toHaveBeenCalled()
+      result(taskListId, taskRows)
+      await connecting
+      expect(notices.show).toHaveBeenCalledExactlyOnceWith(
+        { computer: computer.key, pairedAt: computer.pairedAt, conversation: running.id }, 'finished', running.title
+      )
     } finally {
       await session.disconnect()
     }

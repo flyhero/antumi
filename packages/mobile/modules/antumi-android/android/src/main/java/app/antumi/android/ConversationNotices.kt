@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import app.antumi.push.ConversationNoticeSlot
 import org.json.JSONObject
 import java.util.UUID
 
@@ -25,7 +26,7 @@ internal class ConversationNotices(private val context: Context) {
         return manager.areNotificationsEnabled()
     }
 
-    fun show(computer: String, pairedAt: Double, conversation: String, channelName: String, title: String, body: String) {
+    fun show(computer: String, pairedAt: Double, conversation: String, channelName: String, alert: String, title: String, body: String) {
         if (!allowed(channelName)) return
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         val token = UUID.randomUUID().toString()
@@ -49,18 +50,18 @@ internal class ConversationNotices(private val context: Context) {
             if (target.optBoolean("replaced") ||
                 target.optString("computer") != computer || target.optString("conversation") != conversation
             ) continue
-            manager.cancel(old, ID)
+            manager.cancel(old, LEGACY_ID)
             // Android may already be delivering the old tap. Keep its target until JS takes it.
             edit.putString(old, target.put("replaced", true).toString())
         }
         previous.sortedWith(compareBy<Pair<String, JSONObject>> { it.second.optBoolean("replaced") }
             .thenByDescending { it.second.optLong("postedAt") })
-            .drop(MAX_TARGETS - 1).forEach { (old, _) ->
-                manager.cancel(old, ID)
+            .drop(MAX_TARGETS - 1).forEach { (old, target) ->
+                ConversationNoticeSlot.clearLocal(manager, target.optString("computer"), target.optString("conversation"), old)
                 edit.remove(old)
             }
         if (!edit.commit()) return
-        manager.notify(token, ID, builder.setSmallIcon(R.drawable.ic_antumi_notification)
+        ConversationNoticeSlot.post(manager, computer, conversation, alert, token, builder.setSmallIcon(R.drawable.ic_antumi_notification)
             .setContentTitle(title).setContentText(body).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(tap).setAutoCancel(true).build())
     }
@@ -84,7 +85,7 @@ internal class ConversationNotices(private val context: Context) {
         for ((token, target) in entries()) {
             if (computer.isNotEmpty() && computer != target.optString("computer")) continue
             if (conversation.isNotEmpty() && conversation != target.optString("conversation")) continue
-            manager.cancel(token, ID)
+            ConversationNoticeSlot.clearLocal(manager, target.optString("computer"), target.optString("conversation"), token)
             edit.remove(token)
         }
         edit.apply()
@@ -98,7 +99,7 @@ internal class ConversationNotices(private val context: Context) {
 
     companion object {
         private const val CHANNEL = "local-conversation-alerts"
-        private const val ID = 101
+        private const val LEGACY_ID = 101
         private const val MAX_TARGETS = 64
     }
 }

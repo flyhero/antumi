@@ -16,7 +16,7 @@ import { WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-d
 import { catalogOf, probeChatCatalog } from './chat-catalog'
 import { ChatHost, type ChatStage } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
-import { chatDeliveryStatus } from './chat-delivery-status'
+import { chatDeliveryStatus, chatSendAttempt } from './chat-delivery-status'
 import type { Transcript } from './agent-transcripts'
 import type { SessionHost } from './daemon-client'
 import { ConversationStore } from './conversation-store'
@@ -2230,24 +2230,24 @@ export class ConversationService {
 
   // A retry may resume in a new stage; its ref still names the original message. byUser: the user
   // sent it themselves, see setSquadGuard.
-  async send(id: string, text: string, imageIds: readonly string[] = [], queue = false, steer = false, ref?: string, references?: ChatReference[], byUser = false, beforeSend?: () => void): Promise<void> {
+  async send(id: string, text: string, imageIds: readonly string[] = [], queue = false, steer = false, ref?: string, references?: ChatReference[], byUser = false, beforeSend?: () => void, deliveryAttempt?: string): Promise<void> {
     const conversation = this.writable(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.preparingOf(conversation)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
     const writing = this.squadGuard?.(conversation, byUser) ?? null
     if (adapterOf(conversation.agent).turns?.serialized) {
-      return this.serially(id, () => this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend }, ref, references))
+      return this.serially(id, () => this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend, deliveryAttempt }, ref, references))
     }
-    return this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend }, ref, references)
+    return this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend, deliveryAttempt }, ref, references)
   }
 
   // The user's message into the turn a conversation another one manages is running (a delegation's
   // member, a squad's): for that turn alone, refused where it would start one (ChatHost.steerInto).
-  async steer(id: string, text: string, imageIds: readonly string[] = [], ref?: string, references?: ChatReference[]): Promise<void> {
+  async steer(id: string, text: string, imageIds: readonly string[] = [], ref?: string, references?: ChatReference[], deliveryAttempt?: string): Promise<void> {
     const conversation = this.writable(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     this.squadGuard?.(conversation, false)
-    return this.sendNow(id, text, imageIds, { strict: true }, ref, references)
+    return this.sendNow(id, text, imageIds, { strict: true, deliveryAttempt }, ref, references)
   }
 
   // Whether such a message may still change which of the conversation's turns is its last.
@@ -2255,7 +2255,7 @@ export class ConversationService {
 
   // strict: into the running turn or not at all. writing: the members editing the directories it
   // shares, which the message tells its agent of.
-  private async sendNow(id: string, text: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void }, ref?: string, references?: ChatReference[]): Promise<void> {
+  private async sendNow(id: string, text: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void; deliveryAttempt?: string }, ref?: string, references?: ChatReference[]): Promise<void> {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
       await this.gitGuard?.(this.get(id).projectPaths)
@@ -2270,8 +2270,8 @@ export class ConversationService {
       if (sessionId && this.stopping.has(sessionId)) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
       how.beforeSend?.()
       if (sessionId) this.readied.delete(sessionId)
-      if (how.strict) await this.chats.steerInto(id, message, images, ref, placed)
-      else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed)
+      if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt)
+      else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed, how.deliveryAttempt)
       if (note) this.store.setSwitchedBranches(id, {})
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }
@@ -2353,6 +2353,16 @@ export class ConversationService {
       if (receipt !== null) return receipt
     }
     return null
+  }
+
+  sendDeliveryStatus(id: string, ref: string, attempt: string): NonNullable<ReturnType<typeof chatSendAttempt>> {
+    this.get(id)
+    for (const stage of this.store.stages(id).reverse()) {
+      const records = ChatLog.of(this.sessionsRoot, id, stage.id).read().records
+      const status = chatSendAttempt(records, ref, attempt)
+      if (status !== null) return status
+    }
+    return 'uncertain'
   }
 
   private checkSentRef(id: string, ref: string, since: number, checkUncertain: boolean): boolean {

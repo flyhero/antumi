@@ -296,7 +296,6 @@ function ChatDeliveryStatus({ conversationId, message }: { conversationId: strin
           : <button type="button" className="link-button" disabled={!rpc || delivering || Boolean(surface.sendBlocker) || Boolean(conversation?.starting) || Boolean(conversation?.preparing)} onClick={() => void sendChatDelivery(conversationId, message.ref, surface.prepareSend)}>{t('ChatContextMenu.retry')}</button>)}
         {failed && !message.uncertain && <EditInComposerButton conversationId={conversationId} message={message} local />}
         {failed && <button type="button" className="link-button chat-user-delivery-secondary" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen((open) => !open)}>{t(detailsOpen ? 'ChatDelivery.hideDetails' : 'ChatDelivery.details')}</button>}
-        {failed && message.uncertain && <button type="button" className="link-button chat-user-delivery-secondary" title={t('ChatDelivery.removeLocalHint')} onClick={() => discardChatDelivery(conversationId, message.ref)}>{t('ChatDelivery.removeLocal')}</button>}
       </div>
       {failed && detailsOpen && <div className="chat-user-delivery-details" id={detailsId}>
         {message.uncertain && <p>{t('ChatDelivery.uncertain')}</p>}
@@ -390,19 +389,30 @@ function RetryTurnButton({ conversationId, item, inline = false }: { conversatio
   const retryLock = useRef(false)
   const rpc = useCore((state) => state.rpc)
   const surface = useChatSurface()
-  if (item.action?.kind !== 'retryTurn') return null
-  const connected = rpc !== null && (!item.action.sync || rpc.features.includes('chat-turn-retry-receipt'))
+  const task = useCore((state) => Boolean(state.conversations[conversationId]?.taskId)) || surface.inspector === 'task'
+  const ref = item.action?.userItemId
+  const local = useChatDeliveries((messages) => messages[conversationId]?.some((message) => `u:${message.ref}` === ref) ?? false)
+  const initial = useInitialMessages((messages) => messages[conversationId] && `u:${messages[conversationId].ref}` === ref)
+  const action = item.action
+  if (action?.kind !== 'retryTurn' || local || initial) return null
+  const supportsTaskRetry = !task || rpc?.features.includes('task-turn-retry')
+  if (rpc && !supportsTaskRetry) return <span className="muted">{t(action.sync ? 'ChatDelivery.taskRetrySyncUpgrade' : 'ChatDelivery.taskRetryUpgrade')}</span>
+  const connected = rpc !== null && (!action.sync || rpc.features.includes('chat-turn-retry-receipt'))
   const retry = async () => {
     if (retryLock.current) return
     retryLock.current = true
     setRetrying(true)
     try {
-      await perform((rpc) => rpc.call('conversations.retryTurn', {
-        id: conversationId,
-        stageId: item.stageId,
-        itemId: item.id,
-        ...(item.action?.sync ? { syncOnly: true } : {})
-      }))
+      await perform((connection) => {
+        if ((task && !connection.features.includes('task-turn-retry')) ||
+          (action.sync && !connection.features.includes('chat-turn-retry-receipt'))) return Promise.resolve(null)
+        return connection.call('conversations.retryTurn', {
+          id: conversationId,
+          stageId: item.stageId,
+          itemId: item.id,
+          ...(action.sync ? { syncOnly: true } : {})
+        })
+      })
     } finally {
       retryLock.current = false
       setRetrying(false)
@@ -410,7 +420,7 @@ function RetryTurnButton({ conversationId, item, inline = false }: { conversatio
   }
   return (
     <button type="button" className={inline ? 'link-button' : 'button chat-notice-action'} disabled={retrying || !connected || Boolean(surface.sendBlocker)} onClick={() => void retry()}>
-      {item.action.sync ? t('ChatDelivery.syncStatus') : item.action.stop ? (retrying ? t('ConversationChat.stopping') : t('ConversationChat.stopAndRetry')) : retrying ? t('ConversationChat.reconnecting') : t('ConversationChat.reconnectAndRetry')}
+      {action.sync ? t('ChatDelivery.syncStatus') : action.stop ? (retrying ? t('ConversationChat.stopping') : t('ConversationChat.stopAndRetry')) : retrying ? t('ConversationChat.reconnecting') : t('ConversationChat.reconnectAndRetry')}
     </button>
   )
 }
@@ -1092,7 +1102,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
           const former = stageId ? formerScopes.get(stageId) : undefined
           const activity = <ActivityBlock conversationId={id} block={block} next={next} task={Boolean(conversation.taskId)} replies={replies} fresh={entering} />
           return (
-            <Fragment key={message?.id.startsWith('u:') ? message.id : block.key}>
+            <Fragment key={block.key}>
               {former ? (
                 <ChatRunScope.Provider value={former.run}>
                   <ChatRoots.Provider value={former.roots}>{activity}</ChatRoots.Provider>

@@ -57,8 +57,9 @@ let session: typeof import('./session')
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 function link() {
@@ -160,6 +161,62 @@ describe('sending from a task chat', () => {
       await session.disconnect()
     }
   })
+})
+
+it('keeps an explicitly rejected message and its references when new images fill the input', async () => {
+  const phone = link()
+  phone.connection.welcome.access = 'operate'
+  phone.connection.welcome.features.push('chat-references')
+  const id = '21d98f36-e912-44ca-b990-bbac0f48895b'
+  const firstReply = deferred<never>()
+  const image = (n: number) => ({ id: n.toString(16).padStart(64, '0') + '.png', width: 2, height: 2 })
+  const original = { text: 'old.ts', images: [image(10)] }
+  const current = { text: 'new.ts', images: Array.from({ length: 10 }, (_, i) => image(i)) }
+  const reference = (text: string) => ({ start: 0, end: text.length, target: { kind: 'file' as const, path: '/work/' + text, relative: text } })
+  let sends = 0
+  phone.call.mockImplementation(async (method) => {
+    if (method !== 'conversations.send') return []
+    if (++sends === 1) return firstReply.promise
+    return { ok: true }
+  })
+  await session.boot()
+  session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+  transport.mockResolvedValue(phone.connection)
+  try {
+    await session.connect(computer.key)
+    session.setDraft(id, () => ({ ...original, references: [reference(original.text)] }))
+    session.submitDraft(id)
+    await vi.waitFor(() => expect(sends).toBe(1))
+    const ref = session.useSession.getState().deliveries[id]![0]!.ref
+    session.setDraft(id, () => ({ ...current, references: [reference(current.text)] }))
+    const { RpcError: LiveRpcError } = await import('@antumi/protocol')
+    const rejected = new LiveRpcError('session was gone', -32000, 'session-not-found')
+    firstReply.reject(rejected)
+    await vi.waitFor(() => expect(session.useSession.getState().deliveries[id]?.[0]).toMatchObject({
+      ...original, ref, references: [reference(original.text)], phase: 'failed', uncertain: false
+    }))
+    session.restoreDelivery(id, ref)
+    expect(session.useSession.getState().notice).toMatch(/Remove some images|移除部分图片/)
+    expect(session.useSession.getState().drafts[id]).toEqual({ ...current, references: [reference(current.text)] })
+    expect(session.useSession.getState().deliveries[id]).toHaveLength(1)
+    expect(sends).toBe(1)
+    session.setDraft(id, (draft) => ({ ...draft, images: draft.images.slice(1) }))
+    session.restoreDelivery(id, ref)
+    session.restoreDelivery(id, ref)
+    const refs = [reference(current.text), { ...reference(original.text), start: 7, end: 13 }]
+    expect(session.useSession.getState().drafts[id]).toEqual({ text: 'new.ts\nold.ts', images: [...current.images.slice(1), ...original.images], references: refs })
+    expect(session.useSession.getState().deliveries[id]).toEqual([])
+    expect(sends).toBe(1)
+    session.setDraftText(id, 'read new.ts\nold.ts')
+    session.submitDraft(id)
+    await vi.waitFor(() => expect(sends).toBe(2))
+    expect(phone.call).toHaveBeenLastCalledWith('conversations.send', expect.objectContaining({
+      text: 'read new.ts\nold.ts', images: [...current.images.slice(1), ...original.images].map(({ id }) => id),
+      references: refs.map(({ start, end, target }) => ({ start: start + 5, end: end + 5, target }))
+    }))
+  } finally {
+    await session.disconnect()
+  }
 })
 
 describe('task actions from the Android session', () => {

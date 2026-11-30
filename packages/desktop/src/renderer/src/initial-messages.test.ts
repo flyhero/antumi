@@ -1,7 +1,7 @@
 import { useProjectTrust } from './project-trust'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createRpcClient, RpcRequest, type ChatImage, type ChatReference, type Conversation, type RpcConnection } from '@antumi/protocol'
-import { acknowledgeInitialMessage, keepInitialMessage, releaseInitialMessage, restoredInitialMessages, sendInitialMessage, useInitialMessages } from './initial-messages'
+import { acknowledgeInitialMessage, keepInitialMessage, reconcileInitialSendAttempt, releaseInitialMessage, restoredInitialMessages, sendInitialMessage, useInitialMessages } from './initial-messages'
 
 const id = 'd964b86b-6a8c-4e23-9b79-dff4fdb4a3ad'
 const image: ChatImage = { id: `${'a'.repeat(64)}.png`, width: 4, height: 3 }
@@ -150,8 +150,9 @@ describe('initial message delivery', () => {
     keepInitialMessage(id, 'keep the same ref', [image])
     const message = useInitialMessages.getState()[id]!
     const receipt = { kind: 'user' as const, stageId: 'old', id: `u:${message.ref}`, revision: 0, at: 0, text: message.text, images: [image], delivery: 'undelivered' as const }
-    useInitialMessages.setState({ [id]: { ...message, phase: 'failed', uncertain: true } })
-    acknowledgeInitialMessage(id, [receipt])
+    const firstAttempt = crypto.randomUUID()
+    useInitialMessages.setState({ [id]: { ...message, attempt: firstAttempt, phase: 'failed', uncertain: true } })
+    reconcileInitialSendAttempt(id, message.ref, firstAttempt, 'undelivered')
     expect(useInitialMessages.getState()[id]?.uncertain).toBe(false)
     const retry = sendInitialMessage(id, rpc)
     reply(0, conversation)
@@ -164,6 +165,11 @@ describe('initial message delivery', () => {
     releaseInitialMessage(id, message.ref)
     expect(useInitialMessages.getState()[id]).toMatchObject({ ref: message.ref, text: message.text, images: [image], released: true })
     acknowledgeInitialMessage(id, [receipt, { ...receipt, stageId: 'new' }])
+    const current = useInitialMessages.getState()[id]!
+    expect(current.uncertain).toBe(true)
+    reconcileInitialSendAttempt(id, current.ref, firstAttempt, 'undelivered')
+    expect(useInitialMessages.getState()[id]?.uncertain).toBe(true)
+    reconcileInitialSendAttempt(id, current.ref, current.attempt!, 'undelivered')
     expect(useInitialMessages.getState()[id]?.uncertain).toBe(false)
   })
 

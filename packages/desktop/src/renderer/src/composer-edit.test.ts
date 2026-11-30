@@ -4,6 +4,7 @@ import { composerDraft, queueEditsOf, saveComposerDraft } from './composer-draft
 import { editInComposer, takeComposerInsertions } from './composer-insertions'
 import { useCore } from './core-store'
 import { beginQueuedEdit, recoverQueuedEdit } from './queued-message-edits'
+import { editMessage, endMessageEdit } from './message-edits'
 
 const id = 'chat-with-draft'
 const image = (n: number) => ({ id: n.toString(16).padStart(64, '0') + '.png', width: 2, height: 2 })
@@ -22,6 +23,40 @@ it('keeps a full draft and refuses to consume an edit carrying another image and
   expect(editInComposer(id, incoming)).toBe(false)
   expect(composerDraft(id)).toMatchObject(draft)
   expect(takeComposerInsertions(id)).toEqual([])
+})
+
+it('keeps the withdrawal pending when in-place editing begins before its reply', async () => {
+  vi.stubGlobal('localStorage', { setItem: vi.fn() })
+  const id = '8c17166a-1d32-4008-91d4-cbb3f4d09b87'
+  const stageId = '8c17166a-1d32-4008-91d4-cbb3f4d09b88'
+  const entry = { ref: 'queued-pending', text: 'queued message', images: [image(16)], held: false }
+  const pending = Promise.withResolvers<() => void>()
+  let withdrawals = 0
+  const client = createRpcClient((raw) => {
+    const request = JSON.parse(raw)
+    const reply = (result: unknown) => client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }))
+    if (request.method === 'conversations.rewindCheck') reply({ inPlace: true, reason: null, files: false, preview: null })
+    else if (++withdrawals === 1) pending.resolve(() => reply({ ok: true }))
+    else reply({ ok: true })
+  })
+  const rpc: RpcConnection = { ...client, features: ['chat-queue-edit-receipt'], close() {}, closed: Promise.resolve() }
+  useCore.setState({ rpc })
+  const recovery = beginQueuedEdit(id, entry)
+  await editMessage(id, { kind: 'user', stageId, id: 'previous', text: 'history', images: [], at: 1, revision: 1 })
+  const reply = await pending.promise
+  reply()
+  try {
+    expect(await recovery).toBe(false)
+    expect(queueEditsOf(id)).toEqual([entry])
+    expect(takeComposerInsertions(id)).toEqual([])
+  } finally {
+    endMessageEdit(id)
+  }
+  expect(await recoverQueuedEdit(id, entry.ref)).toBe(true)
+  expect(await recoverQueuedEdit(id, entry.ref)).toBe(false)
+  expect(composerDraft(id)).toMatchObject({ text: entry.text, images: entry.images })
+  expect(takeComposerInsertions(id)).toHaveLength(1)
+  expect(withdrawals).toBe(2)
 })
 
 it.each([false, true])('recovers an edit after the reply is lost, dispatched=%s', async (dispatched) => {

@@ -20,6 +20,13 @@ import { ProjectRegistry } from './project-registry'
 import { GitService } from './git-service'
 import { GitFavoriteStore } from './git-favorite-store'
 import { TaskStore } from './task-store'
+import { TaskService } from './task-service'
+import { SourceService } from './source-service'
+import { WorktreeService } from './worktree-service'
+import { createRpcHandlers } from './rpc-handlers'
+import type { Connection } from './rpc-server'
+import { ScheduleService } from './schedule-service'
+import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import type { ModelProviderInput } from '@antumi/protocol'
@@ -37,6 +44,7 @@ describe('ConversationService', () => {
   let tasks: TaskStore
   let store: ConversationStore
   let projects: ProjectRegistry
+  let favorites: GitFavoriteStore
   let daemon: ReturnType<typeof fakeChatDaemon>
   let service: ConversationService
 
@@ -50,6 +58,36 @@ describe('ConversationService', () => {
     return next
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const connection: Connection = {
+    attached: new Set(), watching: new Set(), browsing: new Set(), wiring: new Set(), usageKinds: new Set(),
+    notify() {}, onClose: () => () => {}
+  }
+
+  function chatRpc(limits: UsageLimitResumes) {
+    const worktreesRoot = path.join(root, 'worktrees')
+    const attachments = attachmentsAt(root)
+    const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments)
+    const worktrees = new WorktreeService(worktreesRoot, taskService, () => {})
+    const sources = new SourceService([], undefined!, undefined!, undefined!, taskService, tasks, attachments, undefined!)
+    return createRpcHandlers(taskService, service, projects, favorites,
+      daemon, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
+      undefined!, undefined!, undefined!, limits, undefined!, undefined!, undefined!, undefined!, undefined!,
+      undefined!, undefined!, undefined!, undefined!)
+  }
+
+  async function withLimits(check: (limits: UsageLimitResumes, schedules: ScheduleService) => Promise<void>) {
+    const usage = { list: () => [], refresh: async () => [] }
+    const schedules = new ScheduleService(path.join(root, 'antumi.db'), {
+      tasks: { get: () => null, scheduleBlocker: () => null, start: async () => { throw Error('unexpected task') }, resumeChat: async () => { throw Error('unexpected task') } },
+      conversations: service, usage, mode: () => 'acceptEdits', emit() {}, limitChanged() {},
+      routines: { pass: async () => {}, get: () => null, pickAgent: () => 'codex', runChanged() {} }
+    })
+    try {
+      await check(new UsageLimitResumes(schedules, service, usage, () => {}), schedules)
+    } finally {
+      await schedules.stop()
+    }
+  }
   const sessionArg = (args: readonly string[]) => args[args.indexOf('--session-id') + 1]
 
   // Answers the next Codex start like app-server: the handshake, then the thread it asks for.
@@ -79,12 +117,14 @@ describe('ConversationService', () => {
     tasks = new TaskStore(database)
     store = new ConversationStore(database)
     projects = new ProjectRegistry(database)
+    favorites = new GitFavoriteStore(database)
     daemon = fakeChatDaemon()
     service = serve()
   })
 
   afterEach(() => {
     projects.close()
+    favorites.close()
     store.close()
     tasks.close()
     rmSync(root, { recursive: true, force: true })
@@ -440,6 +480,97 @@ describe('ConversationService', () => {
     expect(daemon.written(next.sessionId!).at(-1)).toMatchObject({ type: 'user', message: { content: 'next' } })
     expect(service.chatPage(first.id).items.filter((item) => item.id === 'u:next-ref')).toHaveLength(1)
     expect(service.chatPage(first.id).items.findLast((item) => item.kind === 'state')).toMatchObject({ queue: [{ ref: 'surviving-queue', held: true }] })
+  })
+
+  it('reconciles a particular send attempt by ref across stages and paginated history', async () => {
+    await withLimits(async (limits) => {
+      const chat = await service.create('claude', [], false, { title: 'Delivery evidence' })
+      const rpc = chatRpc(limits)
+      daemon.reply = () => {}
+      const ref = randomUUID()
+      const first = randomUUID()
+      const second = randomUUID()
+      const outgoing = { id: chat.id, ref, text: 'one real write' }
+      const send = (attempt: string, queue = false, message = outgoing) =>
+        rpc['conversations.send']({ ...message, queue, ...{ deliveryAttempt: attempt } }, connection)
+      const watch = (attempt: string, limit?: number, message = outgoing) => {
+        const delivery = { ref: message.ref, attempt }
+        return rpc['conversations.watchChat']({ id: chat.id, limit, ...{ delivery } }, connection)
+      }
+
+      const request = daemon.request
+      const requests = vi.spyOn(daemon, 'request').mockRejectedValueOnce(new Rejection('session-not-found'))
+      await expect(send(first)).rejects.toMatchObject({ reason: 'session-not-found' })
+      expect(await watch(first)).toMatchObject({ deliveryStatus: 'undelivered' })
+      expect(await watch(second)).toMatchObject({ deliveryStatus: 'uncertain' })
+      await service.continue(chat.id)
+      requests.mockImplementation(async (method, params) => {
+        const result = await request(method, params)
+        if (method === 'write' && JSON.stringify(params).includes(outgoing.text)) throw new Error('daemon lost its write reply')
+        return result
+      })
+      await expect(send(second)).rejects.toMatchObject({ reason: 'delivery-uncertain' })
+      const page = await watch(second)
+      expect(page.items.filter((item) => item.id === `u:${ref}`)).toMatchObject([{ delivery: 'undelivered' }, { kind: 'user' }])
+      expect(await watch(second, 1)).toMatchObject({ deliveryStatus: 'uncertain' })
+      expect(page).toMatchObject({ deliveryStatus: 'uncertain' })
+      expect(await watch(first)).toMatchObject({ deliveryStatus: 'uncertain' })
+      await expect(send(second)).rejects.toMatchObject({ reason: 'delivery-uncertain' })
+      expect(daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes(outgoing.text))).toHaveLength(1)
+
+      const queued = { ...outgoing, ref: randomUUID(), text: 'queued once' }
+      await send(first, true, queued)
+      expect(await watch(first, 1, queued)).toMatchObject({ deliveryStatus: 'queued' })
+      expect(await watch(second, 1, queued)).toMatchObject({ deliveryStatus: 'uncertain' })
+      await service.sendQueued(chat.id, queued.ref, true)
+      expect(await watch(first, 1, queued)).toMatchObject({ deliveryStatus: 'submitted' })
+      expect(daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes(queued.text))).toHaveLength(1)
+
+      const stage = service.stages(chat.id).at(-1)!
+      ChatLog.of(path.join(root, 'sessions'), chat.id, stage.id).append([{ dir: 'receipt', at: Date.now(), ref }])
+      service = serve()
+      const reopened = chatRpc(limits)
+      const delivery = { ref, attempt: second }
+      expect(await reopened['conversations.watchChat']({ id: chat.id, limit: 1, ...{ delivery } }, connection)).toMatchObject({ deliveryStatus: 'submitted' })
+      expect(daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes(outgoing.text))).toHaveLength(1)
+    })
+  })
+
+  it('synchronizes a turn retry without changing an unattended question or quota resume', async () => {
+    const chat = await codexOpens(service.create('codex', [], false, { title: 'Unattended retry' }))
+    await withLimits(async (limits, schedules) => {
+      const rpc = chatRpc(limits)
+      const sessionId = chat.sessionId!
+      const stage = service.stages(chat.id).at(-1)!
+      const ref = randomUUID()
+      await service.send(chat.id, 'original prompt', [], false, false, ref)
+      daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } })
+      const itemId = 'retry-confirmed'
+      ChatLog.of(path.join(root, 'sessions'), chat.id, stage.id).append([
+        { dir: 'retry', at: Date.now(), noticeId: itemId, ref }
+      ])
+      const limit = { stageId: stage.id, itemId: 'limit:before-sync' }
+      schedules.createResume(chat.id, limit, Date.now() + 60_000)
+      const plan = schedules.runForLimit(limit)
+      const writes = daemon.writes.length
+      service.questionWaitMs = 100
+      service.markUnattended(chat.id, 'acceptEdits', 'acceptEdits')
+      daemon.emit(sessionId, { id: 4, method: 'item/tool/requestUserInput', params: {
+        threadId: 'thread-1', turnId: 'turn-1', questions: [{ id: 'q1', header: 'Question', question: 'Continue?', options: [{ label: 'yes' }] }]
+      } })
+      expect(service.get(chat.id).chat?.request).toMatchObject({ kind: 'question' })
+      const params = { id: chat.id, stageId: stage.id, itemId }
+      await expect(rpc['conversations.retryTurn']({ ...params, syncOnly: true }, connection)).resolves.toEqual({ ok: true })
+      expect({ unattended: service.isUnattended(chat.id), resume: schedules.runForLimit(limit)?.status }).toEqual({ unattended: true, resume: 'waiting' })
+      expect(schedules.runForLimit(limit)).toEqual(plan)
+      expect(daemon.writes).toHaveLength(writes)
+      await vi.waitFor(() => expect(service.get(chat.id).chat?.request).toBeUndefined())
+      expect(daemon.writes.length).toBeGreaterThan(writes)
+      await expect(rpc['conversations.retryTurn'](params, connection)).resolves.toEqual({ ok: true })
+      expect(service.isUnattended(chat.id)).toBe(false)
+      expect(schedules.runForLimit(limit)?.status).toBe('cancelled')
+      await expect(rpc['conversations.retryTurn']({ ...params, itemId: 'missing', syncOnly: true }, connection)).rejects.toMatchObject({ reason: 'chat-item-not-found' })
+    })
   })
 
   it('does not treat a bare retry write as a receipt after the daemon loses its response', async () => {

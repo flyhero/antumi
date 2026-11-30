@@ -15,7 +15,7 @@ const InitialMessage = z.object({
   error: z.string().nullable(),
   uncertain: z.boolean().optional(),
   released: z.boolean().optional(),
-  undeliveredStage: z.string().optional()
+  attempt: z.string().uuid().optional()
 })
 export type InitialMessage = z.infer<typeof InitialMessage>
 const Messages = z.record(z.string(), InitialMessage)
@@ -57,9 +57,14 @@ export function acknowledgeInitialMessage(id: string, items: readonly ChatItem[]
   if (!message) return
   const user = items.findLast((item) => item.kind === 'user' && item.id === `u:${message.ref}`)
   if (user?.kind !== 'user') return
-  if (user.delivery === 'undelivered' && message.phase === 'failed' && user.stageId !== message.undeliveredStage) {
-    useInitialMessages.setState({ [id]: { ...message, uncertain: false, undeliveredStage: user.stageId, error: t('ChatDelivery.notSent') } })
-  } else if (user.delivery === 'submitted') discard(id)
+  if (user.delivery === 'submitted') discard(id)
+}
+
+export function reconcileInitialSendAttempt(id: string, ref: string, attempt: string, status: 'submitted' | 'undelivered' | 'queued'): void {
+  const message = useInitialMessages.getState()[id]
+  if (!message || message.ref !== ref || message.phase !== 'failed' || message.attempt !== attempt) return
+  if (status === 'undelivered') useInitialMessages.setState({ [id]: { ...message, uncertain: false, error: t('ChatDelivery.notSent') } })
+  else discard(id)
 }
 
 export function releaseInitialMessage(id: string, ref: string): void {
@@ -87,15 +92,21 @@ export function sendInitialMessage(id: string, rpc: RpcConnection): Promise<void
     try {
       await withProjectTrust(rpc, () => rpc.call('conversations.continue', { id }), rpc.features.includes('deferred-workspace') ? () => rpc.call('conversations.continue', { id, skipProjectSetup: true }) : undefined)
       if (!useInitialMessages.getState()[id]) return
-      useInitialMessages.setState({ [id]: { ...message, phase: 'sending', error: null } })
+      const attempt = crypto.randomUUID()
+      useInitialMessages.setState({ [id]: { ...message, phase: 'sending', error: null, attempt } })
       submitted = true
-      await rpc.call('conversations.send', { id, text: message.text, images: message.images.map((image) => image.id), ref: message.ref, ...(rpc.features.includes('chat-references') ? { references: message.references } : {}) })
+      await rpc.call('conversations.send', {
+        id, text: message.text, images: message.images.map((image) => image.id), ref: message.ref,
+        ...(rpc.features.includes('chat-send-attempt') ? { deliveryAttempt: attempt } : {}),
+        ...(rpc.features.includes('chat-references') ? { references: message.references } : {})
+      })
       discard(id)
     } catch (error) {
-      if (!useInitialMessages.getState()[id]) return
+      const current = useInitialMessages.getState()[id]
+      if (!current) return
       const detail = error === DECLINED ? t('initialMessages.sendIsUnfinishedTryAgain') : error instanceof RpcError && error.reason ? reasonText(error.reason, error.message) : error instanceof Error ? error.message : String(error)
       const uncertain = submitted && (!(error instanceof RpcError) || error.code === RPC_ERROR.internal || error.reason === 'delivery-uncertain')
-      useInitialMessages.setState({ [id]: { ...message, phase: 'failed', error: detail, uncertain } })
+      useInitialMessages.setState({ [id]: { ...current, phase: 'failed', error: detail, uncertain } })
     }
   })().finally(() => deliveries.delete(id))
   deliveries.set(id, delivery)

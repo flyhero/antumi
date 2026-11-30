@@ -16,7 +16,8 @@ const Delivery = z.object({
   error: z.string().nullable(),
   uncertain: z.boolean().optional(),
   acknowledged: z.boolean().optional(),
-  submitting: z.boolean().optional()
+  submitting: z.boolean().optional(),
+  attempt: z.string().uuid().optional()
 })
 export type ChatDelivery = z.infer<typeof Delivery>
 const Deliveries = z.record(z.string(), z.array(Delivery))
@@ -48,10 +49,10 @@ export function keepChatDelivery(id: string, message: Omit<ChatDelivery, 'phase'
 }
 
 export function discardChatDelivery(id: string, ref: string): void {
-  useChatDeliveries.setState((state) => ({ [id]: (state[id] ?? []).filter((message) => message.ref !== ref || message.phase !== 'failed') }))
+  useChatDeliveries.setState((state) => ({ [id]: (state[id] ?? []).filter((message) => message.ref !== ref || message.phase !== 'failed' || message.uncertain) }))
 }
 
-function update(id: string, ref: string, change: Partial<Pick<ChatDelivery, 'phase' | 'error' | 'uncertain' | 'acknowledged' | 'submitting'>>): void {
+function update(id: string, ref: string, change: Partial<Pick<ChatDelivery, 'phase' | 'error' | 'uncertain' | 'acknowledged' | 'submitting' | 'attempt'>>): void {
   useChatDeliveries.setState((state) => ({ [id]: (state[id] ?? []).map((message) => message.ref === ref ? { ...message, ...change } : message) }))
 }
 
@@ -75,10 +76,12 @@ export function acknowledgeChatDeliveries(id: string, items: readonly ChatItem[]
 }
 
 const deliveries = new Map<string, Promise<void>>()
-export function confirmUndelivered(id: string, ref: string): void {
-  if (useChatDeliveries.getState()[id]?.some((message) => message.ref === ref && message.phase === 'failed')) {
-    update(id, ref, { uncertain: false, error: t('ChatDelivery.notSent') })
-  }
+export function reconcileChatSendAttempt(id: string, ref: string, attempt: string, status: 'submitted' | 'undelivered' | 'queued'): void {
+  const messages = useChatDeliveries.getState()[id] ?? []
+  const pending = messages.find((message) => message.ref === ref)
+  if (!pending || pending.phase !== 'failed' || pending.attempt !== attempt) return
+  if (status === 'undelivered') update(id, ref, { uncertain: false, error: t('ChatDelivery.notSent') })
+  else useChatDeliveries.setState({ [id]: messages.filter((message) => message !== pending) })
 }
 
 export function deliverChatMessage(id: string, ref: string, send: (message: ChatDelivery, submitting: () => void) => Promise<void>): Promise<void> {
@@ -86,9 +89,10 @@ export function deliverChatMessage(id: string, ref: string, send: (message: Chat
   if (pending) return pending
   const message = useChatDeliveries.getState()[id]?.find((entry) => entry.ref === ref)
   if (!message || message.uncertain || message.phase === 'sent') return Promise.resolve()
+  const attempt = crypto.randomUUID()
   let submitted = false
-  update(id, ref, { phase: 'sending', error: null, submitting: false })
-  const delivery = Promise.resolve().then(() => send(message, () => {
+  update(id, ref, { phase: 'sending', error: null, submitting: false, attempt })
+  const delivery = Promise.resolve().then(() => send({ ...message, attempt }, () => {
     submitted = true
     update(id, ref, { submitting: true })
   })).then(() => {
@@ -108,10 +112,11 @@ export function deliverChatMessage(id: string, ref: string, send: (message: Chat
 // Local bubbles and core's records share an id, so confirmation replaces rather than appends.
 export function withChatDeliveries(items: readonly ChatItem[], messages: readonly ChatDelivery[]): readonly ChatItem[] {
   if (!messages.length) return items
-  const present = new Set(items.filter((item) => item.kind === 'user').map((item) => item.id))
-  const result = [...items]
+  const pending = new Set(messages.map((message) => `u:${message.ref}`))
+  const recorded = new Map(items.filter((item) => item.kind === 'user' && pending.has(item.id)).map((item) => [item.id, item]))
+  const result = items.filter((item) => item.kind !== 'user' || !recorded.has(item.id) || recorded.get(item.id) === item)
   for (const message of messages) {
-    if (present.has(`u:${message.ref}`)) continue
+    if (recorded.has(`u:${message.ref}`)) continue
     const item: ChatItem = {
       kind: 'user', id: `u:${message.ref}`, stageId: message.stageId, revision: 0, at: message.at,
       text: message.text, images: message.images, references: message.references, steer: message.steer

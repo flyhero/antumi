@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { handoffMessage, type ChatItem, type Conversation } from '@antumi/protocol'
+import { createRpcClient, handoffMessage, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { useChat } from '../chat-state'
 import { useInitialMessages } from '../initial-messages'
@@ -86,6 +86,19 @@ describe('recovering the first message after a reload', () => {
       expect(html).toContain('解除输入锁定')
     }
   })
+})
+
+it.each([true, false])('negotiates both task turn retry entries (supported=%s)', (supported) => {
+  const taskConversation = { ...conversation, taskId: 'task' }
+  const rpc: RpcConnection = { ...createRpcClient(() => {}), features: supported ? ['chat-turn-retry-receipt', 'task-turn-retry'] : ['chat-turn-retry-receipt'], close() {}, closed: Promise.resolve() }
+  const notice = (id: string, userItemId: string): ChatItem => ({
+    kind: 'notice', id, stageId: 'first', revision: 0, at: 2, level: 'error', text: id, action: { kind: 'retryTurn', userItemId }
+  })
+  useChat.setState({ [conversation.id]: { items: [first, notice('inline', first.id), notice('history', 'off-page')], before: null } })
+  useCore.setState({ rpc, conversations: { [conversation.id]: taskConversation } })
+  const html = render(taskConversation)
+  expect(html.match(/重新连接并重试/g) ?? []).toHaveLength(supported ? 2 : 0)
+  expect(html.match(/请在任务页的输入框发送新消息/g) ?? []).toHaveLength(supported ? 0 : 2)
 })
 
 describe('private chat errors', () => {

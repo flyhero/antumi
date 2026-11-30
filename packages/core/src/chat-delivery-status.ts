@@ -11,3 +11,12 @@ export function chatDeliveryStatus(records: readonly ChatRecord[], ref: string):
   }
   return status
 }
+
+export function chatSendAttempt(records: readonly ChatRecord[], ref: string, attempt: string): ReturnType<typeof chatDeliveryStatus> | 'queued' {
+  const start = records.findLastIndex((record) => (record.dir === 'out' || (record.dir === 'queue' && record.deliveryAttempt !== undefined)) && record.ref === ref)
+  const record = records[start]
+  if (!record) return null
+  if ((record.dir !== 'out' && record.dir !== 'queue') || record.deliveryAttempt !== attempt) return 'uncertain'
+  // A queued send was accepted even if the queue subsequently moved or was withdrawn.
+  return record.dir === 'queue' ? 'queued' : chatDeliveryStatus(records.slice(start), ref)
+}

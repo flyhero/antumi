@@ -28,6 +28,20 @@ export function validChatReferences(text: string, references: readonly ChatRefer
   })
 }
 
+// The unchanged edges of a plain-text edit keep their references.
+export function shiftChatReferences(before: string, after: string, references: readonly ChatReference[]): ChatReference[] {
+  if (before === after || references.length === 0) return [...references]
+  const max = Math.min(before.length, after.length)
+  let start = 0
+  while (start < max && before[start] === after[start]) start++
+  let suffix = 0
+  while (start + suffix < max && before[before.length - suffix - 1] === after[after.length - suffix - 1]) suffix++
+  const end = before.length - suffix
+  const delta = after.length - before.length
+  return references.flatMap((reference) => reference.end <= start ? [reference]
+    : reference.start >= end ? [{ ...reference, start: reference.start + delta, end: reference.end + delta }] : [])
+}
+
 // Quotes and handoff notes wrap the user's text; only references wholly inside a slice survive.
 export function chatReferencesIn(text: string, slice: string, references: readonly ChatReference[] = []): ChatReference[] {
   const offset = text.lastIndexOf(slice)

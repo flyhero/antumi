@@ -332,7 +332,7 @@ export function createRpcHandlers(
     }
     return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass, true)) : service.resumeChat(id, allowBypass, true)
   }
-  const sendUserMessage = ({ id, text, images, queue, steer, ref, references }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void) => {
+  const sendUserMessage = ({ id, text, images, queue, steer, ref, references, deliveryAttempt }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void) => {
     notChannel(id)
     return userSent(id, async () => {
       // A delegation's or a squad's member only takes a message into the turn it is running.
@@ -340,11 +340,11 @@ export function createRpcHandlers(
       if (steer && !queue && (parentConversationId || squadRunId)) {
         profiles?.guardUser(id)
         squads?.guardUser(id)
-        await conversations.steer(id, text, images, ref, references)
+        await conversations.steer(id, text, images, ref, references, deliveryAttempt)
       } else {
         profiles?.guardUser(id, true)
         squads?.guardUser(id, true)
-        await conversations.send(id, text, images, queue, steer, ref, references, true, beforeSend)
+        await conversations.send(id, text, images, queue, steer, ref, references, true, beforeSend, deliveryAttempt)
       }
       reviews?.userSaid(id, text)
       return OK
@@ -824,15 +824,19 @@ export function createRpcHandlers(
     'conversations.retryTurn': async ({ id, stageId, itemId, syncOnly }) => {
       guardChatChanges(id)
       const { taskId } = conversations.get(id)
-      if (taskId && !syncOnly) service.checkResumeChat(taskId, id)
+      if (syncOnly) {
+        await conversations.retryTurn(id, stageId, itemId, undefined, true)
+        return OK
+      }
+      if (taskId) service.checkResumeChat(taskId, id)
       await userActed(id, () => conversations.retryTurn(id, stageId, itemId, taskId ? {
         resume: () => {
           service.checkResumeChat(taskId, id)
           return service.resumeChat(taskId, undefined, true)
         },
         checkSend: () => service.checkChatSend(taskId, conversations.get(id))
-      } : undefined, syncOnly))
-      if (!syncOnly) sources.automatic?.answered(id)
+      } : undefined))
+      sources.automatic?.answered(id)
       return OK
     },
     'conversations.resolveDelegationDelivery': async ({ id, batchId, action }) => { notChannel(id); await conversations.resolveDelegationDelivery(id, batchId, action); return OK },
@@ -843,9 +847,10 @@ export function createRpcHandlers(
       return respondAsUser(id, requestId, answer)
     },
     // Read after subscribing, so an item that changes in between reaches the client either way.
-    'conversations.watchChat': ({ id, limit }, connection) => {
+    'conversations.watchChat': ({ id, limit, delivery }, connection) => {
       connection.watching.add(id)
-      return page(conversations.chatPage(id, undefined, limit))
+      const result = page(conversations.chatPage(id, undefined, limit))
+      return delivery ? { ...result, deliveryStatus: conversations.sendDeliveryStatus(id, delivery.ref, delivery.attempt) } : result
     },
     'conversations.unwatchChat': ({ id }, connection) => { connection.watching.delete(id); return OK },
     'conversations.chatItems': ({ id, before, limit }) => page(conversations.chatPage(id, before, limit)),

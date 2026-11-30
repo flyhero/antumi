@@ -3,11 +3,12 @@ import { forgetQueuedEdit, queueEditsOf, rememberQueuedEdit } from './composer-d
 import { canEditInComposer, editInComposer } from './composer-insertions'
 import { perform, useCore } from './core-store'
 import { t } from './i18n'
+import { messageEditOf } from './message-edits'
 
 const recovering = new Map<string, Promise<boolean>>()
 
 export function beginQueuedEdit(id: string, entry: ChatQueued): Promise<boolean> {
-  if (!canEditInComposer(id, entry)) return Promise.resolve(false)
+  if (messageEditOf(id) || !canEditInComposer(id, entry)) return Promise.resolve(false)
   if (!rememberQueuedEdit(id, entry)) {
     useCore.setState({ error: t('ChatDelivery.editStorageUnavailable') })
     return Promise.resolve(false)
@@ -25,7 +26,7 @@ export function queueEditConnection(rpc: RpcConnection | null): RpcConnection | 
 
 export function recoverQueuedEdit(id: string, ref: string): Promise<boolean> {
   const entry = queueEditsOf(id).find((pending) => pending.ref === ref)
-  if (!entry || !queueEditConnection(useCore.getState().rpc)) return Promise.resolve(false)
+  if (!entry || messageEditOf(id) || !queueEditConnection(useCore.getState().rpc)) return Promise.resolve(false)
   const key = `${id}:${ref}`
   const current = recovering.get(key)
   if (current) return current
@@ -36,7 +37,7 @@ export function recoverQueuedEdit(id: string, ref: string): Promise<boolean> {
       if (error instanceof RpcError && error.reason === 'chat-nothing-queued') forgetQueuedEdit(id, ref)
       throw error
     }
-    return editInComposer(id, entry, ref)
+    return !messageEditOf(id) && editInComposer(id, entry, ref)
   }).then((restored) => Boolean(restored)).finally(() => recovering.delete(key))
   recovering.set(key, recovery)
   return recovery

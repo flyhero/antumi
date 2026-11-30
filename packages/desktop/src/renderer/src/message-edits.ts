@@ -13,6 +13,10 @@ export type MessageEdit = { stageId: string; itemId: string; files: boolean; pre
 
 const useEdits = create<Record<string, MessageEdit>>()(() => ({}))
 
+export function messageEditOf(conversationId: string): MessageEdit | null {
+  return useEdits.getState()[conversationId] ?? null
+}
+
 export function useMessageEdit(conversationId: string): MessageEdit | null {
   return useEdits((s) => s[conversationId] ?? null)
 }

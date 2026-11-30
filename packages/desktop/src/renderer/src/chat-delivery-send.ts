@@ -1,6 +1,6 @@
-import { acknowledgeChatDeliveries, confirmUndelivered, deliverChatMessage } from './chat-deliveries'
-import { acknowledgeInitialMessage } from './initial-messages'
-import { receiveChatItems } from './chat-state'
+import { acknowledgeChatDeliveries, deliverChatMessage, reconcileChatSendAttempt, useChatDeliveries } from './chat-deliveries'
+import { acknowledgeInitialMessage, reconcileInitialSendAttempt, useInitialMessages } from './initial-messages'
+import { prependChatPage, receiveChatItems, useChat } from './chat-state'
 import { DECLINED, useCore, withProjectTrust } from './core-store'
 import { t } from './i18n'
 
@@ -20,6 +20,7 @@ export function sendChatDelivery(id: string, ref: string, prepareSend: (stopped:
       submitting()
       return connection.call('conversations.send', {
         id, ref, text: message.text,
+        ...(connection.features.includes('chat-send-attempt') ? { deliveryAttempt: message.attempt } : {}),
         ...(message.images.length ? { images: message.images.map((image) => image.id) } : {}),
         ...(connection.features.includes('chat-references') ? { references: message.references } : {}),
         ...(message.steer ? { steer: true } : working && connection.features.includes('chat-options') ? { queue: true } : {})
@@ -35,16 +36,33 @@ export function sendChatDelivery(id: string, ref: string, prepareSend: (stopped:
 export async function synchronizeChatDelivery(id: string, ref: string): Promise<void> {
   const { rpc } = useCore.getState()
   if (!rpc) return
-  let page = await rpc.call('conversations.watchChat', { id })
+  const ordinary = useChatDeliveries.getState()[id]?.find((message) => message.ref === ref)
+  const initial = useInitialMessages.getState()[id]
+  const attempt = ordinary?.attempt ?? (initial?.ref === ref ? initial.attempt : undefined)
+  const delivery = attempt && rpc.features.includes('chat-send-attempt') ? { ref, attempt } : undefined
+  const watched = await rpc.call('conversations.watchChat', { id, ...(delivery ? { delivery } : {}) })
+  if (useCore.getState().rpc !== rpc) return
+  const { deliveryStatus } = watched
+  if (delivery && deliveryStatus && deliveryStatus !== 'uncertain') {
+    receiveChatItems(id, watched.items)
+    reconcileChatSendAttempt(id, ref, delivery.attempt, deliveryStatus)
+    reconcileInitialSendAttempt(id, ref, delivery.attempt, deliveryStatus)
+    return
+  }
+  // Older backends can prove acceptance but history alone cannot prove which send failed.
+  let page = watched
+  let from: string | undefined
   while (useCore.getState().rpc === rpc) {
-    receiveChatItems(id, page.items)
-    const user = page.items.find((item) => item.kind === 'user' && item.id === `u:${ref}`)
+    if (from === undefined) receiveChatItems(id, page.items)
+    else if (useChat.getState()[id]?.before === from) prependChatPage(id, page)
     acknowledgeChatDeliveries(id, page.items)
     acknowledgeInitialMessage(id, page.items)
-    if (user?.kind === 'user' && user.delivery === 'undelivered') confirmUndelivered(id, ref)
-    if (user || !page.before || page.items.some((item) => item.kind === 'state' && item.queue.some((entry) => entry.ref === ref))) return
-    const before = page.before
-    page = await rpc.call('conversations.chatItems', { id, before })
-    if (page.before === before) return
+    const accepted = page.items.some((item) =>
+      (item.kind === 'user' && item.id === `u:${ref}` && item.delivery === 'submitted') ||
+      (item.kind === 'state' && item.queue.some((entry) => entry.ref === ref)))
+    if (accepted || !page.before) return
+    from = page.before
+    page = await rpc.call('conversations.chatItems', { id, before: from })
+    if (page.before === from) return
   }
 }

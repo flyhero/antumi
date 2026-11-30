@@ -1,9 +1,10 @@
-import type { ChatImage, ChatItem } from '@antumi/protocol'
+import type { ChatImage, ChatItem, ChatReference } from '@antumi/protocol'
 
 export type ChatDelivery = {
   ref: string
   text: string
   images: ChatImage[]
+  references?: ChatReference[]
   at: number
   phase: 'sending' | 'sent' | 'failed'
   error: string | null
@@ -23,6 +24,6 @@ export function withDeliveries(items: readonly ChatItem[], messages: readonly Ch
   const present = new Set(items.filter((item) => item.kind === 'user').map((item) => item.id))
   return [...items, ...messages.filter((message) => !present.has(`u:${message.ref}`)).map((message): ChatItem => ({
     kind: 'user', id: `u:${message.ref}`, stageId: 'local', revision: 0,
-    at: message.at, text: message.text, images: message.images
+    at: message.at, text: message.text, images: message.images, references: message.references
   }))]
 }

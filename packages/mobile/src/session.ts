@@ -8,6 +8,7 @@ import {
   AgentKind,
   ChatItem,
   Conversation,
+  MAX_CHAT_IMAGES,
   RPC_ERROR,
   RpcError,
   USAGE_WINDOW_KINDS,
@@ -16,15 +17,18 @@ import {
   conversationAsking,
   conversationWaiting,
   base64Url,
+  chatReferencesIn,
   decodePairingCode,
   mergeChatItems,
   prependChatItems,
   replaceChatStage,
+  shiftChatReferences,
   type ChatCatalog,
   type ChatDecision,
   type ChatOption,
   type AgentUsage,
   type ChatPermissionMode,
+  type ChatReference,
   type MobileAccess,
   type MobileHello,
   type RpcMethod,
@@ -52,7 +56,7 @@ export type LinkStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'disconn
 export type ChatView = { items: ChatItem[]; before: string | null; truncated: boolean }
 // Images in a draft are already uploaded, so they belong to the computer they went to.
 export type DraftImage = { id: string; width: number; height: number }
-export type Draft = { text: string; images: DraftImage[] }
+export type Draft = { text: string; images: DraftImage[]; references?: ChatReference[] }
 export const EMPTY_DRAFT: Draft = { text: '', images: [] }
 
 type State = {
@@ -821,8 +825,15 @@ export function setDraft(id: string, change: (draft: Draft) => Draft): void {
   })
 }
 
+export function setDraftText(id: string, text: string): void {
+  setDraft(id, (draft) => ({
+    ...draft, text, ...(draft.references ? { references: shiftChatReferences(draft.text, text, draft.references) } : {})
+  }))
+}
+
 // While a turn runs, the message waits its turn (queue); otherwise the agent must be idle.
 export async function send(id: string, text: string, images: readonly string[] = [], queue = false): Promise<boolean> {
+  if (images.length > MAX_CHAT_IMAGES) { say(t('draftImagesFull', { count: MAX_CHAT_IMAGES })); return false }
   return (await call('conversations.send', { id, text, ref: randomUUID(), ...(images.length ? { images: [...images] } : {}), ...(queue ? { queue: true } : {}) })) !== null
 }
 
@@ -831,9 +842,12 @@ const outgoing = new Map<string, Promise<void>>()
 export function submitDraft(id: string): void {
   const draft = useSession.getState().drafts[id] ?? EMPTY_DRAFT
   if (!draft.text.trim() && !draft.images.length) return
+  if (draft.images.length > MAX_CHAT_IMAGES) { say(t('draftImagesFull', { count: MAX_CHAT_IMAGES })); return }
   if (viewsOnly()) { say(t('viewOnly')); return }
   const origin = useSession.getState().current
-  const message: ChatDelivery = { ref: randomUUID(), text: draft.text.trim(), images: [...draft.images], at: Date.now(), phase: 'sending', error: null }
+  const text = draft.text.trim()
+  const references = chatReferencesIn(draft.text, text, draft.references)
+  const message: ChatDelivery = { ref: randomUUID(), text, images: [...draft.images], ...(references.length ? { references } : {}), at: Date.now(), phase: 'sending', error: null }
   const link = connection
   useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: [...(state.deliveries[id] ?? []), message] } }))
   setDraft(id, () => EMPTY_DRAFT)
@@ -862,15 +876,18 @@ export function submitDraft(id: string): void {
       }
       if (connection !== link) throw new Error(t('offline'))
       submitting = true
-      await link.call('conversations.send', { id, ref: message.ref, text: message.text, images: message.images.map((image) => image.id), queue: true })
+      await link.call('conversations.send', {
+        id, ref: message.ref, text: message.text, images: message.images.map((image) => image.id), queue: true,
+        ...(message.references?.length && link.welcome.features.includes('chat-references') ? { references: message.references } : {})
+      })
       if (useSession.getState().current === origin) update('sent', null)
     } catch (error) {
       if (useSession.getState().current !== origin) return
       const uncertain = submitting && (!(error instanceof RpcError) || error.code === RPC_ERROR.internal || error.reason === 'delivery-uncertain')
       update('failed', failure(error), uncertain)
       if (link && !uncertain) {
-        restoreDelivery(id, message.ref)
         say(failure(error))
+        restoreDelivery(id, message.ref)
       }
     }
   }).finally(() => { if (outgoing.get(id) === delivery) outgoing.delete(id) })
@@ -878,10 +895,21 @@ export function submitDraft(id: string): void {
 }
 
 export function restoreDelivery(id: string, ref: string): void {
-  const message = useSession.getState().deliveries[id]?.find((each) => each.ref === ref && each.phase === 'failed' && !each.uncertain)
+  const { drafts, deliveries } = useSession.getState()
+  const pending = deliveries[id] ?? []
+  const message = pending.find((each) => each.ref === ref && each.phase === 'failed' && !each.uncertain)
   if (!message) return
-  setDraft(id, (draft) => ({ text: [draft.text, message.text].filter(Boolean).join('\n'), images: [...draft.images, ...message.images.filter((image) => !draft.images.some((each) => each.id === image.id))] }))
-  useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: (state.deliveries[id] ?? []).filter((each) => each.ref !== ref) } }))
+  const draft = drafts[id] ?? EMPTY_DRAFT
+  const images = [...new Map([...draft.images, ...message.images].map((image) => [image.id, image])).values()]
+  if (images.length > MAX_CHAT_IMAGES) { say(t('restoreImagesFull')); return }
+  const prefix = draft.text && message.text ? draft.text + '\n' : draft.text
+  const references = [...(draft.references ?? []), ...(message.references ?? []).map((reference) => ({
+    ...reference, start: reference.start + prefix.length, end: reference.end + prefix.length
+  }))]
+  useSession.setState({
+    drafts: { ...drafts, [id]: { text: prefix + message.text, images, ...(references.length ? { references } : {}) } },
+    deliveries: { ...deliveries, [id]: pending.filter((each) => each.ref !== ref) }
+  })
 }
 
 export async function synchronizeDelivery(id: string, ref: string): Promise<void> {

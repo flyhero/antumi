@@ -81,7 +81,7 @@ describe('chat delivery', () => {
     expect(restored[id]?.[0]).toMatchObject({ ...message, phase: 'failed', uncertain: true })
   })
 
-  it('lets a user remove a failed local record without affecting pending messages or another conversation', async () => {
+  it('keeps an unconfirmed record available for sync without affecting another conversation', async () => {
     keepChatDelivery(id, message)
     keepChatDelivery('other', message)
     discardChatDelivery(id, ref)
@@ -91,9 +91,9 @@ describe('chat delivery', () => {
       throw new RpcError('lost reply', -32000, 'delivery-uncertain')
     })
     discardChatDelivery(id, ref)
-    expect(current()).toEqual([])
+    expect(current()).toMatchObject([{ ref, phase: 'failed', uncertain: true }])
     expect(useChatDeliveries.getState().other).toHaveLength(1)
-    expect(restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))[id]).toEqual([])
+    expect(restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))[id]).toMatchObject([{ ref, uncertain: true }])
   })
 
   it('retries the same snapshot once, without adding a bubble or touching a new draft', async () => {

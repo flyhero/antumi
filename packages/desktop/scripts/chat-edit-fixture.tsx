@@ -5,6 +5,7 @@ import { TaskChat } from '../src/renderer/src/components/TaskChat'
 import { saveComposerDraft } from '../src/renderer/src/composer-drafts'
 import { useChat } from '../src/renderer/src/chat-state'
 import { useCore } from '../src/renderer/src/core-store'
+import { backendAccess } from '../src/renderer/src/desktop-bridge'
 import '../src/renderer/src/styles.css'
 
 const query = new URLSearchParams(location.search)
@@ -13,10 +14,11 @@ const stageId = 'a0000000-0000-4000-8000-000000000022'
 const queueRef = 'a0000000-0000-4000-8000-000000000024'
 const taskId = 'a0000000-0000-4000-8000-000000000025'
 const taskChat = query.has('task')
+const upload = query.get('upload')
 const conversation: Conversation = {
   id, agent: 'codex', ...(taskChat ? { taskId } : {}), title: 'Example', titleLocked: true,
   sessionId: 'session', workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false,
-  createdAt: 0, updatedAt: 0, chat: { turn: 'running' }
+  createdAt: 0, updatedAt: 0, chat: { turn: upload ? 'idle' : 'running' }
 }
 const task = Task.parse({
   id: taskId, title: 'Example task', details: '', status: 'running',
@@ -46,21 +48,53 @@ function items(): ChatItem[] {
   const withdrawn = localStorage.getItem('withdrawn')
   return [historic, {
     kind: 'state', id: 'state', stageId, revision: withdrawn ? 2 : 1, at: 2,
-    queue: withdrawn || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
+    queue: withdrawn || upload || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
     permissionMode: null, model: null, effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, steerable: false, commands: []
   }]
 }
 
 const trace: { method: string; params: unknown }[] = []
 let finishWithdrawal: (() => void) | undefined
+let finishUpload: (() => void) | undefined
+if (upload === 'remote-file') {
+  window.antumi = {
+    platform: 'win32',
+    onFullScreenChange: () => () => {},
+    getCoreEndpoint: async () => null,
+    pickFolder: async () => null,
+    setTheme: async () => {},
+    backendAccess: async () => ({ where: { kind: 'ssh', host: 'fixture' }, filesHere: false }),
+    localPathForFile: (file) => 'C:/fixture/' + file.name,
+    putDropped: (path) => new Promise((resolve) => {
+      trace.push({ method: 'antumi:put-dropped', params: { path } })
+      finishUpload = () => resolve({ path: '/remote/drops/remote.txt' })
+    })
+  }
+  await backendAccess()
+}
 const client = createRpcClient((raw) => {
   const frame = JSON.parse(raw)
   trace.push({ method: frame.method, params: frame.params })
   const reply = (result: unknown) => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result }))
   switch (frame.method) {
+    case 'attachments.begin':
+      return reply({ uploadId: 'fixture-upload' })
+    case 'attachments.append':
+      return reply({ ok: true })
+    case 'attachments.commitText':
+      finishUpload = () => {
+        if (upload !== 'paste-rejected') return reply({ path: '/remote/pastes/input.txt' })
+        client.receive(JSON.stringify({
+          jsonrpc: '2.0', id: frame.id, error: { code: -32000, message: 'fixture rejected text upload' }
+        }))
+      }
+      return
     case 'conversations.watchChat':
       return reply({ items: items(), before: null })
     case 'conversations.stages':
+      return reply([])
+    case 'projects.recent':
+    case 'projects.searchFiles':
       return reply([])
     case 'conversations.cancelQueued': {
       const withdrawn = localStorage.getItem('withdrawn')
@@ -86,7 +120,7 @@ const client = createRpcClient((raw) => {
 })
 const rpc = {
   ...client,
-  features: ['deferred-conversation-start', 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt'],
+  features: ['deferred-conversation-start', 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt', ...(upload ? ['pasted-text', 'file-mentions'] : [])],
   close() {}, closed: new Promise<void>(() => {})
 }
 useCore.setState({ rpc, conversations: { [id]: conversation }, tasks: { [taskId]: task } })
@@ -94,5 +128,12 @@ useChat.setState({ [id]: { items: items(), before: null } })
 if (!query.has('reopen')) saveComposerDraft(id, {
   text: originalText, images: [image('a')], mentions: [reference(originalText, 'original.ts')], quotes: [originalQuote]
 })
-Object.assign(window, { trace, finishWithdrawal: () => finishWithdrawal?.(), coreError: () => useCore.getState().error })
+Object.assign(window, {
+  trace, finishWithdrawal: () => finishWithdrawal?.(), coreError: () => useCore.getState().error,
+  finishUpload: () => {
+    if (!finishUpload) throw new Error('No upload is pending')
+    finishUpload()
+    finishUpload = undefined
+  }
+})
 createRoot(document.getElementById('root')!).render(taskChat ? <TaskChat taskId={taskId} /> : <ConversationChat conversation={conversation} />)

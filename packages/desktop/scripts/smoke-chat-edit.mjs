@@ -1,5 +1,6 @@
 // From the repository root: node packages/desktop/scripts/smoke-chat-edit.mjs
 // Use ANTUMI_CHROMIUM for a locally installed Chromium or Chrome executable.
+// Use --uploads to run just the paste/upload interleavings, or --drafts for the original cases.
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -36,11 +37,11 @@ try {
     return page
   }
   const input = (page) => page.getByRole('textbox', { name: '给 Agent 的消息', exact: true })
-  const composer = (page) => page.locator('.chat-input-card')
+  const composer = (page) => page.locator('.chat-input-card:visible')
   const editorText = (page) => input(page).locator('.cm-line').allTextContents().then((lines) => lines.join('\n'))
   const showText = async (page, text) => {
     await page.waitForFunction((expected) =>
-      Array.from(document.querySelectorAll('.cm-content .cm-line'), (line) => line.textContent).join('\n') === expected,
+      Array.from(document.querySelectorAll('.chat-input-card:not([hidden]) .cm-content .cm-line'), (line) => line.textContent).join('\n') === expected,
     text, { timeout: 7000 })
   }
   const content = async (page) => ({
@@ -60,18 +61,187 @@ try {
     assert.deepEqual(params.references.map(({ start, end, target }) => [params.text.slice(start, end), target.path]),
       references.map((name) => [name, '/project/' + name]))
   }
-  const cases = [
+  const draftCases = [
     ...['confirm', 'cancel', 'close', 'rejected', 'unknown'].flatMap((resolution) =>
       [false, true].map((rich) => ({ name: resolution + ' rich=' + rich, resolution, rich }))),
     ...[false, true].map((task) => ({ name: 'edit and send task=' + task, task, copy: true, rich: true }))
   ]
+  const longPaste = '\n' + 'pasted content '.repeat(290) + '\nend of paste'
+  const uploadTypes = ['paste-rejected', 'paste-kept', 'remote-file']
+  const uploadCases = uploadTypes.flatMap((upload) => [
+    { upload, resolution: 'confirm', finish: 'after-exit' },
+    { upload, resolution: 'cancel', finish: 'after-exit' },
+    { upload, resolution: 'confirm', finish: 'during-edit' },
+    { upload, resolution: 'cancel', finish: 'after-exit', fromHistory: true },
+    { upload, resolution: 'confirm', finish: 'during-edit', fromHistory: true }
+  ]).map((entry) => ({
+    ...entry, name: `${entry.upload} from ${entry.fromHistory ? 'history' : 'ordinary'}: ${entry.resolution}, finish ${entry.finish}`
+  }))
+  const cases = process.argv.includes('--uploads') ? uploadCases : process.argv.includes('--drafts') ? draftCases : [...draftCases, ...uploadCases]
+
+  const atMiddle = async (editor) => {
+    await editor.press('Home')
+    await editor.press('Control+ArrowRight')
+    await editor.press('Control+ArrowRight')
+  }
+  const uploadIn = async (page, upload) => {
+    const editor = input(page)
+    await editor.press('End')
+    await editor.evaluate((element, { upload, longPaste }) => {
+      const data = new DataTransfer()
+      // Drive CodeMirror's real DOM entry points without changing the system clipboard.
+      if (upload === 'remote-file') {
+        data.items.add(new File(['remote attachment'], 'remote.txt', { type: 'text/plain' }))
+        element.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }))
+      } else {
+        data.setData('text/plain', longPaste)
+        element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+      }
+    }, { upload, longPaste })
+    const method = upload === 'remote-file' ? 'antumi:put-dropped' : 'attachments.commitText'
+    await page.waitForFunction((name) => window.trace.some((call) => call.method === name), method)
+    if (upload === 'remote-file') {
+      assert.deepEqual(await calls(page, method), [{ path: 'C:/fixture/remote.txt' }])
+    } else {
+      const [[begin], [append], [commit]] = await Promise.all([
+        calls(page, 'attachments.begin'), calls(page, 'attachments.append'), calls(page, method)
+      ])
+      assert.equal(begin.size, Buffer.byteLength(longPaste))
+      assert.equal(append.offset, 0)
+      assert.equal(Buffer.from(append.data, 'base64').toString(), longPaste)
+      assert.equal(append.uploadId, commit.uploadId)
+    }
+  }
+
+  const sendButton = (page) => composer(page).locator('button.chat-input-button')
+  const noDispatchWhilePending = async (page, method, label, enterFirst = false) => {
+    const enabled = await sendButton(page).isEnabled()
+    const box = await sendButton(page).boundingBox()
+    // Try the buttons as well as Enter, including on the starting source where they are enabled.
+    const attempts = [
+      ['button', () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)],
+      ['Enter', () => input(page).press('Enter')]
+    ]
+    for (const [entry, attempt] of enterFirst ? attempts.reverse() : attempts) {
+      await attempt()
+      assert.equal((await calls(page, method)).length, 0, `${label}: ${entry} dispatched while pending (button enabled: ${enabled})`)
+    }
+    assert.equal(enabled, false, label)
+  }
+  const wireWithUpload = (message, upload, inMiddle = false) => {
+    if (upload === 'paste-rejected') return { ...message, text: message.text + longPaste }
+    const path = upload === 'remote-file' ? '/remote/drops/remote.txt' : '/remote/pastes/input.txt'
+    const text = inMiddle ? message.text.replace('draft original.ts', 'draft ' + path + ' original.ts') : message.text + ' ' + path
+    const target = { path, relative: null, ...(upload === 'paste-kept' ? { pasted: { lines: 3 } } : {}) }
+    return {
+      ...message,
+      text,
+      references: inMiddle ? [target, ...message.references] : [...message.references, target]
+    }
+  }
+  const checkUploadWire = (params, message) => {
+    assert.equal(params.text, message.text)
+    assert.deepEqual(params.images, message.images)
+    assert.deepEqual(params.references, message.references.map((target) => {
+      const shown = target.relative ?? target.path
+      const start = message.text.indexOf(shown)
+      return { start, end: start + shown.length, target: { kind: 'file', ...target } }
+    }))
+  }
+  const runUpload = async (page, { upload, finish, resolution, fromHistory }) => {
+    const original = {
+      text: '<!-- quote 1 -->\n> original quote\n\noriginal note\n\n\noriginal draft original.ts',
+      images: [image('a')], references: [{ path: '/project/original.ts', relative: 'original.ts' }]
+    }
+    const historical = {
+      text: '<!-- quote 1 -->\n> history quote\n\nhistory note\n\n\nhistorical prompt history.ts',
+      images: [image('c')], references: [{ path: '/project/history.ts', relative: 'history.ts' }]
+    }
+    const replyUpload = () => page.evaluate(async () => {
+      window.finishUpload()
+      // Run the upload continuation and give React a frame to commit the draft.
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    })
+    const send = () => calls(page, 'conversations.send')
+    const rewind = () => calls(page, 'conversations.rewind')
+    const edit = () => page.getByRole('button', { name: '编辑这条消息，从这里重新开始', exact: true }).press('Enter')
+    await input(page).waitFor()
+    const before = await ordinaryDraft(page)
+    const inMiddle = !fromHistory && finish === 'during-edit' && upload !== 'paste-rejected'
+    if (!fromHistory) {
+      await uploadIn(page, upload)
+      await noDispatchWhilePending(page, 'conversations.send', 'ordinary input before entering edit')
+      if (inMiddle) await atMiddle(input(page))
+      else await input(page).press('End')
+    }
+    await edit()
+    await input(page).locator('.cm-line').filter({ hasText: 'historical prompt' }).waitFor()
+    if (fromHistory) {
+      await uploadIn(page, upload)
+      await noDispatchWhilePending(page, 'conversations.rewind', 'history input with its own upload')
+    }
+    if (finish === 'during-edit') {
+      await replyUpload()
+      if (fromHistory) {
+        await page.waitForFunction(() => !document.querySelector('.chat-input-card:not([hidden]) button.chat-input-button')?.disabled)
+      } else {
+        const draft = await ordinaryDraft(page)
+        if (upload === 'paste-rejected') assert.equal(draft.text.endsWith('end of paste'), true, 'long text fallback must reach the ordinary draft during history')
+        else assert.deepEqual([draft.mentions[0]?.start, draft.mentions[0]?.target.path], [
+          15, upload === 'paste-kept' ? '/remote/pastes/input.txt' : '/remote/drops/remote.txt'
+        ], 'uploaded file reference must reach the ordinary draft at its previous caret')
+        assert.equal(await editorText(page), 'historical prompt history.ts')
+        assert.equal(await input(page).evaluate((element) => document.activeElement === element), true, 'ordinary upload must leave focus in history')
+      }
+    }
+    if (resolution === 'confirm') await input(page).press('Enter')
+    else await page.locator('.chat-editing button').click()
+    await input(page).locator('.cm-line').filter({ hasText: 'original draft' }).waitFor()
+    const rewinds = await rewind()
+    assert.equal(rewinds.length, Number(resolution === 'confirm'))
+    if (rewinds.length) {
+      assert.equal(rewinds[0].itemId, 'u:historical')
+      checkUploadWire(rewinds[0], fromHistory ? wireWithUpload(historical, upload) : historical)
+    }
+    if (finish === 'after-exit') {
+      if (!fromHistory) {
+        await noDispatchWhilePending(page, 'conversations.send', 'ordinary input still uploading after leaving history', resolution === 'cancel')
+        await input(page).press('End')
+      }
+      const errorBeforeReply = await page.evaluate(() => window.coreError())
+      await replyUpload()
+      if (fromHistory) assert.equal(await page.evaluate(() => window.coreError()), errorBeforeReply, 'discarded edit must not report that its paste was kept')
+    }
+    if (fromHistory) assert.deepEqual(await ordinaryDraft(page), before)
+    await page.waitForFunction(() => {
+      const button = Array.from(document.querySelectorAll('button.chat-input-button')).find((button) => button.getClientRects().length)
+      return button && !button.disabled
+    })
+    assert.equal((await send()).length, 0, 'upload completion must not send automatically')
+    if (resolution === 'confirm') await sendButton(page).click()
+    else await input(page).press('Enter')
+    const sent = await send()
+    assert.equal(sent.length, 1)
+    checkUploadWire(sent[0], fromHistory ? original : wireWithUpload(original, upload, inMiddle))
+    await input(page).press('Enter')
+    assert.equal((await send()).length, 1, 'no replay after the first explicit ordinary send')
+    assert.equal((await rewind()).length, rewinds.length)
+    console.log({ upload, finish, resolution, fromHistory: Boolean(fromHistory), rewinds: rewinds.length, firstSend: sent.length, extraSends: 0, references: sent[0].references.map(({ start, end, target }) => [start, end, target.path]), textLength: sent[0].text.length })
+  }
+
   const failures = []
-  for (const { name, resolution, rich, task, copy } of cases) {
+  for (const entry of cases) {
+    const { name, resolution, rich, task, copy, upload } = entry
     const context = await browser.newContext({ locale: 'zh-CN' })
     try {
-      const flags = new URLSearchParams({ ...(resolution ? { resolution } : {}), ...(rich ? { rich: '' } : {}), ...(task ? { task: '' } : {}), ...(copy ? { copy: '' } : {}) })
+      const flags = new URLSearchParams({ ...(resolution ? { resolution } : {}), ...(rich || upload ? { rich: '' } : {}), ...(task ? { task: '' } : {}), ...(copy ? { copy: '' } : {}), ...(upload ? { upload } : {}) })
       const page = await open(context, flags)
       page.setDefaultTimeout(9000)
+      if (upload) {
+        await runUpload(page, entry)
+        console.log('PASS', name)
+        continue
+      }
       const original = { text: 'original draft original.ts', images: [image('a')], references: ['original.ts'], quotes: ['original quote'], notes: ['original note'] }
       const historical = {
         text: rich ? 'historical prompt history.ts' : 'historical prompt',

@@ -344,11 +344,14 @@ function ConversationComposer(props: ComposerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  return editing ? <HistoryComposer {...props} editing={editing} /> : <ComposerBody {...props} input={{
-    ...input, attached, quotes,
-    onQuoteNote: (quoteId, note) => setQuoteNote(id, quoteId, note),
-    onRemoveQuote: (quoteId) => removeQuote(id, quoteId)
-  }} />
+  return <>
+    {editing && <HistoryComposer {...props} editing={editing} />}
+    <ComposerBody {...props} hidden={Boolean(editing)} input={{
+      ...input, attached, quotes,
+      onQuoteNote: (quoteId, note) => setQuoteNote(id, quoteId, note),
+      onRemoveQuote: (quoteId) => removeQuote(id, quoteId)
+    }} />
+  </>
 }
 
 function HistoryComposer({ editing, ...props }: ComposerProps & { editing: MessageEdit }) {
@@ -366,8 +369,8 @@ function HistoryComposer({ editing, ...props }: ComposerProps & { editing: Messa
 }
 
 // Enter sends when idle and queues while the agent works. The historical editor confirms a rewind.
-function ComposerBody({ conversation, state, onSendNow, compact = false, input, editing }: ComposerProps & {
-  input: ComposerInput; editing?: MessageEdit
+function ComposerBody({ conversation, state, onSendNow, compact = false, input, editing, hidden = false }: ComposerProps & {
+  input: ComposerInput; editing?: MessageEdit; hidden?: boolean
 }) {
   const shortcuts = usePreferences((state) => state.panelShortcuts)
   const suggestionKey = useShortcutLabel('accept-suggestion')
@@ -428,7 +431,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
     images: imagesSupported, mentions: mentionsSupported, pastes: pastedTextSupported, readOnly: inputReadOnly
   })
   const initialHint = initialBlocksInput && initialMessage ? initialMessage.phase === 'failed' ? t('ChatComposer.retryTheFirstMessageAboveFirst') : initialMessage.phase === 'sending' ? t('ChatComposer.sendingFirstMessage') : t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null
-  const canTake = (idle || queueable || stopped) && !busy && !editing?.submitting && !delivering && !starting && !switchingPermission && !surface.sendBlocker && (delegationChat || !memberEditing) && attached.uploading === 0 && files.pasting === 0
+  const canTake = !hidden && (idle || queueable || stopped) && !busy && !editing?.submitting && !delivering && !starting && !switchingPermission && !surface.sendBlocker && (delegationChat || !memberEditing) && attached.uploading === 0 && files.pasting === 0
   const canSend = canTake && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   // What the agent guesses comes next, as Claude Code shows it: grey in the empty input, Tab or →
   // takes it, typing anything else puts it away for good.
@@ -436,7 +439,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
   const offered = idle ? conversation.chat?.suggestion ?? null : null
   // Another agent picked in the agent switch: the next send hands the chat to it instead.
   const handoff = useComposerHandoff(conversation, attached.images)
-  const handingOff = editing ? null : handoff.target?.agent ?? null
+  const handingOff = editing || hidden ? null : handoff.target?.agent ?? null
   // The toolbar shows for a running agent's state, or for the next start's saved choices.
   const optionsBar = optionsSupported && (conversation.sessionId !== null ? Boolean(state) : Boolean(conversation.chatOptions))
   const suggestion = !editing && !handingOff && offered && offered !== dismissed && text === '' && attached.images.length === 0 && quotes.length === 0 && !surface.sendBlocker ? offered : null
@@ -445,7 +448,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
   const interruptSendable = useCore((s) => s.rpc?.features.includes('chat-interrupt-settle') ?? false) && deliveryRefsSupported && !steerable
   const canInterruptSend = !editing && !handingOff && queueable && interruptSendable && canSend
   // Not held by this conversation's turn: the new one runs beside it.
-  const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact && !editing
+  const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact && !editing && !hidden
   const canSendNew = reusable && !handingOff && !busy && !starting && !switchingPermission && attached.uploading === 0 && files.pasting === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   const chatCommands = useCore((s) => s.chatCommands)
   const commandEntries = useMemo(
@@ -549,7 +552,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
       view.dispatch({ selection: { anchor: Math.min(opening.length, view.state.doc.length) } })
     })
   }
-  useComposerCommandRuns(id, (command) => void runPinned(command))
+  useComposerCommandRuns(hidden ? null : id, (command) => void runPinned(command))
   // The view moves to the new conversation as it opens, so the input is cleared in storage too.
   const sendNew = async () => {
     const expanded = commandMenu.expand(written)
@@ -627,7 +630,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
   return (
     <>
     {editing && <EditingBanner conversationId={id} editing={editing} onCancel={cancelEdit} />}
-    {queue.length > 0 && (
+    {!hidden && queue.length > 0 && (
       <QueuedList
         queue={queue}
         held={queue.some((entry) => entry.held)}
@@ -641,30 +644,32 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
     )}
     <div
       className="chat-input-card"
+      hidden={hidden}
+      inert={hidden}
       data-working={working || starting || switchingPermission || undefined}
       data-awaiting={turn === 'awaiting' || undefined}
       onDragOver={files.onDragOver}
       onDropCapture={files.onDropCapture}
     >
-      {queuedEdits.map((entry) => (
+      {!hidden && queuedEdits.map((entry) => (
         <button key={entry.ref} type="button" className="button ghost chat-queued-recover" disabled={!queueEditRpc || Boolean(editing)} onClick={() => {
           void recoverQueuedEdit(id, entry.ref).then((restored) => { if (restored) mentionMenu.inputProps.input.current?.focus() })
         }}>{t('ChatDelivery.recoverQueuedEdit', { message: queuedText(entry.text) })}</button>
       ))}
-      {commandMenu.menu}
-      {mentionMenu.menu}
-      {quotes.length > 0 && <QuoteCards
+      {!hidden && commandMenu.menu}
+      {!hidden && mentionMenu.menu}
+      {!hidden && quotes.length > 0 && <QuoteCards
         quotes={quotes} onNote={input.onQuoteNote} onRemove={input.onRemoveQuote}
         onDone={() => mentionMenu.inputProps.input.current?.focus()}
       />}
-      {imagesSupported && <ChatImageStrip images={attached.images} uploading={attached.uploading} onRemove={attached.remove} />}
+      {!hidden && imagesSupported && <ChatImageStrip images={attached.images} uploading={attached.uploading} onRemove={attached.remove} />}
       <MentionField
         value={value}
         aria-label={t('ChatComposer.messageToAgent')}
         {...commandMenu.inputProps}
         {...mentionMenu.inputProps}
         readOnly={inputReadOnly}
-        autoFocus={compact || Boolean(editing)}
+        autoFocus={!hidden && (compact || Boolean(editing))}
         placeholder={compact ? t('ChatComposer.askHelper') :
           handingOff ? t('ChatComposer.handOffToAddInstructionsOrPressEnter', { value1: agentLabel(handingOff), send: sendHint })
           : surface.sendBlocker ?? initialHint ?? (switchingPermission ? t('ChatComposer.switchingPermission') : null) ?? suggestion ?? (memberEditing && delegationChat ? t('ChatComposer.memberEditing') : null) ?? (idle || stopped ? t('ChatComposer.messageAgentEnterToSendShiftEnterFor', { send: sendHint, value1: commandEntries.length > 0 ? t('ChatComposer.forCommands') : '', value2: mentionsSupported ? t('ChatComposer.toReferenceFiles') : '' })
@@ -702,7 +707,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
         }}
       />
       {/* Under the input, inside its box: what goes with the message, how the agent runs, and send. */}
-      <div className="chat-options">
+      {!hidden && <div className="chat-options">
         {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
         {!editing && !compact && handoff.targets.length > 0 && <HandoffAgentPicker conversationId={id} handoff={handoff} disabled={busy || starting || switchingPermission} />}
         {!compact && !handoff.target && !(optionsBar && providerSwitchable) && <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} />}
@@ -768,7 +773,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
             )}
           </SendCard>
         )}
-      </div>
+      </div>}
     </div>
     </>
   )

@@ -155,7 +155,7 @@ export interface ChatDriver {
   activeTurnRef?(): string | null
   providerSessionId(): string | null
   // Frames for the user's actions; each throws a Rejection when the stage cannot take it now.
-  send(text: string, images?: readonly ChatImageFile[]): ChatOutgoing
+  send(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[]): ChatOutgoing
   // A message into the running turn, for an agent that takes one (canSteer); a Rejection otherwise.
   steer(text: string, images?: readonly ChatImageFile[]): ChatOutgoing
   canSteer(): boolean

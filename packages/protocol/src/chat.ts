@@ -176,8 +176,10 @@ export type ChatModel = z.infer<typeof ChatModel>
 export const ChatCommand = z.object({
   name: z.string(),
   description: z.string(),
-  // What the command takes after its name ("[branch]"), or null when it takes nothing.
+  // A display hint for what goes after its name, such as "[branch]".
   argumentHint: z.string().nullable(),
+  // The driver's argument restriction, independent of the hint it displays.
+  argumentMode: z.enum(['none', 'single', 'any']).optional(),
   // A command of its own, or one of its skills. Older cores leave it out.
   kind: z.enum(['command', 'skill']).optional()
 })

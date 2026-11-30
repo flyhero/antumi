@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { CHAT_PERMISSION_MODES, ChatPermissionMode, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatReference, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { CHAT_PERMISSION_MODES, ChatPermissionMode, RESERVED_MCP_SERVER_NAME, hasLeadingChatReference, parseQuotes, takeImageMarkers, type ChatReference, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { ChatItems, clip } from '../../chat-items'
 import { StageState } from '../../chat-stage-state'
 import { ChatQueue } from '../../chat-queue'
@@ -11,7 +11,7 @@ import { referencePathIn } from '../../reference-paths'
 import { startNote } from '../../agent-prompt'
 import { withoutCost } from '../../model-metering'
 import semver from 'semver'
-import type { AcpDialect, AcpSteer, AcpTodos } from './acp-dialect'
+import { ACP_LITERAL_PROMPT, type AcpDialect, type AcpSteer, type AcpTodos } from './acp-dialect'
 import { AcpConfig, AcpConfigs, valuesOf, type AcpOptionValue } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
@@ -339,7 +339,7 @@ export class AcpDriver implements ChatDriver {
   queuedToSend() { return this.ready() && !this.turn && !this.changing() ? this.execution ?? this.queue.next() : null }
   takeMessages(): StageMessage[] { const taken = this.messages; this.messages = []; return taken }
 
-  send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', `${this.name} 尚未就绪`)
     if (this.turn) throw new Rejection('chat-busy', `${this.name} 正在处理上一条消息`)
     if (this.changing()) throw new Rejection('chat-option-changing', `请等待 ${this.name} 确认配置变更`)
@@ -350,7 +350,12 @@ export class AcpDriver implements ChatDriver {
     // only on the wire: the chat, its search and its handoffs show the message alone.
     const start = this.turns === 0 ? [startNote({ instructions: this.options.instructions, knowledgeBase: this.options.knowledgeBase, todos: Boolean(this.options.mcp) && this.options.todos !== false }), this.dialect.startNote?.(this.options)].filter(Boolean).join('\n\n') : null
     const note = start ? `${start}\n\n` : ''
-    const wire = rpc(this.id(`prompt-${this.turns + 1}`), 'session/prompt', { ...base, prompt: [{ type: 'text', text: `${note}${text}` }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))] })
+    const literal = this.dialect.literalSlashPrompt && (hasLeadingChatReference(text, references) || parseQuotes(text).quotes.length > 0)
+    const wire = rpc(this.id(`prompt-${this.turns + 1}`), 'session/prompt', {
+      ...base,
+      prompt: [{ type: 'text', text: `${note}${text}` }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))],
+      ...(literal ? { _meta: { [ACP_LITERAL_PROMPT]: true } } : {})
+    })
     const limit = this.dialect.maxLineBytes
     const size = limit ? Buffer.byteLength(JSON.stringify(wire)) + 1 : 0
     if (limit && size > limit) throw new Rejection('chat-prompt-too-large', `这条消息约 ${Math.ceil(size / 1024 / 1024)} MB，${this.name} 一次最多接收 ${Math.floor(limit / 1024 / 1024)} MB，请减少或缩小图片后再发`)

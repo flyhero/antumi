@@ -2,6 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import type { ChatReference } from '@antumi/protocol'
+import { AcpDriver } from '../acp/acp-driver'
+import { codeartsDialect } from './codearts-dialect'
 import { CodeartsApiError, CodeartsBridge, type CodeartsApi } from './codearts-bridge'
 
 const PROVIDERS = { providers: [{ id: 'huaweicloud-maas', name: 'HuaweiCloud', models: { 'glm-5.3': { id: 'glm-5.3', name: 'GLM-5.3', limit: { context: 128000, output: 8192 } } } }], default: { 'huaweicloud-maas': 'glm-5.3' } }
@@ -117,6 +120,34 @@ describe('CodeArts bridge', () => {
       await second
     } finally {
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a quoted root file that shares a command name literal, with a startup note', async () => {
+    const { bridge, calls, event, sent } = server([], [{ name: 'compact', template: 'Compact: $ARGUMENTS' }])
+    const driver = new AcpDriver(codeartsDialect, 'stage', { cwd: '/work', extraDirs: ['/other'], resume: null })
+    for (let phase = 0; phase < 2; phase++) {
+      for (const frame of driver.due()) {
+        driver.apply({ dir: 'out', at: phase, frame })
+        await bridge.receive(frame)
+        for (const reply of sent.splice(0)) driver.apply({ dir: 'in', at: phase, frame: reply })
+      }
+    }
+    const text = '/compact now'
+    const quoted = '<!-- quote 1 -->\n> history quote\n\nedited history note\n\n\n' + text
+    const references: ChatReference[] = [{ start: 0, end: 8, target: { kind: 'file', path: '/compact', relative: null } }]
+    const startup = '此会话还包含以下项目，请按绝对路径访问；命令分别指定各项目的工作目录：\n- /other\n\n'
+    for (const entry of [
+      { text: quoted, expected: quoted },
+      { text, references, expected: text },
+      { text, expected: 'Compact: now' }
+    ]) {
+      const running = bridge.receive(driver.send(entry.text, [], entry.references).wire)
+      await flush()
+      const body = calls.findLast((call) => call.path === '/session/ses_1/prompt_async')?.body
+      await event('session.idle', { sessionID: 'ses_1' })
+      await running
+      expect(body).toMatchObject({ parts: [{ type: 'text', text: startup + entry.expected }] })
     }
   })
 

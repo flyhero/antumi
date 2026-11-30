@@ -452,7 +452,7 @@ export class ChatHost {
       this.enqueue(live, text, images, ref, references, deliveryAttempt)
       return
     }
-    const outgoing = busy && steer ? live.driver.steer(text, this.files(images)) : live.driver.send(text, this.files(images))
+    const outgoing = busy && steer ? live.driver.steer(text, this.files(images)) : live.driver.send(text, this.files(images), references)
     const sent = this.dispatch(live, outgoing, ref, images, references, false, deliveryAttempt)
     this.flush(live)
     await sent
@@ -545,7 +545,7 @@ export class ChatHost {
       if (live.driver.activity() !== 'idle' && !live.driver.canSteer()) throw new Rejection('chat-no-steer', 'the agent takes no message into a running turn')
       this.record(live, { dir: 'queue', at: this.now(), text: null, ref: entry.ref })
       try {
-        const message = inTurn(live.driver) ? live.driver.steer(entry.text, this.files(entry.images)) : live.driver.send(entry.text, this.files(entry.images))
+        const message = inTurn(live.driver) ? live.driver.steer(entry.text, this.files(entry.images)) : live.driver.send(entry.text, this.files(entry.images), entry.references)
         const sent = this.dispatch(live, message, entry.ref, entry.images, entry.references, false, entry.deliveryAttempt)
         this.flush(live)
         await sent
@@ -842,7 +842,7 @@ export class ChatHost {
         this.pump(live)
         return
       }
-      void this.dispatch(live, live.driver.send(queued.text, this.files(queued.images)), queued.ref, queued.images, queued.references, false, queued.deliveryAttempt).catch(ignore)
+      void this.dispatch(live, live.driver.send(queued.text, this.files(queued.images), queued.references), queued.ref, queued.images, queued.references, false, queued.deliveryAttempt).catch(ignore)
     } catch (error) {
       // Keep the message and its attachments for an explicit retry, including offline sends.
       this.holdQueued(live, queued, queue)

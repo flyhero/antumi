@@ -1,6 +1,6 @@
 // From the repository root: node packages/desktop/scripts/smoke-chat-edit.mjs
 // Use ANTUMI_CHROMIUM for a locally installed Chromium or Chrome executable.
-// Use --uploads to run just the paste/upload interleavings, or --drafts for the original cases.
+// Use --uploads, --drafts or --commands to run one group.
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -77,7 +77,23 @@ try {
   ]).map((entry) => ({
     ...entry, name: `${entry.upload} from ${entry.fromHistory ? 'history' : 'ordinary'}: ${entry.resolution}, finish ${entry.finish}`
   }))
-  const cases = process.argv.includes('--uploads') ? uploadCases : process.argv.includes('--drafts') ? draftCases : [...draftCases, ...uploadCases]
+  const commandCases = [
+    { leading: 'copy', body: '/remote/drops/remote.txt check history.ts', shown: 'remote.txt check history.ts', rich: true, copy: true },
+    { leading: 'task-copy', body: '/inspect check history.ts', shown: 'inspect check history.ts', rich: true, task: true, copy: true },
+    { leading: 'rewind', body: '/review main', shown: 'review main', rich: true },
+    { leading: 'literal', body: '/etc/hosts please read' },
+    { leading: 'literal', body: '/README' },
+    { leading: 'literal', body: '/comp' },
+    { leading: 'literal', body: '/review explain this text' },
+    { leading: 'literal', body: '/compact with instructions' },
+    { leading: 'command', body: '/compact', typed: true },
+    { leading: 'command', body: '/review feature/fixture' },
+    { leading: 'command', body: '/simplify a\nb' },
+    { leading: 'command', body: '/INSPECT this path', expanded: 'Inspect: this path' },
+    { leading: 'agent-command', body: '/compact with instructions' }
+  ].map((entry) => ({ ...entry, name: `${entry.leading} ${JSON.stringify(entry.body)}` }))
+  const cases = process.argv.includes('--uploads') ? uploadCases : process.argv.includes('--drafts') ? draftCases
+    : process.argv.includes('--commands') ? commandCases : [...draftCases, ...uploadCases, ...commandCases]
 
   const atMiddle = async (editor) => {
     await editor.press('Home')
@@ -147,6 +163,66 @@ try {
       const start = message.text.indexOf(shown)
       return { start, end: start + shown.length, target: { kind: 'file', ...target } }
     }))
+  }
+  const runLeading = async (page, { leading, body, shown, copy, expanded, typed }) => {
+    const editor = input(page)
+    const send = () => calls(page, 'conversations.send')
+    const rewind = () => calls(page, 'conversations.rewind')
+    const history = !!shown
+    const refs = []
+    let note = 'original note'
+    let actualBody = body
+    await editor.waitFor()
+    assert.deepEqual(await content(page), { references: [], images: 0, quotes: history ? [] : ['original quote'] })
+    assert.equal(await editor.locator('.cm-placeholder').count(), 1, 'the editor starts with no body')
+    if (history) {
+      await page.getByRole('button', { name: copy ? '编辑后发送' : '编辑这条消息，从这里重新开始', exact: true }).press('Enter')
+      const path = body.split(' ')[0]
+      refs.push({ path, relative: null })
+      if (copy) refs.push({ path: '/project/history.ts', relative: 'history.ts' })
+      await checkInput(page, { text: shown, references: [shown.split(' ')[0], ...(copy ? ['history.ts'] : [])], quotes: ['history quote'], images: 1 })
+      assert.deepEqual(await quoteNotes(page), ['history note'])
+      note = 'edited history note'
+      await composer(page).locator('.chat-quote-note').fill(note)
+    } else if (typed) {
+      await editor.pressSequentially(body)
+      await page.getByRole('option', { name: /\/compact/ }).waitFor()
+      await showText(page, body)
+    } else {
+      await editor.evaluate((element, body) => {
+        const data = new DataTransfer()
+        data.setData('text/plain', body)
+        element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+      }, body)
+      await showText(page, body)
+    }
+    assert.deepEqual(await send(), [], 'restoring or editing the draft must not send')
+    assert.deepEqual(await rewind(), [], 'restoring or editing the draft must not rewind')
+    if (expanded) {
+      await editor.press('Enter')
+      await showText(page, expanded)
+      assert.deepEqual(await send(), [], 'expanding a saved command must wait for confirmation')
+      assert.deepEqual(await quoteNotes(page), [note])
+      actualBody = expanded
+    }
+    await editor.press('Enter')
+    const isRewind = leading === 'rewind'
+    const method = isRewind ? 'conversations.rewind' : 'conversations.send'
+    await page.waitForFunction(({ method, leading }) => window.trace.some((call) => call.method === method)
+      || (leading === 'task-copy' && document.querySelector('.cm-content')?.textContent.startsWith('Inspect:')), { method, leading })
+    const captured = isRewind ? await rewind() : await send()
+    assert.equal(captured.length, 1, `Expected one ${method}; editor now contains ${JSON.stringify(await editorText(page))}`)
+    assert.deepEqual(isRewind ? await send() : await rewind(), [])
+    const [params] = captured
+    console.log(JSON.stringify({ method, ...params }))
+    if (isRewind) {
+      assert.equal(params.itemId, 'u:historical')
+      assert.equal(params.stageId, 'a0000000-0000-4000-8000-000000000022')
+    }
+    const quoted = leading === 'literal' || history || !!expanded
+    const expectedText = quoted ? `<!-- quote 1 -->\n> ${history ? 'history quote' : 'original quote'}\n\n${note}\n\n\n${actualBody}` : actualBody
+    checkUploadWire(params, { text: expectedText, images: history ? [image('c')] : undefined, references: refs })
+    if (!quoted) assert.deepEqual(await quoteNotes(page), [note], 'a native command leaves the quote in the draft')
   }
   const runUpload = async (page, { upload, finish, resolution, fromHistory }) => {
     const original = {
@@ -231,12 +307,17 @@ try {
 
   const failures = []
   for (const entry of cases) {
-    const { name, resolution, rich, task, copy, upload } = entry
+    const { name, resolution, rich, task, copy, upload, leading } = entry
     const context = await browser.newContext({ locale: 'zh-CN' })
     try {
-      const flags = new URLSearchParams({ ...(resolution ? { resolution } : {}), ...(rich || upload ? { rich: '' } : {}), ...(task ? { task: '' } : {}), ...(copy ? { copy: '' } : {}), ...(upload ? { upload } : {}) })
+      const flags = new URLSearchParams({ ...(resolution ? { resolution } : {}), ...(rich || upload ? { rich: '' } : {}), ...(task ? { task: '' } : {}), ...(copy ? { copy: '' } : {}), ...(upload ? { upload } : {}), ...(leading ? { leading } : {}) })
       const page = await open(context, flags)
       page.setDefaultTimeout(9000)
+      if (leading) {
+        await runLeading(page, entry)
+        console.log('PASS', name)
+        continue
+      }
       if (upload) {
         await runUpload(page, entry)
         console.log('PASS', name)

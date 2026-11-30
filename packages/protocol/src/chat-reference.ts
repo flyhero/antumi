@@ -19,6 +19,11 @@ export const ChatReference = z.object({
 }).refine((reference) => reference.start < reference.end)
 export type ChatReference = z.infer<typeof ChatReference>
 
+export function hasLeadingChatReference(text: string, references: readonly ChatReference[] = []): boolean {
+  const start = text.length - text.trimStart().length
+  return references.some((reference) => reference.start === start)
+}
+
 export function validChatReferences(text: string, references: readonly ChatReference[] = []): ChatReference[] {
   let end = 0
   return [...references].sort((a, b) => a.start - b.start).filter((reference) => {

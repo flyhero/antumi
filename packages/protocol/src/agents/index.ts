@@ -18,6 +18,7 @@ import { trae } from './trae'
 
 export type { AgentDescriptor, AgentModeText } from './agent-descriptor'
 export { modelPrice } from './model-prices'
+export { CODEX_CHAT_COMMANDS } from './codex'
 
 // One entry per agent kind: one left out fails to compile.
 export const AGENT_DESCRIPTORS = { claude, codex, cursor, opencode, pi, dsh, antigravity, zcode, kimi, gemini, codebuddy, codearts, trae } satisfies Record<AgentKind, AgentDescriptor>

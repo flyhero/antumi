@@ -6,6 +6,7 @@ import { saveComposerDraft } from '../src/renderer/src/composer-drafts'
 import { useChat } from '../src/renderer/src/chat-state'
 import { useCore } from '../src/renderer/src/core-store'
 import { backendAccess } from '../src/renderer/src/desktop-bridge'
+import { codexCommands } from '../../core/src/agents/codex/codex-commands'
 import '../src/renderer/src/styles.css'
 
 const query = new URLSearchParams(location.search)
@@ -15,10 +16,11 @@ const queueRef = 'a0000000-0000-4000-8000-000000000024'
 const taskId = 'a0000000-0000-4000-8000-000000000025'
 const taskChat = query.has('task')
 const upload = query.get('upload')
+const leading = query.get('leading')
 const conversation: Conversation = {
-  id, agent: 'codex', ...(taskChat ? { taskId } : {}), title: 'Example', titleLocked: true,
+  id, agent: leading === 'agent-command' ? 'zcode' : 'codex', ...(taskChat ? { taskId } : {}), title: 'Example', titleLocked: true,
   sessionId: 'session', workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false,
-  createdAt: 0, updatedAt: 0, chat: { turn: upload ? 'idle' : 'running' }
+  createdAt: 0, updatedAt: 0, chat: { turn: upload || leading ? 'idle' : 'running' }
 }
 const task = Task.parse({
   id: taskId, title: 'Example task', details: '', status: 'running',
@@ -37,19 +39,29 @@ const queue: ChatQueued = {
   ref: queueRef, text: queuedText, images: [image('b')], references: [reference(queuedText, 'file.ts')], held: false
 }
 const richHistory = query.has('rich')
+const historyBody = leading === 'rewind' ? '/review main'
+  : leading === 'task-copy' ? '/inspect check history.ts'
+    : leading === 'copy' ? '/remote/drops/remote.txt check history.ts' : 'historical prompt history.ts'
 const historyText = richHistory
-  ? composeMessage([{ text: 'history quote', note: 'history note', source: null }], 'historical prompt history.ts')
+  ? composeMessage([{ text: 'history quote', note: 'history note', source: null }], historyBody)
   : 'historical prompt'
+const leadingPath = historyBody.startsWith('/') ? historyBody.split(' ')[0] : null
+const historyReferences: ChatReference[] = leadingPath
+  ? [{ start: historyText.indexOf(leadingPath), end: historyText.indexOf(leadingPath) + leadingPath.length, target: { kind: 'file', path: leadingPath, relative: null } }]
+  : []
+if (richHistory && historyBody.includes('history.ts')) historyReferences.push(reference(historyText, 'history.ts'))
 const historic: ChatItem = {
   kind: 'user', id: 'u:historical', stageId, revision: 1, at: 1, text: historyText,
-  images: [image('c')], ...(richHistory ? { references: [reference(historyText, 'history.ts')] } : {})
+  images: [image('c')], ...(richHistory ? { references: historyReferences } : {})
 }
 function items(): ChatItem[] {
   const withdrawn = localStorage.getItem('withdrawn')
   return [historic, {
     kind: 'state', id: 'state', stageId, revision: withdrawn ? 2 : 1, at: 2,
-    queue: withdrawn || upload || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
-    permissionMode: null, model: null, effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, steerable: false, commands: []
+    queue: withdrawn || upload || leading || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
+    permissionMode: null, model: null, effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, steerable: false,
+    commands: leading === 'agent-command' ? [{ name: 'compact', description: 'Compact with instructions', argumentHint: '[instructions]' }]
+      : leading ? codexCommands([{ name: 'simplify', description: 'Simplify code.', path: '/skills/simplify/SKILL.md' }]) : []
   }]
 }
 
@@ -123,9 +135,15 @@ const rpc = {
   features: ['deferred-conversation-start', 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt', ...(upload ? ['pasted-text', 'file-mentions'] : [])],
   close() {}, closed: new Promise<void>(() => {})
 }
-useCore.setState({ rpc, conversations: { [id]: conversation }, tasks: { [taskId]: task } })
+useCore.setState({ rpc, conversations: { [id]: conversation }, tasks: { [taskId]: task }, chatCommands: leading ? [{
+  id: 'a0000000-0000-4000-8000-000000000026', name: 'inspect', description: 'Inspect locally',
+  prompt: 'Inspect: $ARGUMENTS', projectPath: null, createdAt: 0
+}] : [] })
 useChat.setState({ [id]: { items: items(), before: null } })
-if (!query.has('reopen')) saveComposerDraft(id, {
+if (leading === 'literal' || leading === 'command' || leading === 'agent-command') saveComposerDraft(id, {
+  text: '', images: [], mentions: [], quotes: [originalQuote]
+})
+if (!leading && !query.has('reopen')) saveComposerDraft(id, {
   text: originalText, images: [image('a')], mentions: [reference(originalText, 'original.ts')], quotes: [originalQuote]
 })
 Object.assign(window, {

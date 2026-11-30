@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import { parseSkillFrontmatter } from '../../skill-manifest'
+import { ACP_LITERAL_PROMPT } from '../acp/acp-dialect'
 
 // CodeArts' CLI ships OpenCode 1's ACP server but refuses to start it (`codearts acp` is on its
 // list of commands the CLI does not support). Its local server (`codearts serve`, documented) is
@@ -28,7 +29,7 @@ const Opening = z.looseObject({ cwd: z.string(), mcpServers: z.array(z.unknown()
 const SessionRef = z.looseObject({ sessionId: z.string() })
 const ConfigChange = z.looseObject({ sessionId: z.string(), configId: z.string(), value: z.unknown() })
 const PromptBlock = z.looseObject({ type: z.string(), text: z.string().optional(), data: z.string().optional(), mimeType: z.string().optional(), uri: z.string().optional() })
-const Prompt = z.looseObject({ sessionId: z.string(), prompt: z.array(PromptBlock) })
+const Prompt = z.looseObject({ sessionId: z.string(), prompt: z.array(PromptBlock), _meta: z.looseObject({ [ACP_LITERAL_PROMPT]: z.boolean().optional() }).nullish() })
 const Outcome = z.looseObject({ outcome: z.looseObject({ outcome: z.string(), optionId: z.string().optional() }) })
 
 const Info = z.looseObject({ id: z.string(), parentID: z.string().optional() })
@@ -310,7 +311,7 @@ export class CodeartsBridge {
     session.error = null
     const idle = new Promise<void>((resolve) => { session.idle = resolve })
     try {
-      await this.post(session, params.prompt)
+      await this.post(session, params)
       await idle
       const messages = z.array(Message).safeParse(await this.api('GET', `/session/${session.id}/message`, session.cwd).catch(() => [])).data ?? []
       const info = messages.findLast((message) => message.info.role === 'assistant')?.info
@@ -334,13 +335,13 @@ export class CodeartsBridge {
   private async steer(params: z.infer<typeof Prompt>) {
     const session = this.session(params.sessionId)
     if (!session.busy || session.cancelled) return { outcome: 'promptRequired', reason: 'noRunningTurn' }
-    await this.post(session, params.prompt)
+    await this.post(session, params)
     return { outcome: 'injected' }
   }
 
-  private async post(session: SessionState, prompt: z.infer<typeof Prompt>['prompt']): Promise<void> {
+  private async post(session: SessionState, { prompt, _meta }: z.infer<typeof Prompt>): Promise<void> {
     const parts = prompt.flatMap((block): Record<string, string>[] => {
-      if (block.type === 'text' && block.text) return [{ type: 'text', text: this.expanded(block.text) }]
+      if (block.type === 'text' && block.text) return [{ type: 'text', text: _meta?.[ACP_LITERAL_PROMPT] ? block.text : this.expanded(block.text) }]
       if (block.type === 'image' && block.data && block.mimeType) return [{ type: 'file', url: `data:${block.mimeType};base64,${block.data}`, filename: 'image', mime: block.mimeType }]
       return []
     })

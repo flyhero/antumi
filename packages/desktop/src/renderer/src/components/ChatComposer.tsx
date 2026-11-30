@@ -5,11 +5,11 @@ import { mergeComposerImages } from '../browser-context'
 import { getLocale, t, tr } from '../i18n'
 import { HelperStartOptions } from './HelperModelPicker'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { chatReferencesIn, chatReferencesFor, type ChatReference, agentDescriptor, canReuseConversation, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
+import { chatReferencesIn, chatReferencesFor, hasLeadingChatReference, type ChatReference, agentDescriptor, canReuseConversation, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { useComposerFiles } from '../composer-files'
-import { agentEntries, antumiEntries, expandPrompt, takesArguments } from '../chat-commands'
-import { composeMessage, parseQuotes, removeQuote, replaceQuotes, setQuoteNote, setQuotes, useQuotes, type ChatQuote } from '../chat-quotes'
+import { agentEntries, antumiEntries, expandPrompt, isAgentCommand, takesArguments } from '../chat-commands'
+import { composeMessage, parseQuotes, readQuotes, removeQuote, replaceQuotes, setQuoteNote, setQuotes, useQuotes, type ChatQuote } from '../chat-quotes'
 import { takeDraft } from '../chat-drafts'
 import { endMessageEdit, messageEditOf, setMessageEditSubmitting, setRestoreFiles, useMessageEdit, type MessageEdit } from '../message-edits'
 import { messageReferences, shiftMentions, readMentionedText, writeMentionedText } from '../chat-mentions'
@@ -451,31 +451,36 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact && !editing && !hidden
   const canSendNew = reusable && !handingOff && !busy && !starting && !switchingPermission && attached.uploading === 0 && files.pasting === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   const chatCommands = useCore((s) => s.chatCommands)
+  const builtInCommands = conversation.channel ? undefined : agentDescriptor(conversation.agent).builtInChatCommands
   const commandEntries = useMemo(
-    () => [...antumiEntries(chatCommands, conversation.projectPaths), ...agentEntries(state?.commands ?? [])],
-    [chatCommands, conversation.projectPaths, state?.commands, getLocale()]
+    () => [...antumiEntries(chatCommands, conversation.projectPaths), ...agentEntries(state?.commands ?? builtInCommands ?? [], builtInCommands)],
+    [chatCommands, conversation.projectPaths, state?.commands, builtInCommands, getLocale()]
   )
+  // Look at the written offsets: a short label can spell a command once written as a path.
+  const writtenMessage = writeMentionedText(value, handingOff ?? conversation.agent)
+  const written = writtenMessage.text
+  const leadingReference = hasLeadingChatReference(written, writtenMessage.references)
   const commandMenu = useChatCommandMenu({
-    text,
+    text: leadingReference ? '' : text,
     entries: commandEntries,
     agentLabel: agentLabel(conversation.agent),
     input: mentionMenu.inputProps.input,
     sendCommand: (command) => void send(false, command)
   })
-  // The input as the agent reads it, each mention written out.
-  const writtenMessage = writeMentionedText(value, handingOff ?? conversation.agent)
-  const written = writtenMessage.text
+  const shouldQuote = (message: string, startsWithReference: boolean) =>
+    quotes.length > 0 && (startsWithReference || !isAgentCommand(message, commandEntries))
   // steer: into the running turn now; interrupting: the turn is stopped first and the message goes
   // as the next once it has ended; otherwise a message while the agent works waits its turn.
   // The user's own command expands into the input to be read over, rather than going.
   const send = async (steer = false, message = written, interrupting = false) => {
-    const expanded = commandMenu.expand(message)
+    const startsWithReference = message === written && leadingReference
+    const expanded = startsWithReference ? null : commandMenu.expand(message)
     if (expanded !== null) {
       setText(expanded)
       return
     }
     // Quotes go before what the user wrote; a command must open its message, so it goes alone.
-    const quoting = quotes.length > 0 && !message.trim().startsWith('/')
+    const quoting = shouldQuote(message, startsWithReference)
     const composed = quoting ? composeMessage(quotes, message) : message.trim()
     if (!canTake || submitting.current || (composed === '' && attached.images.length === 0) || (steer && !canSteer) || (interrupting && !canInterruptSend)) return
     const images = attached.images
@@ -501,7 +506,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
       setText('')
       attached.setImages([])
       if (quoting) setQuotes(id, [])
-      saveComposerDraft(id, EMPTY_DRAFT)
+      saveComposerDraft(id, quoting ? EMPTY_DRAFT : { ...EMPTY_DRAFT, quotes: readQuotes(id) })
     }
     try {
       if (!deliveryRefsSupported && !interrupting) {
@@ -555,12 +560,12 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
   useComposerCommandRuns(hidden ? null : id, (command) => void runPinned(command))
   // The view moves to the new conversation as it opens, so the input is cleared in storage too.
   const sendNew = async () => {
-    const expanded = commandMenu.expand(written)
+    const expanded = leadingReference ? null : commandMenu.expand(written)
     if (expanded !== null) {
       setText(expanded)
       return
     }
-    const quoting = quotes.length > 0 && !written.trim().startsWith('/')
+    const quoting = shouldQuote(written, leadingReference)
     const composed = quoting ? composeMessage(quotes, written) : written.trim()
     if (!canSendNew || (composed === '' && attached.images.length === 0)) return
     setBusy(true)
@@ -570,7 +575,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
     setText('')
     attached.setImages([])
     if (quoting) setQuotes(id, [])
-    saveComposerDraft(id, EMPTY_DRAFT)
+    saveComposerDraft(id, quoting ? EMPTY_DRAFT : { ...EMPTY_DRAFT, quotes: readQuotes(id) })
   }
   // The note and images go together in the new agent's first message.
   const handOff = async () => {
@@ -680,6 +685,7 @@ function ComposerBody({ conversation, state, onSendNow, compact = false, input, 
           setValue(next)
         }}
         onPasteCapture={(event) => {
+          commandMenu.onPaste(event.clipboardData.getData('text/plain'))
           if (imagesSupported) attached.handlers.onPaste(event)
           files.onPasteCapture(event)
         }}

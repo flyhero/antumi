@@ -1,4 +1,4 @@
-import type { ChatPermissionMode } from '../chat'
+import type { ChatCommand, ChatPermissionMode } from '../chat'
 import type { ModelPrice } from '../model-cost'
 import type { ProviderWire } from '../model-provider'
 
@@ -76,6 +76,8 @@ export type AgentDescriptor = {
   // Its file tools reach only the primary project: it gets at the others, a task's reference
   // projects among them, through commands alone. Clients say so where it is given several.
   primaryOnlyFiles?: boolean
+  // Commands this driver knows before a session advertises its commands and skills.
+  builtInChatCommands?: readonly ChatCommand[]
   // The native reply embeds its desktop client renders.
   inlineVisualizations?: 'codex'
   // A plan it approves runs on in one of its own modes, named as the agent names them, rather than

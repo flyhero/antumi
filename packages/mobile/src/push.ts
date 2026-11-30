@@ -50,11 +50,6 @@ export function pushAvailable(): boolean {
   return native !== null
 }
 
-export function hasPushRegistration(computer: string): boolean {
-  const current = registration(computer)
-  return Boolean(native?.distributor() && current && !('failed' in current))
-}
-
 function registration(instance: string): MobileWebPushSubscription | { failed: string } | null {
   const raw = native?.registration(instance)
   if (!raw) return null

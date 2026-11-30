@@ -38,9 +38,7 @@ class AntumiPushService : PushService() {
       2 -> if (PushStore.read(this, computer)?.containsKey("endpoint") == true) {
         PushNotifications.showFailure(this, computer, conversation, payload.optString("kind"), payload.optString("eventId"), payload.optString("reason"))
       }
-      3 -> if (PushStore.read(this, computer)?.containsKey("endpoint") == true) {
-        TaskReviewNotices(this).show(computer, payload.optDouble("pairedAt", -1.0), conversation, payload.optString("eventId"))
-      }
+      3 -> TaskReviewNotices(this).show(computer, payload.optDouble("pairedAt", -1.0), conversation, payload.optString("eventId"))
     }
   }
 }

@@ -18,8 +18,21 @@ class TaskReviewNotices(private val context: Context) {
   fun show(computer: String, pairedAt: Double, task: String, eventId: String, localChannel: String? = null) {
     if (!pairedAt.isFinite() || pairedAt < 0 || !TASK_ID.matches(task)) return
     NoticeDelivery.post(context, computer, eventId) {
-      post(computer, pairedAt, task, localChannel)
+      if (localChannel == null && PushStore.read(context, computer)?.containsKey("endpoint") != true) false
+      else post(computer, pairedAt, task, localChannel)
     }
+  }
+
+  // Serialize with posting so disabling push also revokes a card being delivered.
+  fun clearPushed() = synchronized(NoticeDelivery) {
+    val manager = NotificationManagerCompat.from(context)
+    val edit = targets.edit()
+    for ((token, saved) in targets.all) {
+      if (entry(saved as? String)?.optBoolean("pushed") != true) continue
+      edit.remove(token)
+      manager.cancel(token, ID)
+    }
+    edit.commit()
   }
 
   private fun post(computer: String, pairedAt: Double, task: String, localChannel: String?): Boolean {

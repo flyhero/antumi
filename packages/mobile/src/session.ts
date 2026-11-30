@@ -41,7 +41,7 @@ import { LiveListUpdates, routeNotification, samePairing, type ConversationNotic
 import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
-import { conversationOnScreen, forgetPush, hasPushRegistration, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
+import { conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type Settings } from './storage'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
@@ -121,6 +121,7 @@ type TaskNotice = { target: ConversationNoticeTarget; alert: 'finished' | 'finis
 const taskNotices = new Map<string, TaskNotice[]>()
 let refreshId = 0
 let routeTarget: NotificationTarget | null = null
+let pushRevocation = 0
 let resolvingTarget: NotificationTarget | null = null
 const forgetting = new Set<string>()
 
@@ -235,17 +236,17 @@ function clearConversationNotices(computer?: string, conversation?: string): voi
 }
 
 function noticeEnabled(target: NotificationTarget): boolean {
-  return target.task !== undefined && target.pushed
-    ? hasPushRegistration(target.computer)
-    : useSession.getState().settings.conversationAlerts
+  return (target.task !== undefined && target.pushed) || useSession.getState().settings.conversationAlerts
 }
 
 export function startNotificationRouting(): () => void {
   if (!androidNotices.available) return () => {}
   const readTap = async () => {
+    const revocation = pushRevocation
     const target = await androidNotices.take().catch(() => null)
     const { computers } = useSession.getState()
-    if (target && noticeEnabled(target) && !forgetting.has(target.computer)
+    if (target && (target.task === undefined || !target.pushed || revocation === pushRevocation)
+      && noticeEnabled(target) && !forgetting.has(target.computer)
       && samePairing(target, computers.find((computer) => computer.key === target.computer))) routeTarget = target
     void openNotification()
   }
@@ -694,6 +695,8 @@ export async function pushTurnedOn(): Promise<void> {
 }
 
 export async function pushTurnedOff(): Promise<void> {
+  pushRevocation++
+  if (routeTarget?.task !== undefined && routeTarget.pushed) routeTarget = null
   await stopPush(connection)
 }
 

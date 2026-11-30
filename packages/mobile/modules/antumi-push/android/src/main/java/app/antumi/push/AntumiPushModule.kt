@@ -53,6 +53,7 @@ class AntumiPushModule : Module() {
     Function("stop") {
       UnifiedPush.removeDistributor(context)
       PushStore.clear(context)
+      TaskReviewNotices(context).clearPushed()
     }
 
     // { endpoint, p256dh, auth }, { failed: reason }, or null.

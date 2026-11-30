@@ -835,6 +835,90 @@ describe('phone link ownership', () => {
     }
   })
 
+  it.each(['unregistered before tap', 'failed before tap', 'failed before unlock', 'turned off before unlock', 'forgotten before unlock', 'old pairing', 'task unavailable'] as const)(
+    'routes a delivered review according to current pairing and access when %s', async (change) => {
+      const { reset, useNavigation } = await import('./navigation')
+      const { usePush } = await import('./push')
+      const id = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+      const task = { id, title: 'Delivered', details: '', status: 'review', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0 }
+      const target = { computer: computer.key, pairedAt: computer.pairedAt, task: id, pushed: true }
+      const delivery = { id: '21d98f36-e912-44ca-b990-bbac0f48895b', taskId: id }
+      const lookups: string[] = []
+      let available = true
+      const rpc = createRpcClient((frame) => {
+        const { id, method } = JSON.parse(frame)
+        lookups.push(method)
+        const result = method === 'tasks.list' && available ? [task] : method === 'mobile.setPush' ? { ok: true } : []
+        rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      })
+      vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+      vi.mocked(loadSettings).mockResolvedValueOnce({ lock: true, backgroundConnection: false, conversationAlerts: true })
+      pushNative.distributor.mockReturnValue('ntfy')
+      pushNative.registration.mockReturnValue({ endpoint: 'https://example.invalid/up', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) })
+      const live = { ...link().connection, ...rpc }
+      live.welcome.features.push('mobile-push')
+      transport.mockResolvedValueOnce(live)
+      await session.boot()
+      await vi.waitFor(() => expect(session.useSession.getState().tasks[id]?.status).toBe('review'))
+      expect(usePush.getState().state.kind).toBe('on')
+      // The native test covers this local display attempt being deduplicated after push.
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'tasks.reviewReady', params: delivery }))
+      expect(notices.showTaskReview).toHaveBeenCalledExactlyOnceWith({ ...target, pushed: false }, delivery.id)
+
+      const failed = { failed: 'ACTION_REQUIRED' }
+      if (change === 'unregistered before tap' || change === 'failed before tap') {
+        pushNative.registration.mockReturnValue(change === 'unregistered before tap' ? null : failed)
+        pushNative.changed({ instance: computer.key })
+        expect(usePush.getState().state.kind).not.toBe('on')
+      }
+      if (change === 'task unavailable') available = false
+      const taskLookups = () => lookups.filter((method) => method === 'tasks.list').length
+      const before = taskLookups()
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce(change === 'old pairing' ? { ...target, pairedAt: 0 } : target)
+      const stopRouting = session.startNotificationRouting()
+      try {
+        await Promise.resolve()
+        expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+        expect(taskLookups()).toBe(before)
+        if (change === 'failed before unlock') {
+          pushNative.registration.mockReturnValue(failed)
+          pushNative.changed({ instance: computer.key })
+          expect(usePush.getState().state.kind).toBe('failed')
+        }
+        if (change === 'turned off before unlock') {
+          pushNative.stop.mockImplementationOnce(() => {
+            pushNative.distributor.mockReturnValue(null)
+            pushNative.registration.mockReturnValue(null)
+          })
+          await session.pushTurnedOff()
+        }
+        if (change === 'forgotten before unlock') await session.forget(computer.key)
+        session.unlock()
+        if (change === 'old pairing' || change === 'turned off before unlock' || change === 'forgotten before unlock') {
+          await Promise.resolve()
+          expect(taskLookups()).toBe(before)
+          expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+        } else if (change === 'task unavailable') {
+          await vi.waitFor(() => expect(taskLookups()).toBe(before + 1))
+          expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+        } else {
+          await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'task', id }))
+          expect(taskLookups()).toBe(before + 1)
+          expect(session.useSession.getState().welcome?.access).toBe('view')
+          reset({ name: 'conversations' })
+          notices.tap()
+          await Promise.resolve()
+          expect(taskLookups()).toBe(before + 1)
+          expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+        }
+      } finally {
+        stopRouting()
+        await session.disconnect()
+      }
+    }
+  )
+
   it('uses live failure events for the paired leader, including during initial sync or in the background', async () => {
     const { reset, useNavigation } = await import('./navigation')
     const leaderId = '21d98f36-e912-44ca-b990-bbac0f48895b'

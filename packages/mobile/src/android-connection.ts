@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule, type NativeModule } from 'expo'
 import { PermissionsAndroid, Platform } from 'react-native'
 import type { ConversationAlert, WorkFailureNotice } from '@antumi/protocol'
-import type { NotificationTarget } from './conversation-notifications'
+import type { ConversationNoticeTarget, NotificationTarget, TaskReviewTarget } from './conversation-notifications'
 import { t } from './i18n'
 
 type ServiceEvent = { owner: number; type: 'started' | 'failed' | 'stopped' | 'network' }
@@ -19,6 +19,7 @@ declare class AntumiAndroidModule extends NativeModule<Events> {
   canNotify(channel: string): Promise<boolean>
   showNotice(computer: string, pairedAt: number, conversation: string, channel: string, title: string, body: string): Promise<void>
   showFailureNotice(computer: string, pairedAt: number, conversation: string, channel: string, body: string, id: string): Promise<void>
+  showTaskReview(computer: string, pairedAt: number, task: string, channel: string, id: string): Promise<void>
   clearNotices(computer: string, conversation: string): Promise<void>
   takeNotice(): Promise<NotificationTarget | null>
 }
@@ -62,12 +63,17 @@ export const androidNotices = {
     }
     return native.canNotify(t('conversationAlerts'))
   },
-  show(target: NotificationTarget, alert: ConversationAlert, title: string): void {
+  show(target: ConversationNoticeTarget, alert: ConversationAlert, title: string): void {
     void native?.showNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), title.slice(0, 200) || t('appName'), t(noticeText[alert])).catch(() => {})
   },
-  showFailure(target: NotificationTarget, notice: WorkFailureNotice): void {
-    const body = t(notice.kind === 'member' ? 'noticeMemberFailed' : 'noticeTurnFailed')
+  showFailure(target: ConversationNoticeTarget, notice: WorkFailureNotice): void {
+    const failure = t(notice.kind === 'member' ? 'noticeMemberFailed' : 'noticeTurnFailed')
+    const reason = notice.reason === 'model-unavailable' ? t('noticeModelUnavailable') : notice.reason === 'credentials-invalid' ? t('noticeCredentialsInvalid') : ''
+    const body = reason ? `${failure} · ${reason}` : failure
     void native?.showFailureNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), body, notice.id).catch(() => {})
+  },
+  showTaskReview(target: TaskReviewTarget, id: string): void {
+    void native?.showTaskReview?.(target.computer, target.pairedAt, target.task, t('conversationAlerts'), id).catch(() => {})
   },
   clear(computer = '', conversation = ''): void {
     void native?.clearNotices?.(computer, conversation).catch(() => {})

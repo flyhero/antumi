@@ -59,6 +59,7 @@ class AntumiPushModule : Module() {
     Function("registration") { instance: String -> PushStore.read(context, instance) }
 
     Function("failurePayloadVersion") { 2 }
+    Function("supportsTaskReview") { true }
 
     Function("setOnScreen") { conversation: String? -> PushStore.onScreen = conversation }
 

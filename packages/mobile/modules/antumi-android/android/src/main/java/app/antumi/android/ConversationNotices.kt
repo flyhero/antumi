@@ -8,7 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import app.antumi.push.FailureNoticeDelivery
+import app.antumi.push.NoticeDelivery
 import org.json.JSONObject
 import java.util.UUID
 
@@ -27,7 +27,7 @@ internal class ConversationNotices(private val context: Context) {
     }
 
     fun showFailure(computer: String, pairedAt: Double, conversation: String, channelName: String, body: String, id: String) {
-        FailureNoticeDelivery.post(context, computer, id) {
+        NoticeDelivery.post(context, computer, id) {
             show(computer, pairedAt, conversation, channelName, "Antumi", body, failure = true)
         }
     }
@@ -106,7 +106,7 @@ internal class ConversationNotices(private val context: Context) {
     private fun entry(raw: String?): JSONObject? = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     companion object {
-        private const val CHANNEL = "local-conversation-alerts"
+        const val CHANNEL = "local-conversation-alerts"
         private const val ID = 101
         private const val MAX_TARGETS = 64
     }

@@ -17,13 +17,14 @@ const app = vi.hoisted(() => ({
   }
 }))
 const notices = vi.hoisted(() => ({
-  available: true, show: vi.fn(), showFailure: vi.fn(), clear: vi.fn(), take: vi.fn(async (): Promise<NotificationTarget | null> => null),
+  available: true, show: vi.fn(), showFailure: vi.fn(), showTaskReview: vi.fn(), clear: vi.fn(), take: vi.fn(async (): Promise<NotificationTarget | null> => null),
   tap: () => {},
   listen(onTap: () => void) { this.tap = onTap; return { remove: () => { this.tap = () => {} } } }
 }))
 const pushNative = vi.hoisted(() => ({
   distributor: vi.fn((): string | null => null),
   failurePayloadVersion: vi.fn((): number | undefined => undefined),
+  supportsTaskReview: vi.fn((): boolean | undefined => undefined),
   registration: vi.fn((): Record<string, unknown> | null => null),
   register: vi.fn(),
   stop: vi.fn(),
@@ -83,6 +84,7 @@ beforeEach(async () => {
   pushNative.distributor.mockReset()
   pushNative.registration.mockReset()
   pushNative.failurePayloadVersion.mockReset()
+  pushNative.supportsTaskReview.mockReset()
   app.listeners.clear()
   app.currentState = 'active'
   native.later.mockImplementation((callback: () => void, delay: number) => {
@@ -469,14 +471,15 @@ describe('phone link ownership', () => {
     { server: true, nativeVersion: 2, expected: 2 },
     { server: false, nativeVersion: 2, expected: undefined },
     { server: true, nativeVersion: undefined, expected: undefined }
-  ])('registers the native failure payload version only when supported by both sides ($server, $nativeVersion)', async ({ server, nativeVersion, expected }) => {
+  ])('registers native failure and review support only when supported by both sides ($server, $nativeVersion)', async ({ server, nativeVersion, expected }) => {
     const endpoint = { endpoint: 'https://push.invalid/a', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
     pushNative.distributor.mockReturnValue('test-distributor')
     pushNative.registration.mockReturnValue(endpoint)
     pushNative.failurePayloadVersion.mockReturnValueOnce(nativeVersion)
+    pushNative.supportsTaskReview.mockReturnValueOnce(nativeVersion === 2)
     const { connection } = link()
     connection.welcome.features.push('mobile-push')
-    if (server) connection.welcome.features.push('mobile-push-failure-v2')
+    if (server) connection.welcome.features.push('mobile-push-failure-v2', 'mobile-push-task-review')
     const sent = vi.fn()
     const rpc = createRpcClient((frame) => {
       const { id, method, params } = JSON.parse(frame)
@@ -484,9 +487,9 @@ describe('phone link ownership', () => {
       rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: { ok: true } }))
     })
     const { syncPush } = await import('./push')
-    await syncPush({ ...connection, ...rpc }, computer.key, true, () => true)
+    await syncPush({ ...connection, ...rpc }, computer, true, () => true)
     expect(sent).toHaveBeenCalledExactlyOnceWith('mobile.setPush', {
-      subscription: expected === undefined ? endpoint : { ...endpoint, failurePayloadVersion: expected }
+      subscription: expected === undefined ? endpoint : { ...endpoint, failurePayloadVersion: expected, taskReviewPairedAt: computer.pairedAt }
     })
   })
 
@@ -775,6 +778,58 @@ describe('phone link ownership', () => {
       pushKey.resolve({ key: 'late-key' })
       oldLookup.resolve(chat)
       staleTap.resolve(target)
+      stopRouting()
+      await session.disconnect()
+    }
+  })
+
+  it('does not notify for review snapshots and opens a delivered task only after unlock', async () => {
+    const { reset, useNavigation } = await import('./navigation')
+    const id = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+    const task = { id, title: 'Delivered', details: '', status: 'review', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0 }
+    const request = vi.fn()
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      request(method)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'tasks.list' ? [task] : [] }))
+    })
+    const event = (method: string, params: object) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', method, params }))
+    const delivery = { id: '21d98f36-e912-44ca-b990-bbac0f48895b', taskId: id }
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: true, backgroundConnection: false, conversationAlerts: true })
+    transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
+    const stopRouting = session.startNotificationRouting()
+    try {
+      await session.boot()
+      await vi.waitFor(() => expect(session.useSession.getState().tasks[id]?.status).toBe('review'))
+      expect(notices.showTaskReview).not.toHaveBeenCalled()
+      event('tasks.changed', { task })
+      expect(notices.showTaskReview).not.toHaveBeenCalled()
+      event('tasks.reviewReady', delivery)
+      expect(notices.showTaskReview).toHaveBeenCalledExactlyOnceWith({ computer: computer.key, pairedAt: computer.pairedAt, task: id, pushed: false }, delivery.id)
+      const lookupCount = request.mock.calls.filter(([method]) => method === 'tasks.list').length
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce({ computer: computer.key, pairedAt: 0, task: id, pushed: false })
+      notices.tap()
+      expect(useNavigation.getState().stack.at(-1)?.name).toBe('conversations')
+      notices.take.mockResolvedValueOnce({ computer: computer.key, pairedAt: computer.pairedAt, task: id, pushed: false })
+      notices.tap()
+      await Promise.resolve()
+      expect(request.mock.calls.filter(([method]) => method === 'tasks.list')).toHaveLength(lookupCount)
+      session.unlock()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'task', id }))
+      expect(session.useSession.getState().welcome?.access).toBe('view')
+
+      await session.setConversationAlerts(false)
+      pushNative.distributor.mockReturnValue('ntfy')
+      pushNative.registration.mockReturnValue({ endpoint: 'https://example.invalid/up', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) })
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce({ computer: computer.key, pairedAt: computer.pairedAt, task: id, pushed: true })
+      notices.tap()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'task', id }))
+      event('tasks.changed', { task: { ...task, status: 'done' } })
+      expect(notices.showTaskReview).toHaveBeenCalledOnce()
+    } finally {
       stopRouting()
       await session.disconnect()
     }

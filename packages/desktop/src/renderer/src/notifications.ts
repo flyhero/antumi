@@ -36,11 +36,13 @@ export function startNotifications(): void {
     if (failure && failure !== prev.workFailure && !toldFailures.has(failure.id)) {
       toldFailures.add(failure.id)
       if (toldFailures.size > 500) toldFailures.delete(toldFailures.values().next().value!)
-      if (away) notify({
-        title: 'Antumi',
-        body: t(failure.kind === 'member' ? 'attention.teamMemberFailed' : 'attention.turnFailed'),
-        target: { kind: 'conversation', id: failure.conversationId }
-      })
+      if (away) {
+        const label = t(failure.kind === 'member' ? 'attention.teamMemberFailed' : 'attention.turnFailed')
+        const reason = failure.reason === 'model-unavailable' ? t('attention.modelUnavailable')
+          : failure.reason === 'credentials-invalid' ? t('attention.credentialsInvalid') : ''
+        notify({ title: 'Antumi', body: reason ? `${label} · ${reason}` : label,
+          target: { kind: 'conversation', id: failure.conversationId } })
+      }
     }
     if ((next.conversations !== prev.conversations || next.tasks !== prev.tasks) && away) {
       for (const notice of noticesBetween(prev, next, !popupOn(), !islandUp())) {

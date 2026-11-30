@@ -1,3 +1,4 @@
+import type { WorkFailureReason } from './work-failure'
 import { z } from 'zod'
 
 // The phone link (docs/MOBILE.md). What core, desktop and the phone share about devices and
@@ -105,7 +106,9 @@ export const MobileWebPushSubscription = z.object({
   endpoint: MobilePushUrl,
   p256dh: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/),
   auth: z.string().regex(/^[A-Za-z0-9_-]{16,32}$/),
-  failurePayloadVersion: z.number().int().optional().catch(undefined)
+  failurePayloadVersion: z.number().int().optional().catch(undefined),
+  // Echoed in task review notices so a tap is bound to this pairing.
+  taskReviewPairedAt: z.number().int().nonnegative().optional().catch(undefined)
 })
 export type MobileWebPushSubscription = z.infer<typeof MobileWebPushSubscription>
 // A HarmonyOS phone's Push Kit token, which core pushes to through Huawei with the user's own
@@ -117,7 +120,8 @@ export type MobilePushSubscription = z.infer<typeof MobilePushSubscription>
 // What an encrypted push carries, read by the phone's native code: which computer and
 // conversation, what happened (a ConversationAlert), and the conversation's title.
 export type MobilePushPayload = { v: 1; c: string; id: string; alert: string; title: string }
-export type MobileFailurePush = { v: 2; c: string; id: string; eventId: string; kind: 'turn' | 'member' }
+export type MobileFailurePush = { v: 2; c: string; id: string; eventId: string; kind: 'turn' | 'member'; reason?: WorkFailureReason }
+export type MobileTaskReviewPush = { v: 3; c: string; id: string; eventId: string; pairedAt: number }
 
 // A host the phone joins with the computer's port: a name or an IPv4 address, or an IPv6 one with
 // at least two colons, so that `1.2.3.4:7820` or `host:7820` is not taken for one.

@@ -209,6 +209,34 @@ describe('MobileService', () => {
     expect(store.settings().subscriptions).toEqual({})
   })
 
+  it('sends offline review only to opted-in paired receivers and deduplicates each delivery', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await vi.waitFor(() => expect(service.status().state).toBe('running'))
+    const computer = decodePairingCode((await service.beginPairing()).uri)!.key
+    const receiver = pushReceiver('https://push.example/review')
+    const legacy = pushReceiver('https://push.example/legacy')
+    const revoked = pushReceiver('https://push.example/revoked')
+    for (const [id, subscription] of [['new', receiver.subscription], ['old', legacy.subscription], ['revoked', revoked.subscription]] as const) {
+      store.add({ id, name: id, platform: 'android', publicKey: id, access: 'view', pairedAt: 1 })
+      service.setPush(phone(id), { ...subscription, ...(id !== 'old' && { taskReviewPairedAt: 10 }) })
+    }
+    service.revoke('revoked')
+    service.setPushUrl('https://ntfy.example/legacy')
+    const taskId = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+    const first = { taskId, id: '21d98f36-e912-44ca-b990-bbac0f48895b' }
+    const second = { taskId, id: '7504e048-33ca-4672-8c77-75ad298eec6c' }
+    service.pushTaskReview(first)
+    service.pushTaskReview(first)
+    service.pushTaskReview(second)
+    await vi.waitFor(() => expect(pushes).toHaveLength(2))
+    expect(posts).toEqual([])
+    expect(pushes.every((push) => push.endpoint === receiver.subscription.endpoint)).toBe(true)
+    expect(pushes.map((push) => receiver.read(push.body))).toEqual(expect.arrayContaining([first, second].map((notice) => ({
+      v: 3, c: computer, id: taskId, eventId: notice.id, pairedAt: 10
+    }))))
+  })
+
   it.each(['accepted', 'rejected', 'pending', 'replaced'] as const)('sends exit pushes with a %s v2 failure push', async (outcome) => {
     await service.start('ws://127.0.0.1:1/?token=t')
     await service.setEnabled(true)
@@ -228,7 +256,7 @@ describe('MobileService', () => {
 
     const lastTurn = { stageId: 's1', id: 'failed-turn', state: 'failed' as const }
     const conversationId = conversation(null).id
-    const member = { id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', conversationId, kind: 'member' as const }
+    const member = { id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', conversationId, kind: 'member' as const, reason: 'model-unavailable' as const }
     const turn = { id: createHash('sha256').update(JSON.stringify([lastTurn.stageId, lastTurn.id])).digest('hex'), conversationId, kind: 'turn' as const }
     service.conversationChanged(conversation({ turn: 'idle' }, { lastTurn }), () => false)
     service.pushWorkFailure(member)
@@ -244,7 +272,7 @@ describe('MobileService', () => {
       await vi.waitFor(() => expect(pushes).toHaveLength(2))
       expect(pushes.every((push) => push.endpoint === receivers.get('new')!.subscription.endpoint)).toBe(true)
       expect(pushes.map((push) => receivers.get('new')!.read(push.body))).toEqual([
-        { v: 2, c: computer, id: conversationId, eventId: member.id, kind: 'member' },
+        { v: 2, c: computer, id: conversationId, eventId: member.id, kind: 'member', reason: 'model-unavailable' },
         { v: 2, c: computer, id: conversationId, eventId: turn.id, kind: 'turn' }
       ])
       if (outcome === 'rejected') await vi.waitFor(() => expect(rejected).toHaveBeenCalledWith('[antumi-core] phone push failed: HTTP 503'))

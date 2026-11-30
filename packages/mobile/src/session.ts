@@ -37,11 +37,11 @@ import { connectMobile, MobileConnectError, type MobileConnection, type MobileWe
 import { t } from './i18n'
 import { requestModelCatalog } from './model-catalog'
 import { androidNotices, backgroundService, scheduleLink } from './android-connection'
-import { LiveListUpdates, routeNotification, samePairing, type NotificationTarget } from './conversation-notifications'
+import { LiveListUpdates, routeNotification, samePairing, type ConversationNoticeTarget, type NotificationTarget } from './conversation-notifications'
 import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
-import { conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
+import { conversationOnScreen, forgetPush, hasPushRegistration, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type Settings } from './storage'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
@@ -117,7 +117,7 @@ let computerWrites = Promise.resolve()
 let settingWrites = Promise.resolve()
 let conversationUpdates = new LiveListUpdates<Conversation>()
 let taskUpdates = new LiveListUpdates<Task>()
-type TaskNotice = { target: NotificationTarget; alert: 'finished' | 'finishedAsking'; title: string }
+type TaskNotice = { target: ConversationNoticeTarget; alert: 'finished' | 'finishedAsking'; title: string }
 const taskNotices = new Map<string, TaskNotice[]>()
 let refreshId = 0
 let routeTarget: NotificationTarget | null = null
@@ -234,12 +234,18 @@ function clearConversationNotices(computer?: string, conversation?: string): voi
   androidNotices.clear(computer, conversation)
 }
 
+function noticeEnabled(target: NotificationTarget): boolean {
+  return target.task !== undefined && target.pushed
+    ? hasPushRegistration(target.computer)
+    : useSession.getState().settings.conversationAlerts
+}
+
 export function startNotificationRouting(): () => void {
   if (!androidNotices.available) return () => {}
   const readTap = async () => {
     const target = await androidNotices.take().catch(() => null)
-    const { settings, computers } = useSession.getState()
-    if (target && settings.conversationAlerts && !forgetting.has(target.computer)
+    const { computers } = useSession.getState()
+    if (target && noticeEnabled(target) && !forgetting.has(target.computer)
       && samePairing(target, computers.find((computer) => computer.key === target.computer))) routeTarget = target
     void openNotification()
   }
@@ -258,32 +264,47 @@ async function openNotification(): Promise<void> {
   const paired = () => useSession.getState().computers.find((computer) => computer.key === target.computer)
   const eligible = () => {
     const state = useSession.getState()
-    if (routeTarget !== target || !state.settings.conversationAlerts || !samePairing(target, paired())) return 'drop'
+    if (routeTarget !== target || !noticeEnabled(target) || !samePairing(target, paired())) return 'drop'
     if (!state.ready || state.locked || !foreground() || state.current !== target.computer || state.status !== 'online' || !connection) return 'wait'
     return 'ready'
   }
   const computer = paired()
   const state = useSession.getState()
-  if (computer && samePairing(target, computer) && state.settings.conversationAlerts && state.ready && !state.locked && foreground() && state.current !== computer.key && !handshake) {
+  if (computer && samePairing(target, computer) && noticeEnabled(target) && state.ready && !state.locked && foreground() && state.current !== computer.key && !handshake) {
     void connectComputer(computer, false)
     return
   }
   const link = connection
   let found: Conversation | undefined
+  let task: Task | undefined
   resolvingTarget = target
   try {
-    const result = await routeNotification(target, eligible, async ({ conversation }) => {
+    const result = await routeNotification(target, eligible, async (destination) => {
       if (!link) return false
-      found = await link.call('conversations.get', { id: conversation })
-      return found.id === conversation && found.archivedAt == null && !found.channel
+      if (destination.task !== undefined) {
+        const before = taskUpdates.get(destination.task)
+        const list = await link.call('tasks.list', {})
+        const current = taskUpdates.get(destination.task)
+        if (!taskUpdates.isDeleted(destination.task)) {
+          task = current !== before ? current : list.find((item) => item.id === destination.task)
+        }
+        return Boolean(task)
+      }
+      found = await link.call('conversations.get', { id: destination.conversation })
+      return found.id === destination.conversation && found.archivedAt == null && !found.channel
     })
     if (routeTarget !== target || link !== connection || result === 'wait') return
     routeTarget = null
-    if (result === 'ready' && found) {
+    if (result === 'ready' && task) {
+      const delivered = task
+      useSession.setState((s) => ({ tasks: { ...s.tasks, [delivered.id]: delivered } }))
+      reset({ name: 'tasks' })
+      push({ name: 'task', id: delivered.id })
+    } else if (result === 'ready' && found) {
       const conversation = found
       useSession.setState((s) => s.conversations[conversation.id] ? {} : { conversations: { ...s.conversations, [conversation.id]: conversation } })
       reset({ name: 'conversations' })
-      push({ name: 'chat', id: target.conversation })
+      push({ name: 'chat', id: conversation.id })
     }
   } catch (error) {
     if (routeTarget === target && link === connection) {
@@ -581,6 +602,11 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   link.on('modelProviders.changed', ({ providers }) => {
     if (connection === link) useSession.setState({ providers })
   })
+  link.on('tasks.reviewReady', (notice) => {
+    if (connection !== link || !useSession.getState().settings.conversationAlerts) return
+    const target = { computer: computer.key, pairedAt: computer.pairedAt, task: notice.taskId, pushed: false }
+    if (samePairing(target, computerOf() ?? undefined)) androidNotices.showTaskReview(target, notice.id)
+  })
   link.on('tasks.changed', ({ task }) => {
     if (connection !== link) return
     tasks.changed(task)
@@ -612,7 +638,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     retryLater(computer.key)
   })
   scheduleProbe(link)
-  void syncPush(link, computer.key, true, () => connection === link).catch(() => {})
+  void syncPush(link, computer, true, () => connection === link).catch(() => {})
   await refresh()
 }
 
@@ -656,14 +682,15 @@ function alertLocally(
 // The distributor answered for a computer: tell it, if it is the one connected.
 onPushChanged((computerKey) => {
   const link = connection
-  if (link && useSession.getState().current === computerKey) void syncPush(link, computerKey, false, () => connection === link).catch(() => {})
+  const computer = computerOf()
+  if (link && computer?.key === computerKey) void syncPush(link, computer, false, () => connection === link).catch(() => {})
 })
 
 // Pushes turned on in settings: register with the computer connected now; others on connecting.
 export async function pushTurnedOn(): Promise<void> {
-  const { current } = useSession.getState()
+  const computer = computerOf()
   const link = connection
-  if (link && current) await syncPush(link, current, true, () => connection === link)
+  if (link && computer) await syncPush(link, computer, true, () => connection === link)
 }
 
 export async function pushTurnedOff(): Promise<void> {

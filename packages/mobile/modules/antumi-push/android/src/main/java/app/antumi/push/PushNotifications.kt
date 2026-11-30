@@ -14,12 +14,12 @@ import java.util.Locale
 // A pushed alert as a notification that opens its conversation (antumi://chat?…, as the
 // computer's ntfy pushes do), worded in the phone's language as the app is.
 object PushNotifications {
-  private const val CHANNEL = "conversation-alerts"
+  internal const val CHANNEL = "conversation-alerts"
 
-  fun showFailure(context: Context, computer: String, conversation: String, kind: String, eventId: String) {
+  fun showFailure(context: Context, computer: String, conversation: String, kind: String, eventId: String, reason: String = "") {
     if (kind != "turn" && kind != "member") return
-    FailureNoticeDelivery.post(context, computer, eventId) {
-      post(context, computer, conversation, kind, "Antumi", eventId)
+    NoticeDelivery.post(context, computer, eventId) {
+      post(context, computer, conversation, kind, "Antumi", eventId, reason)
     }
   }
 
@@ -30,7 +30,7 @@ object PushNotifications {
     }
   }
 
-  private fun post(context: Context, computer: String, conversation: String, alert: String, title: String, eventId: String? = null): Boolean {
+  private fun post(context: Context, computer: String, conversation: String, alert: String, title: String, eventId: String? = null, reason: String = ""): Boolean {
     val chinese = Locale.getDefault().language == "zh"
     ensureChannel(context, chinese)
     val manager = NotificationManagerCompat.from(context)
@@ -46,7 +46,7 @@ object PushNotifications {
     val notification = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.antumi_push_mark)
       .setContentTitle(title.ifBlank { "Antumi" })
-      .setContentText(if (eventId == null) text(alert, chinese) else failureText(alert, chinese))
+      .setContentText(if (eventId == null) text(alert, chinese) else failureText(alert, reason, chinese))
       .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setContentIntent(tap)
       .setAutoCancel(true)
@@ -58,12 +58,20 @@ object PushNotifications {
     return true
   }
 
-  private fun failureText(kind: String, chinese: Boolean): String =
-    if (kind == "member") {
+  private fun failureText(kind: String, reason: String, chinese: Boolean): String {
+    val failure = if (kind == "member") {
       if (chinese) "团队成员工作失败" else "A team member’s work failed"
     } else {
       if (chinese) "本轮执行失败" else "The turn failed"
     }
+
+    val detail = when (reason) {
+      "model-unavailable" -> if (chinese) "模型服务不可用" else "Model service unavailable"
+      "credentials-invalid" -> if (chinese) "API 凭据需要更新" else "API credentials need updating"
+      else -> return failure
+    }
+    return "$failure · $detail"
+  }
 
   private fun text(alert: String, chinese: Boolean): String = when (alert) {
     "waiting" -> if (chinese) "在等你确认或回答" else "Waiting for your answer"
@@ -72,7 +80,7 @@ object PushNotifications {
     else -> if (chinese) "本轮结束了" else "Turn finished"
   }
 
-  private fun ensureChannel(context: Context, chinese: Boolean) {
+  internal fun ensureChannel(context: Context, chinese: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(NotificationManager::class.java)
     val name = if (chinese) "会话提醒" else "Conversation alerts"

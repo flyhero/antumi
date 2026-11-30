@@ -4,7 +4,7 @@ import android.content.Context
 
 // The local bridge and the push receiver run in the same process. A dismissed notice
 // must still win over a delayed duplicate from the other route.
-object FailureNoticeDelivery {
+object NoticeDelivery {
   private const val RETAIN_MS = 48 * 60 * 60 * 1000L
   private val eventId = Regex("(?:[0-9a-f-]{36}|[0-9a-f]{64})")
 

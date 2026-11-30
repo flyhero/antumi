@@ -3,6 +3,7 @@ import { requireOptionalNativeModule } from 'expo'
 import { create } from 'zustand'
 import { MobileWebPushSubscription } from '@antumi/protocol'
 import type { MobileConnection } from '@antumi/protocol/mobile'
+import type { Computer } from './storage'
 
 // The phone's own pushes (docs/MOBILE.md, 通知): UnifiedPush through a distributor app such as
 // ntfy, one registration per paired computer, signed for with that computer's VAPID key. The
@@ -18,6 +19,7 @@ type Native = {
   stop(): void
   registration(instance: string): Record<string, unknown> | null
   failurePayloadVersion?(): number
+  supportsTaskReview?(): boolean
   setOnScreen(conversation: string | null): void
   notificationsAllowed(): boolean
   openAppSettings(): void
@@ -46,6 +48,11 @@ export function pushOwnsAlert(link: MobileConnection, computerKey: string, finis
 
 export function pushAvailable(): boolean {
   return native !== null
+}
+
+export function hasPushRegistration(computer: string): boolean {
+  const current = registration(computer)
+  return Boolean(native?.distributor() && current && !('failed' in current))
 }
 
 function registration(instance: string): MobileWebPushSubscription | { failed: string } | null {
@@ -77,8 +84,9 @@ export async function stopPush(link: MobileConnection | null): Promise<void> {
 // On each connection (register), and whenever the distributor answers: hand the computer the
 // endpoint, or register with its key when there is none. Only a connection registers, so a
 // distributor that keeps failing is not asked again in a loop.
-export async function syncPush(link: MobileConnection, computerKey: string, register: boolean, isCurrent: () => boolean): Promise<void> {
+export async function syncPush(link: MobileConnection, computer: Pick<Computer, 'key' | 'pairedAt'>, register: boolean, isCurrent: () => boolean): Promise<void> {
   if (!native || !isCurrent()) return
+  const computerKey = computer.key
   const request = { computerKey }
   pushRequest = request
   const distributor = native.distributor()
@@ -96,7 +104,8 @@ export async function syncPush(link: MobileConnection, computerKey: string, regi
     }
     try {
       const version = link.welcome.features.includes('mobile-push-failure-v2') ? native.failurePayloadVersion?.() : undefined
-      const subscription = version === 2 ? { ...current, failurePayloadVersion: version } : current
+      const taskReviewPush = link.welcome.features.includes('mobile-push-task-review') && native.supportsTaskReview?.() === true
+      const subscription = { ...current, ...(version === 2 && { failurePayloadVersion: version }), ...(taskReviewPush && { taskReviewPairedAt: computer.pairedAt }) }
       await link.call('mobile.setPush', { subscription })
       if (active() && sameEndpoint()) usePush.setState({ state: { kind: 'on', computerKey } })
     } catch {

@@ -1,5 +1,5 @@
 import { stripAnsi } from '../../ansi-text'
-import type { ModelTokens } from '@antumi/protocol'
+import type { ModelTokens, WorkFailureReason } from '@antumi/protocol'
 import { z } from 'zod'
 import { browserToolKind, ChatPermissionMode, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { choiceDecisions, codexAnswerAllows, codexChoiceOf, codexChoices, type CodexChoice } from '../../approval-choices'
@@ -193,10 +193,44 @@ const TerminalList = z.looseObject({ data: z.array(z.looseObject({ itemId: z.str
 const ConfigRead = z.looseObject({ config: z.looseObject({ model: z.string().nullish() }) })
 const ErrorEvent = z.looseObject({
   error: z.looseObject({ message: z.string().optional(), codexErrorInfo: z.unknown().optional() }).catch({}),
-  willRetry: z.boolean().optional()
+  willRetry: z.boolean().optional(),
+  turnId: z.string().optional()
 })
 // The plan's usage limit, as against rateLimitExceeded, a short burst the server throttles.
 const isUsageLimit = (info: unknown) => info === 'usageLimitExceeded'
+const HttpError = z.object({ httpStatusCode: z.number() })
+const ProviderError = z.object({
+  error: z.object({ code: z.string().nullish(), type: z.string().nullish(), message: z.string().optional() })
+})
+const httpErrors = ['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected', 'responseTooManyFailedAttempts']
+const rejectedCredentials = new Set(['invalid_api_key', 'expired_api_key', 'api_key_expired', 'invalid_token', 'expired_token', 'token_expired', 'authentication_error'])
+const openCircuits = /^(?:all channels (?:are |is )?(?:(?:in (?:a )?)?circuit[- ]breaker(?: state)?|circuit[- ]broken)(?: or (?:not available|unavailable))?|所有渠道(?:均|都|已)?(?:被)?熔断)[.!。]?$/i
+
+// Codex may wrap a response in a terminal error. Only inspect the provider status and body,
+// never the chat's output, arbitrary substrings in the error, or the URL Codex appends.
+function providerFailure(error: { codexErrorInfo?: unknown; message?: string } | null | undefined): WorkFailureReason | undefined {
+  if (!error) return
+  const info = error.codexErrorInfo
+  if (isUsageLimit(info) || info === 'rateLimitExceeded') return
+  const response = /^(?:unexpected status |exceeded retry limit, last status: )(\d{3})\b[^:\n]*(?::\s*([\s\S]*))?$/i.exec(error.message ?? '')
+  const status = typeof info === 'object' && info !== null
+    ? httpErrors.map((name) => HttpError.safeParse(Reflect.get(info, name)).data?.httpStatusCode).find((code) => code !== undefined)
+    : undefined
+  const httpStatus = status ?? (response ? Number(response[1]) : undefined)
+  if (httpStatus === 503) return 'model-unavailable'
+  if (httpStatus !== undefined && httpStatus !== 401 && httpStatus < 500) return
+  if (info === 'unauthorized' && (httpStatus === undefined || httpStatus === 401)) return 'credentials-invalid'
+  const body = response?.[2]?.split(/, (?:url|request id|cf-ray): /i, 1)[0]?.trim()
+  if (!body) return
+  const provider = readProviderError(body)
+  if ((httpStatus === 401 || httpStatus === undefined) &&
+    (rejectedCredentials.has(provider?.code ?? '') || rejectedCredentials.has(provider?.type ?? ''))) return 'credentials-invalid'
+  if (openCircuits.test(provider?.message ?? body) || provider?.code === 'all_channels_circuit_open') return 'model-unavailable'
+}
+
+function readProviderError(body: string) {
+  try { return ProviderError.safeParse(JSON.parse(body)).data?.error } catch { return undefined }
+}
 const Resolved = z.looseObject({ requestId: Id })
 const CommandApproval = z.looseObject({
   itemId: z.string().optional(),
@@ -476,7 +510,7 @@ export class CodexAppServer implements ChatDriver {
   private startError: string | null = null
   private exited = false
   // steerable: started by a message; a review or a compaction takes none into it.
-  private turn: { ref: string; turnId: string | null; assistant: string | null; steerable?: boolean } | null = null
+  private turn: { ref: string; turnId: string | null; assistant: string | null; steerable?: boolean; failureReason?: WorkFailureReason | undefined } | null = null
   private readonly endedTurns = new Set<string>()
   // Messages sent into the running turn, by request, until Codex takes or refuses them: one taken
   // shows as sent then; one refused waits in the queue for the turn to end instead.
@@ -1147,7 +1181,10 @@ export class CodexAppServer implements ChatDriver {
         const message = state === 'failed' ? (error?.message ?? null) : null
         // Codex says nothing of when the limit lifts; core's usage reading does.
         const limited = state === 'failed' && (this.limited !== null || isUsageLimit(error?.codexErrorInfo))
-        return this.endTurn(state, message, durationMs ?? null, at, limited ? { message: message ?? this.limited, resetsAt: null } : null)
+        const reason = state === 'failed' && !limited
+          ? (error ? providerFailure(error) : this.turn?.failureReason)
+          : undefined
+        return this.endTurn(state, message, durationMs ?? null, at, limited ? { message: message ?? this.limited, resetsAt: null } : null, reason)
       }
       case 'item/started':
       case 'item/completed': {
@@ -1248,6 +1285,10 @@ export class CodexAppServer implements ChatDriver {
       case 'error': {
         const event = ErrorEvent.safeParse(params)
         if (!event.success) return
+        const { turnId, willRetry } = event.data
+        if (this.turn && turnId && this.turn.turnId === turnId) {
+          this.turn.failureReason = willRetry === false ? providerFailure(event.data.error) : undefined
+        }
         const message = event.data.error.message ?? 'Codex reported an error'
         // The turn's own end shows a usage limit, once, with what is done about it.
         if (isUsageLimit(event.data.error.codexErrorInfo) && !event.data.willRetry) {
@@ -1673,7 +1714,7 @@ export class CodexAppServer implements ChatDriver {
     return status === 'failed' && this.stopping ? 'interrupted' : status
   }
 
-  private endTurn(state: ChatTurnState, error: string | null, durationMs: number | null, at: number, limit: UsageLimitHit | null = null): void {
+  private endTurn(state: ChatTurnState, error: string | null, durationMs: number | null, at: number, limit: UsageLimitHit | null = null, failureReason?: WorkFailureReason): void {
     if (state !== 'completed') this.items.settleTools(state, at)
     this.stopping = false
     this.state.endTurn()
@@ -1689,7 +1730,7 @@ export class CodexAppServer implements ChatDriver {
     const turn = this.turn
     if (turn?.turnId) this.endedTurns.add(turn.turnId)
     const id = turn ? `turn:${turn.ref}` : `turn:result-${++this.results}`
-    this.items.put({ id, kind: 'turn', state, error, durationMs, usage: this.turnUsage, ...(this.meteredRequests.length ? { metering: { models: this.meteredRequests, calls: this.meteredRequests.length, callsEstimated: true, reportedCostUsd: null } } : {}), providerRef: turn?.turnId ?? null }, at)
+    this.items.put({ id, kind: 'turn', state, error, durationMs, usage: this.turnUsage, ...(failureReason && { failureReason }), ...(this.meteredRequests.length ? { metering: { models: this.meteredRequests, calls: this.meteredRequests.length, callsEstimated: true, reportedCostUsd: null } } : {}), providerRef: turn?.turnId ?? null }, at)
     if (limit) this.items.usageLimit(id, limit, at)
     this.limited = null
     this.turnUsage = null

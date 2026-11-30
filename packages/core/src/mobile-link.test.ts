@@ -156,10 +156,14 @@ describe('the phone link', () => {
     const seen: string[] = []
     connection.on('conversations.deleted', ({ id }) => seen.push(`deleted ${id}`))
     connection.on('git.changed', () => seen.push('git'))
+    connection.on('tasks.reviewReady', ({ id, taskId }) => seen.push(`review ${id} ${taskId}`))
     server.broadcast('git.changed', {})
     server.broadcast('conversations.deleted', { id: '11111111-1111-4111-8111-111111111111' })
-    await until(() => (seen.length > 0 ? true : undefined))
-    expect(seen).toEqual(['deleted 11111111-1111-4111-8111-111111111111'])
+    const delivery = { id: '21d98f36-e912-44ca-b990-bbac0f48895b', taskId: '7504e048-33ca-4672-8c77-75ad298eec6c' }
+    server.broadcast('tasks.reviewReady', delivery)
+    await until(() => (seen.length >= 2 ? true : undefined))
+    expect(seen).toEqual(['deleted 11111111-1111-4111-8111-111111111111', `review ${delivery.id} ${delivery.taskId}`])
+    await expect(connection.call('tasks.move', { id: delivery.taskId, status: 'done' })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
 
     mobile.setAccess(connection.welcome.deviceId, 'operate')
     expect(await connection.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).toEqual({ ok: true })

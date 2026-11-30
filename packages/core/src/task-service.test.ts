@@ -1318,15 +1318,27 @@ describe('TaskService', () => {
       expect(terminals.ran).toEqual([{ cwd: worktree, command: 'pnpm install', purpose: 'setup' }])
       expect(told(task.id)).toContain('`pnpm test`')
 
+      const deliveries = () => events.flatMap((event) =>
+        event.type === 'changed' && event.reviewNotice ? [event.reviewNotice] : [])
       terminals.codes['pnpm test'] = 1
       await expect(service.submitChecked(task.id)).rejects.toMatchObject({ reason: 'check-failed' })
       expect(service.get(task.id).status).toBe('running')
       await settle()
       expect(told(task.id)).toContain('test failed: login.spec')
+      expect(deliveries()).toEqual([])
 
       terminals.codes['pnpm test'] = 0
       expect((await service.submitChecked(task.id)).status).toBe('review')
       expect(terminals.ran.filter((run) => run.purpose === 'check')).toHaveLength(2)
+      const first = deliveries()
+      expect(first).toEqual([{ taskId: task.id, id: expect.any(String) }])
+      await service.resumeChat(task.id)
+      await settle()
+      await service.submitChecked(task.id)
+      expect(deliveries()).toEqual([...first, { taskId: task.id, id: expect.any(String) }])
+      expect(deliveries()[1]).not.toEqual(first[0])
+      service.move(task.id, 'done')
+      expect(deliveries()).toHaveLength(2)
     })
   })
 })

@@ -63,6 +63,7 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'conversations.chatItems',
   'conversations.chatDelta',
   'tasks.changed',
+  'tasks.reviewReady',
   'tasks.deleted',
   'usage.changed'
 ])

@@ -1,15 +1,17 @@
 package app.antumi.android
 
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import app.antumi.push.TaskReviewNotices
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class AntumiAndroidModule : Module() {
     companion object {
-        const val OPEN_CONVERSATION_NOTICE = "app.antumi.android.OPEN_CONVERSATION_NOTICE"
+        const val OPEN_CONVERSATION_NOTICE = TaskReviewNotices.OPEN_NOTICE
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -17,6 +19,9 @@ class AntumiAndroidModule : Module() {
     private var serviceOwner: Int? = null
     private var tappedNotice: String? = null
     private val notices by lazy { ConversationNotices(requireNotNull(appContext.reactContext).applicationContext) }
+    private val taskReviews by lazy { TaskReviewNotices(requireNotNull(appContext.reactContext).applicationContext) }
+
+    private fun noticeToken(intent: Intent?) = notices.token(intent) ?: taskReviews.token(intent)
 
     override fun definition() = ModuleDefinition {
         Name("AntumiAndroid")
@@ -64,17 +69,20 @@ class AntumiAndroidModule : Module() {
         AsyncFunction("showFailureNotice") { computer: String, pairedAt: Double, conversation: String, channel: String, body: String, id: String ->
             notices.showFailure(computer, pairedAt, conversation, channel, body, id)
         }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+        AsyncFunction("showTaskReview") { computer: String, pairedAt: Double, task: String, channel: String, id: String ->
+            if (notices.allowed(channel)) taskReviews.show(computer, pairedAt, task, id, ConversationNotices.CHANNEL)
+        }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
         AsyncFunction("clearNotices") { computer: String, conversation: String ->
             notices.clear(computer, conversation)
         }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
         AsyncFunction("takeNotice") {
-            val token = tappedNotice ?: notices.token(appContext.currentActivity?.intent)
+            val token = tappedNotice ?: noticeToken(appContext.currentActivity?.intent)
             tappedNotice = null
-            token?.let(notices::take)
+            token?.let { notices.take(it) ?: taskReviews.take(it) }
         }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
 
         OnNewIntent { intent ->
-            notices.token(intent)?.let {
+            noticeToken(intent)?.let {
                 tappedNotice = it
                 sendEvent("conversationNoticeTapped")
             }

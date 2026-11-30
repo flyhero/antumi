@@ -31,11 +31,15 @@ class AntumiPushService : PushService() {
     val computer = payload.optString("c")
     val conversation = payload.optString("id")
     if (computer != instance || conversation.isEmpty()) return
-    if (PushStore.onScreen == conversation) return
-    when (payload.optInt("v")) {
+    val version = payload.optInt("v")
+    if (version != 3 && PushStore.onScreen == conversation) return
+    when (version) {
       1 -> PushNotifications.show(this, computer, conversation, payload.optString("alert"), payload.optString("title"))
       2 -> if (PushStore.read(this, computer)?.containsKey("endpoint") == true) {
-        PushNotifications.showFailure(this, computer, conversation, payload.optString("kind"), payload.optString("eventId"))
+        PushNotifications.showFailure(this, computer, conversation, payload.optString("kind"), payload.optString("eventId"), payload.optString("reason"))
+      }
+      3 -> if (PushStore.read(this, computer)?.containsKey("endpoint") == true) {
+        TaskReviewNotices(this).show(computer, payload.optDouble("pairedAt", -1.0), conversation, payload.optString("eventId"))
       }
     }
   }

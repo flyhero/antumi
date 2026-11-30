@@ -328,6 +328,12 @@ const service = new TaskService(
   (event) => {
     if (event.type === 'changed') {
       server?.broadcast('tasks.changed', { task: event.task })
+      if (event.reviewNotice) {
+        for (const connection of server?.connections ?? []) {
+          if (connection.mobile) connection.notify('tasks.reviewReady', event.reviewNotice)
+        }
+        mobile.pushTaskReview(event.reviewNotice)
+      }
       squadCalls?.tick()
       pullRequests.current?.taskChanged(event.task)
       sourceOwnersChanged()

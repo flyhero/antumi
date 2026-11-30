@@ -104,7 +104,8 @@ export const MobilePushUrl = z.string().trim().url().max(500).refine((url) => /^
 export const MobileWebPushSubscription = z.object({
   endpoint: MobilePushUrl,
   p256dh: z.string().regex(/^[A-Za-z0-9_-]{80,100}$/),
-  auth: z.string().regex(/^[A-Za-z0-9_-]{16,32}$/)
+  auth: z.string().regex(/^[A-Za-z0-9_-]{16,32}$/),
+  failurePayloadVersion: z.number().int().optional().catch(undefined)
 })
 export type MobileWebPushSubscription = z.infer<typeof MobileWebPushSubscription>
 // A HarmonyOS phone's Push Kit token, which core pushes to through Huawei with the user's own

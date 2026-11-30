@@ -17,6 +17,7 @@ type Native = {
   unregister(instance: string): void
   stop(): void
   registration(instance: string): Record<string, unknown> | null
+  failurePayloadVersion?(): number
   setOnScreen(conversation: string | null): void
   notificationsAllowed(): boolean
   openAppSettings(): void
@@ -94,7 +95,9 @@ export async function syncPush(link: MobileConnection, computerKey: string, regi
         && latest.p256dh === current.p256dh && latest.auth === current.auth
     }
     try {
-      await link.call('mobile.setPush', { subscription: current })
+      const version = link.welcome.features.includes('mobile-push-failure-v2') ? native.failurePayloadVersion?.() : undefined
+      const subscription = version === 2 ? { ...current, failurePayloadVersion: version } : current
+      await link.call('mobile.setPush', { subscription })
       if (active() && sameEndpoint()) usePush.setState({ state: { kind: 'on', computerKey } })
     } catch {
       if (active() && sameEndpoint()) usePush.setState({ state: { kind: 'failed', reason: 'REGISTRATION_REJECTED' } })

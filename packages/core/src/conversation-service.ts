@@ -49,7 +49,7 @@ import type { QuickProvider } from './quick-request'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 
 export type ConversationEvent =
-  | { type: 'changed'; conversation: Conversation }
+  | { type: 'changed'; conversation: Conversation; exitAfterFailureId?: string }
   | { type: 'workFailed'; notice: WorkFailureNotice }
   | { type: 'deleted'; id: string }
   // A conversation made from another's chat, told before its agent starts.
@@ -294,7 +294,7 @@ export class ConversationService {
       turnFailed: (stage, turnId) => {
         const conversation = this.store.get(stage.conversationId)
         if (!conversation?.sessionId || this.stopping.has(conversation.sessionId) || !this.hasOwnFailureNotice(conversation)) return
-        const id = createHash('sha256').update(JSON.stringify([stage.stageId, turnId])).digest('hex')
+        const id = turnFailureId(stage.stageId, turnId)
         this.emit({ type: 'workFailed', notice: { id, conversationId: conversation.id, kind: 'turn' } })
       },
       items: (conversationId, items) => {
@@ -2776,8 +2776,9 @@ export class ConversationService {
 
   handleExit(sessionId: string, exitCode: number | null): void {
     const exiting = this.store.bySession(sessionId)
-    const afterFailedTurn = exiting && this.hasOwnFailureNotice(exiting)
-      && this.chats.activity(exiting.id) === 'idle' && this.chats.lastTurn(exiting.id)?.state === 'failed'
+    const lastTurn = exiting && this.chats.activity(exiting.id) === 'idle' ? this.chats.lastTurn(exiting.id) : null
+    const exitAfterFailureId = exiting && lastTurn?.state === 'failed' && this.hasOwnFailureNotice(exiting)
+      ? turnFailureId(lastTurn.stageId, lastTurn.id) : undefined
     this.chats.handleExit(sessionId, exitCode)
     this.releaseLaunch(sessionId)
     const stopped = this.stopping.has(sessionId)
@@ -2787,7 +2788,7 @@ export class ConversationService {
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
       void this.importHooks?.after(current.id).catch((error: unknown) => console.error('[antumi-core] observing imported session failed:', error))
       const ended = this.store.update(current.id, { sessionId: null })
-      this.changed(afterFailedTurn && ended.lastExit ? { ...ended, lastExit: { ...ended.lastExit, afterFailedTurn: true } } : ended)
+      this.changed(exitAfterFailureId && ended.lastExit ? { ...ended, lastExit: { ...ended.lastExit, afterFailedTurn: true } } : ended, exitAfterFailureId)
     }
     this.exitWaiters.get(sessionId)?.()
     if (current) this.capacityReleased?.()
@@ -2978,11 +2979,15 @@ export class ConversationService {
     return this.listed(conversation, true) && conversation.archivedAt == null && !conversation.routineId && !this.squadLeader?.(conversation)
   }
 
-  private changed(value: Conversation): Conversation {
+  private changed(value: Conversation, exitAfterFailureId?: string): Conversation {
     const decorated = this.withChat(value)
-    this.emit({ type: 'changed', conversation: decorated })
+    this.emit({ type: 'changed', conversation: decorated, ...(exitAfterFailureId ? { exitAfterFailureId } : {}) })
     return decorated
   }
+}
+
+function turnFailureId(stageId: string, turnId: string): string {
+  return createHash('sha256').update(JSON.stringify([stageId, turnId])).digest('hex')
 }
 
 function quickProviderOf(decision: RouteDecision): QuickProvider | undefined {

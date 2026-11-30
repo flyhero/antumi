@@ -23,6 +23,7 @@ const notices = vi.hoisted(() => ({
 }))
 const pushNative = vi.hoisted(() => ({
   distributor: vi.fn((): string | null => null),
+  failurePayloadVersion: vi.fn((): number | undefined => undefined),
   registration: vi.fn((): Record<string, unknown> | null => null),
   register: vi.fn(),
   stop: vi.fn(),
@@ -81,6 +82,7 @@ beforeEach(async () => {
   transport.mockReset()
   pushNative.distributor.mockReset()
   pushNative.registration.mockReset()
+  pushNative.failurePayloadVersion.mockReset()
   app.listeners.clear()
   app.currentState = 'active'
   native.later.mockImplementation((callback: () => void, delay: number) => {
@@ -462,6 +464,31 @@ describe('phone link ownership', () => {
     }
   })
 
+
+  it.each([
+    { server: true, nativeVersion: 2, expected: 2 },
+    { server: false, nativeVersion: 2, expected: undefined },
+    { server: true, nativeVersion: undefined, expected: undefined }
+  ])('registers the native failure payload version only when supported by both sides ($server, $nativeVersion)', async ({ server, nativeVersion, expected }) => {
+    const endpoint = { endpoint: 'https://push.invalid/a', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
+    pushNative.distributor.mockReturnValue('test-distributor')
+    pushNative.registration.mockReturnValue(endpoint)
+    pushNative.failurePayloadVersion.mockReturnValueOnce(nativeVersion)
+    const { connection } = link()
+    connection.welcome.features.push('mobile-push')
+    if (server) connection.welcome.features.push('mobile-push-failure-v2')
+    const sent = vi.fn()
+    const rpc = createRpcClient((frame) => {
+      const { id, method, params } = JSON.parse(frame)
+      sent(method, params)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: { ok: true } }))
+    })
+    const { syncPush } = await import('./push')
+    await syncPush({ ...connection, ...rpc }, computer.key, true, () => true)
+    expect(sent).toHaveBeenCalledExactlyOnceWith('mobile.setPush', {
+      subscription: expected === undefined ? endpoint : { ...endpoint, failurePayloadVersion: expected }
+    })
+  })
 
   it.each(['turned off', 'unregistered', 'failed', 'replacement', 'out of order', 're-paired'])('discards an obsolete push reply after %s', async (change) => {
     const first = { endpoint: 'https://push.invalid/a', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }

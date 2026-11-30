@@ -1,9 +1,9 @@
-import { createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto'
+import { createHash, createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { base64Url, decodeChatLink, decodePairingCode, type Conversation, type MobilePushSubscription } from '@antumi/protocol'
+import { base64Url, decodeChatLink, decodePairingCode, type Conversation, type MobileWebPushSubscription } from '@antumi/protocol'
 import type { CoreToGateway } from './gateway-ipc'
 import { MobileService, type GatewayLauncher } from './mobile-service'
 import type { HarmonyNotice } from './harmony-push'
@@ -26,7 +26,7 @@ function pushReceiver(endpoint: string) {
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
   const auth = randomBytes(16)
-  const subscription: MobilePushSubscription = { endpoint, p256dh: base64Url.encode(ecdh.getPublicKey()), auth: base64Url.encode(auth) }
+  const subscription: MobileWebPushSubscription = { endpoint, p256dh: base64Url.encode(ecdh.getPublicKey()), auth: base64Url.encode(auth) }
   const read = (body: Uint8Array): unknown => {
     const data = Buffer.from(body)
     const salt = data.subarray(0, 16)
@@ -209,40 +209,56 @@ describe('MobileService', () => {
     expect(store.settings().subscriptions).toEqual({})
   })
 
-  it('sends one encrypted Android failure payload per work while leaving legacy channels on their existing format', async () => {
+  it('keeps legacy exit pushes when only some subscriptions can receive failure pushes', async () => {
     await service.start('ws://127.0.0.1:1/?token=t')
     await service.setEnabled(true)
     await new Promise((resolve) => setImmediate(resolve))
     const computer = decodePairingCode((await service.beginPairing()).uri)!.key
-    store.add({ id: 'd1', name: 'Android', platform: 'android', publicKey: 'pk1', access: 'view', pairedAt: 1 })
-    const receiver = pushReceiver('https://push.example/android')
-    await service.pushKey(phone('d1'))
-    service.setPush(phone('d1'), receiver.subscription)
-    store.add({ id: 'd2', name: 'Harmony', platform: 'other', publicKey: 'pk2', access: 'view', pairedAt: 1 })
-    service.setPush(phone('d2'), { harmony: 'MAMzLg-harmony-token-1' })
+    const receivers = new Map(['old', 'new', 'unknown', 'late'].map((id) => [id, pushReceiver('https://push.example/' + id)]))
+    for (const [id, receiver] of receivers) {
+      store.add({ id, name: 'Same phone', platform: 'android', publicKey: id, access: 'view', pairedAt: 1 })
+      const failurePayloadVersion = id === 'new' ? 2 : id === 'unknown' ? 99 : undefined
+      service.setPush(phone(id), { ...receiver.subscription, failurePayloadVersion })
+    }
+    store.add({ id: 'h', name: 'Harmony', platform: 'other', publicKey: 'h', access: 'view', pairedAt: 1 })
+    service.setPush(phone('h'), { harmony: 'MAMzLg-harmony-token-1' })
     service.setPushUrl('https://ntfy.example/legacy')
+    expect(store.settings().subscriptions).toMatchObject({ old: receivers.get('old')!.subscription, new: { failurePayloadVersion: 2 } })
+
+    const lastTurn = { stageId: 's1', id: 'failed-turn', state: 'failed' as const }
     const conversationId = conversation(null).id
     const member = { id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', conversationId, kind: 'member' as const }
-    const turn = { id: 'a'.repeat(64), conversationId, kind: 'turn' as const }
+    const turn = { id: createHash('sha256').update(JSON.stringify([lastTurn.stageId, lastTurn.id])).digest('hex'), conversationId, kind: 'turn' as const }
+    service.conversationChanged(conversation({ turn: 'idle' }, { lastTurn }), () => false)
     service.pushWorkFailure(member)
     service.pushWorkFailure(member)
     service.pushWorkFailure(turn)
     await vi.waitFor(() => expect(pushes).toHaveLength(2))
-    expect(pushes.map((push) => receiver.read(push.body))).toEqual(expect.arrayContaining([
+    expect(pushes.every((push) => push.endpoint === receivers.get('new')!.subscription.endpoint)).toBe(true)
+    expect(pushes.map((push) => receivers.get('new')!.read(push.body))).toEqual(expect.arrayContaining([
       { v: 2, c: computer, id: conversationId, eventId: member.id, kind: 'member' },
       { v: 2, c: computer, id: conversationId, eventId: turn.id, kind: 'turn' }
     ]))
     expect(posts).toEqual([])
     expect(harmony).toEqual([])
-    service.conversationChanged(conversation({ turn: 'idle' }), () => false)
-    service.conversationChanged(conversation(null, { sessionId: null, lastExit: { code: 1, at: 5, afterFailedTurn: true } }), () => false)
+
+    // Repeat the same registration and upgrade a different phone between failure and exit.
+    for (const id of ['new', 'late']) service.setPush(phone(id), { ...receivers.get(id)!.subscription, failurePayloadVersion: 2 })
+    service.conversationChanged(conversation(null, { sessionId: null, lastExit: { code: 1, at: 5, afterFailedTurn: true } }), () => false, turn.id)
+    await vi.waitFor(() => expect(pushes).toHaveLength(5))
+    for (const id of ['old', 'unknown', 'late']) {
+      const receiver = receivers.get(id)!
+      expect(pushes.filter((push) => push.endpoint === receiver.subscription.endpoint).map((push) => receiver.read(push.body))).toEqual([
+        { v: 1, c: computer, id: conversationId, alert: 'crashed', title: 'Fix the export' }
+      ])
+    }
     expect(posts.map((post) => post.body)).toEqual(['有会话的 Agent 意外退出了'])
     expect(harmony).toHaveLength(1)
-    expect(pushes).toHaveLength(2)
-    service.revoke('d1')
-    service.pushWorkFailure({ ...turn, id: 'b'.repeat(64) })
-    expect(store.settings().subscriptions.d1).toBeUndefined()
-    expect(pushes).toHaveLength(2)
+
+    service.setPush(phone('new'), receivers.get('new')!.subscription)
+    expect(store.settings().subscriptions.new).not.toHaveProperty('failurePayloadVersion')
+    service.revoke('late')
+    expect(store.settings().subscriptions.late).toBeUndefined()
   })
 
   it('pushes to a HarmonyOS phone through Huawei, worded, opening the conversation, until its token is gone', async () => {

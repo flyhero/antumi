@@ -212,7 +212,7 @@ const conversations = new ConversationService(
       const task = conversation.taskId ? store.get(conversation.taskId) : null
       const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
       server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
-      mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
+      mobile.conversationChanged(conversation, () => Boolean(task?.squadId), event.exitAfterFailureId)
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)

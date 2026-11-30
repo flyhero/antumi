@@ -108,6 +108,45 @@ class ConversationNoticesTest {
         assertNotNull(notices.token(otherTap))
     }
 
+    @Test
+    fun aLocalFailureAndItsDelayedPushAlertOnceEvenAfterDismissal() {
+        val event = "a".repeat(64)
+        notices.showFailure("pc", 7.0, "leader", "Conversation notifications", "Work failed", event)
+        val notification = manager.activeNotifications.single()
+        assertEquals("Work failed", notification.notification.extras.getString("android.text"))
+        val tap = postedIntent()
+        val token = requireNotNull(notices.token(tap))
+        assertEquals(mapOf("computer" to "pc", "pairedAt" to 7.0, "conversation" to "leader"), notices.take(token))
+        manager.cancel(notification.tag, notification.id)
+        PushNotifications.showFailure(context, "pc", "leader", "member", event)
+        assertEquals(0, manager.activeNotifications.size)
+    }
+
+    @Test
+    fun aPushedFailureKeepsItsPairedTapAndLeavesRoomForADifferentFailedWork() {
+        val first = "a".repeat(64)
+        val second = "b".repeat(64)
+        PushNotifications.showFailure(context, "pc", "leader", "member", first)
+        PushNotifications.showFailure(context, "pc", "leader", "member", first)
+        assertEquals("antumi://chat?c=pc&id=leader", postedIntent().dataString)
+        ConversationNotices(context).showFailure("pc", 7.0, "leader", "Conversation notifications", "duplicate", first)
+        assertEquals(1, manager.activeNotifications.size)
+        notices.showFailure("pc", 7.0, "leader", "Conversation notifications", "other work", second)
+        assertEquals(2, manager.activeNotifications.size)
+    }
+
+    @Test
+    fun aBlockedLocalFailureLeavesTheSameEventDeliverableByPush() {
+        val event = "c".repeat(64)
+        manager.createNotificationChannel(NotificationChannel(
+            "local-conversation-alerts", "Conversation notifications", NotificationManager.IMPORTANCE_NONE
+        ))
+        notices.showFailure("pc", 7.0, "leader", "Conversation notifications", "Work failed", event)
+        assertEquals(0, manager.activeNotifications.size)
+        PushNotifications.showFailure(context, "pc", "leader", "turn", event)
+        assertEquals("conversation-alerts", manager.activeNotifications.single().notification.channelId)
+    }
+
     private fun post(text: String) {
         notices.show("pc", 7.0, "chat", "Conversation notifications", "Antumi", text)
     }

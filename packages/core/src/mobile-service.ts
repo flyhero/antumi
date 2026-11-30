@@ -21,6 +21,8 @@ import {
   type MobilePushSubscription,
   type MobileRelaySetup,
   type MobileWebPushSubscription,
+  type MobileFailurePush,
+  type WorkFailureNotice,
   type MobileStatus
 } from '@antumi/protocol'
 import { generateKeyPair, keyPairFromPrivate, mobileDeviceId, type NoiseKeyPair } from '@antumi/protocol/mobile'
@@ -115,6 +117,7 @@ export class MobileService {
   private readonly now: () => number
   private readonly seen = new Map<string, Conversation>()
   private readonly pushed = new Map<string, number>()
+  private readonly pushedFailures = new Set<string>()
   private readonly relay: MobileRelay
   private readonly bridge: MobileBridgeSettings
 
@@ -340,7 +343,7 @@ export class MobileService {
   conversationChanged(conversation: Conversation, inSquad: (taskId: string) => boolean): void {
     const before = this.seen.get(conversation.id)
     this.seen.set(conversation.id, conversation)
-    const alert = conversationAlert(before, conversation, inSquad)
+    const alert = conversationAlert(before, conversation, inSquad, true)
     if (alert) this.push(conversation, alert)
   }
 
@@ -353,6 +356,19 @@ export class MobileService {
 
   conversationDeleted(id: string): void {
     this.seen.delete(id)
+  }
+
+  pushWorkFailure(notice: WorkFailureNotice): void {
+    if (!this.settings.enabled || !this.key || this.pushedFailures.has(notice.id)) return
+    this.pushedFailures.add(notice.id)
+    if (this.pushedFailures.size > 500) this.pushedFailures.delete(this.pushedFailures.values().next().value!)
+    // The v1 Android receiver treats unknown alerts as success. It ignores v2 entirely.
+    const payload: MobileFailurePush = {
+      v: 2, c: base64Url.encode(this.key.publicKey), id: notice.conversationId, eventId: notice.id, kind: notice.kind
+    }
+    for (const [deviceId, subscription] of Object.entries(this.settings.subscriptions)) {
+      if ('endpoint' in subscription && this.store.device(deviceId)?.platform === 'android') void this.webPush(deviceId, subscription, payload)
+    }
   }
 
   private push(conversation: Conversation, alert: ConversationAlert): void {
@@ -380,7 +396,8 @@ export class MobileService {
       const payload: MobilePushPayload = { v: 1, c: base64Url.encode(this.key.publicKey), id: conversation.id, alert, title: conversation.title.slice(0, 200) }
       for (const [deviceId, subscription] of phones) {
         if ('harmony' in subscription) void this.harmonyPush(deviceId, subscription.harmony, payload, click)
-        else void this.webPush(deviceId, subscription, payload)
+        // Android already receives the failure separately. Other channels keep the exit alert.
+        else if (alert !== 'crashed' || !conversation.lastExit?.afterFailedTurn || this.store.device(deviceId)?.platform !== 'android') void this.webPush(deviceId, subscription, payload)
       }
     }
   }
@@ -405,7 +422,7 @@ export class MobileService {
     }
   }
 
-  private async webPush(deviceId: string, subscription: MobileWebPushSubscription, payload: MobilePushPayload): Promise<void> {
+  private async webPush(deviceId: string, subscription: MobileWebPushSubscription, payload: MobilePushPayload | MobileFailurePush): Promise<void> {
     try {
       const vapid = await this.loadVapid()
       const body = encryptWebPush(new TextEncoder().encode(JSON.stringify(payload)), subscription.p256dh, subscription.auth)

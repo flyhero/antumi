@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgentProfile, agentDescriptor, type Squad, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { AgentProfile, agentDescriptor, conversationAlert, type Conversation, type Squad, type SquadRun, type SquadWork, type WorkFailureNotice } from '@antumi/protocol'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import { AttachmentStore } from './attachment-store'
@@ -31,6 +31,8 @@ describe('squad execution', () => {
   let squad: Squad
   let taskId: string
   const changed: SquadRun[] = []
+  const failures: WorkFailureNotice[] = []
+  const summaries: Conversation[] = []
   const complete = (sessionId: string, text = 'implemented and verified', failed = false) => {
     daemon.emit(sessionId, { type: 'assistant', uuid: `a-${sessionId}-${daemon.writes.length}`, message: { id: `m-${sessionId}-${daemon.writes.length}`, content: [{ type: 'text', text }] }, parent_tool_use_id: null })
     daemon.emit(sessionId, { type: 'result', subtype: failed ? 'error_during_execution' : 'success', is_error: failed, result: text, terminal_reason: failed ? 'error' : 'completed', duration_ms: 5 })
@@ -47,13 +49,15 @@ describe('squad execution', () => {
     daemon.reply = () => {}
     const attachments = new AttachmentStore(path.join(root, 'attachments'))
     chats = new ConversationService(chatsStore, daemon, path.join(root, 'sessions'), (event) => {
-      if (event.type === 'changed') { service.chatChanged(event.conversation); squads.conversationChanged(event.conversation) }
+      if (event.type === 'changed') { summaries.push(event.conversation); service.chatChanged(event.conversation); squads.conversationChanged(event.conversation) }
+      else if (event.type === 'workFailed') failures.push(event.notice)
       else if (event.type === 'chatItems') squads.observe(event.conversationId, event.items)
       else if (event.type === 'planApproved') service.recordPlan(event.taskId, event.plan)
     }, projects, attachments)
     service = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachments, chats)
     store = new SquadStore(db)
-    squads = new SquadService(store, service, chats, { squad: () => {}, run: (run) => changed.push(run) })
+    const events = { squad: () => {}, run: (run: SquadRun) => changed.push(run), workFailed: (notice: typeof failures[number]) => failures.push(notice) }
+    squads = new SquadService(store, service, chats, events)
     service.setSquads(squads); chats.setSquadGuard((conversation) => squads.guardMember(conversation))
     chats.setSquadLeader((conversation) => squads.leads(conversation))
     chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 6 } }, () => squads.tick())
@@ -71,6 +75,8 @@ describe('squad execution', () => {
     ] })
     taskId = service.create({ title: 'Feature', details: 'Acceptance criteria', repos: [repo], squadId: squad.id }).id
     changed.length = 0
+    failures.length = 0
+    summaries.length = 0
   })
   afterEach(async () => {
     await squads.close(); projects.close(); chatsStore.close(); tasks.close()
@@ -252,6 +258,106 @@ describe('squad execution', () => {
       expect(chats.chatPage(member).items.filter((item) => item.kind === 'turn')).toHaveLength(1)
       await expect(chats.steer(member, 'One more thing')).rejects.toMatchObject({ reason: 'squad-managed' })
     } finally { Object.assign(STEER_TIMING, timing) }
+  })
+
+  const providerError = { message: '503 from https://provider.invalid/private', codexErrorInfo: 'other' }
+  const frameSent = (sessionId: string, method: string) => daemon.written(sessionId)
+    .find((frame) => typeof frame === 'object' && frame !== null && Reflect.get(frame, 'method') === method)
+
+  async function openCodex(sessionId: string) {
+    await waitFor(() => Boolean(frameSent(sessionId, 'initialize')))
+    daemon.emit(sessionId, { id: 'antumi-init', result: {} })
+    await waitFor(() => Boolean(frameSent(sessionId, 'thread/start')))
+    daemon.emit(sessionId, { id: 'antumi-thread', result: { thread: { id: 'thread-1' } } })
+  }
+
+  function codexTurn(sessionId: string, id: string) {
+    const event = (method: string, params: object) => daemon.emit(sessionId, { method, params: { threadId: 'thread-1', ...params } })
+    event('turn/started', { turn: { id } })
+    return {
+      error: (willRetry: boolean) => event('error', { error: providerError, willRetry, turnId: id }),
+      finish: (status: 'completed' | 'failed' | 'interrupted') => {
+        if (status === 'completed') event('item/completed', { turnId: id, item: { id: 'reply-' + id, type: 'agentMessage', text: 'implemented' } })
+        event('turn/completed', { turn: { id, status, ...(status === 'failed' ? { error: providerError } : {}) } })
+      }
+    }
+  }
+
+  it('reports a Codex member 503 once, after persisting the failure and writing back to the leader', async () => {
+    const codexSquad = squads.update(squad.id, withAgent(id(2), 'codex'))
+    expect(codexSquad.members[1]?.agent).toBe('codex')
+    await start()
+    const work = await dispatch(id(2))
+    const memberSession = 'pipe-' + (daemon.spawns.length + 1)
+    complete(chats.get(leaderId()).sessionId!, 'delegated')
+    await openCodex(memberSession)
+    await waitFor(() => current().works[0]?.state === 'running' && Boolean(frameSent(memberSession, 'turn/start')))
+    const turn = codexTurn(memberSession, 'member-turn')
+    turn.error(true)
+    expect(failures).toEqual([])
+    expect(current().works[0]?.state).toBe('running')
+    turn.error(false)
+    expect(failures).toEqual([])
+    turn.finish('failed')
+    turn.finish('failed')
+    await waitFor(() => current().works[0]?.delivered === true)
+    await squads.reconcile()
+    expect(store.run(current().id).works[0]).toMatchObject({ id: work.id, state: 'failed', error: providerError.message, delivered: true })
+    expect(daemon.written(chats.get(leaderId()).sessionId!)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ message: expect.objectContaining({ content: expect.stringContaining(providerError.message) }) })
+    ]))
+    expect(failures).toEqual([{ id: work.id, conversationId: leaderId(), kind: 'member' }])
+  })
+
+  it.each(['recovery', 'manual interruption', 'stop team'] as const)('keeps member %s quiet', async (outcome) => {
+    squads.update(squad.id, withAgent(id(2), 'codex'))
+    await start()
+    await dispatch(id(2))
+    const session = 'pipe-' + (daemon.spawns.length + 1)
+    complete(chats.get(leaderId()).sessionId!, 'delegated')
+    await openCodex(session)
+    await waitFor(() => current().works[0]?.state === 'running' && Boolean(frameSent(session, 'turn/start')))
+    const turn = codexTurn(session, 'member-turn')
+    turn.error(true)
+    if (outcome === 'stop team') {
+      await squads.control(current().id, 'stop')
+      expect(current().works[0]?.state).toBe('cancelled')
+    } else {
+      if (outcome === 'manual interruption') await chats.interrupt(current().works[0]!.conversationId!)
+      turn.finish(outcome === 'recovery' ? 'completed' : 'interrupted')
+      await waitFor(() => current().works[0]?.delivered === true)
+      if (outcome === 'recovery') expect(current().works[0]?.state).toBe('completed')
+    }
+    expect(failures).toEqual([])
+  })
+
+  it('reports only a terminal failed ordinary Codex turn, including after a duplicate terminal frame', async () => {
+    const creating = chats.create('codex', [])
+    await openCodex('pipe-1')
+    const conversation = await creating
+    const session = conversation.sessionId!
+    await chats.send(conversation.id, 'try and recover')
+    const recovered = codexTurn(session, 'recovered')
+    recovered.error(true)
+    recovered.finish('completed')
+    await chats.send(conversation.id, 'cancel this one')
+    const cancelled = codexTurn(session, 'cancelled')
+    await chats.interrupt(conversation.id)
+    cancelled.finish('interrupted')
+    await chats.send(conversation.id, 'fail this one')
+    const failed = codexTurn(session, 'failed')
+    failed.error(true)
+    failed.error(false)
+    expect(failures).toEqual([])
+    failed.finish('failed')
+    failed.finish('failed')
+    const ended = chats.get(conversation.id)
+    expect(ended.lastTurn?.state).toBe('failed')
+    daemon.exit(session, 1)
+    const exited = summaries.at(-1)!
+    expect(exited.lastExit).toMatchObject({ code: 1, afterFailedTurn: true })
+    expect(conversationAlert(ended, exited, () => false)).toBeNull()
+    expect(failures).toEqual([{ id: expect.any(String), conversationId: conversation.id, kind: 'turn' }])
   })
 
   it('releases the coordinator slot and advances with a capacity of one', async () => {

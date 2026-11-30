@@ -5,6 +5,7 @@ import { SourceFixService } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
 import { git as readGit, gitOrNull } from './git-changes'
 import { githubRemote } from './github-remote'
+import type { WorkFailureNotice } from '@antumi/protocol'
 import { SquadCallService } from './squad-call-service'
 import { SquadCallStore } from './squad-call-store'
 import { DelegationDeliveryService } from './delegation-delivery-service'
@@ -235,6 +236,7 @@ const conversations = new ConversationService(
       void browser.closeForConversation(event.id)
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
     }
+    else if (event.type === 'workFailed') notifyWorkFailure(event.notice)
     else if (event.type === 'prompt') {
       const helper = conversations.get(event.conversationId)
       if (helper.helperOf) smallModels.begin({
@@ -629,9 +631,15 @@ const discussions = new DiscussionService(paths.database, {
   }
 })
 
+function notifyWorkFailure(notice: WorkFailureNotice): void {
+  server?.broadcast('conversations.workFailed', notice)
+  mobile.pushWorkFailure(notice)
+}
+
 const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
   squad: (squad) => server?.broadcast('squads.changed', { squad }),
-  run: (run) => { server?.broadcast('squads.runChanged', { run }); squadCalls?.tick() }
+  run: (run) => { server?.broadcast('squads.runChanged', { run }); squadCalls?.tick() },
+  workFailed: notifyWorkFailure
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
   profile: (profile) => server?.broadcast('agentProfiles.changed', { profile }),

@@ -48,7 +48,8 @@ export const Conversation = z.object({
   context: ChatContextUse.nullable().optional(),
   // How the agent last stopped: code is null when it was stopped rather than exiting on its own.
   // null before any run has ended. Older cores leave it out.
-  lastExit: z.object({ code: z.number().int().nullable(), at: z.number() }).nullable().optional(),
+  // A live exit announcement may mark that the last turn already supplied a failure notice.
+  lastExit: z.object({ code: z.number().int().nullable(), at: z.number(), afterFailedTurn: z.boolean().optional() }).nullable().optional(),
   // Null until this core observes a live turn settle. Older cores omit it.
   lastTurn: z.object({ stageId: z.string(), id: z.string(), state: ChatTurnState }).nullable().optional(),
   delegationDelivery: z.object({

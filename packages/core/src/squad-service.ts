@@ -1,4 +1,4 @@
-import type { AgentProfile } from '@antumi/protocol'
+import type { AgentProfile, WorkFailureNotice } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
 import { agentDescriptor, agentSupportsReadOnly, checkSquadStart, SquadFields, squadModes, squadReadOnlyIssues, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadReadOnlyIssue, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
@@ -7,7 +7,7 @@ import { Rejection } from './rejection'
 import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief } from './squad-prompt'
 import { SquadStore } from './squad-store'
 
-type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void }
+type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; workFailed?: (notice: WorkFailureNotice) => void }
 type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'capacityAvailable' | 'steerUnsettled'>
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : error instanceof Error ? error.message : String(error)
 const refOf = (work: SquadWork) => `squad:${work.id}`
@@ -361,7 +361,7 @@ export class SquadService {
       let conversation: Conversation
       try { conversation = this.chats.get(work.conversationId) } catch (error) {
         if (!(error instanceof Rejection && error.reason === 'conversation-not-found')) throw error
-        this.announce(this.store.patchWork(id, work.id, { state: 'failed', error: '成员启动中断，请重试工作' }))
+        this.failWork(run, work, '成员启动中断，请重试工作')
         continue
       }
       if (conversation.chat?.turn === 'awaiting' || conversation.chat?.request?.async) {
@@ -385,10 +385,17 @@ export class SquadService {
         const recorded = this.chats.messages(work.conversationId).findLast((message) => message.role === 'assistant' && message.complete)
         const result = recorded?.text ?? items.slice(start + 1, items.indexOf(ended)).flatMap((item) => item.kind === 'assistant' ? [item.text] : []).join('\n\n')
         await this.stopConversation(work.conversationId)
-        this.announce(this.store.patchWork(id, work.id, { state: ended.state === 'completed' && result.trim() ? 'completed' : 'failed', result: result.trim() || null, error: ended.state === 'completed' ? (result.trim() ? null : '没有返回结果') : ended.error ?? ended.state }))
+        const text = result.trim() || null
+        if (ended.state === 'completed' && text) {
+          this.announce(this.store.patchWork(id, work.id, { state: 'completed', result: text, error: null }))
+        } else {
+          // An interrupt can also be the last turn recorded when the process disappears.
+          const cancelled = ended.state === 'interrupted' && (conversation.sessionId !== null || conversation.lastExit?.code === null)
+          this.failWork(run, work, ended.state === 'completed' ? '没有返回结果' : ended.error ?? ended.state, text, cancelled)
+        }
       } else if (!conversation.sessionId && !conversation.starting) {
         await this.stopTerminals(conversation.id)
-        this.announce(this.store.patchWork(id, work.id, { state: 'failed', error: '成员运行已中断，完成状态无法确认' }))
+        this.failWork(run, work, '成员运行已中断，完成状态无法确认', null, conversation.lastExit?.code === null)
       }
     }
     run = this.store.run(id)
@@ -442,11 +449,18 @@ export class SquadService {
         try { await this.stopConversation(conversationId) } catch (stopError) {
           if (!(stopError instanceof Rejection && stopError.reason === 'conversation-not-found')) throw stopError
         }
-        this.announce(this.store.patchWork(id, work.id, { state: 'failed', error: failure(error) }))
+        this.failWork(run, work, failure(error))
       }
     }
     this.tasks.setSquadWaiting(run.taskId, this.awaiting(run.taskId))
   }
+  private failWork(run: SquadRun, work: SquadWork, error: string, result: string | null = null, cancelled = false): void {
+    this.announce(this.store.patchWork(run.id, work.id, { state: 'failed', error, result }))
+    if (!cancelled && run.leaderConversationId) {
+      this.events.workFailed?.({ id: work.id, conversationId: run.leaderConversationId, kind: 'member' })
+    }
+  }
+
   private async stopProcesses(run: SquadRun): Promise<void> {
     for (const conversationId of new Set([run.leaderConversationId, ...run.works.map((work) => work.conversationId)])) if (conversationId) await this.stopConversation(conversationId)
   }

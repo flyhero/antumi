@@ -56,6 +56,7 @@ import { AgentPullRequestRun, PullRequestDraft, PullRequestEligibility, PullRequ
 import { Bookmark, BookmarkFields, BookmarkImport, MAX_BOOKMARKS } from './bookmarks'
 import { BrowserHistoryEntry, BrowserHistorySearch } from './browser-history'
 import { BrowserSite } from './browser-sites'
+import { WorkFailureNotice } from './conversation-alerts'
 import { MOBILE_EXTRA_HOSTS_MAX, MobileAccess, MobileBridgeAddress, MobileExtraHost, MobilePairing, MobilePort, MobilePushSubscription, MobilePushUrl, MobileRelayServer, MobileRelaySetup, MobileStatus } from './mobile'
 import { Channel, ChannelInput, ChannelReadiness, ChannelRequest, ChannelTaskFeedback, ChannelTaskReport, ChannelToolCall, ChannelToolSpec } from './channel'
 
@@ -1170,6 +1171,7 @@ export const rpcNotifications = {
   // Posts added or changed; to every connection, as there are few and they are short.
   'discussions.posts': z.object({ discussionId: z.string(), posts: z.array(DiscussionPost) }),
   // Task ownership as of the change. Older cores leave it out.
+  'conversations.workFailed': WorkFailureNotice,
   'conversations.changed': z.object({ conversation: Conversation, ordinaryTask: z.boolean().optional() }),
   'conversations.deleted': ConversationRef,
   // A conversation's to-dos as they now stand; to every connection, as they are few and short.

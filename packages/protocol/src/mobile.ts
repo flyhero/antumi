@@ -116,6 +116,7 @@ export type MobilePushSubscription = z.infer<typeof MobilePushSubscription>
 // What an encrypted push carries, read by the phone's native code: which computer and
 // conversation, what happened (a ConversationAlert), and the conversation's title.
 export type MobilePushPayload = { v: 1; c: string; id: string; alert: string; title: string }
+export type MobileFailurePush = { v: 2; c: string; id: string; eventId: string; kind: 'turn' | 'member' }
 
 // A host the phone joins with the computer's port: a name or an IPv4 address, or an IPv6 one with
 // at least two colons, so that `1.2.3.4:7820` or `host:7820` is not taken for one.

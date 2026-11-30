@@ -209,6 +209,42 @@ describe('MobileService', () => {
     expect(store.settings().subscriptions).toEqual({})
   })
 
+  it('sends one encrypted Android failure payload per work while leaving legacy channels on their existing format', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const computer = decodePairingCode((await service.beginPairing()).uri)!.key
+    store.add({ id: 'd1', name: 'Android', platform: 'android', publicKey: 'pk1', access: 'view', pairedAt: 1 })
+    const receiver = pushReceiver('https://push.example/android')
+    await service.pushKey(phone('d1'))
+    service.setPush(phone('d1'), receiver.subscription)
+    store.add({ id: 'd2', name: 'Harmony', platform: 'other', publicKey: 'pk2', access: 'view', pairedAt: 1 })
+    service.setPush(phone('d2'), { harmony: 'MAMzLg-harmony-token-1' })
+    service.setPushUrl('https://ntfy.example/legacy')
+    const conversationId = conversation(null).id
+    const member = { id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', conversationId, kind: 'member' as const }
+    const turn = { id: 'a'.repeat(64), conversationId, kind: 'turn' as const }
+    service.pushWorkFailure(member)
+    service.pushWorkFailure(member)
+    service.pushWorkFailure(turn)
+    await vi.waitFor(() => expect(pushes).toHaveLength(2))
+    expect(pushes.map((push) => receiver.read(push.body))).toEqual(expect.arrayContaining([
+      { v: 2, c: computer, id: conversationId, eventId: member.id, kind: 'member' },
+      { v: 2, c: computer, id: conversationId, eventId: turn.id, kind: 'turn' }
+    ]))
+    expect(posts).toEqual([])
+    expect(harmony).toEqual([])
+    service.conversationChanged(conversation({ turn: 'idle' }), () => false)
+    service.conversationChanged(conversation(null, { sessionId: null, lastExit: { code: 1, at: 5, afterFailedTurn: true } }), () => false)
+    expect(posts.map((post) => post.body)).toEqual(['有会话的 Agent 意外退出了'])
+    expect(harmony).toHaveLength(1)
+    expect(pushes).toHaveLength(2)
+    service.revoke('d1')
+    service.pushWorkFailure({ ...turn, id: 'b'.repeat(64) })
+    expect(store.settings().subscriptions.d1).toBeUndefined()
+    expect(pushes).toHaveLength(2)
+  })
+
   it('pushes to a HarmonyOS phone through Huawei, worded, opening the conversation, until its token is gone', async () => {
     await service.start('ws://127.0.0.1:1/?token=t')
     await service.setEnabled(true)

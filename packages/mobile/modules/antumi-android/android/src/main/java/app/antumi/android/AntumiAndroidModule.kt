@@ -59,6 +59,10 @@ class AntumiAndroidModule : Module() {
             .runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
         AsyncFunction("showNotice") { computer: String, pairedAt: Double, conversation: String, channel: String, title: String, body: String ->
             notices.show(computer, pairedAt, conversation, channel, title, body)
+            Unit
+        }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+        AsyncFunction("showFailureNotice") { computer: String, pairedAt: Double, conversation: String, channel: String, body: String, id: String ->
+            notices.showFailure(computer, pairedAt, conversation, channel, body, id)
         }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
         AsyncFunction("clearNotices") { computer: String, conversation: String ->
             notices.clear(computer, conversation)

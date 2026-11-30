@@ -532,6 +532,11 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     ? { ...each, name: welcome.computer, deviceId: welcome.deviceId, access: welcome.access, hosts, bridges, lastOnlineAt: Date.now() }
     : each)).catch(() => {})
   useSession.setState({ status: 'online', welcome })
+  link.on('conversations.workFailed', (notice) => {
+    const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: notice.conversationId }
+    if (connection !== link || !mayShowNotice(target.conversation) || !samePairing(target, computerOf() ?? undefined)) return
+    androidNotices.showFailure(target, notice)
+  })
   link.on('conversations.changed', ({ conversation, ordinaryTask }) => {
     if (connection !== link) return
     const before = updates.changed(conversation)

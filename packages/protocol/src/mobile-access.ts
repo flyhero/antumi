@@ -58,6 +58,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
 export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<RpcNotificationName>([
   'modelProviders.changed',
   'conversations.changed',
+  'conversations.workFailed',
   'conversations.deleted',
   'conversations.chatItems',
   'conversations.chatDelta',

@@ -17,7 +17,7 @@ const app = vi.hoisted(() => ({
   }
 }))
 const notices = vi.hoisted(() => ({
-  available: true, show: vi.fn(), clear: vi.fn(), take: vi.fn(async (): Promise<NotificationTarget | null> => null),
+  available: true, show: vi.fn(), showFailure: vi.fn(), clear: vi.fn(), take: vi.fn(async (): Promise<NotificationTarget | null> => null),
   tap: () => {},
   listen(onTap: () => void) { this.tap = onTap; return { remove: () => { this.tap = () => {} } } }
 }))
@@ -748,6 +748,67 @@ describe('phone link ownership', () => {
       pushKey.resolve({ key: 'late-key' })
       oldLookup.resolve(chat)
       staleTap.resolve(target)
+      stopRouting()
+      await session.disconnect()
+    }
+  })
+
+  it('uses live failure events for the paired leader, including during initial sync or in the background', async () => {
+    const { reset, useNavigation } = await import('./navigation')
+    const leaderId = '21d98f36-e912-44ca-b990-bbac0f48895b'
+    const workId = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+    const leader: Conversation = {
+      id: leaderId, title: 'Leader', titleLocked: false, agent: 'codex', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
+      chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: 'old-turn', state: 'failed' }
+    }
+    const listing = deferred<void>()
+    const requested = vi.fn()
+    const rpc = createRpcClient((frame) => {
+      const { id, method, params } = JSON.parse(frame)
+      requested(method, params)
+      const reply = (result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      if (method === 'conversations.list') void listing.promise.then(() => reply([leader]))
+      else reply(method === 'conversations.get' ? leader : [])
+    })
+    const notifyFailure = (id: string, kind: 'member' | 'turn') => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'conversations.workFailed', params: { id, conversationId: leaderId, kind }
+    }))
+    const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: leaderId }
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: true, conversationAlerts: true })
+    transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
+    const stopRouting = session.startNotificationRouting()
+    try {
+      reset({ name: 'conversations' })
+      void session.boot()
+      await vi.waitFor(() => expect(requested).toHaveBeenCalledWith('conversations.list', expect.anything()))
+      await vi.waitFor(() => expect(native.start).toHaveBeenCalled())
+      native.event({ type: 'started', owner: native.start.mock.calls.at(-1)![0] })
+      foreground('background')
+      notifyFailure(workId, 'member')
+      expect(notices.showFailure).toHaveBeenCalledExactlyOnceWith(target, { id: workId, conversationId: leaderId, kind: 'member' })
+      listing.resolve()
+      await vi.waitFor(() => expect(session.useSession.getState().conversations[leaderId]).toBeDefined())
+      expect(notices.showFailure).toHaveBeenCalledOnce()
+      expect(notices.show).not.toHaveBeenCalled()
+
+      foreground('active')
+      notices.take.mockResolvedValueOnce(target)
+      notices.tap()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: leaderId }))
+      const { showingConversation } = await import('./push')
+      showingConversation(leaderId)
+      notifyFailure('a'.repeat(64), 'turn')
+      expect(notices.showFailure).toHaveBeenCalledOnce()
+
+      reset({ name: 'conversations' })
+      showingConversation(null)
+      await session.setConversationAlerts(false)
+      notifyFailure('b'.repeat(64), 'turn')
+      expect(notices.showFailure).toHaveBeenCalledOnce()
+    } finally {
+      listing.resolve()
       stopRouting()
       await session.disconnect()
     }

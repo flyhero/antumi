@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule, type NativeModule } from 'expo'
 import { PermissionsAndroid, Platform } from 'react-native'
-import type { ConversationAlert } from '@antumi/protocol'
+import type { ConversationAlert, WorkFailureNotice } from '@antumi/protocol'
 import type { NotificationTarget } from './conversation-notifications'
 import { t } from './i18n'
 
@@ -18,6 +18,7 @@ declare class AntumiAndroidModule extends NativeModule<Events> {
   stopConnection(owner: number): Promise<void>
   canNotify(channel: string): Promise<boolean>
   showNotice(computer: string, pairedAt: number, conversation: string, channel: string, title: string, body: string): Promise<void>
+  showFailureNotice(computer: string, pairedAt: number, conversation: string, channel: string, body: string, id: string): Promise<void>
   clearNotices(computer: string, conversation: string): Promise<void>
   takeNotice(): Promise<NotificationTarget | null>
 }
@@ -63,6 +64,10 @@ export const androidNotices = {
   },
   show(target: NotificationTarget, alert: ConversationAlert, title: string): void {
     void native?.showNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), title.slice(0, 200) || t('appName'), t(noticeText[alert])).catch(() => {})
+  },
+  showFailure(target: NotificationTarget, notice: WorkFailureNotice): void {
+    const body = t(notice.kind === 'member' ? 'noticeMemberFailed' : 'noticeTurnFailed')
+    void native?.showFailureNotice?.(target.computer, target.pairedAt, target.conversation, t('conversationAlerts'), body, notice.id).catch(() => {})
   },
   clear(computer = '', conversation = ''): void {
     void native?.clearNotices?.(computer, conversation).catch(() => {})

@@ -1370,6 +1370,8 @@ export const MESSAGES = {
     "en": "Agent finished this turn and has a question for you"
   },
   "attention.teamMemberNeedsYourApprovalOrAnswer": {"zh": "团队成员在等你确认或回答", "en": "A team member needs your approval or an answer"},
+  "attention.teamMemberFailed": {"zh": "团队成员工作失败", "en": "A team member’s work failed"},
+  "attention.turnFailed": {"zh": "本轮执行失败", "en": "The turn failed"},
   "attention.teamDeliveredForReview": {"zh": "已提交成果，待验收", "en": "Team results are ready for review"},
   "attention.agentFinishedThisTurn": {
     "zh": "Agent 这一轮做完了",

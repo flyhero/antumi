@@ -331,7 +331,7 @@ describe('squad execution', () => {
     expect(failures).toEqual([])
   })
 
-  it('reports only a terminal failed ordinary Codex turn, including after a duplicate terminal frame', async () => {
+  it('reports a failed ordinary Codex turn once and still reports its later idle process exit', async () => {
     const creating = chats.create('codex', [])
     await openCodex('pipe-1')
     const conversation = await creating
@@ -353,10 +353,12 @@ describe('squad execution', () => {
     failed.finish('failed')
     const ended = chats.get(conversation.id)
     expect(ended.lastTurn?.state).toBe('failed')
+    expect(ended).toMatchObject({ sessionId: session, chat: { turn: 'idle' } })
+    expect(failures).toEqual([{ id: expect.any(String), conversationId: conversation.id, kind: 'turn' }])
     daemon.exit(session, 1)
     const exited = summaries.at(-1)!
-    expect(exited.lastExit).toMatchObject({ code: 1, afterFailedTurn: true })
-    expect(conversationAlert(ended, exited, () => false)).toBeNull()
+    expect(exited).toMatchObject({ sessionId: null, lastExit: { code: 1 } })
+    expect(conversationAlert(ended, exited, () => false)).toBe('crashed')
     expect(failures).toEqual([{ id: expect.any(String), conversationId: conversation.id, kind: 'turn' }])
   })
 

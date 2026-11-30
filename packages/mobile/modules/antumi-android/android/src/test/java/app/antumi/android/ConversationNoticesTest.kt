@@ -136,6 +136,24 @@ class ConversationNoticesTest {
     }
 
     @Test
+    fun aPushedTurnFailureAndAnIndependentExitKeepSeparateNotifications() {
+        val event = "d".repeat(64)
+        PushNotifications.showFailure(context, "pc", "chat", "turn", event)
+        PushNotifications.showFailure(context, "pc", "chat", "turn", event)
+        PushNotifications.show(context, "pc", "chat", "crashed", "Codex")
+
+        val failure = manager.activeNotifications.single { it.tag == "pc/$event" }
+        val exit = manager.activeNotifications.single { it.tag == null }
+        assertEquals("Antumi", failure.notification.extras.getString("android.title"))
+        assertEquals("Codex", exit.notification.extras.getString("android.title"))
+        assertEquals(2, manager.activeNotifications.size)
+        for (posted in listOf(failure, exit)) {
+            val tap = shadowOf(posted.notification.contentIntent).savedIntent
+            assertEquals("antumi://chat?c=pc&id=chat", tap.dataString)
+        }
+    }
+
+    @Test
     fun aBlockedLocalFailureLeavesTheSameEventDeliverableByPush() {
         val event = "c".repeat(64)
         manager.createNotificationChannel(NotificationChannel(

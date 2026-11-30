@@ -50,7 +50,7 @@ describe('MobileService', () => {
   let store: MobileStore
   let posts: { url: string; body: string; click: string | null }[]
   let pushes: { endpoint: string; headers: Record<string, string>; body: Uint8Array }[]
-  let pushStatus: number
+  let pushStatus: number | Promise<number>
   let harmony: { token: string; notice: HarmonyNotice }[]
   let harmonyAnswer: 'sent' | 'gone'
   let launches: number
@@ -209,13 +209,14 @@ describe('MobileService', () => {
     expect(store.settings().subscriptions).toEqual({})
   })
 
-  it('keeps legacy exit pushes when only some subscriptions can receive failure pushes', async () => {
+  it.each(['accepted', 'rejected', 'pending', 'replaced'] as const)('sends exit pushes with a %s v2 failure push', async (outcome) => {
     await service.start('ws://127.0.0.1:1/?token=t')
     await service.setEnabled(true)
     await new Promise((resolve) => setImmediate(resolve))
     const computer = decodePairingCode((await service.beginPairing()).uri)!.key
-    const receivers = new Map(['old', 'new', 'unknown', 'late'].map((id) => [id, pushReceiver('https://push.example/' + id)]))
+    const receivers = new Map(['old', 'new', 'unknown', 'late', 'replacement'].map((id) => [id, pushReceiver('https://push.example/' + id)]))
     for (const [id, receiver] of receivers) {
+      if (id === 'replacement') continue
       store.add({ id, name: 'Same phone', platform: 'android', publicKey: id, access: 'view', pairedAt: 1 })
       const failurePayloadVersion = id === 'new' ? 2 : id === 'unknown' ? 99 : undefined
       service.setPush(phone(id), { ...receiver.subscription, failurePayloadVersion })
@@ -232,25 +233,44 @@ describe('MobileService', () => {
     service.conversationChanged(conversation({ turn: 'idle' }, { lastTurn }), () => false)
     service.pushWorkFailure(member)
     service.pushWorkFailure(member)
-    service.pushWorkFailure(turn)
-    await vi.waitFor(() => expect(pushes).toHaveLength(2))
-    expect(pushes.every((push) => push.endpoint === receivers.get('new')!.subscription.endpoint)).toBe(true)
-    expect(pushes.map((push) => receivers.get('new')!.read(push.body))).toEqual(expect.arrayContaining([
-      { v: 2, c: computer, id: conversationId, eventId: member.id, kind: 'member' },
-      { v: 2, c: computer, id: conversationId, eventId: turn.id, kind: 'turn' }
-    ]))
-    expect(posts).toEqual([])
-    expect(harmony).toEqual([])
-
-    // Repeat the same registration and upgrade a different phone between failure and exit.
-    for (const id of ['new', 'late']) service.setPush(phone(id), { ...receivers.get(id)!.subscription, failurePayloadVersion: 2 })
-    service.conversationChanged(conversation(null, { sessionId: null, lastExit: { code: 1, at: 5, afterFailedTurn: true } }), () => false, turn.id)
-    await vi.waitFor(() => expect(pushes).toHaveLength(5))
-    for (const id of ['old', 'unknown', 'late']) {
-      const receiver = receivers.get(id)!
-      expect(pushes.filter((push) => push.endpoint === receiver.subscription.endpoint).map((push) => receiver.read(push.body))).toEqual([
-        { v: 1, c: computer, id: conversationId, alert: 'crashed', title: 'Fix the export' }
+    await vi.waitFor(() => expect(pushes).toHaveLength(1))
+    const rejected = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let respond: (status: number) => void = () => {}
+    const response = new Promise<number>((resolve) => { respond = resolve })
+    try {
+      pushStatus = outcome === 'pending' ? response : outcome === 'rejected' ? 503 : 201
+      service.pushWorkFailure(turn)
+      service.pushWorkFailure(turn)
+      await vi.waitFor(() => expect(pushes).toHaveLength(2))
+      expect(pushes.every((push) => push.endpoint === receivers.get('new')!.subscription.endpoint)).toBe(true)
+      expect(pushes.map((push) => receivers.get('new')!.read(push.body))).toEqual([
+        { v: 2, c: computer, id: conversationId, eventId: member.id, kind: 'member' },
+        { v: 2, c: computer, id: conversationId, eventId: turn.id, kind: 'turn' }
       ])
+      if (outcome === 'rejected') await vi.waitFor(() => expect(rejected).toHaveBeenCalledWith('[antumi-core] phone push failed: HTTP 503'))
+      expect(posts).toEqual([])
+      expect(harmony).toEqual([])
+
+      const current = outcome === 'replaced' ? 'replacement' : 'new'
+      service.setPush(phone('new'), { ...receivers.get(current)!.subscription, failurePayloadVersion: 2 })
+      service.setPush(phone('late'), { ...receivers.get('late')!.subscription, failurePayloadVersion: 2 })
+      pushStatus = 201
+      service.conversationChanged(conversation(null, { sessionId: null, lastExit: { code: 1, at: 5 } }), () => false)
+      await vi.waitFor(() => expect(pushes).toHaveLength(6))
+      for (const id of ['old', 'unknown', 'late', current]) {
+        const receiver = receivers.get(id)!
+        expect(pushes.slice(2).filter((push) => push.endpoint === receiver.subscription.endpoint).map((push) => receiver.read(push.body))).toEqual([
+          { v: 1, c: computer, id: conversationId, alert: 'crashed', title: 'Fix the export' }
+        ])
+      }
+      if (outcome === 'pending') {
+        expect(rejected).not.toHaveBeenCalled()
+        respond(503)
+        await vi.waitFor(() => expect(rejected).toHaveBeenCalledWith('[antumi-core] phone push failed: HTTP 503'))
+      }
+    } finally {
+      respond(201)
+      rejected.mockRestore()
     }
     expect(posts.map((post) => post.body)).toEqual(['有会话的 Agent 意外退出了'])
     expect(harmony).toHaveLength(1)

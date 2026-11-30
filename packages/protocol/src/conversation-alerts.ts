@@ -33,13 +33,13 @@ export function conversationFinished(before: Conversation, conversation: Convers
 // Judged on the turn, not the task, so a task's chat is told of once. A routine's conversation is
 // told of through its run, not here, and a conversation first seen now is not told of at all.
 // inSquad: whether a task belongs to a team, whose members are told of only when held up.
-export function conversationAlert(before: Conversation | undefined, conversation: Conversation, inSquad: (taskId: string) => boolean, tellExitAfterFailure = false): ConversationAlert | null {
+export function conversationAlert(before: Conversation | undefined, conversation: Conversation, inSquad: (taskId: string) => boolean): ConversationAlert | null {
   if (isHelper(conversation) || !before || before === conversation || conversation.routineId) return null
   const waitingNow = conversationWaiting(conversation) && !conversationWaiting(before)
   // A group chat's member finishes a turn every round: only one waiting on the user is told of.
   if ((conversation.discussionId || conversation.squadRunId || conversation.parentConversationId) && !waitingNow) return null
   if (conversation.taskId && inSquad(conversation.taskId) && !(conversationWaiting(conversation) || conversationAsking(conversation))) return null
-  if (conversationCrashed(conversation) && !conversationCrashed(before) && (tellExitAfterFailure || !conversation.lastExit?.afterFailedTurn)) return 'crashed'
+  if (conversationCrashed(conversation) && !conversationCrashed(before)) return 'crashed'
   if (waitingNow) return 'waiting'
   if (conversationFinished(before, conversation)) return conversationAsking(conversation) ? 'finishedAsking' : 'finished'
   return null

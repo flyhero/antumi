@@ -49,7 +49,7 @@ import type { QuickProvider } from './quick-request'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 
 export type ConversationEvent =
-  | { type: 'changed'; conversation: Conversation; exitAfterFailureId?: string }
+  | { type: 'changed'; conversation: Conversation }
   | { type: 'workFailed'; notice: WorkFailureNotice }
   | { type: 'deleted'; id: string }
   // A conversation made from another's chat, told before its agent starts.
@@ -2775,10 +2775,6 @@ export class ConversationService {
   }
 
   handleExit(sessionId: string, exitCode: number | null): void {
-    const exiting = this.store.bySession(sessionId)
-    const lastTurn = exiting && this.chats.activity(exiting.id) === 'idle' ? this.chats.lastTurn(exiting.id) : null
-    const exitAfterFailureId = exiting && lastTurn?.state === 'failed' && this.hasOwnFailureNotice(exiting)
-      ? turnFailureId(lastTurn.stageId, lastTurn.id) : undefined
     this.chats.handleExit(sessionId, exitCode)
     this.releaseLaunch(sessionId)
     const stopped = this.stopping.has(sessionId)
@@ -2787,8 +2783,7 @@ export class ConversationService {
       const stage = this.store.activeStage(current.id)
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
       void this.importHooks?.after(current.id).catch((error: unknown) => console.error('[antumi-core] observing imported session failed:', error))
-      const ended = this.store.update(current.id, { sessionId: null })
-      this.changed(exitAfterFailureId && ended.lastExit ? { ...ended, lastExit: { ...ended.lastExit, afterFailedTurn: true } } : ended, exitAfterFailureId)
+      this.changed(this.store.update(current.id, { sessionId: null }))
     }
     this.exitWaiters.get(sessionId)?.()
     if (current) this.capacityReleased?.()
@@ -2979,9 +2974,9 @@ export class ConversationService {
     return this.listed(conversation, true) && conversation.archivedAt == null && !conversation.routineId && !this.squadLeader?.(conversation)
   }
 
-  private changed(value: Conversation, exitAfterFailureId?: string): Conversation {
+  private changed(value: Conversation): Conversation {
     const decorated = this.withChat(value)
-    this.emit({ type: 'changed', conversation: decorated, ...(exitAfterFailureId ? { exitAfterFailureId } : {}) })
+    this.emit({ type: 'changed', conversation: decorated })
     return decorated
   }
 }

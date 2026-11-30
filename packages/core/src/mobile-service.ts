@@ -117,7 +117,7 @@ export class MobileService {
   private readonly now: () => number
   private readonly seen = new Map<string, Conversation>()
   private readonly pushed = new Map<string, number>()
-  private readonly pushedFailures = new Map<string, Map<string, MobileWebPushSubscription>>()
+  private readonly pushedFailures = new Set<string>()
   private readonly relay: MobileRelay
   private readonly bridge: MobileBridgeSettings
 
@@ -340,13 +340,11 @@ export class MobileService {
 
   // Every conversation change: a push for what the desktop would tell of, when a push address is
   // set. First call per conversation only records it; at start, those already waiting are told of.
-  conversationChanged(conversation: Conversation, inSquad: (taskId: string) => boolean, exitAfterFailureId?: string): void {
+  conversationChanged(conversation: Conversation, inSquad: (taskId: string) => boolean): void {
     const before = this.seen.get(conversation.id)
     this.seen.set(conversation.id, conversation)
-    const alert = conversationAlert(before, conversation, inSquad, true)
-    if (!alert) return
-    const failureRecipients = exitAfterFailureId ? this.pushedFailures.get(exitAfterFailureId) : undefined
-    this.push(conversation, alert, failureRecipients)
+    const alert = conversationAlert(before, conversation, inSquad)
+    if (alert) this.push(conversation, alert)
   }
 
   seed(conversations: readonly Conversation[]): void {
@@ -362,31 +360,32 @@ export class MobileService {
 
   pushWorkFailure(notice: WorkFailureNotice): void {
     if (!this.settings.enabled || !this.key || this.pushedFailures.has(notice.id)) return
-    const recipients = new Map<string, MobileWebPushSubscription>()
-    this.pushedFailures.set(notice.id, recipients)
-    if (this.pushedFailures.size > 500) this.pushedFailures.delete(this.pushedFailures.keys().next().value!)
+    this.pushedFailures.add(notice.id)
+    if (this.pushedFailures.size > 500) this.pushedFailures.delete(this.pushedFailures.values().next().value!)
     const payload: MobileFailurePush = {
       v: 2, c: base64Url.encode(this.key.publicKey), id: notice.conversationId, eventId: notice.id, kind: notice.kind
     }
     for (const [deviceId, subscription] of Object.entries(this.settings.subscriptions)) {
       if (!('endpoint' in subscription) || subscription.failurePayloadVersion !== payload.v || !this.store.device(deviceId)) continue
-      if (notice.kind === 'turn') recipients.set(deviceId, subscription)
       void this.webPush(deviceId, subscription, payload)
     }
   }
 
-  private push(conversation: Conversation, alert: ConversationAlert, failureRecipients?: ReadonlyMap<string, MobileWebPushSubscription>): void {
+  private push(conversation: Conversation, alert: ConversationAlert): void {
     const url = this.settings.pushUrl
     const phones = Object.entries(this.settings.subscriptions)
     if (!url && !phones.length) return
-    const turn = alert === 'finished' || alert === 'finishedAsking' ? conversation.lastTurn : null
-    const key = turn
-      ? `${conversation.id}:turn:${turn.stageId}:${turn.id}`
-      : `${conversation.id}:${alert}:${conversation.chat?.request?.requestId ?? ''}`
-    const last = this.pushed.get(key)
-    if (last !== undefined && (turn || this.now() - last < PUSH_GAP_MS)) return
-    this.pushed.set(key, this.now())
-    if (this.pushed.size > 500) this.pushed.delete(this.pushed.keys().next().value!)
+    // Each crash transition is a separate process exit, even after a failed turn or recent exit.
+    if (alert !== 'crashed') {
+      const turn = alert === 'finished' || alert === 'finishedAsking' ? conversation.lastTurn : null
+      const key = turn
+        ? `${conversation.id}:turn:${turn.stageId}:${turn.id}`
+        : `${conversation.id}:${alert}:${conversation.chat?.request?.requestId ?? ''}`
+      const last = this.pushed.get(key)
+      if (last !== undefined && (turn || this.now() - last < PUSH_GAP_MS)) return
+      this.pushed.set(key, this.now())
+      if (this.pushed.size > 500) this.pushed.delete(this.pushed.keys().next().value!)
+    }
     // Only that something happened: an ntfy topic may be read by its server, so no titles or text.
     // The tap target names the conversation by its random ID alone.
     const click = this.key ? encodeChatLink({ computer: base64Url.encode(this.key.publicKey), conversation: conversation.id }) : null
@@ -403,10 +402,6 @@ export class MobileService {
           void this.harmonyPush(deviceId, subscription.harmony, payload, click)
           continue
         }
-        // A phone can register or change receiver versions between the failure and the exit.
-        const previous = alert === 'crashed' ? failureRecipients?.get(deviceId) : undefined
-        if (previous && subscription.failurePayloadVersion === previous.failurePayloadVersion &&
-          subscription.endpoint === previous.endpoint && subscription.p256dh === previous.p256dh && subscription.auth === previous.auth) continue
         void this.webPush(deviceId, subscription, payload)
       }
     }

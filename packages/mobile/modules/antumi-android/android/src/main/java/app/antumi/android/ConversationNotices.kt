@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import app.antumi.push.FailureNoticeDelivery
 import org.json.JSONObject
 import java.util.UUID
 
@@ -25,9 +26,15 @@ internal class ConversationNotices(private val context: Context) {
         return manager.areNotificationsEnabled()
     }
 
-    fun show(computer: String, pairedAt: Double, conversation: String, channelName: String, title: String, body: String) {
-        if (!allowed(channelName)) return
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+    fun showFailure(computer: String, pairedAt: Double, conversation: String, channelName: String, body: String, id: String) {
+        FailureNoticeDelivery.post(context, computer, id) {
+            show(computer, pairedAt, conversation, channelName, "Antumi", body, failure = true)
+        }
+    }
+
+    fun show(computer: String, pairedAt: Double, conversation: String, channelName: String, title: String, body: String, failure: Boolean = false): Boolean {
+        if (!allowed(channelName)) return false
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return false
         val token = UUID.randomUUID().toString()
         launch.action = AntumiAndroidModule.OPEN_CONVERSATION_NOTICE
         launch.data = Uri.Builder().scheme("antumi-notification").authority("conversation").appendPath(token).build()
@@ -43,10 +50,11 @@ internal class ConversationNotices(private val context: Context) {
             .put("pairedAt", pairedAt)
             .put("conversation", conversation)
             .put("postedAt", System.currentTimeMillis())
+            .put("failure", failure)
         val edit = targets.edit().putString(token, saved.toString())
         val previous = entries()
         for ((old, target) in previous) {
-            if (target.optBoolean("replaced") ||
+            if (failure || target.optBoolean("failure") || target.optBoolean("replaced") ||
                 target.optString("computer") != computer || target.optString("conversation") != conversation
             ) continue
             manager.cancel(old, ID)
@@ -59,10 +67,11 @@ internal class ConversationNotices(private val context: Context) {
                 manager.cancel(old, ID)
                 edit.remove(old)
             }
-        if (!edit.commit()) return
+        if (!edit.commit()) return false
         manager.notify(token, ID, builder.setSmallIcon(R.drawable.ic_antumi_notification)
             .setContentTitle(title).setContentText(body).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setContentIntent(tap).setAutoCancel(true).build())
+        return true
     }
 
     fun token(intent: Intent?): String? = intent?.takeIf {

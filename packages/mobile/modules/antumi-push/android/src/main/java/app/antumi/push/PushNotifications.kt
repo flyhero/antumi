@@ -16,9 +16,26 @@ import java.util.Locale
 object PushNotifications {
   private const val CHANNEL = "conversation-alerts"
 
+  fun showFailure(context: Context, computer: String, conversation: String, kind: String, eventId: String) {
+    if (kind != "turn" && kind != "member") return
+    FailureNoticeDelivery.post(context, computer, eventId) {
+      post(context, computer, conversation, kind, "Antumi", eventId)
+    }
+  }
+
   fun show(context: Context, computer: String, conversation: String, alert: String, title: String) {
+    try {
+      post(context, computer, conversation, alert, title)
+    } catch (_: SecurityException) {
+    }
+  }
+
+  private fun post(context: Context, computer: String, conversation: String, alert: String, title: String, eventId: String? = null): Boolean {
     val chinese = Locale.getDefault().language == "zh"
     ensureChannel(context, chinese)
+    val manager = NotificationManagerCompat.from(context)
+    if (eventId != null && (!manager.areNotificationsEnabled() ||
+        (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE))) return false
     val link = Uri.parse("antumi://chat?c=${Uri.encode(computer)}&id=${Uri.encode(conversation)}")
     // A fresh task: one left from before, its process gone, would come back with the link that
     // first opened it (a pairing link, say) rather than this one.
@@ -29,18 +46,24 @@ object PushNotifications {
     val notification = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.antumi_push_mark)
       .setContentTitle(title.ifBlank { "Antumi" })
-      .setContentText(text(alert, chinese))
+      .setContentText(if (eventId == null) text(alert, chinese) else failureText(alert, chinese))
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setContentIntent(tap)
       .setAutoCancel(true)
       .setCategory(if (alert == "waiting") NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .build()
-    // One per conversation: a newer alert replaces the older. Without the permission, nothing shows.
-    try {
-      NotificationManagerCompat.from(context).notify(id, notification)
-    } catch (_: SecurityException) {
-    }
+    if (eventId == null) manager.notify(id, notification)
+    else manager.notify("$computer/$eventId", id, notification)
+    return true
   }
+
+  private fun failureText(kind: String, chinese: Boolean): String =
+    if (kind == "member") {
+      if (chinese) "团队成员工作失败" else "A team member’s work failed"
+    } else {
+      if (chinese) "本轮执行失败" else "The turn failed"
+    }
 
   private fun text(alert: String, chinese: Boolean): String = when (alert) {
     "waiting" -> if (chinese) "在等你确认或回答" else "Waiting for your answer"

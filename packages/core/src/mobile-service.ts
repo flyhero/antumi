@@ -21,6 +21,8 @@ import {
   type MobilePushSubscription,
   type MobileRelaySetup,
   type MobileWebPushSubscription,
+  type MobileFailurePush,
+  type WorkFailureNotice,
   type MobileStatus
 } from '@antumi/protocol'
 import { generateKeyPair, keyPairFromPrivate, mobileDeviceId, type NoiseKeyPair } from '@antumi/protocol/mobile'
@@ -115,6 +117,7 @@ export class MobileService {
   private readonly now: () => number
   private readonly seen = new Map<string, Conversation>()
   private readonly pushed = new Map<string, number>()
+  private readonly pushedFailures = new Set<string>()
   private readonly relay: MobileRelay
   private readonly bridge: MobileBridgeSettings
 
@@ -355,18 +358,34 @@ export class MobileService {
     this.seen.delete(id)
   }
 
+  pushWorkFailure(notice: WorkFailureNotice): void {
+    if (!this.settings.enabled || !this.key || this.pushedFailures.has(notice.id)) return
+    this.pushedFailures.add(notice.id)
+    if (this.pushedFailures.size > 500) this.pushedFailures.delete(this.pushedFailures.values().next().value!)
+    const payload: MobileFailurePush = {
+      v: 2, c: base64Url.encode(this.key.publicKey), id: notice.conversationId, eventId: notice.id, kind: notice.kind
+    }
+    for (const [deviceId, subscription] of Object.entries(this.settings.subscriptions)) {
+      if (!('endpoint' in subscription) || subscription.failurePayloadVersion !== payload.v || !this.store.device(deviceId)) continue
+      void this.webPush(deviceId, subscription, payload)
+    }
+  }
+
   private push(conversation: Conversation, alert: ConversationAlert): void {
     const url = this.settings.pushUrl
     const phones = Object.entries(this.settings.subscriptions)
     if (!url && !phones.length) return
-    const turn = alert === 'finished' || alert === 'finishedAsking' ? conversation.lastTurn : null
-    const key = turn
-      ? `${conversation.id}:turn:${turn.stageId}:${turn.id}`
-      : `${conversation.id}:${alert}:${conversation.chat?.request?.requestId ?? ''}`
-    const last = this.pushed.get(key)
-    if (last !== undefined && (turn || this.now() - last < PUSH_GAP_MS)) return
-    this.pushed.set(key, this.now())
-    if (this.pushed.size > 500) this.pushed.delete(this.pushed.keys().next().value!)
+    // Each crash transition is a separate process exit, even after a failed turn or recent exit.
+    if (alert !== 'crashed') {
+      const turn = alert === 'finished' || alert === 'finishedAsking' ? conversation.lastTurn : null
+      const key = turn
+        ? `${conversation.id}:turn:${turn.stageId}:${turn.id}`
+        : `${conversation.id}:${alert}:${conversation.chat?.request?.requestId ?? ''}`
+      const last = this.pushed.get(key)
+      if (last !== undefined && (turn || this.now() - last < PUSH_GAP_MS)) return
+      this.pushed.set(key, this.now())
+      if (this.pushed.size > 500) this.pushed.delete(this.pushed.keys().next().value!)
+    }
     // Only that something happened: an ntfy topic may be read by its server, so no titles or text.
     // The tap target names the conversation by its random ID alone.
     const click = this.key ? encodeChatLink({ computer: base64Url.encode(this.key.publicKey), conversation: conversation.id }) : null
@@ -379,8 +398,11 @@ export class MobileService {
     if (this.key && phones.length) {
       const payload: MobilePushPayload = { v: 1, c: base64Url.encode(this.key.publicKey), id: conversation.id, alert, title: conversation.title.slice(0, 200) }
       for (const [deviceId, subscription] of phones) {
-        if ('harmony' in subscription) void this.harmonyPush(deviceId, subscription.harmony, payload, click)
-        else void this.webPush(deviceId, subscription, payload)
+        if ('harmony' in subscription) {
+          void this.harmonyPush(deviceId, subscription.harmony, payload, click)
+          continue
+        }
+        void this.webPush(deviceId, subscription, payload)
       }
     }
   }
@@ -405,7 +427,7 @@ export class MobileService {
     }
   }
 
-  private async webPush(deviceId: string, subscription: MobileWebPushSubscription, payload: MobilePushPayload): Promise<void> {
+  private async webPush(deviceId: string, subscription: MobileWebPushSubscription, payload: MobilePushPayload | MobileFailurePush): Promise<void> {
     try {
       const vapid = await this.loadVapid()
       const body = encryptWebPush(new TextEncoder().encode(JSON.stringify(payload)), subscription.p256dh, subscription.auth)

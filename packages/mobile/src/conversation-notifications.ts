@@ -1,5 +1,3 @@
-import type { Conversation } from '@antumi/protocol'
-
 export type NotificationTarget = { computer: string; pairedAt: number; conversation: string }
 type Pairing = { key: string; pairedAt: number; paused?: string | undefined }
 
@@ -21,29 +19,43 @@ export async function routeNotification(
 }
 
 // A live frame received during a list request takes priority over that request's snapshot.
-export class ConversationUpdates {
+export class LiveListUpdates<T extends { id: string }> {
   hasSnapshot = false
+  private current = new Map<string, T>()
   private revision = 0
-  private latest = new Map<string, { at: number; conversation: Conversation | null }>()
+  private latest = new Map<string, { at: number; value: T | null }>()
 
-  changed(conversation: Conversation): void {
-    this.latest.set(conversation.id, { at: ++this.revision, conversation })
+  changed(value: T): T | undefined {
+    const before = this.current.get(value.id)
+    this.current.set(value.id, value)
+    this.latest.set(value.id, { at: ++this.revision, value })
+    return before
   }
 
   deleted(id: string): void {
-    this.latest.set(id, { at: ++this.revision, conversation: null })
+    this.current.delete(id)
+    this.latest.set(id, { at: ++this.revision, value: null })
   }
 
-  snapshot(): (list: Conversation[]) => Record<string, Conversation> {
+  get(id: string): T | undefined {
+    return this.current.get(id)
+  }
+
+  isDeleted(id: string): boolean {
+    return this.latest.get(id)?.value === null
+  }
+
+  snapshot(): (list: T[]) => Record<string, T> {
     const requested = this.revision
     return (list) => {
       this.hasSnapshot = true
-      const merged = Object.fromEntries(list.map((conversation) => [conversation.id, conversation]))
+      const merged = Object.fromEntries(list.map((value) => [value.id, value]))
       for (const [id, change] of this.latest) {
         if (change.at <= requested) continue
-        if (change.conversation) merged[id] = change.conversation
+        if (change.value) merged[id] = change.value
         else delete merged[id]
       }
+      this.current = new Map(Object.entries(merged))
       return merged
     }
   }

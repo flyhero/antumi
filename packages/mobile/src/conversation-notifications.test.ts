@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Conversation } from '@antumi/protocol'
-import { ConversationUpdates, samePairing, routeNotification } from './conversation-notifications'
+import { LiveListUpdates, samePairing, routeNotification } from './conversation-notifications'
 
 function conversation(turn: 'idle' | 'running' | 'awaiting', requestId?: string): Conversation {
   return {
@@ -12,7 +12,7 @@ function conversation(turn: 'idle' | 'running' | 'awaiting', requestId?: string)
 
 describe('live conversation updates', () => {
   it('keeps live updates and deletions received while requesting a list', () => {
-    const updates = new ConversationUpdates()
+    const updates = new LiveListUpdates<Conversation>()
     const merge = updates.snapshot()
     const live = conversation('awaiting', '2')
     updates.changed(live)

@@ -1,4 +1,4 @@
-import type { AgentProfile } from '@antumi/protocol'
+import type { AgentProfile, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
@@ -104,6 +104,7 @@ export type LoginState = {
 export type CoreState = {
   connection: ConnectionState
   rpc: RpcConnection | null
+  workFailure: WorkFailureNotice | null
   tasks: Record<string, Task>
   conversations: Record<string, Conversation>
   // Conversations whose turn finished while the user was elsewhere, until they look.
@@ -272,6 +273,7 @@ export type CoreState = {
 export const useCore = create<CoreState>()(() => ({
   connection: 'connecting',
   rpc: null,
+  workFailure: null,
   tasks: {},
   conversations: {},
   unseen: {},
@@ -1738,6 +1740,7 @@ export function startCoreConnection(scope: 'app' | 'requests' = 'app'): void {
             return { conversations, selectedConversationId: s.selectedConversationId === id ? other : s.selectedConversationId }
           })
         })
+        if (full) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
         rpc.on('browser.changed', ({ status }) => useCore.setState({ browser: status }))

@@ -28,11 +28,15 @@ class AntumiPushService : PushService() {
     // Only what this computer encrypted to this phone's keys.
     if (!message.decrypted) return
     val payload = try { JSONObject(String(message.content, Charsets.UTF_8)) } catch (_: Exception) { return }
-    if (payload.optInt("v") != 1) return
     val computer = payload.optString("c")
     val conversation = payload.optString("id")
     if (computer != instance || conversation.isEmpty()) return
     if (PushStore.onScreen == conversation) return
-    PushNotifications.show(this, computer, conversation, payload.optString("alert"), payload.optString("title"))
+    when (payload.optInt("v")) {
+      1 -> PushNotifications.show(this, computer, conversation, payload.optString("alert"), payload.optString("title"))
+      2 -> if (PushStore.read(this, computer)?.containsKey("endpoint") == true) {
+        PushNotifications.showFailure(this, computer, conversation, payload.optString("kind"), payload.optString("eventId"))
+      }
+    }
   }
 }

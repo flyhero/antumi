@@ -1,7 +1,7 @@
 import { AppState, PermissionsAndroid, Platform } from 'react-native'
 import { requireOptionalNativeModule } from 'expo'
 import { create } from 'zustand'
-import { MobilePushSubscription } from '@antumi/protocol'
+import { MobileWebPushSubscription } from '@antumi/protocol'
 import type { MobileConnection } from '@antumi/protocol/mobile'
 
 // The phone's own pushes (docs/MOBILE.md, 通知): UnifiedPush through a distributor app such as
@@ -17,6 +17,7 @@ type Native = {
   unregister(instance: string): void
   stop(): void
   registration(instance: string): Record<string, unknown> | null
+  failurePayloadVersion?(): number
   setOnScreen(conversation: string | null): void
   notificationsAllowed(): boolean
   openAppSettings(): void
@@ -26,22 +27,32 @@ type Native = {
 // Absent on iOS, and from a build made before the module.
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<Native>('AntumiPush') : null
 
-// For the computer connected to: on, waiting on the distributor, failed with its reason, off, or
-// unsupported by that computer's core.
-export type PushState = { kind: 'off' } | { kind: 'pending' } | { kind: 'on' } | { kind: 'failed'; reason: string } | { kind: 'unsupported' }
+// Pushes are on only once the connected computer has saved this phone's subscription.
+export type PushState = { kind: 'off' } | { kind: 'pending' } | { kind: 'on'; computerKey: string } | { kind: 'failed'; reason: string } | { kind: 'unsupported' }
 
-// Until a computer connects, on is as far as the phone knows.
-export const usePush = create<{ state: PushState }>()(() => ({ state: native?.distributor() ? { kind: 'on' } : { kind: 'off' } }))
+// Picking a distributor is only the first step. Each computer must accept its subscription.
+export const usePush = create<{ state: PushState }>()(() => ({ state: native?.distributor() ? { kind: 'pending' } : { kind: 'off' } }))
+
+let pushRequest: { computerKey: string } | null = null
+const withoutSubscription = new WeakSet<MobileConnection>()
+
+export function pushOwnsAlert(link: MobileConnection, computerKey: string, finished: boolean): boolean {
+  if (!native?.distributor() || !link.welcome.features.includes('mobile-push')) return false
+  // Registering or having an endpoint says nothing about any individual delivery.
+  if (finished) return !withoutSubscription.has(link)
+  const current = registration(computerKey)
+  return current !== null && !('failed' in current)
+}
 
 export function pushAvailable(): boolean {
   return native !== null
 }
 
-function registration(instance: string): MobilePushSubscription | { failed: string } | null {
+function registration(instance: string): MobileWebPushSubscription | { failed: string } | null {
   const raw = native?.registration(instance)
   if (!raw) return null
   if (typeof raw.failed === 'string') return { failed: raw.failed }
-  return MobilePushSubscription.safeParse(raw).data ?? { failed: 'INVALID' }
+  return MobileWebPushSubscription.safeParse(raw).data ?? { failed: 'INVALID' }
 }
 
 // Asks for what pushes need, then takes the distributor. null once on, else why not.
@@ -57,8 +68,9 @@ export async function startPush(): Promise<'no-distributor' | 'denied' | 'cancel
 
 // Every registration ends; the connected computer is told now, others find their endpoint gone.
 export async function stopPush(link: MobileConnection | null): Promise<void> {
-  native?.stop()
+  pushRequest = null
   usePush.setState({ state: { kind: 'off' } })
+  native?.stop()
   if (link?.welcome.features.includes('mobile-push')) await link.call('mobile.setPush', { subscription: null }).catch(() => {})
 }
 
@@ -66,25 +78,53 @@ export async function stopPush(link: MobileConnection | null): Promise<void> {
 // endpoint, or register with its key when there is none. Only a connection registers, so a
 // distributor that keeps failing is not asked again in a loop.
 export async function syncPush(link: MobileConnection, computerKey: string, register: boolean, isCurrent: () => boolean): Promise<void> {
-  if (!native) return
-  if (!native.distributor()) return usePush.setState({ state: { kind: 'off' } })
+  if (!native || !isCurrent()) return
+  const request = { computerKey }
+  pushRequest = request
+  const distributor = native.distributor()
+  if (!distributor) return usePush.setState({ state: { kind: 'off' } })
   if (!link.welcome.features.includes('mobile-push')) return usePush.setState({ state: { kind: 'unsupported' } })
+  const active = () => isCurrent() && pushRequest === request && native.distributor() === distributor
   const current = registration(computerKey)
   if (current && !('failed' in current)) {
-    await link.call('mobile.setPush', { subscription: current })
-    if (isCurrent()) usePush.setState({ state: { kind: 'on' } })
+    withoutSubscription.delete(link)
+    usePush.setState({ state: { kind: 'pending' } })
+    const sameEndpoint = () => {
+      const latest = registration(computerKey)
+      return latest && !('failed' in latest) && latest.endpoint === current.endpoint
+        && latest.p256dh === current.p256dh && latest.auth === current.auth
+    }
+    try {
+      const version = link.welcome.features.includes('mobile-push-failure-v2') ? native.failurePayloadVersion?.() : undefined
+      const subscription = version === 2 ? { ...current, failurePayloadVersion: version } : current
+      await link.call('mobile.setPush', { subscription })
+      if (active() && sameEndpoint()) usePush.setState({ state: { kind: 'on', computerKey } })
+    } catch {
+      if (active() && sameEndpoint()) usePush.setState({ state: { kind: 'failed', reason: 'REGISTRATION_REJECTED' } })
+    }
     return
   }
   if (current && (!register || current.failed === 'ACTION_REQUIRED')) return usePush.setState({ state: { kind: 'failed', reason: current.failed } })
-  if (!register) return
   usePush.setState({ state: { kind: 'pending' } })
+  if (!register) {
+    // The distributor has unregistered this instance. Only the core's acknowledgement
+    // establishes that subsequent live turns cannot also start a push on this link.
+    await link.call('mobile.setPush', { subscription: null })
+    if (active() && registration(computerKey) === null) withoutSubscription.add(link)
+    return
+  }
   const { key } = await link.call('mobile.pushKey', {})
-  if (isCurrent()) native.register(computerKey, key)
+  if (active()) native.register(computerKey, key)
 }
 
 // A computer unpaired or that revoked this phone: its registration goes too.
 export function forgetPush(computerKey: string): void {
+  if (pushRequest?.computerKey === computerKey) pushRequest = null
   native?.unregister(computerKey)
+  const state = usePush.getState().state
+  if (state.kind === 'on' && state.computerKey === computerKey) {
+    usePush.setState({ state: native?.distributor() ? { kind: 'pending' } : { kind: 'off' } })
+  }
 }
 
 export function onPushChanged(listener: (computerKey: string) => void): () => void {

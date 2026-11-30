@@ -1,8 +1,8 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatReference, AgentProfile, SkillRef } from '@antumi/protocol'
+import type { ChatReference, AgentProfile, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -50,6 +50,7 @@ import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-
 
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
+  | { type: 'workFailed'; notice: WorkFailureNotice }
   | { type: 'deleted'; id: string }
   // A conversation made from another's chat, told before its agent starts.
   | { type: 'forked'; id: string; sourceId: string }
@@ -292,6 +293,12 @@ export class ConversationService {
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
       settled: (stage, items) => this.titles.observe(stage.conversationId, items),
+      turnFailed: (stage, turnId) => {
+        const conversation = this.store.get(stage.conversationId)
+        if (!conversation?.sessionId || this.stopping.has(conversation.sessionId) || !this.hasOwnFailureNotice(conversation)) return
+        const id = turnFailureId(stage.stageId, turnId)
+        this.emit({ type: 'workFailed', notice: { id, conversationId: conversation.id, kind: 'turn' } })
+      },
       items: (conversationId, items) => {
         this.rememberMode(conversationId, items)
         this.rememberCatalog(conversationId, items)
@@ -2984,11 +2991,19 @@ export class ConversationService {
     }
   }
 
+  private hasOwnFailureNotice(conversation: Conversation): boolean {
+    return this.listed(conversation, true) && conversation.archivedAt == null && !conversation.routineId && !this.squadLeader?.(conversation)
+  }
+
   private changed(value: Conversation): Conversation {
     const decorated = this.withChat(value)
     this.emit({ type: 'changed', conversation: decorated })
     return decorated
   }
+}
+
+function turnFailureId(stageId: string, turnId: string): string {
+  return createHash('sha256').update(JSON.stringify([stageId, turnId])).digest('hex')
 }
 
 function quickProviderOf(decision: RouteDecision): QuickProvider | undefined {

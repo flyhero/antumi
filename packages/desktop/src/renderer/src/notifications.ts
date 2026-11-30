@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { attentionCount, noticesBetween, unseenConversations } from './attention'
 import { openConversationTarget, openUsageCard, selectTask, setInboxOpen, setInboxTab, setInspectorOpen, setRoutinesOpen, setTaskInspectorTab, useCore } from './core-store'
 import { prNoticesBetween } from './pr-notices'
@@ -19,6 +20,7 @@ export function startNotifications(): void {
   startRequestPopup()
   if (!canNotify()) return
   const toldTurns = new Set<string>()
+  const toldFailures = new Set<string>()
   let prev = useCore.getState()
   let badge = -1
   useCore.subscribe((next) => {
@@ -30,6 +32,16 @@ export function startNotifications(): void {
       }
     }
     const away = usePreferences.getState().notifications && !document.hasFocus()
+    const failure = next.workFailure
+    if (failure && failure !== prev.workFailure && !toldFailures.has(failure.id)) {
+      toldFailures.add(failure.id)
+      if (toldFailures.size > 500) toldFailures.delete(toldFailures.values().next().value!)
+      if (away) notify({
+        title: 'Antumi',
+        body: t(failure.kind === 'member' ? 'attention.teamMemberFailed' : 'attention.turnFailed'),
+        target: { kind: 'conversation', id: failure.conversationId }
+      })
+    }
     if ((next.conversations !== prev.conversations || next.tasks !== prev.tasks) && away) {
       for (const notice of noticesBetween(prev, next, !popupOn(), !islandUp())) {
         if (notice.turnKey) {

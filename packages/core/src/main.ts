@@ -5,6 +5,7 @@ import { SourceFixService } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
 import { git as readGit, gitOrNull } from './git-changes'
 import { githubRemote } from './github-remote'
+import type { WorkFailureNotice } from '@antumi/protocol'
 import { SquadCallService } from './squad-call-service'
 import { SquadCallStore } from './squad-call-store'
 import { DelegationDeliveryService } from './delegation-delivery-service'
@@ -164,14 +165,6 @@ const mobile = new MobileService(mobileStore, {
   changed: (status) => server?.broadcast('mobile.changed', { status }),
   harmonyPush: harmonyAccount ? harmonyPushSender(harmonyAccount) : null
 })
-// Whether a task is a team's, whose members the phone is told of only when held up.
-const inSquad = (taskId: string) => {
-  try {
-    return Boolean(service.get(taskId).squadId)
-  } catch {
-    return false
-  }
-}
 let awake: ComputerAwakeService | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.
 const pullRequests: { current: PullRequestService | null } = { current: null }
@@ -215,8 +208,11 @@ const conversations = new ConversationService(
     if (event.type === 'deleted') channels?.conversationEnded(event.id)
     if (event.type === 'changed') {
       if (event.conversation.autoInvestigationId) sourceInvestigations?.created(event.conversation.id, event.conversation.createdAt)
-      server?.broadcast('conversations.changed', { conversation: event.conversation })
-      mobile.conversationChanged(event.conversation, inSquad)
+      const { conversation } = event
+      const task = conversation.taskId ? store.get(conversation.taskId) : null
+      const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
+      server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)
@@ -240,6 +236,7 @@ const conversations = new ConversationService(
       void browser.closeForConversation(event.id)
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
     }
+    else if (event.type === 'workFailed') notifyWorkFailure(event.notice)
     else if (event.type === 'prompt') {
       const helper = conversations.get(event.conversationId)
       if (helper.helperOf) smallModels.begin({
@@ -634,9 +631,15 @@ const discussions = new DiscussionService(paths.database, {
   }
 })
 
+function notifyWorkFailure(notice: WorkFailureNotice): void {
+  server?.broadcast('conversations.workFailed', notice)
+  mobile.pushWorkFailure(notice)
+}
+
 const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
   squad: (squad) => server?.broadcast('squads.changed', { squad }),
-  run: (run) => { server?.broadcast('squads.runChanged', { run }); squadCalls?.tick() }
+  run: (run) => { server?.broadcast('squads.runChanged', { run }); squadCalls?.tick() },
+  workFailed: notifyWorkFailure
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
   profile: (profile) => server?.broadcast('agentProfiles.changed', { profile }),

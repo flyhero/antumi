@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { isHelper, type Conversation } from './conversation'
 
 // When a conversation is worth telling the user about, between two states of it: the desktop's
@@ -8,6 +9,14 @@ export const conversationWaiting = (conversation: Conversation) => conversation.
 export const conversationAsking = (conversation: Conversation) => conversation.sessionId !== null && conversation.chat?.turn === 'idle' && conversation.chat.request?.async === true
 export const conversationWorking = (conversation: Conversation) => Boolean(conversation.delegation?.open) || conversation.chat?.turn === 'running' || conversation.chat?.turn === 'awaiting'
 export const conversationCrashed = (conversation: Conversation) => conversation.sessionId === null && (conversation.lastExit?.code ?? 0) !== 0
+
+// Live only. The target is the ordinary conversation or the team's leader.
+export const WorkFailureNotice = z.object({
+  id: z.string().max(64),
+  conversationId: z.string().uuid(),
+  kind: z.enum(['turn', 'member'])
+})
+export type WorkFailureNotice = z.infer<typeof WorkFailureNotice>
 
 export type ConversationAlert = 'crashed' | 'waiting' | 'finished' | 'finishedAsking'
 

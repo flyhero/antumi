@@ -58,6 +58,8 @@ class AntumiPushModule : Module() {
     // { endpoint, p256dh, auth }, { failed: reason }, or null.
     Function("registration") { instance: String -> PushStore.read(context, instance) }
 
+    Function("failurePayloadVersion") { 2 }
+
     Function("setOnScreen") { conversation: String? -> PushStore.onScreen = conversation }
 
     Function("notificationsAllowed") { NotificationManagerCompat.from(context).areNotificationsEnabled() }

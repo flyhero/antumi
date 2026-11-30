@@ -22,6 +22,8 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'usage.list': 'view',
   'projects.recent': 'view',
   'system.environment': 'view',
+  // A conversation's to-dos, as its inspector shows them on the computer.
+  'todos.list': 'view',
   // A phone that only views is told of conversations too.
   'mobile.pushKey': 'view',
   'mobile.setPush': 'view',
@@ -31,6 +33,10 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'conversations.sendQueued': 'operate',
   'conversations.retryTurn': 'operate',
   'conversations.interrupt': 'operate',
+  // One piece of background work, apart from the turn, as from the computer's working line.
+  'conversations.stopBackground': 'operate',
+  // Ticking a to-do off, or back on; adding, editing and removing stay on the computer.
+  'todos.check': 'operate',
   'conversations.continue': 'operate',
   'conversations.setOption': 'operate',
   'conversations.setModelProvider': 'operate',
@@ -63,7 +69,8 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'conversations.chatDelta',
   'tasks.changed',
   'tasks.deleted',
-  'usage.changed'
+  'usage.changed',
+  'todos.changed'
 ])
 
 // Whether a device with this access may call the method.

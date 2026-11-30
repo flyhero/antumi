@@ -1695,6 +1695,110 @@
     {
       "name": "section_waiting_label",
       "value": "等你"
+    },
+    {
+      "name": "background_subagents",
+      "value": "%d 个子 Agent"
+    },
+    {
+      "name": "background_commands",
+      "value": "%d 个命令"
+    },
+    {
+      "name": "background_separator",
+      "value": "、"
+    },
+    {
+      "name": "background_out",
+      "value": "后台：%s"
+    },
+    {
+      "name": "background_running",
+      "value": "后台运行中：%s"
+    },
+    {
+      "name": "background_list_title",
+      "value": "后台运行中"
+    },
+    {
+      "name": "background_ran_for",
+      "value": "已运行 %s"
+    },
+    {
+      "name": "background_limit_in",
+      "value": "%s后到上限"
+    },
+    {
+      "name": "background_limit_at",
+      "value": "%s 到上限"
+    },
+    {
+      "name": "background_stop",
+      "value": "停止"
+    },
+    {
+      "name": "background_stopping",
+      "value": "正在停止…"
+    },
+    {
+      "name": "background_stop_named",
+      "value": "停止 %s"
+    },
+    {
+      "name": "todos_current_step",
+      "value": "当前步骤：%s"
+    },
+    {
+      "name": "todos_all_done",
+      "value": "全部步骤已完成"
+    },
+    {
+      "name": "todos_agent_list",
+      "value": "Agent 的待办"
+    },
+    {
+      "name": "todos_panel_title",
+      "value": "待办"
+    },
+    {
+      "name": "todos_all_finished",
+      "value": "都做完了"
+    },
+    {
+      "name": "todos_empty",
+      "value": "还没有待办。Agent 在回复里列出要你之后处理的事（上线前要做的、要和人对齐的、要你去验证的）时会记在这里，可以在电脑上添加。"
+    },
+    {
+      "name": "todos_needs_you",
+      "value": "需要你"
+    },
+    {
+      "name": "todos_agent_can_do",
+      "value": "Agent 可做"
+    },
+    {
+      "name": "todos_item_done",
+      "value": "已完成"
+    },
+    {
+      "name": "todos_side_open",
+      "value": "待办 %d"
+    },
+    {
+      "name": "todos_side_done",
+      "value": "已完成 %d"
+    },
+    {
+      "name": "todos_none_done",
+      "value": "还没有已完成的待办。"
+    },
+    {
+      "name": "todos_mark_done",
+      "value": "标成完成"
+    },
+    {
+      "name": "todos_mark_undone",
+      "value": "改回未完成"
     }
   ]
 }

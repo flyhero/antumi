@@ -30,6 +30,10 @@ export interface ToolCall {
   execution: string | null
   exitCode: number | null
   background: boolean
+  // How long a background command may run before its agent stops it, where the agent set that.
+  backgroundLimitMs: number | null
+  // While it runs in the background, the chat can stop it on its own (conversations.stopBackground).
+  stoppable: boolean
   stopReason: string | null
   diffs: ChatDiff[]
   images: ChatImage[]
@@ -108,6 +112,8 @@ export interface Todo {
   content: string
   // pending, in_progress or completed
   status: string
+  // How the agent words the step while it is at it; null where it says nothing more.
+  activeForm: string | null
 }
 
 export interface ChatModel {
@@ -136,6 +142,8 @@ export interface StageState {
   activity: string | null
   queue: Queued[]
   steerable: boolean
+  // The agent's own checklist as the stage last reported it, for the dock while a turn runs.
+  todos: Todo[]
 }
 
 export interface ChatItem {
@@ -182,7 +190,7 @@ function todosOf(value: JsonValue | undefined): Todo[] {
   const out: Todo[] = []
   for (const todo of recordsOf(value)) {
     const status = textOf(todo['status'], 'pending')
-    out.push({ content: textOf(todo['content'], ''), status: status === 'in_progress' || status === 'completed' ? status : 'pending' })
+    out.push({ content: textOf(todo['content'], ''), status: status === 'in_progress' || status === 'completed' ? status : 'pending', activeForm: textOrNull(todo['activeForm']) })
   }
   return out
 }
@@ -207,6 +215,8 @@ function toolOf(record: JsonRecord): ToolCall {
     execution: execution === null ? null : textOrNull(execution['status']),
     exitCode: execution === null ? null : numberOrNull(execution['exitCode']),
     background: flagOf(record['background']),
+    backgroundLimitMs: numberOrNull(record['backgroundLimitMs']),
+    stoppable: flagOf(record['stoppable']),
     stopReason: textOrNull(record['stopReason']),
     diffs: diffs,
     images: imagesOf(record['images']),
@@ -305,7 +315,8 @@ function stateOf(record: JsonRecord): StageState {
     contextWindow: context === null ? null : numberOrNull(context['window']),
     activity: textOrNull(record['activity']),
     queue: queue,
-    steerable: flagOf(record['steerable'])
+    steerable: flagOf(record['steerable']),
+    todos: todosOf(record['todos'])
   }
 }
 

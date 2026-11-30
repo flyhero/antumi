@@ -3,6 +3,8 @@ import { AGENT_KINDS, ChatItem as ProtocolChatItem, agentDescriptor, appendChatT
 import { appendChatText, chatItemKey, mergeChatItems, openRequest, parseChatItems, prependChatItems, replaceChatStage } from '../entry/src/main/ets/model/chat'
 import { chatRows } from '../entry/src/main/ets/model/chat-rows'
 import { diffCounts, modeName, runSummary, toolLabel, toolStatus, turnText, usageLimitText } from '../entry/src/main/ets/model/chat-text'
+import { backgroundCount, backgroundLabel, backgroundWork, bareCommand, canStop, limitText } from '../entry/src/main/ets/model/background'
+import { checklistDone, checklistOpen, currentStep, doneTodoCount, openTodoCount, parseTodoGroups, todoGroupDone, todoView } from '../entry/src/main/ets/model/todos'
 import { listed, parseConversation, where } from '../entry/src/main/ets/model/conversation'
 import { useResourceWords } from './words'
 
@@ -80,6 +82,48 @@ describe('the HarmonyOS chat model', () => {
     const items = parseChatItems(raw)
     expect(diffCounts(items[5]!.tool!)).toEqual({ added: 2, removed: 1 })
     expect(diffCounts(items[2]!.tool!)).toBeNull()
+  })
+
+  it('lists background work as the desktop does: subagents and background commands still running', () => {
+    const tool = (id: string, change: Record<string, unknown>) => ({ ...at, id, kind: 'tool', title: id, input: null, output: null, diffs: [], status: 'running', ...change })
+    const items = parseChatItems([
+      tool('cmd', { name: 'Bash', description: 'Dev server', input: 'PORT=3000 npm run dev > dev.log 2>&1 &', background: true, stoppable: true, backgroundLimitMs: 60_000 }),
+      tool('sub', { name: 'Task', description: 'Review the diff' }),
+      tool('fg', { name: 'Bash' }),
+      tool('old', { name: 'Bash', background: true, status: 'done' })
+    ])
+    const work = backgroundWork(items)
+    expect(work.map((each) => backgroundLabel(each.tool))).toEqual(['Dev server', 'Review the diff'])
+    expect(backgroundCount(work)).toBe('1 个子 Agent、1 个命令')
+    expect(bareCommand(work[0]!.tool.input!)).toBe('npm run dev')
+    expect(canStop(work[0]!.tool)).toBe(true)
+    expect(canStop(work[1]!.tool)).toBe(false)
+    expect(limitText(61_000, 1_000)).toBe('1 分钟后到上限')
+  })
+
+  it('reads the agent\'s checklist and the conversation\'s to-dos as the desktop does', () => {
+    const todos = parseChatItems([{ ...at, id: 'td', kind: 'todos', todos: [
+      { content: 'Read', status: 'completed' }, { content: 'Fix it', status: 'in_progress', activeForm: 'Fixing it' }, { content: 'Test', status: 'pending' }
+    ] }])[0]!.todos
+    expect([checklistDone(todos), currentStep(todos), checklistOpen(todos)]).toEqual([1, 'Fixing it', true])
+    expect(checklistOpen(todos.map((todo) => ({ ...todo, status: 'completed' })))).toBe(false)
+    const groups = parseTodoGroups([
+      { id: 'a', title: 'Done', note: null, createdAt: 1, updatedAt: 1, items: [{ id: 'x', text: 'x', owner: 'user', done: true, createdAt: 1, doneAt: 2 }] },
+      { id: 'b', title: 'Open', note: '上线前', createdAt: 1, updatedAt: 1, items: [{ id: 'y', text: 'y', owner: 'agent', done: false, createdAt: 1, doneAt: null }, { text: 'no id' }] },
+      { title: 'no id' }
+    ])
+    expect(todoGroupDone(groups[0]!)).toBe(true)
+    expect(todoGroupDone(groups[1]!)).toBe(false)
+    expect(groups[1]!.items).toEqual([{ id: 'y', text: 'y', owner: 'agent', done: false }])
+    // Each side of the switch: what is left, or what is ticked, by group in order; a group with
+    // nothing on a side is left out of it.
+    const mixed = parseTodoGroups([
+      { id: 'm', title: 'M', items: ['1', '2', '3', '4'].map((id) => ({ id, text: id, owner: 'user', done: id === '1' || id === '3' })) },
+      { id: 'n', title: 'N', items: [{ id: '5', text: '5', owner: 'agent', done: true }] }
+    ])
+    expect(todoView(mixed, 'open').map((view) => [view.group.id, view.items.map((item) => item.id)])).toEqual([['m', ['2', '4']]])
+    expect(todoView(mixed, 'done').map((view) => [view.group.id, view.items.map((item) => item.id)])).toEqual([['m', ['1', '3']], ['n', ['5']]])
+    expect([openTodoCount(mixed), doneTodoCount(mixed)]).toEqual([2, 3])
   })
 
   it('reads a conversation leniently and lists what the Android app lists', () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AgentUsage, ChatItem, Conversation, Environment, ModelProvider, RpcParams, Task } from '@antumi/protocol'
+import type { AgentUsage, ChatItem, Conversation, Environment, ModelProvider, RpcParams, Task, TodoGroup } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Rejection } from '../../core/src/rejection'
 import { Session, type SessionStore } from '../entry/src/main/ets/session/session'
@@ -7,6 +7,8 @@ import { conversationWaiting, listed } from '../entry/src/main/ets/model/convers
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
 import { percentText, providerServes, resetText, tightestWindow, usedText } from '../entry/src/main/ets/model/usage'
 import { canCancel, canMarkDone, startBlocker, startMode } from '../entry/src/main/ets/model/task'
+import { openTodoCount } from '../entry/src/main/ets/model/todos'
+import { backgroundLabel, backgroundWork, bareCommand, limitAt } from '../entry/src/main/ets/model/background'
 import { createHash } from 'node:crypto'
 import { until } from '../../core/src/fake-connection'
 import { HELLO, dropSockets, nodeSocket, random, startComputer, type TestComputer } from './fixture'
@@ -614,6 +616,81 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     phone.setTranslateTo('ja')
     expect(phone.translation(ID, 'stage/a1')).toBeNull()
     expect(phone.showingOriginal(ID, 'stage/a1')).toBe(false)
+  })
+
+  it('shows the conversation\'s to-dos and stops background work only where the computer lets phones', async () => {
+    // A computer that keeps to-dos but does not let phones read them: the phone asks nothing.
+    const older = session()
+    await paired(older)
+    await until(() => (older.status === 'online' ? true : undefined))
+    older.watch(ID)
+    await until(() => (older.chats.has(ID) ? true : undefined))
+    expect(older.todosShown()).toBe(false)
+    expect(older.backgroundStoppable()).toBe(false)
+    expect(older.todosOf(ID)).toEqual([])
+    older.close()
+    await computer.close()
+
+    const group = (done: boolean): TodoGroup => ({
+      id: 'g1', title: '上线前', note: '可选', createdAt: 1, updatedAt: done ? 3 : 2,
+      items: [
+        { id: 'i1', text: '在手机上试一遍', owner: 'user', done: done, createdAt: 1, doneAt: done ? 3 : null },
+        { id: 'i2', text: '补上测试', owner: 'agent', done: false, createdAt: 1, doneAt: null }
+      ]
+    })
+    const checked: string[] = []
+    const stopped: string[] = []
+    const running = {
+      ...base, id: 'bg1', kind: 'tool' as const, name: 'Bash', title: 'npm run dev', description: 'Dev server', input: 'npm run dev > dev.log 2>&1 &',
+      status: 'running' as const, output: null, diffs: [], background: true, stoppable: true, backgroundLimitMs: 600_000
+    }
+    computer = await startComputer({
+      'conversations.list': () => [conversation({ chat: { turn: 'running', betweenTurns: true } })],
+      'tasks.list': () => [], 'usage.list': () => [],
+      'conversations.watchChat': () => ({ items: [...ITEMS.filter((item) => item.kind !== 'approval'), running], before: null }),
+      'conversations.unwatchChat': () => ({ ok: true }),
+      'todos.list': () => [group(false)],
+      'todos.check': ({ groupId, itemId, done }) => {
+        checked.push(`${groupId}/${itemId ?? '*'}:${done}`)
+        return [group(done)]
+      },
+      'conversations.stopBackground': ({ id, itemId }) => {
+        stopped.push(`${id}/${itemId}`)
+        return { ok: true }
+      }
+    }, null, ['conversation-todos', 'mobile-todos', 'mobile-background'])
+    const phone = session()
+    await paired(phone)
+    await until(() => (phone.status === 'online' ? true : undefined))
+    phone.watch(ID)
+    await until(() => (phone.todosOf(ID).length > 0 ? true : undefined))
+    expect(phone.todosShown()).toBe(true)
+    expect(phone.todosOf(ID)[0]).toMatchObject({ id: 'g1', title: '上线前', note: '可选' })
+    expect(openTodoCount(phone.todosOf(ID))).toBe(2)
+    expect(phone.todosOf(ID)[0]!.items.map((item) => `${item.owner}:${item.text}`)).toEqual(['user:在手机上试一遍', 'agent:补上测试'])
+
+    // Ticked from the phone, the list is what the computer answers.
+    await phone.checkTodo(ID, 'g1', 'i1', true)
+    expect(checked).toEqual(['g1/i1:true'])
+    expect(openTodoCount(phone.todosOf(ID))).toBe(1)
+    // Changed on the computer, the phone follows.
+    computer.server.broadcast('todos.changed', { conversationId: ID, groups: [] })
+    await until(() => (phone.todosOf(ID).length === 0 ? true : undefined))
+
+    // Only background work left: it is listed, timed, and stopped on its own.
+    const work = backgroundWork(phone.chats.get(ID)!.items)
+    expect(work.map((each) => backgroundLabel(each.tool))).toEqual(['Dev server'])
+    expect(bareCommand(work[0]!.tool.input!)).toBe('npm run dev')
+    expect(limitAt(work[0]!)).toBe(base.at + 600_000)
+    expect(phone.conversations.get(ID)!.betweenTurns).toBe(true)
+    expect(phone.backgroundStoppable()).toBe(true)
+    await phone.stopBackground(ID, 'bg1')
+    expect(stopped).toEqual([`${ID}/bg1`])
+    expect(phone.stoppingWork(ID, 'bg1')).toBe(true)
+    // Once it reports stopped, it is no longer stopping.
+    computer.server.broadcast('conversations.chatItems', { conversationId: ID, items: [{ ...running, status: 'interrupted', stopReason: 'user' }] })
+    await until(() => (!phone.stoppingWork(ID, 'bg1') ? true : undefined))
+    expect(backgroundWork(phone.chats.get(ID)!.items)).toEqual([])
   })
 
   it('tells a pairing code from anything else', async () => {

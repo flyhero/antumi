@@ -16,6 +16,8 @@ import { USAGE_WINDOW_KINDS, parseProvider, parseUsage } from '../model/usage'
 import { isGit, parseCatalog, readyAgents } from '../model/start'
 import { parseTask } from '../model/task'
 import type { Task } from '../model/task'
+import { parseTodoGroups } from '../model/todos'
+import type { TodoGroup } from '../model/todos'
 import type { StartModel } from '../model/start'
 import type { AgentUsage, ModelProvider } from '../model/usage'
 import type { Conversation } from '../model/conversation'
@@ -115,6 +117,10 @@ export class Session {
   tasks: Map<string, Task> = new Map<string, Task>()
   chats: Map<string, ChatView> = new Map<string, ChatView>()
   deliveries: Map<string, Delivery[]> = new Map<string, Delivery[]>()
+  // Each watched conversation's to-dos, as core last told, where the computer lets phones read them.
+  todos: Map<string, TodoGroup[]> = new Map<string, TodoGroup[]>()
+  // Background work asked to stop and not yet seen stopped, by conversation and item id.
+  private stopping: Set<string> = new Set<string>()
   // The computer's model providers (no keys) and each agent's usage limits; usage null until read.
   providers: ModelProvider[] = []
   usage: AgentUsage[] | null = null
@@ -313,6 +319,8 @@ export class Session {
     this.conversations = new Map<string, Conversation>()
     this.chats = new Map<string, ChatView>()
     this.deliveries = new Map<string, Delivery[]>()
+    this.todos = new Map<string, TodoGroup[]>()
+    this.stopping = new Set<string>()
   }
 
   async connect(computerKey: string): Promise<void> {
@@ -400,6 +408,7 @@ export class Session {
       this.conversations.delete(id)
       this.chats.delete(id)
       this.deliveries.delete(id)
+      this.todos.delete(id)
       this.changed()
     })
     on('conversations.chatItems', (params: JsonValue) => {
@@ -412,6 +421,10 @@ export class Session {
       const next = stage !== null ? replaceChatStage(chat.items, stage, items) ?? chat.items : mergeChatItems(chat.items, items)
       this.chats.set(id, { items: next, before: chat.before, truncated: chat.truncated })
       this.reconcile(id)
+      // Work asked to stop that no longer runs is no longer stopping.
+      for (const item of items) {
+        if (item.tool !== null && item.tool.status !== 'running') this.stopping.delete(`${id}/${item.id}`)
+      }
       this.changed()
     })
     on('conversations.chatDelta', (params: JsonValue) => {
@@ -434,6 +447,13 @@ export class Session {
       const id = isRecord(params) ? textOrNull(params['id']) : null
       if (id === null) return
       this.tasks.delete(id)
+      this.changed()
+    })
+    on('todos.changed', (params: JsonValue) => {
+      if (!isRecord(params)) return
+      const id = textOrNull(params['conversationId'])
+      if (id === null || !this.todosShown()) return
+      this.todos.set(id, parseTodoGroups(params['groups']))
       this.changed()
     })
     on('usage.changed', (params: JsonValue) => {
@@ -932,6 +952,64 @@ export class Session {
     this.chats.set(id, { items: parseChatItems(page['items']), before: textOrNull(page['before']), truncated: page['truncated'] === true })
     this.reconcile(id)
     this.changed()
+    await this.loadTodos(rpc, id)
+  }
+
+  // A computer that lets this phone read to-dos (mobile-todos). They show while there are any: the
+  // computer's switch that turns them off is a setting phones are not given.
+  todosShown(): boolean {
+    return this.welcome !== null && this.welcome.features.indexOf('mobile-todos') >= 0
+  }
+
+  todosOf(id: string): TodoGroup[] {
+    return this.todos.get(id) ?? []
+  }
+
+  private async loadTodos(rpc: RpcClient, id: string): Promise<void> {
+    if (!this.todosShown()) return
+    try {
+      const groups = await rpc.call('todos.list', { id: id })
+      if (this.rpc !== rpc) return
+      this.todos.set(id, parseTodoGroups(groups))
+      this.changed()
+    } catch (error) {
+      // A list that cannot be read is no list: the chat itself is what the page is for.
+      console.error(`[antumi] to-dos not read: ${asError(error).message}`)
+    }
+  }
+
+  // Ticks one item, or a whole group with no item named, as the computer's panel does; the answer
+  // is the list as it now stands.
+  async checkTodo(id: string, groupId: string, itemId: string | null, done: boolean): Promise<void> {
+    const params: JsonRecord = { id: id, groupId: groupId, done: done }
+    if (itemId !== null) params['itemId'] = itemId
+    const groups = await this.call('todos.check', params)
+    if (groups === null) return
+    this.todos.set(id, parseTodoGroups(groups))
+    this.changed()
+  }
+
+  // A computer that lets this phone stop background work on its own (mobile-background).
+  backgroundStoppable(): boolean {
+    return this.welcome !== null && this.welcome.features.indexOf('mobile-background') >= 0 && this.canOperate()
+  }
+
+  stoppingWork(id: string, itemId: string): boolean {
+    return this.stopping.has(`${id}/${itemId}`)
+  }
+
+  // Stops one piece of the conversation's background work, apart from the turn. It shows as
+  // stopping until the call reports stopped; a stop that did not go through can be asked again.
+  async stopBackground(id: string, itemId: string): Promise<void> {
+    const key = `${id}/${itemId}`
+    if (this.stopping.has(key)) return
+    this.stopping.add(key)
+    this.changed()
+    const done = await this.call('conversations.stopBackground', { id: id, itemId: itemId })
+    if (done === null) {
+      this.stopping.delete(key)
+      this.changed()
+    }
   }
 
   async watch(id: string): Promise<void> {

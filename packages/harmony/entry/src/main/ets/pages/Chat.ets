@@ -4,6 +4,9 @@ import { ChatDiff, ChatImage, ChatItem, ChatModel, QuestionEntry, QuestionOption
 import { ChatRow, chatRows } from '../model/chat-rows';
 import { CONTEXT_COMPACTED, decisionText, diffCounts, exitCode, isPlanApproval, modeName, readableNotice, resolutionText, runSummary,
   toolLabel, toolStatus, turnText, usageLimitText } from '../model/chat-text';
+import { BackgroundWork, LIMIT_SOON_MS, backgroundCount, backgroundLabel, backgroundWork, bareCommand, canStop, isBackgroundCommand, limitAt,
+  limitText, ranFor } from '../model/background';
+import { TodoEntry, TodoGroup, TodoView, checklistDone, checklistOpen, currentStep, doneTodoCount, openTodoCount, todoGroupDone, todoView } from '../model/todos';
 import { Conversation, agentName, conversationWorking, handOffable, isCommandRequest, relativePath, where } from '../model/conversation';
 import { sessionFor } from '../common/SessionPage';
 import { MarkdownView } from '../common/MarkdownView';
@@ -53,6 +56,15 @@ struct ChatPage {
   @State pickedFor: string = '';
   @State planModeFor: string = '';
   @State optionsOpen: boolean = false;
+  // The sheets the dock opens: the agent's checklist, the conversation's to-dos, the background list.
+  @State checklistShown: boolean = false;
+  @State todosShown: boolean = false;
+  @State backgroundShown: boolean = false;
+  // Which side of the to-do sheet shows: 'open' (what is left) or 'done' (what is ticked).
+  @State todoSide: string = 'open';
+  // Ticks while background work runs, for how long each has run and its time limit.
+  @State now: number = Date.now();
+  private clock: number = -1;
   // Which list the options sheet shows: '' for the overview, else mode, model, effort or provider.
   @State picking: string = '';
   conversationId: string = '';
@@ -70,6 +82,9 @@ struct ChatPage {
     this.version = session.version;
     // Watched even while offline: the session reads every watched chat again once it connects.
     session.watch(this.conversationId);
+    this.clock = setInterval(() => {
+      if (this.backgroundOut().length > 0) this.now = Date.now();
+    }, 1000);
   }
 
 
@@ -160,6 +175,7 @@ struct ChatPage {
   }
 
   aboutToDisappear(): void {
+    if (this.clock >= 0) clearInterval(this.clock);
     if (this.unsubscribe !== null) this.unsubscribe();
     this.live().unwatch(this.conversationId);
   }
@@ -196,6 +212,46 @@ struct ChatPage {
 
   private rows(): ChatRow[] {
     return chatRows(this.items(), this.working(), this.request());
+  }
+
+  // Running subagents and background commands, for the working line and its list.
+  private backgroundOut(): BackgroundWork[] {
+    return backgroundWork(this.items());
+  }
+
+  // Only background work left running: the turn is over, and a message starts the next one.
+  private onlyBackground(): boolean {
+    const conversation = this.conversation();
+    return conversation !== null && conversation.betweenTurns;
+  }
+
+  // The agent's checklist while steps remain, from the stage's state as the desktop's dock reads it.
+  private checklist(): Todo[] {
+    const stage = this.stage();
+    return stage !== null && this.working() && checklistOpen(stage.todos) ? stage.todos : [];
+  }
+
+  private todoGroups(): TodoGroup[] {
+    return this.live().todosOf(this.conversationId);
+  }
+
+  private stopWork(work: BackgroundWork): void {
+    confirmTap();
+    this.live().stopBackground(this.conversationId, work.item.id);
+  }
+
+  private stoppable(work: BackgroundWork): boolean {
+    return this.live().backgroundStoppable() && canStop(work.tool);
+  }
+
+  // A turn under way, as opposed to only background work: then the input queues and offers a stop.
+  private turnRunning(): boolean {
+    return this.working() && !this.onlyBackground();
+  }
+
+  private async checkTodo(groupId: string, itemId: string | null, done: boolean): Promise<void> {
+    tap();
+    await this.live().checkTodo(this.conversationId, groupId, itemId, done);
   }
 
   private roots(): string[] {
@@ -637,10 +693,7 @@ struct ChatPage {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.colors.text)
         ForEach(item.todos, (todo: Todo, index: number) => {
-          Text(`${todo.status === 'completed' ? '✓' : todo.status === 'in_progress' ? '›' : '○'} ${todo.content}`)
-            .fontSize(14)
-            .fontColor(todo.status === 'completed' ? this.colors.text3 : this.colors.text)
-            .decoration({ type: todo.status === 'completed' ? TextDecorationType.LineThrough : TextDecorationType.None })
+          this.ChecklistLine(todo)
         }, (todo: Todo, index: number) => `${index}:${todo.status}:${todo.content}`)
       }
       .alignItems(HorizontalAlign.Start)
@@ -664,12 +717,278 @@ struct ChatPage {
       .width('100%')
       .margin({ top: Space.xs })
     } else if (row.kind === 'working') {
+      this.Working()
+    } else if (row.kind === 'tools') {
+      this.Tools(row)
+    } else if (row.item !== null) {
+      this.Item(row.item)
+    }
+  }
+
+  // One step of the agent's checklist: done ticked and struck through, the one under way arrowed and
+  // read as the agent words it then, the rest as rings.
+  @Builder
+  ChecklistLine(todo: Todo) {
+    Row({ space: Space.sm }) {
+      SymbolGlyph(todo.status === 'completed' ? $r('sys.symbol.checkmark_circle') : todo.status === 'in_progress' ? $r('sys.symbol.dot_circle') : $r('sys.symbol.circle_dashed'))
+        .fontSize(15)
+        .fontColor([todo.status === 'completed' ? this.colors.success : todo.status === 'in_progress' ? this.colors.running : this.colors.text3])
+      Text(todo.status === 'in_progress' && todo.activeForm !== null ? todo.activeForm : todo.content)
+        .fontSize(14)
+        .fontColor(todo.status === 'completed' ? this.colors.text3 : this.colors.text)
+        .decoration({ type: todo.status === 'completed' ? TextDecorationType.LineThrough : TextDecorationType.None })
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
+  }
+
+  // Above the input, as the desktop's dock: how far along the agent's checklist is while steps
+  // remain, and how many of the conversation's to-dos are left; each opens its list.
+  @Builder
+  DockChips() {
+    Row({ space: Space.sm }) {
+      if (this.checklist().length > 0) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.list_bullet'))
+            .fontSize(13)
+            .fontColor([this.colors.running])
+          Text(`${checklistDone(this.checklist())}/${this.checklist().length}`)
+            .fontSize(12)
+            .fontFamily('monospace')
+            .fontColor(this.colors.text)
+          if (currentStep(this.checklist()) !== null) {
+            Text(currentStep(this.checklist())!)
+              .fontSize(12)
+              .fontColor(this.colors.textMuted)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+        }
+        .layoutWeight(1)
+        .height(30)
+        .padding({ left: Space.md, right: Space.md })
+        .borderRadius(Radius.pill)
+        .backgroundColor(this.colors.surface)
+        .border({ width: 0.5, color: this.colors.border })
+        .accessibilityGroup(true)
+        .accessibilityText(say('todos_agent_list'))
+        .onClick(() => {
+          this.checklistShown = true;
+        })
+        .bindSheet(this.checklistShown && !this.locked, this.ChecklistSheet(), {
+          height: SheetSize.MEDIUM,
+          title: { title: $r('app.string.todos_agent_list') },
+          backgroundColor: this.colors.bg,
+          onDisappear: () => {
+            this.checklistShown = false;
+          }
+        })
+      }
+      if (this.live().todosShown() && this.todoGroups().length > 0) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.checkmark_square_on_square'))
+            .fontSize(13)
+            .fontColor([openTodoCount(this.todoGroups()) > 0 ? this.colors.waiting : this.colors.success])
+          Text(openTodoCount(this.todoGroups()) > 0 ? `${say('todos_panel_title')} ${openTodoCount(this.todoGroups())}` : say('todos_all_finished'))
+            .fontSize(12)
+            .fontColor(this.colors.text)
+            .maxLines(1)
+        }
+        .height(30)
+        .padding({ left: Space.md, right: Space.md })
+        .borderRadius(Radius.pill)
+        .backgroundColor(this.colors.surface)
+        .border({ width: 0.5, color: this.colors.border })
+        .accessibilityGroup(true)
+        .onClick(() => {
+          this.todosShown = true;
+        })
+        .bindSheet(this.todosShown && !this.locked, this.TodosSheet(), {
+          height: SheetSize.LARGE,
+          title: { title: $r('app.string.todos_panel_title') },
+          backgroundColor: this.colors.bg,
+          onDisappear: () => {
+            this.todosShown = false;
+          }
+        })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  ChecklistSheet() {
+    Scroll() {
+      Column({ space: Space.sm }) {
+        Text(currentStep(this.checklist()) !== null ? say('todos_current_step', currentStep(this.checklist())!) : say('todos_all_done'))
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.colors.text)
+        ForEach(this.checklist(), (todo: Todo, index: number) => {
+          this.ChecklistLine(todo)
+        }, (todo: Todo, index: number) => `${index}:${todo.status}:${todo.content}`)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .padding({ left: Space.lg, right: Space.lg, bottom: Space.xxl })
+    }
+    .align(Alignment.Top)
+    .width('100%')
+    .height('100%')
+    .scrollBar(BarState.Auto)
+  }
+
+  // The conversation's to-dos as the computer's inspector shows them: what the agent wrote down for
+  // the user and what the user added, by group. A switch at the top shows what is left or what is
+  // ticked, never both: a tick moves the item to the other side. A phone that operates ticks them;
+  // adding, editing and removing stay on the computer.
+  @Builder
+  TodosSheet() {
+    Column({ space: Space.md }) {
+      Row({ space: Space.sm }) {
+        this.TodoSide('open')
+        this.TodoSide('done')
+      }
+      .width('100%')
+      .padding({ left: Space.lg, right: Space.lg })
+      Scroll() {
+        Column({ space: Space.md }) {
+          if (this.todoGroups().length === 0) {
+            Text($r('app.string.todos_empty'))
+              .fontSize(14)
+              .fontColor(this.colors.textMuted)
+          } else if (todoView(this.todoGroups(), this.todoSide).length === 0) {
+            Text(this.todoSide === 'done' ? $r('app.string.todos_none_done') : $r('app.string.todos_all_finished'))
+              .fontSize(14)
+              .fontColor(this.colors.textMuted)
+              .padding({ top: Space.md })
+          }
+          ForEach(todoView(this.todoGroups(), this.todoSide), (view: TodoView) => {
+            this.TodoGroupCard(view)
+          }, (view: TodoView) => `${this.todoSide}:${view.group.id}:${view.group.updatedAt}:${view.group.items.map((item: TodoEntry) => item.done ? '1' : '0').join('')}`)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: Space.lg, right: Space.lg, bottom: Space.xxl })
+      }
+      .align(Alignment.Top)
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  // One side of the switch: what is left, or what is ticked, with how many. Its count is read as it
+  // draws (a builder's arguments are taken once), so a tick changes both sides' numbers.
+  private todoSideLabel(side: string): string {
+    return side === 'done' ? say('todos_side_done', doneTodoCount(this.todoGroups())) : say('todos_side_open', openTodoCount(this.todoGroups()));
+  }
+
+  @Builder
+  TodoSide(side: string) {
+    Text(this.todoSideLabel(side))
+      .fontSize(14)
+      .fontWeight(this.todoSide === side ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.todoSide === side ? this.colors.accentText : this.colors.textMuted)
+      .height(34)
+      .padding({ left: Space.lg, right: Space.lg })
+      .borderRadius(Radius.pill)
+      .backgroundColor(this.todoSide === side ? this.colors.accent : this.colors.raised)
+      .accessibilityText(this.todoSideLabel(side))
+      .accessibilityDescription(this.todoSide === side ? say('current') : '')
+      .onClick(() => {
+        if (this.todoSide !== side) {
+          tap();
+          this.todoSide = side;
+        }
+      })
+  }
+
+  @Builder
+  TodoGroupCard(view: TodoView) {
+    Column({ space: Space.sm }) {
+      Row({ space: Space.sm }) {
+        Checkbox({ name: view.group.id, group: `group:${view.group.id}` })
+          .select(todoGroupDone(view.group))
+          .selectedColor(this.colors.accent)
+          .width(20)
+          .height(20)
+          .enabled(this.operate())
+          .accessibilityText(todoGroupDone(view.group) ? say('todos_mark_undone') : say('todos_mark_done'))
+          .onChange((value: boolean) => {
+            if (value !== todoGroupDone(view.group)) this.checkTodo(view.group.id, null, value);
+          })
+        Column({ space: 2 }) {
+          Text(view.group.title)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(todoGroupDone(view.group) ? this.colors.text3 : this.colors.text)
+          if (view.group.note !== null && view.group.note.length > 0) {
+            Text(view.group.note)
+              .fontSize(12)
+              .fontColor(this.colors.textMuted)
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Text(`${view.group.items.filter((item: TodoEntry) => item.done).length}/${view.group.items.length}`)
+          .fontSize(12)
+          .fontFamily('monospace')
+          .fontColor(this.colors.text3)
+      }
+      .width('100%')
+      ForEach(view.items, (item: TodoEntry) => {
+        Row({ space: Space.sm }) {
+          Checkbox({ name: item.id, group: `items:${view.group.id}` })
+            .select(item.done)
+            .selectedColor(this.colors.accent)
+            .width(18)
+            .height(18)
+            .enabled(this.operate())
+            .accessibilityText(item.done ? say('todos_mark_undone') : say('todos_mark_done'))
+            .onChange((value: boolean) => {
+              if (value !== item.done) this.checkTodo(view.group.id, item.id, value);
+            })
+          Text(item.text)
+            .fontSize(14)
+            .fontColor(item.done ? this.colors.text3 : this.colors.text)
+            .decoration({ type: item.done ? TextDecorationType.LineThrough : TextDecorationType.None })
+            .layoutWeight(1)
+          // Ticked, it says so in place of who it falls to: nothing is asked of anyone any more.
+          Text(item.done ? $r('app.string.todos_item_done') : item.owner === 'agent' ? $r('app.string.todos_agent_can_do') : $r('app.string.todos_needs_you'))
+            .fontSize(11)
+            .fontColor(item.done ? this.colors.success : item.owner === 'agent' ? this.colors.running : this.colors.waiting)
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .borderRadius(Radius.pill)
+            .backgroundColor(item.done ? this.colors.raised : item.owner === 'agent' ? this.colors.runningSoft : this.colors.waitingSoft)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+        .padding({ left: 28 })
+        .opacity(item.done ? 0.7 : 1)
+      }, (item: TodoEntry) => `${item.id}:${item.done}`)
+    }
+    .width('100%')
+    .padding(Space.md)
+    .borderRadius(Radius.lg)
+    .backgroundColor(this.colors.surface)
+  }
+
+  // While a turn runs, at the end of the conversation, as the desktop's working line: what the agent
+  // is at, and what it has out in the background. With the turn over and only background work out,
+  // that is the step itself. One piece is named, with its stop; several open a list.
+  @Builder
+  Working() {
+    Column({ space: Space.xs }) {
       Row({ space: Space.sm }) {
         LoadingProgress()
           .width(18)
           .height(18)
           .color(this.colors.textMuted)
-        Text(this.conversation() !== null && this.conversation()!.doing !== null ? this.conversation()!.doing! : say('working'))
+        Text(this.onlyBackground() && this.backgroundOut().length > 0 ? say('background_running', this.workingOut())
+          : this.conversation() !== null && this.conversation()!.doing !== null ? this.conversation()!.doing! : say('working'))
           .fontSize(13)
           .fontColor(this.colors.textMuted)
           .maxLines(1)
@@ -677,11 +996,126 @@ struct ChatPage {
           .layoutWeight(1)
       }
       .width('100%')
-    } else if (row.kind === 'tools') {
-      this.Tools(row)
-    } else if (row.item !== null) {
-      this.Item(row.item)
+      if (this.backgroundOut().length > 0) {
+        Row({ space: Space.sm }) {
+          Text(this.onlyBackground() ? this.backgroundDetail() : `${say('background_out', this.workingOut())}${this.backgroundDetail().length > 0 ? ' · ' + this.backgroundDetail() : ''}`)
+            .fontSize(12)
+            .fontColor(this.soonLimit() !== null ? this.colors.waiting : this.colors.text3)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (this.backgroundOut().length === 1 && this.stoppable(this.backgroundOut()[0])) {
+            this.StopButton(this.backgroundOut()[0])
+          } else if (this.backgroundOut().length > 1) {
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(14)
+              .fontColor([this.colors.text3])
+          }
+        }
+        .width('100%')
+        .padding({ left: 26 })
+        .accessibilityGroup(this.backgroundOut().length > 1)
+        .onClick(() => {
+          if (this.backgroundOut().length > 1) this.backgroundShown = true;
+        })
+        .bindSheet(this.backgroundShown && !this.locked, this.BackgroundSheet(), {
+          height: SheetSize.MEDIUM,
+          title: { title: $r('app.string.background_list_title') },
+          backgroundColor: this.colors.bg,
+          onDisappear: () => {
+            this.backgroundShown = false;
+          }
+        })
+      }
     }
+    .width('100%')
+  }
+
+  // What is out, named when it is one piece, counted by kind when several.
+  private workingOut(): string {
+    const work = this.backgroundOut();
+    return work.length === 1 ? backgroundLabel(work[0].tool) : backgroundCount(work);
+  }
+
+  // For one piece: how long it has run and, for a command, when its time limit falls; for several,
+  // the nearest limit once it is close enough to warn of.
+  private backgroundDetail(): string {
+    const work = this.backgroundOut();
+    if (work.length === 1) {
+      const at = limitAt(work[0]);
+      return at === null ? ranFor(work[0], this.now) : `${ranFor(work[0], this.now)} · ${limitText(at, this.now)}`;
+    }
+    const soon = this.soonLimit();
+    return soon === null ? '' : limitText(soon, this.now);
+  }
+
+  private soonLimit(): number | null {
+    let nearest: number | null = null;
+    for (const work of this.backgroundOut()) {
+      const at = limitAt(work);
+      if (at !== null && (nearest === null || at < nearest)) nearest = at;
+    }
+    return nearest !== null && nearest - this.now <= LIMIT_SOON_MS ? nearest : null;
+  }
+
+  @Builder
+  StopButton(work: BackgroundWork) {
+    Text(this.live().stoppingWork(this.conversationId, work.item.id) ? $r('app.string.background_stopping') : $r('app.string.background_stop'))
+      .fontSize(12)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.live().stoppingWork(this.conversationId, work.item.id) ? this.colors.text3 : this.colors.danger)
+      .padding({ left: Space.sm, right: Space.sm, top: 3, bottom: 3 })
+      .borderRadius(Radius.pill)
+      .backgroundColor(this.live().stoppingWork(this.conversationId, work.item.id) ? this.colors.raised : this.colors.dangerSoft)
+      .accessibilityText(say('background_stop_named', backgroundLabel(work.tool)))
+      .enabled(!this.live().stoppingWork(this.conversationId, work.item.id))
+      .onClick(() => this.stopWork(work))
+  }
+
+  // Every piece of background work, a row each: what it is, how long it has run, the command itself,
+  // and when its time limit falls; a stop where the agent lets the chat stop it.
+  @Builder
+  BackgroundSheet() {
+    Scroll() {
+      Column({ space: Space.sm }) {
+        ForEach(this.backgroundOut(), (work: BackgroundWork) => {
+          Row({ space: Space.md }) {
+            Column({ space: 2 }) {
+              Text(backgroundLabel(work.tool))
+                .fontSize(15)
+                .fontColor(this.colors.text)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(limitAt(work) !== null ? `${ranFor(work, this.now)} · ${limitText(limitAt(work)!, this.now)}` : ranFor(work, this.now))
+                .fontSize(12)
+                .fontColor(limitAt(work) !== null && limitAt(work)! - this.now <= LIMIT_SOON_MS ? this.colors.waiting : this.colors.textMuted)
+              if (isBackgroundCommand(work.tool)) {
+                Text(bareCommand(work.tool.input ?? work.tool.title))
+                  .fontSize(12)
+                  .fontFamily('monospace')
+                  .fontColor(this.colors.textMuted)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            if (this.stoppable(work)) {
+              this.StopButton(work)
+            }
+          }
+          .width('100%')
+          .padding(Space.md)
+          .borderRadius(Radius.lg)
+          .backgroundColor(this.colors.surface)
+        }, (work: BackgroundWork) => `${work.item.id}:${work.tool.status}:${this.live().stoppingWork(this.conversationId, work.item.id)}:${Math.floor(this.now / 1000)}`)
+      }
+      .padding({ left: Space.lg, right: Space.lg, bottom: Space.xxl })
+    }
+    .align(Alignment.Top)
+    .width('100%')
+    .height('100%')
+    .scrollBar(BarState.Auto)
   }
 
   @Builder
@@ -1178,7 +1612,7 @@ struct ChatPage {
         }
         .width('100%')
       }
-      TextArea({ text: this.draft, placeholder: this.working() ? $r('app.string.queue_placeholder') : $r('app.string.message_placeholder') })
+      TextArea({ text: this.draft, placeholder: this.turnRunning() ? $r('app.string.queue_placeholder') : $r('app.string.message_placeholder') })
         .fontSize(TypeSize.body)
         .fontColor(this.colors.text)
         .placeholderColor(this.colors.text3)
@@ -1242,7 +1676,7 @@ struct ChatPage {
           .constraintSize({ maxWidth: 260 })
         }
         Blank()
-        if (this.working() && this.draft.trim().length === 0 && this.draftImages.length === 0) {
+        if (this.turnRunning() && this.draft.trim().length === 0 && this.draftImages.length === 0) {
           Button() {
             SymbolGlyph($r('sys.symbol.square_fill'))
               .fontSize(14)
@@ -1324,6 +1758,9 @@ struct ChatPage {
             .onClick(() => this.live().dismissNotice())
         }
         Column({ space: Space.sm }) {
+          if (this.checklist().length > 0 || (this.live().todosShown() && this.todoGroups().length > 0)) {
+            this.DockChips()
+          }
           if (this.request() !== null && this.request()!.approval !== null) {
             this.ApprovalDock()
           }

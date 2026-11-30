@@ -987,12 +987,13 @@ export class AcpDriver implements ChatDriver {
         // The input as the call's card shows it, where the dialect unwraps it (TRAE's request carries
         // its thread and turn ids around the command).
         const shown = tool.rawInput === undefined ? undefined : this.dialect.toolInput ? this.dialect.toolInput(tool.rawInput, { ...tool, locations: tool.locations }) : tool.rawInput
-        // A command's own words say most: the input it runs is already the request's title.
-        const words = z.looseObject({ command: z.string(), description: z.string().optional() }).safeParse(shown).data
-        const detail = promptText ?? (announced ? (shown === undefined ? reason ?? null : words ? words.description ?? null : typeof shown === 'string' ? shown : clip(JSON.stringify(shown))) : said ? `子 Agent 的请求：${said}` : child && shown !== undefined ? `子 Agent 的请求：${clip(JSON.stringify(shown))}` : '子 Agent 的请求')
         // A command quoted in backticks (as Cursor does); the bare command is what the request line names.
         // Without a title of its own (CodeBuddy's), the call it announced names it.
         const title = tool.title?.match(/^`([\s\S]+)`$/)?.[1] ?? tool.title ?? (toolItem?.kind === 'tool' ? toolItem.title : null) ?? child?.title ?? `${this.name} 工具调用`
+        // Where the title is already the command (TRAE's), its description alone says the rest; a
+        // title naming only the tool (CodeArts' "bash") keeps the command in the detail.
+        const words = z.looseObject({ command: z.string(), description: z.string().optional() }).safeParse(shown).data
+        const detail = promptText ?? (announced ? (shown === undefined ? reason ?? null : words && words.command.trim() === title.trim() ? words.description ?? null : typeof shown === 'string' ? shown : clip(JSON.stringify(shown))) : said ? `子 Agent 的请求：${said}` : child && shown !== undefined ? `子 Agent 的请求：${clip(JSON.stringify(shown))}` : '子 Agent 的请求')
         this.items.put({ id: itemId, kind: 'approval', requestId: id, tool: name, title, detail, toolItemId: tool.toolCallId ? `tool:${tool.toolCallId}` : null, decisions: ['allow', 'deny'], choices: request.data.options.map((option) => ({ id: option.optionId, label: option.name, decision: option.kind === 'allow_once' ? 'allow' : option.kind === 'allow_always' ? 'allowForSession' : 'deny', grants: option.kind.endsWith('_always') ? [{ kind: 'other', values: [option.name], scope: 'agent', behavior: option.kind === 'reject_always' ? 'deny' : 'allow' }] : [] })), ...(prompt?.kind === 'plan' ? { runModes: [prompt.runMode] } : {}), resolution: null }, at)
         return
       }

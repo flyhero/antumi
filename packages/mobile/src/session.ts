@@ -665,7 +665,7 @@ function alertLocally(
   if (!alert) return
   const completion = alert === 'finished' || alert === 'finishedAsking'
   if (!hasSnapshot && (!completion || conversation.lastTurn?.state !== 'completed')) return
-  if (pushOwnsAlert(link, computer.key, alert === 'finished')) return
+  if (pushOwnsAlert(link, computer.key)) return
   const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: conversation.id }
   const taskId = conversation.taskId
   if (ordinaryTask === undefined && taskId && !tasks.get(taskId) && !conversationWaiting(conversation) && !conversationAsking(conversation)) {

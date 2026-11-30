@@ -94,6 +94,38 @@ beforeEach(async () => {
   session = await import('./session')
 })
 
+describe('local alerts while a push registration is unconfirmed', () => {
+  const running: Conversation = {
+    id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Codex reply', titleLocked: false, agent: 'codex', workspacePath: '/work',
+    projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
+    chat: { turn: 'running' }, lastTurn: null
+  }
+  it.each([
+    ['tells of a finished turn while the distributor has not answered', null],
+    ['tells of a finished turn while the distributor needs action', { failed: 'ACTION_REQUIRED' }]
+  ])('%s', async (_label, registration) => {
+    pushNative.distributor.mockReturnValue('test-distributor')
+    pushNative.registration.mockReturnValue(registration)
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    await session.setConversationAlerts(true)
+    const { connection } = link()
+    connection.welcome.features.push('mobile-push')
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      const result = method === 'conversations.list' ? [running] : method === 'mobile.pushKey' ? { key: computer.key } : []
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+    transport.mockResolvedValueOnce({ ...connection, ...rpc })
+    await session.connect(computer.key)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.changed',
+      params: { conversation: { ...running, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: 't1', state: 'completed' } } } }))
+    expect(notices.show).toHaveBeenCalledOnce()
+    await session.disconnect()
+  })
+})
+
 describe('phone link ownership', () => {
   it.each(['active', 'background', null])('restores saved background connection from boot when AppState is %s', async (initial) => {
     vi.mocked(loadComputers).mockResolvedValueOnce([computer])
@@ -369,7 +401,7 @@ describe('phone link ownership', () => {
     await session.disconnect()
   })
 
-  it.each(['cold start', 'computer switch'])('keeps the push path exclusive across registration after %s', async (entry) => {
+  it.each(['cold start', 'computer switch'])('leaves alerts to push only once the computer accepts the subscription after %s', async (entry) => {
     const subscription = { endpoint: 'https://push.invalid/test', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
     pushNative.distributor.mockReturnValue('test-distributor')
     pushNative.registration.mockReturnValue(subscription)
@@ -425,42 +457,47 @@ describe('phone link ownership', () => {
       await session.connect(other.key)
       expect(next.pending).toHaveLength(1)
       expect(session.useSession.getState().conversations[running.id]?.chat?.turn).toBe('running')
+      // Until this computer accepts the subscription, the phone tells of the turn itself.
       next.finish('pending')
       next.finish('pending')
-      expect(notices.show).not.toHaveBeenCalled()
+      expect(notices.show).toHaveBeenCalledTimes(1)
 
       next.pushReply(false)
       await vi.waitFor(() => expect(usePush.getState().state.kind).toBe('failed'))
       next.finish('rejected')
-      expect(notices.show).not.toHaveBeenCalled()
+      expect(notices.show).toHaveBeenCalledTimes(2)
 
       const retry = session.pushTurnedOn()
       next.pushReply(true)
       await retry
-      expect(usePush.getState().state.kind).toBe('on')
+      expect(usePush.getState().state).toEqual({ kind: 'on', computerKey: other.key })
       next.finish('accepted')
-      expect(notices.show).not.toHaveBeenCalled()
+      expect(notices.show).toHaveBeenCalledTimes(2)
 
       pushNative.registration.mockReturnValue(null)
       pushNative.changed({ instance: other.key })
       next.finish('unregister-pending')
-      expect(notices.show).not.toHaveBeenCalled()
+      expect(notices.show).toHaveBeenCalledTimes(3)
       next.pushReply(false)
       next.finish('unregister-rejected')
-      expect(notices.show).not.toHaveBeenCalled()
+      expect(notices.show).toHaveBeenCalledTimes(4)
       pushNative.changed({ instance: other.key })
       next.pushReply(true)
       await new Promise((resolve) => setTimeout(resolve, 0))
       next.finish('unregister-confirmed')
       next.finish('unregister-confirmed')
       const target = { computer: other.key, pairedAt: other.pairedAt, conversation: running.id }
-      expect(notices.show).toHaveBeenCalledExactlyOnceWith(target, 'finished', running.title)
+      expect(notices.show).toHaveBeenCalledTimes(5)
+      expect(notices.show).toHaveBeenLastCalledWith(target, 'finished', running.title)
 
       pushNative.registration.mockReturnValue(subscription)
       pushNative.changed({ instance: other.key })
       next.finish('replacement-pending')
+      expect(notices.show).toHaveBeenCalledTimes(6)
       next.pushReply(true)
-      expect(notices.show).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(usePush.getState().state.kind).toBe('on'))
+      next.finish('replacement-accepted')
+      expect(notices.show).toHaveBeenCalledTimes(6)
     } finally {
       await session.disconnect()
     }

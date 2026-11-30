@@ -36,14 +36,12 @@ export type PushState = { kind: 'off' } | { kind: 'pending' } | { kind: 'on'; co
 export const usePush = create<{ state: PushState }>()(() => ({ state: native?.distributor() ? { kind: 'pending' } : { kind: 'off' } }))
 
 let pushRequest: { computerKey: string } | null = null
-const withoutSubscription = new WeakSet<MobileConnection>()
 
-export function pushOwnsAlert(link: MobileConnection, computerKey: string, finished: boolean): boolean {
-  if (!native?.distributor() || !link.welcome.features.includes('mobile-push')) return false
-  // Registering or having an endpoint says nothing about any individual delivery.
-  if (finished) return !withoutSubscription.has(link)
-  const current = registration(computerKey)
-  return current !== null && !('failed' in current)
+// Only a subscription this computer accepted can deliver. Until then, or once refused or gone, the
+// phone tells of it itself: an alert twice beats none, as with an ntfy never opened.
+export function pushOwnsAlert(link: MobileConnection, computerKey: string): boolean {
+  const { state } = usePush.getState()
+  return Boolean(native?.distributor()) && link.welcome.features.includes('mobile-push') && state.kind === 'on' && state.computerKey === computerKey
 }
 
 export function pushAvailable(): boolean {
@@ -90,7 +88,6 @@ export async function syncPush(link: MobileConnection, computer: Pick<Computer, 
   const active = () => isCurrent() && pushRequest === request && native.distributor() === distributor
   const current = registration(computerKey)
   if (current && !('failed' in current)) {
-    withoutSubscription.delete(link)
     usePush.setState({ state: { kind: 'pending' } })
     const sameEndpoint = () => {
       const latest = registration(computerKey)
@@ -111,10 +108,8 @@ export async function syncPush(link: MobileConnection, computer: Pick<Computer, 
   if (current && (!register || current.failed === 'ACTION_REQUIRED')) return usePush.setState({ state: { kind: 'failed', reason: current.failed } })
   usePush.setState({ state: { kind: 'pending' } })
   if (!register) {
-    // The distributor has unregistered this instance. Only the core's acknowledgement
-    // establishes that subsequent live turns cannot also start a push on this link.
+    // The distributor has unregistered this instance: the computer stops pushing to its endpoint.
     await link.call('mobile.setPush', { subscription: null })
-    if (active() && registration(computerKey) === null) withoutSubscription.add(link)
     return
   }
   const { key } = await link.call('mobile.pushKey', {})

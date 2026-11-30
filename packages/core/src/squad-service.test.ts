@@ -369,6 +369,21 @@ describe('squad execution', () => {
     expect(failures).toEqual([{ id: expect.any(String), conversationId: conversation.id, kind: 'turn', reason: 'credentials-invalid' }])
   })
 
+  it('keeps a usage-limited turn quiet, as its card tells of it and core goes on by itself', async () => {
+    const creating = chats.create('codex', [])
+    await openCodex('pipe-1')
+    const conversation = await creating
+    const session = conversation.sessionId!
+    await chats.send(conversation.id, 'work until the limit')
+    const limited = codexTurn(session, 'limited', { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' })
+    limited.error(false)
+    limited.finish('failed', { message: "You've hit your usage limit.", codexErrorInfo: 'usageLimitExceeded' })
+    await waitFor(() => chats.get(conversation.id).lastTurn?.state === 'failed')
+    const items = chats.chatPage(conversation.id).items
+    expect(items.some((item) => item.kind === 'usageLimit')).toBe(true)
+    expect(failures).toEqual([])
+  })
+
   it('releases the coordinator slot and advances with a capacity of one', async () => {
     chats.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => squads.tick())
     await start(); const work = await dispatch(id(2)); await releaseLeader()

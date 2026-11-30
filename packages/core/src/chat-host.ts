@@ -863,7 +863,8 @@ export class ChatHost {
       if (item.kind !== 'turn' || live.settledTurns.has(item.id)) continue
       live.settledTurns.add(item.id)
       live.lastTurn = { stageId: item.stageId, id: item.id, state: item.state }
-      if (item.state === 'failed') failedTurns.push(item)
+      // A usage limit has its own card, from which core goes on by itself: not a failure to tell of.
+      if (item.state === 'failed' && !live.driver.items.get(`limit:${item.id.replace(/^turn:/, '')}`)) failedTurns.push(item)
     }
     const ref = live.driver.activeTurnRef?.()
     const turnStartedAt = ref ? live.driver.items.get(`u:${ref}`)?.at ?? null : null

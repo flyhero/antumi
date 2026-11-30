@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import type { TaskReviewNotice } from '@antumi/protocol'
 import type { TaskCreationLink, TaskWriteLink } from './task-store'
 import type { AgentProfile } from '@antumi/protocol'
 import { stat } from 'node:fs/promises'
@@ -59,7 +61,7 @@ import type { WorktreeSetup } from './worktree-setup'
 import { normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, removePlanningCheckouts, restartBranches, startOptions, withKnownWorktrees } from './workspace'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 
-export type TaskEvent = { type: 'changed'; task: Task; sourceOnly?: boolean } | { type: 'deleted'; id: string }
+export type TaskEvent = { type: 'changed'; task: Task; sourceOnly?: boolean; reviewNotice?: TaskReviewNotice } | { type: 'deleted'; id: string }
 
 // English words for a title's branch, from the task's agent; null when it gave none.
 // modelProvider: the one the task's agent runs on, which names the branch too.
@@ -724,7 +726,8 @@ export class TaskService {
     if (blocker) {
       throw new Rejection(blocker)
     }
-    return this.changed(this.save(task.id, { status: 'review', awaitingInput: false }))
+    const submitted = this.save(task.id, { status: 'review', awaitingInput: false })
+    return this.changed(submitted, { taskId: submitted.id, id: randomUUID() })
   }
 
   // Keeps the plan a task's read-only chat proposed, for when the task can run.
@@ -921,8 +924,8 @@ export class TaskService {
     return task.dependsOn.map((id) => this.store.get(id)).filter((dependency) => dependency !== null)
   }
 
-  private changed(task: Task): Task {
-    this.emit({ type: 'changed', task })
+  private changed(task: Task, reviewNotice?: TaskReviewNotice): Task {
+    this.emit({ type: 'changed', task, ...(reviewNotice && { reviewNotice }) })
     return task
   }
 

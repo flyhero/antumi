@@ -293,11 +293,12 @@ export class ConversationService {
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
       settled: (stage, items) => this.titles.observe(stage.conversationId, items),
-      turnFailed: (stage, turnId) => {
+      turnFailed: (stage, turn) => {
         const conversation = this.store.get(stage.conversationId)
         if (!conversation?.sessionId || this.stopping.has(conversation.sessionId) || !this.hasOwnFailureNotice(conversation)) return
-        const id = turnFailureId(stage.stageId, turnId)
-        this.emit({ type: 'workFailed', notice: { id, conversationId: conversation.id, kind: 'turn' } })
+        const id = turnFailureId(stage.stageId, turn.id)
+        const reason = turn.failureReason
+        this.emit({ type: 'workFailed', notice: { id, conversationId: conversation.id, kind: 'turn', ...(reason && { reason }) } })
       },
       items: (conversationId, items) => {
         this.rememberMode(conversationId, items)

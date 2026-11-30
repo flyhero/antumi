@@ -1,3 +1,4 @@
+import { WorkFailureReason } from './work-failure'
 import { AgentProxySettings } from './agent-proxy'
 import { z } from 'zod'
 import { ChatReference } from './chat-reference'
@@ -306,6 +307,7 @@ export const ChatItem = z.discriminatedUnion('kind', [
   Base.extend({
     kind: z.literal('turn'),
     state: ChatTurnState.catch('completed'),
+    failureReason: WorkFailureReason.optional().catch(undefined),
     error: z.string().nullable(),
     durationMs: z.number().nullable(),
     metering: ModelMetering.optional(),

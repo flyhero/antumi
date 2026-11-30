@@ -1,4 +1,4 @@
-import type { AgentProfile, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
 import { agentDescriptor, agentSupportsReadOnly, checkSquadStart, SquadFields, squadModes, squadReadOnlyIssues, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadReadOnlyIssue, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
@@ -391,7 +391,7 @@ export class SquadService {
         } else {
           // An interrupt can also be the last turn recorded when the process disappears.
           const cancelled = ended.state === 'interrupted' && (conversation.sessionId !== null || conversation.lastExit?.code === null)
-          this.failWork(run, work, ended.state === 'completed' ? '没有返回结果' : ended.error ?? ended.state, text, cancelled)
+          this.failWork(run, work, ended.state === 'completed' ? '没有返回结果' : ended.error ?? ended.state, text, cancelled, ended.failureReason)
         }
       } else if (!conversation.sessionId && !conversation.starting) {
         await this.stopTerminals(conversation.id)
@@ -454,10 +454,10 @@ export class SquadService {
     }
     this.tasks.setSquadWaiting(run.taskId, this.awaiting(run.taskId))
   }
-  private failWork(run: SquadRun, work: SquadWork, error: string, result: string | null = null, cancelled = false): void {
+  private failWork(run: SquadRun, work: SquadWork, error: string, result: string | null = null, cancelled = false, reason?: WorkFailureReason): void {
     this.announce(this.store.patchWork(run.id, work.id, { state: 'failed', error, result }))
     if (!cancelled && run.leaderConversationId) {
-      this.events.workFailed?.({ id: work.id, conversationId: run.leaderConversationId, kind: 'member' })
+      this.events.workFailed?.({ id: work.id, conversationId: run.leaderConversationId, kind: 'member', ...(reason && { reason }) })
     }
   }
 

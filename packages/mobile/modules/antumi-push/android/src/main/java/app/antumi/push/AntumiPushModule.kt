@@ -53,12 +53,14 @@ class AntumiPushModule : Module() {
     Function("stop") {
       UnifiedPush.removeDistributor(context)
       PushStore.clear(context)
+      TaskReviewNotices(context).clearPushed()
     }
 
     // { endpoint, p256dh, auth }, { failed: reason }, or null.
     Function("registration") { instance: String -> PushStore.read(context, instance) }
 
     Function("failurePayloadVersion") { 2 }
+    Function("supportsTaskReview") { true }
 
     Function("setOnScreen") { conversation: String? -> PushStore.onScreen = conversation }
 

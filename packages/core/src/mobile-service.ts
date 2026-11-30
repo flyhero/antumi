@@ -23,6 +23,8 @@ import {
   type MobileWebPushSubscription,
   type MobileFailurePush,
   type WorkFailureNotice,
+  type TaskReviewNotice,
+  type MobileTaskReviewPush,
   type MobileStatus
 } from '@antumi/protocol'
 import { generateKeyPair, keyPairFromPrivate, mobileDeviceId, type NoiseKeyPair } from '@antumi/protocol/mobile'
@@ -117,7 +119,7 @@ export class MobileService {
   private readonly now: () => number
   private readonly seen = new Map<string, Conversation>()
   private readonly pushed = new Map<string, number>()
-  private readonly pushedFailures = new Set<string>()
+  private readonly pushedNotices = new Set<string>()
   private readonly relay: MobileRelay
   private readonly bridge: MobileBridgeSettings
 
@@ -359,16 +361,31 @@ export class MobileService {
   }
 
   pushWorkFailure(notice: WorkFailureNotice): void {
-    if (!this.settings.enabled || !this.key || this.pushedFailures.has(notice.id)) return
-    this.pushedFailures.add(notice.id)
-    if (this.pushedFailures.size > 500) this.pushedFailures.delete(this.pushedFailures.values().next().value!)
+    if (!this.key || !this.rememberNotice(notice.id)) return
     const payload: MobileFailurePush = {
-      v: 2, c: base64Url.encode(this.key.publicKey), id: notice.conversationId, eventId: notice.id, kind: notice.kind
+      v: 2, c: base64Url.encode(this.key.publicKey), id: notice.conversationId, eventId: notice.id,
+      kind: notice.kind, reason: notice.reason
     }
     for (const [deviceId, subscription] of Object.entries(this.settings.subscriptions)) {
       if (!('endpoint' in subscription) || subscription.failurePayloadVersion !== payload.v || !this.store.device(deviceId)) continue
       void this.webPush(deviceId, subscription, payload)
     }
+  }
+
+  pushTaskReview(notice: TaskReviewNotice): void {
+    if (!this.key || !this.rememberNotice(notice.id)) return
+    const c = base64Url.encode(this.key.publicKey)
+    for (const [deviceId, subscription] of Object.entries(this.settings.subscriptions)) {
+      if (!('endpoint' in subscription) || subscription.taskReviewPairedAt === undefined || !this.store.device(deviceId)) continue
+      void this.webPush(deviceId, subscription, { v: 3, c, id: notice.taskId, eventId: notice.id, pairedAt: subscription.taskReviewPairedAt })
+    }
+  }
+
+  private rememberNotice(id: string): boolean {
+    if (!this.settings.enabled || this.pushedNotices.has(id)) return false
+    this.pushedNotices.add(id)
+    if (this.pushedNotices.size > 500) this.pushedNotices.delete(this.pushedNotices.values().next().value!)
+    return true
   }
 
   private push(conversation: Conversation, alert: ConversationAlert): void {
@@ -427,7 +444,7 @@ export class MobileService {
     }
   }
 
-  private async webPush(deviceId: string, subscription: MobileWebPushSubscription, payload: MobilePushPayload | MobileFailurePush): Promise<void> {
+  private async webPush(deviceId: string, subscription: MobileWebPushSubscription, payload: MobilePushPayload | MobileFailurePush | MobileTaskReviewPush): Promise<void> {
     try {
       const vapid = await this.loadVapid()
       const body = encryptWebPush(new TextEncoder().encode(JSON.stringify(payload)), subscription.p256dh, subscription.auth)

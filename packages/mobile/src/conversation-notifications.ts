@@ -1,4 +1,6 @@
-export type NotificationTarget = { computer: string; pairedAt: number; conversation: string }
+export type ConversationNoticeTarget = { computer: string; pairedAt: number; conversation: string; task?: never }
+export type TaskReviewTarget = { computer: string; pairedAt: number; task: string; pushed: boolean; conversation?: never }
+export type NotificationTarget = ConversationNoticeTarget | TaskReviewTarget
 type Pairing = { key: string; pairedAt: number; paused?: string | undefined }
 
 export function samePairing(target: NotificationTarget, computer: Pairing | undefined): boolean {

@@ -33,6 +33,7 @@ describe('squad execution', () => {
   const changed: SquadRun[] = []
   const failures: WorkFailureNotice[] = []
   const summaries: Conversation[] = []
+  const deliveries: { taskId: string; id: string }[] = []
   const complete = (sessionId: string, text = 'implemented and verified', failed = false) => {
     daemon.emit(sessionId, { type: 'assistant', uuid: `a-${sessionId}-${daemon.writes.length}`, message: { id: `m-${sessionId}-${daemon.writes.length}`, content: [{ type: 'text', text }] }, parent_tool_use_id: null })
     daemon.emit(sessionId, { type: 'result', subtype: failed ? 'error_during_execution' : 'success', is_error: failed, result: text, terminal_reason: failed ? 'error' : 'completed', duration_ms: 5 })
@@ -54,7 +55,10 @@ describe('squad execution', () => {
       else if (event.type === 'chatItems') squads.observe(event.conversationId, event.items)
       else if (event.type === 'planApproved') service.recordPlan(event.taskId, event.plan)
     }, projects, attachments)
-    service = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachments, chats)
+    deliveries.length = 0
+    service = new TaskService(tasks, projects, path.join(root, 'worktrees'), (event) => {
+      if (event.type === 'changed' && event.reviewNotice) deliveries.push(event.reviewNotice)
+    }, attachments, chats)
     store = new SquadStore(db)
     const events = { squad: () => {}, run: (run: SquadRun) => changed.push(run), workFailed: (notice: typeof failures[number]) => failures.push(notice) }
     squads = new SquadService(store, service, chats, events)
@@ -260,7 +264,7 @@ describe('squad execution', () => {
     } finally { Object.assign(STEER_TIMING, timing) }
   })
 
-  const providerError = { message: '503 from https://provider.invalid/private', codexErrorInfo: 'other' }
+  const providerError = { message: '503 from https://provider.invalid/private', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 503 } } }
   const frameSent = (sessionId: string, method: string) => daemon.written(sessionId)
     .find((frame) => typeof frame === 'object' && frame !== null && Reflect.get(frame, 'method') === method)
 
@@ -271,19 +275,22 @@ describe('squad execution', () => {
     daemon.emit(sessionId, { id: 'antumi-thread', result: { thread: { id: 'thread-1' } } })
   }
 
-  function codexTurn(sessionId: string, id: string) {
+  function codexTurn(sessionId: string, id: string, error: { message: string; codexErrorInfo: unknown } = providerError) {
     const event = (method: string, params: object) => daemon.emit(sessionId, { method, params: { threadId: 'thread-1', ...params } })
     event('turn/started', { turn: { id } })
     return {
-      error: (willRetry: boolean) => event('error', { error: providerError, willRetry, turnId: id }),
-      finish: (status: 'completed' | 'failed' | 'interrupted') => {
+      error: (willRetry: boolean) => event('error', { error, willRetry, turnId: id }),
+      finish: (status: 'completed' | 'failed' | 'interrupted', terminal: { message: string; codexErrorInfo?: unknown } = error) => {
         if (status === 'completed') event('item/completed', { turnId: id, item: { id: 'reply-' + id, type: 'agentMessage', text: 'implemented' } })
-        event('turn/completed', { turn: { id, status, ...(status === 'failed' ? { error: providerError } : {}) } })
+        event('turn/completed', { turn: { id, status, ...(status === 'failed' ? { error: terminal } : {}) } })
       }
     }
   }
 
-  it('reports a Codex member 503 once, after persisting the failure and writing back to the leader', async () => {
+  it.each([
+    { terminal: { message: 'Turn failed' }, reason: 'model-unavailable' },
+    { terminal: { message: 'Credentials rejected', codexErrorInfo: 'unauthorized' }, reason: 'credentials-invalid' }
+  ] as const)('reports a Codex member failure once with $reason after writing back to the leader', async ({ terminal, reason }) => {
     const codexSquad = squads.update(squad.id, withAgent(id(2), 'codex'))
     expect(codexSquad.members[1]?.agent).toBe('codex')
     await start()
@@ -298,15 +305,15 @@ describe('squad execution', () => {
     expect(current().works[0]?.state).toBe('running')
     turn.error(false)
     expect(failures).toEqual([])
-    turn.finish('failed')
-    turn.finish('failed')
+    turn.finish('failed', terminal)
+    turn.finish('failed', terminal)
     await waitFor(() => current().works[0]?.delivered === true)
     await squads.reconcile()
-    expect(store.run(current().id).works[0]).toMatchObject({ id: work.id, state: 'failed', error: providerError.message, delivered: true })
+    expect(store.run(current().id).works[0]).toMatchObject({ id: work.id, state: 'failed', error: terminal.message, delivered: true })
     expect(daemon.written(chats.get(leaderId()).sessionId!)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ message: expect.objectContaining({ content: expect.stringContaining(providerError.message) }) })
+      expect.objectContaining({ message: expect.objectContaining({ content: expect.stringContaining(terminal.message) }) })
     ]))
-    expect(failures).toEqual([{ id: work.id, conversationId: leaderId(), kind: 'member' }])
+    expect(failures).toEqual([{ id: work.id, conversationId: leaderId(), kind: 'member', reason }])
   })
 
   it.each(['recovery', 'manual interruption', 'stop team'] as const)('keeps member %s quiet', async (outcome) => {
@@ -345,21 +352,21 @@ describe('squad execution', () => {
     await chats.interrupt(conversation.id)
     cancelled.finish('interrupted')
     await chats.send(conversation.id, 'fail this one')
-    const failed = codexTurn(session, 'failed')
+    const failed = codexTurn(session, 'failed', { message: 'provider detail', codexErrorInfo: 'unauthorized' })
     failed.error(true)
     failed.error(false)
     expect(failures).toEqual([])
-    failed.finish('failed')
-    failed.finish('failed')
+    failed.finish('failed', { message: 'Turn failed' })
+    failed.finish('failed', { message: 'Turn failed' })
     const ended = chats.get(conversation.id)
     expect(ended.lastTurn?.state).toBe('failed')
     expect(ended).toMatchObject({ sessionId: session, chat: { turn: 'idle' } })
-    expect(failures).toEqual([{ id: expect.any(String), conversationId: conversation.id, kind: 'turn' }])
+    expect(failures).toEqual([{ id: expect.any(String), conversationId: conversation.id, kind: 'turn', reason: 'credentials-invalid' }])
     daemon.exit(session, 1)
     const exited = summaries.at(-1)!
     expect(exited).toMatchObject({ sessionId: null, lastExit: { code: 1 } })
     expect(conversationAlert(ended, exited, () => false)).toBe('crashed')
-    expect(failures).toEqual([{ id: expect.any(String), conversationId: conversation.id, kind: 'turn' }])
+    expect(failures).toEqual([{ id: expect.any(String), conversationId: conversation.id, kind: 'turn', reason: 'credentials-invalid' }])
   })
 
   it('releases the coordinator slot and advances with a capacity of one', async () => {
@@ -398,7 +405,9 @@ describe('squad execution', () => {
     complete(chats.get(leaderId()).sessionId!, 'submitted')
     await waitFor(() => service.get(taskId).status === 'review')
     expect(current()).toMatchObject({ state: 'review', summary: 'Implemented; tests passed' })
-    expect(service.get(taskId).status).not.toBe('done')
+    expect(deliveries).toEqual([{ id: expect.any(String), taskId }])
+    await squads.reconcile()
+    expect(deliveries).toHaveLength(1)
   })
 
   it('pauses rather than submitting when the leader fails after asking to finish', async () => {

@@ -1,7 +1,7 @@
 import { refreshActiveAgentProxy, buildActiveAgentChildEnv } from './agent-proxy'
 import { agentCliAccess } from './agent-cli-access'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { agentDescriptor, quickModel, type AgentKind, type ChatCatalog, type CostBaseline, type ModelMetering, type ProviderEndpoint } from '@antumi/protocol'
@@ -11,6 +11,7 @@ import { adapterOf } from './agents'
 import { Rejection } from './rejection'
 import type { SmallModelStore } from './small-model-store'
 import { askProvider } from './provider-request'
+import { removeScratchDir } from './scratch-dir'
 
 const TIMEOUT_MS = 120_000
 // Opening an old conversation with translation on asks for many at once; a few run, the rest wait.
@@ -106,7 +107,7 @@ export class QuickRequests {
       if (job) accounting?.finish(job, 'failed')
       throw error
     } finally {
-      await rm(dir, { recursive: true, force: true })
+      await removeScratchDir(dir)
     }
   }
 

@@ -1,6 +1,6 @@
 import { refreshActiveAgentProxy, applyActiveAgentProxy, blankProxyUnset } from './agent-proxy'
 import { Rejection } from './rejection'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { AgentKind, ModelMetering } from '@antumi/protocol'
@@ -9,6 +9,7 @@ import type { AgentAccountStore } from './agent-accounts'
 import { adapterOf } from './agents'
 import type { QuickCommand } from './agents/agent-adapter'
 import type { SessionHost } from './daemon-client'
+import { removeScratchDir } from './scratch-dir'
 
 export class WarmupUncertain extends Error {
   constructor() { super('预热结果未确认，本次不会自动重发') }
@@ -80,5 +81,5 @@ export async function warmAccount(host: SessionHost, accounts: Pick<AgentAccount
     if (answer.metering) record(answer.metering)
     const text = command.output === 'file' ? await readFile(file, 'utf8').catch(() => '') : answer.text
     if (answer.failed || !text.trim()) throw new Error('额度预热未收到回答')
-  } finally { await rm(dir, { recursive: true, force: true }) }
+  } finally { await removeScratchDir(dir) }
 }

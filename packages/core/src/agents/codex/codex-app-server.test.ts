@@ -485,8 +485,8 @@ describe('CodexAppServer commands', () => {
     const driver = withSkills()
     expect(JSON.stringify(driver.logged(skillsReply))).not.toContain('Detail.')
     expect(ofKind(driver.items.list(), 'state')[0]?.commands).toEqual([
-      { name: 'compact', description: expect.any(String), argumentHint: null },
-      { name: 'review', description: expect.any(String), argumentHint: '[分支]' },
+      { name: 'compact', description: expect.any(String), argumentHint: null, argumentMode: 'none' },
+      { name: 'review', description: expect.any(String), argumentHint: '[分支]', argumentMode: 'any' },
       { name: 'simplify', description: 'Simplify code.', argumentHint: null }
     ])
   })
@@ -518,6 +518,18 @@ describe('CodexAppServer commands', () => {
     expect(driver.interrupt()).toContainEqual(expect.objectContaining({ params: { threadId: 'thread-1', turnId: 't-1' } }))
   })
 
+  it('sends a root file named like a command as a prompt, even without quotes', () => {
+    const driver = withSkills()
+    const text = '/review main'
+    expect(driver.send(text, [], [{ start: 0, end: 7, target: { kind: 'file', path: '/review', relative: null } }]).wire)
+      .toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text }] } })
+    const quoted = '<!-- quote 1 -->\n> history quote\n\nedited history note\n\n\n' + text
+    expect(driver.send(quoted).wire)
+      .toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: quoted }] } })
+    expect(driver.send('/review feature/fixture').wire)
+      .toMatchObject({ method: 'review/start', params: { target: { type: 'baseBranch', branch: 'feature/fixture' } } })
+  })
+
   it('sends a skill along with the message that names it, and anything else as typed', () => {
     const driver = withSkills()
     expect(driver.send('/simplify calc.py').wire).toMatchObject({
@@ -525,7 +537,10 @@ describe('CodexAppServer commands', () => {
       params: { input: [{ type: 'text', text: '/simplify calc.py' }, { type: 'skill', name: 'simplify', path: '/home/.codex/skills/simplify/SKILL.md' }] }
     })
     expect(driver.send('/old').wire).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '/old' }] } })
-    expect(driver.send('/review is this right?').wire).toMatchObject({ method: 'turn/start' })
+    expect(driver.send('/review is this right?').wire).toMatchObject({
+      method: 'turn/start',
+      params: { input: [{ type: 'text', text: '/review is this right?' }, { type: 'skill', name: 'review', path: '/home/.codex/skills/review/SKILL.md' }] }
+    })
   })
 
   it('lists the skills again when Codex says they changed', () => {

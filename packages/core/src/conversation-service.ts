@@ -4,19 +4,19 @@ import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, canReuseConversation, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
-import { WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
+import { isLiteralSlashPrompt, WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog } from './chat-catalog'
 import { ChatHost, type ChatStage } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
-import { chatDeliveryStatus } from './chat-delivery-status'
+import { chatDeliveryStatus, chatSendAttempt } from './chat-delivery-status'
 import type { Transcript } from './agent-transcripts'
 import type { SessionHost } from './daemon-client'
 import { ConversationStore } from './conversation-store'
@@ -37,6 +37,7 @@ import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import type { UsageReport } from './usage-source'
 import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree } from './workspace'
+import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { DEFAULT_AGENT_CONCURRENCY } from './chat-settings'
 import { WireLog } from './wire-log'
@@ -197,6 +198,7 @@ export class ConversationService {
   private userBrowser: boolean | undefined
   private userTodos = true
   private knowledgeBase: KnowledgeBase | null = null
+  private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
   private readonly launchReleases = new Map<string, Promise<void>>()
   private readonly launching = new Map<string, PendingLaunch>()
@@ -290,10 +292,11 @@ export class ConversationService {
     // agent without Antumi's tools.
     private readonly mcp: ((conversationId: string) => McpServer) | null = null,
     // Where a conversation started in worktrees lays them out; null offers none.
-    private readonly worktreesRoot: string | null = null,
+    worktreesRoot: WorktreeRootsInput | null = null,
     // Where chat stages' raw traffic goes while the user has it on; null keeps none.
     private readonly wire: WireLog | null = null
   ) {
+    this.worktreesRoot = worktreesRoot === null ? null : worktreeRoots(worktreesRoot)
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
       settled: (stage, items) => this.titles.observe(stage.conversationId, items),
@@ -520,6 +523,18 @@ export class ConversationService {
     if (!found) throw new Rejection('conversation-not-found', `no conversation ${id}`)
     return this.withChat(found)
   }
+
+  previewRoot(id: string) {
+    return { path: path.join(this.sessionsRoot, `${id}.previews`), anchor: this.sessionsRoot }
+  }
+
+  async previewDirectory(id: string): Promise<string> {
+    if (!this.store.get(id)) throw new Rejection('conversation-not-found')
+    const directory = this.previewRoot(id).path
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    if (!(await lstat(directory)).isDirectory()) throw new Rejection('visualization-path-invalid')
+    return directory
+  }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
 
   // What the agent answered to the message sent with this ref: its final reply as recorded; failing
@@ -579,7 +594,7 @@ export class ConversationService {
   private async projectBranchesFor(project: string, id: string | null): Promise<ProjectBranches> {
     const { main, ...branches } = await projectBranches(project)
     const all = this.store.list()
-    const roots = this.worktreesRoot ? [this.worktreesRoot, await realpath(this.worktreesRoot).catch(() => this.worktreesRoot ?? '')] : []
+    const roots = (await Promise.all((this.worktreesRoot?.all() ?? []).map(async (root) => [root, await realpath(root).catch(() => root)]))).flat()
     const live = all.filter((other) => other.id !== id && other.sessionId !== null)
     return {
       path: project,
@@ -743,7 +758,7 @@ export class ConversationService {
       const primaryStart = branch && primary && worktreesRoot ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
       if (branch && primary && !worktreesRoot) await switchProjectBranch(primary, branch)
       if (!worktreesRoot) return resolved.projects
-      const worktrees = await prepareConversationWorktrees(id, resolved.projects, worktreesRoot, primaryStart)
+      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forId(id), primaryStart)
       made = worktrees.flatMap(({ dir, topLevel, created }) => (created ? [{ dir, topLevel }] : []))
       return await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
     }
@@ -1493,7 +1508,7 @@ export class ConversationService {
           const primary = projects[0]
           const commit = branch && primary ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
           if (!this.worktreesRoot) throw new Rejection('missing-repo')
-          return prepareConversationWorktrees(id, projects, this.worktreesRoot, commit)
+          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id), commit)
         }
         const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, false) : prepare())
         plan = { ...plan, worktrees: worktrees.map(({ topLevel, dir }) => ({ topLevel, dir })) }
@@ -1741,6 +1756,7 @@ export class ConversationService {
     let sessionId: string
     this.preparing.add(stage.id)
     try {
+      if (!locked && this.mcp) await this.previewDirectory(id)
       let env = command.env ?? {}
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
@@ -1883,7 +1899,10 @@ export class ConversationService {
         instructions: conversation.channel ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(conversation.channel.platform).features.tasks !== false) : this.roleInstructions(conversation),
         cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
-        extraDirs: stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1),
+        extraDirs: [
+          ...(stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1)),
+          ...(!conversation.channel && this.mcp ? [this.previewRoot(conversation.id).path] : [])
+        ],
         ...(conversation.referencePaths?.length ? { references: conversation.referencePaths } : {}),
         resume: stage.providerSessionId,
         fork: forkAt,
@@ -2230,24 +2249,24 @@ export class ConversationService {
 
   // A retry may resume in a new stage; its ref still names the original message. byUser: the user
   // sent it themselves, see setSquadGuard.
-  async send(id: string, text: string, imageIds: readonly string[] = [], queue = false, steer = false, ref?: string, references?: ChatReference[], byUser = false, beforeSend?: () => void): Promise<void> {
+  async send(id: string, text: string, imageIds: readonly string[] = [], queue = false, steer = false, ref?: string, references?: ChatReference[], byUser = false, beforeSend?: () => void, deliveryAttempt?: string): Promise<void> {
     const conversation = this.writable(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.preparingOf(conversation)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
     const writing = this.squadGuard?.(conversation, byUser) ?? null
     if (adapterOf(conversation.agent).turns?.serialized) {
-      return this.serially(id, () => this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend }, ref, references))
+      return this.serially(id, () => this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend, deliveryAttempt }, ref, references))
     }
-    return this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend }, ref, references)
+    return this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend, deliveryAttempt }, ref, references)
   }
 
   // The user's message into the turn a conversation another one manages is running (a delegation's
   // member, a squad's): for that turn alone, refused where it would start one (ChatHost.steerInto).
-  async steer(id: string, text: string, imageIds: readonly string[] = [], ref?: string, references?: ChatReference[]): Promise<void> {
+  async steer(id: string, text: string, imageIds: readonly string[] = [], ref?: string, references?: ChatReference[], deliveryAttempt?: string): Promise<void> {
     const conversation = this.writable(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     this.squadGuard?.(conversation, false)
-    return this.sendNow(id, text, imageIds, { strict: true }, ref, references)
+    return this.sendNow(id, text, imageIds, { strict: true, deliveryAttempt }, ref, references)
   }
 
   // Whether such a message may still change which of the conversation's turns is its last.
@@ -2255,23 +2274,26 @@ export class ConversationService {
 
   // strict: into the running turn or not at all. writing: the members editing the directories it
   // shares, which the message tells its agent of.
-  private async sendNow(id: string, text: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void }, ref?: string, references?: ChatReference[]): Promise<void> {
+  private async sendNow(id: string, text: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void; deliveryAttempt?: string; retry?: { literalSlashPrompt: boolean } }, ref?: string, references?: ChatReference[]): Promise<void> {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
       await this.gitGuard?.(this.get(id).projectPaths)
       if (ref && this.checkSentRef(id, ref, 0, true)) return
       const note = this.switchNote(id)
-      const switched = note ? branchSwitchMessage(note, text) : text
+      const literal = how.retry?.literalSlashPrompt
+        ?? (note || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
+      const prefix = note && branchSwitchMessage(note, '')
+      const switched = prefix && (!how.retry || !withoutDelegationWritingNote(text).startsWith(prefix)) ? prefix + text : text
       const message = how.writing?.length ? delegationWritingMessage(how.writing, switched) : switched
       const images = await this.chatImages(imageIds)
-      const placed = chatReferencesFor(text, message, references)
+      const placed = how.retry && message === text ? references : chatReferencesFor(text, message, references)
       // A message written to an agent being stopped would fail its turn when the process goes.
       const sessionId = this.store.get(id)?.sessionId
       if (sessionId && this.stopping.has(sessionId)) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
       how.beforeSend?.()
       if (sessionId) this.readied.delete(sessionId)
-      if (how.strict) await this.chats.steerInto(id, message, images, ref, placed)
-      else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed)
+      if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt, literal)
+      else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed, how.deliveryAttempt, literal)
       if (note) this.store.setSwitchedBranches(id, {})
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }
@@ -2353,6 +2375,16 @@ export class ConversationService {
       if (receipt !== null) return receipt
     }
     return null
+  }
+
+  sendDeliveryStatus(id: string, ref: string, attempt: string): NonNullable<ReturnType<typeof chatSendAttempt>> {
+    this.get(id)
+    for (const stage of this.store.stages(id).reverse()) {
+      const records = ChatLog.of(this.sessionsRoot, id, stage.id).read().records
+      const status = chatSendAttempt(records, ref, attempt)
+      if (status !== null) return status
+    }
+    return 'uncertain'
   }
 
   private checkSentRef(id: string, ref: string, since: number, checkUncertain: boolean): boolean {
@@ -2441,9 +2473,14 @@ export class ConversationService {
     this.chats.moveQueued(id, ref, direction)
   }
 
-  cancelQueued(id: string, ref?: string): void {
+  cancelQueued(id: string, ref?: string, requireQueued = false): void {
     this.get(id)
-    this.chats.cancelQueued(id, ref)
+    if (requireQueued && ref && this.store.stages(id).some((stage) => ChatLog.of(this.sessionsRoot, id, stage.id)
+      .read().records.some((record) => record.dir === 'queue' && record.ref === ref && record.edit))) return
+    if (requireQueued && this.chats.activity(id) === null) {
+      throw new Rejection('chat-nothing-queued', 'the message is no longer waiting in the queue')
+    }
+    this.chats.cancelQueued(id, ref, requireQueued)
   }
 
   async sendQueued(id: string, ref?: string, now = false): Promise<void> {
@@ -2689,44 +2726,88 @@ export class ConversationService {
     await this.chats.stopBackground(id, itemId)
   }
 
-  async retryTurn(id: string, stageId: string, itemId: string): Promise<void> {
+  async retryTurn(id: string, stageId: string, itemId: string, task?: { resume: () => Promise<unknown>; checkSend: () => void }, syncOnly = false): Promise<void> {
     await this.serially(id, async () => {
       const conversation = this.get(id)
       const { agent } = conversation
       const stage = this.store.stages(id).find((candidate) => candidate.id === stageId)
       if (!stage) throw new Rejection('stage-not-found', `no chat stage ${stageId}`)
-      const notice = this.chats.items(this.chatStage(conversation, stage)).find((item) => item.id === itemId)
+      const origin = this.chatStage(conversation, stage)
+      const log = ChatLog.of(this.sessionsRoot, id, stageId)
+      const { records } = log.read()
+      const attempt = records.findLast((record) => record.dir === 'retry' && record.noticeId === itemId)
+      const items = this.chats.items(origin)
+      const notice = items.find((item) => item.id === itemId)
+      const confirmed = () => this.chats.updateNotice(origin, {
+        dir: 'note', at: Date.now(), id: itemId, level: 'info', text: '这条消息已在重新连接后送达。', action: null
+      })
+      if (attempt?.dir === 'retry') {
+        const delivery = this.delegationReceipt(id, attempt.ref)
+        if (delivery === 'submitted') {
+          if (notice?.kind === 'notice' && notice.action) confirmed()
+          return
+        }
+        if (delivery === 'uncertain') {
+          throw new Rejection('delivery-uncertain', '重试消息的提交结果尚未确认，请查看本轮输出。')
+        }
+      }
       if (notice?.kind !== 'notice' || notice.action?.kind !== 'retryTurn') {
         throw new Rejection('chat-item-not-found', `no retry action ${itemId}`)
       }
-      const user = this.chats.items(this.chatStage(conversation, stage)).find((item) => item.id === notice.action?.userItemId)
-      if (user?.kind !== 'user') throw new Rejection('chat-item-not-found', 'the message to retry is no longer available')
-      const ref = user.id.slice(2)
-      const undelivered = this.chats.undelivered(this.chatStage(conversation, stage), ref)
-      if (!adapterOf(agent).turns?.retryByRestart && !undelivered) throw new Rejection('chat-option-invalid', `${agent} turns cannot reconnect this way`)
-      if (undelivered && this.sentRef(id, ref, 0)) {
-        this.chats.updateNotice(this.chatStage(conversation, stage), { dir: 'note', at: Date.now(), id: notice.id, level: 'info', text: '这条消息已在重新连接后送达。', action: null })
+      const action = notice.action
+      if (syncOnly) {
+        if (action.sync) this.chats.updateNotice(origin, {
+          dir: 'note', at: Date.now(), id: notice.id, level: 'warning',
+          text: '重试消息未送达，可以再次重试。', action: { kind: 'retryTurn', userItemId: action.userItemId }
+        })
         return
       }
+      const user = items.find((item) => item.id === action.userItemId)
+      if (user?.kind !== 'user') throw new Rejection('chat-item-not-found', 'the message to retry is no longer available')
+      const ref = user.id.slice(2)
+      const undelivered = this.chats.undelivered(origin, ref)
+      if (!adapterOf(agent).turns?.retryByRestart && !undelivered) throw new Rejection('chat-option-invalid', `${agent} turns cannot reconnect this way`)
+      if (undelivered) {
+        const delivery = this.delegationReceipt(id, ref)
+        if (delivery === 'submitted') {
+          confirmed()
+          return
+        }
+        if (delivery === 'uncertain') throw new Rejection('delivery-uncertain', '重试消息的提交结果尚未确认，请查看本轮输出。')
+      }
+      this.writable(id)
+      if (conversation.taskId && !task) throw new Rejection('task-conversation')
 
-      // Offered while the turn was still silent: stopped first, if it still is.
+      // A notice owns one attempt, including across stops and restarts of core.
+      const attemptRef = attempt?.dir === 'retry' ? attempt.ref : undelivered ? ref : randomUUID()
+      if (!attempt) log.append([{ dir: 'retry', at: Date.now(), noticeId: itemId, ref: attemptRef }])
       const silent = this.chats.silentTurn(id)
-      if (notice.action.stop && silent !== null && `u:${silent}` === notice.action.userItemId) await this.interrupt(id)
+      if (action.stop && silent !== null && `u:${silent}` === action.userItemId) await this.interrupt(id)
       const active = this.get(id)
       if (active.sessionId) await this.cancelStops.get(active.sessionId)
       const ready = this.get(id)
       if (ready.sessionId && !this.chats.idle(id)) throw new Rejection('chat-busy', `${agent} is already working on another turn`)
       if (ready.sessionId) await this.stop(id)
-      await this.start(id, agent, '', false)
-      await this.sendNow(id, user.text, user.images.map((image) => image.id), {}, undelivered ? ref : randomUUID(), user.references)
-      this.chats.updateNotice(this.chatStage(conversation, stage), {
-        dir: 'note',
-        at: Date.now(),
-        id: notice.id,
-        level: notice.level,
-        text: `已重新连接 ${agentDescriptor(agent).label}，并重新发送这条消息。`,
-        action: null
-      })
+      if (task) await task.resume()
+      else await this.start(id, agent, '', false, { planOnly: ready.planOnly })
+      try {
+        const marked = records.findLast((record) => (record.dir === 'out' || record.dir === 'queue') && record.ref === ref && record.literalSlashPrompt !== undefined)
+        const literal = marked?.dir === 'out' || marked?.dir === 'queue' ? marked.literalSlashPrompt : undefined
+        // Old logs can still identify quotes and leading references after removing core's notes.
+        const originalText = withoutBranchSwitchNote(withoutDelegationWritingNote(user.text))
+        const literalSlashPrompt = literal ?? isLiteralSlashPrompt(originalText, chatReferencesIn(user.text, originalText, user.references))
+        await this.sendNow(id, user.text, user.images.map((image) => image.id), { beforeSend: task?.checkSend, retry: { literalSlashPrompt } }, attemptRef, user.references)
+      } catch (error) {
+        if (error instanceof Rejection && error.reason === 'delivery-uncertain') {
+          this.chats.updateNotice(origin, {
+            dir: 'note', at: Date.now(), id: itemId, level: 'warning',
+            text: '重试消息的提交结果尚未确认，请同步状态或查看本轮输出。',
+            action: { kind: 'retryTurn', userItemId: action.userItemId, sync: true }
+          })
+        }
+        throw error
+      }
+      confirmed()
     })
   }
 
@@ -2867,6 +2948,7 @@ export class ConversationService {
       const mentioned = await this.sweeper?.mentionedBy(id).catch(() => null)
       const directory = path.join(this.sessionsRoot, id)
       await rm(path.join(directory, 'handoffs'), { recursive: true, force: true })
+      await rm(this.previewRoot(id).path, { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove

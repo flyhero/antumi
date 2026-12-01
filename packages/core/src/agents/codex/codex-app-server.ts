@@ -1,7 +1,7 @@
 import { stripAnsi } from '../../ansi-text'
 import type { ModelTokens, WorkFailureReason } from '@antumi/protocol'
 import { z } from 'zod'
-import { browserToolKind, ChatPermissionMode, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { browserToolKind, ChatPermissionMode, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, hasLeadingChatReference, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatReference, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { choiceDecisions, codexAnswerAllows, codexChoiceOf, codexChoices, type CodexChoice } from '../../approval-choices'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { keepImageBlocks, markKeptImages, stripImageBytes } from '../../image-frames'
@@ -708,10 +708,10 @@ export class CodexAppServer implements ChatDriver {
 
   // A message while a plan waits carries on planning, in plan mode as before. Codex reads an
   // image from its path itself, so the frame is what the log keeps.
-  send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
     if (!this.ready() || !this.threadId) throw new Rejection('chat-starting', 'the agent is still starting')
     if (this.turn) throw new Rejection('chat-busy', 'the agent is still working on the last message')
-    const command = this.options.lockdown ? null : codexCommand(text, this.skills)
+    const command = this.options.lockdown || hasLeadingChatReference(text, references) ? null : codexCommand(text, this.skills)
     if (command && command.kind !== 'skill') {
       if (images.length > 0) throw new Rejection('chat-command-images', `/${command.kind} takes no images`)
       const frame = commandRequest(command, `antumi-turn-${this.turns + 1}`, this.threadId)

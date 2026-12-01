@@ -83,6 +83,7 @@ export type McpTools = {
   // Checks the file may be shown (it exists, and is a page, an SVG or a picture); throws with the reason if not.
   // Checks a file can be shown; a picture may come back stored, for clients that cannot read the path.
   preview: (path: string) => Promise<ChatImage | null | void>
+  previewDirectory?: string
   // The browser tools, there when the server was started for a conversation.
   browser?: BrowserTools
   // The user's bookmarks, there with the browser.
@@ -113,6 +114,7 @@ export type McpResponse = {
 }
 
 type McpResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError: boolean }
+type WithCore = <T>(action: (rpc: RpcConnection) => Promise<T>) => Promise<T>
 
 function textResult(text: string, isError = false): McpResult {
   return { content: [{ type: 'text', text }], isError }
@@ -131,10 +133,13 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, browser, bookmarks, terminal, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, previewDirectory, browser, bookmarks, terminal, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
-      spec: PREVIEW_TOOL,
+      spec: previewDirectory ? {
+        ...PREVIEW_TOOL,
+        description: `${PREVIEW_TOOL.description} 预览产物可写入本会话的产物目录 ${previewDirectory}。也可以展示会话内的项目文件。会话外的文件需要用户在预览卡片上明确授权。`
+      } : PREVIEW_TOOL,
       run: async (raw) => {
         const args = PreviewInput.safeParse(raw)
         if (!args.success) return textResult(`path 需要是文件的绝对路径；files 是 1–${PREVIEW_FILES_MAX} 个 { path, title }。`, true)
@@ -291,6 +296,23 @@ export function storingPreview(attachments: Pick<AttachmentStore, 'put'>): (path
   }
 }
 
+function scopedPreview(withCore: WithCore, attachments: Pick<AttachmentStore, 'put'>, conversationId: string) {
+  return (path: string) => withCore(async (rpc) => {
+    if (!isPreviewImage(path)) {
+      await rpc.call('previews.check', { conversationId, path })
+      return null
+    }
+    const file = await rpc.call('previews.read', { conversationId, path })
+    if (!file) throw new Error('找不到可预览的文件')
+    try {
+      const info = await attachments.put(Buffer.from(file.data, 'base64'))
+      return { id: info.id, width: info.width, height: info.height }
+    } catch {
+      return null
+    }
+  })
+}
+
 // A group chat member only talks: like a read-only workspace it gets no tool that acts, and no to-dos,
 // since its findings go to the group's summary, not onto a list of the user's.
 export function conversationToolLimits(conversation: Pick<Conversation, 'workspaceReadOnly' | 'discussionId' | 'parentConversationId'>): { readOnly: boolean; todos: boolean } {
@@ -328,6 +350,9 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     return { ...conversationToolLimits(conversation), run, features: rpc.features, writeback, audience: chat ? 'chat' as const : 'issue' as const, hubTasks: !!conversation.autoInvestigationId && rpc.features.includes('source-hub-tasks'), delegate: rpc.features.includes('agent-profiles') && canDelegate(conversation, Boolean(run)), memory: await conversationMemory(rpc, conversationId) }
   }) : null
   const attachments = new AttachmentStore(antumiPaths(home).attachments)
+  const previewDirectory = conversationId && scope?.features.includes('scoped-agent-previews')
+    ? await withCore((rpc) => rpc.call('previews.directory', { conversationId }))
+    : null
   const handle = createMcpHandler({
     planOnly: planOnly || scope?.readOnly,
     ...(conversationId ? { management: await managementToolsOverCore(withCore, conversationId, planOnly) } : {}),
@@ -336,7 +361,9 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(conversationId && scope?.delegate ? { agents: agentToolsOverCore(withCore, conversationId, scope.features) } : {}),
     initialized,
     ...(listed ? { listed } : {}),
-    preview: storingPreview(attachments),
+    ...(conversationId && previewDirectory
+      ? { preview: scopedPreview(withCore, attachments, conversationId), previewDirectory: previewDirectory.path }
+      : { preview: storingPreview(attachments) }),
     ...(conversationId ? {
       browser: browserToolsOverCore(withCore, conversationId, attachments),
       bookmarks: bookmarkToolsOverCore(withCore),

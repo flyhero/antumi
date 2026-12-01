@@ -21,7 +21,8 @@ import type { BrowserService } from './browser-service'
 import type { SessionHost } from './daemon-client'
 import { findFiles, searchFiles } from './file-search'
 import { ConversationFiles, fileScope } from './conversation-files'
-import { readCodexVisualization } from './agents/codex/codex-visualizations'
+import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
+import { ConversationPreviews } from './conversation-previews'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { localSkillFolders } from './local-skills'
@@ -152,7 +153,7 @@ export function createRpcHandlers(
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (feature !== 'pets' || Boolean(pets)) && (feature !== 'squads' || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'mobile' || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (feature !== 'agent-profiles' || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (feature !== 'pets' || Boolean(pets)) && (feature !== 'squads' || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (feature !== 'mobile' || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
@@ -233,6 +234,19 @@ export function createRpcHandlers(
   worktrees.setGitRemoval((dirs, run) => git.withRepositoryLock(dirs, run))
   profiles?.setGitLock((dirs, run) => git.withRepositoryLock(dirs, run))
   const files = new ConversationFiles((id) => conversations.get(id))
+  const previewProjects = (id: string) => {
+    const conversation = conversations.get(id)
+    return [...new Set([conversation.workspacePath, ...conversation.projectPaths, ...(conversation.referencePaths ?? [])])]
+  }
+  const codexScope = (stage: ReturnType<ConversationService['stages']>[number], roots: readonly string[]) => ({
+    roots, threadId: stage.providerSessionId, startedAt: stage.startedAt,
+    home: stage.account ? accounts?.home(stage.agent, stage.account) : undefined
+  })
+  const previews = new ConversationPreviews((id) => [
+    ...previewProjects(id).map((path) => ({ path })), conversations.previewRoot(id),
+    ...conversations.stages(id).flatMap((stage) => agentDescriptor(stage.agent).inlineVisualizations === 'codex'
+      ? codexPreviewRoot(codexScope(stage, [])) : [])
+  ])
   const quick = new QuickRequests({
     catalog: (agent) => conversations.chatCatalog(agent),
     accounting: smallModels,
@@ -303,7 +317,30 @@ export function createRpcHandlers(
     sources.automatic?.takeover(id)
     return result
   }
-  const sendUserMessage = ({ id, text, images, queue, steer, ref, references }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void) => {
+  const taskChatReadyForPhone = (id: string): void => {
+    const conversation = conversations.get(id)
+    if (conversation.taskId) service.checkChatSend(conversation.taskId, conversation)
+  }
+  const guardChatChanges = (id: string): void => {
+    const conversation = conversations.get(id)
+    notChannel(id)
+    profiles?.guardUser(id, true)
+    squads?.guardUser(id, true)
+    if (conversation.archivedAt != null) throw new Rejection('conversation-archived')
+  }
+  const guardTaskChat = (taskId: string, conversationId: string): void => {
+    if (conversations.get(conversationId).taskId !== taskId) throw new Rejection('task-conversation')
+    guardChatChanges(conversationId)
+  }
+  const resumeTaskChat = (id: string, allowBypass?: boolean, fromPhone = false) => {
+    const { conversationId } = service.get(id)
+    if (fromPhone) {
+      if (!conversationId) throw new Rejection('no-chat')
+      guardTaskChat(id, conversationId)
+    }
+    return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass, true)) : service.resumeChat(id, allowBypass, true)
+  }
+  const sendUserMessage = ({ id, text, images, queue, steer, ref, references, deliveryAttempt }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void) => {
     notChannel(id)
     return userSent(id, async () => {
       // A delegation's or a squad's member only takes a message into the turn it is running.
@@ -311,11 +348,11 @@ export function createRpcHandlers(
       if (steer && !queue && (parentConversationId || squadRunId)) {
         profiles?.guardUser(id)
         squads?.guardUser(id)
-        await conversations.steer(id, text, images, ref, references)
+        await conversations.steer(id, text, images, ref, references, deliveryAttempt)
       } else {
         profiles?.guardUser(id, true)
         squads?.guardUser(id, true)
-        await conversations.send(id, text, images, queue, steer, ref, references, true, beforeSend)
+        await conversations.send(id, text, images, queue, steer, ref, references, true, beforeSend, deliveryAttempt)
       }
       reviews?.userSaid(id, text)
       return OK
@@ -577,15 +614,17 @@ export function createRpcHandlers(
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'visualizations.read': ({ conversationId, stageId, path }) => {
-      const conversation = conversations.get(conversationId)
+      const roots = previewProjects(conversationId)
       const stage = conversations.stages(conversationId).find((each) => each.id === stageId)
       if (!stage || agentDescriptor(stage.agent).inlineVisualizations !== 'codex') throw new Rejection('visualization-unsupported')
-      return readCodexVisualization({
-        roots: [...new Set([conversation.workspacePath, ...conversation.projectPaths, ...conversation.referencePaths ?? []])],
-        threadId: stage.providerSessionId,
-        startedAt: stage.startedAt,
-        home: stage.account ? accounts?.home(stage.agent, stage.account) : undefined
-      }, path)
+      return readCodexVisualization(codexScope(stage, roots), path, [conversations.previewRoot(conversationId)], previews.granted(conversationId, path))
+    },
+    'previews.directory': async ({ conversationId }) => ({ path: await conversations.previewDirectory(conversationId) }),
+    'previews.check': ({ conversationId, path }) => previews.check(conversationId, path),
+    'previews.grant': async ({ conversationId, path }) => { await previews.grant(conversationId, path); return OK },
+    'previews.read': async ({ conversationId, path, resource }) => {
+      const bytes = await previews.read(conversationId, path, resource)
+      return bytes ? { data: bytes.toString('base64') } : null
     },
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
     'files.write': ({ conversationId, roots, path, text, expectedMtimeMs }) => files.write(fileScope(conversationId, roots), path, text, expectedMtimeMs),
@@ -688,10 +727,7 @@ export function createRpcHandlers(
     'tasks.reopen': ({ id }) => userTask(id, () => service.reopen(id)),
     'tasks.start': ({ id, allowBypass, ...options }) => userTask(id, () => service.start(id, allowBypass, undefined, options)),
     // Going on by hand in a task's chat is the user acting there, as in a free conversation.
-    'tasks.resumeChat': ({ id, allowBypass }) => {
-      const { conversationId } = service.get(id)
-      return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass, true)) : service.resumeChat(id, allowBypass, true)
-    },
+    'tasks.resumeChat': ({ id, allowBypass }, connection) => resumeTaskChat(id, allowBypass, Boolean(connection.mobile)),
     'tasks.submit': ({ id }) => userTask(id, () => service.submitChecked(id)),
     'tasks.handoff': ({ id, agent, note, allowBypass, permissionMode, model, effort, references, images, modelProvider }) => service.handoff(id, agent, note, allowBypass, { permissionMode, model, effort, references, images, modelProvider }),
     'tasks.savePlan': ({ id, stageId, requestId }) => service.savePlan(id, stageId, requestId),
@@ -753,25 +789,55 @@ export function createRpcHandlers(
     'conversations.setModelProvider': ({ id, modelProvider }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setModelProvider(id, modelProvider) },
     'conversations.setAccount': ({ id, account }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setAccount(id, account) },
     'conversations.setOption': async ({ id, option, value }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); if (option === 'permissionMode') conversations.attend(id); await conversations.setOption(id, option, value); return OK },
-    'conversations.send': (params) => sendUserMessage(params),
+    'conversations.send': (params, connection) => {
+      const check = connection.mobile ? () => taskChatReadyForPhone(params.id) : undefined
+      check?.()
+      return sendUserMessage(params, check)
+    },
     'conversations.moveQueued': ({ id, ref, direction }) => { notChannel(id); conversations.moveQueued(id, ref, direction); return OK },
-    'conversations.cancelQueued': ({ id, ref }) => { notChannel(id); conversations.cancelQueued(id, ref); return OK },
-    'conversations.sendQueued': ({ id, ref, now }) => { notChannel(id); return userSent(id, async () => { await conversations.sendQueued(id, ref, now); return OK }) },
+    'conversations.cancelQueued': ({ id, ref, requireQueued }) => { notChannel(id); conversations.cancelQueued(id, ref, requireQueued); return OK },
+    'conversations.sendQueued': ({ id, ref, now }, connection) => {
+      notChannel(id)
+      if (connection.mobile) {
+        taskChatReadyForPhone(id)
+        profiles?.guardUser(id, true)
+        squads?.guardUser(id, true)
+      }
+      return userSent(id, async () => { await conversations.sendQueued(id, ref, now); return OK })
+    },
     'conversations.setUsageLimitAutoContinue': ({ id, stageId, itemId, autoContinue }) => { notChannel(id);
       if (autoContinue) sources.automatic?.takeover(id)
       limits.setAutoContinue(id, stageId, itemId, autoContinue)
       return OK
     },
     'conversations.retryUsageLimit': async ({ id, stageId, itemId }) => { notChannel(id); await limits.retry(id, stageId, itemId); sources.automatic?.answered(id); return OK },
-    'conversations.retryTurn': async ({ id, stageId, itemId }) => { notChannel(id); await conversations.retryTurn(id, stageId, itemId); sources.automatic?.answered(id); return OK },
+    'conversations.retryTurn': async ({ id, stageId, itemId, syncOnly }) => {
+      guardChatChanges(id)
+      const { taskId } = conversations.get(id)
+      if (syncOnly) {
+        await conversations.retryTurn(id, stageId, itemId, undefined, true)
+        return OK
+      }
+      if (taskId) service.checkResumeChat(taskId, id)
+      await userActed(id, () => conversations.retryTurn(id, stageId, itemId, taskId ? {
+        resume: () => {
+          service.checkResumeChat(taskId, id)
+          return service.resumeChat(taskId, undefined, true)
+        },
+        checkSend: () => service.checkChatSend(taskId, conversations.get(id))
+      } : undefined))
+      sources.automatic?.answered(id)
+      return OK
+    },
     'conversations.resolveDelegationDelivery': async ({ id, batchId, action }) => { notChannel(id); await conversations.resolveDelegationDelivery(id, batchId, action); return OK },
     'conversations.interrupt': ({ id, settle }) => interruptUserTurn(id, undefined, settle),
     'conversations.stopBackground': async ({ id, itemId }) => { notChannel(id); await conversations.stopBackground(id, itemId); return OK },
     'conversations.respond': ({ id, requestId, ...answer }) => respondAsUser(id, requestId, answer),
     // Read after subscribing, so an item that changes in between reaches the client either way.
-    'conversations.watchChat': ({ id, limit }, connection) => {
+    'conversations.watchChat': ({ id, limit, delivery }, connection) => {
       connection.watching.add(id)
-      return page(conversations.chatPage(id, undefined, limit))
+      const result = page(conversations.chatPage(id, undefined, limit))
+      return delivery ? { ...result, deliveryStatus: conversations.sendDeliveryStatus(id, delivery.ref, delivery.attempt) } : result
     },
     'conversations.unwatchChat': ({ id }, connection) => { connection.watching.delete(id); return OK },
     'conversations.chatItems': ({ id, before, limit }) => page(conversations.chatPage(id, before, limit)),

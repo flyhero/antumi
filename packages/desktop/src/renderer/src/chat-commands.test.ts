@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SavedChatCommand } from '@antumi/protocol'
-import { agentEntries, commandQuery, expandPrompt, antumiEntries, matchCommands, pinnedCommands, typedAntumiCommand } from './chat-commands'
+import { agentEntries, commandQuery, expandPrompt, antumiEntries, isAgentCommand, matchCommands, pinnedCommands, typedAntumiCommand } from './chat-commands'
 
 const saved = (name: string, prompt: string, projectPath: string | null = null): SavedChatCommand => ({
   id: `00000000-0000-4000-8000-${name.padStart(12, '0').slice(-12)}`,
@@ -29,6 +29,14 @@ describe('agentEntries', () => {
       { name: 'compact', description: '', argumentHint: null },
       { name: 'demo', description: '', argumentHint: null, kind: 'skill' }
     ]).map((entry) => entry.source === 'agent' && entry.kind)).toEqual(['command', 'skill'])
+  })
+
+  it('uses built-in argument rules with older cores and respects a rule sent by the stage', () => {
+    const review = { name: 'review', description: '', argumentHint: '[branch]' }
+    const builtIn = [{ ...review, argumentMode: 'single' }] as const
+    expect(isAgentCommand('/review feature/branch', agentEntries([review], builtIn))).toBe(true)
+    expect(isAgentCommand('/review inspect the source', agentEntries([review], builtIn))).toBe(false)
+    expect(isAgentCommand('/review inspect the source', agentEntries([{ ...review, argumentMode: 'any' }], builtIn))).toBe(true)
   })
 })
 

@@ -257,7 +257,7 @@ it('cancels a user-stopped Cursor turn before terminating its process', async ()
 
 it('uses conversation-bound MCP on new and load, preserves native resume and forks with visible history into a new session', async () => {
   const created = await service.create('cursor', [])
-  expect(daemon.spawns[0]).toMatchObject({ command: '/fake/cursor-agent', args: ['acp'], cwd: created.workspacePath })
+  expect(daemon.spawns[0]).toMatchObject({ command: '/fake/cursor-agent', args: ['--add-dir', service.previewRoot(created.id).path, 'acp'], cwd: created.workspacePath })
   await service.send(created.id, 'remember this visible message'); await settle()
   const stage = service.stages(created.id).at(-1)!
   const assistant = service.chatPage(created.id).items.find((item) => item.kind === 'assistant')!

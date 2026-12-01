@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation } from '@antumi/protocol'
+import { RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation, type Task } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NotificationTarget } from './conversation-notifications'
 
@@ -38,7 +38,7 @@ vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
 vi.mock('expo', () => ({ requireOptionalNativeModule: (name: string) => name === 'AntumiPush' ? pushNative : null }))
 vi.mock('expo-application', () => ({ nativeApplicationVersion: '0.1' }))
 vi.mock('expo-device', () => ({ deviceName: 'Phone' }))
-vi.mock('expo-crypto', () => ({}))
+vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
 vi.mock('./android-connection', () => ({ androidNotices: notices, backgroundService: native, scheduleLink: native.later }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 vi.mock('./storage', () => ({
@@ -57,13 +57,14 @@ let session: typeof import('./session')
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 function link() {
   const close = vi.fn()
-  const call = vi.fn(async (_method?: string): Promise<unknown[]> => [])
+  const call = vi.fn(async (_method?: string): Promise<unknown> => [])
   const ended = deferred<string>()
   const connection: MobileConnection = {
     welcome: { type: 'welcome', computer: computer.name, deviceId: 'phone', access: 'view', serverVersion: '0.1', features: [] },
@@ -123,6 +124,120 @@ describe('local alerts while a push registration is unconfirmed', () => {
       params: { conversation: { ...running, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: 't1', state: 'completed' } } } }))
     expect(notices.show).toHaveBeenCalledOnce()
     await session.disconnect()
+  })
+})
+
+describe('sending from a task chat', () => {
+  it.each([true, false])('prepares a stopped task through its owner when feature supported=%s', async (supported) => {
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+    const phone = link()
+    phone.connection.welcome.access = 'operate'
+    if (supported) phone.connection.welcome.features.push('mobile-task-chat-resume')
+    const id = '21d98f36-e912-44ca-b990-bbac0f48895b'
+    const conversation: Conversation = { id, taskId: 'task', title: 'Codex task', titleLocked: true, agent: 'codex', workspacePath: '/work', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0 }
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'conversations.list') return [conversation]
+      if (method === 'conversations.continue') throw new RpcError('this conversation runs a task; go on from the task', -32000, 'task-conversation')
+      if (method === 'tasks.resumeChat') return { id: 'task', conversationId: id, status: 'running' }
+      if (method === 'conversations.send') return { ok: true }
+      return []
+    })
+    transport.mockResolvedValue(phone.connection)
+    try {
+      await session.connect(computer.key)
+      session.useSession.setState({ conversations: { [id]: conversation } })
+      session.setDraft(id, () => ({ text: 'Reply only with ANTUMI_TEST', images: [] }))
+      session.submitDraft(id)
+      if (supported) {
+        await vi.waitFor(() => expect(phone.call).toHaveBeenCalledWith('conversations.send', expect.objectContaining({ id, text: 'Reply only with ANTUMI_TEST' })))
+        expect(phone.call).toHaveBeenCalledWith('tasks.resumeChat', { id: 'task' })
+      } else {
+        await vi.waitFor(() => expect(session.useSession.getState().drafts[id]?.text).toBe('Reply only with ANTUMI_TEST'))
+        expect(phone.call).not.toHaveBeenCalledWith('conversations.send', expect.anything())
+      }
+      expect(phone.call).not.toHaveBeenCalledWith('conversations.continue', { id })
+    } finally {
+      await session.disconnect()
+    }
+  })
+})
+
+it('keeps an explicitly rejected message and its references when new images fill the input', async () => {
+  const phone = link()
+  phone.connection.welcome.access = 'operate'
+  phone.connection.welcome.features.push('chat-references')
+  const id = '21d98f36-e912-44ca-b990-bbac0f48895b'
+  const firstReply = deferred<never>()
+  const image = (n: number) => ({ id: n.toString(16).padStart(64, '0') + '.png', width: 2, height: 2 })
+  const original = { text: 'old.ts', images: [image(10)] }
+  const current = { text: 'new.ts', images: Array.from({ length: 10 }, (_, i) => image(i)) }
+  const reference = (text: string) => ({ start: 0, end: text.length, target: { kind: 'file' as const, path: '/work/' + text, relative: text } })
+  let sends = 0
+  phone.call.mockImplementation(async (method) => {
+    if (method !== 'conversations.send') return []
+    if (++sends === 1) return firstReply.promise
+    return { ok: true }
+  })
+  await session.boot()
+  session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+  transport.mockResolvedValue(phone.connection)
+  try {
+    await session.connect(computer.key)
+    session.setDraft(id, () => ({ ...original, references: [reference(original.text)] }))
+    session.submitDraft(id)
+    await vi.waitFor(() => expect(sends).toBe(1))
+    const ref = session.useSession.getState().deliveries[id]![0]!.ref
+    session.setDraft(id, () => ({ ...current, references: [reference(current.text)] }))
+    const { RpcError: LiveRpcError } = await import('@antumi/protocol')
+    const rejected = new LiveRpcError('session was gone', -32000, 'session-not-found')
+    firstReply.reject(rejected)
+    await vi.waitFor(() => expect(session.useSession.getState().deliveries[id]?.[0]).toMatchObject({
+      ...original, ref, references: [reference(original.text)], phase: 'failed', uncertain: false
+    }))
+    session.restoreDelivery(id, ref)
+    expect(session.useSession.getState().notice).toMatch(/Remove some images|移除部分图片/)
+    expect(session.useSession.getState().drafts[id]).toEqual({ ...current, references: [reference(current.text)] })
+    expect(session.useSession.getState().deliveries[id]).toHaveLength(1)
+    expect(sends).toBe(1)
+    session.setDraft(id, (draft) => ({ ...draft, images: draft.images.slice(1) }))
+    session.restoreDelivery(id, ref)
+    session.restoreDelivery(id, ref)
+    const refs = [reference(current.text), { ...reference(original.text), start: 7, end: 13 }]
+    expect(session.useSession.getState().drafts[id]).toEqual({ text: 'new.ts\nold.ts', images: [...current.images.slice(1), ...original.images], references: refs })
+    expect(session.useSession.getState().deliveries[id]).toEqual([])
+    expect(sends).toBe(1)
+    session.setDraftText(id, 'read new.ts\nold.ts')
+    session.submitDraft(id)
+    await vi.waitFor(() => expect(sends).toBe(2))
+    expect(phone.call).toHaveBeenLastCalledWith('conversations.send', expect.objectContaining({
+      text: 'read new.ts\nold.ts', images: [...current.images.slice(1), ...original.images].map(({ id }) => id),
+      references: refs.map(({ start, end, target }) => ({ start: start + 5, end: end + 5, target }))
+    }))
+  } finally {
+    await session.disconnect()
+  }
+})
+
+describe('task actions from the Android session', () => {
+  it.each([false, true])('does not retry through a legacy task path (safe feature=%s)', async (supported) => {
+    const phone = link()
+    phone.connection.welcome.access = 'operate'
+    if (supported) phone.connection.welcome.features.push('task-turn-retry')
+    const id = '21d98f36-e912-44ca-b990-bbac0f48895b'
+    const conversation: Conversation = { id, taskId: 'task', title: 'Task', titleLocked: true, agent: 'codex', workspacePath: '/work', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0 }
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+    transport.mockResolvedValue(phone.connection)
+    try {
+      await session.connect(computer.key)
+      session.useSession.setState({ conversations: { [id]: conversation } })
+      await session.retryTurn(id, 'stage', 'item')
+      const calls = phone.call.mock.calls.filter(([method]) => method === 'conversations.retryTurn')
+      expect(calls).toHaveLength(supported ? 1 : 0)
+    } finally {
+      await session.disconnect()
+    }
   })
 })
 

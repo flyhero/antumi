@@ -1,7 +1,7 @@
 import { t } from './i18n'
 import { MAX_WALLPAPER_BYTES, WallpaperAsset, WallpaperResult } from '../../shared/wallpaper'
 import { z } from 'zod'
-import { AgentKind, BookmarkFields, type PluginPageFiles } from '@antumi/protocol'
+import { AgentKind, BookmarkFields, type AgentPreviewRef, type PluginPageFiles } from '@antumi/protocol'
 import type { ActionableTarget, Notice } from './attention'
 import { ShortcutAction, type ShortcutSettings } from '../../shared/keyboard-shortcuts'
 import { BackendAccess, BackendLocationState, type BackendLocation } from '../../shared/backend-location'
@@ -24,6 +24,8 @@ declare global {
       wallpaperClear?(): Promise<unknown>
       visualizationCreate?(document: string): Promise<unknown>
       visualizationRemove?(url: string): Promise<unknown>
+      agentPreviewCreate?(reference: AgentPreviewRef): Promise<unknown>
+      agentPreviewRemove?(host: string): Promise<unknown>
       // A plugin page's files, served to its frame as antumi-plugin://<id>/<entry>; absent from an older main.
       pluginPageCreate?(files: PluginPageFiles): Promise<unknown>
       pluginPageRemove?(url: string): Promise<unknown>

@@ -98,9 +98,18 @@ export function uuidV4(random: RandomBytes): string {
 }
 
 // What a failed request tells the user.
-export function failureText(error: Error): string {
+export function failureText(error: Error, resumingTask: boolean = false): string {
   if (error instanceof RpcError && error.reason === 'chat-request-gone') return say('request_gone')
   if (error instanceof RpcError && error.reason === 'mobile-not-allowed') return say('view_only')
+  if (resumingTask && error instanceof RpcError) {
+    switch (error.reason) {
+      case 'abandoned': return say('task_status_abandoned')
+      case 'blocked': return say('needs_dependencies')
+      case 'missing-repo': return say('needs_repo')
+      case 'missing-agent': return say('needs_agent')
+      case 'task-not-found': return say('task_gone')
+    }
+  }
   return say('error', error.message)
 }
 
@@ -1095,10 +1104,21 @@ export class Session {
     }
     const previous = this.outgoing.get(id) ?? Promise.resolve()
     const delivery: Promise<void> = previous.then(async () => {
+      let preparingTask = false
       try {
         if (rpc === null || this.rpc !== rpc) throw new Error(say('offline'))
         const conversation = this.conversations.get(id)
-        if (conversation !== undefined && conversation.sessionId === null) {
+        const taskId = conversation?.taskId
+        if (taskId && (conversation.sessionId === null || this.tasks.get(taskId)?.status !== 'running')) {
+          if (this.welcome === null || this.welcome.features.indexOf('mobile-task-chat-resume') < 0) {
+            update('notSent', say('task_chat_resume_unsupported'))
+            return
+          }
+          preparingTask = true
+          const resumed = await rpc.call('tasks.resumeChat', { id: taskId })
+          if (this.rpc !== rpc) throw new Error(say('offline'))
+          this.keepTask(resumed)
+        } else if (conversation !== undefined && conversation.sessionId === null) {
           const continued = parseConversation(await rpc.call('conversations.continue', { id: id }))
           if (continued !== null) {
             this.conversations.set(id, continued)
@@ -1106,10 +1126,11 @@ export class Session {
           }
         }
         if (this.rpc !== rpc) throw new Error(say('offline'))
+        preparingTask = false
         await rpc.call('conversations.send', { id: id, ref: message.ref, text: message.text, images: message.images.map((image: ChatImage) => image.id), queue: true })
         update('sent', null)
       } catch (error) {
-        update('failed', failureText(asError(error)))
+        update(preparingTask ? 'notSent' : 'failed', failureText(asError(error), preparingTask))
       }
     }).finally(() => {
       if (this.outgoing.get(id) === delivery) this.outgoing.delete(id)
@@ -1120,7 +1141,7 @@ export class Session {
   // A failed message goes back to the input, and off the list.
   takeBack(id: string, ref: string): Delivery | null {
     const messages = this.deliveries.get(id) ?? []
-    const message = messages.find((each: Delivery) => each.ref === ref && each.phase === 'failed')
+    const message = messages.find((each: Delivery) => each.ref === ref && (each.phase === 'failed' || each.phase === 'notSent'))
     if (message === undefined) return null
     const left = messages.filter((each: Delivery) => each.ref !== ref)
     if (left.length > 0) this.deliveries.set(id, left)

@@ -22,6 +22,7 @@ import { InstalledAgentsSettings } from './InstalledAgentsSettings'
 import { TitleNamingSettings } from './TitleNamingSettings'
 import { AutoArchiveSettings } from './AutoArchiveSettings'
 import { WorktreeCleanSettings } from './WorktreeCleanSettings'
+import { WorktreeRootSettings } from './WorktreeRootSettings'
 import { PullRequestSettings } from './PullRequestSettings'
 import { agentLabel, agoText } from '../labels'
 import { appVersion, canNotify, canShowIsland, canShowRequestPopup } from '../desktop-bridge'
@@ -37,6 +38,7 @@ import {
   FolderIcon,
   GaugeIcon,
   GlobeIcon,
+  MegaphoneIcon,
   ArrowUpIcon,
   PlugIcon,
   CloudIcon,
@@ -440,6 +442,7 @@ function ConversationGeneralSettings() {
       )}
       <TitleNamingSettings />
       <AutoArchiveSettings />
+      <WorktreeRootSettings />
       <WorktreeCleanSettings />
       <PullRequestSettings />
       <TranslationRows />
@@ -704,7 +707,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
     title: t('SupportSettings.title'),
     description: t('SupportSettings.description'),
     keywords: [t('ProjectStar.title'), t('SupportSettings.share'), t('SupportSettings.copyShare'), t('SettingsPage.projectWebsite'), t('SupportSettings.feedback'), t('SupportSettings.community'), 'star', 'GitHub', 'share', 'feedback', 'support', 'community', 'issues'],
-    Icon: ChatIcon,
+    Icon: MegaphoneIcon,
     Body: SupportSettings
   },
   {

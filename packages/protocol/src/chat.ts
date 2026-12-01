@@ -63,6 +63,10 @@ export const ChatSettings = z.object({
   // days on when they provably hold nothing: no change, no commit only they hold, no ignored file
   // setup would not make again. Branches stay. null is off. Older cores omit it.
   worktreeCleanDays: z.number().int().min(1).max(365).nullable().optional(),
+  // The folder new worktrees are laid out under; null is the default under Antumi's home
+  // (system.hello's worktreesDefault). Ones laid out before a change stay where they are. Nullable
+  // so a client can go back to the default through a partial update. Older cores omit it.
+  worktreeRoot: z.string().trim().min(1).max(4096).nullable().optional(),
   // Whether core asks limitreset.net, hourly, about the resets agents' services announce for
   // everyone (AgentUsage.globalResets). Older cores omit it.
   resetAnnouncements: z.boolean().optional(),
@@ -176,8 +180,10 @@ export type ChatModel = z.infer<typeof ChatModel>
 export const ChatCommand = z.object({
   name: z.string(),
   description: z.string(),
-  // What the command takes after its name ("[branch]"), or null when it takes nothing.
+  // A display hint for what goes after its name, such as "[branch]".
   argumentHint: z.string().nullable(),
+  // The driver's argument restriction, independent of the hint it displays.
+  argumentMode: z.enum(['none', 'single', 'any']).optional(),
   // A command of its own, or one of its skills. Older cores leave it out.
   kind: z.enum(['command', 'skill']).optional()
 })
@@ -214,7 +220,12 @@ export type ChatImage = z.infer<typeof ChatImage>
 
 // A message waiting for the turn to end, in the order the user wrote them; held after an
 // interrupted or failed turn until the user sends or drops it. ref names the user item it becomes.
-export const ChatQueued = z.object({ ref: z.string(), text: z.string(), held: z.boolean(), images: z.array(ChatImage).default([]), references: z.array(ChatReference).optional() })
+export const ChatQueued = z.object({
+  ref: z.string(), text: z.string(), held: z.boolean(), images: z.array(ChatImage).default([]),
+  references: z.array(ChatReference).optional(), deliveryAttempt: z.string().uuid().optional(),
+  // A core-added note may hide the user-supplied reference or quote that made this a literal prompt.
+  literalSlashPrompt: z.boolean().optional()
+})
 export type ChatQueued = z.infer<typeof ChatQueued>
 
 // waiting: for the limit to lift, or for the user · retrying: the continue message is going out
@@ -337,7 +348,8 @@ export const ChatItem = z.discriminatedUnion('kind', [
       kind: z.literal('retryTurn'),
       userItemId: z.string(),
       // The turn is still running, silent: retrying stops it first.
-      stop: z.boolean().optional()
+      stop: z.boolean().optional(),
+      sync: z.boolean().optional()
     }).nullable().optional()
   }),
   // The turn before it (turn:<ref> for limit:<ref>) failed because the account's usage limit was

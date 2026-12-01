@@ -214,6 +214,14 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
         steps.push(`task.start ${JSON.stringify(params)}`)
         return task({ ...tasks[0]!, status: 'running', conversationId: ID })
       },
+      'tasks.resumeChat': ({ id }) => {
+        steps.push(`task.resume ${id}`)
+        const current = tasks.find((each) => each.id === id)!
+        if (current.status === 'abandoned') throw new Rejection('abandoned')
+        held = conversation({ ...held, sessionId: 'session-2' })
+        computer.server.broadcast('conversations.changed', { conversation: held })
+        return task({ ...current, status: 'running' })
+      },
       'tasks.move': (params) => {
         steps.push(`task.move ${JSON.stringify(params)}`)
         return task({ ...tasks[0]!, status: 'done' })
@@ -250,7 +258,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
         return { data: Buffer.from(PICTURE.subarray(offset, offset + length)).toString('base64') }
       }
     }
-    computer = await startComputer(implemented)
+    computer = await startComputer(implemented, null, ['mobile-task-chat-resume'])
   })
 
   afterEach(async () => {
@@ -328,6 +336,32 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     // Not implemented in this test computer: core refuses, and the user is told.
     await phone.interrupt(ID)
     expect(phone.notice).toMatch(/^出错了：/)
+  })
+
+  it.each([
+    { status: 'running', sessionId: null, expected: ['task.resume task-1', `send ${ID}`] },
+    { status: 'review', sessionId: 'session-1', expected: ['task.resume task-1', `send ${ID}`] },
+    { status: 'running', sessionId: 'session-1', expected: [`send ${ID}`] },
+    { status: 'abandoned', sessionId: null, expected: ['task.resume task-1'] }
+  ] as const)('sends to a $status task with session $sessionId', async ({ status, sessionId, expected }) => {
+    tasks[0] = task({ status, conversationId: ID })
+    held = conversation({ taskId: tasks[0].id, sessionId })
+    const phone = session()
+    await paired(phone)
+    await until(() => phone.tasks.get(tasks[0]!.id))
+    const images = [{ id: PICTURE_ID, width: 640, height: 480 }]
+    phone.submit(ID, 'go on', images)
+    const message = phone.chatItems(ID).at(-1)!
+    const phase = status === 'abandoned' ? 'notSent' : 'sent'
+    await until(() => phone.delivery(ID, message.id)?.phase === phase ? true : undefined)
+    expect(steps).toEqual(expected)
+    if (status === 'abandoned') {
+      expect(phone.delivery(ID, message.id)?.error).toBe(STRINGS.get('task_status_abandoned'))
+      expect(phone.takeBack(ID, message.id.slice(2))).toMatchObject({ text: 'go on', images })
+    } else {
+      expect(sent[0]).toMatchObject({ id: ID, text: 'go on', images: [PICTURE_ID], queue: true })
+      expect(phone.tasks.get(tasks[0].id)?.status).toBe('running')
+    }
   })
 
   it('goes offline when the network drops, comes back by itself, and stops when revoked', async () => {

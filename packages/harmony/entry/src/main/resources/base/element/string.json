@@ -161,6 +161,14 @@
       "value": "发送未确认，请先检查聊天记录再重发"
     },
     {
+      "name": "message_not_sent",
+      "value": "未发送"
+    },
+    {
+      "name": "task_chat_resume_unsupported",
+      "value": "当前电脑端版本无法从手机恢复任务会话"
+    },
+    {
       "name": "message_sending",
       "value": "发送中…"
     },

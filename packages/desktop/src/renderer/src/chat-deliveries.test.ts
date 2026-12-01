@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RpcError, type ChatImage, type ChatItem, type ChatReference } from '@antumi/protocol'
-import { acknowledgeChatDeliveries, deliverChatMessage, discardChatDelivery, keepChatDelivery, restoredChatDeliveries, useChatDeliveries, withChatDeliveries } from './chat-deliveries'
+import { acknowledgeChatDeliveries, deliverChatMessage, discardChatDelivery, forgetChatDelivery, keepChatDelivery, restoredChatDeliveries, useChatDeliveries, withChatDeliveries } from './chat-deliveries'
 
 const id = 'conversation'
 const ref = '11111111-1111-4111-8111-111111111111'
@@ -72,22 +72,39 @@ describe('chat delivery', () => {
 
   it('preserves uncertain messages and their attachments across a reload', async () => {
     keepChatDelivery(id, message)
-    await deliverChatMessage(id, ref, async () => { throw new RpcError('lost reply', -32000, 'delivery-uncertain') })
+    await deliverChatMessage(id, ref, async (_message, submitting) => {
+      submitting()
+      throw new RpcError('lost reply', -32000, 'delivery-uncertain')
+    })
     expect(current()[0]).toMatchObject({ ...message, phase: 'failed', uncertain: true })
     const restored = restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))
     expect(restored[id]?.[0]).toMatchObject({ ...message, phase: 'failed', uncertain: true })
   })
 
-  it('lets a user remove a failed local record without affecting pending messages or another conversation', async () => {
+  it('keeps an unconfirmed record available for sync without affecting another conversation', async () => {
     keepChatDelivery(id, message)
     keepChatDelivery('other', message)
     discardChatDelivery(id, ref)
     expect(current()).toHaveLength(1)
-    await deliverChatMessage(id, ref, async () => { throw new RpcError('lost reply', -32000, 'delivery-uncertain') })
+    await deliverChatMessage(id, ref, async (_message, submitting) => {
+      submitting()
+      throw new RpcError('lost reply', -32000, 'delivery-uncertain')
+    })
     discardChatDelivery(id, ref)
-    expect(current()).toEqual([])
+    expect(current()).toMatchObject([{ ref, phase: 'failed', uncertain: true }])
     expect(useChatDeliveries.getState().other).toHaveLength(1)
-    expect(restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))[id]).toEqual([])
+    expect(restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))[id]).toMatchObject([{ ref, uncertain: true }])
+  })
+
+  it('lets the user remove an unconfirmed record that sync cannot settle', async () => {
+    keepChatDelivery(id, message)
+    await deliverChatMessage(id, ref, async (_message, submitting) => {
+      submitting()
+      throw new Error('connection lost')
+    })
+    expect(current()).toMatchObject([{ ref, phase: 'failed', uncertain: true }])
+    forgetChatDelivery(id, ref)
+    expect(current()).toEqual([])
   })
 
   it('retries the same snapshot once, without adding a bubble or touching a new draft', async () => {
@@ -100,7 +117,7 @@ describe('chat delivery', () => {
     expect(current()).toHaveLength(1)
     expect(current()[0]).toMatchObject({ ref, phase: 'sending', error: null })
     await Promise.resolve()
-    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(message))
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(message), expect.any(Function))
     pending.resolve()
     await retry
     acknowledgeChatDeliveries(id, [confirmed])
@@ -113,10 +130,26 @@ describe('chat delivery', () => {
     expect(withChatDeliveries([later], current()).map((item) => item.id)).toEqual([`u:${ref}`, 'u:later'])
   })
 
-  it('restores interrupted delivery for manual retry and waits for confirmed history', async () => {
+  it('requires reconciliation after a reload during the retry of a known failure', async () => {
+    keepChatDelivery(id, message)
+    await deliverChatMessage(id, ref, async () => { throw new Error('offline') })
+    const pending = Promise.withResolvers<void>()
+    const retry = deliverChatMessage(id, ref, async (_message, submitting) => {
+      submitting()
+      await pending.promise
+    })
+    await Promise.resolve()
+    const restored = restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))
+    pending.resolve()
+    await retry
+    expect(restored[id]?.[0]).toMatchObject({ ...message, phase: 'failed', uncertain: true })
+  })
+
+  it('restores a message stopped before submission for manual retry', async () => {
     keepChatDelivery(id, message)
     const restored = restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))
-    expect(restored[id]?.[0]).toMatchObject({ ...message, phase: 'failed' })
+    expect(restored[id]?.[0]).toMatchObject({ ...message, phase: 'failed', uncertain: false })
+    useChatDeliveries.setState(restored, true)
     await deliverChatMessage(id, ref, async () => {})
     expect(restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))[id]?.[0]?.phase).toBe('sent')
     expect(restoredChatDeliveries('{')).toEqual({})

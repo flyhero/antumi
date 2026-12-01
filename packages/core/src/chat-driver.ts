@@ -1,26 +1,31 @@
-import type { ChatReference, ChatQueued, FileRewind, ChatDecision, ChatImage, ChatItem, ChatModel, ChatOption, ChatPermissionMode, ChatTurnActivity, KnowledgeBase } from '@antumi/protocol'
+import { hasLeadingChatReference, parseQuotes, type ChatReference, type ChatQueued, type FileRewind, type ChatDecision, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type ChatTurnActivity, type KnowledgeBase } from '@antumi/protocol'
 import type { AttachmentFile } from './attachment-store'
 import type { ChatItems } from './chat-items'
 import type { UsageReport } from './usage-source'
 import type { AgentMcpServer, McpServer } from './agent-command'
+
+export function isLiteralSlashPrompt(text: string, references?: readonly ChatReference[]): boolean {
+  return hasLeadingChatReference(text, references) || parseQuotes(text).quotes.length > 0
+}
 
 // What happened in a chat stage, in order: a frame from the agent or to it, a note Antumi made,
 // the process ending. A stage's log holds these, and replaying them rebuilds the stage.
 export type ChatRecord =
   | { dir: 'receipt'; at: number; ref: string }
   | { dir: 'undelivered'; at: number; ref: string }
+  | { dir: 'retry'; at: number; noticeId: string; ref: string }
   | { dir: 'in'; at: number; frame: unknown }
   // ref names the item an outgoing user message becomes, images what it showed the agent.
   // strict: a message for the running turn alone (ChatHost.steerInto): an agent that refuses it
   // drops it, saying so in a notice named `steer-refused:<ref>`, rather than keep it for the next turn.
-  | { dir: 'out'; at: number; frame: unknown; ref?: string; images?: ChatImage[]; references?: ChatReference[]; strict?: boolean }
+  | { dir: 'out'; at: number; frame: unknown; ref?: string; images?: ChatImage[]; references?: ChatReference[]; strict?: boolean; deliveryAttempt?: string; literalSlashPrompt?: boolean }
   | {
       dir: 'note'
       at: number
       level: 'info' | 'warning' | 'error'
       text: string
       id?: string
-      action?: { kind: 'retryTurn'; userItemId: string; stop?: boolean } | null
+      action?: { kind: 'retryTurn'; userItemId: string; stop?: boolean; sync?: boolean } | null
     }
   // The user switched an option; an agent that takes options per turn applies it from here.
   | { dir: 'option'; at: number; option: ChatOption; value: string }
@@ -28,7 +33,7 @@ export type ChatRecord =
   // that one, or with release lets a held one go; text null alone drops them all.
   // before restores a failed send to its original position without clearing the queue; move
   // reorders without releasing it.
-  | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down' }
+  | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down'; edit?: boolean; deliveryAttempt?: string; literalSlashPrompt?: boolean }
   | { dir: 'exit'; at: number; code: number | null; stderr: string }
   // An item as another record showed it: a session run outside Antumi, imported.
   | { dir: 'item'; at: number; item: ChatItem }
@@ -154,9 +159,9 @@ export interface ChatDriver {
   activeTurnRef?(): string | null
   providerSessionId(): string | null
   // Frames for the user's actions; each throws a Rejection when the stage cannot take it now.
-  send(text: string, images?: readonly ChatImageFile[]): ChatOutgoing
+  send(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing
   // A message into the running turn, for an agent that takes one (canSteer); a Rejection otherwise.
-  steer(text: string, images?: readonly ChatImageFile[]): ChatOutgoing
+  steer(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing
   canSteer(): boolean
   respond(requestId: string, answer: ChatAnswer): unknown[]
   // A question the agent asked in passing, which nothing waits on: answered by a message rather

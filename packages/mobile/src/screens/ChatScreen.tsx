@@ -5,7 +5,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as ImagePicker from 'expo-image-picker'
 import { ArrowUp, ChevronDown, MessageSquare, Plus, SlidersHorizontal, Square, X } from 'lucide-react-native'
-import { chatItemKey, conversationAsking, conversationWaiting, conversationWorking, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
+import { MAX_CHAT_IMAGES, chatItemKey, conversationAsking, conversationWaiting, conversationWorking, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
   ApprovalDock, AssistantText, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, TodosCard, ToolGroup, TurnEnd, TurnHead, UsageLimitLine, UserMessage,
   WorkingLine, type Approval, type Question, type Tool
@@ -17,7 +17,7 @@ import { ProviderChoice, useStartOptions } from '../components/pickers'
 import { switchProvider } from '../session'
 import { agentName, effortName, modeName, where } from '../labels'
 import { pop, push, useNavigation } from '../navigation'
-import { canHandOff, canOperate, cancelQueued, EMPTY_DRAFT, interrupt, loadOlder, releaseQueued, restoreDelivery, submitDraft, setDraft, setOption, unwatch, uploadImage, useSession, viewsOnly, watch } from '../session'
+import { canHandOff, canOperate, cancelQueued, EMPTY_DRAFT, interrupt, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadImage, useSession, viewsOnly, watch } from '../session'
 import { withDeliveries } from '../chat-deliveries'
 import { showingConversation } from '../push'
 import { radius, space, type, useTheme } from '../theme'
@@ -122,12 +122,12 @@ function DeliveryMessage({ item, conversation }: { item: Extract<ChatItem, { kin
         <View style={styles.deliveryStatus}>
           {delivery.phase === 'sending' ? <ActivityIndicator size="small" color={theme.textMuted} /> : null}
           <Text style={[type.caption, styles.statusText, { color: delivery.phase === 'failed' ? theme.danger : theme.textMuted }]}>
-            {t(delivery.phase === 'sending' ? 'messageSending' : delivery.phase === 'sent' ? 'messageSent' : 'messageFailed')}
+            {t(delivery.phase === 'sending' ? 'messageSending' : delivery.phase === 'sent' ? 'messageSent' : delivery.uncertain ? 'messageFailed' : 'messageNotSent')}
             {delivery.error ? ` · ${delivery.error}` : ''}
           </Text>
-          {delivery.phase === 'failed' && canOperate() ? <Pressable accessibilityRole="button" onPress={() => restoreDelivery(conversation.id, delivery.ref)}><Text style={[type.caption, { color: theme.accent }]}>{t('restoreMessage')}</Text></Pressable> : null}
+          {delivery.phase === 'failed' && canOperate() ? <Pressable accessibilityRole="button" onPress={() => delivery.uncertain ? void synchronizeDelivery(conversation.id, delivery.ref) : restoreDelivery(conversation.id, delivery.ref)}><Text style={[type.caption, { color: theme.accent }]}>{t(delivery.uncertain ? 'syncDelivery' : 'restoreMessage')}</Text></Pressable> : null}
         </View>
-      ) : item.delivery === 'undelivered' ? <Text style={[type.caption, { color: theme.danger, textAlign: 'right' }]}>{t('messageFailed')}</Text> : null}
+      ) : item.delivery === 'undelivered' ? <Text style={[type.caption, { color: theme.danger, textAlign: 'right' }]}>{t('messageNotSent')}</Text> : null}
     </View>
   )
 }
@@ -192,7 +192,7 @@ function Composer({ conversation, state, onOptions }: { conversation: Conversati
   // Over the keyboard, the navigation bar's inset is the keyboard's own.
   const keyboardOpen = useKeyboardState((state) => state.isVisible)
   const { text, images } = useSession((s) => s.drafts[conversation.id]) ?? EMPTY_DRAFT
-  const setText = (next: string) => setDraft(conversation.id, (draft) => ({ ...draft, text: next }))
+  const setText = (next: string) => setDraftText(conversation.id, next)
   const [uploading, setUploading] = useState(false)
   // Only background work left running: the turn is over and a message starts the next one.
   const running = conversationWorking(conversation) && !conversation.chat?.betweenTurns
@@ -206,7 +206,8 @@ function Composer({ conversation, state, onOptions }: { conversation: Conversati
     setUploading(true)
     const uploaded = await uploadImage(asset.base64)
     setUploading(false)
-    if (uploaded) setDraft(conversation.id, (draft) => ({ ...draft, images: [...draft.images, { id: uploaded, width: asset.width, height: asset.height }] }))
+    if (uploaded) setDraft(conversation.id, (draft) => draft.images.length >= MAX_CHAT_IMAGES || draft.images.some((image) => image.id === uploaded)
+      ? draft : { ...draft, images: [...draft.images, { id: uploaded, width: asset.width, height: asset.height }] })
   }
   const submit = () => {
     if (empty) return
@@ -238,7 +239,7 @@ function Composer({ conversation, state, onOptions }: { conversation: Conversati
           multiline
         />
         <View style={styles.composerBar}>
-          <Pressable accessibilityLabel={t('addImage')} onPress={() => void pickImage()} style={({ pressed }) => [styles.round, { backgroundColor: theme.raised, opacity: pressed ? 0.7 : 1 }]}>
+          <Pressable accessibilityLabel={t('addImage')} disabled={uploading || images.length >= MAX_CHAT_IMAGES} onPress={() => void pickImage()} style={({ pressed }) => [styles.round, { backgroundColor: theme.raised, opacity: images.length >= MAX_CHAT_IMAGES ? 0.5 : pressed ? 0.7 : 1 }]}>
             <Plus size={19} color={theme.text} />
           </Pressable>
           {state ? (

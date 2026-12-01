@@ -407,8 +407,8 @@ struct ChatPage {
         Row({ space: Space.sm }) {
           Text(this.deliveryText(this.delivery(item)!))
             .fontSize(12)
-            .fontColor(this.delivery(item)!.phase === 'failed' ? this.colors.danger : this.colors.textMuted)
-          if (this.delivery(item)!.phase === 'failed' && this.operate()) {
+            .fontColor(this.deliveryFailed(this.delivery(item)!) ? this.colors.danger : this.colors.textMuted)
+          if (this.deliveryFailed(this.delivery(item)!) && this.operate()) {
             Text($r('app.string.restore_message'))
               .fontSize(12)
               .fontColor(this.colors.accent)
@@ -435,8 +435,13 @@ struct ChatPage {
     return this.live().delivery(this.conversationId, item.id);
   }
 
+  private deliveryFailed(delivery: Delivery): boolean {
+    return delivery.phase === 'failed' || delivery.phase === 'notSent';
+  }
+
   private deliveryText(delivery: Delivery): string {
-    const phase = delivery.phase === 'sending' ? say('message_sending') : delivery.phase === 'sent' ? say('message_sent') : say('message_failed');
+    const phase = delivery.phase === 'sending' ? say('message_sending') : delivery.phase === 'sent' ? say('message_sent') :
+      delivery.phase === 'notSent' ? say('message_not_sent') : say('message_failed');
     return delivery.error !== null ? `${phase} · ${delivery.error}` : phase;
   }
 

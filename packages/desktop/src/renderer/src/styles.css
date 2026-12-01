@@ -979,6 +979,11 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 .quick-model .chat-picker { max-width: 360px; }
 .settings-note { margin: 0; padding: 4px 0 14px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 .settings-note.warning { color: var(--warning); }
+.settings-note.danger { color: var(--danger); }
+
+/* Where new worktrees go: the path on a line of its own, under what the row says of it. */
+.worktree-root-path { display: block; margin-top: 2px; color: var(--text); overflow-wrap: anywhere; }
+.worktree-root-actions { display: inline-flex; gap: 8px; }
 
 /* What the user put away: a word beside its title, and where its input was, the way back. */
 .archived-tag { flex-shrink: 0; padding: 0 6px; border-radius: 999px; background: var(--fill-2); color: var(--text-muted); font-size: 12px; font-weight: 400; }
@@ -7146,16 +7151,20 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-assistant:hover > .chat-message-actions,
 .chat-entry:hover > .chat-message-actions,
 .chat-message-actions:focus-within { opacity: 1; }
-/* The time and the copy button show together, on hover, as a reply's actions do. */
-.chat-user-footer { display: flex; align-items: center; justify-content: flex-end; gap: 4px; height: 22px; margin-top: 4px; opacity: 0; transition: opacity 0.12s; }
-.chat-entry:hover > .chat-user-footer,
-.chat-user-footer:focus-within { opacity: 1; }
+/* A message's actions show on hover, as a reply's do; a retry it is waiting on stays in view. */
+.chat-user-footer { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-height: 22px; margin-top: 4px; }
+.chat-user-secondary-actions { display: flex; align-items: center; gap: 4px; opacity: 0; transition: opacity 0.12s; }
+.chat-entry:hover > .chat-user-footer .chat-user-secondary-actions,
+.chat-user-footer:focus-within .chat-user-secondary-actions { opacity: 1; }
 .chat-user-delivery { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 0; margin-top: 4px; font-size: var(--chat-font-small); color: var(--text-3); }
 .chat-user-delivery-row { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px; min-height: 22px; max-width: 100%; }
 .chat-user-delivery[data-failed] .chat-user-delivery-label { color: var(--danger); }
 .chat-user-delivery[data-uncertain] .chat-user-delivery-label { color: var(--warning); }
 .chat-user-delivery .link-button { flex-shrink: 0; margin: 0; font: inherit; white-space: nowrap; text-decoration: none; }
 .chat-user-delivery .link-button:hover { text-decoration: underline; }
+.chat-user-footer .link-button:focus-visible,
+.chat-user-delivery .link-button:focus-visible,
+.chat-queued-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .chat-user-delivery .chat-user-delivery-secondary { color: var(--text-muted); }
 .chat-user-delivery-details { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; width: fit-content; max-width: min(100%, 560px); padding: 8px 12px; border-radius: var(--radius-sm); background: var(--fill); color: var(--text-muted); text-align: left; }
 .chat-user-delivery-details p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -7914,7 +7923,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-divider::before,
 .chat-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .chat-notice[data-level='error'] { color: var(--danger); }
-.chat-initial-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chat-initial-error { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .chat-initial-error .button { flex-shrink: 0; }
 
 /* While the chat is read: rows in the shape of messages and replies. */
@@ -9034,6 +9043,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-queued-actions { flex: none; display: flex; gap: 2px; }
 .chat-queued-action { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-muted); cursor: pointer; }
 .chat-queued-action:hover:not(:disabled), .chat-queued-action:focus-visible { background: var(--fill-2); color: var(--text); }
+.chat-queued-recover { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-queued-action:disabled { opacity: .35; cursor: default; }
 .chat-queued-action svg { width: 14px; height: 14px; }
 .chat-queue .link-button { margin-left: 0; }

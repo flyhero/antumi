@@ -55,6 +55,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'tasks.create': 'operate',
   // In the mode the task keeps, as a start from its details on the computer.
   'tasks.start': 'operate',
+  'tasks.resumeChat': 'operate',
   // Only ever to done (manualMoves).
   'tasks.move': 'operate',
   'tasks.cancel': 'operate',

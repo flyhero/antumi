@@ -133,6 +133,24 @@ export const MESSAGES = {
   "ChatDelivery.details": { zh: "查看详情", en: "View details" },
   "ChatDelivery.hideDetails": { zh: "收起详情", en: "Hide details" },
   "ChatDelivery.uncertain": { zh: "提交结果待确认，消息可能已经送达。请先检查本轮输出，再决定是否重新发送。", en: "Delivery is unconfirmed; the message may have reached the agent. Check this turn before sending it again." },
+  "ChatDelivery.editAndSend": { zh: "编辑后发送", en: "Edit to send" },
+  "ChatDelivery.editImagesFull": {
+    "zh": "当前草稿没有足够的图片位置。移除几张图片或发出当前草稿后，可继续编辑原消息。",
+    "en": "There is not enough room for the images in this draft. Remove some images or send this draft before editing the original message."
+  },
+  "ChatDelivery.editStorageUnavailable": {
+    "zh": "无法保存编辑草稿，已保留原消息。",
+    "en": "The draft could not be saved. The original message was kept."
+  },
+  "ChatDelivery.recoverQueuedEdit": {
+    "zh": "恢复排队编辑：{message}",
+    "en": "Recover queued edit: {message}"
+  },
+  "ChatDelivery.unlockInput": {
+    "zh": "解除输入锁定",
+    "en": "Unlock input"
+  },
+  "ChatDelivery.syncStatus": { zh: "同步发送状态", en: "Sync delivery status" },
   "ChatDelivery.restoreInput": { zh: "恢复到输入框", en: "Restore to input" },
   "ChatDelivery.removeLocal": { zh: "移除本地记录", en: "Remove local record" },
   "ChatDelivery.removeLocalHint": { zh: "仅移除这条本地发送记录，不会停止或撤销 Agent 的执行", en: "Only removes this local delivery record; it does not stop or undo the agent's work." },
@@ -141,6 +159,8 @@ export const MESSAGES = {
   "ChatDelivery.failed": { zh: "发送失败：{reason}", en: "Send failed: {reason}" },
   "ChatDelivery.notSent": { zh: "消息未发送，请重试", en: "Message not sent. Try again." },
   "ChatDelivery.requiresNewerCore": { zh: "当前后台版本不支持安全重试，请更新后台", en: "Update the backend to retry this message safely." },
+  "ChatDelivery.taskRetryUpgrade": { zh: "请在任务页的输入框发送新消息，或更新后台后重试此回合。", en: "Send a new message from the task page, or update the backend to retry this turn." },
+  "ChatDelivery.taskRetrySyncUpgrade": { zh: "请在任务页查看回合输出，或更新后台后同步重试状态。", en: "Check the turn output on the task page, or update the backend to sync retry status." },
   "SourceAutomation.flow": {"zh": "自动化流程", "en": "Automation workflow"},
   "SourceAutomation.analyze": {"zh": "分析事项", "en": "Analyze issue"},
   "SourceTaskDraft.review": {"zh": "查看任务草稿", "en": "Review task draft"},
@@ -350,6 +370,9 @@ export const MESSAGES = {
   "ChatVisualization.expand": {"zh": "展开", "en": "Expand"},
   "ChatVisualization.collapse": {"zh": "收起", "en": "Collapse"},
   "ChatVisualization.unavailable": {"zh": "无法加载预览：文件不存在、超出会话目录或无法读取。", "en": "Preview unavailable: the file is missing, outside this conversation's folders, or unreadable."},
+  "ChatPreview.outside": {"zh": "此文件位于会话目录之外。", "en": "This file is outside the conversation’s folders."},
+  "ChatPreview.allowFile": {"zh": "允许预览此文件", "en": "Allow preview of this file"},
+  "ChatPreview.confirmFile": {"zh": "允许此会话预览这个文件？\n\n{path}", "en": "Allow this conversation to preview this file?\n\n{path}"},
   "ChatVisualization.timeout": {"zh": "预览加载超时，可以重新加载。", "en": "The preview took too long to load. Try reloading."},
   "ChatVisualization.runtimeError": {"zh": "预览运行时出错，可以重新加载。", "en": "The preview encountered an error. Try reloading."},
   "ChatVisualization.upgrade": {"zh": "当前 core 不支持交互预览，请更新后重试。", "en": "This core does not support interactive previews. Update it and try again."},
@@ -11456,6 +11479,13 @@ export const MESSAGES = {
     "zh": "项目有未提交的改动，先提交再派 worktree 委派",
     "en": "The project has uncommitted changes; commit before delegating in a worktree"
   },
+  "labels.worktreeRootNotAbsolute": {"zh": "worktree 存放位置要写绝对路径", "en": "The worktree location must be an absolute path"},
+  "labels.worktreeRootNotDirectory": {"zh": "worktree 存放位置不是文件夹", "en": "The worktree location is not a folder"},
+  "labels.worktreeRootInHome": {"zh": "worktree 不能放在 Antumi 的数据目录里", "en": "Worktrees cannot go inside Antumi’s data folder"},
+  "labels.worktreeRootInGit": {"zh": "worktree 不能放在 Git 仓库里，否则仓库会多出未跟踪的目录", "en": "Worktrees cannot go inside a Git repository, where they would show up as untracked folders"},
+  "labels.worktreeRootUnwritable": {"zh": "无法创建或写入这个文件夹", "en": "This folder cannot be created or written to"},
+  "labels.worktreeRootUnavailable": {"zh": "worktree 存放位置不可用，请确认磁盘已连接，或在设置里换一个位置", "en": "The worktree location is unavailable. Check that its disk is connected, or pick another location in Settings"},
+  "labels.worktreeRootUnsupported": {"zh": "这个 core 不支持更改 worktree 存放位置", "en": "This core cannot change where worktrees go"},
   "labels.delegationWorktreeUnavailable": {
     "zh": "这个 core 不支持 worktree 委派",
     "en": "This core cannot lay out worktrees for delegations"
@@ -13674,6 +13704,12 @@ export const MESSAGES = {
   "WorktreeCleanSettings.description": {"zh": "已归档、已删除的会话和已删除任务的 worktree，到期后自动清理。有未提交的改动、只在那里的提交，或你自己放的被忽略文件时会保留。分支始终保留。", "en": "Worktrees of archived or deleted conversations and of deleted tasks are cleaned up once due. One with uncommitted changes, commits found nowhere else, or ignored files of your own is kept. Branches always stay."},
   "WorktreeCleanSettings.after": {"zh": "清理时间", "en": "Clean up after"},
   "WorktreeCleanSettings.days": {"zh": "{each} 天后", "en": "after {each} {each, plural, one {day} other {days}}"},
+  "WorktreeRootSettings.label": {"zh": "worktree 存放位置", "en": "Worktree location"},
+  "WorktreeRootSettings.description": {"zh": "只影响之后新建的 worktree，已有的留在原处，照常在 worktree 页面管理和自动清理。", "en": "Only worktrees created from now on go here. Existing ones stay where they are and are still managed and cleaned up as before."},
+  "WorktreeRootSettings.default": {"zh": "默认位置", "en": "Default location"},
+  "WorktreeRootSettings.defaultSuffix": {"zh": "（默认）", "en": " (default)"},
+  "WorktreeRootSettings.choose": {"zh": "选择文件夹", "en": "Choose folder"},
+  "WorktreeRootSettings.reset": {"zh": "恢复默认", "en": "Restore default"},
   "PullRequest.create": {"zh": "创建 PR", "en": "Create PR"},
   "PullRequest.view": {"zh": "查看 PR", "en": "View PR"},
   "PullRequest.viewNumber": {"zh": "查看 PR #{number}", "en": "View PR #{number}"},

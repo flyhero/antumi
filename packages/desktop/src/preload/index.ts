@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('antumi', {
   wallpaperSetBytes: (bytes: Uint8Array): Promise<unknown> => ipcRenderer.invoke('antumi:wallpaper-set-bytes', bytes),
   wallpaperClear: (): Promise<unknown> => ipcRenderer.invoke('antumi:wallpaper-clear'),
   visualizationCreate: (document: string): Promise<unknown> => ipcRenderer.invoke('antumi:visualization-create', document),
+  agentPreviewCreate: (reference: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:agent-preview-create', reference),
+  agentPreviewRemove: (host: string): Promise<unknown> => ipcRenderer.invoke('antumi:agent-preview-remove', host),
   visualizationRemove: (url: string): Promise<unknown> => ipcRenderer.invoke('antumi:visualization-remove', url),
   pluginPageCreate: (files: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:plugin-page-create', files),
   pluginPageRemove: (url: string): Promise<unknown> => ipcRenderer.invoke('antumi:plugin-page-remove', url),

@@ -2,6 +2,8 @@ import type { ChatPermissionMode, ChatTodo } from '@antumi/protocol'
 import type { AcpModel } from './acp-schema'
 import type { ChatStageOptions } from '../../chat-driver'
 
+export const ACP_LITERAL_PROMPT = 'antumi/literalPrompt'
+
 export interface AcpTodos {
   readonly method: string
   tool(update: unknown): ChatTodo[] | null
@@ -48,6 +50,8 @@ export interface AcpDialect {
   // A runtime extension that must be present before a session is opened.
   initializeError?(result: unknown): string | null
   startNote?(options: ChatStageOptions): string | null
+  // The bridge can leave slash syntax in an ordinary prompt unexpanded.
+  readonly literalSlashPrompt?: boolean
   // Antumi's own MCP server reaches the agent on its command rather than in session/new: the agent
   // offers a server's tools as Antumi needs them only where its own config says so.
   readonly ownMcpOnCommand?: boolean

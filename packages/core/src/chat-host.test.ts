@@ -458,6 +458,22 @@ describe('ChatHost', () => {
     expect(stateOf(host)).toMatchObject({ queue: [{ ref: 'first' }, { ref: 'second' }] })
   })
 
+  it('takes a queued message for editing only while it is still waiting', async () => {
+    const { host, sessionId } = await started()
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'working')
+    await host.send(STAGE.conversationId, 'to edit', [], true, false, 'edit')
+    await host.send(STAGE.conversationId, 'to send', [], true, false, 'send')
+    host.cancelQueued(STAGE.conversationId, 'edit', true)
+    expect(() => host.cancelQueued(STAGE.conversationId, 'edit', true)).not.toThrow()
+    finish(sessionId, 'completed')
+    await flushMicrotasks()
+    expect(() => host.cancelQueued(STAGE.conversationId, 'send', true)).toThrow('no longer waiting')
+    expect(userFrames(sessionId).map((frame) => JSON.stringify(frame))).toEqual([
+      expect.stringContaining('working'), expect.stringContaining('to send')
+    ])
+  })
+
   it('sends a message queued during a turn once the turn completes', async () => {
     const { host, sessionId } = await started()
     daemon.reply = () => {}

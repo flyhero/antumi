@@ -60,6 +60,7 @@ import type { TaskPatch, TaskStore } from './task-store'
 import type { TrustedSetup } from './project-config'
 import type { WorktreeSetup } from './worktree-setup'
 import { normalizeRepoPath, prepareRefineWorkspace, prepareWorkspace, projectHead, removePlanningCheckouts, restartBranches, startOptions, withKnownWorktrees } from './workspace'
+import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 
 export type TaskEvent = { type: 'changed'; task: Task; sourceOnly?: boolean; reviewNotice?: TaskReviewNotice } | { type: 'deleted'; id: string }
@@ -125,18 +126,31 @@ export class TaskService {
   isLaunching(id: string): boolean { return this.launching.has(id) || (this.squads?.preparing(id) ?? false) }
 
   private sweeper: Pick<AttachmentSweeper, 'sweep'> | null = null
+  private readonly roots: WorktreeRoots
 
   constructor(
     private readonly store: TaskStore,
     private readonly projects: ProjectRegistry,
-    private readonly worktreesRoot: string,
+    worktreesRoot: WorktreeRootsInput,
     private readonly emit: (event: TaskEvent) => void,
     private readonly attachments: AttachmentStore,
     // Where a task's agent runs; null when core has no chat to offer.
     private readonly chats: TaskConversations | null = null,
     // Where each run and the user's verdict on it are kept; null keeps none.
     private readonly runs: AgentRunStore | null = null
-  ) {}
+  ) {
+    this.roots = worktreeRoots(worktreesRoot)
+  }
+
+  // The root a task's worktrees and planning checkouts go under: where it has any already.
+  private taskRoot(task: Pick<Task, 'id' | 'repos'>): Promise<string> {
+    return this.roots.forId(task.id, task.repos.map((repo) => repo.worktreePath))
+  }
+
+  // A task's planning checkouts, under whichever root they went.
+  private async removePlanning(taskId: string): Promise<void> {
+    for (const root of this.roots.all()) await removePlanningCheckouts(taskId, root)
+  }
 
   list(status?: TaskStatus): Task[] {
     return this.store.list(status)
@@ -499,7 +513,7 @@ export class TaskService {
     await this.squads?.cancel(task.id)
     await this.chats?.stopForTask(task.id)
     // A planning checkout only ever served a start, which will not come.
-    await removePlanningCheckouts(task.id, this.worktreesRoot)
+    await this.removePlanning(task.id)
     return this.changed(this.save(task.id, { status: 'abandoned', abandonReason: reason || null, awaitingInput: false }))
   }
 
@@ -549,7 +563,7 @@ export class TaskService {
       const images = await this.images(task)
       const imageIds = this.chatImageIds(task, images.prompt)
       if (startKind(dependencies) === 'plan') {
-        const workspace = await prepareRefineWorkspace(task, dependencies, this.worktreesRoot)
+        const workspace = await prepareRefineWorkspace(task, dependencies, await this.taskRoot(task))
         const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'new',
           readable: images.readable, allowBypass, ...launch, permissionMode
@@ -566,7 +580,7 @@ export class TaskService {
       }
       checkDependenciesNow()
       // The worktrees are kept before the agent starts, so a failed start is retried in the same trees.
-      const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, this.worktreesRoot, Date.now(), this.workspaceStarts(task.id))
+      const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, await this.taskRoot(task), Date.now(), this.workspaceStarts(task.id))
       checkDependenciesNow()
       this.store.update(task.id, { repos: workspace.repos })
       const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
@@ -578,7 +592,7 @@ export class TaskService {
       })
       if (unattended) chats.markUnattended(conversation.id, unattended, permissionMode)
       // The planning agent stopped for the new stage, so nothing reads there any more.
-      await removePlanningCheckouts(task.id, this.worktreesRoot)
+      await this.removePlanning(task.id)
       // The agent waits for setup, so its first message finds the worktrees ready; the task shows
       // as running meanwhile.
       this.settingUp.add(task.id)
@@ -608,6 +622,23 @@ export class TaskService {
   // Readies a chat task's agent before a message goes to it: planning goes on read-only, work goes on
   // in the worktrees (laid out again, so one the user removed comes back), on the same session. A
   // finished task goes back to running, as continuing it does.
+  checkResumeChat(id: string, conversationId: string): void {
+    const task = this.get(id)
+    if (task.conversationId !== conversationId) throw new Rejection('task-conversation')
+    const blocker = checkChatResume(task, this.dependenciesOf(task))
+    if (blocker) throw new Rejection(blocker)
+    if (this.isLaunching(id)) throw new Rejection('run-in-progress')
+  }
+
+  // Phone sends (including older apps) can only use an already prepared task chat.
+  checkChatSend(taskId: string, conversation: Pick<Conversation, 'id' | 'sessionId' | 'planOnly'>): void {
+    this.checkResumeChat(taskId, conversation.id)
+    const task = this.get(taskId)
+    if (!conversation.sessionId || (task.status === 'pending' ? !conversation.planOnly : task.status !== 'running' || conversation.planOnly)) {
+      throw new Rejection('task-chat-needs-resume', 'resume this chat from its task before sending')
+    }
+  }
+
   // byUser: the user going on in the chat themselves (ConversationService.setSquadGuard).
   async resumeChat(id: string, allowBypass?: boolean, byUser = false): Promise<Task> {
     const task = this.get(id)
@@ -655,7 +686,7 @@ export class TaskService {
       const images = await this.images(task)
       const kept = () => agent === task.agent ? this.get(task.id) : this.changed(this.store.update(task.id, { agent }))
       if (task.status === 'pending') {
-        const workspace = await prepareRefineWorkspace(task, dependencies, this.worktreesRoot, { refresh: false })
+        const workspace = await prepareRefineWorkspace(task, dependencies, await this.taskRoot(task), { refresh: false })
         await chats.startForTask({ id: task.id, title: task.title, agent }, {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'resume',
           readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice
@@ -663,7 +694,7 @@ export class TaskService {
         return kept()
       }
       const setups = await this.trustedSetups(task)
-      const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, this.worktreesRoot, Date.now(), this.workspaceStarts(task.id))
+      const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, await this.taskRoot(task), Date.now(), this.workspaceStarts(task.id))
       this.store.update(task.id, { repos: workspace.repos })
       const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
         cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false, session: 'resume', readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice
@@ -804,7 +835,7 @@ export class TaskService {
     return this.launchChat(task, async () => {
       const dependencies = this.dependenciesOf(task)
       const images = await this.images(task)
-      const workspace = await prepareRefineWorkspace(task, dependencies, this.worktreesRoot)
+      const workspace = await prepareRefineWorkspace(task, dependencies, await this.taskRoot(task))
       const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
         cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'new',
         readable: images.readable, allowBypass: false, permissionMode: 'plan', ...choice, profile, ...(profile?.modelProvider ? { modelProvider: profile.modelProvider } : {})
@@ -827,7 +858,7 @@ export class TaskService {
     if (!conversation) throw new Rejection('no-chat')
     return this.launchChat(task, async () => {
       const setups = await this.trustedSetups(task)
-      const workspace = await prepareWorkspace(task, dependencies, this.worktreesRoot)
+      const workspace = await prepareWorkspace(task, dependencies, await this.taskRoot(task))
       this.store.update(task.id, { repos: workspace.repos })
       const images = await this.images(task)
       await this.requireChats().startForTask({ id: task.id, title: task.title, agent: conversation.agent }, {
@@ -888,7 +919,7 @@ export class TaskService {
     await this.chats?.deleteForTask(task.id)
     // Worktrees are left on disk: they may hold the only copy of the agent's work. Planning
     // checkouts hold none, so they go, unless one holds changes after all.
-    await removePlanningCheckouts(task.id, this.worktreesRoot)
+    await this.removePlanning(task.id)
     this.store.delete(task.id)
     this.emit({ type: 'deleted', id: task.id })
     const shown = new Set([...task.images, ...(task.sourceSnapshot?.images ?? [])].map((image) => image.id))

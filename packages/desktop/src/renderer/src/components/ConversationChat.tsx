@@ -19,7 +19,7 @@ import { perform, useCore } from '../core-store'
 import { shownAccountName } from '../agent-accounts'
 import { ChatSurfaceContext, conversationSurface, useChatSurface, type ChatSurface } from './chat-surface'
 import { forkConversation } from './ConversationActions'
-import { editMessage } from '../message-edits'
+import { editMessage, useMessageEdit } from '../message-edits'
 import { agentLabel, chatDayAndTime, dayAndTime, messageTime } from '../labels'
 import { usePreferences } from '../preferences'
 import { ChatDock } from './ChatDock'
@@ -49,10 +49,10 @@ import { SelectionComment } from './SelectionComment'
 import { effortLabel } from './ChatOptionsBar'
 import { useChatTypeface } from '../chat-typeface'
 import { freshKeys, useJustFinished } from '../chat-motion'
-import { acknowledgeInitialMessage, sendInitialMessage, useInitialMessages, type InitialMessage } from '../initial-messages'
-import { acknowledgeChatDeliveries, discardChatDelivery, NO_DELIVERIES, useChatDeliveries, withChatDeliveries, type ChatDelivery } from '../chat-deliveries'
-import { sendChatDelivery } from '../chat-delivery-send'
-import { insertIntoComposer } from '../composer-insertions'
+import { acknowledgeInitialMessage, discardFailedInitialMessage, forgetInitialMessage, releaseInitialMessage, sendInitialMessage, useInitialMessages, type InitialMessage } from '../initial-messages'
+import { acknowledgeChatDeliveries, discardChatDelivery, forgetChatDelivery, NO_DELIVERIES, useChatDeliveries, withChatDeliveries, type ChatDelivery } from '../chat-deliveries'
+import { sendChatDelivery, synchronizeChatDelivery } from '../chat-delivery-send'
+import { editInComposer } from '../composer-insertions'
 import { Spinner } from './Spinner'
 import { InvestigationPreparing } from './InvestigationPreparing'
 import { InvestigationReference } from './InvestigationReference'
@@ -183,6 +183,7 @@ type UserItem = Extract<ChatItem, { kind: 'user' }>
 
 // Scrolls the chat to an entry and marks it a moment: for a quote, back to the passage it took.
 const JumpToEntry = createContext<(key: string) => void>(() => {})
+const RetryNotices = createContext<ReadonlyMap<string, NoticeItem>>(new Map())
 
 // Forks the conversation at this item, where the chat's owner allows it: a new conversation that
 // holds the chat to here (through the turn for an agent's reply; before the message, which then
@@ -200,23 +201,49 @@ function ForkButton({ item }: { item: ChatItem }) {
 
 // Edits the message where it is, the chat going on from it with the new text in its place, or,
 // where that cannot be, forks before it.
-function EditButton({ item }: { item: UserItem }) {
+function EditButton({ conversationId, item }: { conversationId: string; item: UserItem }) {
   const surface = useChatSurface()
-  if (!surface.edit) return null
+  const editing = useMessageEdit(conversationId)
+  if (!surface.edit || editing) return null
   return (
-    <button type="button" className="copy-button fork-button" aria-label={t('ConversationChat.editMessage')} data-tooltip={t('ConversationChat.editMessageTooltip')} onClick={() => surface.edit?.(item)}>
+    <button type="button" className="copy-button fork-button" aria-label={t('ConversationChat.editMessageTooltip')} data-tooltip={t('ConversationChat.editMessageTooltip')} onClick={() => surface.edit?.(item)}>
       <PencilIcon />
     </button>
   )
 }
 
-function UserMessageFooter({ item }: { item: UserItem }) {
+function EditInComposerButton({ conversationId, message, local = false }: {
+  conversationId: string; message: Pick<UserItem, 'text' | 'images' | 'references'> & { ref?: string }; local?: boolean
+}) {
+  const surface = useChatSurface()
+  const editing = useMessageEdit(conversationId)
+  if (surface.sendBlocker || editing) return null
+  return (
+    <button type="button" className="link-button" onClick={(event) => {
+      if (event.detail > 1) return
+      if (local) {
+        const current = useChatDeliveries.getState()[conversationId]?.find((entry) => entry.ref === message.ref)
+        if (!current || current.phase !== 'failed' || current.uncertain) return
+        if (!editInComposer(conversationId, current)) return
+        discardChatDelivery(conversationId, current.ref)
+      } else if (!editInComposer(conversationId, message)) return
+      focusChatInput(conversationId)
+    }}>{t('ChatDelivery.editAndSend')}</button>
+  )
+}
+
+function UserMessageFooter({ conversationId, item }: { conversationId: string; item: UserItem }) {
+  const retry = useContext(RetryNotices).get(itemKey(item))
   return (
     <div className="chat-user-footer">
-      <MessageTime at={item.at} />
-      {saidText(item.text) && <CopyButton text={withoutQuoteMarkers(saidText(item.text))} label={t('ConversationChat.copyMessage')} />}
-      <EditButton item={item} />
-      <ForkButton item={item} />
+      {retry && <RetryTurnButton conversationId={conversationId} item={retry} inline />}
+      <span className="chat-user-secondary-actions">
+        <MessageTime at={item.at} />
+        {(saidText(item.text) || item.images.length > 0) && <EditInComposerButton conversationId={conversationId} message={item} />}
+        {saidText(item.text) && <CopyButton text={withoutQuoteMarkers(saidText(item.text))} label={t('ConversationChat.copyMessage')} />}
+        <EditButton conversationId={conversationId} item={item} />
+        <ForkButton item={item} />
+      </span>
     </div>
   )
 }
@@ -246,16 +273,32 @@ function ChatDeliveryStatus({ conversationId, message }: { conversationId: strin
   const delivering = useChatDeliveries((messages) => messages[conversationId]?.some((entry) => entry.phase === 'sending') ?? false)
   const failed = message.phase === 'failed'
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const [synchronizing, setSynchronizing] = useState(false)
+  const syncLock = useRef(false)
   const detailsId = useId()
+  const sync = async () => {
+    if (syncLock.current) return
+    syncLock.current = true
+    setSynchronizing(true)
+    try {
+      await perform(() => synchronizeChatDelivery(conversationId, message.ref))
+      setDetailsOpen(true)
+    } finally {
+      syncLock.current = false
+      setSynchronizing(false)
+    }
+  }
   return (
     <div className="chat-user-delivery" data-failed={failed || undefined} data-uncertain={failed && message.uncertain || undefined} role={failed ? 'alert' : 'status'}>
       <div className="chat-user-delivery-row">
         <span className="chat-user-delivery-label">{failed ? t(message.uncertain ? 'ChatDelivery.unconfirmed' : 'ChatDelivery.failedSummary') : t('ChatDelivery.sending')}</span>
         {failed && (message.uncertain
-          ? <button type="button" className="link-button" onClick={() => { insertIntoComposer(conversationId, { text: message.text, images: message.images, references: message.references }); focusChatInput(conversationId) }}>{t('ChatDelivery.restoreInput')}</button>
+          ? <button type="button" className="link-button" disabled={!rpc || synchronizing} onClick={() => void sync()}>{t('ChatDelivery.syncStatus')}</button>
           : <button type="button" className="link-button" disabled={!rpc || delivering || Boolean(surface.sendBlocker) || Boolean(conversation?.starting) || Boolean(conversation?.preparing)} onClick={() => void sendChatDelivery(conversationId, message.ref, surface.prepareSend)}>{t('ChatContextMenu.retry')}</button>)}
+        {failed && !message.uncertain && <EditInComposerButton conversationId={conversationId} message={message} local />}
+        {failed && message.uncertain && <button type="button" className="link-button" onClick={() => { if (editInComposer(conversationId, message)) focusChatInput(conversationId) }}>{t('ChatDelivery.restoreInput')}</button>}
         {failed && <button type="button" className="link-button chat-user-delivery-secondary" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen((open) => !open)}>{t(detailsOpen ? 'ChatDelivery.hideDetails' : 'ChatDelivery.details')}</button>}
-        {failed && message.uncertain && <button type="button" className="link-button chat-user-delivery-secondary" title={t('ChatDelivery.removeLocalHint')} onClick={() => discardChatDelivery(conversationId, message.ref)}>{t('ChatDelivery.removeLocal')}</button>}
+        {failed && message.uncertain && <button type="button" className="link-button chat-user-delivery-secondary" title={t('ChatDelivery.removeLocalHint')} onClick={() => forgetChatDelivery(conversationId, message.ref)}>{t('ChatDelivery.removeLocal')}</button>}
       </div>
       {failed && detailsOpen && <div className="chat-user-delivery-details" id={detailsId}>
         {message.uncertain && <p>{t('ChatDelivery.uncertain')}</p>}
@@ -280,7 +323,7 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
       <>
         {reference}
         <div className="chat-user-handoff">{tr('ConversationChat.handedOffToWithNoAdditionalInstructions', { value1: agentLabel((byStage.get(item.stageId) ?? current).agent) })}</div>
-        {!pending && <UserMessageFooter item={item} />}
+        {!pending && <UserMessageFooter conversationId={conversationId} item={item} />}
       </>
     )
   }
@@ -301,22 +344,39 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
           </button>
         </div>
       )}
-      {!pending && (delivery ? <ChatDeliveryStatus conversationId={conversationId} message={delivery} /> : <UserMessageFooter item={item} />)}
+      {!pending && (delivery ? <ChatDeliveryStatus conversationId={conversationId} message={delivery} /> : <UserMessageFooter conversationId={conversationId} item={item} />)}
     </>
   )
 }
 
-function InitialMessageEntry({ id, agent, message }: { id: string; agent: AgentKind; message: InitialMessage }) {
+function InitialMessageEntry({ id, agent, message, inHistory }: { id: string; agent: AgentKind; message: InitialMessage; inHistory: boolean }) {
   const rpc = useCore((state) => state.rpc)
   return (
     <>
-      <div className="chat-entry" data-user>
+      {!inHistory && <div className="chat-entry" data-user>
         <UserMessage conversationId={id} pending item={{ kind: 'user', id: `u:${message.ref}`, stageId: 'pending', revision: 0, at: message.at, text: message.text, images: message.images, references: message.references }} />
-      </div>
+      </div>}
       {message.phase === 'failed' ? (
         <div className="chat-initial-error chat-notice" data-level="error" role="alert">
-          <span>{tr('ConversationChat.firstMessageNotSent', { value1: message.error })}</span>
-          <button type="button" className="button ghost" disabled={!rpc} onClick={() => { if (rpc) void sendInitialMessage(id, rpc) }}>{t('ChatContextMenu.retry')}</button>
+          <span>{message.uncertain ? t('ChatDelivery.uncertain') : tr('ConversationChat.firstMessageNotSent', { value1: message.error })}</span>
+          {message.uncertain
+            ? <>
+                <button type="button" className="button ghost" disabled={!rpc} onClick={() => void perform(() => synchronizeChatDelivery(id, message.ref))}>{t('ChatDelivery.syncStatus')}</button>
+                <button type="button" className="button ghost" title={t('ChatDelivery.removeLocalHint')} onClick={() => forgetInitialMessage(id, message.ref)}>{t('ChatDelivery.removeLocal')}</button>
+              </>
+            : <>
+                <button type="button" className="button ghost" disabled={!rpc} onClick={() => { if (rpc) void sendInitialMessage(id, rpc) }}>{t('ChatContextMenu.retry')}</button>
+                <button type="button" className="button ghost" onClick={() => {
+                  const current = useInitialMessages.getState()[id]
+                  if (current?.ref !== message.ref || current.phase !== 'failed' || current.uncertain || !editInComposer(id, current)) return
+                  discardFailedInitialMessage(id, message.ref)
+                  focusChatInput(id)
+                }}>{t('ChatDelivery.editAndSend')}</button>
+              </>}
+          {!message.released && <button type="button" className="button ghost" onClick={() => {
+            releaseInitialMessage(id, message.ref)
+            focusChatInput(id)
+          }}>{t('ChatDelivery.unlockInput')}</button>}
         </div>
       ) : (
         <div className="chat-working" role="status">
@@ -330,30 +390,55 @@ function InitialMessageEntry({ id, agent, message }: { id: string; agent: AgentK
 
 type NoticeItem = Extract<ChatItem, { kind: 'notice' }>
 
+function RetryTurnButton({ conversationId, item, inline = false }: { conversationId: string; item: NoticeItem; inline?: boolean }) {
+  const [retrying, setRetrying] = useState(false)
+  const retryLock = useRef(false)
+  const rpc = useCore((state) => state.rpc)
+  const surface = useChatSurface()
+  const task = useCore((state) => Boolean(state.conversations[conversationId]?.taskId)) || surface.inspector === 'task'
+  const ref = item.action?.userItemId
+  const local = useChatDeliveries((messages) => messages[conversationId]?.some((message) => `u:${message.ref}` === ref) ?? false)
+  const initial = useInitialMessages((messages) => messages[conversationId] && `u:${messages[conversationId].ref}` === ref)
+  const action = item.action
+  if (action?.kind !== 'retryTurn' || local || initial) return null
+  const supportsTaskRetry = !task || rpc?.features.includes('task-turn-retry')
+  if (rpc && !supportsTaskRetry) return <span className="muted">{t(action.sync ? 'ChatDelivery.taskRetrySyncUpgrade' : 'ChatDelivery.taskRetryUpgrade')}</span>
+  const connected = rpc !== null && (!action.sync || rpc.features.includes('chat-turn-retry-receipt'))
+  const retry = async () => {
+    if (retryLock.current) return
+    retryLock.current = true
+    setRetrying(true)
+    try {
+      await perform((connection) => {
+        if ((task && !connection.features.includes('task-turn-retry')) ||
+          (action.sync && !connection.features.includes('chat-turn-retry-receipt'))) return Promise.resolve(null)
+        return connection.call('conversations.retryTurn', {
+          id: conversationId,
+          stageId: item.stageId,
+          itemId: item.id,
+          ...(action.sync ? { syncOnly: true } : {})
+        })
+      })
+    } finally {
+      retryLock.current = false
+      setRetrying(false)
+    }
+  }
+  return (
+    <button type="button" className={inline ? 'link-button' : 'button chat-notice-action'} disabled={retrying || !connected || Boolean(surface.sendBlocker)} onClick={() => void retry()}>
+      {action.sync ? t('ChatDelivery.syncStatus') : action.stop ? (retrying ? t('ConversationChat.stopping') : t('ConversationChat.stopAndRetry')) : retrying ? t('ConversationChat.reconnecting') : t('ConversationChat.reconnectAndRetry')}
+    </button>
+  )
+}
+
 // A notice is one line, opening onto the rest; where the context was compacted is a divider.
 function ChatNotice({ conversationId, item }: { conversationId: string; item: NoticeItem }) {
   const [open, setOpen] = useDisclosure(`notice:${itemKey(item)}`)
-  const [retrying, setRetrying] = useState(false)
+  const retries = useContext(RetryNotices)
   if (isCompaction(item.text)) return <div className="chat-divider" role="separator">{t('ConversationChat.contextCompacted')}</div>
   const text = readableNotice(item.text)
   const { first, more } = noticeSummary(text)
-  const retry = item.action?.kind === 'retryTurn' ? async () => {
-    setRetrying(true)
-    try {
-      await perform((rpc) => rpc.call('conversations.retryTurn', {
-        id: conversationId,
-        stageId: item.stageId,
-        itemId: item.id
-      }))
-    } finally {
-      setRetrying(false)
-    }
-  } : null
-  const action = retry && (
-    <button type="button" className="button chat-notice-action" disabled={retrying} onClick={() => void retry()}>
-      {item.action?.stop ? (retrying ? t('ConversationChat.stopping') : t('ConversationChat.stopAndRetry')) : retrying ? t('ConversationChat.reconnecting') : t('ConversationChat.reconnectAndRetry')}
-    </button>
-  )
+  const action = item.action && retries.get(itemKey({ ...item, id: item.action.userItemId })) !== item && <RetryTurnButton conversationId={conversationId} item={item} />
   if (!more) return <div className="chat-notice chat-notice-actionable" data-level={item.level}><span>{text}</span>{action}</div>
   // The words stay out of the button, so an error's output can be selected and copied.
   return (
@@ -698,6 +783,17 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
 
   const actualItems = page?.items ?? NO_ITEMS
   const items = useMemo(() => withChatDeliveries(actualItems, deliveries), [actualItems, deliveries])
+  const retryNotices = useMemo(() => {
+    const local = new Set(deliveries.map((delivery) => `u:${delivery.ref}`))
+    const users = new Set(actualItems.filter((item) => item.kind === 'user' && !local.has(item.id) && !isAgentCallResult(item)).map(itemKey))
+    const notices = new Map<string, NoticeItem>()
+    for (const item of actualItems) {
+      if (item.kind !== 'notice' || !item.action) continue
+      const key = itemKey({ ...item, id: item.action.userItemId })
+      if (users.has(key)) notices.set(key, item)
+    }
+    return notices
+  }, [actualItems, deliveries])
   // A partial history must not label a later message as the original investigation prompt.
   const firstPrompt = !page?.before ? items.find((item) => item.kind === 'user' && !isAgentCallResult(item)) : undefined
   const investigation = conversation.source && !page?.before ? {
@@ -706,7 +802,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     messageKey: firstPrompt ? itemKey(firstPrompt) : initialMessage ? itemKey({ stageId: 'pending', id: `u:${initialMessage.ref}` }) : ''
   } : null
   const browserTabs = useWatchBrowserTabs(items.some((item) => item.kind === 'tool' && isBrowserTool(item.name)) ? id : null)
-  useEffect(() => acknowledgeInitialMessage(id, items), [id, items])
+  useEffect(() => acknowledgeInitialMessage(id, items), [id, initialMessage?.phase, items])
   useEffect(() => acknowledgeChatDeliveries(id, actualItems), [id, actualItems, deliveries])
   // A task's redos, each starting its chat over.
   const attempts = useCore((s) => (conversation.taskId ? s.tasks[conversation.taskId]?.attempts : undefined))
@@ -962,6 +1058,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <InvestigationPrompt.Provider value={investigation}>
     <FoldedTurns.Provider value={foldedTurns}>
     <ChatSurfaceContext.Provider value={shown}>
+    <RetryNotices.Provider value={retryNotices}>
     <ChatMemoryOwner.Provider value={conversation.profile?.id ?? null}>
     <ChatAgent.Provider value={agentInfo}>
     <ChatPaths.Provider value={shorten}>
@@ -1011,7 +1108,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
           const former = stageId ? formerScopes.get(stageId) : undefined
           const activity = <ActivityBlock conversationId={id} block={block} next={next} task={Boolean(conversation.taskId)} replies={replies} fresh={entering} />
           return (
-            <Fragment key={message?.id.startsWith('u:') ? message.id : block.key}>
+            <Fragment key={block.key}>
               {former ? (
                 <ChatRunScope.Provider value={former.run}>
                   <ChatRoots.Provider value={former.roots}>{activity}</ChatRoots.Provider>
@@ -1021,8 +1118,8 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
             </Fragment>
           )
         })}
-        {initialMessage && !items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}`) && (
-          <InitialMessageEntry id={id} agent={conversation.agent} message={initialMessage} />
+        {initialMessage && !items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}` && item.delivery === 'submitted') && (
+          <InitialMessageEntry id={id} agent={conversation.agent} message={initialMessage} inHistory={items.some((item) => item.kind === 'user' && item.id === `u:${initialMessage.ref}`)} />
         )}
         {conversation.preparing && <InvestigationPreparing conversation={conversation} />}
         {(turn === 'running' || turn === 'awaiting') && (
@@ -1077,6 +1174,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     </ChatPaths.Provider>
     </ChatAgent.Provider>
     </ChatMemoryOwner.Provider>
+    </RetryNotices.Provider>
     </ChatSurfaceContext.Provider>
     </FoldedTurns.Provider>
     </InvestigationPrompt.Provider>

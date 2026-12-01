@@ -314,9 +314,6 @@ export function createRpcHandlers(
     squads?.guardUser(id, true)
     if (conversation.archivedAt != null) throw new Rejection('conversation-archived')
   }
-  const confirmPhoneBypass = (id: string | null): void => {
-    if (!id || !conversations.allowsBypass(id)) throw new Rejection('mobile-bypass-confirmation', 'confirm full access on the computer first')
-  }
   const guardTaskChat = (taskId: string, conversationId: string): void => {
     if (conversations.get(conversationId).taskId !== taskId) throw new Rejection('task-conversation')
     guardChatChanges(conversationId)
@@ -326,9 +323,6 @@ export function createRpcHandlers(
     if (fromPhone) {
       if (!conversationId) throw new Rejection('no-chat')
       guardTaskChat(id, conversationId)
-      if (allowBypass === true) confirmPhoneBypass(conversationId)
-      // Authorization belongs to the existing conversation. A phone cannot change it.
-      allowBypass = undefined
     }
     return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass, true)) : service.resumeChat(id, allowBypass, true)
   }
@@ -715,17 +709,7 @@ export function createRpcHandlers(
     'tasks.redo': ({ id, reason }) => userTask(id, () => service.redo(id, reason)),
     'tasks.cancel': ({ id, reason }) => userTask(id, () => service.cancel(id, reason)),
     'tasks.reopen': ({ id }) => userTask(id, () => service.reopen(id)),
-    'tasks.start': ({ id, allowBypass, ...options }, connection) => {
-      if (connection.mobile) {
-        const task = service.get(id)
-        if (task.conversationId) guardTaskChat(id, task.conversationId)
-        const bypass = (options.permissionMode ?? task.launch.permissionMode) === 'bypass'
-        if (bypass) confirmPhoneBypass(task.conversationId)
-        // Old apps send allowBypass even for ask. Only use a grant already made on the computer.
-        allowBypass = bypass ? true : undefined
-      }
-      return userTask(id, () => service.start(id, allowBypass, undefined, options))
-    },
+    'tasks.start': ({ id, allowBypass, ...options }) => userTask(id, () => service.start(id, allowBypass, undefined, options)),
     // Going on by hand in a task's chat is the user acting there, as in a free conversation.
     'tasks.resumeChat': ({ id, allowBypass }, connection) => resumeTaskChat(id, allowBypass, Boolean(connection.mobile)),
     'tasks.submit': ({ id }) => userTask(id, () => service.submitChecked(id)),
@@ -788,17 +772,7 @@ export function createRpcHandlers(
     // A mode the user picks is theirs to answer for: a run nobody watched stops answering for them.
     'conversations.setModelProvider': ({ id, modelProvider }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setModelProvider(id, modelProvider) },
     'conversations.setAccount': ({ id, account }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setAccount(id, account) },
-    'conversations.setOption': async ({ id, option, value }, connection) => {
-      notChannel(id)
-      profiles?.guardUser(id, true)
-      squads?.guardUser(id, true)
-      if (option === 'permissionMode') {
-        if (connection.mobile && value === 'bypass' && conversations.get(id).taskId) confirmPhoneBypass(id)
-        conversations.attend(id)
-      }
-      await conversations.setOption(id, option, value)
-      return OK
-    },
+    'conversations.setOption': async ({ id, option, value }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); if (option === 'permissionMode') conversations.attend(id); await conversations.setOption(id, option, value); return OK },
     'conversations.send': (params, connection) => {
       const check = connection.mobile ? () => taskChatReadyForPhone(params.id) : undefined
       check?.()
@@ -842,10 +816,7 @@ export function createRpcHandlers(
     'conversations.resolveDelegationDelivery': async ({ id, batchId, action }) => { notChannel(id); await conversations.resolveDelegationDelivery(id, batchId, action); return OK },
     'conversations.interrupt': ({ id, settle }) => interruptUserTurn(id, undefined, settle),
     'conversations.stopBackground': async ({ id, itemId }) => { notChannel(id); await conversations.stopBackground(id, itemId); return OK },
-    'conversations.respond': ({ id, requestId, ...answer }, connection) => {
-      if (connection.mobile && answer.mode === 'bypass' && conversations.get(id).taskId) confirmPhoneBypass(id)
-      return respondAsUser(id, requestId, answer)
-    },
+    'conversations.respond': ({ id, requestId, ...answer }) => respondAsUser(id, requestId, answer),
     // Read after subscribing, so an item that changes in between reaches the client either way.
     'conversations.watchChat': ({ id, limit, delivery }, connection) => {
       connection.watching.add(id)

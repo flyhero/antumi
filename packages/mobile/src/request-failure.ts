@@ -10,7 +10,6 @@ export function requestFailure(error: unknown): string {
       case 'task-conversation':
       case 'task-chat-needs-resume':
       case 'no-chat': return t('taskChatOpenFromTask')
-      case 'mobile-bypass-confirmation': return t('taskChatConfirmAccess')
     }
   }
   return t('error', { message: error instanceof Error ? error.message : String(error) })

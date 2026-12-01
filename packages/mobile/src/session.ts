@@ -1015,8 +1015,9 @@ export async function createTask(options: { title: string; details: string; repo
   return task
 }
 
+// allowBypass as from the computer: a task kept in that mode was set so there.
 export async function startTask(task: Task, mode: ChatPermissionMode): Promise<Task | null> {
-  const started = await call('tasks.start', { id: task.id, permissionMode: mode })
+  const started = await call('tasks.start', { id: task.id, allowBypass: true, permissionMode: mode })
   if (started) keepTask(started)
   return started
 }

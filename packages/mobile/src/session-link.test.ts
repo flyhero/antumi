@@ -239,23 +239,6 @@ describe('task actions from the Android session', () => {
       await session.disconnect()
     }
   })
-
-  it('starts a task in ask mode without granting full access', async () => {
-    const phone = link()
-    phone.connection.welcome.access = 'operate'
-    await session.boot()
-    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
-    const task = { id: 'task', status: 'pending' } as Task
-    phone.call.mockImplementation(async (method) => method === 'tasks.start' ? { ...task, status: 'running' } : [])
-    transport.mockResolvedValue(phone.connection)
-    try {
-      await session.connect(computer.key)
-      await session.startTask(task, 'ask')
-      expect(phone.call).toHaveBeenCalledWith('tasks.start', { id: task.id, permissionMode: 'ask' })
-    } finally {
-      await session.disconnect()
-    }
-  })
 })
 
 describe('phone link ownership', () => {

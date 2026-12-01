@@ -45,13 +45,13 @@ export interface ChatView {
   truncated: boolean
 }
 
-// A message sent from this phone, shown until the chat holds it.
 // What the computer says a conversation may call, as each lookup answered (null: no answer).
 export interface CallTargets {
   agents: JsonValue | null
   squads: JsonValue | null
 }
 
+// A message sent from this phone, shown until the chat holds it.
 export interface Delivery {
   ref: string
   text: string

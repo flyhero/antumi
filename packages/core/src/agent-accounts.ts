@@ -402,10 +402,12 @@ export class AgentAccountStore {
       void this.deps.waitForExit(terminal.id).then(async (exitCode) => {
         try {
           if (exitCode === 0) await accounts.afterLogin?.(home, loginBackend).catch((error: unknown) => console.error('[antumi-core] post-login sync failed', error))
-          await this.check(agent, id)
+          const reading = await this.check(agent, id)
           if (added) {
             const same = this.signedIn.get(key(agent, id)) ? sameSignIn(this.list().accounts, this.require(agent, id), this.signedIn) : null
-            if (same || !(this.signedIn.get(key(agent, id)) ?? false)) {
+            // Only a reading that says it is not signed in drops it: one that could not tell (its CLI being
+            // updated, a check that failed) may have missed a sign-in that went well.
+            if (same || reading === false) {
               this.activeLogins.delete(slot)
               if (await this.discard(agent, id, same !== null)) {
                 if (same) this.deps.duplicate?.(agent, same)
@@ -430,19 +432,21 @@ export class AgentAccountStore {
     await Promise.all(this.list().accounts.filter((account) => account.agent === agent).map((account) => this.check(agent, account.id)))
   }
 
-  // Reads again whether the account is signed in and as whom.
-  private async check(agent: AgentKind, id: string): Promise<void> {
-    if (agentCliAccess.blocked(agent)) return
+  // Reads again whether the account is signed in and as whom: what the reading said, or null where
+  // it could not tell.
+  private async check(agent: AgentKind, id: string): Promise<boolean | null> {
+    if (agentCliAccess.blocked(agent)) return null
     return agentCliAccess.use(agent, () => this.checkIdentity(agent, id))
   }
 
-  private async checkIdentity(agent: AgentKind, id: string): Promise<void> {
+  private async checkIdentity(agent: AgentKind, id: string): Promise<boolean | null> {
     const adapter = adapterOf(agent)
     const home = this.home(agent, id)
     // Unknown keeps what was last known: a failed check is no sign-out.
     const known = this.signedIn.get(key(agent, id)) ?? false
     const keyed = this.find(agent, id)?.edition
-    const signedIn = keyed ? Boolean(this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))) : adapter.signedIn ? await adapter.signedIn(home).catch(() => null) ?? known : false
+    const reading = keyed ? Boolean(this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))) : adapter.signedIn ? await adapter.signedIn(home).catch(() => null) : false
+    const signedIn = reading ?? known
     const { email } = await adapter.accounts?.identity(home).catch(() => ({ email: null })) ?? { email: null }
     const current = this.find(agent, id)
     const changed = this.signedIn.get(key(agent, id)) !== signedIn
@@ -452,6 +456,7 @@ export class AgentAccountStore {
     } else if (changed) {
       this.deps.changed(this.list())
     }
+    return reading
   }
 
   private find(agent: AgentKind, id: string): Saved | null {

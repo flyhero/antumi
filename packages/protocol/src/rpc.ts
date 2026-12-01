@@ -444,12 +444,12 @@ export const rpcMethods = {
   'accounts.add': { params: z.object({ agent: AgentKind, label: z.string().trim().max(60).nullable(), key: AccountKey.optional(), site: z.string().min(1).max(20).optional() }), result: z.object({ account: AgentAccount, terminal: Terminal.optional() }) },
   // Replaces the API key, or the edition, of an account that signs in with one. Needs account-keys.
   'accounts.setKey': { params: AccountRef.extend({ key: AccountKey }), result: AgentAccount },
-  // Signs an account in again, in a terminal.
   // The web address an account's sign-in terminal printed for the user to open (account-sign-in-link), while
   // that sign-in runs; null before it prints one or once it is over. Read from what the terminal printed, not
   // from the screen, so a terminal that wraps it at its width, as every Windows and Mac one does, still gives
   // it whole.
   'accounts.signInLink': { params: AccountRef, result: z.object({ url: z.string().nullable() }) },
+  // Signs an account in again, in a terminal.
   'accounts.login': { params: AccountRef, result: Terminal },
   'accounts.rename': { params: AccountRef.extend({ label: z.string().trim().max(60).nullable() }), result: AgentAccount },
   // Signs it out and drops its folder; the default account stays.
@@ -571,12 +571,12 @@ export const rpcMethods = {
   // be asked.
   // With chat-catalog-refresh, an explicit refresh probes the CLI instead of reusing its last list.
   'conversations.chatCatalog': { params: z.object({ agent: AgentKind, modelProvider: ModelProviderId.optional(), refresh: z.boolean().optional() }), result: ChatCatalog.nullable() },
-  // The same delegation choices before a conversation exists. Needs draft-mention-targets.
   // The files and folders of a conversation's own projects (its working folder when it has none)
   // that match query, as projects.searchFiles finds them: what an @ in its input may name. A phone
   // gets this rather than projects.searchFiles, which reads any folder it is given. Needs
   // mobile-mentions.
   'conversations.searchFiles': { params: ConversationRef.extend({ query: z.string().max(200) }), result: z.array(ProjectFileMatch) },
+  // The same delegation choices before a conversation exists. Needs draft-mention-targets.
   'conversations.mentionTargets': {
     params: z.object({ profileId: z.string().uuid().optional(), permissionMode: ChatPermissionMode.optional(), allowBypass: z.boolean().optional() }),
     result: z.object({ agents: z.array(DelegationTarget), squads: z.array(SquadCallTarget) })

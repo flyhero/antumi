@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentAccounts, AgentUsage, Terminal } from '@antumi/protocol'
 import { AgentAccountStore, type AccountDeps } from './agent-accounts'
+import { agentCliAccess } from './agent-cli-access'
 import * as adapters from './agents'
 import type { CredentialRecord } from './credential-store'
 import { UsageService } from './usage-service'
@@ -488,6 +489,25 @@ describe('AgentAccountStore', () => {
     expect(trae()).toContain('default')
     // What the sign-in's links led to is untouched.
     expect(existsSync(traeOwn)).toBe(true)
+    await settled(accounts)
+  })
+
+  it('keeps an account whose first sign-in could not be checked, as while its CLI is being updated', async () => {
+    const traeOwn = path.join(root, 'own-trae')
+    mkdirSync(path.join(traeOwn, 'cli'), { recursive: true })
+    vi.stubEnv('TRAE_HOME', traeOwn)
+    const accounts = store()
+    await accounts.load()
+    const added = (await accounts.add('trae', 'updating')).account
+    const release = agentCliAccess.reserve('trae')
+    try {
+      exits.shift()?.()
+      await vi.waitFor(() => expect(touched).toEqual([['trae', added.id, false]]))
+    } finally {
+      release()
+    }
+    expect(accounts.exists('trae', added.id)).toBe(true)
+    expect(existsSync(path.join(root, 'agent-accounts', 'trae', added.id))).toBe(true)
     await settled(accounts)
   })
 

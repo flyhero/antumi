@@ -49,8 +49,8 @@ import { SelectionComment } from './SelectionComment'
 import { effortLabel } from './ChatOptionsBar'
 import { useChatTypeface } from '../chat-typeface'
 import { freshKeys, useJustFinished } from '../chat-motion'
-import { acknowledgeInitialMessage, discardFailedInitialMessage, releaseInitialMessage, sendInitialMessage, useInitialMessages, type InitialMessage } from '../initial-messages'
-import { acknowledgeChatDeliveries, discardChatDelivery, NO_DELIVERIES, useChatDeliveries, withChatDeliveries, type ChatDelivery } from '../chat-deliveries'
+import { acknowledgeInitialMessage, discardFailedInitialMessage, forgetInitialMessage, releaseInitialMessage, sendInitialMessage, useInitialMessages, type InitialMessage } from '../initial-messages'
+import { acknowledgeChatDeliveries, discardChatDelivery, forgetChatDelivery, NO_DELIVERIES, useChatDeliveries, withChatDeliveries, type ChatDelivery } from '../chat-deliveries'
 import { sendChatDelivery, synchronizeChatDelivery } from '../chat-delivery-send'
 import { editInComposer } from '../composer-insertions'
 import { Spinner } from './Spinner'
@@ -236,10 +236,10 @@ function UserMessageFooter({ conversationId, item }: { conversationId: string; i
   const retry = useContext(RetryNotices).get(itemKey(item))
   return (
     <div className="chat-user-footer">
-      <MessageTime at={item.at} />
       {retry && <RetryTurnButton conversationId={conversationId} item={retry} inline />}
-      {(saidText(item.text) || item.images.length > 0) && <EditInComposerButton conversationId={conversationId} message={item} />}
       <span className="chat-user-secondary-actions">
+        <MessageTime at={item.at} />
+        {(saidText(item.text) || item.images.length > 0) && <EditInComposerButton conversationId={conversationId} message={item} />}
         {saidText(item.text) && <CopyButton text={withoutQuoteMarkers(saidText(item.text))} label={t('ConversationChat.copyMessage')} />}
         <EditButton conversationId={conversationId} item={item} />
         <ForkButton item={item} />
@@ -296,7 +296,9 @@ function ChatDeliveryStatus({ conversationId, message }: { conversationId: strin
           ? <button type="button" className="link-button" disabled={!rpc || synchronizing} onClick={() => void sync()}>{t('ChatDelivery.syncStatus')}</button>
           : <button type="button" className="link-button" disabled={!rpc || delivering || Boolean(surface.sendBlocker) || Boolean(conversation?.starting) || Boolean(conversation?.preparing)} onClick={() => void sendChatDelivery(conversationId, message.ref, surface.prepareSend)}>{t('ChatContextMenu.retry')}</button>)}
         {failed && !message.uncertain && <EditInComposerButton conversationId={conversationId} message={message} local />}
+        {failed && message.uncertain && <button type="button" className="link-button" onClick={() => { if (editInComposer(conversationId, message)) focusChatInput(conversationId) }}>{t('ChatDelivery.restoreInput')}</button>}
         {failed && <button type="button" className="link-button chat-user-delivery-secondary" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen((open) => !open)}>{t(detailsOpen ? 'ChatDelivery.hideDetails' : 'ChatDelivery.details')}</button>}
+        {failed && message.uncertain && <button type="button" className="link-button chat-user-delivery-secondary" title={t('ChatDelivery.removeLocalHint')} onClick={() => forgetChatDelivery(conversationId, message.ref)}>{t('ChatDelivery.removeLocal')}</button>}
       </div>
       {failed && detailsOpen && <div className="chat-user-delivery-details" id={detailsId}>
         {message.uncertain && <p>{t('ChatDelivery.uncertain')}</p>}
@@ -358,7 +360,10 @@ function InitialMessageEntry({ id, agent, message, inHistory }: { id: string; ag
         <div className="chat-initial-error chat-notice" data-level="error" role="alert">
           <span>{message.uncertain ? t('ChatDelivery.uncertain') : tr('ConversationChat.firstMessageNotSent', { value1: message.error })}</span>
           {message.uncertain
-            ? <button type="button" className="button ghost" disabled={!rpc} onClick={() => void perform(() => synchronizeChatDelivery(id, message.ref))}>{t('ChatDelivery.syncStatus')}</button>
+            ? <>
+                <button type="button" className="button ghost" disabled={!rpc} onClick={() => void perform(() => synchronizeChatDelivery(id, message.ref))}>{t('ChatDelivery.syncStatus')}</button>
+                <button type="button" className="button ghost" title={t('ChatDelivery.removeLocalHint')} onClick={() => forgetInitialMessage(id, message.ref)}>{t('ChatDelivery.removeLocal')}</button>
+              </>
             : <>
                 <button type="button" className="button ghost" disabled={!rpc} onClick={() => { if (rpc) void sendInitialMessage(id, rpc) }}>{t('ChatContextMenu.retry')}</button>
                 <button type="button" className="button ghost" onClick={() => {

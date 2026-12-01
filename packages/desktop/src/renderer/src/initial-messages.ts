@@ -79,6 +79,11 @@ export function discardFailedInitialMessage(id: string, ref: string): void {
   if (message?.ref === ref && message.phase === 'failed' && !message.uncertain) discard(id)
 }
 
+export function forgetInitialMessage(id: string, ref: string): void {
+  const message = useInitialMessages.getState()[id]
+  if (message?.ref === ref && message.phase === 'failed') discard(id)
+}
+
 // Delivery belongs to the message, so leaving its page cannot start it again.
 const deliveries = new Map<string, Promise<void>>()
 export function sendInitialMessage(id: string, rpc: RpcConnection): Promise<void> {

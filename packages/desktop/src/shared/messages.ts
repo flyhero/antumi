@@ -151,6 +151,9 @@ export const MESSAGES = {
     "en": "Unlock input"
   },
   "ChatDelivery.syncStatus": { zh: "同步发送状态", en: "Sync delivery status" },
+  "ChatDelivery.restoreInput": { zh: "恢复到输入框", en: "Restore to input" },
+  "ChatDelivery.removeLocal": { zh: "移除本地记录", en: "Remove local record" },
+  "ChatDelivery.removeLocalHint": { zh: "仅移除这条本地发送记录，不会停止或撤销 Agent 的执行", en: "Only removes this local delivery record; it does not stop or undo the agent's work." },
   "ChatDelivery.agentGone": { zh: "Agent 进程已失效，请重新连接后重试", en: "The agent process is no longer available. Reconnect and retry." },
   "ChatDelivery.alreadyRunning": { zh: "这个会话已有 Agent 在运行", en: "An agent is already running in this conversation." },
   "ChatDelivery.failed": { zh: "发送失败：{reason}", en: "Send failed: {reason}" },

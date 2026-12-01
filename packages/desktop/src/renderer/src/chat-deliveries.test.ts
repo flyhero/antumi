@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RpcError, type ChatImage, type ChatItem, type ChatReference } from '@antumi/protocol'
-import { acknowledgeChatDeliveries, deliverChatMessage, discardChatDelivery, keepChatDelivery, restoredChatDeliveries, useChatDeliveries, withChatDeliveries } from './chat-deliveries'
+import { acknowledgeChatDeliveries, deliverChatMessage, discardChatDelivery, forgetChatDelivery, keepChatDelivery, restoredChatDeliveries, useChatDeliveries, withChatDeliveries } from './chat-deliveries'
 
 const id = 'conversation'
 const ref = '11111111-1111-4111-8111-111111111111'
@@ -94,6 +94,17 @@ describe('chat delivery', () => {
     expect(current()).toMatchObject([{ ref, phase: 'failed', uncertain: true }])
     expect(useChatDeliveries.getState().other).toHaveLength(1)
     expect(restoredChatDeliveries(JSON.stringify(useChatDeliveries.getState()))[id]).toMatchObject([{ ref, uncertain: true }])
+  })
+
+  it('lets the user remove an unconfirmed record that sync cannot settle', async () => {
+    keepChatDelivery(id, message)
+    await deliverChatMessage(id, ref, async (_message, submitting) => {
+      submitting()
+      throw new Error('connection lost')
+    })
+    expect(current()).toMatchObject([{ ref, phase: 'failed', uncertain: true }])
+    forgetChatDelivery(id, ref)
+    expect(current()).toEqual([])
   })
 
   it('retries the same snapshot once, without adding a bubble or touching a new draft', async () => {

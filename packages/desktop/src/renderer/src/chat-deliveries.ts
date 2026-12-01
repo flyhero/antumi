@@ -52,6 +52,11 @@ export function discardChatDelivery(id: string, ref: string): void {
   useChatDeliveries.setState((state) => ({ [id]: (state[id] ?? []).filter((message) => message.ref !== ref || message.phase !== 'failed' || message.uncertain) }))
 }
 
+// The user's own way out of a record no sync could settle: the agent may still have it.
+export function forgetChatDelivery(id: string, ref: string): void {
+  useChatDeliveries.setState((state) => ({ [id]: (state[id] ?? []).filter((message) => message.ref !== ref || message.phase !== 'failed') }))
+}
+
 function update(id: string, ref: string, change: Partial<Pick<ChatDelivery, 'phase' | 'error' | 'uncertain' | 'acknowledged' | 'submitting' | 'attempt'>>): void {
   useChatDeliveries.setState((state) => ({ [id]: (state[id] ?? []).map((message) => message.ref === ref ? { ...message, ...change } : message) }))
 }

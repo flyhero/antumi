@@ -25,7 +25,7 @@ const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, workspace_
 const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provider_session_id AS providerSessionId,
   session_id AS sessionId, received_sequence AS receivedSequence, started_at AS startedAt,
   ended_at AS endedAt, exit_code AS exitCode, plan_only AS planOnly, provider_route AS route, account, backend,
-  workspace_path AS workspacePath, rewound_at AS rewoundAt FROM conversation_stages`
+  workspace_path AS workspacePath, rewound_at AS rewoundAt, launch_pending_at AS launchPendingAt FROM conversation_stages`
 const MESSAGE_SELECT = `SELECT sequence, conversation_id AS conversationId, stage_id AS stageId,
   role, agent, text, event_key AS eventKey, complete, created_at AS createdAt FROM conversation_messages`
 
@@ -385,6 +385,15 @@ export class ConversationStore {
       SELECT latest.id FROM conversation_stages latest WHERE latest.conversation_id = conversation_stages.conversation_id
       ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1
     )`).all().map(stage)
+  }
+
+  markLaunchPending(id: string, at: number | null): void {
+    this.db.prepare('UPDATE conversation_stages SET launch_pending_at = ? WHERE id = ?').run(at, id)
+  }
+
+  pendingLaunch(id: string): { stage: ConversationStage; at: number } | null {
+    const row = this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? AND launch_pending_at IS NOT NULL`).get(id)
+    return row ? { stage: stage(row), at: Number(row.launchPendingAt) } : null
   }
 
   attachStage(id: string, sessionId: string): void {

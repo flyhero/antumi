@@ -31,6 +31,7 @@ export type ChatStage = { conversationId: string; stageId: string; agent: AgentK
 
 // Where a chat stage's news goes: to the clients watching it, and into the conversation's records.
 export type ChatSink = {
+  maySendQueued?: (sessionId: string) => boolean
   // Changed items after their messages have been persisted, for background work on finished rounds.
   settled?(stage: ChatStage, items: ChatItem[]): void
   turnFailed?(stage: ChatStage, turn: Extract<ChatItem, { kind: 'turn' }>): void
@@ -534,6 +535,7 @@ export class ChatHost {
   // first. With now, it leaves the queue and goes at once, into the running turn if there is one.
   async sendQueued(conversationId: string, ref?: string, now = false): Promise<void> {
     const live = this.running(conversationId)
+    if (this.sink.maySendQueued?.(live.sessionId) === false) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
     const queue = this.queued(live)
     const entry = queue.find((each) => ref === undefined || each.ref === ref)
     if (!entry) throw new Rejection('chat-nothing-queued', 'no message is waiting')
@@ -836,6 +838,7 @@ export class ChatHost {
     for (const frame of live.driver.due()) {
       void this.write(live, frame).catch(ignore)
     }
+    if (this.sink.maySendQueued?.(live.sessionId) === false) return
     const queued = live.driver.queuedToSend()
     if (!queued) return
     const queue = this.queued(live)

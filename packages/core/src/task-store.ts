@@ -565,7 +565,8 @@ export const MIGRATIONS = [
    ALTER TABLE tasks ADD COLUMN source_initial_setup TEXT;
    CREATE UNIQUE INDEX tasks_source_investigation ON tasks(source_investigation_conversation_id);`,
   `ALTER TABLE tasks ADD COLUMN source_investigation_only INTEGER NOT NULL DEFAULT 0;
-   ALTER TABLE tasks ADD COLUMN source_repair_draft_id TEXT;`
+   ALTER TABLE tasks ADD COLUMN source_repair_draft_id TEXT;`,
+  `ALTER TABLE conversation_stages ADD COLUMN launch_pending_at INTEGER;`
 ]
 
 

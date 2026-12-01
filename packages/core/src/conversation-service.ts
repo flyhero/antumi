@@ -218,6 +218,8 @@ export class ConversationService {
   private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
   private readonly launchReleases = new Map<string, Promise<void>>()
+  private readonly pendingLaunchRecovery = new Map<string, Promise<void>>()
+  private readonly pendingLaunchReleases = new Map<string, Promise<void>>()
   private readonly launching = new Map<string, PendingLaunch>()
   // Issue conversations whose issue is being fetched, or failed to be (see openInvestigation).
   private readonly fetchingIssues = new Map<string, NonNullable<Conversation['preparing']>>()
@@ -262,6 +264,7 @@ export class ConversationService {
   private readonly titles: ConversationTitles
   // Sessions being stopped on purpose: their exit reads as a stop, not a crash.
   private readonly stopping = new Set<string>()
+  private readonly agentStops = new Map<string, Promise<void>>()
   // Sessions readied for a message their caller sends next (continue), until one goes.
   private readonly readied = new Set<string>()
   private readonly exitWaiters = new Map<string, () => void>()
@@ -276,8 +279,7 @@ export class ConversationService {
   private doubtTimer: NodeJS.Timeout | null = null
   // Which folders running processes still name (stage-launch.ts); a test may stand in for the platform.
   inspectLaunches: (dirs: readonly string[]) => Promise<Set<string> | null> = (dirs) => foldersInUse(dirs)
-  // Agents being stopped after a cancel they may not obey (AgentAdapter.turns.stopAfterCancel).
-  private readonly cancelStops = new Map<string, Promise<void>>()
+
   // Callers waiting for a conversation's turn to have ended (settled()).
   private readonly settleWaiters = new Map<string, Set<() => void>>()
   // The tail of each conversation's sends and retries, for an agent that takes them one at a time.
@@ -356,11 +358,9 @@ export class ConversationService {
         const agent = this.store.get(conversationId)?.agent
         const grace = agent ? adapterOf(agent).turns?.stopAfterCancel : undefined
         if (!grace) return
-        this.stopping.add(sessionId)
-        // ChatHost dispatches the cancel immediately after this callback; begin its grace
-        // period in the following microtask so the cancellation is always first.
-        queueMicrotask(() => { void this.stopAfterCancel(sessionId, grace) })
+        void this.stopAfterCancel(sessionId, grace).catch(() => {})
       },
+      maySendQueued: (sessionId) => !this.stopping.has(sessionId),
       sessionLost: (stage, sessionId) => {
         this.store.endStage(stage.stageId, null)
         this.handleExit(sessionId, null)
@@ -866,7 +866,7 @@ export class ConversationService {
     this.configurationChanges.add(id)
     try {
       this.changed(current)
-      if (current.sessionId) await this.stop(id, true)
+      if (current.sessionId) await this.stop(id)
       this.projects.remember(picked)
       this.store.addProject(id, current.workspacePath, project, head)
     } finally {
@@ -992,7 +992,7 @@ export class ConversationService {
     }
     this.configurationChanges.add(id)
     try {
-      if (current.sessionId) await this.stop(id, true)
+      if (current.sessionId) await this.stop(id)
       const directory = path.join(this.sessionsRoot, id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
       const file = path.join(directory, `${randomUUID()}.md`)
@@ -1645,6 +1645,11 @@ export class ConversationService {
     this.launching.set(id, { agent, opening: null, finished })
     try {
       this.changed(this.get(id))
+      if (this.store.pendingLaunch(id)) {
+        const listedAt = Date.now()
+        await this.recoverPendingLaunch(id, (await this.daemon.request('list', {})).sessions, listedAt, true)
+        if (this.store.pendingLaunch(id)) throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
+      }
       launch.beforeStart?.()
       await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false)
       const current = this.get(id)
@@ -1658,7 +1663,7 @@ export class ConversationService {
         // The session it resumed has gone (Cursor keeps one only once a turn got somewhere): it
         // starts afresh from a handoff instead.
         const lost = this.store.latestStage(id, agent)?.providerSessionId
-        if (!(error instanceof Rejection && error.reason === 'chat-session-lost') || !lost) throw error
+        if (!(error instanceof Rejection && error.reason === 'chat-session-lost') || !lost || this.store.pendingLaunch(id)) throw error
         return await this.startStage(current, agent, note, handoff, launch, lost)
       }
     } finally {
@@ -1877,7 +1882,8 @@ export class ConversationService {
       // Locked down, it gets none of the daemon's own environment either (the user's keys and tokens).
       const spawned = await agentCliAccess.use(agent, () => {
         beforeStart?.()
-        return this.daemon.request(locked ? 'spawnPipeClean' : 'spawnPipe', { agent, command: command.command, args: command.args, cwd: current.workspacePath, env: { ...env, [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id }) }, ...(unsetEnv.length ? { unsetEnv } : {}) })
+        this.store.markLaunchPending(stage.id, Date.now())
+        return this.daemon.request(locked ? 'spawnPipeClean' : 'spawnPipe', { agent, command: command.command, args: command.args, cwd: current.workspacePath, env: { ...env, [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id, stageId: stage.id }) }, ...(unsetEnv.length ? { unsetEnv } : {}) })
       })
       sessionId = spawned.sessionId
       this.launches.set(sessionId, { ...launched, at: Date.now() })
@@ -1885,8 +1891,10 @@ export class ConversationService {
     } catch (error) {
       // What the launch wrote goes, unless the daemon may have started the process all the same
       // (its answer lost with the connection): then the sweep after reconnecting weighs it.
-      if (!(error instanceof Rejection && error.reason === 'daemon-unavailable')) await removeLaunch(launched).catch((failure: unknown) => this.launchStuck(launched, failure))
-      this.store.deleteStage(stage.id)
+      if (!(error instanceof Rejection && error.reason === 'daemon-unavailable') || !this.store.pendingLaunch(id)) {
+        this.store.deleteStage(stage.id)
+        await removeLaunch(launched).catch((failure: unknown) => this.launchStuck(launched, failure))
+      }
       this.preparing.delete(stage.id)
       throw error instanceof Rejection && error.reason === 'unknown-method'
         ? new Rejection('daemon-outdated', 'the running daemon predates chat mode; restart it')
@@ -1918,20 +1926,19 @@ export class ConversationService {
       const retired = this.rememberedOnProvider(this.store.chatOptions(id)[agent], opened.options.providerModels, adapterOf(agent))
       if (retired.dropped) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', id: `provider-model:${stage.id}`, text: `服务商不再提供上次用的模型 ${retired.dropped}，这次改用它的默认模型 ${retired.instead ?? ''}`.trim() })
       await launch?.ready(agentStage)
+      this.store.markLaunchPending(stage.id, null)
       if (handoff) {
         const message = handoffMessage(handoff.path, handoff.note)
         await this.chats.send(id, message, handoff.images ?? [], false, false, handoff.ref, chatReferencesFor(handoff.note, message, handoff.references))
       }
     } catch (error) {
       if (current.autoInvestigationId && handoff?.ref && this.sourceDeliveryReceipt(id, handoff.ref, 'uncertain')) throw error
-      // A stage that never started leaves nothing to resume, so it goes, log and all.
-      this.chats.forget(sessionId, stage.id)
-      if (!(error instanceof Rejection && error.reason === 'chat-start-cancelled')) {
-        await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
+      try {
+        this.store.markLaunchPending(stage.id, Date.now())
+      } finally {
+        this.chats.forget(sessionId, stage.id)
+        await this.stopFailedLaunch(stage, sessionId).catch((failure: unknown) => this.failedLaunchRecovery(id, failure))
       }
-      this.store.deleteStage(stage.id)
-      await rm(ChatLog.of(this.sessionsRoot, id, stage.id).file, { force: true })
-      this.changed(this.store.update(id, { sessionId: null }))
       throw error
     }
     // Only move queued messages after startup can no longer delete the new stage on rollback.
@@ -1939,6 +1946,101 @@ export class ConversationService {
     if (previous) this.chats.restoreQueue(id, this.chatStage(current, previous))
     // Announced again now that the agent can take a message: clients learn it is idle.
     return this.changed(this.store.touch(id))
+  }
+
+  private async stopFailedLaunch(stage: ConversationStage, sessionId: string): Promise<void> {
+    // Recording the session ID can fail after spawn. Only an ended stage proves its exit locally.
+    if (this.store.stage(stage.id)?.endedAt == null) {
+      await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
+      try {
+        if (!(await this.daemon.request('attach', { sessionId })).exited) return
+      } catch (error) {
+        if (error instanceof Rejection && error.reason === 'session-not-found') this.discardFailedLaunch(stage, sessionId)
+        return
+      }
+    }
+    await this.releaseFailedLaunch(stage, sessionId)
+  }
+
+  private releaseFailedLaunch(stage: ConversationStage, sessionId: string): Promise<void> {
+    const releasing = this.pendingLaunchReleases.get(stage.id)
+    if (releasing) return releasing
+    const release = Promise.resolve().then(async () => {
+      const pending = this.store.pendingLaunch(stage.conversationId)?.stage
+      if (pending?.id !== stage.id) return
+      // An exit and a release reply can arrive on different connections.
+      if (!pending.sessionId) this.store.attachStage(stage.id, sessionId)
+      try {
+        await this.daemon.request('release', { sessionId })
+      } catch (error) {
+        if (!(error instanceof Rejection && error.reason === 'session-not-found')) throw error
+      }
+      this.discardFailedLaunch(stage, sessionId)
+    }).finally(() => this.pendingLaunchReleases.delete(stage.id))
+    this.pendingLaunchReleases.set(stage.id, release)
+    return release
+  }
+
+  private failedLaunchRecovery(id: string, error: unknown): void {
+    console.error(`[antumi-core] recovering pending launch of ${id} failed`, error)
+  }
+
+  private discardFailedLaunch(stage: ConversationStage, sessionId = stage.sessionId): void {
+    const id = stage.conversationId
+    if (this.store.pendingLaunch(id)?.stage.id !== stage.id) return
+    // If core stops between writes, the stage still identifies the process on restart.
+    const conversation = sessionId && this.store.bySession(sessionId)?.id === id
+      ? this.store.update(id, { sessionId: null }) : null
+    this.store.deleteStage(stage.id)
+    void rm(ChatLog.of(this.sessionsRoot, id, stage.id).file, { force: true }).catch((error: unknown) =>
+      console.error(`[antumi-core] removing failed launch log ${stage.id} failed`, error))
+    const ref = { sessionsRoot: this.sessionsRoot, conversationId: id, stageId: stage.id }
+    if (!sessionId || !this.launches.has(sessionId)) {
+      void removeLaunch(ref).catch((error: unknown) => this.launchStuck(ref, error))
+    }
+    if (!sessionId) return
+    this.chats.forget(sessionId, stage.id)
+    this.releaseLaunch(sessionId)
+    if (conversation) this.changed(conversation)
+    this.exitWaiters.get(sessionId)?.()
+    this.capacityReleased?.()
+  }
+
+  private async recoverPendingLaunch(id: string, sessions: readonly SessionInfo[], listedAt: number, fresh = false): Promise<void> {
+    const pending = this.store.pendingLaunch(id)
+    if (!pending || (!fresh && pending.at >= listedAt)) return
+    const recovering = this.pendingLaunchRecovery.get(pending.stage.id)
+    if (recovering) return recovering
+    const recovery = this.recoverLaunch(pending, sessions).finally(() => this.pendingLaunchRecovery.delete(pending.stage.id))
+    this.pendingLaunchRecovery.set(pending.stage.id, recovery)
+    return recovery
+  }
+
+  private async recoverLaunch(pending: { stage: ConversationStage; at: number }, sessions: readonly SessionInfo[]): Promise<void> {
+    const { stage } = pending
+    const releasing = this.pendingLaunchReleases.get(stage.id)
+    if (releasing) return releasing
+    const id = stage.conversationId
+    const owner = processOwner({ kind: 'conversation', id, stageId: stage.id })
+    const legacyOwner = processOwner({ kind: 'conversation', id })
+    const sessionId = stage.sessionId ?? [...this.launches].find(([, launch]) => launch.stageId === stage.id)?.[0]
+    const info = sessionId ? sessions.find((each) => each.sessionId === sessionId)
+      : sessions.find((each) => each.owner === owner) ??
+        // An old owner can identify a live unclaimed process, but cannot prove which stage exited.
+        sessions.find((each) => !each.exited && each.owner === legacyOwner &&
+          !this.store.stages(id).some((prior) => prior.sessionId === each.sessionId))
+    if (!info) {
+      this.discardFailedLaunch(stage, sessionId)
+      return
+    }
+    if (info.exited) return this.releaseFailedLaunch(stage, info.sessionId)
+    try {
+      if (!stage.sessionId) this.store.attachStage(stage.id, info.sessionId)
+      if (!this.store.bySession(info.sessionId)) this.changed(this.store.update(id, { agent: stage.agent, sessionId: info.sessionId }))
+    } finally {
+      this.launches.set(info.sessionId, { sessionsRoot: this.sessionsRoot, conversationId: id, stageId: stage.id, at: pending.at })
+      if (!this.agentStops.has(info.sessionId)) await this.stopFailedLaunch(stage, info.sessionId)
+    }
   }
 
   // A picture a tool returned in its bytes (an MCP screenshot), kept so the chat can show it after
@@ -2093,7 +2195,7 @@ export class ConversationService {
             : previousOptions[agent]
           const pinnedBackend = stage.backend ?? agentDescriptor(agent).legacyBackend ?? null
           const pinnedAccount = stage.account ?? undefined
-          await this.stop(id, true)
+          await this.stop(id)
           this.store.setChatOptions(id, {
             permissionMode: value,
             ...(preservedAgentChoice ? { [agent]: preservedAgentChoice } : {})
@@ -2452,7 +2554,7 @@ export class ConversationService {
       const placed = how.retry && message === text ? references : chatReferencesFor(text, message, references)
       // A message written to an agent being stopped would fail its turn when the process goes.
       const sessionId = this.store.get(id)?.sessionId
-      if (sessionId && this.stopping.has(sessionId)) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
+      if ((sessionId && this.stopping.has(sessionId)) || this.store.pendingLaunch(id)) throw new Rejection('chat-busy', '智能体正在启动或停止，请稍后再发送')
       how.beforeSend?.()
       if (sessionId) this.readied.delete(sessionId)
       if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt, literal)
@@ -2876,20 +2978,11 @@ export class ConversationService {
       try { await this.chats.interrupt(id) }
       catch {
         if (!current.sessionId || this.get(id).sessionId !== current.sessionId) return
-        await this.stop(id, true)
+        await this.stop(id)
       }
       return
     }
-    // Mark it intentional before writing cancel: the agent may obey and exit before the daemon's
-    // write request itself has resolved.
-    this.stopping.add(current.sessionId)
-    try {
-      await this.chats.interrupt(id)
-      await this.stopAfterCancel(current.sessionId, grace)
-    } catch (error) {
-      this.stopping.delete(current.sessionId)
-      throw error
-    }
+    await this.stopAfterCancel(current.sessionId, grace, () => this.chats.interrupt(id))
   }
 
   async stopBackground(id: string, itemId: string): Promise<void> {
@@ -2955,7 +3048,7 @@ export class ConversationService {
       const silent = this.chats.silentTurn(id)
       if (action.stop && silent !== null && `u:${silent}` === action.userItemId) await this.interrupt(id)
       const active = this.get(id)
-      if (active.sessionId) await this.cancelStops.get(active.sessionId)
+      if (active.sessionId) await this.agentStops.get(active.sessionId)
       const ready = this.get(id)
       if (ready.sessionId && !this.chats.idle(id)) throw new Rejection('chat-busy', `${agent} is already working on another turn`)
       if (ready.sessionId) await this.stop(id)
@@ -3005,12 +3098,12 @@ export class ConversationService {
     return { items: cut.items, before: cut.first > 0 ? stages[cut.first]!.id : null, ...(cut.truncated ? { truncated: true } : {}) }
   }
 
-  async stop(id: string, requireExit = false): Promise<Conversation> {
+  async stop(id: string): Promise<Conversation> {
     const pending = this.launching.get(id)
     if (pending) {
       const { opening } = pending
       if (!opening) throw new Rejection('conversation-running')
-      opening.stop ??= this.stopAgent(opening.sessionId, true).catch((error: unknown) => {
+      opening.stop ??= this.stopAgent(opening.sessionId).catch((error: unknown) => {
         opening.stop = null
         throw error
       })
@@ -3018,64 +3111,59 @@ export class ConversationService {
       await pending.finished
       return this.get(id)
     }
-    const current = this.get(id)
-    if (!current.sessionId) return current
-    await this.stopAgent(current.sessionId, requireExit)
-    await this.importHooks?.after(id)
-    if (this.store.get(id)?.sessionId === null) return this.get(id)
-    const stage = this.store.activeStage(id)
-    if (stage) this.store.endStage(stage.id, null)
-    const stopped = this.changed(this.store.update(id, { sessionId: null }))
-    this.capacityReleased?.()
-    return stopped
+    let current = this.get(id)
+    if (!current.sessionId && this.store.pendingLaunch(id)) {
+      const listedAt = Date.now()
+      await this.recoverPendingLaunch(id, (await this.daemon.request('list', {})).sessions, listedAt, true)
+      current = this.get(id)
+    }
+    if (current.sessionId) await this.stopAgent(current.sessionId)
+    if (this.store.pendingLaunch(id)) throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
+    if (current.sessionId) await this.importHooks?.after(id)
+    return this.get(id)
   }
 
-  // An agent is gone only once the daemon says so: clearing the session any earlier would let a
-  // continue start a second writer on the same Claude session or Codex thread.
-  private async stopAgent(sessionId: string, requireExit = false): Promise<void> {
-    const cancelStop = this.cancelStops.get(sessionId)
-    if (cancelStop) return cancelStop
+  private stopAgent(sessionId: string, grace?: CancelGrace, cancel?: () => Promise<void>): Promise<void> {
+    const pending = this.agentStops.get(sessionId)
+    if (pending) return pending
+    if (!this.store.bySession(sessionId)) return Promise.resolve()
     const exited = new Promise<void>((resolve) => this.exitWaiters.set(sessionId, resolve))
     this.stopping.add(sessionId)
-    try {
-      await this.daemon.request('kill', { sessionId })
-      if (await settles(exited, STOP_GRACE_MS)) return
-      await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
-      if (!(await settles(exited, KILL_GRACE_MS)) && requireExit) {
+    const stopping = Promise.resolve().then(async () => {
+      if (!this.store.bySession(sessionId)) return
+      // The grace starts even if the cancel write's acknowledgement is delayed.
+      if (cancel) void cancel().catch(() => {})
+      if (grace && await settles(exited, grace.cancelGraceMs)) return
+      if (!this.store.bySession(sessionId)) return
+      await this.killWhileStopping(sessionId, false)
+      if (!this.store.bySession(sessionId) || await settles(exited, grace?.termGraceMs ?? STOP_GRACE_MS)) return
+      await this.killWhileStopping(sessionId, true)
+      if (this.store.bySession(sessionId) && !(await settles(exited, KILL_GRACE_MS))) {
         throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
       }
-    } finally {
+    }).finally(() => {
       this.exitWaiters.delete(sessionId)
       this.stopping.delete(sessionId)
-    }
-  }
-
-  // The cancel has already been written. Give the agent its grace to obey it, then terminate the
-  // process group, and force-kill the group only if it survives its second grace.
-  private stopAfterCancel(sessionId: string, grace: CancelGrace): Promise<void> {
-    const existing = this.cancelStops.get(sessionId)
-    if (existing) return existing
-    const stopping = this.finishStopAfterCancel(sessionId, grace)
-    this.cancelStops.set(sessionId, stopping)
-    const clear = () => {
-      if (this.cancelStops.get(sessionId) === stopping) this.cancelStops.delete(sessionId)
-    }
-    void stopping.then(clear, clear)
+      this.agentStops.delete(sessionId)
+    })
+    this.agentStops.set(sessionId, stopping)
     return stopping
   }
 
-  private async finishStopAfterCancel(sessionId: string, grace: CancelGrace): Promise<void> {
-    const exited = new Promise<void>((resolve) => this.exitWaiters.set(sessionId, resolve))
-    this.stopping.add(sessionId)
+  private async killWhileStopping(sessionId: string, force: boolean): Promise<void> {
     try {
-      if (!this.store.bySession(sessionId) || await settles(exited, grace.cancelGraceMs)) return
-      await this.daemon.request('kill', { sessionId }).catch(() => {})
-      if (!this.store.bySession(sessionId) || await settles(exited, grace.termGraceMs)) return
-      await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
-      await settles(exited, KILL_GRACE_MS)
-    } finally {
-      this.exitWaiters.delete(sessionId)
-      this.stopping.delete(sessionId)
+      await this.daemon.request('kill', { sessionId, ...(force ? { force: true } : {}) })
+    } catch (error) {
+      if (error instanceof Rejection && error.reason === 'session-not-found') this.handleExit(sessionId, null)
+      else if (!force) throw error
+    }
+  }
+
+  private async stopAfterCancel(sessionId: string, grace: CancelGrace, cancel?: () => Promise<void>): Promise<void> {
+    try {
+      await this.stopAgent(sessionId, grace, cancel)
+    } catch (error) {
+      if (!(error instanceof Rejection && error.reason === 'chat-stop-timeout')) throw error
     }
   }
 
@@ -3096,10 +3184,10 @@ export class ConversationService {
   }
 
   // Lets a task's agent go, as a task given up or closed no longer needs it.
-  async stopForTask(taskId: string, requireExit = false): Promise<void> {
+  async stopForTask(taskId: string): Promise<void> {
     const conversation = this.store.byTask(taskId)
     if (conversation) await this.callCleanup?.(conversation.id)
-    if (conversation?.sessionId) await this.stop(conversation.id, requireExit)
+    if (conversation && (conversation.sessionId || this.store.pendingLaunch(conversation.id))) await this.stop(conversation.id)
   }
 
   private async remove(id: string): Promise<void> {
@@ -3114,7 +3202,7 @@ export class ConversationService {
       const helper = this.store.helper(id)
       if (helper) await this.remove(helper.id)
       for (const child of this.store.children(id)) await this.remove(child.id)
-      if (current.sessionId) await this.stop(id)
+      if (current.sessionId || this.store.pendingLaunch(id)) await this.stop(id)
       // Read before the logs go: what else still refers to these is for the sweep to say.
       const mentioned = await this.sweeper?.mentionedBy(id).catch(() => null)
       const directory = path.join(this.sessionsRoot, id)
@@ -3179,9 +3267,14 @@ export class ConversationService {
   handleExit(sessionId: string, exitCode: number | null): void {
     this.chats.handleExit(sessionId, exitCode)
     this.readied.delete(sessionId)
+    const current = this.store.bySession(sessionId)
+    const pending = current && this.store.pendingLaunch(current.id)?.stage
+    if (pending && pending.sessionId === sessionId && !this.launching.has(pending.conversationId)) {
+      void this.releaseFailedLaunch(pending, sessionId).catch((error: unknown) => this.failedLaunchRecovery(pending.conversationId, error))
+      return
+    }
     this.releaseLaunch(sessionId)
     const stopped = this.stopping.has(sessionId)
-    const current = this.store.bySession(sessionId)
     if (current) {
       const stage = this.store.activeStage(current.id)
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
@@ -3203,12 +3296,21 @@ export class ConversationService {
   // and is no business of this one.
   async reconcile(sessions: readonly SessionInfo[], listedAt = Date.now()): Promise<void> {
     const known = new Map(sessions.map((session) => [session.sessionId, session]))
+    const pending = new Set<string>()
+    for (const conversation of this.store.list()) {
+      if (!this.store.pendingLaunch(conversation.id)) continue
+      pending.add(conversation.id)
+      if (!this.launching.has(conversation.id)) {
+        await this.recoverPendingLaunch(conversation.id, sessions, listedAt).catch((error: unknown) =>
+          this.failedLaunchRecovery(conversation.id, error))
+      }
+    }
     // A chat's process no conversation holds (its start failed, or its answer was lost, with the
     // daemon away) has no one to stop it but this; one whose start is still under way is left to it.
     const claimed = new Set(this.store.list().flatMap((conversation) => (conversation.sessionId ? [conversation.sessionId] : [])))
     for (const info of sessions) {
       const owner = info.owner ? parseProcessOwner(info.owner) : null
-      if (info.exited || owner?.kind !== 'conversation' || claimed.has(info.sessionId) || this.launching.has(owner.id)) continue
+      if (info.exited || owner?.kind !== 'conversation' || claimed.has(info.sessionId) || pending.has(owner.id) || this.launching.has(owner.id)) continue
       await this.daemon.request('kill', { sessionId: info.sessionId, force: true }).catch((error: unknown) => console.error(`[antumi-core] stopping unclaimed agent ${info.sessionId} failed`, error))
     }
     // A launch whose process exited while core was away goes now; one the daemon no longer knows
@@ -3220,17 +3322,14 @@ export class ConversationService {
       if (info) await removeLaunch(launched).catch(() => {})
     }
     for (const conversation of this.store.list()) {
-      if (!conversation.sessionId) continue
+      if (!conversation.sessionId || pending.has(conversation.id)) continue
       const info = known.get(conversation.sessionId)
       try {
         const stage = this.store.activeStage(conversation.id)
         // Started, or spawned, since the list was taken.
         if (!info && stage && (stage.startedAt >= listedAt || (this.launches.get(conversation.sessionId)?.at ?? -Infinity) >= listedAt)) continue
         if (!info || !stage) {
-          this.chats.handleExit(conversation.sessionId, null)
-          if (stage) this.store.endStage(stage.id, null)
-          this.changed(this.store.update(conversation.id, { sessionId: null }))
-          this.capacityReleased?.()
+          this.handleExit(conversation.sessionId, null)
         } else {
           // Still its process's, until it exits; one the daemon says exited goes whatever else fails.
           const launched = { sessionsRoot: this.sessionsRoot, conversationId: conversation.id, stageId: stage.id }
@@ -3388,7 +3487,7 @@ export class ConversationService {
   // No turn under way, and no agent being stopped after a cancel.
   private turnSettled(id: string): boolean {
     const sessionId = this.store.get(id)?.sessionId
-    if (sessionId && (this.stopping.has(sessionId) || this.cancelStops.has(sessionId))) return false
+    if (sessionId && this.stopping.has(sessionId)) return false
     const activity = this.chats.activity(id)
     return activity === null || activity === 'idle'
   }

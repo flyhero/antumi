@@ -397,6 +397,21 @@ describe('ZCode over its app-server', () => {
     expect(items(driver, 'notice')[0]).toMatchObject({ level: 'warning', text: 'ZCode 没能列出它的模型：Session is not active and not persisted: sess_1' })
   })
 
+  it('takes over a resumed session from an older core\'s log, on the model session/read named', () => {
+    const driver = new ZCodeAppServer('stage', { ...OPTIONS, resume: 'sess_r', preferred: { permissionMode: 'ask' } })
+    out(driver, driver.due()[0])
+    // An older core logged session/resume's answer empty and read the settings with session/read.
+    receive(driver, { id: 'zcode-resume', result: {} })
+    out(driver, { jsonrpc: '2.0', id: 'zcode-subscribe', method: 'v4/conversation/subscribe', params: {} })
+    out(driver, { jsonrpc: '2.0', id: 'zcode-read', method: 'session/read', params: { sessionId: 'sess_r' } })
+    receive(driver, { id: 'zcode-subscribe', result: { ack: { subscriptionId: 's', mode: 'snapshot', logEpoch: 'e' } } })
+    receive(driver, snapshot('sess_r'))
+    receive(driver, { id: 'zcode-read', result: { settings: { ...settings, model: { ...settings.model, available: settings.model.available.slice(0, 1) } }, slashCommands: [] } })
+    expect(driver.ready()).toBe(true)
+    expect(state(driver)?.models.map((model) => model.id)).toEqual(['zai/glm-5.3'])
+    expect(driver.due()).toEqual([])
+  })
+
   it('lists the catalog of a session opened for that alone, resumed once it is made', () => {
     const driver = new ZCodeAppServer('catalog', { cwd: '/work/repo', extraDirs: [], resume: null }, true)
     const [create] = driver.due()

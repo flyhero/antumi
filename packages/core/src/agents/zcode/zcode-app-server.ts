@@ -604,7 +604,9 @@ export class ZCodeAppServer implements ChatDriver {
       this.logEpoch = z.looseObject({ ack: z.looseObject({ logEpoch: z.string() }) }).safeParse(frame.result).data?.ack.logEpoch ?? null
       return
     }
-    if (id === ID.resume) {
+    // A stage taken over from an older core's log has them in session/read's answer, which names the
+    // model it runs; its session/resume answer was logged empty.
+    if (id === ID.resume || request.method === 'session/read') {
       const resumed = ResumedSession.safeParse(frame.result).data
       this.settings = resumed?.settings ?? null
       this.settingsRead = true

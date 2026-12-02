@@ -105,18 +105,14 @@ describe('automatic source investigations', () => {
     expect(launched[0]?.config).toMatchObject({ projectPaths: [] })
   })
 
-  it('pauses old unsupported settings before claiming issues and preserves the queue on correction', async () => {
+  it('clears a legacy read-only eligibility block and uses the saved agent', async () => {
     await service.save('demo', 'default', enabled)
-    const config = { ...enabled, agent: 'gemini' as const }
-    await expect(service.save('demo', 'default', config)).rejects.toMatchObject({ reason: 'agent-read-only-unsupported' })
-    store.saveSetting({ ...store.setting('demo', 'default')!, config })
+    const config = { ...enabled, agent: 'gemini' as const, permissionMode: 'ask' as const }
+    store.saveSetting({ ...store.setting('demo', 'default')!, config, reason: 'agent-read-only-unsupported' })
     await discover('D-1', 'D-2')
-    expect(launched).toEqual([])
-    expect(service.info('demo', 'default').summary).toMatchObject({ reason: 'agent-read-only-unsupported', queued: 1 })
-    await service.save('demo', 'default', enabled)
-    await service.tick()
     expect(launched).toHaveLength(1)
-    expect(launched[0]?.key).toBe('D-2')
+    expect(launched[0]).toMatchObject({ key: 'D-2', config })
+    expect(service.info('demo', 'default').summary.reason).toBeNull()
   })
 
   it.each([
@@ -140,7 +136,7 @@ describe('automatic source investigations', () => {
     expect(repairReply(text)).toBe(intent)
   })
 
-  it.each(['use-draft', 'revise-scope', 'no-new-draft', 'failed-send', 'failed-turn', 'queued-correction'] as const)(
+  it.each(['use-draft', 'first-draft', 'revise-scope', 'no-new-draft', 'failed-send', 'failed-turn', 'queued-correction'] as const)(
     'starts a repair from the original investigation chat only with a delivered reply and matching draft (%s)',
     async (variant) => {
       await service.save('demo', 'default', enabled)
@@ -151,11 +147,11 @@ describe('automatic source investigations', () => {
       service.setRepairStarter(start)
       await begin(id)
       const proposal: SourceTaskProposal = { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] }
-      await service.proposeTask(id, proposal)
+      if (variant !== 'first-draft') await service.proposeTask(id, proposal)
       idle.add(id)
       edit(id, { chat: { turn: 'idle' } })
       await service.tick()
-      const previous = service.taskDraft(id)!
+      const previous = service.taskDraft(id)
       expect(service.beforeUserReply(id, '怎么修复这个问题？', 'question')).toBeUndefined()
       const scoped = variant === 'revise-scope' || variant === 'no-new-draft'
       const ref = 'repair-reply'
@@ -169,16 +165,21 @@ describe('automatic source investigations', () => {
       await service.tick()
       expect(start).not.toHaveBeenCalled()
       idle.delete(id)
+      if (variant === 'first-draft') {
+        expect(previous).toBeNull()
+        await expect(service.proposeTask(id, proposal)).resolves.toEqual({ kind: 'draft', startsAfterReply: true })
+      }
       if (variant === 'revise-scope') {
-        await service.proposeTask(id, { ...proposal, repos: [...proposal.repos, { path: '/web', reference: true }] })
-        expect(service.taskDraft(id)?.id).not.toBe(previous.id)
+        await expect(service.proposeTask(id, { ...proposal, repos: [...proposal.repos, { path: '/web', reference: true }] }))
+          .resolves.toEqual({ kind: 'draft', startsAfterReply: true })
+        expect(service.taskDraft(id)?.id).not.toBe(previous?.id)
       }
       if (variant === 'queued-correction') service.beforeUserReply(id, '先别修', 'queued-correction', false)
       idle.add(id)
       service.replyTurn(id, [{ ...turn, id: `turn:${ref}`, state: variant === 'failed-turn' ? 'failed' : 'completed' }])
       await service.tick()
       await service.tick()
-      if (variant === 'use-draft' || variant === 'revise-scope') {
+      if (variant === 'use-draft' || variant === 'first-draft' || variant === 'revise-scope') {
         expect(start).toHaveBeenCalledExactlyOnceWith(id, service.taskDraft(id)?.id)
       } else {
         expect(start).not.toHaveBeenCalled()
@@ -425,23 +426,26 @@ describe('automatic source investigations', () => {
     expect(store.run(id)?.status).toBe('waiting-user')
   })
 
-  it('answers for the user in the picked mode while it owns the run, whether or not it may open tasks', async () => {
+  it('uses the configured approval mode and preserves legacy read-only sessions', async () => {
     const autoFix = { enabled: true }
     await service.save('demo', 'default', { ...enabled, autoFix })
     await discover('D-1', 'D-2')
     const id = launched[0]!.id
-    expect(service.unattended(id)).toMatchObject({ mode: 'acceptEdits', reads: 'allow' })
+    expect(service.unattended(id)).toEqual({ permission: 'readOnly' })
+    edit(id, { workspaceReadOnly: true })
+    expect(service.unattended(id)).toMatchObject({ mode: 'acceptEdits', reads: 'only' })
+    edit(id, { workspaceReadOnly: false })
     await begin(id)
     edit(id, { chat: { turn: 'awaiting' } })
     await service.tick()
     expect(store.run(id)?.status).toBe('waiting-user')
-    expect(service.unattended(id)).toMatchObject({ reads: 'allow' })
+    expect(service.unattended(id)).toEqual({ permission: 'readOnly' })
     service.takeover(id)
     expect(service.unattended(id)).toBeNull()
     await service.save('demo', 'default', { ...enabled, permissionMode: 'bypass', autoFix: { ...autoFix, enabled: false } })
     await discover('D-1', 'D-2', 'D-3')
     await service.tick()
-    expect(service.unattended(launched[1]!.id)).toEqual({ mode: 'bypass', permission: 'bypass', reads: 'allow' })
+    expect(service.unattended(launched[1]!.id)).toEqual({ mode: 'bypass', permission: 'bypass' })
   })
 
   it('goes on after a retried usage limit, and hands over once the user stops the agent', async () => {

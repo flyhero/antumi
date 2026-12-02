@@ -110,11 +110,12 @@ export function AutoInvestigationHistory({ provider, instance, onClose }: { prov
 
 type CoordinatorConfig = Pick<AutoInvestigationConfig, 'agent' | 'modelProvider' | 'model' | 'effort' | 'permissionMode'>
 
-function CoordinatorDialog({ choice, installed, catalog, taskFirst, onChange, onClose, onApply }: {
+function CoordinatorDialog({ choice, installed, catalog, restrictPermissions, configuredPermissions, onChange, onClose, onApply }: {
   choice: CoordinatorConfig
   installed: readonly AgentKind[]
   catalog: ReturnType<typeof useProviderCatalog>
-  taskFirst: boolean
+  restrictPermissions: boolean
+  configuredPermissions: boolean
   onChange: (choice: CoordinatorConfig) => void
   onClose: () => void
   onApply: () => void
@@ -132,9 +133,9 @@ function CoordinatorDialog({ choice, installed, catalog, taskFirst, onChange, on
   const { agent } = choice
   const descriptor = agent ? agentDescriptor(agent) : null
   const available = agent ? startModes(agent, resolveModel(catalog, choice).model, backend) : []
-  const modes = taskFirst ? available.filter((mode) => mode === descriptor?.readOnlyMode || mode === descriptor?.discussionMode) : available
+  const modes = restrictPermissions ? available.filter((mode) => mode === descriptor?.readOnlyMode || mode === descriptor?.discussionMode) : available
   const configuredMode = choice.permissionMode ?? descriptor?.discussionMode
-  const mode = taskFirst && !modes.some((mode) => mode === configuredMode) ? descriptor?.readOnlyMode : configuredMode
+  const mode = restrictPermissions && !modes.some((mode) => mode === configuredMode) ? descriptor?.readOnlyMode : configuredMode
   const close = () => { dialog.current?.close(); onClose() }
   return <dialog ref={dialog} className="modal source-coordinator-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close() }}>
     <form className="modal-body" onSubmit={(event) => {
@@ -175,7 +176,7 @@ function CoordinatorDialog({ choice, installed, catalog, taskFirst, onChange, on
           }} />
         </div>}
       </div>
-      {agent && <p className="settings-field-hint">{t(taskFirst ? 'AutoInvestigation.readOnlyHint' : 'AutoInvestigation.modeHint')}</p>}
+      {agent && <p className="settings-field-hint">{t(configuredPermissions ? 'AutoInvestigation.configuredModeHint' : restrictPermissions ? 'AutoInvestigation.readOnlyHint' : 'AutoInvestigation.modeHint')}</p>}
       <footer className="modal-footer"><button type="button" className="button ghost" onClick={close}>{t('ChatCommandSettings.cancel')}</button><button type="submit" className="button primary" disabled={!agent}>{t('SourceAutomation.applyCoordinator')}</button></footer>
     </form>
   </dialog>
@@ -185,7 +186,9 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   const id = useId()
   const rpc = useCore((s) => s.rpc)
   const taskFirst = rpc?.features.includes('source-investigation-tasks') ?? false
-  const installed = useInstalledAgents().filter((agent) => !taskFirst || agentSupportsReadOnly(agent))
+  const configuredPermissions = rpc?.features.includes('source-investigation-configured-permissions') ?? false
+  const restrictPermissions = taskFirst && !configuredPermissions
+  const installed = useInstalledAgents().filter((agent) => !restrictPermissions || agentSupportsReadOnly(agent))
   const saved = info?.config ?? AutoInvestigationConfig.parse({})
   const [draft, setDraft] = useState(saved)
   const [busy, setBusy] = useState(false)
@@ -205,7 +208,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   const tasksSupported = rpc.features.includes('source-hub-tasks')
   const coordinator = draft.agent ? agentDescriptor(draft.agent) : null
   const configuredMode = draft.permissionMode ?? coordinator?.discussionMode
-  const mode = taskFirst && configuredMode !== coordinator?.discussionMode && configuredMode !== coordinator?.readOnlyMode ? coordinator?.readOnlyMode : configuredMode
+  const mode = restrictPermissions && configuredMode !== coordinator?.discussionMode && configuredMode !== coordinator?.readOnlyMode ? coordinator?.readOnlyMode : configuredMode
   const steps = [
     ...(taskFirst ? ['SourceAutomation.task'] as const : []),
     'SourceAutomation.analyze',
@@ -262,9 +265,9 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
       {!connected && <p className="settings-field-hint">{t('AutoInvestigation.connectionHint')}</p>}
     </>}
     {info && <AutoInvestigationSummary info={info} />}
-    <div className="settings-form-footer source-automation-footer">{dirty && <span className="settings-field-hint" role="status">{t('SourceAutomation.unsaved')}</span>}<button type="button" className="button primary" disabled={busy || !dirty || !Number.isInteger(draft.dailyLimit) || draft.dailyLimit < 1 || draft.dailyLimit > 100 || (draft.enabled && (!draft.agent || (taskFirst && !agentSupportsReadOnly(draft.agent)) || (!taskFirst && !autoFix.enabled && !draft.projectPaths.length)))} onClick={() => void save()}>{busy ? t('AutoInvestigation.saving') : t('AutoInvestigation.save')}</button></div>
+    <div className="settings-form-footer source-automation-footer">{dirty && <span className="settings-field-hint" role="status">{t('SourceAutomation.unsaved')}</span>}<button type="button" className="button primary" disabled={busy || !dirty || !Number.isInteger(draft.dailyLimit) || draft.dailyLimit < 1 || draft.dailyLimit > 100 || (draft.enabled && (!draft.agent || (restrictPermissions && !agentSupportsReadOnly(draft.agent)) || (!taskFirst && !autoFix.enabled && !draft.projectPaths.length)))} onClick={() => void save()}>{busy ? t('AutoInvestigation.saving') : t('AutoInvestigation.save')}</button></div>
     {history && <AutoInvestigationHistory provider={provider} instance={instance} onClose={() => setHistory(false)} />}
-    {editing && <CoordinatorDialog taskFirst={taskFirst} choice={editing} installed={installed} catalog={catalog} onChange={setEditing} onClose={() => setEditing(null)} onApply={() => {
+    {editing && <CoordinatorDialog restrictPermissions={restrictPermissions} configuredPermissions={configuredPermissions} choice={editing} installed={installed} catalog={catalog} onChange={setEditing} onClose={() => setEditing(null)} onApply={() => {
       setDraft((known) => ({ ...known, ...editing }))
       setEditing(null)
     }} />}

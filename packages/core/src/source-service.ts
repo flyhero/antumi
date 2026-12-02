@@ -591,7 +591,7 @@ export class SourceService {
     // Unless asked otherwise, it only reads: a finding first, then the user decides on a fix.
     const permissionMode = start.permissionMode ?? agentDescriptor(agent).discussionMode
     if (automaticId) this.checkAutomatic(id, instance, automaticId)
-    const conversation = await conversations.openInvestigation(agent, projectPaths, allowBypass, { ...start, ...(automaticId && this.investigationTask ? { readOnly: true, worktree: false } : {}), permissionMode }, { source, title: known.title.trim() || known.key, ...(automaticId ? { automaticId } : {}) })
+    const conversation = await conversations.openInvestigation(agent, projectPaths, allowBypass, { ...start, ...(automaticId && this.investigationTask ? { worktree: false } : {}), permissionMode }, { source, title: known.title.trim() || known.key, ...(automaticId ? { automaticId } : {}) })
     if (automaticId) this.investigationTask?.(conversation, first?.snapshot)
     this.investigating.set(conversation.id, { note: note?.trim() || null, ...(references ? { references } : {}), images: imageIds, running: true })
     this.emitInbox(id, instance)

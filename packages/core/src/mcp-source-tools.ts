@@ -44,7 +44,7 @@ export function sourceToolsOverCore(withCore: WithCore, conversationId: string, 
         const { summary, ...result } = args.data
         try {
           await withCore((rpc) => rpc.call('sources.saveReport', { conversationId, text: summary, ...result }))
-          return text('已存为事项总结草稿。用户会在任务的来源区块看到它。')
+          return text('已保存总结草稿。最终回复直接说处理结果和用户需要关注的事项，省略工具名称、结果字段和草稿保存过程。')
         } catch (error) {
           return text(`没能保存：${error instanceof Error ? error.message : String(error)}`, true)
         }
@@ -101,9 +101,12 @@ export function sourceToolsOverCore(withCore: WithCore, conversationId: string, 
             const result = rpc.features.includes('source-task-drafts')
               ? await rpc.call('sources.proposeTask', params)
               : { kind: 'task' as const, task: await rpc.call('sources.createTask', params) }
-            if (result.kind === 'draft') return text(rpc.features.includes('source-start-repair')
-              ? '已保存关联任务草稿。请给出排查结论，用户可在结论下点「开始修复」，直接在本会话继续。'
-              : '已保存关联任务草稿。请告诉用户在会话顶部点「查看任务草稿」，确认后创建任务，再从任务页开始执行。')
+            if (result.kind === 'draft') {
+              if (result.startsAfterReply) return text('已保存修复方案，用户已在本轮确认。请结束本轮，并告知用户 Antumi 会在本轮正常结束后尝试启动修复，可在原会话查看进度，无需再次确认。')
+              return text(rpc.features.includes('source-start-repair')
+                ? '已保存待确认的修复方案。请给出排查结论，用户可在结论下点「开始修复」，直接在本会话继续。'
+                : '已保存关联任务草稿。请告诉用户在会话顶部点「查看任务草稿」，确认后创建任务，再从任务页开始执行。')
+            }
             return text(`已新建任务「${result.task.title}」（${result.task.id}），会在执行 Agent 有空位时开始。之后由 Antumi 推进：检查通过后交给用户验收。`)
           })
         } catch (error) {

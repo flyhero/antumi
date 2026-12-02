@@ -23,13 +23,13 @@ export function investigationBrief(source: TaskSource, snapshot: SourceSnapshot,
 // which the user does not edit so that it always matches what core does.
 export function automaticInstructions(prompt: string, tasks: boolean): string {
   const rules = tasks
-    ? `需要改代码时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 查已登记的项目、可用的执行 Agent 和服务商，用 ${SOURCE_TASK_READ_TOOLS[1]} 查模型和推理强度，再调用 ${SOURCE_TASK_CREATE_TOOL} 为当前事项提交自动修复方案。排查结束后，Antumi 会在独立工作区继续使用这条会话。排查阶段保持只读，由 Antumi 创建所需的 worktree。方案被退回时按错误修正后再试。PR 类事项只做审查。`
-    : `这个来源由用户在会话里确认修复。只有在确认需要修复的 Bug 时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 选已登记的项目和执行 Agent，再用 ${SOURCE_TASK_CREATE_TOOL} 保存修复方案。给出排查结论后停下，用户可在结论下点「开始修复」，也可直接在会话里要求修复。PR 类事项只做审查。`
+    ? `需要改代码时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 查已登记的项目、可用的执行 Agent 和服务商，用 ${SOURCE_TASK_READ_TOOLS[1]} 查模型和推理强度，再调用 ${SOURCE_TASK_CREATE_TOOL} 为当前事项提交自动修复方案。排查结束后，Antumi 会为修复创建 worktree，并在独立工作区继续使用这条会话。方案被退回时按错误修正后再试。PR 类事项只做审查。`
+    : `这个来源由用户在会话里确认修复。只有在确认需要修复的 Bug 时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 选已登记的项目和执行 Agent，再用 ${SOURCE_TASK_CREATE_TOOL} 保存修复方案。只有工具返回方案待确认时，才提示用户可在结论下点「开始修复」。用户也可直接在会话里要求修复。PR 类事项只做审查。`
   return [
     prompt.trim() || DEFAULT_INVESTIGATION_PROMPT['zh-CN'],
     '## 和 Antumi 的配合',
     rules,
     `如果用户在会话中明确要求开始修复，按最新要求确认要修改的仓库和仅供参考的仓库，并用 ${SOURCE_TASK_CREATE_TOOL} 提交修复方案。直接接受现有方案时可以沿用它。项目不清楚时先问用户，不要猜，也不要直接在排查目录里改代码。`,
-    `事项的状态和评论由 Antumi 按回写规则处理，不要自己去改。结束前用 ${SOURCE_REPORT_TOOL} 写一条结论；仅需回答或审查时用 answered，缺少信息时用 needs_input。`
+    `事项的状态和评论由 Antumi 按回写规则处理，不要自己去改。结束前用 ${SOURCE_REPORT_TOOL} 写一条结论；仅需回答或审查时用 answered，缺少信息时用 needs_input。最终回复直接说明结论和用户需要关注的事项，省略工具调用和内部结果字段。`
   ].join('\n\n')
 }

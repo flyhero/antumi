@@ -818,12 +818,15 @@ describe('SourceService', () => {
 
   it('creates a pending task from a reviewed draft with its source snapshot and checks for competing imports', async () => {
     const fixture = await automaticSetup()
+    service.setInvestigationTask(() => {})
     demo.issues.push(issue('D-4'), issue('D-5'))
     clock += 15 * 60_000
     await service.refresh('demo', 'default')
     for (const [index, action] of ['create', 'import'].entries()) {
       await automatic!.tick()
       const { id } = await until(() => fixture.begun[index])
+      expect(fixture.opened[index]?.start).toMatchObject({ worktree: false })
+      expect(fixture.opened[index]?.start).not.toHaveProperty('readOnly')
       const source = fixture.rows.get(id)!.source!
       const chats = new ConversationStore(path.join(dir, 'antumi.db'))
       chats.create('cursor', '/code/app', ['/code/app'], id, {}, null, null, null, null, { source, title: source.key, automaticId: id })

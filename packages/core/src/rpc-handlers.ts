@@ -731,9 +731,13 @@ export function createRpcHandlers(
     'modelProviders.probe': ({ id }) => modelProviderStore().probe(id),
     'modelProviders.fetchModels': (query) => modelProviderStore().fetchModels(query),
     'accounts.list': () => accountStore().list(),
-    'accounts.add': ({ agent, label, key }) => accountStore().add(agent, label, key),
+    'accounts.add': ({ agent, label, key, site }) => accountStore().add(agent, label, key, site),
     'accounts.setKey': ({ agent, id, key }) => accountStore().setKey(agent, id, key),
     'accounts.login': ({ agent, id }) => accountStore().login(agent, id),
+    'accounts.signInLink': async ({ agent, id }) => {
+      const terminal = accountStore().loginTerminal(agent, id)
+      return { url: terminal ? await terminals.firstWebAddress(terminal) : null }
+    },
     'accounts.rename': ({ agent, id, label }) => accountStore().rename(agent, id, label),
     'accounts.remove': async ({ agent, id }) => { await accountStore().remove(agent, id); return OK },
     'accounts.activate': async ({ agent, id }) => {
@@ -823,7 +827,7 @@ export function createRpcHandlers(
       const profile = profileId ? profileService().get(profileId) : undefined
       if (profile && (profile.agent !== agent || helperOf)) throw new Rejection('invalid-params', '智能体配置与会话不匹配')
       return conversations.create(agent, projectPaths, allowBypass, { permissionMode: profile?.capability === 'readOnly' ? agentDescriptor(agent).readOnlyMode : permissionMode,
-        model: model ?? profile?.model ?? undefined, effort: effort ?? profile?.effort ?? undefined, worktree, branch, deferStart, deferWorkspace, helperOf,
+        model: model ?? profile?.model ?? undefined, effort: effort ?? (model && model !== profile?.model ? undefined : profile?.effort ?? undefined), worktree, branch, deferStart, deferWorkspace, helperOf,
         modelProvider: profile?.modelProvider ?? modelProvider, profile, ...(account ? { account } : {}) })
     },
     'conversations.chatCatalog': ({ agent, modelProvider, refresh }, connection) => conversations.chatCatalog(agent, modelProvider, !connection.mobile && refresh),
@@ -1136,6 +1140,10 @@ export function createRpcHandlers(
     'worktrees.clean': ({ paths }) => worktrees.clean(paths),
     'projects.findFile': ({ roots, path }) => findFiles(roots, path),
     'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),
+    'conversations.searchFiles': ({ id, query }) => {
+      const conversation = conversations.get(id)
+      return searchFiles(conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath], query)
+    },
     'projects.forget': ({ path }) => {
       projects.forget(path)
       return OK

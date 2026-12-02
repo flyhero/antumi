@@ -2,7 +2,7 @@ import type { AgentProfile, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, isHelper, usageAccount, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, forChannels, isHelper, usageAccount, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -68,7 +68,8 @@ import { focusBrowserConversation, focusBrowserTab, receiveBrowserTabs } from '.
 import type { InspectorTab } from './components/Inspector'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import { resolveCoreEndpoint } from './core-endpoint'
-import { reasonText } from './labels'
+import { agentLabel, reasonText } from './labels'
+import { accountName } from './agent-accounts'
 import { askProjectTrust } from './project-trust'
 import { receiveTodos } from './conversation-todos'
 import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
@@ -905,8 +906,23 @@ export type DraftIssue = { provider: string; instance: string; key: string; titl
 
 // `projects`: what the page starts with, as from a project's group; without, it starts with none.
 // `issue`: the inbox issue the conversation is opened to look into.
-export function openConversationDraft(projects?: readonly string[], issue: DraftIssue | null = null, from: CoreState['conversationDraftFrom'] = null): void {
-  useCore.setState({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftMode: 'single', conversationDraftCarry: null, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, draftProfileId: null })
+export function openConversationDraft(projects?: readonly string[], issue: DraftIssue | null = null, from: CoreState['conversationDraftFrom'] = null, profileId: string | null = null): void {
+  useCore.setState((s) => ({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftMode: 'single', conversationDraftCarry: null, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, draftProfileId: reusableAgentProfile(s.agentProfiles, profileId ?? from?.configuration.profileId, from?.configuration.agent)?.id ?? null }))
+}
+
+export function reusableAgentProfile(profiles: Readonly<Record<string, AgentProfile>>, profileId: string | null | undefined, agent?: AgentKind): AgentProfile | null {
+  const profile = profileId ? profiles[profileId] : null
+  return profile && profile.archivedAt === null && !forChannels(profile) && (!agent || profile.agent === agent) ? profile : null
+}
+
+export function reusableAgentAccount(accounts: AgentAccounts | null, agent: AgentKind, account: string | null | undefined, modelProvider: string | null | undefined): string | null {
+  if (!account || modelProvider) return null
+  if (accounts && !accounts.accounts.some((each) => each.agent === agent && each.id === account)) return null
+  return account
+}
+
+export function conversationDraftKey(draftProfileId: string | null, from: CoreState['conversationDraftFrom']): string {
+  return from ? `${from.key}:${draftProfileId ?? ''}` : draftProfileId ?? 'blank'
 }
 
 export type DraftMode = 'single' | 'group'
@@ -1078,15 +1094,24 @@ export function setTaskStarting(id: string, starting: boolean): void {
 
 // A task's start opens its chat at once: core fetches, lays out a checkout and starts the agent
 // before its first message goes, which takes a while. A start that fails, its error shown, goes back
-// to the details while the user is still on the task.
+// to the details while the user is still on the task, unless the task already has a chat to show.
 export async function openChatWhileStarting(taskId: string, start: () => Promise<unknown>): Promise<boolean> {
   selectTask(taskId)
   useCore.setState({ view: 'chat' })
   setTaskStarting(taskId, true)
-  const started = await start()
-  setTaskStarting(taskId, false)
-  if (!started && useCore.getState().selectedId === taskId) useCore.setState({ view: 'detail' })
-  return Boolean(started)
+  let ok = false
+  try {
+    ok = Boolean(await start())
+    return ok
+  } finally {
+    setTaskStarting(taskId, false)
+    if (!ok) {
+      const state = useCore.getState()
+      if (state.selectedId === taskId && !state.tasks[taskId]?.conversationId) {
+        useCore.setState({ view: 'detail' })
+      }
+    }
+  }
 }
 
 export type NewTaskDraft = { title: string; repos: readonly string[]; agent: AgentKind | null; squadId?: string | null; sourceDraft?: { conversationId: string; source: TaskSource; draft: SourceTaskDraft } }
@@ -1270,10 +1295,27 @@ export async function refreshUsage(): Promise<void> {
 
 // Signs in to a new account in the terminal panel, which opens on it.
 // With a key, signed in with it at once; without, in the terminal panel, which opens on it.
-export async function addAccount(agent: AgentKind, label: string | null, key?: AccountKey): Promise<boolean> {
-  const added = await perform((rpc) => rpc.call('accounts.add', { agent, label, ...(key ? { key } : {}) }))
+export async function addAccount(agent: AgentKind, label: string | null, key?: AccountKey, site?: string): Promise<{ id: string; signingIn: boolean } | null> {
+  const added = await perform((rpc) => rpc.call('accounts.add', { agent, label, ...(key ? { key } : {}), ...(site ? { site } : {}) }))
   if (added?.terminal) showTerminalOf(added.terminal)
-  return added !== null
+  return added ? { id: added.account.id, signingIn: Boolean(added.terminal) } : null
+}
+
+// Whether core says the address an account's sign-in printed (accounts.signInLink).
+export function useSignInLinkSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-sign-in-link') ?? false)
+}
+
+// The address an account's running sign-in printed for the user to open, or null before it has printed one
+// or once it is over. Asked quietly: a failure is not an error to show, the next ask tries again.
+export async function signInLink(agent: AgentKind, id: string): Promise<string | null> {
+  const { rpc } = useCore.getState()
+  if (!rpc) return null
+  try {
+    return (await rpc.call('accounts.signInLink', { agent, id })).url
+  } catch {
+    return null
+  }
 }
 
 export async function setAccountKey(agent: AgentKind, id: string, key: AccountKey): Promise<boolean> {
@@ -1777,6 +1819,12 @@ export function startCoreConnection(scope: 'app' | 'requests' = 'app'): void {
           // A reading of an account removed goes with it.
           ...withUsage(s.accountUsage.filter((entry) => !accountsSupported(entry.agent) || accounts.accounts.some((each) => each.agent === entry.agent && each.id === usageAccount(entry))), accounts)
         })))
+        // A sign-in meant to add an account signed in as one already there and was dropped: say why, by the
+        // other account's name, since the new one is gone from the list before anyone could read a mark on it.
+        rpc.on('accounts.notice', ({ agent, same }) => {
+          const other = useCore.getState().accounts?.accounts.find((each) => each.agent === agent && each.id === same)
+          showError(t('AgentAccounts.duplicate', { value1: other ? accountName(other) : same, value2: agentLabel(agent) }))
+        })
         rpc.on('sources.listChanged', ({ sources }) => useCore.setState({ sources }))
         rpc.on('sources.autoInvestigationChanged', ({ provider, instance, info }) => useCore.setState((s) => ({
           sources: s.sources?.map((source) => source.provider === provider ? { ...source, instances: source.instances.map((entry) => entry.instance === instance ? { ...entry, autoInvestigation: info } : entry) } : source) ?? null

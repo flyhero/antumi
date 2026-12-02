@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, agentDescriptor, agentSupportsReadOnly, isStartRef, type AgentKind, type ChatItem, type ChatPermissionMode,
-  type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type SourceIssue, type SourceOutcome
+  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, agentDescriptor, isStartRef, type AgentKind, type ChatItem,
+  type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
@@ -56,11 +56,8 @@ const beginAt = (at: number) => { const d = new Date(at); d.setHours(0, 0, 0, 0)
 const resetAt = (at: number) => { const d = new Date(at); d.setHours(24, 0, 0, 0); return d.getTime() }
 export const investigationRef = (id: string) => `auto-investigate:${id}`
 // The mode an automatic investigation runs in: the one picked, else where the agent only reads.
-export const investigationPermission = (agent: AgentKind, mode: ChatPermissionMode | undefined, readOnly = false): ChatPermissionMode => {
-  const descriptor = agentDescriptor(agent)
-  if (readOnly && mode !== descriptor.discussionMode && mode !== descriptor.readOnlyMode) return descriptor.readOnlyMode
-  return mode ?? descriptor.discussionMode
-}
+export const investigationPermission = (agent: AgentKind, mode: ChatPermissionMode | undefined): ChatPermissionMode =>
+  mode ?? agentDescriptor(agent).discussionMode
 
 // A durable discovery ledger and one foreground investigation slot, separate from unattended runs.
 export class SourceInvestigationService {
@@ -156,11 +153,10 @@ export class SourceInvestigationService {
     const setting = this.store.setting(provider, instance)
     const config = setting?.config ?? AutoInvestigationConfig.parse({})
     const { today, queued } = this.store.counts(provider, instance, beginAt(this.now()), resetAt(this.now()))
-    let reason = setting?.reason ?? null
-    let message = setting?.message ?? null
+    let reason = setting?.reason === READ_ONLY_UNSUPPORTED ? null : setting?.reason ?? null
+    let message = reason ? setting?.message ?? null : null
     const failure = this.failures.get(investigationInstance(provider, instance))
     if (failure) { reason = 'storage-failed'; message = failure }
-    if (!reason && config.enabled && config.agent && !agentSupportsReadOnly(config.agent)) reason = READ_ONLY_UNSUPPORTED
     if (!reason && config.enabled && today >= config.dailyLimit) reason = 'daily-limit'
     const summary: AutoInvestigationSummary = {
       baselineReady: setting?.baselineReady ?? false, today,
@@ -187,7 +183,6 @@ export class SourceInvestigationService {
     if (config.autoFix === undefined && previous?.config.autoFix) config = { ...config, autoFix: previous.config.autoFix }
     if (config.enabled) {
       if (!config.agent) throw new Rejection('invalid-params', '请选择排查 Agent')
-      if (!agentSupportsReadOnly(config.agent)) throw new Rejection(READ_ONLY_UNSUPPORTED, '请选择支持只读排查的 Agent')
       await this.deps.validate(config)
     }
     const cancelled = this.store.transaction(() => {
@@ -279,17 +274,16 @@ export class SourceInvestigationService {
     const run = this.store.run(id)
     return !!run && ACTIVE.has(run.status)
   }
-  // Nobody watches an automatic run, so what its agent asks is answered for the user until they
-  // take it over. Investigations reserved as tasks can only read.
-  // A question it waits on still counts, so an ask right after it is answered too.
-  unattended(id: string): { mode: UnattendedMode; permission: ChatPermissionMode; reads: 'allow' | 'only' } | null {
+  // Keep the approval policy of already-started read-only investigations.
+  unattended(id: string): { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'only' } | null {
     const run = this.store.run(id)
     const config = run?.config
     if (!run || !config?.agent || !(ACTIVE.has(run.status) || (run.status === 'waiting-user' && run.reason === 'user-input'))) return null
-    if (this.deps.getConversation(id)?.workspaceReadOnly) {
-      return { mode: 'acceptEdits', permission: investigationPermission(config.agent, config.permissionMode, true), reads: 'only' }
-    }
-    return { mode: config.permissionMode === 'bypass' ? 'bypass' : 'acceptEdits', permission: investigationPermission(config.agent, config.permissionMode), reads: 'allow' }
+    const conversation = this.deps.getConversation(id)
+    const selected = ChatPermissionMode.safeParse(conversation?.chatOptions?.permissionMode).data
+    if (conversation?.workspaceReadOnly) return { mode: 'acceptEdits', permission: selected ?? agentDescriptor(config.agent).readOnlyMode, reads: 'only' }
+    const permission = selected ?? investigationPermission(config.agent, config.permissionMode)
+    return permission === 'bypass' ? { mode: 'bypass', permission } : { permission }
   }
   managed(id: string): boolean {
     const run = this.store.run(id)
@@ -369,7 +363,7 @@ export class SourceInvestigationService {
     if (!this.deps.createTask) throw new Rejection('invalid-configuration', '新建任务尚未就绪')
     return this.deps.createTask(proposal, run)
   }
-  async proposeTask(id: string, proposal: SourceTaskProposal): Promise<{ kind: 'task'; task: Task } | { kind: 'draft' }> {
+  async proposeTask(id: string, proposal: SourceTaskProposal): Promise<RpcResult<'sources.proposeTask'>> {
     const run = this.require(id)
     const conversation = this.deps.getConversation(id)
     if (conversation?.taskId) throw new Rejection('source-already-imported', '这个会话已成为任务会话')
@@ -387,9 +381,10 @@ export class SourceInvestigationService {
     if (new Set(repos.map(({ path }) => path)).size !== repos.length) throw new Rejection('invalid-params', '任务项目重复')
     const taskDraft = { id: randomUUID(), task: { ...proposal, repos } }
     const reply = this.repairReplies.get(id)
-    if (reply && !reply.completed) reply.draftId = taskDraft.id
+    const startsAfterReply = reply && !reply.completed
+    if (startsAfterReply) reply.draftId = taskDraft.id
     this.update(run, { taskDraft })
-    return { kind: 'draft' }
+    return startsAfterReply ? { kind: 'draft', startsAfterReply: true } : { kind: 'draft' }
   }
 
   taskDraft(id: string): SourceTaskDraft | null {
@@ -455,8 +450,7 @@ export class SourceInvestigationService {
         (!run.conversationId && snapshot.handled.has(run.key))) {
         this.update(run, { status: 'skipped', reason: 'already-handled', retryAt: null }); continue
       }
-      const config = run.config?.agent && agentSupportsReadOnly(run.config.agent) ? run.config : setting.config
-      if (config.agent && !agentSupportsReadOnly(config.agent)) { this.block(setting, READ_ONLY_UNSUPPORTED); continue }
+      const config = run.config ?? setting.config
       const blocked = this.deps.available(config)
       if (blocked) { this.block(setting, blocked); continue }
       if (!this.deps.capacity(config)) { this.block(setting, 'agent-capacity'); continue }

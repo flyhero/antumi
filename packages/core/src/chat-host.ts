@@ -4,7 +4,7 @@ import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind
 import type { AttachmentStore } from './attachment-store'
 import { NO_FILES_TO_REWIND, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
-import { canRestoreChatQueueEntry, chatDeliveryStatus, codexSteerRequestId } from './chat-delivery-status'
+import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-status'
 import { clip } from './chat-items'
 import type { AntumiAsk, AntumiResolution } from './antumi-requests'
 import { adapterOf } from './agents'
@@ -185,7 +185,7 @@ export class ChatHost {
     records.forEach((record) => driver.apply(record))
     const pendingReceipts = new Set<string>()
     for (const record of records) {
-      if (record.dir === 'out' && record.ref && !codexSteerRequestId(record.frame)) pendingReceipts.add(record.ref)
+      if (record.dir === 'out' && record.ref) pendingReceipts.add(record.ref)
       else if (record.dir === 'receipt' || record.dir === 'undelivered') pendingReceipts.delete(record.ref)
     }
     const steers = new Map(records.flatMap((record) => record.dir === 'out' && record.strict && record.ref ? [[record.ref, record.at] as const] : []))
@@ -434,6 +434,8 @@ export class ChatHost {
 
   assertDelivery(stage: ChatStage, ref: string): void {
     const items = this.driverOf(stage).items
+    // Written and not yet confirmed (a steer whose answer is still to come, a write cut short):
+    // sending it again could run it twice, so the user decides.
     if (items.delivery(ref) === 'uncertain' && (!items.get(`u:${ref}`) || items.get(`send-failed:${ref}`))) {
       throw new Rejection('delivery-uncertain', '消息的提交结果尚未确认。请先检查本轮输出；确认需要再次执行时，请重新发送。')
     }
@@ -619,7 +621,7 @@ export class ChatHost {
 
   private record(live: Live, record: LoggedRecord): void {
     live.log.append([record])
-    if (record.dir === 'out' && record.ref && !codexSteerRequestId(record.frame)) live.pendingReceipts.add(record.ref)
+    if (record.dir === 'out' && record.ref) live.pendingReceipts.add(record.ref)
     else if (record.dir === 'receipt' || record.dir === 'undelivered') live.pendingReceipts.delete(record.ref)
     live.driver.apply(record)
     live.lastActive = record.at
@@ -840,6 +842,15 @@ export class ChatHost {
         live.pendingReceipts.delete(ref)
         live.driver.apply(receipt)
       }
+      // An agent that answers for a message (ChatOutgoing.answered) may turn it down instead.
+      const refused = awaitingUser.filter((ref) => live.driver.items.delivery(ref) === 'undelivered')
+      const queue = refused.length ? this.queued(live) : []
+      for (const ref of refused) {
+        const undelivered: LoggedRecord = { dir: 'undelivered', at, ref, ...(queue.some((entry) => entry.ref === ref) ? { requeued: true } : {}) }
+        records.push(undelivered)
+        live.pendingReceipts.delete(ref)
+        live.driver.apply(undelivered)
+      }
     }
     live.log.append(records)
     if (lines.length) live.lastActive = this.now()
@@ -905,11 +916,10 @@ export class ChatHost {
       this.clearWatchTimer(live)
       this.trace(live, 'session-cancel-sent')
     }
-    const steer = codexSteerRequestId(message.logged)
     const line = JSON.stringify(message.wire)
     this.tap(live, [{ dir: 'stdin', text: line }])
     return this.daemon.request('write', { sessionId: live.sessionId, data: `${line}\n` }).then((result) => {
-      if (ref && !steer) {
+      if (ref && !message.answered) {
         this.record(live, { dir: 'receipt', at: this.now(), ref })
         this.flush(live)
       }
@@ -917,11 +927,12 @@ export class ChatHost {
     }).catch((error: unknown) => {
       // Only this rejection proves the handler never reached the process. A lost reply does not.
       const missing = error instanceof Rejection && error.reason === 'session-not-found'
-      if (ref && steer) {
+      if (ref && message.answered) {
+        // A failed write of a message sent again since says nothing of the new one.
         const latest = live.log.read().records.findLast((record) => record.dir === 'out' && record.ref === ref)
-        if (latest?.dir === 'out' && codexSteerRequestId(latest.frame) !== steer) return
+        if (latest?.dir === 'out' && this.rpcId(latest.frame) !== this.rpcId(message.logged)) return
       }
-      if (ref && (live.driver.items.delivery(ref) === 'submitted' || (steer && live.driver.items.delivery(ref) === 'undelivered'))) {
+      if (ref && (live.driver.items.delivery(ref) === 'submitted' || (message.answered && live.driver.items.delivery(ref) === 'undelivered'))) {
         if (missing) this.loseSession(live)
         return
       }

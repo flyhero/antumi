@@ -12,7 +12,8 @@ export function isLiteralSlashPrompt(text: string, references?: readonly ChatRef
 // the process ending. A stage's log holds these, and replaying them rebuilds the stage.
 export type ChatRecord =
   | { dir: 'receipt'; at: number; ref: string }
-  | { dir: 'undelivered'; at: number; ref: string }
+  // requeued: the agent turned the message down and it waits in the queue for the turn's end.
+  | { dir: 'undelivered'; at: number; ref: string; requeued?: boolean }
   | { dir: 'retry'; at: number; noticeId: string; ref: string }
   | { dir: 'in'; at: number; frame: unknown }
   // ref names the item an outgoing user message becomes, images what it showed the agent.
@@ -71,8 +72,9 @@ export function steerRefusedText(text: string, why: string): string {
 export type ChatImageFile = ChatImage & AttachmentFile
 
 // A message as the agent takes it, and as the log keeps it: the same, unless the message carries
-// an image's bytes, which the log leaves out for the record's images.
-export type ChatOutgoing = { wire: unknown; logged: unknown }
+// an image's bytes, which the log leaves out for the record's images. answered: the agent says
+// whether it took the message, so a finished write is no receipt; its answer is.
+export type ChatOutgoing = { wire: unknown; logged: unknown; answered?: boolean }
 
 // saved: a plan kept for later rather than carried out. Core's own answer, never a client's.
 // choice: one of the approval's choices, which the driver turns into its decision.

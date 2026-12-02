@@ -10,7 +10,6 @@ import { messageText, steerRefusedText, type ChatAnswer, type ChatDriver, type C
 import { ChatItems, clip, type UsageLimitHit } from '../../chat-items'
 import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
-import { codexSteerRequestId } from '../../chat-delivery-status'
 import { Rejection } from '../../rejection'
 import { codexCommand, codexCommands, commandRequest, requestText, type CodexSkill } from './codex-commands'
 import { offeredCommand } from '../../agent-commands'
@@ -551,7 +550,6 @@ export class CodexAppServer implements ChatDriver {
   private readonly state: StageState
   private readonly queue = new ChatQueue()
   private modelsRequested = false
-  private readonly steerDeliveries = new Set<string>()
   private configRequested = false
   private skillsRequested = false
   private skills: CodexSkill[] = []
@@ -584,13 +582,8 @@ export class CodexAppServer implements ChatDriver {
   }
 
   apply(record: ChatRecord): void {
-    if (record.dir === 'out' && record.ref) {
-      this.items.beginDelivery(record.ref)
-      if (codexSteerRequestId(record.frame)) this.steerDeliveries.add(record.ref)
-      else this.steerDeliveries.delete(record.ref)
-    }
-    if (record.dir === 'receipt' && !this.steerDeliveries.has(record.ref)) this.items.rememberDelivery(record.ref, 'submitted', record.at)
-    if (record.dir === 'undelivered') this.items.rememberDelivery(record.ref, 'undelivered', record.at)
+    if (record.dir === 'out' && record.ref) this.items.beginDelivery(record.ref)
+    if (record.dir === 'receipt' || record.dir === 'undelivered') this.items.rememberDelivery(record.ref, record.dir === 'receipt' ? 'submitted' : 'undelivered', record.at)
     if (record.dir === 'out' && record.ref && record.references) this.items.rememberReferences(record.ref, record.references)
     switch (record.dir) {
       case 'in': {
@@ -739,7 +732,7 @@ export class CodexAppServer implements ChatDriver {
       ...images.map((image) => ({ type: 'localImage', path: image.path }))
     ]
     const frame = { id: `antumi-steer-${this.steers + 1}`, method: 'turn/steer', params: { threadId: this.threadId, input, expectedTurnId: this.turn.turnId } }
-    return { wire: frame, logged: frame }
+    return { wire: frame, logged: frame, answered: true }
   }
 
   canSteer(): boolean {

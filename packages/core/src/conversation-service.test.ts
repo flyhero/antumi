@@ -1004,6 +1004,7 @@ describe('ConversationService', () => {
       daemon.emit(sessionId, { id: 'antumi-steer-1', error: { code: -32600, message: 'no active turn' } })
       const state = service.chatPage(chat.id).items.findLast((item) => item.kind === 'state')
       expect(state).toMatchObject({ queue: [{ ref, text: prefix + text, images: [{ id: image.id }], references: references.map((reference) => ({ ...reference, start: reference.start + prefix.length, end: reference.end + prefix.length })), deliveryAttempt, literalSlashPrompt: true }] })
+      expect(service.sendDeliveryStatus(chat.id, ref, deliveryAttempt)).toBe('queued')
       await handlers['conversations.cancelQueued']({ id: chat.id, ref, requireQueued: true }, connection)
       expect(service.chatPage(chat.id).items.findLast((item) => item.kind === 'state')).toMatchObject({ queue: [] })
     }).finally(() => service.stop(chat.id))

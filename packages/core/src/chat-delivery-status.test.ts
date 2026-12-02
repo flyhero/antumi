@@ -28,24 +28,22 @@ describe('chat delivery status', () => {
     expect(chatDeliveryStatus(records, 'other')).toBe('undelivered')
     expect(chatDeliveryStatus(records, 'missing')).toBeNull()
   })
-})
 
-it('replays pre-existing pipe receipts and only a matching Codex reply settles the steer', () => {
-  const ref = 'steered'
-  const attempt = 'attempt'
-  const out = { dir: 'out', at: 1, ref, deliveryAttempt: attempt, frame: { method: 'turn/steer', id: 'antumi-steer-1' } } as const
-  const receipt = { dir: 'receipt', at: 2, ref } as const
-  const unrelated = { dir: 'in', at: 3, frame: { id: 'other', error: { code: -32000 } } } as const
-  const refused = { dir: 'in', at: 4, frame: { id: 'antumi-steer-1', error: { code: -32000 } } } as const
-  const taken = { dir: 'in', at: 4, frame: { id: 'antumi-steer-1', result: { turnId: 'turn-1' } } } as const
-  expect(chatDeliveryStatus([out, receipt, unrelated], ref)).toBe('uncertain')
-  expect(canRestoreChatQueueEntry([out, receipt, unrelated], ref)).toBe(false)
-  expect(chatDeliveryStatus([out, receipt, refused, receipt], ref)).toBe('undelivered')
-  expect(canRestoreChatQueueEntry([out, receipt, refused], ref)).toBe(true)
-  expect(chatSendAttempt([out, receipt, refused], ref, attempt)).toBe('queued')
-  expect(chatSendAttempt([{ ...out, strict: true }, receipt, refused], ref, attempt)).toBe('undelivered')
-  expect(chatDeliveryStatus([out, receipt, taken, refused], ref)).toBe('submitted')
-  const retry = { ...out, frame: { method: 'turn/start', id: 'antumi-turn-2' } }
-  expect(chatDeliveryStatus([out, receipt, refused, retry], ref)).toBe('uncertain')
-  expect(chatSendAttempt([out, receipt, refused, retry, receipt], ref, attempt)).toBe('submitted')
+  it('reads a message the agent handed back to the queue as queued until it is sent again', () => {
+    const ref = 'steered'
+    const attempt = 'attempt'
+    const out = { dir: 'out', at: 1, ref, deliveryAttempt: attempt, frame: {} } as const
+    const requeued = { dir: 'undelivered', at: 2, ref, requeued: true } as const
+    const dropped = { dir: 'undelivered', at: 2, ref } as const
+    expect(chatDeliveryStatus([out], ref)).toBe('uncertain')
+    expect(canRestoreChatQueueEntry([out], ref)).toBe(false)
+    expect(chatDeliveryStatus([out, requeued], ref)).toBe('undelivered')
+    expect(canRestoreChatQueueEntry([out, requeued], ref)).toBe(true)
+    expect(chatSendAttempt([out, requeued], ref, attempt)).toBe('queued')
+    expect(canRestoreChatQueueEntry([out, dropped], ref)).toBe(false)
+    expect(chatSendAttempt([out, dropped], ref, attempt)).toBe('undelivered')
+    const again = { ...out, at: 3 }
+    expect(canRestoreChatQueueEntry([out, requeued, again], ref)).toBe(false)
+    expect(chatSendAttempt([out, requeued, again, { dir: 'receipt', at: 4, ref }], ref, attempt)).toBe('submitted')
+  })
 })

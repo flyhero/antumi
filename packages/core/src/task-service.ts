@@ -1212,7 +1212,7 @@ export class TaskService {
     try {
       await this.investigationTasks?.beforeDelete(task)
       await this.squads?.remove(task.id)
-      if (keepConversation) await this.chats?.stopForTask(task.id, true)
+      if (keepConversation) await this.chats?.stopForTask(task.id)
       else await this.chats?.deleteForTask(task.id)
       // Worktrees are left on disk: they may hold the only copy of the agent's work.
       if (!keepConversation) await this.removePlanning(task.id)

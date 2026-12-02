@@ -817,7 +817,8 @@ export function createRpcHandlers(
     'conversations.configuration': ({ id }) => conversations.configuration(id),
     'conversations.ownsProcess': async ({ id, pid }, connection) => {
       if (connection.channelTools && !ownsChannelTools(connection, id)) throw new Rejection('channel-tools-only', 'only a channel conversation\'s own tools may ask this')
-      return { owns: await conversationOwnsProcess((params) => sessions.request('processUnder', params), id, pid) }
+      const stageId = conversations.stages(id).findLast((stage) => stage.endedAt === null)?.id
+      return { owns: await conversationOwnsProcess((params) => sessions.request('processUnder', params), id, pid, stageId) }
     },
     'conversations.helper': ({ id }) => conversations.helper(id),
     'conversations.create': ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, deferStart, deferWorkspace, helperOf, modelProvider, profileId, account }, connection) => {

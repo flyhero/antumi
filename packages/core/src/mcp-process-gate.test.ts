@@ -71,6 +71,15 @@ describe('conversationOwnsProcess', () => {
     expect(request).toHaveBeenCalledWith({ pid: 77, owner: `conversation:${CONVERSATION}` })
   })
 
+  it.each([true, false])('checks the stage owner and supports a legacy owner (stage matches: %s)', async (stageMatches) => {
+    const stageId = '22222222-2222-4222-8222-222222222222'
+    const owner = `conversation:${CONVERSATION}`
+    const stageOwner = `${owner}:${stageId}`
+    const request = vi.fn(async ({ owner: checked }: { owner: string }) => ({ under: checked === (stageMatches ? stageOwner : owner) }))
+    expect(await conversationOwnsProcess(request, CONVERSATION, 77, stageId)).toBe(true)
+    expect(request.mock.calls.map(([params]) => params.owner)).toEqual(stageMatches ? [stageOwner] : [stageOwner, owner])
+  })
+
   it('cannot tell with a daemon from before the question, and passes on other failures', async () => {
     expect(await conversationOwnsProcess(async () => { throw new Rejection('unknown-method') }, CONVERSATION, 77)).toBeNull()
     await expect(conversationOwnsProcess(async () => { throw new Rejection('daemon-unavailable') }, CONVERSATION, 77)).rejects.toMatchObject({ reason: 'daemon-unavailable' })

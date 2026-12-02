@@ -32,7 +32,7 @@ import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import type { ModelProviderInput } from '@antumi/protocol'
-import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage } from '@antumi/protocol'
+import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, parseProcessOwner, PROCESS_OWNER_ENV } from '@antumi/protocol'
 import * as chatCatalog from './chat-catalog'
 import { codex } from './agents/codex/codex-adapter'
 import { launchDir } from './stage-launch'
@@ -1118,6 +1118,224 @@ describe('ConversationService', () => {
     expect(daemon.written(resumed.sessionId!).filter((frame) => JSON.stringify(frame).includes('first message'))).toHaveLength(0)
   })
 
+  it.each([
+    ['failure', 'exit event'], ['timeout', 'missing after reconnect']
+  ])('keeps a Codex launch %s claimed until %s', async (failure, confirmation) => {
+    const first = await codexOpens(service.create('codex', []), 'original-thread')
+    await service.stop(first.id)
+    const originalStage = service.stages(first.id)[0]!
+    const old = 'pipe-2'
+    const dispatches = () => daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes('"method":"turn/start"')).map(({ sessionId }) => sessionId)
+    const live = () => [...daemon.sessions].filter(([, session]) => session.exitCode === null).map(([id]) => id)
+    daemon.exitOnKill = false
+    try {
+      if (failure === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const starting = service.continue(first.id)
+      const failed = expect(starting).rejects.toMatchObject({ reason: failure === 'timeout' ? 'chat-start-timeout' : 'chat-start-failed' })
+      await vi.waitFor(() => expect(daemon.written(old)).toContainEqual(expect.objectContaining({ method: 'initialize' })))
+      if (failure === 'timeout') {
+        // Reproduce the start deadline without sleeping for the adapter's real handshake timeout.
+        await vi.advanceTimersByTimeAsync(120_000)
+      } else daemon.emit(old, { id: 'antumi-init', error: { code: -32603, message: 'fixture refused initialization' } })
+      await failed
+      vi.useRealTimers()
+      const trace = (step: string) => {
+        if (process.env.ANTUMI_SESSION_FIXTURE_TRACE) console.info('failed start fixture', { step, live: live(), spawns: daemon.spawns.length,
+          dispatches: dispatches(), sessionId: service.get(first.id).sessionId, stages: service.stages(first.id).map((stage) => [stage.sessionId, stage.endedAt !== null]) })
+      }
+      trace('force kill acknowledged')
+      expect(live()).toEqual([old])
+      expect(daemon.killed).toContainEqual({ sessionId: old, force: true })
+      expect(service.get(first.id)).toMatchObject({ sessionId: old, starting: false })
+      expect(service.stages(first.id).at(-1)).toMatchObject({ sessionId: old, endedAt: null })
+
+      service = serve()
+      await service.reconcile((await daemon.request('list', {})).sessions)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const attempts = [service.continue(first.id), service.continue(first.id), service.send(first.id, 'fixture while stopping')]
+      const blocked = Promise.allSettled(attempts)
+      await vi.advanceTimersByTimeAsync(10_000)
+      vi.useRealTimers()
+      expect((await blocked).every((result) => result.status === 'rejected')).toBe(true)
+      trace('restarted core, concurrent continue and send')
+      expect(live()).toEqual([old])
+      expect(daemon.spawns).toHaveLength(2)
+      expect(dispatches()).toEqual([])
+
+      if (confirmation === 'exit event') {
+        daemon.exit(old, 137)
+        await vi.waitFor(() => expect(service.get(first.id).sessionId).toBeNull())
+      } else {
+        daemon.sessions.delete(old)
+        await service.reconcile((await daemon.request('list', {})).sessions)
+      }
+      expect(service.get(first.id).sessionId).toBeNull()
+      expect(service.stages(first.id)).toEqual([originalStage])
+      const resumed = await codexOpens(service.continue(first.id), 'original-thread')
+      expect(live()).toEqual([resumed.sessionId])
+      expect(daemon.written(resumed.sessionId!)).toContainEqual(expect.objectContaining({ method: 'thread/resume' }))
+      await service.send(first.id, 'fixture after recovery', [], false, false, 'recovered')
+      await service.send(first.id, 'fixture after recovery', [], false, false, 'recovered')
+      trace('resumed and sent once')
+      expect(daemon.spawns).toHaveLength(3)
+      expect(dispatches()).toEqual([resumed.sessionId])
+    } finally {
+      vi.useRealTimers()
+      for (const session of live()) daemon.exit(session, 137)
+      await settle()
+    }
+  })
+
+  it('claims a spawned agent whose spawn reply was lost before assigning its session ID', async () => {
+    const created = await service.create('codex', [], false, { deferStart: true })
+    const request = daemon.request
+    const spy = vi.spyOn(daemon, 'request')
+    spy.mockImplementationOnce(async (method, params) => {
+      await request(method, params)
+      throw new Rejection('daemon-unavailable')
+    })
+    daemon.exitOnKill = false
+    try {
+      await expect(service.continue(created.id)).rejects.toMatchObject({ reason: 'daemon-unavailable' })
+      expect(service.get(created.id).sessionId).toBeNull()
+      expect(service.stages(created.id)).toHaveLength(1)
+      const old = 'pipe-1'
+      const listed = (await daemon.request('list', {})).sessions.map((info) => ({ ...info, owner: daemon.spawns[0]?.env?.ANTUMI_OWNER }))
+      service = serve()
+      await service.reconcile(listed, Date.now() + 1)
+      expect(service.get(created.id).sessionId).toBe(old)
+      expect(service.stages(created.id).at(-1)).toMatchObject({ sessionId: old, endedAt: null })
+      expect(daemon.sessions.get(old)?.exitCode).toBeNull()
+      expect(daemon.spawns).toHaveLength(1)
+      expect(daemon.writes).toEqual([])
+      daemon.exit(old, 137)
+      await vi.waitFor(() => expect(service.stages(created.id)).toEqual([]))
+      const resumed = await codexOpens(service.continue(created.id))
+      expect(resumed.sessionId).toBe('pipe-2')
+      expect(daemon.spawns).toHaveLength(2)
+    } finally {
+      spy.mockRestore()
+      for (const session of daemon.sessions.keys()) daemon.exit(session, 137)
+    }
+  })
+
+  it.each([
+    ['already exited', 'accepted'], ['already exited', 'rejected'], ['already exited', 'reply lost'],
+    ['still alive', 'accepted'], ['still alive', 'rejected'], ['still alive', 'reply lost']
+  ])('releases only the pending launch after a lost spawn reply (first list %s, release %s)', async (firstList, release) => {
+    const original = await codexOpens(service.create('codex', []), 'original-thread')
+    const prior = original.sessionId!
+    daemon.print(prior, 'previous stage output\n')
+    daemon.exit(prior, 0)
+    const originalStages = service.stages(original.id)
+    daemon.released.length = 0
+    const other = await codexOpens(service.create('codex', []), 'other-thread')
+    daemon.print(other.sessionId!, 'live output\n')
+    const liveOutput = daemon.sessions.get(other.sessionId!)?.output
+
+    const request = daemon.request
+    const releaseAttempts: string[] = []
+    const spy = vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+      if (method === 'release' && 'sessionId' in params) {
+        const id = params.sessionId
+        releaseAttempts.push(id)
+        const entry = daemon.sessions.get(id)
+        if (!entry) throw new Rejection('session-not-found')
+        if (entry.exitCode === null) throw new Rejection('session-running')
+        if (releaseAttempts.length === 1 && release === 'rejected') throw new Rejection('daemon-unavailable')
+        daemon.sessions.delete(id)
+        if (releaseAttempts.length === 1 && release === 'reply lost') throw new Rejection('daemon-unavailable')
+      }
+      return request(method, params)
+    })
+    spy.mockImplementationOnce(async (method, params) => {
+      expect(method).toBe('spawnPipe')
+      await request(method, params)
+      throw new Rejection('daemon-unavailable')
+    })
+    await expect(service.continue(original.id)).rejects.toMatchObject({ reason: 'daemon-unavailable' })
+    const lost = 'pipe-3'
+    const pending = store.pendingLaunch(original.id)!.stage
+    expect(pending).toMatchObject({ sessionId: null, endedAt: null })
+    const legacy = await request('spawnPipe', { ...daemon.spawns[0]!, env: { [PROCESS_OWNER_ENV]: 'conversation:' + original.id } })
+    const listed = async () => (await request('list', {})).sessions.map((info) => ({
+      ...info, owner: daemon.spawns[Number(info.sessionId.slice(5)) - 1]?.env?.[PROCESS_OWNER_ENV]
+    }))
+    daemon.deliver = () => {}
+    daemon.print(lost, 'failed launch output\n')
+    if (firstList === 'already exited') daemon.exit(lost, 137)
+    daemon.print(legacy.sessionId, 'legacy output\n')
+    daemon.exit(legacy.sessionId, 0)
+    expect((await request('attach', { sessionId: lost })).buffer).toBe('failed launch output\n')
+
+    try {
+      service = serve()
+      const at = Date.now() + 1
+      daemon.exitOnKill = false
+      const first = await listed()
+      await Promise.all([service.reconcile(first, at), service.reconcile(first, at)])
+      if (firstList === 'still alive') {
+        expect(releaseAttempts).toEqual([])
+        expect(service.get(original.id).sessionId).toBe(lost)
+        expect(store.pendingLaunch(original.id)?.stage).toMatchObject({ id: pending.id, sessionId: lost })
+        expect(daemon.killed).toEqual([{ sessionId: lost, force: true }])
+        daemon.killed.length = 0
+        daemon.exit(lost, 137)
+        service.handleExit(lost, 137)
+        await settle()
+      }
+      const snapshot = firstList === 'already exited' ? first : await listed()
+      expect(releaseAttempts).toEqual([lost])
+      expect(daemon.sessions.has(lost)).toBe(release === 'rejected')
+      if (release === 'rejected') expect((await request('attach', { sessionId: lost })).buffer).toBe('failed launch output\n')
+      if (release !== 'accepted') {
+        expect(store.pendingLaunch(original.id)?.stage).toMatchObject({ id: pending.id, sessionId: lost })
+        if (release === 'reply lost') service = serve()
+        await service.reconcile(firstList === 'already exited' && release === 'reply lost' ? snapshot : await listed(), at)
+      }
+      await service.reconcile(await listed(), at)
+      expect(releaseAttempts).toEqual(release === 'accepted' || (firstList === 'still alive' && release === 'reply lost') ? [lost] : [lost, lost])
+      expect(store.pendingLaunch(original.id)).toBeNull()
+      expect(service.get(original.id).sessionId).toBeNull()
+      expect(service.stages(original.id)).toEqual(originalStages)
+      await expect(daemon.request('attach', { sessionId: lost })).rejects.toThrow('session-not-found')
+      expect((await request('attach', { sessionId: prior })).buffer).toContain('previous stage output\n')
+      expect((await request('attach', { sessionId: legacy.sessionId })).buffer).toBe('legacy output\n')
+      expect(daemon.sessions.get(other.sessionId!)).toMatchObject({ exitCode: null, output: liveOutput })
+      expect(daemon.killed).toEqual([])
+
+      const resumed = await codexOpens(service.continue(original.id), 'original-thread')
+      expect(resumed.sessionId).toBe('pipe-5')
+      expect(daemon.spawns).toHaveLength(5)
+      expect(daemon.written(resumed.sessionId!)).toContainEqual(expect.objectContaining({ method: 'thread/resume' }))
+      await service.send(original.id, 'fixture after recovery', [], false, false, 'recovered')
+      await service.send(original.id, 'fixture after recovery', [], false, false, 'recovered')
+      expect(daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes('"method":"turn/start"')))
+        .toEqual([{ sessionId: resumed.sessionId, frame: expect.objectContaining({ method: 'turn/start' }) }])
+    } finally {
+      spy.mockRestore()
+      for (const session of daemon.sessions.keys()) daemon.exit(session, 137)
+      await settle()
+    }
+  })
+
+  it('cleans up a definite spawn refusal without reserving a session', async () => {
+    const created = await service.create('codex', [], false, { deferStart: true })
+    const request = daemon.request
+    vi.spyOn(daemon, 'request').mockImplementationOnce(async (method, params) => {
+      if (method === 'spawnPipe') throw new Rejection('spawn-failed')
+      return request(method, params)
+    })
+    await expect(service.continue(created.id)).rejects.toMatchObject({ reason: 'spawn-failed' })
+    expect(service.stages(created.id)).toEqual([])
+    expect(service.get(created.id).sessionId).toBeNull()
+    expect(daemon.spawns).toHaveLength(0)
+    expect(daemon.killed).toEqual([])
+    const resumed = await codexOpens(service.continue(created.id))
+    expect(resumed.sessionId).toBe('pipe-1')
+    expect(daemon.spawns).toHaveLength(1)
+  })
+
   it('creates a deferred Cursor conversation without starting or checking its CLI', async () => {
     const created = await service.create('cursor', [], false, { deferStart: true })
     expect(created).toMatchObject({ agent: 'cursor', sessionId: null })
@@ -2021,7 +2239,8 @@ describe('ConversationService', () => {
 
   it('marks what its agent starts as the conversation\'s, to find a server the agent outlives', async () => {
     const created = await service.create('claude', [])
-    expect(daemon.spawns.at(-1)?.env).toMatchObject({ ANTUMI_OWNER: `conversation:${created.id}` })
+    expect(parseProcessOwner(daemon.spawns.at(-1)?.env?.[PROCESS_OWNER_ENV] ?? ''))
+      .toEqual({ kind: 'conversation', id: created.id, stageId: service.stages(created.id)[0]!.id })
   })
 
   it('offers a new chat the models the agent listed last, after a restart too, and starts with one picked', async () => {
@@ -2108,19 +2327,221 @@ describe('ConversationService', () => {
     } finally { prepare.mockRestore() }
   })
 
-  it('keeps the session attached when a strict stop cannot confirm exit', async () => {
+  it('keeps the previous Codex session claimed when a stop times out', async () => {
+    const created = await codexOpens(service.create('codex', []))
+    const old = created.sessionId!
+    const methods = () => daemon.writes.flatMap(({ sessionId, frame }) => {
+      const method = typeof frame === 'object' && frame !== null ? Reflect.get(frame, 'method') : null
+      return method ? [sessionId + ':' + method] : []
+    })
+    const trace = async (action: string, result: unknown = null) => {
+      if (!process.env.ANTUMI_SESSION_FIXTURE_TRACE) return
+      const snapshots = (await daemon.request('list', {})).sessions
+      console.info('session fixture', JSON.stringify({
+        action, result, coreSessionId: service.get(created.id).sessionId,
+        attach: await Promise.all(snapshots.map(async ({ sessionId }) => {
+          const { exited } = await daemon.request('attach', { sessionId })
+          return { sessionId, exited }
+        })),
+        spawns: daemon.spawns.length, methods: methods(), writes: methods().filter((method) => method.endsWith('turn/start')).length
+      }))
+    }
+
+    try {
+      // A finished turn leaves the Codex app-server alive between messages.
+      await service.send(created.id, 'Reply only with ANTUMI_FIXTURE', [], false, false, 'before')
+      daemon.emit(old, { id: 'antumi-turn-1', result: { turn: { id: 'turn-1' } } })
+      daemon.emit(old, { method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } })
+      await expect(service.continue(created.id)).resolves.toMatchObject({ sessionId: old })
+      await trace('continue: idle between turns')
+      expect(daemon.spawns).toHaveLength(1)
+
+      // A core reconnect opens the previously attached live agent and writes no prompt.
+      service = serve()
+      await service.reconcile((await daemon.request('list', {})).sessions)
+      await expect(service.continue(created.id)).resolves.toMatchObject({ sessionId: old })
+      await trace('reconcile then continue')
+      expect(methods().filter((method) => method.endsWith('turn/start'))).toEqual([old + ':turn/start'])
+      expect(daemon.spawns).toHaveLength(1)
+
+      daemon.exitOnKill = false
+      vi.useFakeTimers()
+      const stop = service.stop(created.id).then(() => 'resolved', (error: Rejection) => error.reason)
+      await vi.advanceTimersByTimeAsync(10_000)
+      const stopped = await stop
+      vi.useRealTimers()
+      await trace('stop without exit event', stopped)
+      expect(stopped).toBe('chat-stop-timeout')
+      expect(service.get(created.id).sessionId).toBe(old)
+      await expect(daemon.request('attach', { sessionId: old })).resolves.toMatchObject({ exited: false })
+      expect(service.stages(created.id)).toHaveLength(1)
+      expect(daemon.spawns).toHaveLength(1)
+
+      service = serve()
+      await service.reconcile((await daemon.request('list', {})).sessions)
+      await trace('reconcile after stop timed out')
+      expect(service.get(created.id).sessionId).toBe(old)
+      expect(daemon.spawns).toHaveLength(1)
+
+      daemon.exit(old, 0)
+      await trace('old process exits')
+      const resumed = await codexOpens(service.continue(created.id))
+      const replacement = resumed.sessionId!
+      expect(replacement).not.toBe(old)
+      expect(methods()).toContain(replacement + ':thread/resume')
+      await service.send(created.id, 'Reply only with ANTUMI_RESUMED', [], false, false, 'after')
+      await trace('continue opens replacement then sends once')
+      expect(methods().filter((method) => method.endsWith('turn/start'))).toEqual([old + ':turn/start', replacement + ':turn/start'])
+    } finally {
+      vi.useRealTimers()
+      for (const sessionId of daemon.sessions.keys()) daemon.exit(sessionId, 0)
+      await settle()
+    }
+  })
+
+  it('waits for the Codex task chat to exit before resuming with changed projects', async () => {
+    const extra = path.join(root, 'extra')
+    mkdirSync(extra)
+    const taskService = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachmentsAt(root), service)
+    const task = taskService.create({ title: 'Task fixture', agent: 'codex', repos: [root] })
+    const chat = await codexOpens(service.startForTask({ ...task, agent: 'codex' }, {
+      cwd: root, extraDirs: [], planOnly: true, session: 'new'
+    }))
+    const old = chat.sessionId!
+    const dispatches = () => daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes('"method":"turn/start"')).map(({ sessionId }) => sessionId)
+    const trace = async (action: string, sessionId: string) => {
+      if (!process.env.ANTUMI_SESSION_FIXTURE_TRACE) return
+      const { exited } = await daemon.request('attach', { sessionId })
+      console.info('task session fixture', JSON.stringify({
+        action, coreSessionId: service.get(chat.id).sessionId, attach: { sessionId, exited }, dispatches: dispatches(), spawns: daemon.spawns.length
+      }))
+    }
+    try {
+      await taskService.resumeChat(task.id)
+      await trace('tasks.resumeChat on idle process', old)
+      expect(service.get(chat.id).sessionId).toBe(old)
+      expect(daemon.spawns).toHaveLength(1)
+
+      taskService.update({ id: task.id, repos: [root, extra] })
+      daemon.exitOnKill = false
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const rejected = expect(taskService.resumeChat(task.id)).rejects.toMatchObject({ reason: 'chat-stop-timeout' })
+      await vi.waitFor(() => expect(daemon.killed).toHaveLength(1))
+      await vi.advanceTimersByTimeAsync(8_000)
+      await rejected
+      vi.useRealTimers()
+      await trace('tasks.resumeChat stopped waiting for exit', old)
+      expect(service.get(chat.id)).toMatchObject({ sessionId: old, projectPaths: [realpathSync(root)] })
+      expect(daemon.spawns).toHaveLength(1)
+      expect(dispatches()).toEqual([])
+
+      daemon.exit(old, 0)
+      await trace('task agent exits', old)
+      await codexOpens(taskService.resumeChat(task.id))
+      const resumed = service.get(chat.id)
+      expect(resumed.projectPaths).toEqual([realpathSync(root), realpathSync(extra)])
+      expect(daemon.written(resumed.sessionId!).some((frame) => JSON.stringify(frame).includes('"method":"thread/resume"'))).toBe(true)
+      taskService.checkChatSend(task.id, resumed)
+      await service.send(chat.id, 'Reply only with ANTUMI_TASK_FIXTURE', [], false, false, 'task-send')
+      await trace('tasks.resumeChat opens replacement and sends once', resumed.sessionId!)
+      expect(dispatches()).toEqual([resumed.sessionId])
+    } finally {
+      vi.useRealTimers()
+      for (const sessionId of daemon.sessions.keys()) daemon.exit(sessionId, 0)
+      await settle()
+    }
+  })
+
+  it('shares the stop sequence and keeps the session attached without confirmation', async () => {
     const created = await service.create('claude', [])
     daemon.exitOnKill = false
     try {
       vi.useFakeTimers()
-      const stopped = expect(service.stop(created.id, true)).rejects.toMatchObject({ reason: 'chat-stop-timeout' })
+      const stops = [service.stop(created.id), service.stop(created.id)].map((stop) =>
+        expect(stop).rejects.toMatchObject({ reason: 'chat-stop-timeout' }))
       await vi.advanceTimersByTimeAsync(60_000)
-      await stopped
+      await Promise.all(stops)
       expect(service.get(created.id).sessionId).toBe(created.sessionId)
       expect(daemon.killed).toEqual([{ sessionId: created.sessionId, force: false }, { sessionId: created.sessionId, force: true }])
     } finally {
       vi.useRealTimers()
       daemon.exit(created.sessionId!, 143)
+    }
+  })
+
+  it.each([
+    ['stop first', 'exit'], ['cancel first', 'exit'],
+    ['stop first', 'timeout'], ['cancel first', 'timeout']
+  ])('shares an ACP stop sequence (%s, %s)', async (order, outcome) => {
+    const backend = vi.spyOn(antigravity, 'resolveBackend').mockResolvedValue('agy-cli')
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const open = async <T,>(starting: Promise<T>, pipe: string): Promise<T> => {
+      const answer = async (id: string, result: unknown) => {
+        await vi.waitFor(() => expect(daemon.written(pipe)).toContainEqual(expect.objectContaining({ id })))
+        daemon.emit(pipe, { id, result })
+      }
+      await answer('antigravity-init', { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } }, authMethods: [{ id: 'oauth-personal' }] })
+      await answer('antigravity-auth', {})
+      await answer('antigravity-session', { sessionId: 'live-agy', configOptions: [
+        { id: 'mode', name: 'Session Mode', category: 'mode', currentValue: 'plan', options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }] }
+      ] })
+      return starting
+    }
+    const old = 'pipe-1'
+    const taskService = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachmentsAt(root), service)
+    const task = taskService.create({ title: 'Stop fixture', agent: 'antigravity', repos: [root] })
+    const created = await open(service.startForTask({ ...task, agent: 'antigravity' }, {
+      cwd: root, extraDirs: [], planOnly: false, session: 'new'
+    }), old)
+    daemon.exitOnKill = false
+    await service.send(created.id, 'fixture turn')
+    await service.send(created.id, 'fixture queued', [], true, false, 'queued-before-stop')
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const cancel = () => service.interrupt(created.id)
+      const stop = () => service.stop(created.id)
+      const first = order === 'stop first' ? stop() : cancel()
+      const firstResult = Promise.allSettled([first])
+      await vi.advanceTimersByTimeAsync(0)
+      const second = order === 'stop first' ? cancel() : stop()
+      const strict = service.stopForTask(task.id)
+      const secondResult = Promise.allSettled([second, strict])
+      await vi.advanceTimersByTimeAsync(3_001)
+      await expect(service.send(created.id, 'fixture blocked')).rejects.toMatchObject({ reason: 'chat-busy' })
+      daemon.emit(old, { id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
+      const count = () => daemon.written(old).filter((frame) => JSON.stringify(frame).includes('"method":"session/prompt"')).length
+      expect(count()).toBe(1)
+      if (outcome === 'exit') {
+        daemon.exit(old, 143)
+        await vi.advanceTimersByTimeAsync(0)
+      } else await vi.advanceTimersByTimeAsync(8_000)
+      expect(vi.getTimerCount()).toBe(0)
+      const stopResult = order === 'stop first' ? (await firstResult)[0] : (await secondResult)[0]
+      expect(stopResult).toMatchObject(outcome === 'exit' ? { status: 'fulfilled' } : { status: 'rejected', reason: { reason: 'chat-stop-timeout' } })
+      const cancelResult = order === 'stop first' ? (await secondResult)[0] : (await firstResult)[0]
+      expect(cancelResult).toMatchObject({ status: 'fulfilled' })
+      expect(daemon.killed).toEqual(outcome === 'exit' ? [{ sessionId: old, force: false }]
+        : [{ sessionId: old, force: false }, { sessionId: old, force: true }])
+      expect(service.get(created.id).sessionId).toBe(outcome === 'exit' ? null : old)
+      expect((await secondResult)[1]).toMatchObject(outcome === 'exit' ? { status: 'fulfilled' } : { status: 'rejected', reason: { reason: 'chat-stop-timeout' } })
+      expect(service.stages(created.id)).toHaveLength(1)
+      expect(daemon.spawns).toHaveLength(1)
+      if (outcome === 'timeout') daemon.exit(old, 137)
+      vi.useRealTimers()
+      const resumed = await open(service.startForTask({ ...task, agent: 'antigravity' }, {
+        cwd: root, extraDirs: [], planOnly: false, session: 'resume'
+      }), 'pipe-2')
+      service.handleExit(old, 143)
+      expect(service.get(created.id).sessionId).toBe(resumed.sessionId)
+      expect([...daemon.sessions].filter(([, session]) => session.exitCode === null).map(([id]) => id)).toEqual([resumed.sessionId])
+      await service.send(created.id, 'fixture replacement')
+      expect(daemon.written(resumed.sessionId!).filter((frame) => JSON.stringify(frame).includes('"method":"session/prompt"'))).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+      for (const session of daemon.sessions.keys()) daemon.exit(session, 137)
+      backend.mockRestore()
+      prepare.mockRestore()
     }
   })
 
@@ -2135,7 +2556,7 @@ describe('ConversationService', () => {
         await vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ id })))
         daemon.emit(sessionId, { id, result })
       }
-      await answer('antigravity-init', { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] })
+      await answer('antigravity-init', { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } }, authMethods: [{ id: 'oauth-personal' }] })
       await answer('antigravity-auth', {})
       await answer('antigravity-session', { sessionId: 'live-agy', configOptions: [
         { id: 'mode', name: 'Mode', category: 'mode', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] }

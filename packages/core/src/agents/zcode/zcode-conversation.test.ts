@@ -314,11 +314,24 @@ describe('ZCode on a model provider', () => {
     expect(daemon.killed).toEqual([])
   })
 
-  it('stops a process whose stage could not be recorded', async () => {
+  it.each([true, false])('stops a process whose stage could not be recorded (exits on kill: %s)', async (exitOnKill) => {
     const { id: providerId } = await providers.save(glm())
-    vi.spyOn(store, 'attachStage').mockImplementation(() => { throw new Error('SQLITE_FULL') })
-    await expect(service.create('zcode', [root], undefined, { modelProvider: providerId })).rejects.toThrow('SQLITE_FULL')
+    const created = await service.create('zcode', [root], undefined, { modelProvider: providerId, deferStart: true })
+    vi.spyOn(store, 'attachStage').mockImplementationOnce(() => { throw new Error('SQLITE_FULL') })
+    daemon.exitOnKill = exitOnKill
+    await expect(service.continue(created.id)).rejects.toThrow('SQLITE_FULL')
     expect(daemon.killed).toEqual([{ sessionId: 'pipe-1', force: true }])
+    expect(daemon.spawns).toHaveLength(1)
+    if (!exitOnKill) {
+      expect(store.pendingLaunch(created.id)?.stage.sessionId).toBeNull()
+      await expect(service.continue(created.id)).rejects.toMatchObject({ reason: 'chat-stop-timeout' })
+      expect(daemon.spawns).toHaveLength(1)
+      expect(service.get(created.id).sessionId).toBe('pipe-1')
+      daemon.exit('pipe-1', 137)
+    }
+    await vi.waitFor(() => expect(service.stages(created.id)).toEqual([]))
+    await expect(service.continue(created.id)).resolves.toMatchObject({ sessionId: 'pipe-2' })
+    expect(daemon.spawns).toHaveLength(2)
   })
 
   it('starts nothing on a conversation being deleted', async () => {

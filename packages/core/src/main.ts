@@ -749,7 +749,7 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
       const stage = conversationsStore.activeStage(conversation.id)
       return stage?.agent === agent && stage.account === id && conversations.agentIdle(conversation.id)
     })
-    for (const conversation of idle) await conversations.stop(conversation.id, true)
+    for (const conversation of idle) await conversations.stop(conversation.id)
   },
   accountChanged: (agent, id, removed) => {
     conversations.invalidateCli(agent)

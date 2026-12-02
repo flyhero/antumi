@@ -316,13 +316,18 @@ describe('ZCode over its app-server', () => {
     receive(driver, permission('p1', 'mcp__antumi__show_preview', { path: '/work/repo/a.png' }))
     receive(driver, permission('p2', 'Write', { file_path: '/work/ref/a.ts', content: 'x' }))
     receive(driver, permission('p3', 'mcp__antumi__terminal_run', { command: 'ls' }))
+    receive(driver, permission('p4', 'Write', { file_path: 'src/local.ts', content: 'ok' }))
+    receive(driver, permission('p5', 'Write', { file_path: '../ref/b.ts', content: 'x' }))
     expect(driver.due()).toEqual([
       { id: 'server-p1', result: { decision: 'allow', reason: 'Approved once' } },
-      { id: 'server-p2', result: { decision: 'deny', reason: '参考项目只读，Antumi 已拒绝修改 /work/ref/a.ts' } }
+      { id: 'server-p2', result: { decision: 'deny', reason: '参考项目只读，Antumi 已拒绝修改 /work/ref/a.ts' } },
+      { id: 'server-p5', result: { decision: 'deny', reason: '参考项目只读，Antumi 已拒绝修改 ../ref/b.ts' } }
     ])
     expect(driver.items.get('a:p2')).toMatchObject({ resolution: 'denied' })
-    // A tool that does something still asks.
+    expect(driver.items.get('a:p5')).toMatchObject({ resolution: 'denied' })
+    // A tool that does something, or writes a project-relative path, still asks.
     expect(driver.items.get('a:p3')).toMatchObject({ resolution: null })
+    expect(driver.items.get('a:p4')).toMatchObject({ resolution: null })
   })
 
   it('answers a question with the chosen labels, and a stop cancels what waits', () => {

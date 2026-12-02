@@ -734,7 +734,7 @@ Agent 可用之后、任务来源之前是「接着聊」一步：从零用一�
 - Codex：可写时作为每个回合 `sandboxPolicy` 的可写根；只读沙箱不收可写根，所以规划和只读阶段写不了。规则用 `-c developer_instructions=…` 传入。
 - Cursor：可写时 `--add-dir`；ACP 没有系统提示词，规则拼在进程第一条提示的 `wire` 上，`logged` 不带，聊天记录、搜索和移交都看不到。
 
-回复里的 `obsidian://` 链接由桌面端主进程用 `shell.openExternal` 打开，是回复里唯一允许启动的应用协议。
+回复里的 `obsidian://` 链接在桌面端由主进程用 `shell.openExternal` 打开，在手机上交给系统打开，是回复里唯一允许启动的应用协议；其他不是 http(s) 的链接在桌面和两个手机 App 上都只显示为文字（手机上的规则在 `safeMarkdownLink`）。
 
 ### 技能库
 

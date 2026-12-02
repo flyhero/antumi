@@ -20,6 +20,7 @@ vi.mock('react', async (importOriginal) => {
 })
 
 import { Markdown } from './markdown'
+import { useTheme } from '../theme'
 
 interface ElementProps {
   children?: ReactNode
@@ -51,7 +52,7 @@ function hasFontWeightBold(style: unknown): boolean {
 
 function hasAccentColor(style: unknown): boolean {
   if (Array.isArray(style)) return style.some(hasAccentColor)
-  return Boolean(style && typeof style === 'object' && 'color' in style && style.color === '#C2542D')
+  return Boolean(style && typeof style === 'object' && 'color' in style && style.color === useTheme().accent)
 }
 
 describe('Markdown component link filtering', () => {
@@ -59,11 +60,11 @@ describe('Markdown component link filtering', () => {
     openURL.mockClear()
   })
 
-  it('opens only http(s) links and renders non-http(s) links as non-interactive plain text', () => {
+  it('opens only web pages and Obsidian notes, and draws other links as plain text', () => {
     const source = [
       'Visit [docs](HTTPS://EXAMPLE.COM/Guide), [**call**](tel:10086), [script](javascript:alert(1)), [local](file:///etc/passwd), [entity](&#106;avascript:alert(1)), <tel:10086>, and <https://antumi.app>.',
       '',
-      '> Quote with [intent](intent://open) and [site](http://localhost:3000)',
+      '> Quote with [intent](intent://open), [site](http://localhost:3000) and [note](obsidian://open?vault=notes)',
       '',
       '| Col | Link |',
       '| --- | --- |',
@@ -79,6 +80,7 @@ describe('Markdown component link filtering', () => {
       'docs',
       'https://antumi.app',
       'site',
+      'note',
       'repo'
     ])
     for (const el of clickable) {
@@ -89,6 +91,7 @@ describe('Markdown component link filtering', () => {
       'https://EXAMPLE.COM/Guide',
       'https://antumi.app',
       'http://localhost:3000',
+      'obsidian://open?vault=notes',
       'https://github.com/flyhero/antumi'
     ])
 

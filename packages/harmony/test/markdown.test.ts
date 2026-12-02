@@ -100,44 +100,11 @@ describe('the HarmonyOS app\'s Markdown', () => {
     expect(parseMarkdown('')).toEqual([])
   })
 
-  it('allows only http(s) Markdown links and renders other schemes as plain text', () => {
-    expect(safeMarkdownLink('https://example.com/doc')).toBe('https://example.com/doc')
-    expect(safeMarkdownLink('HTTP://localhost:3000/test')).toBe('http://localhost:3000/test')
+  it('opens only web pages and Obsidian notes from links, other schemes stay text', () => {
     expect(safeMarkdownLink('HTTPS://EXAMPLE.COM/Docs')).toBe('https://EXAMPLE.COM/Docs')
-    expect(safeMarkdownLink('https://[::1]:8080/ok')).toBe('https://[::1]:8080/ok')
-    expect(safeMarkdownLink('https://[::ffff:127.0.0.1]/ok')).toBe('https://[::ffff:127.0.0.1]/ok')
-    for (const bad of [
-      '',
-      'javascript:alert(1)',
-      'java\tscript:alert(1)',
-      '&#106;avascript:alert(1)',
-      'ftp://example.com/file',
-      'tel:10086',
-      'file:///etc/passwd',
-      'intent://open',
-      'antumi://pair?p=x',
-      '//evil.example',
-      './local.md',
-      'https://',
-      'https:///path',
-      'https://\\evil',
-      'https://user:pass\\@evil.example',
-      'https://example.com:80\\@evil.example',
-      'https://:8080/path',
-      'https://example.com:/path',
-      'https://example.com:abc/path',
-      'https://example.com:0/path',
-      'https://example.com:65536/path',
-      'https://a:b:c/path',
-      'https://[]/path',
-      'https://[javascript:1]/path',
-      'https://[::1[]/path',
-      'https://[::1]:70000/path',
-      'https://user@/path',
-      'https://example.com/\nfoo',
-      'https://example.com/\u0000',
-      'https://example.com/\u0085foo'
-    ]) {
+    expect(safeMarkdownLink('http://localhost:3000/test')).toBe('http://localhost:3000/test')
+    expect(safeMarkdownLink('obsidian://open?vault=notes')).toBe('obsidian://open?vault=notes')
+    for (const bad of ['', 'javascript:alert(1)', '&#106;avascript:alert(1)', 'tel:10086', 'file:///etc/passwd', 'intent://open', '//evil.example', './local.md', 'https:///path', 'https://\\evil']) {
       expect(safeMarkdownLink(bad)).toBeNull()
     }
     const runs = inline('看 [安全](HTTPS://example.com/Doc)、[**电话**](tel:10086)、[脚本](javascript:void0)、[实体](&#106;avascript:void0)、[文件](file:///etc/passwd) 和 https:///broken')

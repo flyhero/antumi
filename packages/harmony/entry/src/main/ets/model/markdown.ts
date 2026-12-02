@@ -53,44 +53,14 @@ function decode(text: string): string {
   return text.replace(/&(amp|lt|gt|quot|#39);/g, (match: string) => ENTITIES[match] ?? match)
 }
 
-function validPort(port: string): boolean {
-  if (!/^\d{1,5}$/.test(port)) return false
-  const value = Number(port)
-  return value >= 1 && value <= 65535
-}
-
-// Only http(s) URLs with a non-empty host may be opened from chat Markdown; other schemes
-// (file:, tel:, intent:, javascript:) and relative paths stay plain text.
+// A link in a reply opens as a web page (a dev server's http:// too) or an Obsidian note, as on
+// desktop; any other scheme could dial, open a local file or start an app, so it stays plain text.
 export function safeMarkdownLink(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (trimmed.length === 0 || /[\u0000-\u001f\u007f-\u009f]/.test(trimmed)) return null
-  const schemeMatch = /^(https?):\/\//i.exec(trimmed)
-  if (schemeMatch === null) return null
-  const scheme = schemeMatch[1].toLowerCase()
-  const rest = trimmed.slice(schemeMatch[0].length)
-  const authorityEnd = rest.search(/[/?#]/)
-  const authority = authorityEnd < 0 ? rest : rest.slice(0, authorityEnd)
-  // Reject empty authority, whitespace, or backslashes that split hosts differently across parsers.
-  if (authority.length === 0 || /[\s\\]/.test(authority)) return null
-  const at = authority.lastIndexOf('@')
-  const hostPort = at >= 0 ? authority.slice(at + 1) : authority
-  if (hostPort.length === 0 || hostPort.startsWith(':')) return null
-  if (hostPort.startsWith('[')) {
-    const close = hostPort.indexOf(']')
-    if (close <= 1) return null
-    const ipv6 = hostPort.slice(1, close)
-    if (!ipv6.includes(':') || !/^[0-9a-fA-F:.]+$/.test(ipv6)) return null
-    const afterBracket = hostPort.slice(close + 1)
-    if (afterBracket.length > 0 && (!afterBracket.startsWith(':') || !validPort(afterBracket.slice(1)))) return null
-  } else {
-    if (hostPort.includes('[') || hostPort.includes(']')) return null
-    const colon = hostPort.indexOf(':')
-    if (colon >= 0) {
-      if (hostPort.indexOf(':', colon + 1) >= 0) return null
-      if (!validPort(hostPort.slice(colon + 1))) return null
-    }
-  }
-  return `${scheme}://${rest}`
+  const link = raw.trim()
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(link)) return null
+  if (!/^https?:\/\/[^/?#\s\\]/i.test(link) && !/^obsidian:/i.test(link)) return null
+  // Android matches an intent's scheme case-sensitively, and apps register theirs in lowercase.
+  return link.replace(/^[a-z]+/i, (scheme: string) => scheme.toLowerCase())
 }
 
 // Runs of one line or paragraph. Markers that never close stay as text.

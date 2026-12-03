@@ -20,8 +20,9 @@ export function checkStatusText(check: EnvironmentCheck): string {
   if (check.requiresStandaloneCli) return t('environmentText.standaloneCliRequired')
   const outdated = isAgentKind(check.tool) ? agentDescriptor(check.tool, getLocale()).environment.outdated : undefined
   if (check.status === 'unknown') {
-    if (outdated && check.problem === 'incompatible-version') {
-      return check.version ? t('environmentText.incompatibleVersion', { status: outdated.status, version: check.version }) : outdated.status
+    if (check.problem === 'incompatible-version') {
+      const status = outdated?.status ?? t('Readiness.incompatible-version')
+      return check.version ? t('environmentText.incompatibleVersion', { status, version: check.version }) : status
     }
     return t('environmentText.foundVersionUnknown')
   }

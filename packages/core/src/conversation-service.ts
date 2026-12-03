@@ -1960,7 +1960,7 @@ export class ConversationService {
           ? await recovery.prepare(agentStage, agentLaunch, recoveryFailure)
           : await launch.prepare(agentStage, options.mcp, agentLaunch)
         if (prepared.command) command.command = prepared.command
-        if (prepared.args) command.args = [...command.args, ...prepared.args]
+        command.args = [...prepared.leadingArgs ?? [], ...command.args, ...prepared.args ?? []]
         if (prepared.env) env = { ...env, ...prepared.env }
         if (prepared.unsetEnv?.length) unsetEnv = [...new Set([...unsetEnv, ...prepared.unsetEnv])]
       }
@@ -2550,7 +2550,7 @@ export class ConversationService {
         const command = adapter.command(launch)
         const prepared = await adapter.launch?.prepare(stage, undefined, launch)
         if (prepared?.command) command.command = prepared.command
-        if (prepared?.args) command.args = [...command.args, ...prepared.args]
+        command.args = [...prepared?.leadingArgs ?? [], ...command.args, ...prepared?.args ?? []]
         command.env = { ...command.env, ...prepared?.env }
         command.unsetEnv = [...new Set([...(command.unsetEnv ?? []), ...(prepared?.unsetEnv ?? [])])]
         return await probeChatCommands(adapter.createDriver(stage.stageId, {

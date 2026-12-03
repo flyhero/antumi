@@ -129,6 +129,7 @@ export function fakeChatDaemon() {
       return { ok: true }
     },
     resize: () => ({ ok: true }),
+    requestSessionExit: () => ({ ok: true }),
     kill: ({ sessionId, force }) => {
       killed.push({ sessionId, force: force ?? false })
       if (fake.exitOnKill) queueMicrotask(() => fake.exit(sessionId, force ? 137 : 143))

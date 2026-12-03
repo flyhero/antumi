@@ -122,7 +122,7 @@ export class AgentCliMaintenance {
           currentVersion: target.version, latestVersion: latest, path: target.path, channel: target.channel,
           canUpgrade: supported && target.command !== null && target.version !== null,
           availability: comparison !== null ? comparison < 0 ? 'available' : 'current' : target.channel === 'native' || target.channel === 'desktop' ? 'managed' : 'unknown',
-          phase: 'idle', error, checkedAt: this.now(), upgradeCommand: target.command && cliCommandText(target.command),
+          phase: 'idle', error, checkedAt: this.now(), upgradeCommand: target.command ? cliCommandText(target.command) : target.manual ?? null,
           compatibility: compatibility(target, latest)
         })
       } catch (error) {
@@ -242,7 +242,7 @@ export class AgentCliMaintenance {
         if (after) this.targets.set(agent, after)
         this.update(agent, {
           currentVersion: after?.version ?? null, phase, error, checkedAt: this.now(), availability: phase === 'succeeded' && operation.target ? 'current' : this.status(agent).availability,
-          ...(after ? { upgradeCommand: after.command && cliCommandText(after.command), compatibility: compatibility(after, this.status(agent).latestVersion) } : {})
+          ...(after ? { upgradeCommand: after.command ? cliCommandText(after.command) : after.manual ?? null, compatibility: compatibility(after, this.status(agent).latestVersion) } : {})
         })
         this.release(agent)
         await this.deps.invalidate(agent)

@@ -28,7 +28,13 @@ export const opencode: AgentAdapter = {
   transcripts: opencodeTranscripts(),
   maintenance: {
     packageName: '@opencode/cli',
-    brew: { name: 'opencode', cask: false },
+    // OpenCode's own tap, sst/tap before it moved, keeps opencode on 1.x and ships 2.x as opencode-v2,
+    // which conflicts with it.
+    brew: {
+      name: 'opencode',
+      cask: false,
+      tap: { names: ['anomalyco/tap', 'sst/tap'], formulae: ['opencode-v2'], latestUrl: 'https://registry.npmjs.org/@opencode/cli/latest', replaced: { opencode: 'opencode-v2' } }
+    },
     native: {
       roots: { darwin: ['.opencode/bin'], linux: ['.opencode/bin'] },
       args: ['upgrade'],

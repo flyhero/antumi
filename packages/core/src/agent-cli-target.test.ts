@@ -59,6 +59,7 @@ describe('CLI install identity and release versions', () => {
     expect(inside('C:\\Tools\\Pi\\bin.exe', 'c:\\tools\\pi', 'win32')).toBe(true)
     expect(desktopCli('/Applications/Codex.app/Contents/Resources/codex', 'darwin')).toBe(true)
     expect(desktopCli('C:\\Program Files\\WindowsApps\\Codex\\codex.exe', 'win32')).toBe(true)
+    expect(desktopCli('C:\\Users\\me\\AppData\\Local\\Programs\\ZCode\\resources\\glm\\zcode.cjs', 'win32')).toBe(true)
   })
 
   it('never upgrades a desktop bundle or an arbitrary standalone executable', async () => {
@@ -146,6 +147,59 @@ describe('CLI install identity and release versions', () => {
       }
     }))
     expect(target).toMatchObject({ channel: 'homebrew', command: { command: 'brew', args: ['upgrade', '--cask', 'codex'] }, latestUrl: 'https://formulae.brew.sh/api/cask/codex.json' })
+  })
+
+  describe('OpenCode from Homebrew', () => {
+    const opencode: Environment = { ...environment, checks: [{ tool: 'opencode', status: 'ok', version: '1.19.5', path: '/opt/homebrew/bin/opencode', signedIn: true }] }
+    // brew info answers with homebrew/core's formula whichever tap the keg came from.
+    function brewHost(keg: string, tap: string | null): CliTargetHost {
+      const cellar = `/opt/homebrew/Cellar/${keg}/1.19.5`
+      return host({
+        canonical: async (file) => file === '/opt/homebrew/bin/opencode' ? `${cellar}/bin/opencode` : file === `/opt/homebrew/opt/${keg}` ? cellar : file,
+        read: async (file) => {
+          if (file === `${cellar}/INSTALL_RECEIPT.json` && tap) return JSON.stringify({ source: { tap } })
+          throw new Error('missing')
+        },
+        run: async ({ command, args }) => {
+          if (args[0] === '--version') return '1.19.5'
+          if (command !== 'brew') throw new Error('missing')
+          const name = args.at(-1) ?? ''
+          if (args[0] === '--prefix') return `/opt/homebrew/opt/${name}`
+          return JSON.stringify({ formulae: [{ tap: 'homebrew/core', versions: { stable: '2.4.4' }, installed: name === keg ? [{ version: '1.19.5' }] : [] }] })
+        }
+      })
+    }
+
+    it('upgrades homebrew/core\'s formula against formulae.brew.sh', async () => {
+      expect(await resolveCliTarget('opencode', opencode, brewHost('opencode', 'homebrew/core'))).toMatchObject({
+        channel: 'homebrew', command: { command: 'brew', args: ['upgrade', '--formula', 'opencode'] }, latestUrl: 'https://formulae.brew.sh/api/formula/opencode.json'
+      })
+    })
+
+    it('offers the switch to opencode-v2, not an upgrade that stays on 1.x, for the anomalyco tap\'s opencode', async () => {
+      expect(await resolveCliTarget('opencode', opencode, brewHost('opencode', 'anomalyco/tap'))).toMatchObject({
+        channel: 'homebrew', command: null, latestUrl: 'https://registry.npmjs.org/@opencode/cli/latest',
+        manual: 'brew unlink opencode && brew install anomalyco/tap/opencode-v2'
+      })
+    })
+
+    it('offers the same switch for a keg installed while the tap was still sst/tap', async () => {
+      expect(await resolveCliTarget('opencode', opencode, brewHost('opencode', 'sst/tap'))).toMatchObject({
+        command: null, manual: 'brew unlink opencode && brew install anomalyco/tap/opencode-v2'
+      })
+    })
+
+    it('upgrades the anomalyco tap\'s opencode-v2 against OpenCode\'s releases', async () => {
+      expect(await resolveCliTarget('opencode', opencode, brewHost('opencode-v2', 'anomalyco/tap'))).toMatchObject({
+        channel: 'homebrew', command: { command: 'brew', args: ['upgrade', '--formula', 'opencode-v2'] }, latestUrl: 'https://registry.npmjs.org/@opencode/cli/latest'
+      })
+    })
+
+    it('upgrades a formula of a tap it does not know, with no release to compare', async () => {
+      expect(await resolveCliTarget('opencode', opencode, brewHost('opencode', 'someone/tap'))).toMatchObject({
+        channel: 'homebrew', command: { command: 'brew', args: ['upgrade', '--formula', 'opencode'] }, latestUrl: null
+      })
+    })
   })
 
   it('does not mistake a project-local package for a global installation', async () => {

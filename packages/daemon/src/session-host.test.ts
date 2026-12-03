@@ -108,6 +108,16 @@ describe('pipe sessions', () => {
     }
   })
 
+  it('lets a confirmed update close pipe input so the agent can finish its own shutdown', async () => {
+    const { host, until, spawn, stdout, exited } = pipeHost()
+    const id = spawn("process.stdin.resume(); process.stdin.on('end', () => console.log('saved')); console.log('ready')")
+    await until(() => stdout(id).length > 0)
+    host.handlers.requestSessionExit({ sessionId: id })
+    await until(() => exited(id))
+    expect(stdout(id).map((chunk) => chunk.data).join('')).toContain('saved')
+    expect(host.handlers.attach({ sessionId: id }).exitCode).toBe(0)
+  })
+
   it('passes stdin through and counts stdout offsets in characters', async () => {
     const { host, until, spawn, stdout } = pipeHost()
     const sessionId = spawn(`process.stdin.setEncoding('utf8'); process.stdin.on('data', (d) => process.stdout.write(d.toUpperCase()))`)

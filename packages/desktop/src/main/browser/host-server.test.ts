@@ -49,10 +49,11 @@ describe('startHostServer', () => {
   })
 
   it('refuses a malformed upgrade URL without crashing and keeps accepting valid clients', async () => {
-    server = await startHostServer(handlers)
+    const host = await startHostServer(handlers)
+    server = host
     const statusLine = await new Promise<string>((resolve, reject) => {
       let response = ''
-      const socket = connect(server!.port, '127.0.0.1', () => {
+      const socket = connect(host.port, '127.0.0.1', () => {
         socket.write('GET //: HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')
       })
       socket.on('data', (chunk) => { response += chunk.toString() })
@@ -64,7 +65,7 @@ describe('startHostServer', () => {
     })
     expect(statusLine).toMatch(/^HTTP\/1\.1 401\b/)
 
-    const client = new WebSocket(browserHostUrl(server))
+    const client = new WebSocket(browserHostUrl(host))
     await new Promise<void>((resolve, reject) => {
       client.once('open', () => resolve())
       client.once('error', reject)

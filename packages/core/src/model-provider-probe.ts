@@ -10,8 +10,9 @@ import { askProvider, withProviderHeaders } from './provider-request'
 // One request at a time, and none after the provider refuses the key or says to slow down (401,
 // 403, 429): a burst, or more requests after a refusal, is what a provider's limits are wary of.
 // An endpoint that does not answer at all is not asked again for its other model.
-export async function probeModelProvider(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'defaultModel' | 'smallModel' | 'headers' | 'smallJobs'>, apiKey: string, { fetchImpl = fetch, now = Date.now, timeoutMs = 30_000 }: { fetchImpl?: typeof fetch; now?: () => number; timeoutMs?: number } = {}): Promise<ModelProviderProbe> {
+export async function probeModelProvider(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini' | 'defaultModel' | 'smallModel' | 'headers' | 'smallJobs'>, apiKey: string, { fetchImpl, now = Date.now, timeoutMs = 30_000 }: { fetchImpl?: typeof fetch; now?: () => number; timeoutMs?: number } = {}): Promise<ModelProviderProbe> {
   const endpoints: ProviderEndpoint[] = [
+    ...(provider.gemini ? [{ wire: 'gemini' as const, baseUrl: provider.gemini.baseUrl, anthropic: null, gemini: provider.gemini }] : []),
     ...(provider.anthropic ? [{ wire: 'anthropic' as const, baseUrl: provider.anthropic.baseUrl, anthropic: provider.anthropic }] : []),
     ...(provider.openai?.responsesUrl ? [{ wire: 'openai-responses' as const, baseUrl: provider.openai.responsesUrl, anthropic: null }] : []),
     ...(provider.openai?.chatUrl ? [{ wire: 'openai-chat' as const, baseUrl: provider.openai.chatUrl, anthropic: null }] : [])
@@ -24,7 +25,9 @@ export async function probeModelProvider(provider: Pick<ModelProvider, 'anthropi
   asking: for (const endpoint of endpoints) {
     for (const model of models) {
       const headers = withProviderHeaders(sessionHeaders, provider.headers ?? {})
-      const reply = await askProvider({ endpoint, apiKey, model, headers }, 'Reply with: ok', { fetchImpl, timeoutMs, onSessionHeader })
+      // Gemini thinking models count thought tokens inside maxOutputTokens; 16 truncates to an empty reply.
+      const maxTokens = endpoint.wire === 'gemini' ? 256 : 16
+      const reply = await askProvider({ endpoint, apiKey, model, headers }, 'Reply with: ok', { maxTokens, ...(fetchImpl ? { fetchImpl } : {}), timeoutMs, onSessionHeader })
       checks.push({ wire: endpoint.wire, model, ok: reply.ok, status: reply.status, message: reply.ok ? null : reply.message, latencyMs: reply.latencyMs })
       if (!reply.ok && reply.status !== null && REFUSED.has(reply.status)) break asking
       if (!reply.ok && reply.status === null) break

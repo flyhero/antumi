@@ -30,7 +30,7 @@ import { ProjectPicker } from './ProjectPicker'
 import { DraftBranchPicker, useNonGitProjects, useProjectBranches } from './DraftBranchPicker'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { inboxKey, investigationMode, rememberInvestigationProjects } from '../source-inboxes'
-import { rememberedPick, type DraftChoice } from '../draft-choices'
+import { draftChoiceFor, providerChoiceKey, rememberedPick, type DraftChoice } from '../draft-choices'
 import { catalogKey, providerFor } from '../model-provider-choice'
 import { ProviderPicker } from './ProviderPicker'
 import { AccountPicker } from './AccountPicker'
@@ -160,15 +160,19 @@ export function ConversationDraft() {
   }, [agent, key, provider, providerId, rpc, optionsSupported, catalogs])
 
   const catalog = key ? catalogs[key] : null
-  // A page starts where the agent was last started from it; a provider's models are its own.
+  // A page starts where the agent (and its picked provider, if any) was last started from it.
   const draftChoices = usePreferences((s) => s.draftChoices)
-  const remembered = agent && !providerId && !profile ? draftChoices[agent] : undefined
+  const providerDraftChoices = usePreferences((s) => s.providerDraftChoices)
+  const rememberedProvider = provider?.id ?? null
+  const remembered = agent && !profile && (!providerId || rememberedProvider)
+    ? draftChoiceFor(agent, rememberedProvider, draftChoices, providerDraftChoices)
+    : undefined
   const { pick, selectedModel, modelId } = resolveDraftModel(picks, agent, providerId, profile, remembered, catalog)
   const model = catalog?.models.find((each) => each.id === modelId)
   const efforts = model?.efforts ?? []
   // A mode the model or settings no longer allow falls back to that agent's available default.
-  const activeBackend = useAgentBackend(agent)
-  const offeredModes = agent ? startModes(agent, model, activeBackend) : []
+  const activeBackend = useAgentBackend(agent, Boolean(provider))
+  const offeredModes = agent ? startModes(agent, model, activeBackend, Boolean(provider)) : []
   const chosenMode = agent ? modes[agent] ?? (issue ? undefined : remembered?.mode) : undefined
   const investigationModes = usePreferences((s) => s.investigationModes)
   const reading = agent && issue ? investigationMode(agent, offeredModes, investigationModes[agent]) : null
@@ -201,7 +205,13 @@ export function ConversationDraft() {
     return modelText(models.find((each) => each.id === id))
   }
   const remember = (choice: DraftChoice) => {
-    if (agent && !providerId && !profile) setPreference('draftChoices', { ...draftChoices, [agent]: { ...draftChoices[agent], ...choice } })
+    if (!agent || profile) return
+    if (rememberedProvider) {
+      const route = providerChoiceKey(agent, rememberedProvider)
+      setPreference('providerDraftChoices', { ...providerDraftChoices, [route]: { ...providerDraftChoices[route], ...choice } })
+    } else if (!providerId) {
+      setPreference('draftChoices', { ...draftChoices, [agent]: { ...draftChoices[agent], ...choice } })
+    }
   }
   const choose = (next: { model?: string; effort?: string }) => {
     if (!pickKey) return
@@ -397,9 +407,13 @@ export function ConversationDraft() {
                 {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={busy} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
                 {agent && (
                   <ProviderPicker agent={agent} value={providerId} hideWhenLocalOnly disabled={busy || Boolean(profile)} onChange={(next) => {
-                    // Models differ between accounts, so what was picked for the old one goes.
+                    // Models and remembered modes differ between accounts and providers.
                     setProviderId(next)
                     setPicks({})
+                    setModes((current) => {
+                      const { [agent]: _dropped, ...rest } = current
+                      return rest
+                    })
                   }} />
                 )}
                 {agent && !providerId && (

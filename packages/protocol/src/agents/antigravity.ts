@@ -40,13 +40,16 @@ export const antigravity: AgentDescriptor = {
   },
   backendNames: { 'agy-cli': 'agy 原生 ACP', 'managed-acp': '独立 ACP Server' },
   legacyBackend: 'managed-acp',
+  providerBackend: 'agy-cli',
+  // agy ACP authenticated with gemini-api-key offers default, accept-edits, plan, plus process bypass (no auto).
+  providerModes: ['ask', 'acceptEdits', 'plan', 'bypass'],
   defaultStartMode: 'ask',
   discussionMode: 'ask',
   readOnlyMode: 'ask',
   // Signed in with a personal account, its file tools refuse anything outside its cwd.
   primaryOnlyFiles: true,
   // managedSteer: agy-cli supports it; managed-acp 1.4.1 reports steerable: false.
-  capabilities: { managedSteer: true, unattended: false, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, modelProviders: [], accounts: true },
+  capabilities: { managedSteer: true, unattended: false, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: true, modelProviders: ['gemini'], accounts: true },
   environment: {
     role: '聊天界面运行 Google 的 Antigravity ACP 服务（Zed、JetBrains 扩展用的同一个），由 Antumi 下载到自己的目录；不需要 agy 或 Antigravity 编辑器。',
     install: '在 设置 → 外部智能体 里下载 Antigravity ACP 服务',

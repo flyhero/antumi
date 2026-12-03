@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { ProviderEndpoint } from '@antumi/protocol'
+import type { GeminiAuth, ProviderEndpoint } from '@antumi/protocol'
+import { fetchWithAgentProxy } from './agent-proxy'
 
 // One request to a model provider, as an agent would send it over that wire: what testing a
 // provider and the small jobs run on it (titles, translations) share. A non-2xx answer, a redirect,
@@ -57,8 +58,38 @@ export function withProviderHeaders(own: Readonly<Record<string, string>>, neede
   return { ...Object.fromEntries(Object.entries(own).filter(([name]) => !taken.has(name.toLowerCase()))), ...needed }
 }
 
+// Where a Gemini client is pointed: its SDK appends /v1beta/models/... itself.
+export function geminiBaseUrl(baseUrl: string): string {
+  return trimmed(baseUrl).replace(/\/v1(?:beta)?(?:\/models)?$/, '')
+}
+
+export function geminiApiBase(baseUrl: string): string {
+  const base = trimmed(baseUrl).replace(/\/models$/, '')
+  return /\/v1(?:beta)?$/.test(base) ? base : `${base}/v1beta`
+}
+
+export function geminiRequestHeaders(own: Readonly<Record<string, string>>, apiKey: string, auth: GeminiAuth = 'api_key'): Record<string, string> {
+  // Older providers may have set this header explicitly. Only Gemini owns it.
+  const headers = Object.fromEntries(Object.entries(own).filter(([name]) => name.toLowerCase() !== 'x-goog-api-key'))
+  return withProviderHeaders(headers, auth === 'auth_token' ? { authorization: `Bearer ${apiKey}` } : { 'x-goog-api-key': apiKey })
+}
+
+export function geminiModelPath(model: string): string {
+  return model.replace(/^models\//, '').split('/').map(encodeURIComponent).join('/')
+}
+
 function build({ endpoint, apiKey, model, headers: own = {} }: ProviderCall, prompt: string, maxTokens: number): Built {
   const json = { 'content-type': 'application/json' }
+  if (endpoint.wire === 'gemini') {
+    return {
+      url: `${geminiApiBase(endpoint.baseUrl)}/models/${geminiModelPath(model)}:generateContent`,
+      headers: withProviderHeaders(geminiRequestHeaders(own, apiKey, endpoint.gemini?.auth), json),
+      body: {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { maxOutputTokens: maxTokens }
+      }
+    }
+  }
   if (endpoint.wire === 'anthropic') {
     const auth: Record<string, string> = endpoint.anthropic?.auth === 'api_key' ? { 'x-api-key': apiKey } : { authorization: `Bearer ${apiKey}` }
     return {
@@ -79,6 +110,11 @@ const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
 
 function replyText(wire: ProviderEndpoint['wire'], body: Record<string, unknown>): string {
+  if (wire === 'gemini') {
+    const parts = list(record(record(list(body.candidates)[0])?.content)?.parts).map(record).filter((part): part is Record<string, unknown> => part !== null)
+    const visible = parts.filter((part) => part.thought !== true)
+    return visible.map((part) => part.text).filter((text): text is string => typeof text === 'string').join('')
+  }
   if (wire === 'anthropic') return list(body.content).map((part) => record(part)?.text).filter((text) => typeof text === 'string').join('')
   if (wire === 'openai-chat') {
     const content = record(record(list(body.choices)[0])?.message)?.content
@@ -89,8 +125,9 @@ function replyText(wire: ProviderEndpoint['wire'], body: Record<string, unknown>
 }
 
 function replyUsage(wire: ProviderEndpoint['wire'], body: Record<string, unknown>): { input: number; output: number } | null {
-  const usage = record(body.usage)
+  const usage = record(wire === 'gemini' ? body.usageMetadata : body.usage)
   if (!usage) return null
+  if (wire === 'gemini') return { input: count(usage.promptTokenCount), output: count(usage.candidatesTokenCount) + count(usage.thoughtsTokenCount) }
   return wire === 'openai-chat'
     ? { input: count(usage.prompt_tokens), output: count(usage.completion_tokens) }
     : { input: count(usage.input_tokens), output: count(usage.output_tokens) }
@@ -120,18 +157,23 @@ const hasHeader = (headers: Readonly<Record<string, string>>, target: string) =>
 const needsOpenCodeSession = (status: number, text: string, headers: Readonly<Record<string, string>>) =>
   status === 400 && !hasHeader(headers, OPENCODE_SESSION_HEADER) && MISSING_OPENCODE_SESSION.test(text)
 
-export async function askProvider(call: ProviderCall, prompt: string, { maxTokens = 16, timeoutMs = 30_000, fetchImpl = fetch, onSessionHeader }: AskProviderOptions = {}): Promise<ProviderReply> {
+export async function askProvider(call: ProviderCall, prompt: string, { maxTokens = 16, timeoutMs = 30_000, fetchImpl, onSessionHeader }: AskProviderOptions = {}): Promise<ProviderReply> {
   const { url, headers, body } = build(call, prompt, maxTokens)
   const payload = JSON.stringify(body)
   const started = Date.now()
   const elapsed = () => Date.now() - started
   // One deadline shared across the initial attempt and any session-header retry.
   const signal = AbortSignal.timeout(Math.max(0, Math.trunc(timeoutMs)))
+  const run = fetchImpl
+    ? (input: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'error'; signal: AbortSignal }) => fetchImpl(input, init)
+    : call.endpoint.wire === 'gemini' && call.endpoint.gemini?.proxy !== 'direct'
+      ? (input: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'error'; signal: AbortSignal }) => fetchWithAgentProxy('antigravity', input, init)
+      : (input: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'error'; signal: AbortSignal }) => fetch(input, init)
 
-  const send = async (requestHeaders: Record<string, string>): Promise<{ response: Response; text: string } | ProviderReply> => {
+  const send = async (requestHeaders: Record<string, string>): Promise<{ response: Awaited<ReturnType<typeof run>>; text: string } | ProviderReply> => {
     try {
       if (signal.aborted) throw signal.reason
-      const response = await fetchImpl(url, { method: 'POST', headers: requestHeaders, body: payload, redirect: 'error', signal })
+      const response = await run(url, { method: 'POST', headers: requestHeaders, body: payload, redirect: 'error', signal })
       const text = await response.text().catch(() => '')
       return { response, text }
     } catch (error) {
@@ -161,5 +203,9 @@ export async function askProvider(call: ProviderCall, prompt: string, { maxToken
     parsed = null
   }
   if (!parsed) return { ok: false, status: response.status, message: failureText(`回应不是 JSON：${text}`, call.apiKey), latencyMs: elapsed() }
-  return { ok: true, text: replyText(call.endpoint.wire, parsed), usage: replyUsage(call.endpoint.wire, parsed), status: response.status, latencyMs: elapsed() }
+  const answer = replyText(call.endpoint.wire, parsed)
+  if (call.endpoint.wire === 'gemini' && !answer.trim()) {
+    return { ok: false, status: response.status, message: 'Gemini 没有返回可见回复', latencyMs: elapsed() }
+  }
+  return { ok: true, text: answer, usage: replyUsage(call.endpoint.wire, parsed), status: response.status, latencyMs: elapsed() }
 }

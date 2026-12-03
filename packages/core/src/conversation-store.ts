@@ -353,6 +353,11 @@ export class ConversationStore {
     return row ? stage(row) : null
   }
 
+  // The agent's newest chat stages across accounts and providers, for reusing observed model efforts.
+  recentChatStages(agent: AgentKind, limit = 10): ConversationStage[] {
+    return this.db.prepare(`${STAGE_SELECT} WHERE agent = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(agent, limit).map((row) => stage(row))
+  }
+
   stage(id: string): ConversationStage | null {
     const row = this.db.prepare(`${STAGE_SELECT} WHERE id = ?`).get(id)
     return row ? stage(row) : null

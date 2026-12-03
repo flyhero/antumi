@@ -3843,6 +3843,36 @@ describe('ConversationService', () => {
       expect(lastSpawn().args).not.toContain('--resume')
       expect(handoffFile(service.get(fork.id).sessionId!)).toContain('first')
     })
+
+    it('reuses observed model efforts on a provider when the provider left efforts empty, while preserving explicit provider efforts', async () => {
+      const gemini = await providers.save({
+        id: null, name: 'Gemini', preset: 'custom', apiKey: KEY, agents: ['antigravity'],
+        anthropic: null, openai: null, gemini: { baseUrl: 'https://generativelanguage.googleapis.com' },
+        models: [
+          { id: 'gemini-4-neon', label: 'Neon', contextWindow: null, maxOutput: null, efforts: [] },
+          { id: 'gemini-4-carbon', label: 'Carbon', contextWindow: null, maxOutput: null, efforts: ['low'] }
+        ],
+        defaultModel: 'gemini-4-neon', smallModel: 'gemini-4-carbon'
+      })
+      const catalog = vi.spyOn(antigravity, 'catalog').mockResolvedValueOnce({
+        models: [
+          { id: 'gemini-4-neon', label: 'Gemini 4 Neon', description: null, efforts: ['low', 'medium', 'high', 'xhigh'], isDefault: true },
+          { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', description: null, efforts: ['low', 'medium', 'high'], isDefault: false }
+        ]
+      })
+      try {
+        await service.chatCatalog('antigravity')
+        const offered = await service.chatCatalog('antigravity', gemini.id)
+        expect(offered?.models.map((model) => [model.id, model.efforts])).toEqual([
+          ['gemini-4-neon', ['low', 'medium', 'high', 'xhigh']],
+          ['gemini-4-carbon', ['low']]
+        ])
+        await expect(service.validateStartOptions('antigravity', { permissionMode: 'acceptEdits', model: 'gemini-4-neon', effort: 'xhigh' }, gemini.id)).resolves.toBeUndefined()
+        await expect(service.validateStartOptions('antigravity', { permissionMode: 'auto', model: 'gemini-4-neon', effort: 'xhigh' }, gemini.id)).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      } finally {
+        catalog.mockRestore()
+      }
+    })
   })
 
   describe('forking at a message', () => {

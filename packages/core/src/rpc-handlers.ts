@@ -963,7 +963,11 @@ export function createRpcHandlers(
     'conversations.resolveDelegationDelivery': async ({ id, batchId, action }) => { notChannel(id); await conversations.resolveDelegationDelivery(id, batchId, action); return OK },
     'conversations.interrupt': ({ id, settle, sessionId, interruptTurnKey }) => interruptUserTurn(id, undefined, settle, sessionId && interruptTurnKey ? { sessionId, interruptTurnKey } : undefined),
     'conversations.stopInterruptedTurn': async ({ id, sessionId, interruptTurnKey }) => {
-      if (!conversations.matchesInterruptTurn(id, sessionId, interruptTurnKey)) return conversations.get(id)
+      const current = () => conversations.matchesInterruptTurn(id, sessionId, interruptTurnKey)
+      if (!current()) return conversations.get(id)
+      // A call the turn handed out after the interrupt would come back and wake the stopped agent.
+      await profiles?.cancelForParent(id, current)
+      if (!current()) return conversations.get(id)
       // No await between matching the turn and stop() reserving its owned session.
       const stopped = await userActed(id, () => conversations.stop(id))
       sources.automatic?.takeover(id, 'user-stopped')

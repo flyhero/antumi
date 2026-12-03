@@ -1132,6 +1132,23 @@ describe('ConversationService', () => {
     })
   })
 
+  it('cancels the calls a turn handed out before force stopping it', async () => {
+    const first = await codexOpens(service.create('codex', []))
+    const sessionId = first.sessionId!
+    await service.send(first.id, 'work')
+    daemon.emit(sessionId, { id: 'antumi-turn-1', result: { turn: { id: 'turn-1' } } })
+    const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+    const cancel = vi.spyOn(profiles, 'cancelForParent')
+    await withLimits(async (limits) => {
+      const handlers = chatRpc(limits, profiles)
+      await handlers['conversations.stopInterruptedTurn']({ id: first.id, sessionId, interruptTurnKey: '2' }, connection)
+      expect(cancel).not.toHaveBeenCalled()
+      await handlers['conversations.stopInterruptedTurn']({ id: first.id, sessionId, interruptTurnKey: '1' }, connection)
+      expect(cancel).toHaveBeenCalledWith(first.id, expect.any(Function))
+      expect(daemon.killed).toEqual([{ sessionId, force: false }])
+    }).finally(() => profiles.close())
+  })
+
   it('publishes a guard while Codex is starting its turn and retires it on completion', async () => {
     const events: ConversationEvent[] = []
     service = serve((e) => events.push(e))

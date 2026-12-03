@@ -13268,6 +13268,26 @@ export const MESSAGES = {
     "zh": "Antumi 后台没有按时退出，安装程序没有运行；稍后重试",
     "en": "the Antumi backend did not stop in time, so the installer did not run; try again shortly"
   },
+  "AppUpdate.stopAndInstall": {
+    "zh": "停止并安装",
+    "en": "Stop and install"
+  },
+  "AppUpdate.confirmStop": {
+    "zh": "停止以下进程并安装更新？\n正在执行的操作会被中断，未保存的内容可能丢失。已保存的任务、聊天记录和工作树会保留。\n\n{list}",
+    "en": "Stop these processes and install the update?\nRunning work will be interrupted and unsaved changes may be lost. Saved tasks, chat history and worktrees will be kept.\n\n{list}"
+  },
+  "AppUpdate.blockerTask": {
+    "zh": "任务：{title}",
+    "en": "Task: {title}"
+  },
+  "AppUpdate.coreUnresponsive": {
+    "zh": "未能确认 Antumi 核心服务已退出，请重试",
+    "en": "could not confirm the Antumi core has exited. Try again"
+  },
+  "AppUpdate.daemonUnresponsive": {
+    "zh": "未能确认 Antumi 进程管理服务已退出，请重试",
+    "en": "could not confirm the Antumi session daemon has exited. Try again"
+  },
   "AppUpdate.blockerTerminal": {
     "zh": "终端：{title}",
     "en": "Terminal: {title}"
@@ -13277,8 +13297,8 @@ export const MESSAGES = {
     "en": "Conversation: {title}"
   },
   "AppUpdate.blockerAgent": {
-    "zh": "{agent} 的临时进程（登录、查询等），稍后重试",
-    "en": "A short-lived {agent} process (sign-in, a lookup); try again shortly"
+    "zh": "{agent} 进程",
+    "en": "{agent} process"
   },
   "AppUpdate.blockerUnknown": {
     "zh": "无法识别的进程",
@@ -13293,8 +13313,8 @@ export const MESSAGES = {
     "en": "Close"
   },
   "AppUpdate.errorAgentsRunning": {
-    "zh": "还有 Agent 或终端在运行，等它们都停下后再重试",
-    "en": "agents or terminals are still running; retry once they have stopped"
+    "zh": "仍有 Agent 或终端在运行",
+    "en": "agents or terminals are still running"
   },
   "ModelProviderSettings.plan": { "zh": "套餐", "en": "Plan" },
   "ModelProviderSettings.custom": { "zh": "自定义", "en": "Custom" },
@@ -14537,7 +14557,7 @@ export const MESSAGES = {
   "AgentProxy.notInstalledBadge": {"zh": "未安装", "en": "Not installed"},
   "AgentProxy.helpSummary": {"zh": "代理优先级、作用范围与 TUN 限制说明", "en": "How proxy priority, scope, and TUN limits work"},
   "AgentProxy.helpPriority": {"zh": "「跟随全局」优先保留你显式设置的代理环境变量，否则按 Antumi 全局代理运行；「使用代理」强制使用 Antumi 全局解析出的代理；「不使用代理」会移除目标 CLI 子进程继承的代理环境变量。", "en": "Follow global preserves explicit proxy environment variables before applying Antumi’s global setting. Use proxy always applies Antumi’s global proxy. No proxy strips inherited proxy variables from the CLI subprocess."},
-  "AgentProxy.helpScope": {"zh": "代理策略覆盖本地 CLI 的账号登录终端、ACP 与普通会话、模型列表获取、额度查询及 CLI 安装升级，不修改操作系统全局环境变量，也不影响 Antumi 自身无关请求。", "en": "Policies cover local CLI sign-in terminals, ACP and chat sessions, model catalog probes, quota queries, and CLI install/upgrade without modifying OS environment variables or unrelated Antumi requests."},
+  "AgentProxy.helpScope": {"zh": "新开的内置终端按「跟随全局」取代理。各 CLI 的代理策略覆盖账号登录终端、ACP 与普通会话、模型列表获取、额度查询及 CLI 安装升级，不修改操作系统全局环境变量，也不影响 Antumi 自身无关请求。", "en": "New interactive terminals follow the global proxy policy. Per-CLI policies cover sign-in terminals, ACP and chat sessions, model catalog probes, quota queries, and CLI install/upgrade without modifying OS environment variables or unrelated Antumi requests."},
   "AgentProxy.helpTun": {"zh": "注意：「不使用代理」仅清理代理环境变量，无法绕过系统级 TUN、虚拟网卡或透明代理；各 CLI 对 HTTP、HTTPS、SOCKS5 的实际支持能力以其自身实现为准。", "en": "Note: No proxy only clears proxy environment variables and cannot bypass OS-level TUN or transparent proxies. HTTP, HTTPS, and SOCKS5 support depends on each CLI’s own implementation."},
   "ProfileEditor.memory": {"zh": "记忆", "en": "Memory"},
   "ProfileEditor.memoryHint": {"zh": "跨会话记住的要求与经验", "en": "What it keeps between conversations"},

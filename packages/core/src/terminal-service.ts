@@ -138,8 +138,10 @@ export class TerminalService {
     // Without its files the shell still opens, only with the prompt it came with.
     const prompt = colorPrompt && this.prompt ? await this.prompt.env(shell.command).catch(() => null) : null
     const id = randomUUID()
-    const env = { ...terminalEnv(), ...prompt, ...ownedBy({ kind: 'terminal', id }) }
-    const { sessionId } = await this.daemon.request('spawn', { command: shell.command, args: shell.args, cwd: folder, env, cols: 100, rows: 30 })
+    await refreshActiveAgentProxy()
+    let proxy = applyActiveAgentProxy(null, { ...terminalEnv(), ...prompt, ...ownedBy({ kind: 'terminal', id }) })
+    if (proxy.unsetEnv.length && !(await this.daemon.request('info', {})).features?.includes('unset-env')) proxy = blankProxyUnset(proxy)
+    const { sessionId } = await this.daemon.request('spawn', { ...shell, cwd: folder, env: proxy.env, ...(proxy.unsetEnv.length ? { unsetEnv: proxy.unsetEnv } : {}), cols: 100, rows: 30 })
     const terminal = { id, sessionId, cwd: folder, title: path.basename(folder) || folder, createdAt: this.now() }
     this.db.prepare('INSERT INTO terminals (id, session_id, cwd, title, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(terminal.id, terminal.sessionId, terminal.cwd, terminal.title, terminal.createdAt)

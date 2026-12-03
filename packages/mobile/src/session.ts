@@ -786,6 +786,8 @@ export function watchAgentCalls(id: string, receive: (calls: AgentCall[]) => voi
   const off = link.on('agentCalls.changed', ({ call }) => {
     if (!active || connection !== link || call.parentId !== id) return
     updates.changed(call)
+    // Before the snapshot the list would hold only the members that changed.
+    if (!updates.hasSnapshot) return
     latest = [...latest.filter((entry) => entry.id !== call.id), call]
     receive(latest)
   })

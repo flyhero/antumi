@@ -7,7 +7,7 @@
 ### 新功能
 
 - 「设置 → 服务商」可监控 New API 的 Key 余量和账户余额，低于设定阈值、耗尽或恢复时可在桌面和 Android 收到提醒（感谢 @xuanxuanfeng 贡献）。
-- Android 可单独开启账号额度提醒，额度偏低、耗尽或恢复时收到通知，点开可查看对应额度（感谢 @xuanxuanfeng 贡献）。
+- Agent 账号额度偏低、耗尽或恢复时，桌面和 Android 都会提醒；Android 可在设置里单独开启，点开通知可查看对应额度（感谢 @xuanxuanfeng 贡献）。
 - 模型服务商支持 Gemini API 地址（含鉴权头、直连与自定义请求头），Antigravity 会话可直接使用兼容中转站（需本机安装 agy）（感谢 @qinsx2002 贡献）。
 - 「智能体」可从本地 .md 文件或粘贴的 Markdown 导入创建，也能把智能体导出为 .md（感谢 @urzeye 贡献）。
 

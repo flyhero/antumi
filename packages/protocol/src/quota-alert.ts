@@ -46,6 +46,11 @@ const levels = { low: ['额度偏低', 'Quota low'], exhausted: ['额度耗尽',
 // Pushes may be shown while JS is stopped. Both delivery routes carry the same words.
 export function quotaAlertText(alert: QuotaAlert, chinese: boolean) {
   const i = chinese ? 0 : 1
-  const reset = alert.resetsAt === null ? '' : new Date(alert.resetsAt).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-  return { title: alert.subject, body: [alert.model, periods[alert.window][i], levels[alert.level][i], reset && (chinese ? '重置 ' : 'Resets ') + reset].filter(Boolean).join(' · ') }
+  // Local time of whoever formats it: core, for a push, which is the user's own computer.
+  const at = alert.resetsAt === null ? null : new Date(alert.resetsAt)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const reset = at && (chinese
+    ? `${at.getMonth() + 1}月${at.getDate()}日 ${pad(at.getHours())}:${pad(at.getMinutes())} 重置`
+    : `Resets ${at.getMonth() + 1}/${at.getDate()} ${pad(at.getHours())}:${pad(at.getMinutes())}`)
+  return { title: alert.subject, body: [alert.model, periods[alert.window][i], levels[alert.level][i], reset].filter(Boolean).join(' · ') }
 }

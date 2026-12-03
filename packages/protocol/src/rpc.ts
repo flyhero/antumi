@@ -205,6 +205,9 @@ export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'ch
 // mobile-push: a phone may register its own push endpoint (mobile.pushKey, mobile.setPush), which
 // core sends encrypted pushes to (docs/MOBILE.md, 通知).
 // mobile-push-task-review: mobile.setPush accepts the receiver's task review capability.
+// quota-alerts: core sends quota.alert when an account's or New API provider's quota runs low, out or
+//   back, and mobile.setPush accepts quotaPairedAt for those pushes.
+// new-api-quota: model providers take newApiThreshold and report newApiQuota.
 // worktree-root: new worktrees go under the folder ChatSettings.worktreeRoot picks, checked when set;
 //   worktrees laid out before stay where they are and are still listed and cleaned.
 // mobile-push-failure-v2: mobile.setPush accepts the phone receiver's failure payload version.

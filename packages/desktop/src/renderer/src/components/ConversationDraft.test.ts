@@ -2,9 +2,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, createRpcClient, type ChatCatalog, type ConversationConfiguration, type RpcConnection } from '@antumi/protocol'
+import { AgentProfile, createRpcClient, type ChatCatalog, type ConversationConfiguration, type ModelProvider, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
+import { providerChoiceKey } from '../draft-choices'
+import { setLocale } from '../i18n'
+import { usePreferences } from '../preferences'
 import { ConversationDraft, initialDraftPicks, resolveDraftModel } from './ConversationDraft'
 
 vi.hoisted(() => {
@@ -127,4 +130,65 @@ it('falls back to the catalog default when a picked model is absent from the loa
   expect(resolveDraftModel(picks, 'codex', 'provider-b', null, undefined, catalog)).toEqual({
     pick: { model: 'model-a', effort: 'high' }, selectedModel: null, modelId: 'model-b'
   })
+})
+
+it('restores remembered permission mode and uses the agy-cli backend modes for Antigravity on a Gemini provider', () => {
+  setLocale('zh-CN')
+  const provider: ModelProvider = {
+    id: 'gemini-custom',
+    name: 'My Gemini',
+    preset: 'custom',
+    anthropic: null,
+    openai: null,
+    gemini: { baseUrl: 'https://generativelanguage.googleapis.com' },
+    models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon', contextWindow: null, maxOutput: null, efforts: ['low', 'high', 'xhigh'] }],
+    defaultModel: 'gemini-4-neon',
+    smallModel: 'gemini-4-neon',
+    agents: ['antigravity'],
+    headers: {},
+    smallJobs: 'provider',
+    hasKey: true,
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 1
+  }
+  const rpc = useCore.getState().rpc
+  if (!rpc) throw new Error('missing test connection')
+  useCore.setState({
+    rpc: { ...rpc, features: [...rpc.features, 'chat-options', 'model-providers', 'model-provider-gemini'] },
+    conversationDraftIssue: null,
+    modelProviders: [provider],
+    environment: {
+      checkedAt: 1,
+      searchPath: [],
+      checks: [{ tool: 'antigravity', status: 'ok', version: '1.0.0', path: '/bin/agy', signedIn: false, runtime: { active: 'managed-acp', available: ['agy-cli', 'managed-acp'] } }],
+      detectedAgents: []
+    },
+    conversationDraftCarry: { text: '', projects: [], agent: 'antigravity', modelProvider: provider.id, model: null }
+  })
+  usePreferences.setState({
+    ...usePreferences.getState(),
+    draftChoices: { antigravity: { mode: 'ask' } },
+    providerDraftChoices: { [providerChoiceKey('antigravity', provider.id)]: { mode: 'plan', model: 'gemini-4-neon', effort: 'xhigh' } }
+  })
+  const html = renderToStaticMarkup(createElement(ConversationDraft))
+  // Even though runtime.active is managed-acp (which has no plan mode), providerModes keeps plan offered and restored.
+  expect(html).toContain('My Gemini')
+  expect(html).toContain('aria-label="权限模式：规划"')
+
+  usePreferences.setState({
+    ...usePreferences.getState(),
+    providerDraftChoices: { [providerChoiceKey('antigravity', provider.id)]: { mode: 'auto', model: 'gemini-4-neon', effort: 'xhigh' } }
+  })
+  const autoFallbackHtml = renderToStaticMarkup(createElement(ConversationDraft))
+  // agy ACP under gemini-api-key does not offer auto mode, so a remembered auto falls back to ask.
+  expect(autoFallbackHtml).not.toContain('自动判断')
+  expect(autoFallbackHtml).toContain('逐项确认')
+
+  usePreferences.setState({
+    ...usePreferences.getState(),
+    providerDraftChoices: { [providerChoiceKey('antigravity', provider.id)]: { mode: 'bypass', model: 'gemini-4-neon', effort: 'xhigh' } }
+  })
+  const bypassHtml = renderToStaticMarkup(createElement(ConversationDraft))
+  expect(bypassHtml).toContain('全部放行')
 })

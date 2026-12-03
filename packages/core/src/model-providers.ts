@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import {
-  AgentKind, AnthropicEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
+  AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
   type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ModelProviderModelsQuery, type ModelProviderProbe
 } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
@@ -22,6 +22,7 @@ const Saved = z.object({
   preset: ModelProviderPreset,
   anthropic: AnthropicEndpoint.nullable(),
   openai: OpenAiEndpoint.nullable(),
+  gemini: GeminiEndpoint.nullable().optional(),
   models: z.array(ProviderModel).nullable(),
   defaultModel: z.string().nullable(),
   smallModel: z.string().nullable(),
@@ -141,6 +142,7 @@ export class ModelProviderStore {
         id, name: input.name, preset: input.preset,
         anthropic: input.preset === 'custom' ? endpoints.anthropic : null,
         openai: input.preset === 'custom' ? endpoints.openai : null,
+        gemini: input.preset === 'custom' ? endpoints.gemini ?? null : null,
         models: follows ? null : input.models,
         defaultModel: follows && input.defaultModel === preset.defaultModel ? null : input.defaultModel,
         smallModel: follows && input.smallModel === preset.smallModel ? null : input.smallModel,
@@ -175,6 +177,7 @@ export class ModelProviderStore {
       ...rest,
       anthropic: preset ? preset.anthropic : saved.anthropic,
       openai: preset ? preset.openai : saved.openai,
+      gemini: saved.gemini ?? null,
       models,
       defaultModel: pick(saved.defaultModel, preset?.defaultModel),
       smallModel: pick(saved.smallModel, preset?.smallModel),
@@ -186,7 +189,7 @@ export class ModelProviderStore {
   }
 
   // The saved provider's key, for endpoints at the addresses it has now.
-  private keptKey(id: string | null, endpoints: Pick<ModelProvider, 'anthropic' | 'openai'>): string {
+  private keptKey(id: string | null, endpoints: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {
     const saved = id === null ? null : this.require(id)
     const apiKey = saved ? this.keyOf(saved) : null
     if (!saved || !apiKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
@@ -217,20 +220,20 @@ export class ModelProviderStore {
   }
 }
 
-function endpointsOf(input: Pick<ModelProviderInput, 'preset' | 'anthropic' | 'openai'>): Pick<ModelProvider, 'anthropic' | 'openai'> {
+function endpointsOf(input: Pick<ModelProviderInput, 'preset' | 'anthropic' | 'openai' | 'gemini'>): Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'> {
   return input.preset === 'custom'
-    ? { anthropic: input.anthropic ?? null, openai: input.openai ?? null }
-    : { anthropic: MODEL_PROVIDER_PRESETS[input.preset].anthropic, openai: MODEL_PROVIDER_PRESETS[input.preset].openai }
+    ? { anthropic: input.anthropic ?? null, openai: input.openai ?? null, gemini: input.gemini ?? null }
+    : { anthropic: MODEL_PROVIDER_PRESETS[input.preset].anthropic, openai: MODEL_PROVIDER_PRESETS[input.preset].openai, gemini: null }
 }
 
 // Where a key would be sent: what keeps one may differ in anything else.
-function addresses(endpoints: Pick<ModelProvider, 'anthropic' | 'openai'>): string {
-  return JSON.stringify([endpoints.anthropic?.baseUrl ?? null, endpoints.openai?.chatUrl ?? null, endpoints.openai?.responsesUrl ?? null])
+function addresses(endpoints: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {
+  return JSON.stringify([endpoints.anthropic?.baseUrl ?? null, endpoints.openai?.chatUrl ?? null, endpoints.openai?.responsesUrl ?? null, endpoints.gemini?.baseUrl ?? null])
 }
 
-function checkEndpoints(endpoints: Pick<ModelProvider, 'anthropic' | 'openai'>): void {
-  if (!endpoints.anthropic && !endpoints.openai) throw new Rejection('model-provider-endpoint-missing', '至少要填一个接口地址')
-  const urls = [endpoints.anthropic?.baseUrl, endpoints.openai?.chatUrl, endpoints.openai?.responsesUrl].filter((url) => typeof url === 'string')
+function checkEndpoints(endpoints: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): void {
+  if (!endpoints.anthropic && !endpoints.openai && !endpoints.gemini) throw new Rejection('model-provider-endpoint-missing', '至少要填一个接口地址')
+  const urls = [endpoints.anthropic?.baseUrl, endpoints.openai?.chatUrl, endpoints.openai?.responsesUrl, endpoints.gemini?.baseUrl].filter((url) => typeof url === 'string')
   for (const url of urls) {
     const problem = providerUrlProblem(url)
     if (problem) throw new Rejection('model-provider-insecure-url', URL_PROBLEM[problem])

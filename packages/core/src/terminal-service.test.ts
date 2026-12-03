@@ -28,6 +28,7 @@ function fakeDaemon(): SessionHost & { features: string[]; spawns: DaemonParams<
     },
     write: () => ({ ok: true }),
     resize: () => ({ ok: true }),
+    requestSessionExit: () => { throw new Error('unused') },
     kill: ({ sessionId }) => {
       killed.push(sessionId)
       return { ok: true }

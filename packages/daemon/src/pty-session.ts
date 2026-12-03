@@ -18,6 +18,8 @@ export function startPty({ command, args, cwd, env, unsetEnv }: Launch, cols: nu
     pid: proc.pid,
     write: (data) => proc.write(data),
     resize: (cols, rows) => proc.resize(cols, rows),
+    // Interrupt the foreground command without typing a shell command into an arbitrary TUI.
+    requestExit: () => proc.write('\x03'),
     // node-pty refuses a signal name on Windows, where every kill is forceful anyway.
     kill: (force) => (force && process.platform !== 'win32' ? proc.kill('SIGKILL') : proc.kill())
   }

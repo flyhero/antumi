@@ -115,7 +115,7 @@ declare global {
       // Newer releases (main's app-update.ts); absent from a main older than the renderer.
       updateState?(): Promise<unknown>
       checkForUpdate?(): Promise<unknown>
-      installUpdate?(): Promise<unknown>
+      installUpdate?(confirmed?: string[]): Promise<unknown>
       skipUpdate?(version: string | null): Promise<unknown>
       setUpdateAutomatic?(automatic: boolean): Promise<unknown>
       setUpdatePrerelease?(prerelease: boolean): Promise<unknown>

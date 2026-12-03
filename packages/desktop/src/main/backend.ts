@@ -20,8 +20,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 export type { BackendStop, InstallBlocker }
 
 // The rules themselves are in backend-lifecycle, which a backend inside WSL runs too.
-export function stopBackendForInstall(): Promise<BackendStop> {
-  return stopBackendForInstallAt(app.getVersion())
+export function stopBackendForInstall(confirmed?: readonly string[]): Promise<BackendStop> {
+  return serialized(() => stopBackendForInstallAt(app.getVersion(), undefined, confirmed))
 }
 
 async function launch(names: ('daemon' | 'core')[]): Promise<void> {
@@ -51,9 +51,10 @@ async function launch(names: ('daemon' | 'core')[]): Promise<void> {
 
 // One at a time: a check that overlapped a start could launch a second daemon beside it.
 let backendWork: Promise<void> = Promise.resolve()
-function serialized(work: () => Promise<void>): Promise<void> {
-  backendWork = backendWork.then(work, work)
-  return backendWork
+function serialized<T>(work: () => Promise<T>): Promise<T> {
+  const result = backendWork.then(work)
+  backendWork = result.then(() => {}, () => {})
+  return result
 }
 
 // Starts daemon and core from the app's bundled copies when none serve this home yet, or when

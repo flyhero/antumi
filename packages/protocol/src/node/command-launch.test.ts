@@ -54,6 +54,9 @@ describe('parseWindowsShim', () => {
     // Shebang arguments would run before the script; dropping them changes what the shim runs.
     expect(parseWindowsShim(NPM9_SHIM.replace('& "%_prog%"  "%dp0%', '& "%_prog%" --max-old-space-size=4096 "%dp0%'))).toBeNull()
     expect(parseWindowsShim(NPM9_SHIM.replace('bin.js" %*', 'bin.js" %* & calc'))).toBeNull()
+    // No generator writes the PATHEXT strip twice or not at all.
+    expect(parseWindowsShim(NPM_SHIM.replace('& "%_prog%"', '& set PATHEXT=%PATHEXT:;.JS;=;% & "%_prog%"'))).toBeNull()
+    expect(parseWindowsShim(NPM9_SHIM.replace('set PATHEXT=%PATHEXT:;.JS;=;% & ', ''))).toBeNull()
   })
 })
 

@@ -25,7 +25,7 @@
 ### 修复
 
 - Codex 的 24 小时和 30 天额度窗口显示为「今天」「本月」，不再标成「5h」（感谢 @YeChenglin8888 贡献）。
-- Windows 上 npm 安装的 CodeBuddy 和 DeepSeek Harness 不再显示「探测失败」，可正常检测和启动（感谢 @shuiyuxingye 贡献）。
+- Windows 上用 npm 安装的 CodeBuddy 和 DeepSeek Harness 不再提示「版本检测失败」，能正常启动（感谢 @shuiyuxingye 贡献）。
 - Windows 上用独立 ACP Server 登录 Antigravity 账号能打开授权页，授权后不再停在「未登录」（感谢 @guobingke 贡献）。
 - 同一仓库的 worktree 会话导入后归到同一项目，接着聊时仍使用原工作目录。
 - Pi 遇到 MCP 配置冲突时会用独立配置重试，加载超时会提示检查启动日志。

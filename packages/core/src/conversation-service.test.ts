@@ -23,6 +23,7 @@ import { GitService } from './git-service'
 import { GitFavoriteStore } from './git-favorite-store'
 import { TaskStore } from './task-store'
 import { TaskService } from './task-service'
+import { TerminalService } from './terminal-service'
 import { SourceService } from './source-service'
 import { WorktreeService } from './worktree-service'
 import { createRpcHandlers } from './rpc-handlers'
@@ -69,7 +70,7 @@ describe('ConversationService', () => {
     notify() {}, onClose: () => () => {}
   }
 
-  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService) {
+  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService) {
     const worktreesRoot = path.join(root, 'worktrees')
     const attachments = attachmentsAt(root)
     const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments, service)
@@ -77,7 +78,7 @@ describe('ConversationService', () => {
     const worktrees = new WorktreeService(worktreesRoot, taskService, () => {})
     const sources = new SourceService([], undefined!, undefined!, undefined!, taskService, tasks, attachments, undefined!)
     return createRpcHandlers(taskService, service, projects, favorites,
-      daemon, undefined!, sources, { store: attachments, uploads: undefined! }, undefined!, worktrees,
+      daemon, undefined!, sources, { store: attachments, uploads: undefined! }, terminals!, worktrees,
       undefined!, undefined!, undefined!, limits, undefined!, undefined!, undefined!, undefined!, undefined!,
       undefined!, undefined!, undefined!, undefined!,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
@@ -163,6 +164,33 @@ describe('ConversationService', () => {
       expect(service.allowsBypass(id)).toBe(allowBypass)
       expect(service.isUnattended(id)).toBe(false)
     })
+  })
+
+  it('attaches a login terminal pipe and legacy PTYs but never subscribes to an agent pipe', async () => {
+    const terminals = new TerminalService(path.join(root, 'antumi.db'), daemon, () => {})
+    try {
+      await withLimits(async limits => {
+        const attach = chatRpc(limits, undefined, terminals)['sessions.attach']
+        const client = { ...connection, attached: new Set<string>() }
+        const command = { command: 'helper', args: [], env: {}, cwd: root }
+        const tab = await terminals.signIn({ ...command, io: 'pipe' }, {}, 'Login')
+        daemon.print(tab.sessionId, 'Complete sign-in')
+        expect(await attach({ sessionId: tab.sessionId, fromOffset: 9 }, client)).toMatchObject({ buffer: 'sign-in', bufferStart: 9 })
+        expect(client.attached.has(tab.sessionId)).toBe(true)
+
+        const agent = await daemon.request('spawnPipe', command)
+        const attaching = attach(agent, client)
+        const subscribedBeforeReply = client.attached.has(agent.sessionId)
+        await expect(attaching).rejects.toMatchObject({ reason: 'chat-session' })
+        expect(subscribedBeforeReply || client.attached.has(agent.sessionId)).toBe(false)
+
+        const legacy = await daemon.request('spawn', { ...command, cols: 80, rows: 24 })
+        const opening = attach(legacy, client)
+        daemon.print(legacy.sessionId, 'output during attach')
+        expect(await opening).toMatchObject({ buffer: 'output during attach' })
+        expect(client.attached.has(legacy.sessionId)).toBe(true)
+      })
+    } finally { terminals.close() }
   })
 
   it('discovers commands without a project, conversation, stage or daemon process', async () => {

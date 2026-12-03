@@ -1,5 +1,5 @@
 import type { AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
-import type { AgentCommand, AgentMcpServer, McpServer } from '../agent-command'
+import type { AccountAuthCommand, AgentCommand, AgentMcpServer, McpServer } from '../agent-command'
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
 import type { QuickAnswer } from '../model-metering'
@@ -77,7 +77,7 @@ export type AccountSupport = {
   // that sign in at that one, beside env(home). For sign-in only.
   site?(site: string): Record<string, string>
   // Managed runtimes may authenticate over their protocol instead of a CLI subcommand.
-  authCommand?(action: 'login' | 'logout', home?: string): Promise<AgentCommand & { backend?: string }>
+  authCommand?(action: 'login' | 'logout', home?: string): Promise<AccountAuthCommand>
   // Synchronizes credentials after a login terminal exits successfully.
   afterLogin?(home: string | undefined, backend?: string): Promise<void>
   // Preserves account data before its private folder is deleted.
@@ -128,7 +128,15 @@ export interface AgentAdapter {
     // a newer one is still offered, with a way back.
     checkedVersion?: string
     brew?: { name: string; cask: boolean }
-    native?: { roots: Partial<Record<NodeJS.Platform, readonly string[]>>; args: readonly string[]; latestUrl?: string; tagPrefix?: string }
+    native?: {
+      roots: Partial<Record<NodeJS.Platform, readonly string[]>>
+      args: readonly string[]
+      // Extra flags appended when the installed version needs them (e.g. a major-version jump),
+      // kept only when `<subcommand> --help` advertises them.
+      extraArgs?: (version: string | null) => readonly string[]
+      latestUrl?: string
+      tagPrefix?: string
+    }
   }
   readonly kind: AgentKind
   // Resolves the active backend for a new stage.

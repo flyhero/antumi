@@ -115,13 +115,11 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
     if (!draft || focus || hidden) return
     const type = (event: KeyboardEvent) => {
       // The visible selection dialog owns this chord. Elsewhere it opens the browser.
+      // It quotes the passage the box shows, as its button does, wherever the focus is in the box.
       if (reply && event.key.toLowerCase() === 'l' && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
         && !event.altKey && !event.shiftKey && !event.isComposing && !event.defaultPrevented && !event.repeat) {
-        const picked = document.activeElement === input.current ? draft : container.current && selectedTextIn(container.current, region)
-        if (picked) {
-          event.preventDefault()
-          add(picked)
-        }
+        event.preventDefault()
+        add(draft)
         return
       }
       if (document.activeElement === input.current || event.metaKey || event.ctrlKey || event.altKey) return
@@ -130,7 +128,7 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
     }
     document.addEventListener('keydown', type, true)
     return () => document.removeEventListener('keydown', type, true)
-  }, [draft, focus, hidden, mac, reply, container, region, add])
+  }, [draft, focus, hidden, mac, reply, add])
 
   useEffect(() => {
     mark(draftName, draft ? [draft.range] : [])

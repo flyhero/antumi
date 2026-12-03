@@ -7,11 +7,11 @@ import { t } from '../i18n'
 import { radius, space, type, useTheme } from '../theme'
 
 // A panel rising from the bottom over the page, closed by its X, the backdrop or back.
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children, animationType = 'slide' }: { title: string; onClose: () => void; children: ReactNode; animationType?: 'slide' | 'none' }) {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   return (
-    <Modal transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal transparent animationType={animationType} onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <Pressable style={[styles.backdrop, { backgroundColor: theme.overlay }]} onPress={onClose} />
       <View style={[styles.sheet, { backgroundColor: theme.surface, paddingBottom: insets.bottom + space.lg }]}>
         <View style={[styles.grabber, { backgroundColor: theme.borderStrong }]} />

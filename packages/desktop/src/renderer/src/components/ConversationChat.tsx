@@ -59,6 +59,7 @@ import { InvestigationPreparing } from './InvestigationPreparing'
 import { InvestigationReference } from './InvestigationReference'
 import { TranslateButton, useTranslated } from './TranslateButton'
 import { ChatFind, useChatFindState, type ChatHistoryResult } from './ChatFind'
+import { takeChatFindRequest, useChatFindRequest } from '../chat-find-requests'
 import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, EnterIcon, FileChangesIcon, AgentIcon, ForkIcon, PencilIcon } from './icons'
 import { StopBackground } from '../background-work'
 import { activityOf } from '../chat-activity'
@@ -722,7 +723,7 @@ function Block({ conversationId, block, task, replies, fresh }: { conversationId
   if (entry.kind === 'item' && entry.item.kind === 'turn' && merged.has(block.key)) return null
   return (
     <ChatCopyRegion text={entry.kind === 'item' ? copyTextForItem(entry.item) : ''}>
-    <div className="chat-entry" data-user={isUserEntry(entry) || undefined} data-entry-key={block.key} data-fresh={entering}>
+    <div className="chat-entry" data-user={isUserEntry(entry) || undefined} data-item-kind={entry.kind === 'item' ? entry.item.kind : undefined} data-entry-key={block.key} data-fresh={entering}>
       {entry.kind === 'stage' ? <StageDivider conversationId={conversationId} stage={entry.stage} task={task} />
         : <Item conversationId={conversationId} item={entry.item} completedAt={replies.get(block.key)} blockKey={block.key} />}
     </div>
@@ -753,6 +754,14 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const pinned = useRef(true)
   const find = useChatFindState(id)
   const findOpened = useCallback(() => { pinned.current = false }, [])
+  const findRequest = useChatFindRequest(id)
+  const { seekFound } = find
+  useEffect(() => {
+    if (findRequest === null || variant === 'compact') return
+    takeChatFindRequest(id)
+    findOpened()
+    seekFound(findRequest.query, findRequest.target)
+  }, [findRequest, variant, id, findOpened, seekFound])
   const olderRequest = useRef<{ id: string; promise: Promise<ChatHistoryResult> } | null>(null)
   const [away, setAway] = useState(false)
   // Every block shown so far, so one that arrives while the chat is open can enter with a motion;

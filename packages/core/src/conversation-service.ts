@@ -27,7 +27,7 @@ import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agent
 import type { AgentMcpServer, McpServer } from './agent-command'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
-import { searchSnippet } from './conversation-search'
+import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { SCHEDULED_GO_TEXT, UNATTENDED_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, unattendedAnswer } from './unattended-answer'
@@ -693,7 +693,10 @@ export class ConversationService {
   }
   // Tasks' chats are opt-in, as in list(): older clients have no row to show a hit on.
   search(query: string, includeTasks = false): ConversationSearchHit[] {
-    return this.store.searchMessages(query, includeTasks).map(({ conversationId, text }) => ({ conversationId, snippet: searchSnippet(text, query) }))
+    return this.store.searchMessages(query, includeTasks).map(({ conversationId, text, stageId, eventKey }) => {
+      const message = searchMessage(stageId, eventKey)
+      return { conversationId, snippet: searchSnippet(text, query), ...(message ? { message } : {}) }
+    })
   }
 
   private reusableProfile(conversation: Conversation): AgentProfile | null {

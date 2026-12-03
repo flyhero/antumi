@@ -1888,6 +1888,19 @@ describe('ConversationService', () => {
     expect(service.search('nothing like it')).toEqual([])
   })
 
+  it('says which turn of the chat a search found its words in', async () => {
+    const conversation = await service.create('claude', [root])
+    const stage = service.stages(conversation.id).at(-1)!
+    const record = (role: 'user' | 'assistant', ref: string, text: string) =>
+      store.addMessage({ conversationId: conversation.id, stageId: stage.id, role, agent: stage.agent, text, eventKey: `chat:${ref}:${role}`, complete: true })
+    record('user', 'r1', 'Fix the login redirect')
+    record('assistant', 'r1', 'The login page now redirects home')
+    record('user', 'r2', 'Thanks')
+    expect(service.search('login')).toEqual([{ conversationId: conversation.id, snippet: 'The login page now redirects home', message: { stageId: stage.id, ref: 'r1', role: 'assistant' } }])
+    expect(service.search('redirect home')).toEqual([])
+    expect(service.search('fix the')[0]?.message).toEqual({ stageId: stage.id, ref: 'r1', role: 'user' })
+  })
+
   it('keeps a task\'s conversation out of the free list and their search unless asked for', async () => {
     const free = await service.create('claude', [root])
     const owner = tasks.create('Chat me')

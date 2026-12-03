@@ -50,6 +50,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   // What an @ or a / in the input offers, looked up while writing a message (mobile-mentions): the
   // conversation's own files only, the agents and teams it may call, the user's own commands.
   'conversations.searchFiles': 'operate',
+  'mobile.draftCompletions': 'operate',
   'agentCalls.targets': 'operate',
   'squadCalls.targets': 'operate',
   'chatCommands.list': 'operate',

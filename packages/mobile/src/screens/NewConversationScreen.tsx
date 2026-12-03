@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useEffect, useMemo, useState } from 'react'
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native'
 import { ArrowUp, Folder, GitBranch } from 'lucide-react-native'
+import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
 import { AgentPicker, ProjectsSheet, StartOptionsGroup, modelText, useStartChoices, useStartOptions } from '../components/pickers'
 import { QuotaWarning, useNow } from '../components/quota'
 import { Chip, EmptyState, Muted, Screen, confirmTap } from '../components/ui'
@@ -18,7 +19,8 @@ export function NewConversationScreen() {
   const { projects, project, agents, agent, setAgent, agentsFailed, retryAgents } = useStartChoices()
   // The primary first; until the user picks, the project the choices start on.
   const [chosen, setChosen] = useState<string[] | null>(null)
-  const picked = chosen ?? (project ? [project] : [])
+  const picked = useMemo(() => chosen ?? (project ? [project] : []), [chosen, project])
+  const saved = useSavedCommands(picked)
   const primary = picked[0] ?? null
   const options = useStartOptions(agent)
   const [worktree, setWorktree] = useState(false)
@@ -50,7 +52,7 @@ export function NewConversationScreen() {
     confirmTap()
     setBusy(true)
     const id = await startConversation({
-      agent, projectPaths: picked, worktree: worktree && worktreeOffered, text: text.trim(), images: [],
+      agent, projectPaths: picked, worktree: worktree && worktreeOffered, text: expandSaved(text, saved) ?? text.trim(), images: [],
       permissionMode: options.mode, ...options.picked
     })
     setBusy(false)
@@ -65,7 +67,7 @@ export function NewConversationScreen() {
   return (
     <Screen title={t('newConversation')} onBack={() => pop()}>
       <View style={[styles.composer, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-        <TextInput
+        <ComposerInput agent={agent} projects={picked} saved={saved} provider={options?.modelProvider} mode={options?.mode}
           style={[type.body, styles.input, { color: theme.text }]}
           placeholder={t('firstMessagePlaceholder')}
           placeholderTextColor={theme.text3}

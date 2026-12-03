@@ -810,6 +810,10 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     computer = await startComputer({
       'conversations.list': () => [conversation({})],
       'tasks.list': () => [], 'usage.list': () => [],
+      'mobile.draftCompletions': ({ agent, projectPaths, kind, permissionMode }) => {
+        asked.push([agent, projectPaths[0], kind, permissionMode].join(' '))
+        return { commands: [{ name: 'check', description: '', argumentHint: null, kind: 'skill', inline: true }] }
+      },
       'conversations.searchFiles': ({ id, query }) => {
         asked.push(`files ${id} ${query}`)
         return [{ path: '/Users/me/web/src/login.ts', root: '/Users/me/web', relative: 'src/login.ts', kind: 'file' }]
@@ -829,7 +833,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
         asked.push('commands')
         return [{ id: '55555555-5555-4555-8555-555555555555', name: 'review', description: 'Review', prompt: 'Review $ARGUMENTS', projectPath: null, createdAt: 1 }]
       }
-    }, null, ['mobile-mentions', 'direct-agent-calls', 'squad-calls'])
+    }, null, ['mobile-mentions', 'mobile-draft-completions', 'direct-agent-calls', 'squad-calls'])
     const phone = session()
     await paired(phone)
     await until(() => (phone.status === 'online' ? true : undefined))
@@ -841,7 +845,8 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(targets.agents).toMatchObject([{ name: 'Reviewer' }])
     expect(targets.squads).toMatchObject([{ squad: { id: team, name: 'Web' } }])
     expect(await phone.savedCommands()).toMatchObject([{ name: 'review' }])
-    expect(asked).toEqual([`files ${ID} log`, `agents ${ID}`, `teams ${ID}`, 'commands'])
+    expect(await phone.draftCompletions('codex', ['/project'], null, 'ask', 'command', '')).toMatchObject({ commands: [{ name: 'check', inline: true }] })
+    expect(asked).toEqual([`files ${ID} log`, `agents ${ID}`, `teams ${ID}`, 'commands', 'codex /project command ask'])
   })
 
   it('asks nothing of a computer that offers phones no @ and / lookups', async () => {
@@ -850,6 +855,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     await paired(phone)
     await until(() => (phone.status === 'online' ? true : undefined))
     expect(phone.mentionsSupported()).toBe(false)
+    expect(await phone.draftCompletions('codex', ['/project'], null, 'ask', 'mention', 'a')).toBeNull()
     expect(await phone.searchFiles(ID, 'log')).toBeNull()
     expect(await phone.savedCommands()).toBeNull()
   })

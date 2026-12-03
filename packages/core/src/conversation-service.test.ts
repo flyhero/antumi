@@ -22,6 +22,8 @@ import { ProjectRegistry } from './project-registry'
 import { GitService } from './git-service'
 import { GitFavoriteStore } from './git-favorite-store'
 import { TaskStore } from './task-store'
+import { MobileStore } from './mobile-store'
+import { MobileService } from './mobile-service'
 import { TaskService } from './task-service'
 import { TerminalService } from './terminal-service'
 import { SourceService } from './source-service'
@@ -70,7 +72,7 @@ describe('ConversationService', () => {
     notify() {}, onClose: () => () => {}
   }
 
-  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService) {
+  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService, mobile?: MobileService) {
     const worktreesRoot = path.join(root, 'worktrees')
     const attachments = attachmentsAt(root)
     const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments, service)
@@ -82,7 +84,8 @@ describe('ConversationService', () => {
       undefined!, undefined!, undefined!, limits, undefined!, undefined!, undefined!, undefined!, undefined!,
       undefined!, undefined!, undefined!, undefined!,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, profiles)
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, profiles,
+      undefined, undefined, undefined, undefined, undefined, mobile)
   }
 
   async function withLimits(check: (limits: UsageLimitResumes, schedules: ScheduleService) => Promise<void>) {
@@ -191,6 +194,37 @@ describe('ConversationService', () => {
         expect(client.attached.has(legacy.sessionId)).toBe(true)
       })
     } finally { terminals.close() }
+  })
+
+  it('checks every draft project before a phone may discover commands or search files', async () => {
+    const read = vi.spyOn(service, 'chatCommands').mockResolvedValue([])
+    mkdirSync(path.join(root, 'shared'))
+    // The shared root is kept resolved; macOS's tmpdir is a symlink to /private/var.
+    const shared = realpathSync(path.join(root, 'shared'))
+    const recent = path.join(root, 'recent')
+    mkdirSync(recent)
+    projects.remember([recent])
+    writeFileSync(path.join(shared, 'picker.ts'), '')
+    const mobileStore = new MobileStore(path.join(root, 'antumi.db'))
+    const mobile = new MobileService(mobileStore, { dir: path.join(root, 'phone'), connections: () => [], changed() {} })
+    try {
+      await mobile.setProjectRoot(shared)
+      await withLimits(async (limits) => {
+        const lookup = chatRpc(limits, undefined, undefined, mobile)['mobile.draftCompletions']
+        const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access: 'operate' } }
+        const params = { agent: 'codex' as const, permissionMode: 'plan' as const, projectPaths: [...projects.recent(), shared], query: 'picker' }
+        expect(await lookup({ ...params, kind: 'command' }, phone)).toEqual({ commands: [] })
+        expect(await lookup({ ...params, kind: 'mention' }, phone)).toMatchObject({ files: [{ relative: 'picker.ts' }] })
+        await mobile.setProjectRoot(null)
+        for (const kind of ['mention', 'command'] as const) {
+          await expect(lookup({ ...params, kind }, phone)).rejects.toMatchObject({ reason: 'mobile-folder-not-shared' })
+        }
+        expect(read).toHaveBeenCalledTimes(1)
+      })
+    } finally {
+      mobile.stop()
+      mobileStore.close()
+    }
   })
 
   it('discovers commands without a project, conversation, stage or daemon process', async () => {

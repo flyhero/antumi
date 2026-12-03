@@ -774,6 +774,26 @@ export const MESSAGES = {
   "AgentTemplates.emptyHint": {"zh":"还没有使用中的智能体。可以从模板开始，也可以空白创建。","en":"No active agents yet. Start from a template or create one from scratch."},
   "AgentTemplates.blank": {"zh":"空白创建","en":"Start from scratch"},
   "AgentTemplates.blankHint": {"zh":"自己填写名称、调用时机和工作指令","en":"Define the name, when to call it, and instructions"},
+  "AgentMarkdown.importButton": {"zh":"导入 Markdown","en":"Import Markdown"},
+  "AgentMarkdown.importCardHint": {"zh":"从本地 .md 文件或粘贴的智能体定义导入","en":"Import from a local .md file or pasted agent definition"},
+  "AgentMarkdown.importTitle": {"zh":"从 Markdown 导入智能体","en":"Import agent from Markdown"},
+  "AgentMarkdown.importHint": {"zh":"选择本地 .md 文件，或直接粘贴带 YAML frontmatter 的智能体定义（如 name、description、capability、tools、skills，正文作为工作指令）。导入后可先检查再保存。","en":"Choose a local .md file or paste an agent definition with YAML frontmatter (such as name, description, capability, tools, skills; the body becomes instructions). Review before saving."},
+  "AgentMarkdown.pickFile": {"zh":"选择 .md 文件","en":"Choose .md file"},
+  "AgentMarkdown.contentLabel": {"zh":"Markdown 内容","en":"Markdown content"},
+  "AgentMarkdown.placeholder": {"zh":"---\nname: 代码审查助手\ndescription: 审查改动并指出边界问题\ncapability: readOnly\n---\n\n请重点检查边界条件、错误处理和测试覆盖。","en":"---\nname: code-reviewer\ndescription: Review changes for edge cases and regressions\ncapability: readOnly\n---\n\nFocus on edge cases, error handling, and test coverage."},
+  "AgentMarkdown.importConfirm": {"zh":"导入并编辑","en":"Import & edit"},
+  "AgentMarkdown.empty": {"zh":"请先选择 .md 文件或粘贴 Markdown 内容。","en":"Choose a .md file or paste Markdown content first."},
+  "AgentMarkdown.tooLarge": {"zh":"Markdown 内容超过 128 KB，无法导入。","en":"Markdown content exceeds 128 KB and cannot be imported."},
+  "AgentMarkdown.readFailed": {"zh":"无法读取所选文件，请重试。","en":"Could not read the selected file. Please try again."},
+  "AgentMarkdown.fromFile": {"zh":"已从「{name}」导入，请检查配置后保存。","en":"Imported from {name}. Review the fields before saving."},
+  "AgentMarkdown.fromMarkdown": {"zh":"已从 Markdown 导入，请检查配置后保存。","en":"Imported from Markdown. Review the fields before saving."},
+  "AgentMarkdown.warningTruncated": {"zh":"「{field}」超出上限，已截断至 {limit} 字符。","en":"{field} exceeded the limit and was truncated to {limit} characters."},
+  "AgentMarkdown.warningUnmatchedSkills": {"zh":"未在本机技能库中找到以下技能，已跳过：{names}","en":"Skipped skills not found locally: {names}"},
+  "AgentMarkdown.warningUnmatchedMcp": {"zh":"未在本机 MCP 配置中找到以下服务，已跳过：{names}","en":"Skipped MCP servers not configured locally: {names}"},
+  "AgentMarkdown.exportButton": {"zh":"导出 Markdown","en":"Export Markdown"},
+  "AgentMarkdown.exportShort": {"zh":"导出 .md","en":"Export .md"},
+  "AgentMarkdown.discardTransientQuestion": {"zh":"放弃未保存的配置？离开后本次修改不会保留。","en":"Discard unsaved changes? Leaving will drop this draft."},
+  "AgentMarkdown.transientUnsavedHint": {"zh":"保存后生效；取消或离开将放弃本次未保存的修改。","en":"Save to create this agent; cancelling or leaving discards these unsaved changes."},
   "AgentTemplates.fromTemplate": {"zh":"从「{name}」模板创建","en":"Created from the {name} template"},
   "AgentTemplates.editHint": {"zh":"配置可以自由修改，保存后成为独立智能体。","en":"Customize freely. Saving creates an independent agent."},
   "AgentTemplates.back": {"zh":"返回智能体模板","en":"Back to agent templates"},
@@ -853,6 +873,9 @@ export const MESSAGES = {
   "AgentProfiles.unpinFromSidebar": {"zh": "取消固定智能体", "en": "Unpin agent"},
   "AgentProfiles.agentActions": {"zh": "智能体 {name} 的操作", "en": "Actions for agent {name}"},
   "AgentProfiles.roles": {"zh": "我的智能体", "en": "My agents"},
+  "AgentProfiles.search": {"zh": "搜索我的智能体", "en": "Search my agents"},
+  "AgentProfiles.noSearchMatches": {"zh": "没有匹配「{query}」的智能体。", "en": "No agents match “{query}”."},
+  "ListSearch.byNameOrDescription": {"zh": "按名称或描述搜索", "en": "Search by name or description"},
   "AgentProfiles.role": {"zh": "智能体", "en": "Agent"},
   "AgentProfiles.configure": {"zh": "配置智能体", "en": "Configure agent"},
   "AgentProfiles.description": {"zh": "保存指令、模型与工具配置，直接聊天、加入团队或接受委派。", "en": "Save instructions, models and tools for conversations, teams and delegated work."},
@@ -9432,8 +9455,8 @@ export const MESSAGES = {
     "en": "The team lead reads code and discusses the plan and assignments with you, then leads development after approval."
   },
   "SquadLaunchDialog.leaderPlanUnsupported": {
-    "zh": "当前后端不支持规划模式，请直接开始或在「设置 → 外部智能体」中切换支持规划的后端。",
-    "en": "The active backend does not support plan mode. Start directly or switch to a backend with plan mode in Settings → Local agents."
+    "zh": "当前队长不支持团队计划审批，请选择「直接开始」。",
+    "en": "This team lead doesn’t support plan approval. Choose Start directly."
   },
   "SquadLaunchDialog.leaderReadOnlyUnsupported": {
     "zh": "队长「{name}」使用的 {agent} 不支持只读模式，请在团队设置中更换为支持只读的外部智能体。",
@@ -9619,6 +9642,14 @@ export const MESSAGES = {
   "Squads.developmentSquads": {
     "zh": "团队",
     "en": "Teams"
+  },
+  "Squads.search": {
+    "zh": "搜索团队",
+    "en": "Search teams"
+  },
+  "Squads.noSearchMatches": {
+    "zh": "没有匹配「{query}」的团队。",
+    "en": "No teams match “{query}”."
   },
   "Squads.inUse": {
     "zh": "使用中 · {value1}",
@@ -13365,6 +13396,13 @@ export const MESSAGES = {
   "ModelProviderSettings.anthropicUrlHint": { "zh": "给 Claude Code 用，例如 https://api.example.com/anthropic。不用加 /v1。", "en": "For Claude Code, such as https://api.example.com/anthropic, without /v1." },
   "ModelProviderSettings.keyHeader": { "zh": "Key 放在", "en": "Key goes in" },
   "ModelProviderSettings.responsesUrl": { "zh": "OpenAI Responses 地址", "en": "OpenAI Responses endpoint" },
+  "ModelProviderSettings.geminiUrl": { "zh": "Gemini API 地址", "en": "Gemini API endpoint" },
+  "ModelProviderSettings.geminiUrlHint": { "zh": "给 Antigravity 用（需本机安装 agy），例如 https://generativelanguage.googleapis.com。不用加 /v1beta；自定义请求头和兼容中转站会自动通过本地转发适配。", "en": "For Antigravity (requires local agy), such as https://generativelanguage.googleapis.com, without /v1beta. Custom headers and third-party relays are forwarded through a local compatibility relay." },
+  "ModelProviderSettings.geminiProxy": { "zh": "网络代理", "en": "Network proxy" },
+  "ModelProviderSettings.geminiProxyFollow": { "zh": "跟随全局代理", "en": "Follow agent proxy" },
+  "ModelProviderSettings.geminiProxyDirect": { "zh": "直连（绕过代理）", "en": "Direct (bypass proxy)" },
+  "ModelProviderSettings.geminiProxyHint": { "zh": "中转站或本地网关若不需要代理，可切换为直连。", "en": "Switch to Direct for relays or local gateways that should bypass the agent proxy." },
+  "ModelProviderSettings.antigravityModelHint": { "zh": "本机 agy（ACP）目前仅支持其内置 Gemini 模型 ID（如 gemini-4-neon、gemini-4-carbon、gemini-3.8-flash、gemini-3.1-pro），以下模型可能无法切换：{value1}。", "en": "Local agy (ACP) currently accepts only its built-in Gemini model IDs (such as gemini-4-neon, gemini-4-carbon, gemini-3.8-flash, gemini-3.1-pro); these may fail to select: {value1}." },
   "ModelProviderSettings.chatUrl": { "zh": "OpenAI Chat Completions 地址", "en": "OpenAI Chat Completions endpoint" },
   "ModelProviderSettings.openaiUrlHint": { "zh": "Codex 要 Responses，OpenCode 两种都行。填到 /responses 或 /chat/completions 之前那一级。", "en": "Codex needs Responses; OpenCode takes either. Give the address up to, not including, /responses or /chat/completions." },
   "ModelProviderSettings.badUrl": { "zh": "地址要用 http:// 或 https://，不能带账号密码、? 参数或 # 片段。", "en": "Use http:// or https://, with no user name, password, ? query or # fragment." },

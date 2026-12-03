@@ -41,7 +41,7 @@ describe('offeredCommands & insertCommand', () => {
     ...antumiEntries([saved('fix', 'Fix $ARGUMENTS')], []),
     ...agentEntries([
       { name: 'compact', description: 'Compact context', argumentHint: null },
-      { name: 'skill-a', description: 'Skill A', argumentHint: null, kind: 'skill' },
+      { name: 'skill-a', description: 'Skill A', argumentHint: null, kind: 'skill', inline: true },
       { name: 'skill-b', description: 'Skill B', argumentHint: null, kind: 'skill' }
     ])
   ]
@@ -50,7 +50,7 @@ describe('offeredCommands & insertCommand', () => {
     const leading = commandRange('/', 1)!
     const middle = commandRange('先用 /', 4)!
     expect(offeredCommands(entries, leading).map((entry) => entry.name)).toEqual(['fix', 'compact', 'skill-a', 'skill-b'])
-    expect(offeredCommands(entries, middle).map((entry) => entry.name)).toEqual(['skill-a', 'skill-b'])
+    expect(offeredCommands(entries, middle).map((entry) => entry.name)).toEqual(['skill-a'])
   })
 
   it('replaces only the active /query, preserves surrounding text, and supports consecutive skill picks', () => {

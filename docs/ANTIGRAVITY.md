@@ -80,7 +80,8 @@ Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用�
 - `agy` 原生 ACP 的「全部放行」（`bypass`）通过官方启动参数 `--dangerously-skip-permissions` 实现，需经会话 `allowBypass` 显式授权，仅作用于当前子进程，不改写 `settings.json` 或其他账号配置。因为 `agy` 同一进程内切换 `mode` 不会撤销该启动参数，在回合空闲时进入或退出「全部放行」会自动重启 `agy` 进程并通过 `session/resume` 续接同一会话，确保退出后权限审批真实恢复。
 - `agy` 原生 ACP 运行时会按实际返回的 `configOptions` 动态展示 `default / accept-edits / auto / plan`；独立 ACP Server 不支持 `auto` 与 `plan`。
 - 跨后端继续历史会话时，若原会话保存的权限模式不被目标后端支持，会自动回退到「逐项确认」（`ask`）。
-- 两种后端均支持只读工作阶段（团队队长、只读成员与只读委派）：会话锁定在 `default` 模式，Antumi 自动拒绝文件写入类权限请求，命令仍走审批确认。`agy` 原生 ACP 同时支持团队「先和队长规划」和「直接开始」；独立 ACP Server 因没有原生 `plan` 模式，担任队长时自动走「直接开始」。群聊成员以「逐项确认」运行。Antigravity 仍不支持无人值守的定时任务和例程。
+- 两种后端均支持只读工作阶段（团队队长、只读成员与只读委派）：会话锁定在 `default` 模式，Antumi 自动拒绝文件写入类权限请求，命令仍走审批确认。群聊成员以「逐项确认」运行。Antigravity 仍不支持无人值守的定时任务和例程。
+- Antigravity 担任队长时，两种后端均默认「直接开始」。实测 `agy` 原生 ACP 1.5.21 在规划模式下写好实现计划后结束回合，未发送计划审批请求。
 
 ## 用量额度
 
@@ -100,6 +101,17 @@ Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用�
 - 正在等待权限审批或问题回答时，暂时不能插话，请先回答；如果审批请求与插话交错，agy 会以 `-32603` 拒绝插话，原 prompt 继续负责这一轮。普通会话的这条消息会排到回合结束后；仅面向当前回合的委派插话会明确提示未发送。
 - 插话与原 prompt 的自然结束在传输中交错时，新 prompt 可能紧接着执行。Antumi 仍等它完成才交回结果，所有更新保留在同一轮。空闲时普通发送会开启新一轮，仅面向当前回合的插话则拒绝发送。
 - **独立 ACP Server（agy_acp_server 1.4.1）**不支持插话，运行中 `steerable: false`。它同样没有声明 `_meta.steering`；`session/steer` 返回方法不存在，`_session/steering` 虽返回 `null` 也不能证明支持。工具执行和文字输出期间并发发送第二个 `session/prompt` 均触发 `Concurrent receive_steps() calls are not supported on this connection.`，并输出连接丢失消息，因此 Antumi 不向它发送并发 prompt。
+
+## 模型服务商（Gemini API）
+
+在「设置 → 模型服务商」中填写 Gemini API 地址后，Antigravity 会话可直接走自定义 Gemini 服务或兼容中转站（需要本机安装 `agy`，服务商会话始终使用 `agy-cli` 后端）：
+
+- **地址与鉴权**：可填根地址（如 `https://generativelanguage.googleapis.com`）或带 `/v1`、`/v1beta`、`/models` 后缀的地址，Antumi 自动归一化；支持 `x-goog-api-key`（默认）和 `Authorization: Bearer` 两种鉴权方式，并支持「跟随 Antigravity 代理」或「直连（绕过代理）」。
+- **本地兼容转发（`gemini-relay`）**：每个服务商阶段由 daemon 启动独立的回环转发进程（仅监听 `127.0.0.1` 随机端口并校验每阶段随机 Token），`agy` 与用户 MCP 服务器不接触真实上游密钥；core 或桌面端重启不会打断正在进行的会话。转发层同时负责：
+  - 按配置附加鉴权头、自定义请求头与代理策略；
+  - 将 `agy 1.5.22` 工具回传中 `functionResponse` 错标为 `role: "model"` 的轮次修正为 `role: "user"`，避免兼容中转站忽略工具结果导致循环调用；
+  - 流式过滤上游 SSE 注释保活行（如 `: PING`），避免 `google-genai-sdk` 报 `invalid stream chunk`。
+- **模型 ID 与权限模式边界**：`agy acp --stdio` 在 `gemini-api-key` 模式下目前只接受其内置的 Gemini 模型 ID（如 `gemini-4-neon`、`gemini-4-carbon`、`gemini-3.8-flash`、`gemini-3.1-pro` 等），且不开放 `auto`（「自动判断」）模式，服务商会话仅提供 `ask` / `acceptEdits` / `plan` / `bypass`。
 
 ## 已知边界
 

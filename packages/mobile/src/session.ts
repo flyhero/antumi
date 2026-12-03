@@ -800,6 +800,23 @@ function saveCacheSoon(): void {
   }, 1_000)
 }
 
+type ComposerMethod = 'mobile.draftCompletions' | 'conversations.searchFiles' | 'agentCalls.targets' | 'squadCalls.targets' | 'chatCommands.list'
+
+// Lookups are optional while typing; a disconnected phone can keep editing its draft.
+export async function composerLookup<M extends ComposerMethod>(method: M, params: RpcParams<M>): Promise<RpcResult<M> | null> {
+  const link = connection
+  if (!link || link.welcome.access !== 'operate') return null
+  const feature = method === 'mobile.draftCompletions' ? 'mobile-draft-completions' : 'mobile-mentions'
+  if (!link.welcome.features.includes(feature)) return null
+  try {
+    const result = await link.call(method, params)
+    return connection === link ? result : null
+  } catch (error) {
+    console.info('[antumi] composer lookup failed', method, failure(error))
+    return null
+  }
+}
+
 async function call<M extends RpcMethod>(method: M, params: RpcParams<M>): Promise<RpcResult<M> | null> {
   const link = connection
   if (!link) {
@@ -840,14 +857,14 @@ export async function send(id: string, text: string, images: readonly string[] =
 
 // Keep requests ordered, including starting a stopped conversation, without holding the input.
 const outgoing = new Map<string, Promise<void>>()
-export function submitDraft(id: string): void {
+export function submitDraft(id: string, expandedText?: string): void {
   const draft = useSession.getState().drafts[id] ?? EMPTY_DRAFT
   if (!draft.text.trim() && !draft.images.length) return
   if (draft.images.length > MAX_CHAT_IMAGES) { say(t('draftImagesFull', { count: MAX_CHAT_IMAGES })); return }
   if (viewsOnly()) { say(t('viewOnly')); return }
   const origin = useSession.getState().current
-  const text = draft.text.trim()
-  const references = chatReferencesIn(draft.text, text, draft.references)
+  const text = expandedText ?? draft.text.trim()
+  const references = expandedText === undefined ? chatReferencesIn(draft.text, text, draft.references) : shiftChatReferences(draft.text, text, draft.references ?? [])
   const message: ChatDelivery = { ref: randomUUID(), text, images: [...draft.images], ...(references.length ? { references } : {}), at: Date.now(), phase: 'sending', error: null }
   const link = connection
   useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: [...(state.deliveries[id] ?? []), message] } }))

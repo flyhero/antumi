@@ -543,6 +543,18 @@ describe('squad execution', () => {
     expect(antiLead.members[3]).toMatchObject({ agent: 'antigravity', capability: 'readOnly' })
   })
 
+  it('rejects planning first for an Antigravity leader even when its backend offers plan mode', async () => {
+    squads.update(squad.id, withAgent(squad.leaderId, 'antigravity'))
+    const previous = service.get(taskId)
+    vi.spyOn(chats, 'validateStartOptions').mockResolvedValue(undefined)
+    const planning = vi.spyOn(service, 'planForSquad').mockRejectedValueOnce(new Error('planning started'))
+
+    await expect(squads.start(taskId, false, {}, squad.id, undefined, true)).rejects.toMatchObject({ reason: 'squad-plan-unsupported' })
+    expect(planning).not.toHaveBeenCalled()
+    expect(service.get(taskId)).toEqual(previous)
+    expect(squads.runs(taskId)).toEqual([])
+  })
+
   it('validates the leader and read-only members against the run\'s mode when starting', async () => {
     const validated: Array<{ agent: string; permissionMode?: string }> = []
     const original = chats.validateStartOptions.bind(chats)

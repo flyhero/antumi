@@ -113,6 +113,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'squad-run-not-found': t('labels.noSquadRunToResumeStartSquadDevelopment'),
   'squad-work-unfinished': t('labels.handleUnfinishedOrFailedWorkFirst'),
   'squad-member-invalid': t('labels.thisMemberCannotTakeThisAssignment'),
+  'squad-plan-unsupported': t('SquadLaunchDialog.leaderPlanUnsupported'),
   'squad-schedule-unsupported': t('labels.schedulingSquadTasksIsNotSupportedYet'),
   'read-only-workspace': t('labels.thisMemberCanOnlyReadTheWorkspaceAssign'),
 

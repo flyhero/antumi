@@ -113,9 +113,14 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
     let markClosed: () => void = () => {}
     const closed = new Promise<void>((r) => (markClosed = r))
     let opened = false
+    let ended = false
+    // A closed WebSocket drops what is sent and failAll has run, so a later call would wait for
+    // ever: a client starting up against a core that leaves (an update replacing it) stuck there.
+    const call: RpcClient['call'] = (method, params) => ended ? Promise.reject(new Error('connection closed')) : rpc.call(method, params)
 
     socket.onmessage = (event) => rpc.receive(String(event.data))
     socket.onclose = () => {
+      ended = true
       rpc.failAll(new Error('connection closed'))
       markClosed()
       if (!opened) {
@@ -131,7 +136,7 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`
           )
         }
-        resolve({ ...rpc, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}) })
+        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}) })
       } catch (error) {
         socket.close()
         reject(error instanceof Error ? error : new Error(String(error)))

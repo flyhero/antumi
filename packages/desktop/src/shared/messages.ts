@@ -13348,6 +13348,8 @@ export const MESSAGES = {
   "ModelProviderSettings.verified": { "zh": "已验证", "en": "Verified" },
   "ModelProviderSettings.unverified": { "zh": "未验证", "en": "Unverified" },
   "ModelProviderSettings.unverifiedHint": { "zh": "「未验证」的预设按各家文档填好，还没在 Antumi 里用真 Key 实测过。", "en": "Unverified presets follow each vendor's docs and have not been tried with a real key in Antumi yet." },
+  "ModelProviderSettings.newApiMonitor": { "zh": "监控 New API 额度", "en": "Monitor New API quota" },
+  "ModelProviderSettings.newApiThreshold": { "zh": "低额度阈值（站点额度单位）", "en": "Low quota threshold (site quota units)" },
   "ModelProviderSettings.keyHint": { "zh": "只存在本机的 Antumi 里，不进 Agent 的配置、命令行和日志。", "en": "Kept only in Antumi on this machine, never in an agent's configuration, command line or logs." },
   "ModelProviderSettings.smallJobs": { "zh": "标题、翻译、提交说明", "en": "Titles, translations and commit messages" },
   "ModelProviderSettings.smallJobsProvider": { "zh": "用服务商的小模型", "en": "On the provider's small model" },

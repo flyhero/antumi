@@ -2,7 +2,7 @@ import type { AutoInvestigationRun } from '@antumi/protocol'
 import { quotaAlertText } from '@antumi/protocol'
 import { getLocale, t } from './i18n'
 import { attentionCount, noticesBetween, unseenConversations } from './attention'
-import { openConversationTarget, openUsageCard, selectTask, setInboxOpen, setInboxTab, setInspectorOpen, setRoutinesOpen, setTaskInspectorTab, useCore } from './core-store'
+import { openConversationTarget, openUsageCard, setSettingsOpen, selectTask, setInboxOpen, setInboxTab, setInspectorOpen, setRoutinesOpen, setTaskInspectorTab, useCore } from './core-store'
 import { prNoticesBetween } from './pr-notices'
 import { canNotify, canShowDesktopPet, canShowIsland, canShowRequestPopup, notify, onNotificationClick, setBadge, setRequestPopupMode, tellRequestPopupAttention, wantRequestPopup } from './desktop-bridge'
 import { inboxNoticesBetween } from './inbox-news'
@@ -39,7 +39,7 @@ export function startNotifications(): void {
     const away = usePreferences.getState().notifications && !document.hasFocus()
     if (away && next.quotaAlert && next.quotaAlert !== prev.quotaAlert && usePreferences.getState().quotaAdvice) {
       const alert = next.quotaAlert
-      notify({ ...quotaAlertText(alert, getLocale() !== 'en'), target: { kind: 'usage', agent: alert.target.agent } })
+      notify({ ...quotaAlertText(alert, getLocale() !== 'en'), target: alert.target.kind === 'agent' ? { kind: 'usage', agent: alert.target.agent } : { kind: 'providers' } })
     }
     const failure = next.workFailure
     if (failure && failure !== prev.workFailure && !toldFailures.has(failure.id)) {
@@ -97,6 +97,7 @@ export function startNotifications(): void {
     if (target.kind === 'task') selectTask(target.id)
     else if (target.kind === 'pullRequest') { selectTask(target.taskId); setInspectorOpen(true); setTaskInspectorTab('pullRequest') }
     else if (target.kind === 'conversation') openConversationTarget(target.id)
+    else if (target.kind === 'providers') setSettingsOpen(true, 'model-providers')
     else if (target.kind === 'usage') openUsageCard(target.agent)
     else if (target.kind === 'inbox') {
       setInboxOpen(true)

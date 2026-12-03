@@ -11,7 +11,7 @@ import {
   MAX_CHAT_IMAGES,
   RPC_ERROR,
   RpcError,
-  USAGE_WINDOW_KINDS,
+  usageAccount, USAGE_WINDOW_KINDS,
   appendChatText,
   conversationAlert,
   conversationAsking,
@@ -289,9 +289,15 @@ async function openNotification(): Promise<void> {
     const result = await routeNotification(target, eligible, async (destination) => {
       if (!link) return false
       if (destination.quota !== undefined) {
+        const target = destination.quota
+        if (target.startsWith('provider/')) {
+          const providers = await link.call('modelProviders.list', {})
+          if (connection === link) useSession.setState({ providers })
+          return providers.some((provider) => 'provider/' + provider.id === target && provider.newApiThreshold != null)
+        }
         const usage = await link.call('usage.list', { windowKinds: [...USAGE_WINDOW_KINDS] })
         if (connection === link) useSession.setState({ usage })
-        return true
+        return usage.some((row) => [row.agent, usageAccount(row)].join('/') === target && row.status !== 'signed-out' && row.windows.length > 0)
       }
       if (destination.task !== undefined) {
         const before = taskUpdates.get(destination.task)

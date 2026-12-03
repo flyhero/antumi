@@ -612,7 +612,7 @@ usageSources[workbuddy.agent] = workbuddy.usage
 
 const quotaAlerts = new QuotaAlerts((alert) => {
   server?.connections.forEach((connection) => {
-    if (connection.usageKinds.has(alert.window)) connection.notify('quota.alert', alert)
+    if (alert.target.kind === 'provider' || connection.usageKinds.has(alert.window)) connection.notify('quota.alert', alert)
   })
   mobile.pushQuota(alert)
 })
@@ -1338,6 +1338,7 @@ daemon.start()
 await awake.start()
 refreshAwake()
 usage.start()
+modelProviders.startQuotaMonitoring(quotaAlerts)
 pullRequests.current?.start()
 analytics.start()
 automation.start()
@@ -1383,6 +1384,7 @@ async function shutdown(): Promise<void> {
   announcements.stop()
   await schedules.stop()
   await automation.close()
+  modelProviders.stopQuotaMonitoring()
   await usage.stop()
   setActiveAgentProxy(null)
   await agentProxy.close()

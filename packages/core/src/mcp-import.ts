@@ -99,7 +99,7 @@ function fromCodex(raw: unknown, codexHome: string): FoundMcpServer | null {
   return { source: 'codex', name, transport: { type: 'http', url: transport.url, headers: transport.http_headers ?? {} }, problem: null }
 }
 
-const runCodex = async () => {
+export const runCodex = async () => {
   const launch = planLaunch('codex', ['mcp', 'list', '--json'], os.homedir(), process.env)
   const pending = promisify(execFile)(launch.file, launch.args, { env: launch.env, timeout: 15_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })
   // Read-only probes have no input. Some Windows launchers wait for EOF before exiting.
@@ -107,9 +107,6 @@ const runCodex = async () => {
   const { stdout } = await pending
   return stdout
 }
-
-// Exported for its probe test: the real codex on PATH, as the CLI update check tests its host.
-export { runCodex }
 
 // Every server in the agents' own user-wide configuration. Never throws: an agent not
 // installed, or a file it cannot read, has none to offer.

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CredentialStore } from './credential-store'
 import { findAgentMcpServers, importCandidate, runCodex, suggestedMcpName } from './mcp-import'
 import { McpServerStore } from './mcp-servers'
@@ -138,12 +138,11 @@ describe('the codex MCP probe', () => {
     const bin = path.join(home, 'bin')
     mkdirSync(bin)
     writeTestNodeCommand(bin, 'codex', "process.stdin.on('end', () => console.log('[]')); process.stdin.resume()")
-    const previous = process.env.PATH
-    process.env.PATH = bin
+    vi.stubEnv('PATH', bin)
     try {
       expect(await runCodex()).toBe('[]\n')
     } finally {
-      process.env.PATH = previous
+      vi.unstubAllEnvs()
     }
   }, 20_000)
 })

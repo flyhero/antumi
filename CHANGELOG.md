@@ -32,6 +32,7 @@
 - 终端里不再冒出 `10;rgb:…;2c` 之类的乱码。
 - Codex 的 24 小时和 30 天额度窗口显示为「今天」「本月」，不再标成「5h」（感谢 @YeChenglin8888 贡献）。
 - Windows 上用 npm 安装的 CodeBuddy 和 DeepSeek Harness 不再提示「版本检测失败」，能正常启动（感谢 @shuiyuxinye 贡献）。
+- Windows 上已登录的 GitHub、GitLab 命令行不再读成未登录，导入 MCP 服务器时不再漏掉 Codex 的配置（感谢 @shuiyuxingye 贡献）。
 - Windows 上用独立 ACP Server 登录 Antigravity 账号能打开授权页，授权后不再停在「未登录」（感谢 @guobingke 贡献）。
 - 同一仓库的 worktree 会话导入后归到同一项目，接着聊时仍使用原工作目录。
 - Pi 遇到 MCP 配置冲突时会用独立配置重试，加载超时会提示检查启动日志。

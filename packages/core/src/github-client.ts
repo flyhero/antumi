@@ -130,7 +130,7 @@ async function ghRun(args: string[], signal: AbortSignal): Promise<string | null
 // Every account gh is signed in to on github.com, the active one first, each with its token: a
 // person often has a work and a personal one, and a repo may take only one of them. A gh too old
 // to list them gives the active account's token alone.
-async function ghAccounts(signal: AbortSignal): Promise<GhAccount[]> {
+export async function ghAccounts(signal: AbortSignal): Promise<GhAccount[]> {
   const status = GhStatus.safeParse(JSON.parse(await ghRun(['auth', 'status', '--hostname', 'github.com', '--json', 'hosts'], signal) ?? 'null'))
   const logins = status.success
     ? (status.data.hosts['github.com'] ?? []).filter((entry) => !entry.state || entry.state === 'success').sort((a, b) => Number(b.active ?? false) - Number(a.active ?? false)).map((entry) => entry.login)
@@ -145,9 +145,6 @@ async function ghAccounts(signal: AbortSignal): Promise<GhAccount[]> {
   }))
   return accounts.filter((account) => account !== null)
 }
-
-// Exported for its probe test: the real gh on PATH, as the CLI update check tests its host.
-export { ghAccounts }
 
 // GitHub's REST API with the credentials this machine has: every account the GitHub CLI is signed
 // in to, then the ones the GitHub source plugin signed in with. Each repo goes by the first that

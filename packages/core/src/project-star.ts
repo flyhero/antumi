@@ -16,7 +16,7 @@ const TokenCredential = z.object({ kind: z.literal('token'), payload: z.object({
 type Credential = { source: ProjectStarIdentity['source']; instance: string | null; token: string }
 type Dependencies = { ghToken?: (signal: AbortSignal) => Promise<string | null>; fetch?: typeof fetch }
 
-async function ghToken(signal: AbortSignal): Promise<string | null> {
+export async function ghToken(signal: AbortSignal): Promise<string | null> {
   try {
     const env = { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' }
     const launch = planLaunch('gh', ['auth', 'token', '--hostname', 'github.com'], process.cwd(), env)
@@ -31,9 +31,6 @@ async function ghToken(signal: AbortSignal): Promise<string | null> {
     return null
   }
 }
-
-// Exported for its probe test: the real gh on PATH, as the CLI update check tests its host.
-export { ghToken }
 
 // Authentication stays in core, and every write is pinned to the last detected account.
 export class ProjectStar {

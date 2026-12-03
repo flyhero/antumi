@@ -133,6 +133,12 @@ export function AgentProfileMarkdownDialog({ onImported, onClose }: {
               spellCheck={false}
               value={text}
               placeholder={t('AgentMarkdown.placeholder')}
+              onPaste={(event) => {
+                const target = event.currentTarget
+                if (filename && target.selectionStart === 0 && target.selectionEnd === target.value.length) {
+                  setFilename(null)
+                }
+              }}
               onChange={(event) => {
                 readSeq.current++
                 const next = event.target.value

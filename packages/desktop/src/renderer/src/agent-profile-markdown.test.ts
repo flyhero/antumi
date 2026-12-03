@@ -67,6 +67,29 @@ describe('parseAgentProfileMarkdown', () => {
     expect(parsed.warnings).toEqual([{ kind: 'unmatched-skills', names: ['missing-skill'] }])
   })
 
+  it('reads unquoted Claude Code descriptions that contain colons', () => {
+    const markdown = [
+      '---',
+      'name: code-reviewer',
+      'description: Use this agent after writing code. Examples: <example>Context: the user wrote a function</example>',
+      'tools: Read, Edit',
+      'model: sonnet',
+      '---',
+      'Review the code.'
+    ].join('\n')
+
+    const parsed = parseAgentProfileMarkdown(markdown, { installed: ['claude'] })
+
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.fields).toMatchObject({
+      name: 'code-reviewer',
+      description: 'Use this agent after writing code. Examples: <example>Context: the user wrote a function</example>',
+      instructions: 'Review the code.',
+      capability: 'develop'
+    })
+  })
+
   it('derives develop capability from write tools, zero-indent lists and respects disallowedTools', () => {
     const withWrite = parseAgentProfileMarkdown('---\nname: builder\ntools: [Read, Edit, Bash]\n---\nFix bugs.', {
       installed: ['codex']

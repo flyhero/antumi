@@ -85,6 +85,25 @@ function truncateByGrapheme(value: string, limit: number): { text: string; trunc
   return { text: result.trimEnd(), truncated: true }
 }
 
+function parseFrontmatterYaml(raw: string): unknown {
+  try {
+    return parseYaml(raw, { uniqueKeys: false })
+  } catch {
+    return undefined
+  }
+}
+
+// Claude Code accepts unquoted top-level values that strict YAML rejects, such as the
+// `description: Use this agent when ... Examples: <example>Context: ...` it writes itself.
+function quotePlainTopLevelValues(raw: string): string {
+  return raw.split('\n').map((line) => {
+    const match = /^([A-Za-z_][\w-]*):[ \t]+(.*?)\s*$/.exec(line)
+    const value = match?.[2] ?? ''
+    if (!match || !value || /^["'[{|>&*!#]/.test(value)) return line
+    return `${match[1]}: ${JSON.stringify(value)}`
+  }).join('\n')
+}
+
 // Parses YAML frontmatter if the document starts with an unindented `---` fence and parses to a
 // YAML mapping. Non-YAML text wrapped in Markdown horizontal rules falls back to plain body text.
 function splitFrontmatter(text: string): { fields: Record<string, unknown>; body: string; emptyFence: boolean } {
@@ -98,12 +117,7 @@ function splitFrontmatter(text: string): { fields: Record<string, unknown>; body
   const body = lines.slice(end + 1).join('\n')
   if (!rawYaml.trim()) return { fields: empty, body, emptyFence: true }
 
-  let parsed: unknown
-  try {
-    parsed = parseYaml(rawYaml, { uniqueKeys: false })
-  } catch {
-    return { fields: empty, body: text, emptyFence: false }
-  }
+  const parsed = parseFrontmatterYaml(rawYaml) ?? parseFrontmatterYaml(quotePlainTopLevelValues(rawYaml))
   if (!isPlainRecord(parsed)) return { fields: empty, body: text, emptyFence: false }
 
   const fields: Record<string, unknown> = Object.create(null)

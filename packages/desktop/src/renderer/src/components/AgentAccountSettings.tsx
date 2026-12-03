@@ -369,6 +369,8 @@ function WorkbuddyPluginsPanel() {
   const [query, setQuery] = useState('')
   const [installedOnly, setInstalledOnly] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  // The plugin whose install waits on the user's yes: it is third-party code.
+  const [confirming, setConfirming] = useState<string | null>(null)
   if (!supported) return null
   const load = async () => {
     setLoading(true)
@@ -383,7 +385,7 @@ function WorkbuddyPluginsPanel() {
   }
   const change = async (plugin: WorkbuddyPlugin) => {
     if (busy) return
-    if (!plugin.installed && !window.confirm(t('WorkbuddyPlugins.confirm', { value1: plugin.name, value2: plugin.author ?? t('WorkbuddyPlugins.unknownAuthor') }))) return
+    setConfirming(null)
     setBusy(plugin.id)
     try {
       const done = plugin.installed ? await uninstallWorkbuddyPlugin(plugin.id) : await installWorkbuddyPlugin(plugin.id)
@@ -408,13 +410,20 @@ function WorkbuddyPluginsPanel() {
               <label className="settings-inline-check"><input type="checkbox" checked={installedOnly} onChange={(event) => setInstalledOnly(event.target.checked)} />{t('WorkbuddyPlugins.installedOnly')}</label>
             </div>
             {shown.length === 0 ? <p className="settings-quota-note">{t('WorkbuddyPlugins.none')}</p> : <ul className="workbuddy-plugin-list">
-              {shown.map((plugin) => <li key={plugin.id} className="settings-row">
+              {shown.map((plugin) => <li key={plugin.id}>
+                <div className="settings-row">
                 <div className="settings-row-text">
                   <span className="settings-row-label">{plugin.name}{plugin.version ? <span className="agent-row-pill">{plugin.version}</span> : null}{plugin.installed ? <span className="environment-pill" data-level="ok">{t('InstalledAgentsSettings.installed')}</span> : null}</span>
                   <p className="settings-row-description">{plugin.description}</p>
                   <p className="settings-quota-note">{plugin.author ? t('WorkbuddyPlugins.by', { value1: plugin.author }) : t('WorkbuddyPlugins.unknownAuthor')} · {plugin.marketplace}</p>
                 </div>
-                <button type="button" className={plugin.installed ? 'button ghost' : 'button'} disabled={busy !== null} onClick={() => void change(plugin)}>{plugin.installed ? t('WorkbuddyPlugins.uninstall') : t('WorkbuddyPlugins.install')}</button>
+                <button type="button" className={plugin.installed ? 'button ghost' : 'button'} disabled={busy !== null} onClick={() => plugin.installed ? void change(plugin) : setConfirming(plugin.id)}>{plugin.installed ? t('WorkbuddyPlugins.uninstall') : t('WorkbuddyPlugins.install')}</button>
+                </div>
+                {confirming === plugin.id && !plugin.installed && <div className="account-remove-confirm">
+                  <p>{t('WorkbuddyPlugins.confirm', { value1: plugin.name, value2: plugin.author ?? t('WorkbuddyPlugins.unknownAuthor') })}</p>
+                  <button type="button" className="button" disabled={busy !== null} onClick={() => void change(plugin)}>{t('WorkbuddyPlugins.install')}</button>
+                  <button type="button" className="button ghost" disabled={busy !== null} onClick={() => setConfirming(null)}>{t('ChatCommandSettings.cancel')}</button>
+                </div>}
               </li>)}
             </ul>}
           </>}

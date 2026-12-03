@@ -1,5 +1,6 @@
 import { UsageFetchError } from '../../usage-source'
 import { call, listed, record, tagged, type DrawAuth } from './workbuddy-api'
+import { downloadVideo } from './workbuddy-download'
 
 export type { DrawAuth }
 
@@ -25,15 +26,8 @@ export async function imageModels(auth: DrawAuth): Promise<ImageModel[]> {
   }))
 }
 
-async function bytesOf(url: string): Promise<Uint8Array> {
-  const parsed = new URL(url)
-  if (parsed.protocol !== 'https:' && parsed.hostname !== '127.0.0.1') throw new UsageFetchError('request-failed', 'WorkBuddy 给出的图片地址不是 https，已拒绝')
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) })
-  if (!response.ok) throw new UsageFetchError('request-failed', `图片下载失败（${response.status}）`)
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.byteLength > MAX_BYTES) throw new UsageFetchError('request-failed', '图片太大，已拒绝')
-  return bytes
-}
+// A picture's bytes from the address WorkBuddy gave, taken as a video's are: https only, no redirect, never more than the limit.
+const bytesOf = (url: string): Promise<Uint8Array> => downloadVideo(url, MAX_BYTES, '图片')
 
 // Draws with a model the account lists (one it does not is refused before anything is sent, so nothing is spent). GPT Image is
 // given OpenAI's fields and asked for bytes; the others the prompt, count and size alone, as the CLI does.

@@ -33,7 +33,7 @@ Antumi 是一个桌面工作台：任务和 Bug 进来它先接手，同事在�
   <a href="#支持的-agent" title="CodeArts"><img src="docs/assets/agents/codearts.svg" alt="CodeArts" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#支持的-agent" title="TRAE CLI"><img src="docs/assets/agents/trae.svg" alt="TRAE CLI" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#支持的-agent" title="omp"><img src="docs/assets/agents/omp.svg" alt="omp" width="32" height="32" /></a>&nbsp;&nbsp;
-  <a href="#支持的-agent" title="Hermes Agent"><img src="docs/assets/agents/hermes.svg" alt="Hermes Agent" width="32" height="32" /></a>
+  <a href="#支持的-agent" title="Hermes Agent"><img src="docs/assets/agents/hermes.svg" alt="Hermes Agent" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#支持的-agent" title="WorkBuddy"><img src="docs/assets/agents/workbuddy.svg" alt="WorkBuddy" width="32" height="32" /></a>
 </p>
 

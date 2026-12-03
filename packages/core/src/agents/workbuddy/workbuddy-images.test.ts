@@ -135,6 +135,21 @@ describe('WorkBuddy image generation', () => {
     await expect(drawImage(big, { model: 'hunyuan-image-alpha', prompt: 'x' })).rejects.toThrow(/太大/)
   })
 
+  it('refuses a picture whose address redirects, rather than following it off https', async () => {
+    const auth = await serve({ 'GET /v3/config': { body: CONFIG } })
+    await server!.close()
+    let origin = ''
+    server = createServer((request, response) => {
+      if (request.url === '/v3/config') return void response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(CONFIG))
+      if (request.url === '/v2/images/generations') return void response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 0, data: { data: [{ url: `${origin}/moved.png` }] } }))
+      if (request.url === '/moved.png') return void response.writeHead(302, { Location: `${origin}/picture.png` }).end()
+      response.writeHead(200, { 'Content-Type': 'image/png' }).end(PNG)
+    })
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    await expect(drawImage({ ...auth, origin }, { model: 'hunyuan-image-alpha', prompt: 'x' })).rejects.toThrow(/跳转/)
+  })
+
   it('refuses a prompt that is too long without sending it', async () => {
     const auth = await serve({ 'GET /v3/config': { body: CONFIG } })
     await expect(drawImage(auth, { model: 'hunyuan-image-alpha', prompt: 'x'.repeat(4001) })).rejects.toThrow(/4000/)

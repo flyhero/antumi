@@ -4,7 +4,8 @@ import type { AgentDescriptor } from './agent-descriptor'
 // same five modes, on its own site (workbuddy.cn, or the international workbuddy.ai) and its own credits.
 // The app's own bundle carries only a reduced build of that CLI, which starts for the desktop app alone
 // (it takes its sign-in from the app over a local socket), so Antumi runs the published npm CLI instead
-// and signs in with an API key of the edition: it never reads the app's encrypted sign-in.
+// and signs the account in in the browser (or with an API key of the edition): it never reads the
+// app's encrypted sign-in.
 export const workbuddy: AgentDescriptor = {
   translations: { en: {
     modes: {

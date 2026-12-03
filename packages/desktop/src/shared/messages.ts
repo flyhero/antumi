@@ -4408,10 +4408,6 @@ export const MESSAGES = {
     "zh": "{value1}回到最新",
     "en": "{value1}Jump to latest"
   },
-  "ConversationChat.commentOnThisReply": {
-    "zh": "评论这段回复",
-    "en": "Comment on this reply"
-  },
   "ConversationDraft.newConversation": {
     "zh": "新会话",
     "en": "New conversation"
@@ -8093,6 +8089,10 @@ export const MESSAGES = {
   "SelectionComment.commentOnThisPassageEnterToAddQuote": {
     "zh": "评论这段，回车加入引用",
     "en": "Comment on this passage; Enter to add quote"
+  },
+  "SelectionComment.quote": {
+    "zh": "引用",
+    "en": "Quote"
   },
   "SelectionComment.addQuote": {
     "zh": "加入引用",

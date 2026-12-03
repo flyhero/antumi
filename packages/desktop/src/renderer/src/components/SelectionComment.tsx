@@ -2,6 +2,7 @@ import { t } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { addQuote, useQuotes } from '../chat-quotes'
+import { SHORTCUT_PLATFORM } from '../keyboard-shortcuts'
 import { placeCommentBox } from '../plan-comment-place'
 import { selectedTextIn, type SelectedText } from '../text-selection'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
@@ -99,17 +100,35 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
     return () => element.removeEventListener('contextmenu', open)
   }, [container, region, draft, copyMenu])
 
+  const add = useCallback((picked: SelectedText) => {
+    const id = addQuote(conversationId, sourceOf(picked.region), picked.text, comment)
+    if (id) passagesOf(conversationId).set(id, picked.range)
+    document.getSelection()?.removeAllRanges()
+    setDraft(null)
+    onAdded?.()
+  }, [conversationId, sourceOf, comment, onAdded])
+
+  const mac = SHORTCUT_PLATFORM === 'darwin'
+  const reply = name === 'reply'
   // Without the focus, the first key typed while the passage is selected starts the comment.
   useEffect(() => {
-    if (!draft || focus) return
+    if (!draft || focus || hidden) return
     const type = (event: KeyboardEvent) => {
+      // The visible selection dialog owns this chord. Elsewhere it opens the browser.
+      // It quotes the passage the box shows, as its button does, wherever the focus is in the box.
+      if (reply && event.key.toLowerCase() === 'l' && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+        && !event.altKey && !event.shiftKey && !event.isComposing && !event.defaultPrevented && !event.repeat) {
+        event.preventDefault()
+        add(draft)
+        return
+      }
       if (document.activeElement === input.current || event.metaKey || event.ctrlKey || event.altKey) return
       if (event.key === 'Escape') setDraft(null)
       else if (event.key.length === 1 || event.key === 'Process') input.current?.focus()
     }
     document.addEventListener('keydown', type, true)
     return () => document.removeEventListener('keydown', type, true)
-  }, [draft, focus])
+  }, [draft, focus, hidden, mac, reply, add])
 
   useEffect(() => {
     mark(draftName, draft ? [draft.range] : [])
@@ -150,14 +169,6 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
     }
   }, [draft, container, comment])
 
-  const add = () => {
-    if (!draft) return
-    const id = addQuote(conversationId, sourceOf(draft.region), draft.text, comment)
-    if (id) passagesOf(conversationId).set(id, draft.range)
-    document.getSelection()?.removeAllRanges()
-    setDraft(null)
-    onAdded?.()
-  }
   const bounds = container.current?.closest('.side-panel, .chat-view')?.getBoundingClientRect()
   const passage = draft?.range.getBoundingClientRect()
   const place = draft && passage ? placeCommentBox({
@@ -184,16 +195,18 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
               if (event.nativeEvent.isComposing) return
               if (event.key === 'Enter') {
                 event.preventDefault()
-                add()
+                add(draft)
               } else if (event.key === 'Escape') {
                 event.preventDefault()
                 setDraft(null)
               }
             }}
           />
-          <button type="button" className="selection-comment-save" aria-label={t('SelectionComment.addQuote')} data-tooltip={t('SelectionComment.addQuoteEnter')} data-tooltip-side="top-end" onMouseDown={(event) => event.preventDefault()} onClick={add}>
+          {reply ? <button type="button" className="selection-quote-action" onMouseDown={(event) => event.preventDefault()} onClick={() => add(draft)}>
+            {t('SelectionComment.quote')} <kbd>{mac ? '⌘L' : 'Ctrl+L'}</kbd>
+          </button> : <button type="button" className="selection-comment-save" aria-label={t('SelectionComment.addQuote')} data-tooltip={t('SelectionComment.addQuoteEnter')} data-tooltip-side="top-end" onMouseDown={(event) => event.preventDefault()} onClick={() => add(draft)}>
             ↵
-          </button>
+          </button>}
         </div>,
         document.body
       )}

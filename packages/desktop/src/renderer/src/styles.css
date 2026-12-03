@@ -8569,20 +8569,19 @@ div.inspector-empty > p { margin: 0 0 8px; }
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 2px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
 }
 
 .chat-quote-text {
-  display: -webkit-box;
   margin: 0;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
   color: var(--text-muted);
   font-size: var(--chat-font-small);
   line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 .chat-quote-note {
@@ -8668,6 +8667,23 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font: 12px var(--mono);
   cursor: pointer;
 }
+
+.selection-quote-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--chat-font-small);
+  cursor: pointer;
+}
+.selection-quote-action:hover { background: var(--fill-2); }
+.selection-quote-action kbd { color: var(--text-muted); font-size: inherit; }
 
 .selection-comment-save:hover { background: var(--fill-2); color: var(--text); }
 

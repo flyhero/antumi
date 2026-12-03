@@ -1168,10 +1168,10 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
       {variant !== 'compact' && <SelectionComment
         conversationId={id}
         container={list}
-        region=".chat-assistant"
+        region=".chat-assistant, .chat-user"
         sourceOf={(reply) => reply.closest<HTMLElement>('[data-entry-key]')?.dataset.entryKey ?? null}
         name="reply"
-        label={t('ConversationChat.commentOnThisReply')}
+        label={t('SelectionComment.selectedText')}
         hidden={contextMenu.open}
         onAdded={() => list.current?.closest('.chat-view')?.querySelector<HTMLElement>('.chat-input')?.focus()}
       />}

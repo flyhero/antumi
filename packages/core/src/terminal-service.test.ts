@@ -134,6 +134,24 @@ describe('TerminalService', () => {
     }
   })
 
+  it.each(['win32', 'linux'] as const)('keeps inherited proxy exclusions when injecting a manual proxy on %s', async (platform) => {
+    const proxy = new AgentProxyService(AgentProxySettings.parse({ mode: 'manual', manual: { url: 'http://127.0.0.1:7897', noProxy: '.manual.test' } }), {
+      platform,
+      env: platform === 'win32' ? { No_Proxy: '.intranet.test' } : { no_proxy: '.intranet.test' },
+      run: async () => ''
+    })
+    setActiveAgentProxy(proxy)
+    try {
+      await service.open(root)
+      const bypass = 'localhost,127.0.0.1,::1,.intranet.test,.manual.test'
+      expect(daemon.spawns[0]?.env).toMatchObject({ HTTPS_PROXY: 'http://127.0.0.1:7897', NO_PROXY: bypass })
+      if (platform !== 'win32') expect(daemon.spawns[0]?.env).toHaveProperty('no_proxy', bypass)
+    } finally {
+      setActiveAgentProxy(null)
+      await proxy.close()
+    }
+  })
+
   it('says the terminal takes colour, and asks for a prompt in colour only when the client does', async () => {
     const prompt = { env: async () => ({ ZDOTDIR: '/antumi/shell/zsh' }) }
     service.close()

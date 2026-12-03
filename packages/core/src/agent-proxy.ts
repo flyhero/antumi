@@ -57,7 +57,7 @@ export function resolveAgentProxy(settings: AgentProxySettings = DEFAULT_AGENT_P
     if (policy === 'useProxy' || available(global)) unsetEnv = [...PROXY_UNSET_KEYS]
     if (available(global)) {
       mode = 'inject'
-      proxy = global
+      proxy = agent === null ? { ...global, bypass: [...inherited.bypass, ...global.bypass] } : global
       env = buildProxyEnvVars(proxy, context.platform)
     }
     else if (policy === 'useProxy') warning = 'global-proxy-unavailable'

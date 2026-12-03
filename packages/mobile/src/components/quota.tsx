@@ -8,7 +8,8 @@ import { useSession } from '../session'
 import { radius, space, type, useTheme, type Theme } from '../theme'
 import { AgentMark } from './agent-mark'
 import { Sheet } from './sheet'
-import { AgentAvatar, Card, tap } from './ui'
+import { pop } from '../navigation'
+import { AgentAvatar, Card, Screen, tap } from './ui'
 
 // Each agent's usage limits on the computer: a strip of the tightest ones, and a card per agent.
 
@@ -99,6 +100,14 @@ function QuotaCard({ usage, now }: { usage: AgentUsage; now: number }) {
 export function QuotaCards({ usage, now }: { usage: readonly AgentUsage[] | null; now: number }) {
   const read = (usage ?? []).filter((each) => each.status !== 'signed-out' && each.windows.length > 0)
   return <>{read.map((each) => <QuotaCard key={`${each.agent}:${each.account ?? ''}`} usage={each} now={now} />)}</>
+}
+
+export function QuotaScreen({ target }: { target: string }) {
+  const usage = useSession((s) => s.usage)
+  const now = useNow()
+  return <Screen title={t('quota')} onBack={() => pop()}>
+    <QuotaCards usage={usage?.filter((row) => [row.agent, row.account ?? 'default'].join('/') === target) ?? []} now={now} />
+  </Screen>
 }
 
 export function QuotaWarning({ text }: { text: string }) {

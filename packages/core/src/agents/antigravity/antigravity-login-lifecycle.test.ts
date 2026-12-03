@@ -41,6 +41,8 @@ async function simulate(mode: string) {
   await writeFile(launcher, `
     const { spawn } = require('node:child_process');
     const child = spawn(process.execPath, [${JSON.stringify(worker)}], { stdio: 'inherit', windowsHide: true, detached: process.platform === 'win32' });
+    // As a one-file launcher does: SIGTERM is passed on, SIGKILL cannot be.
+    process.on('SIGTERM', () => child.kill('SIGTERM'));
     child.on('exit', code => { require('node:fs').writeFileSync('reaped', String(code)); });`)
   await writeFile(worker, `
     const fs = require('node:fs');
@@ -51,7 +53,8 @@ async function simulate(mode: string) {
       fs.writeFileSync('witness.pid', String(witness.pid));
       witness.unref();
     }
-    const guard = setTimeout(() => process.exit(70), ${mode === 'stubborn' ? 15000 : 2200});
+    const lingers = ${JSON.stringify(mode === 'stubborn' || mode === 'lingering')};
+    const guard = setTimeout(() => process.exit(70), lingers ? 15000 : 2200);
     const lines = require('node:readline').createInterface({input:process.stdin});
     lines.on('line', async line => {
       const { id, method } = JSON.parse(line);
@@ -61,7 +64,7 @@ async function simulate(mode: string) {
     });
     process.stdin.on('end', () => {
       fs.writeFileSync('worker.eof', 'yes');
-      if (${JSON.stringify(mode)} !== 'stubborn') clearTimeout(guard);
+      if (!lingers) clearTimeout(guard);
     });`)
   try {
     const result = await exec(process.execPath, ['-r', redirect, '-e', antigravityLoginScript, 'fixture-acp'], { cwd: dir, timeout: 8000 }).then(
@@ -91,7 +94,14 @@ it.each(['accept', 'reject'])('finishes %s after the ACP worker sees EOF and its
   expect(result).toMatchObject({ code: mode === 'accept' ? 0 : 1, hidden: 'true', eof: 'yes', reaped: '0', alive: false })
   expect(result.output).toContain('Test ACP diagnostic: https://example.invalid/offline')
   expect(result.output).toContain(mode === 'accept' ? 'Google sign-in complete.' : 'test rejection')
+  // Windows signs in over a pipe, where a bare \n would leave the panel's next line indented.
+  if (process.platform === 'win32') expect(result.output).not.toMatch(/(^|[^\r])\n/)
 })
+
+it.skipIf(process.platform === 'win32')('stops a worker that ignores EOF through its launcher, never orphaning it', async () => {
+  const result = await simulate('lingering')
+  expect(result).toMatchObject({ code: 0, eof: 'yes', alive: false })
+}, 10000)
 
 it.runIf(process.platform === 'win32')('stops a stubborn Windows ACP worker without terminating another executable it opened', async () => {
   const result = await simulate('stubborn')

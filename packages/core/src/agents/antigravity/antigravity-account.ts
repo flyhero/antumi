@@ -77,11 +77,15 @@ export const antigravityLoginScript = String.raw`
 const { spawn, spawnSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { ELECTRON_RUN_AS_NODE, ...childEnv } = process.env;
-const diagnostics = process.platform === 'win32' ? process.stdout : process.stderr;
-const report = message => diagnostics.write(message + '\n');
+const piped = process.platform === 'win32';
+const diagnostics = piped ? process.stdout : process.stderr;
+// A pipe has no tty to turn \n into a new line, and the terminal panel draws exactly what it gets.
+const write = text => diagnostics.write(piped ? String(text).replace(/\r?\n/g, '\r\n') : text);
+const report = message => write(message + '\n');
+const say = message => process.stdout.write(message + (piped ? '\r\n' : '\n'));
 const child = spawn(process.argv[1], process.platform === 'linux' ? ['--uid='] : [], { env: childEnv, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
 // Never give a browser descended from ACP a handle into the daemon-owned terminal.
-child.stderr.pipe(diagnostics, { end: false });
+child.stderr.on('data', write);
 let finished = false;
 let grace;
 function stopOwnedServer() {
@@ -92,10 +96,14 @@ function stopOwnedServer() {
         windowsHide: true, stdio: 'ignore', timeout: 5000, env: { ...childEnv, ANTUMI_ACP_LAUNCHER_PID: String(child.pid) }
       });
       if (stopped.status !== 0) report('Could not confirm Antigravity worker cleanup.');
+      child.kill('SIGKILL');
+    } else {
+      // A one-file launcher forwards SIGTERM to its worker; SIGKILL would orphan it.
+      child.kill();
+      setTimeout(() => child.kill('SIGKILL'), 2000).unref();
     }
-    child.kill('SIGKILL');
   }
-  child.stderr.unpipe(diagnostics);
+  child.stderr.off('data', write);
   child.stderr.destroy();
   child.stdout.destroy();
   child.stdin.destroy();
@@ -129,9 +137,9 @@ createInterface({ input: child.stdout }).on('line', (line) => {
   if (frame.error) { report(frame.error.message || 'Google sign-in failed'); finish(1); return; }
   if (!('result' in frame)) return;
   if (frame.id === 1) {
-    console.log('Complete Google sign-in in your browser.');
+    say('Complete Google sign-in in your browser.');
     send(2, 'authenticate', { methodId: 'oauth-personal' });
-  } else { console.log('Google sign-in complete.'); finish(0); }
+  } else { say('Google sign-in complete.'); finish(0); }
 });
 send(1, 'initialize', { protocolVersion: 1, clientInfo: { name: 'antumi', version: '1' }, clientCapabilities: {} });
 `

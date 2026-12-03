@@ -266,12 +266,13 @@ export class AgentProfileService {
           : `${label} 不支持只读模式，请修改「${profile.name}」的外部智能体或将其切换为开发测试`)
       }
       const adapter = adapterOf(profile.agent)
-      const backend = adapter.resolveBackend ? await adapter.resolveBackend() : undefined
+      const onProvider = Boolean(profile.modelProvider)
+      const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
       // Read-only for a caller that may write is a role, held by the member's instructions: it
       // works in the caller's mode, so it asks no more than the caller would. Under a caller that
       // only reads, its agent's read-only mode fences it.
       const permissionMode = readOnlyCaller ? agentDescriptor(profile.agent).readOnlyMode
-        : delegatedMode(parent.chatOptions?.permissionMode, this.chats.allowsBypass(id), adapter.permissionModesFor?.(backend) ?? adapter.permissionModes, readOnly ? null : profile.delegationMode)
+        : delegatedMode(parent.chatOptions?.permissionMode, this.chats.allowsBypass(id), adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes, readOnly ? null : profile.delegationMode)
       await this.chats.validateStartOptions(profile.agent, { permissionMode, model: profile.model, effort: profile.effort }, profile.modelProvider ?? undefined)
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()

@@ -101,6 +101,17 @@ Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用�
 - 插话与原 prompt 的自然结束在传输中交错时，新 prompt 可能紧接着执行。Antumi 仍等它完成才交回结果，所有更新保留在同一轮。空闲时普通发送会开启新一轮，仅面向当前回合的插话则拒绝发送。
 - **独立 ACP Server（agy_acp_server 1.4.1）**不支持插话，运行中 `steerable: false`。它同样没有声明 `_meta.steering`；`session/steer` 返回方法不存在，`_session/steering` 虽返回 `null` 也不能证明支持。工具执行和文字输出期间并发发送第二个 `session/prompt` 均触发 `Concurrent receive_steps() calls are not supported on this connection.`，并输出连接丢失消息，因此 Antumi 不向它发送并发 prompt。
 
+## 模型服务商（Gemini API）
+
+在「设置 → 模型服务商」中填写 Gemini API 地址后，Antigravity 会话可直接走自定义 Gemini 服务或兼容中转站（需要本机安装 `agy`，服务商会话始终使用 `agy-cli` 后端）：
+
+- **地址与鉴权**：可填根地址（如 `https://generativelanguage.googleapis.com`）或带 `/v1`、`/v1beta`、`/models` 后缀的地址，Antumi 自动归一化；支持 `x-goog-api-key`（默认）和 `Authorization: Bearer` 两种鉴权方式，并支持「跟随 Antigravity 代理」或「直连（绕过代理）」。
+- **本地兼容转发（`gemini-relay`）**：每个服务商阶段由 daemon 启动独立的回环转发进程（仅监听 `127.0.0.1` 随机端口并校验每阶段随机 Token），`agy` 与用户 MCP 服务器不接触真实上游密钥；core 或桌面端重启不会打断正在进行的会话。转发层同时负责：
+  - 按配置附加鉴权头、自定义请求头与代理策略；
+  - 将 `agy 1.5.22` 工具回传中 `functionResponse` 错标为 `role: "model"` 的轮次修正为 `role: "user"`，避免兼容中转站忽略工具结果导致循环调用；
+  - 流式过滤上游 SSE 注释保活行（如 `: PING`），避免 `google-genai-sdk` 报 `invalid stream chunk`。
+- **模型 ID 与权限模式边界**：`agy acp --stdio` 在 `gemini-api-key` 模式下目前只接受其内置的 Gemini 模型 ID（如 `gemini-4-neon`、`gemini-4-carbon`、`gemini-3.8-flash`、`gemini-3.1-pro` 等），且不开放 `auto`（「自动判断」）模式，服务商会话仅提供 `ask` / `acceptEdits` / `plan` / `bypass`。
+
 ## 已知边界
 
 - agy 原生 ACP 在等待审批或回答时不能插话；独立 ACP Server 1.4.1 全程不开放插话，可排队或用「打断并发送」。

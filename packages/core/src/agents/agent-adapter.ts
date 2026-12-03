@@ -169,7 +169,7 @@ export interface AgentAdapter {
   }
   readonly kind: AgentKind
   // Resolves the active backend for a new stage.
-  resolveBackend?(): Promise<string | null>
+  resolveBackend?(onProvider?: boolean): Promise<string | null>
   // The user's choice among its descriptor's backends, or auto (backendChoice), at core's start and
   // whenever it changes.
   chooseBackend?(choice: string): void
@@ -178,7 +178,7 @@ export interface AgentAdapter {
   // Antumi's modes it can start in; a start asking another is refused before anything runs.
   readonly permissionModes: readonly string[]
   // Backend-specific modes; without this hook, permissionModes applies.
-  permissionModesFor?(backend?: string | null): readonly string[]
+  permissionModesFor?(backend?: string | null, onProvider?: boolean): readonly string[]
   // Permission modes that require restarting the process (with session resume) to enter or leave.
   restartForModes?(backend?: string | null): readonly ChatPermissionMode[]
   // True when each account keeps isolated provider session storage so another account cannot resume its sessionId.

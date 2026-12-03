@@ -36,19 +36,22 @@ export function modeTone(mode: string | null): string | undefined {
 // Shared with core, which starts runs nobody watches in them (unattendedPermission), and the phone.
 export { defaultStartMode, startModes } from '@antumi/protocol'
 
-export function useAgentBackend(agent: AgentKind | null): string | null {
-  return useCore((s) => (agent ? s.environment?.checks.find((check) => check.tool === agent)?.runtime?.active ?? null : null))
+export function useAgentBackend(agent: AgentKind | null, onProvider = false): string | null {
+  const runtime = useCore((s) => (agent ? s.environment?.checks.find((check) => check.tool === agent)?.runtime?.active ?? null : null))
+  if (!agent) return null
+  return (onProvider ? agentDescriptor(agent).providerBackend : undefined) ?? runtime
 }
 
 // What a stopped conversation can start in next: keeps its last stage's modes (existing stages
 // stay on their own backend), or follows the active backend's modes when no stage has run yet.
-export function nextStartModes(agent: AgentKind, stateModes: readonly string[], defaultModel: ChatModel | undefined, backend: string | null, planOnly: boolean): string[] {
+export function nextStartModes(agent: AgentKind, stateModes: readonly string[], defaultModel: ChatModel | undefined, backend: string | null, planOnly: boolean, onProvider = false): string[] {
   if (planOnly) return ['plan']
-  const backendModes = backend ? agentDescriptor(agent).backendModes?.[backend] : undefined
-  const base = stateModes.length > 0 ? stateModes : startModes(agent, defaultModel, backend)
+  const descriptor = agentDescriptor(agent)
+  const backendModes = onProvider && descriptor.providerModes ? descriptor.providerModes : backend ? descriptor.backendModes?.[backend] : undefined
+  const base = stateModes.length > 0 ? stateModes : startModes(agent, defaultModel, backend, onProvider)
   const canBypass = stateModes.length === 0 && backendModes
     ? backendModes.includes('bypass')
-    : agentDescriptor(agent).capabilities.bypass
+    : descriptor.capabilities.bypass
   return [...base.filter((mode) => mode !== 'bypass'), ...(canBypass ? ['bypass'] : [])]
 }
 
@@ -92,8 +95,9 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const providerSwitchable = useCore((s) => switchesProvider(conversation, s.rpc?.features ?? []))
   const [switchingProvider, setSwitchingProvider] = useState(false)
   const providers = useCore((s) => s.modelProviders)
-  const activeBackend = useAgentBackend(agent)
-  const catalog = useAgentCatalog(agent, !running && (!state?.models.length || Boolean(conversation.providerChangePending)), providerFor(providers, conversation.modelProvider, agent), conversation.modelProvider)
+  const activeProvider = providerFor(providers, conversation.modelProvider, agent)
+  const activeBackend = useAgentBackend(agent, Boolean(activeProvider))
+  const catalog = useAgentCatalog(agent, !running && (!state?.models.length || Boolean(conversation.providerChangePending)), activeProvider, conversation.modelProvider)
   const availableModels = conversation.providerChangePending ? catalog?.models ?? [] : state?.models.length ? state.models : running ? [] : catalog?.models ?? []
   // An older core takes options only from a running agent.
   if (!running && !next && !repairPermission) return null
@@ -115,7 +119,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   // Running stages offer exactly what the runtime reported; stopped ones follow the active backend.
   const offered = (running
     ? (state?.permissionModes ?? [])
-    : nextStartModes(agent, state?.permissionModes ?? [], availableModels.find((each) => each.isDefault), activeBackend, Boolean(conversation.planOnly))
+    : nextStartModes(agent, state?.permissionModes ?? [], availableModels.find((each) => each.isDefault), activeBackend, Boolean(conversation.planOnly), Boolean(activeProvider))
   ).filter((mode) => !isHelper(conversation) || helperAllowsMode(mode))
   const model = availableModels.find((each) => each.id === modelId)
   const modes = withCurrent(offered, permissionMode)

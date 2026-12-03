@@ -266,6 +266,8 @@ export class ConversationService {
   // Command reads by environment, each kept a while so typing / again starts no agent.
   private readonly commandReads = new Map<string, { at: number; read: Promise<ChatCommand[] | null> }>()
   private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string }>()
+  private readonly observedEfforts = new Map<AgentKind, Map<string, readonly string[]>>()
+  private readonly loadedEfforts = new Set<AgentKind>()
   private readonly chats: ChatHost
   private readonly titles: ConversationTitles
   // Sessions being stopped on purpose: their exit reads as a stop, not a crash.
@@ -929,23 +931,23 @@ export class ConversationService {
   async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null; requirePermissionMode?: boolean }, providerId?: string): Promise<void> {
     const { permissionMode, model, effort } = options
     const adapter = adapterOf(agent)
-    const backend = adapter.resolveBackend ? await adapter.resolveBackend() : undefined
-    const allowedModes = adapter.permissionModesFor?.(backend) ?? adapter.permissionModes
+    const configured = providerId ? this.providers?.get(providerId) : null
+    const onProvider = Boolean(configured && providerEndpoint(configured, agent))
+    const backend = await adapter.resolveBackend?.(onProvider)
+    const allowedModes = adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes
     if (permissionMode && !allowedModes.includes(permissionMode)) {
       throw new Rejection('chat-option-invalid', `${agent} has no permission mode ${permissionMode}`)
     }
     const checkAuto = options.requirePermissionMode && permissionMode === 'auto'
     if (model || effort || checkAuto) {
       // An agent the provider does not serve runs on its own account (decideRoute).
-      const provider = providerId === undefined ? null : this.providers?.get(providerId)
-      const onProvider = Boolean(provider && providerEndpoint(provider, agent))
       const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined))?.models ?? []
       const picked = model == null
         ? models.find((each) => each.isDefault)
         : models.find((each) => each.id === model) ?? (onProvider ? adapter.matchProviderModel?.(model, models) : undefined)
       if (model && !picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${model}`)
       if (effort && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
-      if (checkAuto && !startModes(agent, picked, backend).includes('auto')) {
+      if (checkAuto && !startModes(agent, picked, backend, onProvider).includes('auto')) {
         throw new Rejection('chat-option-invalid', '当前模型不支持自动判断，请选择其他权限模式')
       }
     }
@@ -1774,7 +1776,7 @@ export class ConversationService {
     // conversation stays on its previous stage's backend unless an explicit override is passed.
     const backend = launch.backend !== undefined
       ? launch.backend
-      : prevBackend ?? ((await adapter.resolveBackend?.()) ?? null)
+      : (sameRoute(previous?.route, route) ? prevBackend : null) ?? ((await adapter.resolveBackend?.(decision.kind === 'provider')) ?? null)
     const nextBackend = backend ?? agentDescriptor(agent).legacyBackend ?? null
     const accountChoice = launch.account !== undefined
       ? (launch.account && this.accounts?.exists(agent, launch.account) ? launch.account : undefined)
@@ -1829,10 +1831,10 @@ export class ConversationService {
   private async startFork(current: Conversation, agent: AgentKind, fork: ForkPoint): Promise<Conversation> {
     const adapter = adapterOf(agent)
     const { session } = adapter
-    const backend = (await adapter.resolveBackend?.()) ?? null
     const decision = this.routeFor(current, agent)
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
     const route = decision.kind === 'provider' ? decision.route : null
+    const backend = (await adapter.resolveBackend?.(decision.kind === 'provider')) ?? null
     const takeover = forkTakeover(agent, fork, decision)
     const whole = takeover === 'whole'
     const native = takeover !== null
@@ -2190,7 +2192,7 @@ export class ConversationService {
     // A member read-only by its instructions runs as its caller does, bypass included.
     const fenced = Boolean(conversation.workspaceReadOnly) && !conversation.readOnlyByInstruction
     const allowBypass = !stage.planOnly && !fenced && (chosen.allowBypass ?? false)
-    const permissionModes = adapter.permissionModesFor?.(stage.backend) ?? adapter.permissionModes
+    const permissionModes = adapter.permissionModesFor?.(stage.backend, Boolean(stage.route)) ?? adapter.permissionModes
     const restartModes: readonly string[] = adapter.restartForModes?.(stage.backend) ?? []
     if (!allowBypass && permissionMode === 'bypass' && restartModes.includes('bypass')) permissionMode = fallbackMode ?? 'ask'
     if (fallbackMode && (!permissionMode || !permissionModes.includes(permissionMode))) permissionMode = fallbackMode
@@ -2199,7 +2201,7 @@ export class ConversationService {
     // Auto only where the model on this route takes it (a run nobody watches chose it by the
     // agent's own catalog, not knowing the route): the next mode such a run would take instead.
     if (permissionMode === 'auto' && onProvider) {
-      const offered = startModes(stage.agent, onProvider.find((each) => remembered.preferred.model ? each.id === remembered.preferred.model : each.isDefault))
+      const offered = startModes(stage.agent, onProvider.find((each) => remembered.preferred.model ? each.id === remembered.preferred.model : each.isDefault), stage.backend, true)
       if (!offered.includes('auto')) permissionMode = unattendedPermission(stage.agent, 'acceptEdits', offered) ?? fallbackMode ?? 'ask'
     }
     return {
@@ -2297,7 +2299,7 @@ export class ConversationService {
           if (value === 'bypass' && !this.allowsBypass(id)) throw new Rejection('chat-option-invalid', '当前会话未开启全部放行授权')
           const allowed = state?.kind === 'state' && state.permissionModes.length
             ? state.permissionModes
-            : (adapter.permissionModesFor?.(stage.backend) ?? adapter.permissionModes)
+            : (adapter.permissionModesFor?.(stage.backend, Boolean(stage.route)) ?? adapter.permissionModes)
           if (!allowed.includes(value)) throw new Rejection('chat-option-invalid', `${agent} offers no permission mode ${value}`)
           const previousOptions = this.store.chatOptions(id)
           const preservedAgentChoice = state?.kind === 'state'
@@ -2369,13 +2371,16 @@ export class ConversationService {
     const latest = this.get(id)
     if (latest.agent !== agent || latest.sessionId !== conversation.sessionId || this.store.stages(id).at(-1)?.id !== stage?.id) return this.setOption(id, option, value)
     const adapter = adapterOf(agent)
+    const onProvider = this.catalogProvider(conversation, agent) !== undefined
     const backend = stage?.agent === agent
       ? (stage.backend ?? agentDescriptor(agent).legacyBackend ?? null)
-      : ((await adapter.resolveBackend?.()) ?? null)
-    const backendModes: readonly string[] | undefined = backend ? agentDescriptor(agent).backendModes?.[backend] : undefined
+      : ((await adapter.resolveBackend?.(onProvider)) ?? null)
+    const backendModes: readonly string[] | undefined = onProvider && agentDescriptor(agent).providerModes
+      ? agentDescriptor(agent).providerModes
+      : backend ? agentDescriptor(agent).backendModes?.[backend] : undefined
     const permissionModes = !backendModes && state?.permissionModes.length
       ? state.permissionModes
-      : conversation.planOnly ? ['plan'] : startModes(agent, models.find((each) => each.isDefault), backend)
+      : conversation.planOnly ? ['plan'] : startModes(agent, models.find((each) => each.isDefault), backend, onProvider)
     const canBypass = backendModes ? backendModes.includes('bypass') : agentDescriptor(agent).capabilities.bypass
     const chosen = this.store.chatOptions(id)
     const current = chosen[agent] ?? {}
@@ -2476,7 +2481,12 @@ export class ConversationService {
     if (providerId !== undefined) {
       const provider = this.providers?.get(providerId)
       const offered = provider && providerEndpoint(provider, agent) ? adapterOf(agent).providerModels?.({ ...provider, providerId }) : undefined
-      return Promise.resolve(offered ? { models: offered } : null)
+      if (!offered) return Promise.resolve(null)
+      const known = offered.some((model) => model.efforts.length === 0) ? this.knownEfforts(agent) : null
+      const models = known?.size
+        ? offered.map((model) => (model.efforts.length > 0 ? model : { ...model, efforts: [...(known.get(model.id) ?? [])] }))
+        : offered
+      return Promise.resolve({ models })
     }
     if (refresh) this.invalidateCli(agent)
     const known = this.catalogs.get(agent)
@@ -2492,6 +2502,7 @@ export class ConversationService {
     }
     const catalog = found ? Promise.resolve(found) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx()) : this.probeCatalog(agent)).then((result) => {
       if (this.catalogs.get(agent) === catalog) this.catalogProblems.delete(agent)
+      if (result) this.noteEfforts(agent, result.models)
       return result
     }, (error: unknown) => {
       if (this.catalogs.get(agent) === catalog) {
@@ -2587,12 +2598,36 @@ export class ConversationService {
     return stage && conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
   }
 
+  private noteEfforts(agent: AgentKind, models: readonly ChatModel[]): void {
+    const byModel = this.observedEfforts.get(agent) ?? new Map<string, readonly string[]>()
+    for (const model of models) {
+      if (model.efforts.length > 0) byModel.set(model.id, [...model.efforts])
+    }
+    if (byModel.size > 0) this.observedEfforts.set(agent, byModel)
+  }
+
+  private knownEfforts(agent: AgentKind): ReadonlyMap<string, readonly string[]> {
+    if (!this.loadedEfforts.has(agent)) {
+      this.loadedEfforts.add(agent)
+      const stages = this.store.recentChatStages(agent)
+      for (const stage of [...stages].reverse()) {
+        const conversation = this.store.get(stage.conversationId)
+        const catalog = conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
+        if (catalog) this.noteEfforts(agent, catalog.models)
+      }
+    }
+    return this.observedEfforts.get(agent) ?? new Map()
+  }
+
   // Only the agent's own catalog: one on a provider lists the provider's models.
   private rememberCatalog(conversationId: string, items: readonly ChatItem[]): void {
-    if (this.store.activeStage(conversationId)?.route) return
     const catalog = catalogOf(items)
     const agent = this.store.get(conversationId)?.agent
-    if (catalog && agent && !adapterOf(agent).partialStageCatalog) this.catalogs.set(agent, Promise.resolve(catalog))
+    if (!catalog || !agent) return
+    this.noteEfforts(agent, catalog.models)
+    if (!this.store.activeStage(conversationId)?.route && !adapterOf(agent).partialStageCatalog) {
+      this.catalogs.set(agent, Promise.resolve(catalog))
+    }
   }
 
   // Lists read a small saved summary instead of replaying every conversation's chat log.
@@ -2940,8 +2975,11 @@ export class ConversationService {
   // The mode a run nobody watches starts a new chat of `agent` in, by what its model takes there.
   async unattendedStartMode(agent: AgentKind, mode: UnattendedMode, model?: string | null, providerId?: string): Promise<ChatPermissionMode> {
     if (mode === 'bypass') return 'bypass'
-    const models = (await this.chatCatalog(agent, providerId))?.models ?? []
-    const permission = unattendedPermission(agent, mode, startModes(agent, models.find((each) => model ? each.id === model : each.isDefault)))
+    const configured = providerId ? this.providers?.get(providerId) : null
+    const onProvider = Boolean(configured && providerEndpoint(configured, agent))
+    const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined))?.models ?? []
+    const backend = await adapterOf(agent).resolveBackend?.(onProvider)
+    const permission = unattendedPermission(agent, mode, startModes(agent, models.find((each) => model ? each.id === model : each.isDefault), backend, onProvider))
     if (!permission) throw new Rejection('chat-option-invalid', `${agent} has no mode a careful unattended run can work in`)
     return permission
   }
@@ -3356,6 +3394,7 @@ export class ConversationService {
       await rm(path.join(directory, 'handoffs'), { recursive: true, force: true })
       await rm(this.previewRoot(id).path, { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })
+      await rm(path.join(directory, 'antigravity-provider'), { recursive: true, force: true })
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove
       // their parent; a Windows sweep cannot tell that this known process has finished.

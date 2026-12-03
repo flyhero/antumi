@@ -25,6 +25,10 @@ export type AgentDescriptor = {
   backendNames?: Readonly<Record<string, string>>
   // What it ran on before it had a choice: a stage that recorded none, and an install from then.
   legacyBackend?: string
+  // Backend used whenever this agent runs on a model provider, overriding the active native runtime.
+  providerBackend?: string
+  // Modes available when running on a model provider, where they differ from backendModes/startModes.
+  providerModes?: readonly ChatPermissionMode[]
   defaultStartMode: ChatPermissionMode
   // What it runs in as a member of a group chat: it reads the projects and answers in words, and
   // changes nothing. A conversation opened to look into an inbox issue starts in it too.

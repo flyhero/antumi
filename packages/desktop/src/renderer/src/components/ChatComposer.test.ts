@@ -81,7 +81,8 @@ describe('commands on stopped and running chat surfaces', () => {
       ...state,
       commands: [
         { name: 'compact', description: 'Compact context', argumentHint: null },
-        { name: 'cached-review', description: 'Review the current work', argumentHint: null, kind: 'skill' }
+        { name: 'cached-review', description: 'Review the current work', argumentHint: null, kind: 'skill', inline: true },
+        { name: 'prefix-only', description: '', argumentHint: null, kind: 'skill' }
       ]
     }
     const renderMixed = () => renderToStaticMarkup(createElement(ChatSurfaceContext.Provider, { value: { ...conversationSurface(running), inspector: 'conversation' } },
@@ -89,11 +90,13 @@ describe('commands on stopped and running chat surfaces', () => {
 
     saveComposerDraft(conversation.id, { ...EMPTY_DRAFT, text: '/' })
     const leadingHtml = renderMixed()
+    expect(leadingHtml).toContain('/prefix-only')
     expect(leadingHtml).toContain('/compact')
     expect(leadingHtml).toContain('/cached-review')
 
     saveComposerDraft(conversation.id, { ...EMPTY_DRAFT, text: '先用 /' })
     const middleHtml = renderMixed()
+    expect(middleHtml).not.toContain('/prefix-only')
     expect(middleHtml).not.toContain('/compact')
     expect(middleHtml).toContain('/cached-review')
   })

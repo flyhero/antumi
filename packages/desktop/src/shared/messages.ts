@@ -2623,6 +2623,12 @@ export const MESSAGES = {
     "zh": "中断",
     "en": "Interrupt"
   },
+  "ChatComposer.interrupting": {"zh": "正在中断…", "en": "Interrupting…"},
+  "ChatComposer.interruptFailed": {"zh": "中断请求失败：{error}", "en": "Interrupt failed: {error}"},
+  "ChatComposer.interruptUnfinished": {"zh": "中断未完成。可以继续等待，或停止此会话的 Agent。", "en": "The turn hasn’t ended. Keep waiting or stop this conversation’s agent."},
+  "ChatComposer.forceStop": {"zh": "强制停止", "en": "Force stop"},
+  "ChatComposer.forceStopping": {"zh": "正在停止此会话的 Agent…", "en": "Stopping this conversation’s agent…"},
+  "ChatComposer.forceStopFailed": {"zh": "强制停止失败：{error}", "en": "Force stop failed: {error}"},
   "ChatComposer.cancelStartup": {
     "zh": "取消启动",
     "en": "Cancel startup"

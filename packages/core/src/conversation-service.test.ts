@@ -1099,6 +1099,78 @@ describe('ConversationService', () => {
     expect(service.get(first.id).chat?.turn).toBe('idle')
   })
 
+  it('addresses interrupt recovery to the same turn, never the next turn or session', async () => {
+    const first = await codexOpens(service.create('codex', []))
+    const sessionId = first.sessionId!
+    const id = first.id
+    await service.send(id, 'first')
+    daemon.emit(sessionId, { id: 'antumi-turn-1', result: { turn: { id: 'turn-1' } } })
+    const interrupted = { id, sessionId, interruptTurnKey: '1' }
+    expect(service.get(id).chat).toMatchObject({ turn: 'running', interruptTurnKey: '1' })
+    await withLimits(async (limits) => {
+      const handlers = chatRpc(limits)
+      await handlers['conversations.interrupt'](interrupted, connection)
+      expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method: 'turn/interrupt' }))
+      expect(daemon.killed).toHaveLength(0)
+      daemon.emit(sessionId, { method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'interrupted' } } })
+      await handlers['conversations.stopInterruptedTurn'](interrupted, connection)
+      expect(service.get(id).chat?.interruptTurnKey).toBeUndefined()
+      expect(daemon.killed).toHaveLength(0)
+      await service.send(id, 'second')
+      daemon.emit(sessionId, { method: 'turn/started', params: { turn: { id: 'turn-2', status: 'inProgress' } } })
+      const next = { id, sessionId, interruptTurnKey: '2' }
+      const writes = daemon.written(sessionId).length
+      await handlers['conversations.interrupt'](interrupted, connection)
+      expect(daemon.written(sessionId)).toHaveLength(writes)
+      await handlers['conversations.stopInterruptedTurn'](interrupted, connection)
+      await handlers['conversations.stopInterruptedTurn']({ ...next, sessionId: 'another-session' }, connection)
+      expect(daemon.killed).toHaveLength(0)
+      await service.send(id, 'queued', [], true, false, 'queued')
+      await expect(handlers['conversations.stopInterruptedTurn'](next, connection)).resolves.toMatchObject({ sessionId: null })
+      expect(daemon.killed).toEqual([{ sessionId, force: false }])
+      expect(service.chatPage(id).items.findLast((item) => item.kind === 'state')).toMatchObject({ queue: [{ text: 'queued' }] })
+    })
+  })
+
+  it('publishes a guard while Codex is starting its turn and retires it on completion', async () => {
+    const events: ConversationEvent[] = []
+    service = serve((e) => events.push(e))
+    const chat = await codexOpens(service.create('codex', []))
+    const id = chat.id, sessionId = chat.sessionId!
+    const lastPush = () => events.findLast((e) => e.type === 'changed' && e.conversation.id === id)
+    await service.send(id, 'not acknowledged')
+    const target = { id, sessionId, interruptTurnKey: '1' }
+    expect(lastPush()).toMatchObject({ conversation: { chat: { turn: 'running', interruptTurnKey: target.interruptTurnKey } } })
+    await expect(service.interrupt(id, target)).rejects.toMatchObject({ reason: 'chat-turn-not-started' })
+    expect(daemon.killed).toHaveLength(0)
+    daemon.emit(sessionId, { method: 'turn/started', params: { turn: { id: 'native-id', status: 'inProgress' } } })
+    expect(service.get(id).chat?.interruptTurnKey).toBe(target.interruptTurnKey)
+    daemon.emit(sessionId, { method: 'turn/completed', params: { turn: { id: 'native-id', status: 'completed' } } })
+    expect(lastPush()).toMatchObject({ conversation: { chat: { turn: 'idle' } } })
+    expect(service.get(id).chat?.interruptTurnKey).toBeUndefined()
+  })
+
+  it('reports guarded interrupt and stop errors without pretending the live Codex exited', async () => {
+    const first = await codexOpens(service.create('codex', []))
+    const sessionId = first.sessionId!
+    await service.send(first.id, 'work')
+    daemon.emit(sessionId, { id: 'antumi-turn-1', result: { turn: { id: 'turn-1' } } })
+    const target = { id: first.id, sessionId, interruptTurnKey: '1' }
+    const request = daemon.request
+    vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+      if ((method === 'write' && 'data' in params && params.data.includes('turn/interrupt')) || method === 'kill') throw new Rejection('daemon-unavailable')
+      return request(method, params)
+    })
+    await withLimits(async (limits) => {
+      const handlers = chatRpc(limits)
+      await expect(handlers['conversations.interrupt'](target, connection)).rejects.toThrow()
+      expect(vi.mocked(daemon.request).mock.calls.some(([method]) => method === 'kill')).toBe(false)
+      expect(daemon.killed).toHaveLength(0)
+      await expect(handlers['conversations.stopInterruptedTurn'](target, connection)).rejects.toThrow()
+      expect(service.get(first.id)).toMatchObject({ sessionId, chat: { turn: 'running', interruptTurnKey: '1' } })
+    })
+  })
+
   it('does not stop a replacement session when an earlier cancel fails late', async () => {
     const first = await codexOpens(service.create('codex', []))
     await service.send(first.id, 'first')

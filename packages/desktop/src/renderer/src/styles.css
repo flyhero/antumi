@@ -8397,6 +8397,16 @@ div.inspector-empty > p { margin: 0 0 8px; }
   overflow-wrap: anywhere;
 }
 .chat-input::placeholder { color: var(--text-3); }
+.chat-interrupt-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  padding: 4px 12px;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 /* Send, or stop: round, at the end of the toolbar. One turns into the other as the turn starts
    and ends. */
 /* Sends a handoff: worded, not an arrow, as it changes who the chat is with. As tall as the send. */

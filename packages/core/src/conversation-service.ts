@@ -3049,7 +3049,19 @@ export class ConversationService {
     })
   }
 
-  async interrupt(id: string): Promise<void> {
+  matchesInterruptTurn(id: string, sessionId: string, key: string): boolean {
+    const current = this.get(id)
+    return current.sessionId === sessionId && current.chat?.interruptTurnKey === key
+  }
+
+  async interrupt(id: string, target?: { sessionId: string; interruptTurnKey: string }): Promise<void> {
+    if (target) {
+      if (!this.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey)) return
+      this.chats.cancelAsks(id)
+      // A failed write is not consent to end this process. Only the explicit follow-up may do so.
+      await this.chats.interrupt(id)
+      return
+    }
     if (this.launching.get(id)?.opening) {
       await this.stop(id)
       return
@@ -3537,6 +3549,10 @@ export class ConversationService {
     const request = turn ? this.chats.request(conversation.id) : null
     const doing = turn === 'running' ? this.chats.doing(conversation.id) : null
     const betweenTurns = turn === 'running' && this.chats.betweenTurns(conversation.id)
+    const starting = this.launching.has(conversation.id) || this.configurationChanges.has(conversation.id)
+    const activeKey = turn && turn !== 'idle' && !betweenTurns && !starting ? this.chats.interruptTurnKey(conversation.id) : null
+    // Managed calls, teams and startup cancellation keep their existing stop workflows.
+    const interruptTurnKey = activeKey && !conversation.agentCallId && !conversation.squadRunId && !this.squadLeader?.(conversation) ? activeKey : null
     const providerId = conversation.modelProvider ?? null
     const route = providerId === null ? null : conversationRoute(providerId, this.routeFor(conversation, conversation.agent), this.providers?.get(providerId)?.name ?? this.store.latestStage(conversation.id, conversation.agent)?.route?.name ?? null)
     const preparing = this.preparingOf(conversation)
@@ -3546,10 +3562,10 @@ export class ConversationService {
       ...(this.delegationStatus ? { delegation: this.delegationStatus(conversation.id) } : {}),
       ...(this.delegationDelivery ? { delegationDelivery: this.delegationDelivery.status(conversation.id) } : {}),
       ...(preparing ? { preparing } : {}),
-      starting: this.launching.has(conversation.id) || this.configurationChanges.has(conversation.id),
+      starting,
       lastTurn: this.chats.lastTurn(conversation.id),
       chat: turn ? {
-        turn, ...(turn !== 'idle' ? { turnStartedAt: this.chats.turnStartedAt(conversation.id) } : {}),
+        turn, ...(interruptTurnKey ? { interruptTurnKey } : {}), ...(turn !== 'idle' ? { turnStartedAt: this.chats.turnStartedAt(conversation.id) } : {}),
         ...(suggestion ? { suggestion } : {}),
         ...(request ? { request } : {}), ...(doing ? { doing } : {}), ...(betweenTurns ? { betweenTurns } : {})
       } : null,

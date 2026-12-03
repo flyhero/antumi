@@ -406,11 +406,16 @@ export function createRpcHandlers(
       return result
     })
   }
-  const interruptUserTurn = async (id: string, check?: () => void, settle = false) => {
+  const interruptUserTurn = async (id: string, check?: () => void, settle = false, target?: { sessionId: string; interruptTurnKey: string }) => {
+    if (target && !conversations.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey)) return OK
     check?.()
     sources.automatic?.cancelRepairReply(id)
     const { agentCallId, parentConversationId } = conversations.get(id)
-    await stopTurn({ conversations, profiles, squads }, id, check)
+    if (target) {
+      // Only ordinary chats expose a target. Do not redirect a stale click to a new managed run.
+      await profiles?.cancelForParent(id, () => conversations.matchesInterruptTurn(id, target.sessionId, target.interruptTurnKey))
+      await conversations.interrupt(id, target)
+    } else await stopTurn({ conversations, profiles, squads }, id, check)
     if (settle && !(agentCallId && parentConversationId)) await conversations.settled(id)
     return OK
   }
@@ -956,7 +961,14 @@ export function createRpcHandlers(
       return OK
     },
     'conversations.resolveDelegationDelivery': async ({ id, batchId, action }) => { notChannel(id); await conversations.resolveDelegationDelivery(id, batchId, action); return OK },
-    'conversations.interrupt': ({ id, settle }) => interruptUserTurn(id, undefined, settle),
+    'conversations.interrupt': ({ id, settle, sessionId, interruptTurnKey }) => interruptUserTurn(id, undefined, settle, sessionId && interruptTurnKey ? { sessionId, interruptTurnKey } : undefined),
+    'conversations.stopInterruptedTurn': async ({ id, sessionId, interruptTurnKey }) => {
+      if (!conversations.matchesInterruptTurn(id, sessionId, interruptTurnKey)) return conversations.get(id)
+      // No await between matching the turn and stop() reserving its owned session.
+      const stopped = await userActed(id, () => conversations.stop(id))
+      sources.automatic?.takeover(id, 'user-stopped')
+      return stopped
+    },
     'conversations.stopBackground': async ({ id, itemId }) => { notChannel(id); await conversations.stopBackground(id, itemId); return OK },
     'conversations.respond': ({ id, requestId, ...answer }) => respondAsUser(id, requestId, answer),
     // Read after subscribing, so an item that changes in between reaches the client either way.

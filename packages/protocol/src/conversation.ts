@@ -73,6 +73,8 @@ export const Conversation = z.object({
     // While the turn runs. Older cores leave it out.
     doing: ConversationDoing.nullable().optional(),
     turnStartedAt: z.number().nullable().optional(),
+    // Together with sessionId, identifies the exact turn that can be stopped after an interrupt.
+    interruptTurnKey: z.string().optional(),
     // Running only on what the agent left in the background, its turn over: the model and effort
     // change and a message starts a turn, as when idle. Older cores leave it out.
     betweenTurns: z.boolean().optional()

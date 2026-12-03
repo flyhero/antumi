@@ -1,4 +1,5 @@
 import { WechatRemoteNotification, WechatRemoteStatus } from './wechat-remote'
+import { DanmakuCorpusInfo, DanmakuCorpusParams, DanmakuGenerateParams, DanmakuGenerateResult, DanmakuStatus, DanmakuStatusParams, DanmakuTone } from './danmaku'
 import { AgentProxySettings, AgentProxyStatus, AgentProxyTestResult } from './agent-proxy'
 import { ProviderImportPreview, ProviderImportResult } from './provider-import'
 import { z } from 'zod'
@@ -40,7 +41,7 @@ import { Environment } from './environment'
 import { RequestedTarget, ScheduledRun, ScheduledRunList } from './schedule'
 import { Routine, RoutineFields, RoutineList } from './routine'
 import { WireEntry, WirePage, WireUsage } from './wire'
-import { Discussion, DiscussionAction, DiscussionCreate, DiscussionFormat, DiscussionFormatAsk, DiscussionList, DiscussionMemberFields, DiscussionPost } from './discussion'
+import { Discussion, DiscussionAction, DiscussionCreate, DiscussionFormat, DiscussionFormatAsk, DiscussionList, DiscussionMemberFields, DiscussionMessageInput, DiscussionPost, DiscussionTextFile, DiscussionTextName, hasDiscussionMessage } from './discussion'
 
 import { SquadCall, SquadCallTarget } from './squad-call'
 import { Squad, SquadFields, SquadRun, SquadWork, SquadPlanRef } from './squad'
@@ -154,7 +155,7 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 // plugin-pages: a plugin may ship pages the desktop frames (PluginInfo.pages, plugins.pageFiles, plugins.pageCall; docs/PLUGINS.md).
 // agent-process-check: Antumi's MCP server acts for its conversation only from under that conversation's
 //   running agent process (conversations.ownsProcess).
-export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'mobile', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'mobile-handoff', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'agent-call-redirect', 'delegation-chat', 'mobile-push', 'delegation-scope', 'mobile-push-harmony', 'mobile-translate', 'mobile-conversation-actions', 'agent-memory', 'agent-memory-review', 'mobile-todos', 'mobile-background', 'chat-interrupt-settle', 'conversation-rewind', 'mobile-push-failure-v2', 'mobile-push-task-review', 'mobile-task-chat-resume', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'mobile-mentions', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework'] as const
+export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'mobile', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'mobile-handoff', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'agent-call-redirect', 'delegation-chat', 'mobile-push', 'delegation-scope', 'mobile-push-harmony', 'mobile-translate', 'mobile-conversation-actions', 'agent-memory', 'agent-memory-review', 'mobile-todos', 'mobile-background', 'chat-interrupt-settle', 'conversation-rewind', 'mobile-push-failure-v2', 'mobile-push-task-review', 'mobile-task-chat-resume', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'mobile-mentions', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku'] as const
 // session-import: core lists the sessions agents ran outside Antumi and imports them as conversations (sessionImports.*).
 // agent-accounts: Claude and Codex sign in to several accounts, one active each, and a usage limit
 // moves the agent to the next with quota (accounts.*); usage readings name their account.
@@ -837,7 +838,7 @@ export const rpcMethods = {
   'browser.userConsole': { params: z.object({ tabId: BrowserTabId, requestId: z.string().max(80).optional() }), result: BrowserConsole },
   // An upload in chunks; core checks and stores the image on commit.
   'attachments.begin': {
-    params: z.object({ size: z.number().int().min(1).max(MAX_ATTACHMENT_BYTES) }),
+    params: z.object({ size: z.number().int().nonnegative().max(MAX_ATTACHMENT_BYTES) }),
     result: z.object({ uploadId: z.string() })
   },
   'attachments.append': {
@@ -849,6 +850,10 @@ export const rpcMethods = {
   'attachments.commitText': {
     params: z.object({ uploadId: z.string().min(1).max(64), conversationId: z.string().uuid() }),
     result: z.object({ path: z.string() })
+  },
+  'attachments.commitDiscussionText': {
+    params: z.object({ uploadId: z.string().min(1).max(64), name: DiscussionTextName }),
+    result: DiscussionTextFile
   },
   'attachments.stat': { params: z.object({ id: AttachmentId }), result: AttachmentInfo },
   'attachments.read': {
@@ -1080,12 +1085,19 @@ export const rpcMethods = {
   // The user's word. Naming members (mentions) asks only them, and they must be idle; otherwise it
   // goes to every member in the next round, and starts one when the discussion is not running.
   'discussions.post': {
-    params: DiscussionRef.extend({ text: z.string().trim().min(1).max(20000), mentions: z.array(z.string().uuid()).max(5).default([]) }),
+    params: DiscussionRef.merge(DiscussionMessageInput).extend({ mentions: z.array(z.string().uuid()).max(5).default([]) }).refine(hasDiscussionMessage),
     result: DiscussionPost
   },
   // A new topic, once nothing is out (checkNewDiscussionTopic): every member answers it alone first,
   // with what was said before as background, then the rounds and the summary go as for the first.
-  'discussions.newTopic': { params: DiscussionRef.extend({ text: z.string().trim().min(1).max(20000) }), result: DiscussionPost },
+  'discussions.newTopic': { params: DiscussionRef.merge(DiscussionMessageInput).refine(hasDiscussionMessage), result: DiscussionPost },
+  'discussions.readText': {
+    params: DiscussionRef.extend({
+      postId: z.string().uuid(), fileId: DiscussionTextFile.shape.id,
+      offset: z.number().int().nonnegative(), length: z.number().int().min(1).max(ATTACHMENT_CHUNK_BYTES)
+    }),
+    result: z.object({ data: Base64Chunk })
+  },
   // See checkDiscussionAction.
   'discussions.control': { params: DiscussionRef.extend({ action: DiscussionAction }), result: Discussion },
   'discussions.rename': { params: DiscussionRef.extend({ title: z.string().trim().min(1).max(200) }), result: Discussion },
@@ -1119,7 +1131,7 @@ export const rpcMethods = {
     result: Task
   },
   'sources.startRepair': {
-    params: ConversationRef.extend({ draftId: SourceTaskDraft.shape.id }),
+    params: ConversationRef.extend({ draftId: SourceTaskDraft.shape.id, permissionMode: ChatPermissionMode.optional() }),
     result: Task
   },
   'sources.autoInvestigations': { params: InstanceRef.extend({ cursor: z.string().optional(), limit: z.number().int().min(1).max(100).default(30) }), result: AutoInvestigationPage },
@@ -1240,7 +1252,15 @@ export const rpcMethods = {
   'pullRequests.agentCreate': {
     params: z.object({ conversationId: z.string().uuid(), repoPath: z.string().min(1).optional(), base: PullRequestBase.optional(), title: z.string().trim().min(1).max(256), body: z.string().max(65_536), draft: z.boolean() }),
     result: AgentPullRequestRun
-  }
+  },
+  // A batch of short lines on what is running, written by a small model from summaries of it; kept
+  // to play again. Needs danmaku.
+  'danmaku.generate': { params: DanmakuGenerateParams, result: DanmakuGenerateResult },
+  // Who would write them, who may be picked to, and what writing them has cost. Needs danmaku.
+  'danmaku.status': { params: DanmakuStatusParams, result: DanmakuStatus },
+  // The lines kept. Needs danmaku.
+  'danmaku.corpus': { params: DanmakuCorpusParams, result: DanmakuCorpusInfo },
+  'danmaku.clearCorpus': { params: z.object({ tone: DanmakuTone.optional() }), result: DanmakuCorpusInfo }
 } as const
 
 export const rpcNotifications = {

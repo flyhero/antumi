@@ -574,7 +574,12 @@ export const MIGRATIONS = [
   // What an automatic run asked on its issue and how it came out, one row a report that asked.
   `CREATE TABLE source_questions (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, stage TEXT NOT NULL, report_at INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
    CREATE UNIQUE INDEX source_questions_report ON source_questions(run_id, stage, report_at);
-   CREATE INDEX source_questions_state ON source_questions(state);`
+   CREATE INDEX source_questions_state ON source_questions(state);`,
+  `ALTER TABLE discussion_posts ADD COLUMN attachments TEXT;
+   ALTER TABLE discussion_posts ADD COLUMN initial INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE discussion_posts ADD COLUMN delivery TEXT;
+   ALTER TABLE discussion_posts ADD COLUMN reply_to TEXT;
+   CREATE UNIQUE INDEX discussion_opening_post ON discussion_posts(discussion_id) WHERE initial = 1;`
 ]
 
 

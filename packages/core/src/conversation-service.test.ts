@@ -72,7 +72,8 @@ describe('ConversationService', () => {
   function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService) {
     const worktreesRoot = path.join(root, 'worktrees')
     const attachments = attachmentsAt(root)
-    const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments)
+    const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments, service)
+    taskService.setInvestigationTasks({ ref: (task) => `source-draft-start:${task.id}`, check() {}, transfer: () => null, beforeDelete() {} })
     const worktrees = new WorktreeService(worktreesRoot, taskService, () => {})
     const sources = new SourceService([], undefined!, undefined!, undefined!, taskService, tasks, attachments, undefined!)
     return createRpcHandlers(taskService, service, projects, favorites,
@@ -137,6 +138,31 @@ describe('ConversationService', () => {
     store.close()
     tasks.close()
     rmSync(root, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['acceptEdits', 'acceptEdits', false],
+    ['bypass', 'bypass', true],
+    [undefined, 'readOnly', false]
+  ] as const)('starts a reviewed source task with the selected permission %s', async (permissionMode, expected, allowBypass) => {
+    const id = randomUUID()
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
+    store.create('codex', root, [root], id, {}, null, null, null, null, { source, title: 'Analysis', automaticId: id })
+    const analysis = store.startStage(id, 'codex', 'analysis-thread', 0)
+    store.endStage(analysis.id, 0)
+    const task = tasks.create('Repair', {
+      source, agent: 'codex', launch: { permissionMode: 'readOnly' },
+      repos: [{ path: root, branch: null, worktreePath: null, startRef: null, start: null }]
+    }, { id: randomUUID(), investigationId: id, write() {} })
+
+    await withLimits(async (limits) => {
+      const start = chatRpc(limits)['sources.startRepair']
+      const started = await codexOpens(Promise.resolve(start({ id, draftId: task.id, permissionMode }, connection)))
+      expect(started).toMatchObject({ id: task.id, conversationId: id, launch: { permissionMode: expected } })
+      expect(service.get(id).chatOptions?.permissionMode).toBe(expected)
+      expect(service.allowsBypass(id)).toBe(allowBypass)
+      expect(service.isUnattended(id)).toBe(false)
+    })
   })
 
   it('discovers commands without a project, conversation, stage or daemon process', async () => {
@@ -1860,6 +1886,19 @@ describe('ConversationService', () => {
     expect(service.search('LOGIN')).toEqual([{ conversationId: first.id, snippet: 'The login page now redirects home' }])
     expect(service.search('周报')).toEqual([{ conversationId: second.id, snippet: '整理这周的周报' }])
     expect(service.search('nothing like it')).toEqual([])
+  })
+
+  it('says which turn of the chat a search found its words in', async () => {
+    const conversation = await service.create('claude', [root])
+    const stage = service.stages(conversation.id).at(-1)!
+    const record = (role: 'user' | 'assistant', ref: string, text: string) =>
+      store.addMessage({ conversationId: conversation.id, stageId: stage.id, role, agent: stage.agent, text, eventKey: `chat:${ref}:${role}`, complete: true })
+    record('user', 'r1', 'Fix the login redirect')
+    record('assistant', 'r1', 'The login page now redirects home')
+    record('user', 'r2', 'Thanks')
+    expect(service.search('login')).toEqual([{ conversationId: conversation.id, snippet: 'The login page now redirects home', message: { stageId: stage.id, ref: 'r1', role: 'assistant' } }])
+    expect(service.search('redirect home')).toEqual([])
+    expect(service.search('fix the')[0]?.message).toEqual({ stageId: stage.id, ref: 'r1', role: 'user' })
   })
 
   it('keeps a task\'s conversation out of the free list and their search unless asked for', async () => {

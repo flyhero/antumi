@@ -1034,6 +1034,52 @@ export function useTranslateSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('translate') ?? false)
 }
 
+// Whether core generates batched danmaku commentary with a small model (danmaku.generate).
+export function useDanmakuSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('danmaku') ?? false)
+}
+
+// Silent background call: never raises a global ErrorToast so commentary degrades smoothly to local lines.
+export async function generateDanmaku(params: RpcParams<'danmaku.generate'>): Promise<RpcResult<'danmaku.generate'> | null> {
+  const rpc = useCore.getState().rpc
+  if (!rpc || !rpc.features.includes('danmaku')) return null
+  try {
+    return await rpc.call('danmaku.generate', params)
+  } catch {
+    return null
+  }
+}
+
+export async function loadDanmakuCorpus(params: RpcParams<'danmaku.corpus'> = {}): Promise<RpcResult<'danmaku.corpus'> | null> {
+  const rpc = useCore.getState().rpc
+  if (!rpc || !rpc.features.includes('danmaku')) return null
+  try {
+    return await rpc.call('danmaku.corpus', params)
+  } catch {
+    return null
+  }
+}
+
+export async function loadDanmakuStatus(params: RpcParams<'danmaku.status'> = {}): Promise<RpcResult<'danmaku.status'> | null> {
+  const rpc = useCore.getState().rpc
+  if (!rpc || !rpc.features.includes('danmaku')) return null
+  try {
+    return await rpc.call('danmaku.status', params)
+  } catch {
+    return null
+  }
+}
+
+export async function clearDanmakuCorpus(params: RpcParams<'danmaku.clearCorpus'> = {}): Promise<RpcResult<'danmaku.clearCorpus'> | null> {
+  const rpc = useCore.getState().rpc
+  if (!rpc || !rpc.features.includes('danmaku')) return null
+  try {
+    return await rpc.call('danmaku.clearCorpus', params)
+  } catch {
+    return null
+  }
+}
+
 // Whether core puts conversations and group chats away (conversations.setArchived, discussions.setArchived).
 export function useConversationArchiveSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('conversation-archive') ?? false)

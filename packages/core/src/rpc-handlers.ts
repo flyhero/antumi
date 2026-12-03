@@ -95,6 +95,12 @@ import { PullRequestService } from './pull-request-service'
 import type { PullRequestStore } from './pull-request-store'
 import { SWEEP_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 import { stopTurn } from './turn-stop'
+import { drawImage, imageModels } from './agents/workbuddy/workbuddy-images'
+import { workbuddyDrawing } from './agents/workbuddy/workbuddy-drawing'
+import { workbuddyFilming } from './agents/workbuddy/workbuddy-filming'
+import type { WorkbuddyPlugins } from './agents/workbuddy/workbuddy-plugins'
+import { startVideo, videoModels, videoStatus } from './agents/workbuddy/workbuddy-video'
+import { downloadVideo } from './agents/workbuddy/workbuddy-download'
 
 const OK = { ok: true } as const
 
@@ -151,7 +157,8 @@ export function createRpcHandlers(
   agentProxy?: AgentProxyService,
   wechat?: WechatRemoteService,
   memories?: AgentMemoryService,
-  danmakuCorpus?: DanmakuCorpusStore
+  danmakuCorpus?: DanmakuCorpusStore,
+  workbuddyPlugins?: WorkbuddyPlugins
 ): RpcHandlers {
   const writer = (): SourceWriteback => {
     if (!writeback) throw new Rejection('source-writeback-unavailable')
@@ -465,6 +472,27 @@ export function createRpcHandlers(
     if (!mcpServers) throw new Rejection('mcp-unavailable')
     return mcpServers
   }
+  // Drawing with a conversation's own WorkBuddy account (workbuddy-drawing.ts).
+  const drawing = workbuddyDrawing({
+    conversations: { get: (id) => conversations.get(id), accountOf: (id, agent) => conversations.accountOf(id, agent) },
+    accounts: { drawAuth: async (agent, id) => { if (!accounts) throw new Rejection('accounts-unavailable'); return accounts.drawAuth(agent, id) } },
+    store: attachments.store,
+    imageModels,
+    drawImage
+  })
+  // Filming with a conversation's own WorkBuddy account (workbuddy-filming.ts); a finished video goes into the conversation's folder.
+  const filming = workbuddyFilming({
+    conversations: { get: (id) => conversations.get(id), accountOf: (id, agent) => conversations.accountOf(id, agent), outputDirectory: (id) => conversations.previewDirectory(id) },
+    accounts: { drawAuth: async (agent, id) => { if (!accounts) throw new Rejection('accounts-unavailable'); return accounts.drawAuth(agent, id) } },
+    models: videoModels,
+    startVideo,
+    videoStatus,
+    download: downloadVideo
+  })
+  const workbuddyPluginStore = () => {
+    if (!workbuddyPlugins) throw new Rejection('workbuddy-plugins-unavailable')
+    return workbuddyPlugins
+  }
   const accountStore = () => {
     if (!accounts) throw new Rejection('accounts-unavailable')
     return accounts
@@ -775,8 +803,21 @@ export function createRpcHandlers(
     'modelProviders.probe': ({ id }) => modelProviderStore().probe(id),
     'modelProviders.fetchModels': (query) => modelProviderStore().fetchModels(query),
     'accounts.list': () => accountStore().list(),
-    'accounts.add': ({ agent, label, key, site }) => accountStore().add(agent, label, key, site),
+    'accounts.add': ({ agent, label, key, site, browserEdition }) => accountStore().add(agent, label, key, site, browserEdition),
     'accounts.setKey': ({ agent, id, key }) => accountStore().setKey(agent, id, key),
+    'accounts.setCredits': ({ agent, id, credits }) => accountStore().setCredits(agent, id, credits),
+    'workbuddy.imageModels': ({ conversationId }) => drawing.models(conversationId),
+    'workbuddy.drawImage': (request) => drawing.draw(request),
+    'workbuddy.plugins': async () => ({ plugins: await workbuddyPluginStore().list() }),
+    'workbuddy.installPlugin': ({ id }) => workbuddyPluginStore().install(id),
+    'workbuddy.uninstallPlugin': async ({ id }) => { await workbuddyPluginStore().uninstall(id); return OK },
+    'workbuddy.videoModels': ({ conversationId }) => filming.models(conversationId),
+    'workbuddy.startVideo': (request) => filming.start(request),
+    'workbuddy.followVideo': (request) => filming.follow(request),
+    'accounts.beginBrowserSignIn': ({ agent, id }) => accountStore().beginBrowserSignIn(agent, id),
+    'accounts.browserSignInState': async ({ agent, id }) => accountStore().browserSignInState(agent, id),
+    'accounts.clearCredits': ({ agent, id }) => accountStore().clearCredits(agent, id),
+    'accounts.setCheckin': ({ agent, id, checkin }) => accountStore().setCheckin(agent, id, checkin),
     'accounts.login': ({ agent, id }) => accountStore().login(agent, id),
     'accounts.signInLink': async ({ agent, id }) => {
       const terminal = accountStore().loginTerminal(agent, id)

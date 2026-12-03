@@ -35,6 +35,7 @@ Antumi is a desktop workbench: it takes on new tasks and bugs as they come in, a
   <a href="#supported-agents" title="TRAE CLI"><img src="docs/assets/agents/trae.svg" alt="TRAE CLI" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#supported-agents" title="omp"><img src="docs/assets/agents/omp.svg" alt="omp" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#supported-agents" title="Hermes Agent"><img src="docs/assets/agents/hermes.svg" alt="Hermes Agent" width="32" height="32" /></a>
+  <a href="#supported-agents" title="WorkBuddy"><img src="docs/assets/agents/workbuddy.svg" alt="WorkBuddy" width="32" height="32" /></a>
 </p>
 
 <img src="docs/assets/showcase.png" alt="Antumi on the desktop, the same conversation carried on from a phone, and colleagues asking an agent in Slack, Feishu and DingTalk" />
@@ -178,7 +179,7 @@ Routines, scheduled sends, automation and chat-platform answers only run while t
 
 ## Supported agents
 
-Fifteen: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp and Hermes Agent. Use whichever you have installed; any of them can hand off to another, and any can be delegated to with `@`.
+Sixteen: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp, Hermes Agent and WorkBuddy. Use whichever you have installed; any of them can hand off to another, and any can be delegated to with `@`.
 
 <details>
 <summary><b>Each agent's permission modes and what it supports</b></summary>
@@ -200,6 +201,7 @@ Fifteen: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity
 | [**TRAE CLI**](docs/TRAE.md) (2.0, 0.217.0+) | Workspace Edit · Plan · Auto | ✓ | — | ✓ | — |
 | [**omp**](docs/OMP.md) (18.12.6+) | Default · Automatic · Plan · Read only | ✓ | ✓ | ✓ | — |
 | [**Hermes Agent**](docs/HERMES.md) (0.23+) | Default · Accept Edits · Don't Ask | — | — | ✓ | — |
+| [**WorkBuddy**](docs/WORKBUDDY.md) | Always Ask · Accept Edits · Plan · Auto | ✓ | — | ✓ | ✓ |
 
 - An agent marked — for read-only delegation can only be delegated work that may change code.
 - In conversations you run yourself, Allow everything is never selected by default. Unattended runs such as routines and scheduled sends default to Allow everything on a fresh install; switch to the more cautious Careful under Settings → Permissions.

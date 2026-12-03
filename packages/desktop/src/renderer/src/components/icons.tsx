@@ -4,6 +4,7 @@ import deepseekMark from '../assets/deepseek.svg'
 import antigravityMark from '../assets/antigravity.svg'
 import geminiMark from '../assets/gemini-cli.svg'
 import codebuddyMark from '../assets/codebuddy.svg'
+import workbuddyMark from '../assets/workbuddy.svg'
 import codeartsMark from '../assets/codearts.svg'
 
 // Line icons on a 20px grid; they take the button's text color.
@@ -253,6 +254,16 @@ function CodeBuddyMark() {
   )
 }
 
+// WorkBuddy's own logo (assets.workbuddy.cn/.../logo.svg, the site's favicon), kept unaltered but for its ids, which carry a
+// prefix so they do not collide with another mark's on the page; in its own SVG document, as CodeBuddy's is.
+function WorkBuddyMark() {
+  return (
+    <svg className="agent-mark" viewBox="0 0 40 40" aria-hidden="true">
+      <image href={workbuddyMark} width="40" height="40" />
+    </svg>
+  )
+}
+
 // CodeArts' logo from Huawei Cloud's CodeArts web console (codearts-logo.svg), kept unaltered; the
 // viewBox keeps its drawing and leaves out the empty tile around it.
 function CodeArtsMark() {
@@ -290,7 +301,7 @@ function HermesMark() {
   )
 }
 
-const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark } satisfies Record<AgentKind, () => ReactElement>
+const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark } satisfies Record<AgentKind, () => ReactElement>
 
 export function AgentIcon({ agent }: { agent: AgentKind | null }) {
   if (agent === null) return <NoAgentMark />

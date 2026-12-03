@@ -84,6 +84,9 @@ export interface AcpDialect {
   readonly ownMcpOnCommand?: boolean
   // The auth method Antumi starts the agent with; an agent naming others is signed in elsewhere.
   readonly authMethod?: string
+  // A model's cost and window where its agent puts them in the model's own _meta (WorkBuddy's credits), rather than as
+  // costRate and contextWindow: what to show of it, or null where the _meta says nothing.
+  modelMeta?(meta: unknown): { costRate: string | null; contextWindow: number | null }
   // A request listing models with their reasoning levels, which the session config may leave out.
   readonly models?: { method: string; parse(result: unknown): AcpModel[] | null }
   // The tool a call runs, where its input or the name it gives (an extension) says more than its

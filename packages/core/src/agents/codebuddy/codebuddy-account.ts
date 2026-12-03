@@ -30,7 +30,7 @@ export async function codebuddySignedIn(dir = codebuddyAuthDir(), platform: Node
 // What is the user's rather than the account's: the sessions, so one switched to another account
 // resumes there, and their skills, agents, commands, MCP servers and custom models. Its settings
 // may name an edition and its local storage caches the last one, so neither is shared.
-const SHARED: readonly SharedEntry[] = [
+export const CODEBUDDY_SHARED: readonly SharedEntry[] = [
   { name: 'projects', create: 'dir' }, { name: 'skills' }, { name: 'agents' }, { name: 'commands' }, { name: 'plugins' }, { name: '.mcp.json' }, { name: 'models.json' }
 ]
 
@@ -38,7 +38,7 @@ const EDITION_ENV: Record<string, string> = { international: '', china: 'interna
 
 export const codebuddyAccounts: AccountSupport = {
   env: (home) => ({ CODEBUDDY_CONFIG_DIR: home }),
-  prepare: (home) => linkShared(home, codebuddyHome(), SHARED),
+  prepare: (home) => linkShared(home, codebuddyHome(), CODEBUDDY_SHARED),
   identity: async () => ({ email: null }),
   // The user's own account signs in where its CLI starts, picking the site there.
   login: [],

@@ -68,7 +68,7 @@ export type AgentLaunch = {
 export type AccountSupport = {
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
-  prepare(home: string): Promise<void>
+  prepare(home: string, account?: { edition: string | null; sessions: () => readonly string[] }): Promise<void>
   identity(home: string | undefined): Promise<{ email: string | null }>
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
@@ -88,6 +88,9 @@ export type AccountSupport = {
   // For an agent whose descriptor has accountKeys: the variables that run it on an API key of
   // that edition, beside env(home).
   keys?(apiKey: string, edition: string): Record<string, string>
+  // For an agent whose service has a sign-in in the browser (descriptor accountCredits): the variables that run it on that login's
+  // access token for the edition, with the headers of the client the service signed it in as.
+  loginToken?(accessToken: string, edition: string, headers: Record<string, string>): Record<string, string>
 }
 
 export type AgentDetection = Omit<EnvironmentCheck, 'tool'>

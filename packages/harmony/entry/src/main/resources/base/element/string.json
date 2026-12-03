@@ -813,6 +813,26 @@
       "value": "全部放行"
     },
     {
+      "name": "mode_workbuddy_ask",
+      "value": "每次询问"
+    },
+    {
+      "name": "mode_workbuddy_acceptedits",
+      "value": "自动接受编辑"
+    },
+    {
+      "name": "mode_workbuddy_plan",
+      "value": "规划"
+    },
+    {
+      "name": "mode_workbuddy_auto",
+      "value": "自动审查"
+    },
+    {
+      "name": "mode_workbuddy_bypass",
+      "value": "全部放行"
+    },
+    {
       "name": "mode_codearts_ask",
       "value": "Build"
     },

@@ -525,6 +525,12 @@ export class ConversationStore {
       .all().map((row) => `${String(row.agent)}:${String(row.id)}`))
   }
 
+  // The agent sessions stages of one account ran: what is that account's own, wherever its files are kept.
+  accountSessions(agent: string, account: string): string[] {
+    return this.db.prepare('SELECT DISTINCT provider_session_id AS id FROM conversation_stages WHERE agent = ? AND account = ? AND provider_session_id IS NOT NULL')
+      .all(agent, account).map((row) => String(row.id))
+  }
+
   sessionImports(): SessionImport[] {
     return this.db.prepare(`SELECT agent, provider_session_id AS sessionId, conversation_id AS conversationId,
       imported_through AS importedThrough, source_modified_at AS sourceModifiedAt FROM session_imports`).all().map((row) => SessionImport.parse(row))

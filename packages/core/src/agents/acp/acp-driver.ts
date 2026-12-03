@@ -25,7 +25,7 @@ const Configs = z.looseObject({ configOptions: AcpConfigs.optional() })
 const Opened = Configs.extend({
   sessionId: z.string().optional(),
   modes: z.looseObject({ currentModeId: z.string(), availableModes: z.array(z.looseObject({ id: z.string(), name: z.string(), description: z.string().nullish() })) }).optional(),
-  models: z.looseObject({ currentModelId: z.string(), availableModels: z.array(z.looseObject({ modelId: z.string(), name: z.string(), description: z.string().nullish(), contextWindow: z.number().nullish(), costRate: z.string().nullish() })) }).optional()
+  models: z.looseObject({ currentModelId: z.string(), availableModels: z.array(z.looseObject({ modelId: z.string(), name: z.string(), description: z.string().nullish(), contextWindow: z.number().nullish(), costRate: z.string().nullish(), _meta: z.unknown().optional() })) }).optional()
 })
 const Initialized = z.looseObject({
   protocolVersion: z.union([z.literal(1), z.literal('1')]),
@@ -1018,10 +1018,25 @@ export class AcpDriver implements ChatDriver {
     })
   }
 
+  // The model option of the session config with the cost and window its dialect reads from each model's _meta in the
+  // models list beside it (a session config lists only a model's name and words).
+  private withModelMeta(config: AcpConfig[], listed: z.infer<typeof Opened>['models']): AcpConfig[] {
+    const read = this.dialect.modelMeta
+    if (!read || !listed) return config
+    return config.map((option) => option.category !== 'model' ? option : {
+      ...option,
+      options: option.options.map((entry) => {
+        if ('group' in entry) return entry
+        const own = read(listed.availableModels.find((model) => model.modelId === entry.value)?._meta)
+        return { ...entry, ...(entry.contextWindow == null && own.contextWindow != null ? { contextWindow: own.contextWindow } : {}), ...(entry.costRate == null && own.costRate != null ? { costRate: own.costRate } : {}) }
+      })
+    })
+  }
+
   // A model switch answers with the whole config. A level the new model lacks is left out, and the
   // previous model's level must not stay selected. A one-option update is not that answer.
   private catalog(opened: z.infer<typeof Opened>, dropThought = false): void {
-    const config = (opened.configOptions ?? []).filter((entry) => !(this.dialect.sessionModes && entry.category === 'mode'))
+    const config = this.withModelMeta((opened.configOptions ?? []).filter((entry) => !(this.dialect.sessionModes && entry.category === 'mode')), opened.models)
     if ((dropThought || (!this.dialect.models && config.some((entry) => entry.category === 'model'))) && !config.some((entry) => entry.category === 'thought_level')) {
       this.config = this.config.filter((entry) => entry.category !== 'thought_level')
     }
@@ -1030,7 +1045,12 @@ export class AcpDriver implements ChatDriver {
     const models = opened.models
     const legacy: AcpConfig[] = [
       ...(modes ? [{ id: 'mode', name: 'Mode', category: 'mode', currentValue: modes.currentModeId, options: modes.availableModes.map((mode) => ({ value: mode.id, name: mode.name, description: mode.description })) }] : []),
-      ...(models ? [{ id: 'model', name: 'Model', category: 'model', currentValue: models.currentModelId, options: models.availableModels.map((model) => ({ value: model.modelId, name: model.name, description: model.description, ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}), ...(model.costRate != null ? { costRate: model.costRate } : {}) })) }] : [])
+      ...(models ? [{ id: 'model', name: 'Model', category: 'model', currentValue: models.currentModelId, options: models.availableModels.map((model) => {
+        const own = this.dialect.modelMeta?.(model._meta)
+        const contextWindow = model.contextWindow ?? own?.contextWindow
+        const costRate = model.costRate ?? own?.costRate
+        return { value: model.modelId, name: model.name, description: model.description, ...(contextWindow != null ? { contextWindow } : {}), ...(costRate != null ? { costRate } : {}) }
+      }) }] : [])
     ]
     const next = [...config, ...legacy.filter((entry) => !config.some((one) => one.category === entry.category))]
     this.config = [...this.config.filter((entry) => !next.some((one) => one.id === entry.id || one.category === entry.category)), ...next]

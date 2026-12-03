@@ -1,8 +1,8 @@
-import type { AgentProfile, AutoInvestigationRun, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentProfile, AutoInvestigationRun, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -1391,8 +1391,8 @@ export async function refreshUsage(): Promise<void> {
 
 // Signs in to a new account in the terminal panel, which opens on it.
 // With a key, signed in with it at once; without, in the terminal panel, which opens on it.
-export async function addAccount(agent: AgentKind, label: string | null, key?: AccountKey, site?: string): Promise<{ id: string; signingIn: boolean } | null> {
-  const added = await perform((rpc) => rpc.call('accounts.add', { agent, label, ...(key ? { key } : {}), ...(site ? { site } : {}) }))
+export async function addAccount(agent: AgentKind, label: string | null, key?: AccountKey, site?: string, browserEdition?: string): Promise<{ id: string; signingIn: boolean } | null> {
+  const added = await perform((rpc) => rpc.call('accounts.add', { agent, label, ...(key ? { key } : {}), ...(site ? { site } : {}), ...(browserEdition ? { browserEdition } : {}) }))
   if (added?.terminal) showTerminalOf(added.terminal)
   return added ? { id: added.account.id, signingIn: Boolean(added.terminal) } : null
 }
@@ -1416,6 +1416,61 @@ export async function signInLink(agent: AgentKind, id: string): Promise<string |
 
 export async function setAccountKey(agent: AgentKind, id: string, key: AccountKey): Promise<boolean> {
   return await perform((rpc) => rpc.call('accounts.setKey', { agent, id, key })) !== null
+}
+
+// The token and user id a WorkBuddy account is given to read its credits with, and the choice to claim the day's check-in with it.
+export async function setAccountCredits(agent: AgentKind, id: string, credits: AccountCredits): Promise<boolean> {
+  return await perform((rpc) => rpc.call('accounts.setCredits', { agent, id, credits })) !== null
+}
+
+// The page a WorkBuddy account's browser sign-in goes on at (the sign-in waits in core), or null when core could not begin it.
+export async function beginAccountBrowserSignIn(agent: AgentKind, id: string): Promise<string | null> {
+  return (await perform((rpc) => rpc.call('accounts.beginBrowserSignIn', { agent, id })))?.url ?? null
+}
+
+// How the browser sign-in stands; asked quietly, the next ask tries again.
+export async function accountBrowserSignInState(agent: AgentKind, id: string): Promise<{ state: 'none' | 'waiting' | 'done' | 'failed'; error: string | null } | null> {
+  const { rpc } = useCore.getState()
+  if (!rpc) return null
+  try {
+    return await rpc.call('accounts.browserSignInState', { agent, id })
+  } catch {
+    return null
+  }
+}
+
+// WorkBuddy's plugins from its two marketplaces (workbuddy.plugins), downloaded on the first ask; null when core cannot say.
+export async function workbuddyPlugins(): Promise<WorkbuddyPlugin[] | null> {
+  return (await perform((rpc) => rpc.call('workbuddy.plugins', {})))?.plugins ?? null
+}
+
+export async function installWorkbuddyPlugin(id: string): Promise<boolean> {
+  return await perform((rpc) => rpc.call('workbuddy.installPlugin', { id })) !== null
+}
+
+export async function uninstallWorkbuddyPlugin(id: string): Promise<boolean> {
+  return await perform((rpc) => rpc.call('workbuddy.uninstallPlugin', { id })) !== null
+}
+
+export function useWorkbuddyPluginsSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('workbuddy-plugins') ?? false)
+}
+
+export function useAccountBrowserSignInSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-browser-sign-in') ?? false)
+}
+
+export async function clearAccountCredits(agent: AgentKind, id: string): Promise<void> {
+  await perform((rpc) => rpc.call('accounts.clearCredits', { agent, id }))
+}
+
+export async function setAccountCheckin(agent: AgentKind, id: string, checkin: boolean): Promise<void> {
+  await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
+}
+
+// Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
+export function useAccountCreditsSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-credits') ?? false)
 }
 
 export async function setConversationAccount(id: string, account: string | null): Promise<void> {

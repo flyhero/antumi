@@ -76,6 +76,9 @@ export type AgentDescriptor = {
   // service (capabilities.accounts). only: the accounts added to the user's own are all of this
   // kind, as its sign-in is one for the whole machine.
   accountKeys?: { editions: readonly { id: string; label: string }[]; only: boolean; hint: string }
+  // Reads each account's credits with a token the user gives it (WorkBuddy's), and may claim the day's check-in on the sites
+  // that have one: the editions of accountKeys whose service has a check-in.
+  accountCredits?: { checkinEditions: readonly string[] }
   // Its file tools reach only the primary project: it gets at the others, a task's reference
   // projects among them, through commands alone. Clients say so where it is given several.
   primaryOnlyFiles?: boolean

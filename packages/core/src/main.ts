@@ -106,6 +106,12 @@ import { SkillsLibrary } from './skills-library'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
 import { AgentAccountStore } from './agent-accounts'
+import { checkinStatus, claimCheckin, workbuddyUsage } from './agents/workbuddy/workbuddy-credits'
+import { WorkbuddyCheckins } from './agents/workbuddy/workbuddy-checkin'
+import { beginSignIn, clientHeaders, completeSignIn, renewSession, SIGN_IN_SITES } from './agents/workbuddy/workbuddy-signin'
+import { codebuddyPluginCli, WorkbuddyPlugins } from './agents/workbuddy/workbuddy-plugins'
+import { setWorkbuddyAccountOfSite, setWorkbuddyPlugins } from './agents/workbuddy/workbuddy-adapter'
+import { requireCodebuddy } from './agents/codebuddy/codebuddy-cli'
 import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
 import { timestampConsole } from './log-timestamps'
@@ -604,6 +610,29 @@ for (const kind of AGENT_KINDS) {
   if (identify) authentication[kind] = () => identify(accounts.home(kind, accounts.activeOf(kind)))
 }
 
+// WorkBuddy's credits are read per account with the token the user gave it (docs/WORKBUDDY.md): the folder an account runs in
+// names the account, and the account store holds its token.
+// WorkBuddy's plugins: installed by its CLI into a store of its own every WorkBuddy account shares; each WorkBuddy start loads them.
+const workbuddyPlugins = new WorkbuddyPlugins(paths.workbuddyPlugins, codebuddyPluginCli(paths.workbuddyPlugins, requireCodebuddy))
+setWorkbuddyPlugins(workbuddyPlugins)
+const workbuddySite = (edition: string) => {
+  const site = SIGN_IN_SITES[edition]
+  if (!site) throw new Error(`WorkBuddy 没有 ${edition} 这个版本`)
+  return site
+}
+const workbuddyAccount = (home: string | undefined) => accounts.homes().find((entry) => entry.agent === 'workbuddy' && entry.home === home)
+const readWorkbuddy = workbuddyUsage((home) => {
+  if (home === undefined) return 'own'
+  const account = workbuddyAccount(home)
+  return account ? accounts.creditsAuth('workbuddy', account.id) : null
+})
+// A browser sign-in due for renewal is renewed before its balance is read, so the read does not meet an expired token.
+usageSources.workbuddy = async (home) => {
+  const account = workbuddyAccount(home)
+  if (account) await accounts.renewCredits('workbuddy', account.id)
+  return readWorkbuddy(home)
+}
+
 const usage = new UsageService(usageSources, (entry) => {
   server?.connections.forEach((connection) => {
     if (usageReadable(connection.usageKinds, entry)) connection.notify('usage.changed', { usage: entry })
@@ -795,7 +824,15 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
   },
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
-  credentials
+  credentials,
+  accountSessions: (agent, id) => conversationsStore.accountSessions(agent, id),
+  // WorkBuddy's browser sign-in, which goes out as the app's own client (docs/WORKBUDDY.md).
+  browserSignIn: {
+    begin: (edition) => beginSignIn(workbuddySite(edition)),
+    complete: (edition, state) => completeSignIn(workbuddySite(edition), state),
+    renew: (edition, session, now) => renewSession(workbuddySite(edition), session, now),
+    headers: (edition, session) => clientHeaders(workbuddySite(edition), session)
+  }
 })
 channels = new ChannelService(channelStore, {
   conversations,
@@ -866,6 +903,27 @@ await agentProxy.start()
 setActiveAgentProxy(agentProxy)
 chooseBackends(initialChatSettings)
 await accounts.load()
+// An imported WorkBuddy app session continues on a signed-in account of its own site: the active one when it is, else the first.
+setWorkbuddyAccountOfSite((edition) => {
+  const listed = accounts.list()
+  const ofSite = listed.accounts.filter((account) => account.agent === 'workbuddy' && account.edition === edition && account.signedIn)
+  return (ofSite.find((account) => account.id === listed.active.workbuddy) ?? ofSite[0])?.id ?? null
+})
+// The day's check-in, for the WorkBuddy accounts the user turned it on for: asked a little after start and then every ten
+// minutes, which settles each account once a day (the service's day is Shanghai's).
+const workbuddyCheckins = new WorkbuddyCheckins({
+  accounts: () => accounts.list().accounts.filter((account) => account.agent === 'workbuddy').map((account) => ({ id: account.id, auth: accounts.creditsAuth('workbuddy', account.id), claims: accounts.claimsCheckin('workbuddy', account.id) })),
+  status: checkinStatus,
+  claim: claimCheckin,
+  note: (id, text) => { console.log(`[antumi-core] workbuddy check-in ${id}: ${text}`); void usage.readAccount('workbuddy', id) },
+  now: Date.now,
+  timezone: 'Asia/Shanghai'
+})
+// Browser sign-ins are kept alive in the background too, so one nobody reads for a while does not run out its refresh token.
+const renewWorkbuddy = async () => { for (const account of accounts.list().accounts) if (account.agent === 'workbuddy') await accounts.renewCredits('workbuddy', account.id) }
+setInterval(() => void renewWorkbuddy().catch((error: unknown) => console.error('[antumi-core] workbuddy renewal failed', error)), 30 * 60_000).unref()
+setTimeout(() => void workbuddyCheckins.run().catch((error: unknown) => console.error('[antumi-core] workbuddy check-in failed', error)), 30_000).unref()
+setInterval(() => void workbuddyCheckins.run().catch((error: unknown) => console.error('[antumi-core] workbuddy check-in failed', error)), 10 * 60_000).unref()
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
@@ -1305,7 +1363,7 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus)
+    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddyPlugins)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 mobile.seed(conversations.list(true, true, true))

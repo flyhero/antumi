@@ -115,9 +115,12 @@ async function ghRun(args: string[], signal: AbortSignal): Promise<string | null
   try {
     const env = { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' }
     const launch = planLaunch('gh', args, process.cwd(), env)
-    const { stdout } = await execFileAsync(launch.file, launch.args, {
+    const pending = execFileAsync(launch.file, launch.args, {
       env: launch.env, encoding: 'utf8', windowsHide: true, timeout: 5_000, maxBuffer: 64 * 1024, signal
     })
+    // Read-only probes have no input. Some Windows launchers wait for EOF before exiting.
+    pending.child.stdin?.end()
+    const { stdout } = await pending
     return stdout.trim() || null
   } catch {
     return null
@@ -142,6 +145,9 @@ async function ghAccounts(signal: AbortSignal): Promise<GhAccount[]> {
   }))
   return accounts.filter((account) => account !== null)
 }
+
+// Exported for its probe test: the real gh on PATH, as the CLI update check tests its host.
+export { ghAccounts }
 
 // GitHub's REST API with the credentials this machine has: every account the GitHub CLI is signed
 // in to, then the ones the GitHub source plugin signed in with. Each repo goes by the first that

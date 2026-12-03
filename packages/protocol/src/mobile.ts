@@ -89,6 +89,7 @@ export const MobileStatus = z.object({
   pushUrl: z.string().nullable(),
   // Addresses the user added, which a tunnel or their own server forwards to the port. Absent
   // from a core that predates them.
+  projectRoot: z.string().nullable().optional(),
   extraHosts: z.array(z.string()).optional(),
   // The relay through the user's own server; null when not set up, absent from an older core.
   relay: MobileRelay.nullable().optional(),

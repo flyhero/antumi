@@ -43,18 +43,19 @@ class ConnectionService : Service() {
             }
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(callback)
             observed = callback
-            request.event("started")
+            request.event("started", null)
         } catch (error: RuntimeException) {
             android.util.Log.w("AntumiConnection", "Unable to start the foreground connection", error)
             requested = null
-            request.event("failed")
+            request.event("failed", null)
             stopSelfResult(startId)
         }
         return START_NOT_STICKY
     }
 
     private fun networkChanged(request: Request) {
-        handler.post { if (requested === request) request.event("network") }
+        val available = getSystemService(ConnectivityManager::class.java).activeNetwork != null
+        handler.post { if (requested === request) request.event("network", available) }
     }
 
     private fun stopObserving() {
@@ -71,7 +72,7 @@ class ConnectionService : Service() {
         val request = current
         if (requested === request && request != null) {
             requested = null
-            request.event("stopped")
+            request.event("stopped", null)
         }
         super.onDestroy()
     }
@@ -100,7 +101,7 @@ class ConnectionService : Service() {
             .build()
     }
 
-    private data class Request(val owner: Int, val channel: String, val title: String, val body: String, val event: (String) -> Unit)
+    private data class Request(val owner: Int, val channel: String, val title: String, val body: String, val event: (String, Boolean?) -> Unit)
 
     companion object {
         private const val START = "app.antumi.android.START_CONNECTION"
@@ -110,7 +111,7 @@ class ConnectionService : Service() {
         // Service callbacks and the module's start/stop calls all run on the main looper.
         private var requested: Request? = null
 
-        fun start(context: Context, owner: Int, channel: String, title: String, body: String, event: (String) -> Unit): Boolean {
+        fun start(context: Context, owner: Int, channel: String, title: String, body: String, event: (String, Boolean?) -> Unit): Boolean {
             val request = Request(owner, channel, title, body, event)
             requested = request
             val intent = Intent(context, ConnectionService::class.java).setAction(START).putExtra(OWNER, owner)
@@ -130,7 +131,7 @@ class ConnectionService : Service() {
             if (request.owner != owner) return
             requested = null
             context.stopService(Intent(context, ConnectionService::class.java))
-            if (reason != null) request.event(reason)
+            if (reason != null) request.event(reason, null)
         }
     }
 }

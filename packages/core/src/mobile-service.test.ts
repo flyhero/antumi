@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { base64Url, decodeChatLink, decodePairingCode, type Conversation, type MobileWebPushSubscription } from '@antumi/protocol'
-import type { CoreToGateway } from './gateway-ipc'
+import type { CoreToGateway, GatewayToCore } from './gateway-ipc'
 import { MobileService, type GatewayLauncher } from './mobile-service'
 import type { HarmonyNotice } from './harmony-push'
 import { MobileSettings, MobileStore } from './mobile-store'
@@ -58,6 +58,11 @@ describe('MobileService', () => {
   let launches: number
   let sent: CoreToGateway[]
   let service: MobileService
+  let emit: (message: GatewayToCore) => void
+  let bridgeFeatures: string[] | null
+  let reject: Set<string>
+  // Pretend the commit reached the bridge but its answer was lost on the way back.
+  let holdCommit: boolean
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-mobile-service-'))
@@ -71,10 +76,26 @@ describe('MobileService', () => {
     replies = {}
     launches = 0
     sent = []
+    bridgeFeatures = null
+    reject = new Set()
+    holdCommit = false
+    let toCore: (message: GatewayToCore) => void = () => {}
     const launch: GatewayLauncher = (onMessage) => {
       launches += 1
+      toCore = onMessage
       setImmediate(() => onMessage({ type: 'listening', port: 7820 }))
-      return { send: (message) => sent.push(message), stop() {} }
+      // The gateway and a bridge that answers every prepare and commit, like the bundled link.
+      return {
+        send: (message) => {
+          sent.push(message)
+          if (message.type === 'bridge') bridgeFeatures = null
+          if (message.type !== 'bridgeNotify' || !bridgeFeatures?.includes('notify-v3')) return
+          if (holdCommit && message.phase === 'commit') return
+          const accepted = (message.notify ?? []).map((device) => device.id).filter((id) => !reject.has(id))
+          setImmediate(() => onMessage({ type: 'notifyStatus', phase: message.phase, version: message.version, accepted, rejected: [] }))
+        },
+        stop() {}
+      }
     }
     service = new MobileService(store, {
       dir: path.join(dir, 'mobile'), connections: () => [], changed() {}, launch,
@@ -84,6 +105,10 @@ describe('MobileService', () => {
       turnReply: (conversationId, turn) => replies[`${conversationId}/${turn.stageId}/${turn.id}`] ?? '',
       relay: { obtain: async () => '/bin/wireproxy', launch: () => ({ stop() {} }), probe: async () => null, port: async () => 40000 }
     })
+    emit = (message) => {
+      if (message.type === 'bridge') bridgeFeatures = message.state === 'connected' ? message.features ?? [] : null
+      toCore(message)
+    }
   })
 
   afterEach(() => {
@@ -168,8 +193,280 @@ describe('MobileService', () => {
     expect(bridges[0]).toMatch(/^ws:\/\/8\.159\.153\.95:7830\/v1\/phone\/[A-Za-z0-9_-]{22}$/)
     expect(service.status().bridge).toMatchObject({ address: '8.159.153.95', state: 'connecting' })
     await service.removeBridge()
-    expect(sent.at(-1)).toEqual({ type: 'bridge', bridge: null })
+    expect(sent.filter((message) => message.type === 'bridge').at(-1)).toEqual({ type: 'bridge', bridge: null })
     expect(service.status().bridge).toBeNull()
+  })
+
+  it('hands a phone\'s notice over only after that phone acknowledges, and never one phone\'s choice for another', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    const b = { id: 'E'.repeat(22), name: 'Phone B', platform: 'android' as const, publicKey: 'b'.repeat(43), access: 'view' as const, pairedAt: 2 }
+    store.add(a)
+    store.add(b)
+    await service.setBridge('8.159.153.95')
+    const lastNotify = () => sent.filter((message) => message.type === 'bridgeNotify').at(-1) as { notify: { id: string; url: string; recovery: boolean }[] | null; phase: string }
+    const prepare = () => sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare').at(-1) as { version: number; notify: { id: string }[] | null }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+    const acknowledge = async (deviceId: string) => {
+      await settle()
+      await service.ackOfflineAlerts(deviceId, prepare().version)
+      await settle()
+    }
+    // Before the bridge can take it, the phone keeps its own notice: no ownership until a commit.
+    expect(await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')).toMatchObject({ enabled: true, recovery: true, relay: false })
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    // The bridge says it takes handoffs: core validates every destination but installs none.
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await settle()
+    expect(lastNotify()).toMatchObject({ phase: 'prepare' })
+    expect(prepare().notify).toEqual([expect.objectContaining({ id: a.id, url: 'https://ntfy.sh/phone-a' })])
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    expect(sent.some((message) => message.type === 'bridgeNotify' && message.phase === 'commit')).toBe(false)
+    // Only the phone's own acknowledgement lets core commit its destination.
+    await acknowledge(a.id)
+    expect(store.device(a.id)!.notifyRelay).toBe(true)
+    expect(service.status().devices.find((each) => each.id === a.id)).toMatchObject({ offlineAlerts: true, offlineRecovery: true })
+    expect(lastNotify()).toMatchObject({ phase: 'commit' })
+    expect(lastNotify().notify).toEqual([expect.objectContaining({ id: a.id, url: 'https://ntfy.sh/phone-a', recovery: true })])
+    // B asks for no recovery; each phone has its own recipient, never the computer-wide topic.
+    await service.setOfflineAlerts(b.id, true, false, 'https://ntfy.sh/phone-b')
+    await acknowledge(b.id)
+    expect(store.device(b.id)!.notifyRelay).toBe(true)
+    expect(lastNotify().notify).toEqual([expect.objectContaining({ id: b.id, url: 'https://ntfy.sh/phone-b', recovery: false })])
+    expect(service.status().bridge).toMatchObject({ notify: true })
+    // A stopped asking: only A leaves the list; B's grant and choice are untouched.
+    expect(await service.setOfflineAlerts(a.id, false, false)).toMatchObject({ enabled: false, recovery: false, relay: false })
+    await settle()
+    expect(lastNotify().notify).toEqual([expect.objectContaining({ id: b.id, url: 'https://ntfy.sh/phone-b' })])
+    // A phone with no topic of its own keeps its local notice even when the bridge can push.
+    expect(await service.setOfflineAlerts(a.id, true, true, null)).toMatchObject({ enabled: true, relay: false })
+    await settle()
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    // Revoking B withdraws the last grant too.
+    service.revoke(b.id)
+    await settle()
+    expect(lastNotify()).toMatchObject({ phase: 'prepare' })
+    expect(lastNotify().notify).toBeNull()
+  })
+
+  it('keeps a phone local until it acknowledges, even if the bridge accepted its destination', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    store.add(a)
+    await service.setBridge('8.159.153.95')
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The bridge accepted it in the prepare; without the phone's ack it is not installed.
+    const prepares = sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare')
+    expect(prepares.at(-1)).toMatchObject({ notify: [expect.objectContaining({ id: a.id })] })
+    expect(sent.some((message) => message.type === 'bridgeNotify' && message.phase === 'commit')).toBe(false)
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    // The ack is idempotent once the bridge has installed it.
+    const version = (prepares.at(-1) as { version: number }).version
+    expect(await service.ackOfflineAlerts(a.id, version)).toMatchObject({ relay: true, state: 'owned' })
+    expect(await service.ackOfflineAlerts(a.id, version)).toMatchObject({ relay: true, state: 'owned' })
+  })
+
+  it('keeps a phone armed when its commit answer is lost and the bridge goes away', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    store.add(a)
+    await service.setBridge('8.159.153.95')
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const prepare = sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare').at(-1) as { version: number }
+    holdCommit = true
+    const ack = service.ackOfflineAlerts(a.id, prepare.version)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The commit was sent and may have installed the destination; only its answer is missing.
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    emit({ type: 'bridge', state: 'failed', error: 'reset' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // The phone must not resume its own notice while the bridge may hold the destination.
+    expect(await ack).toMatchObject({ relay: false, state: 'arming', pending: true })
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    // A reconnected bridge re-registers; the next acknowledgement installs it, once, and owns it.
+    holdCommit = false
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const next = (sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare').at(-1) as { version: number }).version
+    expect(next).toBeGreaterThan(prepare.version)
+    expect(await service.ackOfflineAlerts(a.id, next)).toMatchObject({ relay: true, state: 'owned', pending: false })
+    expect(sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'commit')).toHaveLength(2)
+  })
+
+  it('refuses a second phone on an equivalent topic, keeping the one that had it', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    const b = { id: 'E'.repeat(22), name: 'Phone B', platform: 'android' as const, publicKey: 'b'.repeat(43), access: 'view' as const, pairedAt: 2 }
+    store.add(a)
+    store.add(b)
+    await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/shared')
+    await expect(service.setOfflineAlerts(b.id, true, false, 'https://NTFY.sh/a/../shared')).rejects.toMatchObject({ reason: 'mobile-offline-topic-taken' })
+    expect(store.device(a.id)).toMatchObject({ offlineAlerts: true, notifyUrl: 'https://ntfy.sh/shared' })
+    expect(store.device(b.id)).toMatchObject({ offlineAlerts: false, notifyUrl: null })
+    await expect(service.setOfflineAlerts(b.id, true, false, 'ftp://ntfy.sh/shared')).rejects.toMatchObject({ reason: 'mobile-offline-topic-invalid' })
+  })
+
+  it('keeps a confirmed handoff when the control link merely blips, and re-registers it on return', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    store.add(a)
+    await service.setBridge('8.159.153.95')
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const version = (sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare').at(-1) as { version: number }).version
+    await service.ackOfflineAlerts(a.id, version)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(store.device(a.id)!.notifyRelay).toBe(true)
+    // A lost control connection does not take ownership back: the bridge may still post.
+    emit({ type: 'bridge', state: 'failed', error: 'reset' })
+    expect(store.device(a.id)!.notifyRelay).toBe(true)
+    const before = sent.filter((message) => message.type === 'bridgeNotify').length
+    // Back: core registers the standing request again without the phone asking.
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(store.device(a.id)!.notifyRelay).toBe(true)
+    expect(sent.filter((message) => message.type === 'bridgeNotify').length).toBeGreaterThan(before)
+  })
+
+  it('restores each phone\'s confirmed handoff after core starts again', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    store.add(a)
+    await service.setBridge('8.159.153.95')
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await service.ackOfflineAlerts(a.id, (sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare').at(-1) as { version: number }).version)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(store.device(a.id)!.notifyRelay).toBe(true)
+    service.stop()
+
+    const sentAgain: CoreToGateway[] = []
+    let toCore: (message: GatewayToCore) => void = () => {}
+    let features: string[] | null = null
+    const restarted = new MobileService(store, {
+      dir: path.join(dir, 'mobile'), connections: () => [], changed() {},
+      addresses: async () => ['192.168.1.2'],
+      launch: (onMessage) => {
+        toCore = onMessage
+        setImmediate(() => onMessage({ type: 'listening', port: 7820 }))
+        return {
+          send: (message) => {
+            sentAgain.push(message)
+            if (message.type === 'bridge') features = null
+            if (message.type !== 'bridgeNotify' || !features?.includes('notify-v3')) return
+            const accepted = (message.notify ?? []).map((device) => device.id)
+            setImmediate(() => onMessage({ type: 'notifyStatus', phase: message.phase, version: message.version, accepted, rejected: [] }))
+          },
+          stop() {}
+        }
+      },
+      relay: { obtain: async () => '/bin/wireproxy', launch: () => ({ stop() {} }), probe: async () => null, port: async () => 40000 }
+    })
+    try {
+      // The setting was on, so a cold start launches the gateway and registers the phone again.
+      await restarted.start('ws://127.0.0.1:1/?token=t')
+      await new Promise((resolve) => setImmediate(resolve))
+      features = ['notify-v3']
+      toCore({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(store.device(a.id)!.notifyRelay).toBe(true)
+      const commit = sentAgain.filter((message) => message.type === 'bridgeNotify').at(-1)
+      expect(commit).toMatchObject({ phase: 'commit', notify: [expect.objectContaining({ id: a.id, url: 'https://ntfy.sh/phone-a' })] })
+    } finally {
+      restarted.stop()
+    }
+  })
+
+  it('keeps a phone local when the bridge rejects its destination', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    store.add(a)
+    reject.add(a.id)
+    await service.setBridge('8.159.153.95')
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await service.ackOfflineAlerts(a.id, (sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare').at(-1) as { version: number }).version)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    expect(await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')).toMatchObject({ relay: false })
+  })
+
+  it('keeps a phone on its own notice when the bridge only knows an older handoff', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    store.add(a)
+    await service.setBridge('8.159.153.95')
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v2'] })
+    expect(await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')).toMatchObject({ relay: false })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    expect(service.status().bridge).toMatchObject({ notify: false })
+  })
+
+  it('confirms the withdrawal with the old bridge before letting go of it', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    store.add(a)
+    await service.setBridge('8.159.153.95')
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await service.ackOfflineAlerts(a.id, (sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare').at(-1) as { version: number }).version)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(store.device(a.id)!.notifyRelay).toBe(true)
+    await service.removeBridge()
+    expect(store.device(a.id)!.notifyRelay).toBe(false)
+    const withdraw = sent.findLastIndex((message) => message.type === 'bridgeNotify' && message.notify === null)
+    const detached = sent.findLastIndex((message) => message.type === 'bridge' && message.bridge === null)
+    // The commit that drops the phone reaches the gateway before the bridge connection is closed.
+    expect(withdraw).toBeGreaterThanOrEqual(0)
+    expect(detached).toBeGreaterThan(withdraw)
+  })
+
+  it('keeps the bridge configured when it cannot confirm it dropped the phones', async () => {
+    await service.start('ws://127.0.0.1:1/?token=t')
+    await service.setEnabled(true)
+    await new Promise((resolve) => setImmediate(resolve))
+    const a = { id: 'D'.repeat(22), name: 'Phone A', platform: 'android' as const, publicKey: 'a'.repeat(43), access: 'operate' as const, pairedAt: 1 }
+    store.add(a)
+    await service.setBridge('8.159.153.95')
+    emit({ type: 'bridge', state: 'connected', error: null, features: ['notify-v3'] })
+    await service.setOfflineAlerts(a.id, true, true, 'https://ntfy.sh/phone-a')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await service.ackOfflineAlerts(a.id, (sent.filter((message) => message.type === 'bridgeNotify' && message.phase === 'prepare').at(-1) as { version: number }).version)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(store.device(a.id)!.notifyRelay).toBe(true)
+    // The control link is gone: nothing can confirm the old bridge dropped this phone.
+    emit({ type: 'bridge', state: 'failed', error: 'reset' })
+    await expect(service.removeBridge()).rejects.toMatchObject({ reason: 'mobile-bridge-revoke-pending' })
+    expect(service.status().bridge).not.toBeNull()
+    // Turning the notice off says it could not be confirmed yet rather than claiming it is done.
+    expect(await service.setOfflineAlerts(a.id, false, false)).toMatchObject({ enabled: false, relay: false, pending: true })
   })
 
   it('pushes only that something happened, once, and only with an address set', () => {

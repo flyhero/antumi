@@ -32,6 +32,7 @@ import {
   type ChatReference,
   type MobileAccess,
   type MobileHello,
+  type MobileOfflineAlerts,
   type RpcMethod,
   type RpcParams,
   type RpcResult,
@@ -40,10 +41,12 @@ import {
   AGENT_KINDS, agentReadiness
 } from '@antumi/protocol'
 import { connectMobile, MobileConnectError, type MobileConnection, type MobileWelcome, type NoiseKeyPair } from '@antumi/protocol/mobile'
-import { t } from './i18n'
+import { clock, t } from './i18n'
 import { requestModelCatalog } from './model-catalog'
-import { androidNotices, backgroundService, scheduleLink } from './android-connection'
+import { androidNotices, backgroundService, computerNotices, networkChanges, networkNow, scheduleLink } from './android-connection'
 import { LiveListUpdates, routeNotification, samePairing, type ConversationNoticeTarget, type NotificationTarget } from './conversation-notifications'
+import { OfflineAlerts, type OfflineAlert } from './offline-alerts'
+import { migrateOfflinePreferences, offlinePreference } from './offline-preferences'
 import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
@@ -78,6 +81,15 @@ type State = {
   // What the user wrote in a chat and has not sent, by conversation, while the app runs.
   drafts: Record<string, Draft>
   deliveries: Record<string, ChatDelivery[]>
+  // The computer's own bridge pushes its offline notice, so this phone leaves that to it.
+  offlinePush: boolean
+  // This pairing's explicit handoff: `local` notifies here, `arming` has stopped the local notice
+  // while the bridge installs the destination, `owned` means the bridge delivers.
+  offlineRelay: 'local' | 'arming' | 'owned'
+  // The choice has not reached the computer's bridge yet.
+  offlinePending: boolean
+  // The computer's bridge can take a handoff at all, though this phone may not have agreed.
+  offlineAvailable: boolean
   // A short message for the user, shown once.
   notice: string | null
 }
@@ -85,7 +97,7 @@ type State = {
 export const useSession = create<State>()(() => ({
   ready: false,
   locked: false,
-  settings: { lock: false, backgroundConnection: false, conversationAlerts: false },
+  settings: { lock: false, backgroundConnection: false, conversationAlerts: false, offlineAlerts: false, offlineRecovery: false, offlinePushUrl: null, offlinePrefsMigrated: false },
   computers: [],
   current: null,
   status: 'idle',
@@ -98,6 +110,10 @@ export const useSession = create<State>()(() => ({
   usage: null,
   drafts: {},
   deliveries: {},
+  offlinePush: false,
+  offlineRelay: 'local',
+  offlinePending: false,
+  offlineAvailable: false,
   notice: null
 }))
 
@@ -130,6 +146,114 @@ let routeTarget: NotificationTarget | null = null
 let pushRevocation = 0
 let resolvingTarget: NotificationTarget | null = null
 const forgetting = new Set<string>()
+let offlineTimer: (() => void) | undefined
+
+// The arming handoff this phone already acknowledged, so a repeated notification or reconnect does
+// not send a second ack for the same version. Cleared when the link changes.
+let acknowledged: { computer: string; version: number } | null = null
+
+// One notice per outage, after the computer stays gone past the grace; and a recovery only after
+// one was shown. The phone's own network loss pauses the judgement (offline-alerts.ts).
+const offline = new OfflineAlerts((alert) => offlineAlert(alert))
+
+function clearOfflineTimer(): void {
+  offlineTimer?.()
+  offlineTimer = undefined
+}
+
+function offlineAlert(alert: OfflineAlert): void {
+  const computer = computerOf()
+  if (!computer) return
+  if (alert.kind === 'online') {
+    computerNotices.show(computer.key, computer.name, t('offlineNoticeRecovered'))
+    void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, offlineNotifiedAt: null } : each)).catch(() => {})
+    return
+  }
+  const key = computer.key
+  // Only a notice the system actually took counts as told; a denied permission or a closed channel
+  // leaves the outage owed, not falsely reported.
+  void computerNotices.show(key, computer.name, t('offlineNoticeBody', { when: clock(alert.lastOnlineAt) })).then((shown) => {
+    if (!shown) {
+      offline.deliveryFailed()
+      return
+    }
+    if (computerOf()?.key !== key) return
+    void updateComputers((computers) => computers.map((each) => each.key === key ? { ...each, offlineNotifiedAt: Date.now() } : each)).catch(() => {})
+  })
+}
+
+function scheduleOfflineCheck(): void {
+  clearOfflineTimer()
+  if (!canCheckOffline()) return
+  const wait = offline.nextCheckIn(Date.now())
+  if (wait === null) return
+  // Switching computers or reconnecting invalidates a countdown that belongs to the old link.
+  const owner = generation
+  const key = useSession.getState().current
+  offlineTimer = scheduleLink(() => {
+    offlineTimer = undefined
+    if (owner !== generation || useSession.getState().current !== key || !canCheckOffline()) return
+    if (offline.check(Date.now())) clearOfflineTimer()
+    else scheduleOfflineCheck()
+  }, wait)
+}
+
+function canCheckOffline(): boolean {
+  const state = useSession.getState()
+  const computer = computerOf(state)
+  return Boolean(computer && !computer.paused && !computer.forgetPending &&
+    state.status !== 'disconnected' && state.status !== 'revoked' && mayConnect())
+}
+
+// This pairing's choice, and whether its bridge owns the notice. Called on connect and after each
+// change. `arming` also stops the local notice: the phone persisted that the handoff is under way,
+// and two notices for one outage are worse than a late one.
+function applyOfflineSettings(at = Date.now()): void {
+  const state = useSession.getState()
+  const computer = computerOf(state)
+  const preference = offlinePreference(computer)
+  offline.configure(preference.alerts, preference.recovery, at)
+  offline.relay(computer?.offlineRelay != null, at)
+  // The persisted handoff is what this pairing last confirmed; show it until a newer snapshot says
+  // otherwise, so a cold start never reads as local while the bridge is still delivering.
+  useSession.setState({
+    offlineRelay: computer?.offlineRelay?.state ?? 'local',
+    offlinePush: computer?.offlineRelay?.state === 'owned',
+    offlinePending: Boolean(computer?.offlinePending)
+  })
+  scheduleOfflineCheck()
+}
+
+// A link that ended or failed to open: the computer is unreachable from now until it answers again.
+function markUnreachable(): void {
+  const computer = computerOf()
+  if (!computer || computer.paused) return
+  const owner = generation
+  offline.disconnectedAt(Date.now(), computer.lastOnlineAt ?? null)
+  scheduleOfflineCheck()
+  void networkNow().then((available) => {
+    if (available !== false || owner !== generation || computerOf()?.key !== computer.key) return
+    offline.networkChanged(false, Date.now())
+    scheduleOfflineCheck()
+  })
+}
+
+function networkChanged(available: boolean): void {
+  offline.networkChanged(available, Date.now())
+  if (!canCheckOffline()) offline.suspend()
+  if (!available) {
+    clearOfflineTimer()
+    return
+  }
+  const state = useSession.getState()
+  if (state.status === 'online' && connection) probe(connection)
+  else if (state.status === 'offline' || state.status === 'idle') resumeLink()
+  scheduleOfflineCheck()
+}
+
+function refreshNetwork(): void {
+  void networkNow().then((available) => { if (available !== null) networkChanged(available) })
+}
 
 function hello(): MobileHello {
   return {
@@ -175,15 +299,27 @@ async function updateComputers(change: (computers: Computer[]) => Computer[]): P
 
 export async function boot(): Promise<void> {
   key = await phoneKey()
-  const [computers, settings] = await Promise.all([loadComputers(), loadSettings()])
+  const [loadedComputers, loadedSettings] = await Promise.all([loadComputers(), loadSettings()])
+  // The old build kept one global offline choice; give it once to the pairing it last applied to.
+  const migration = migrateOfflinePreferences(loadedComputers, loadedSettings)
+  const settings = migration.migrated ? { ...loadedSettings, offlinePrefsMigrated: true } : loadedSettings
+  const computers = migration.computers
+  if (migration.migrated) {
+    await Promise.all([saveComputers(computers), saveSettings(settings)]).catch(() => {})
+  }
   useSession.setState({ computers, settings, locked: settings.lock, ready: true })
-  backgroundService.listen(({ type, owner }) => {
+  refreshNetwork()
+  // The system's own network callback, so a lost network pauses the countdown at once even without
+  // the background service.
+  networkChanges.listen((available) => networkChanged(available))
+  backgroundService.listen(({ type, owner, available }) => {
     if (service?.owner !== owner || service.computer !== useSession.getState().current) return
     if (type === 'started') {
       service.cancelStart()
       useSession.setState({ backgroundState: 'running' })
       resumeLink()
     } else if (type === 'network') {
+      if (typeof available === 'boolean') networkChanged(available)
       if (useSession.getState().backgroundState === 'running') resumeLink()
     } else {
       stopBackground(type === 'failed' ? 'failed' : 'stopped')
@@ -195,6 +331,7 @@ export async function boot(): Promise<void> {
       if (backgroundAt !== null && useSession.getState().settings.lock && Date.now() - backgroundAt > 60_000) useSession.setState({ locked: true })
       backgroundAt = null
       startBackgroundConnection()
+      refreshNetwork()
       resumeLink()
     } else {
       backgroundAt ??= Date.now()
@@ -204,12 +341,19 @@ export async function boot(): Promise<void> {
   const first = computers[0]
   if (!first) return
   if (first.paused) {
+    clearOfflineTimer()
+    offline.reset()
     useSession.setState({ current: first.key, status: first.paused })
+    applyOfflineSettings()
+    // A notice sent before the app closed is not sent again; only its recovery can follow.
+    restoreOfflineMarker(first)
     if (first.paused === 'disconnected') await showCached(first.key, generation)
   } else if (mayConnect()) {
     void connectComputer(first, false)
   } else {
     useSession.setState({ current: first.key })
+    applyOfflineSettings()
+    restoreOfflineMarker(first)
     await showCached(first.key, generation)
   }
 }
@@ -222,6 +366,10 @@ export function openComputer(computerKey: string): boolean {
   return true
 }
 
+function restoreOfflineMarker(computer: Computer | null): void {
+  if (computer?.offlineNotifiedAt != null) offline.restore(true, computer.lastOnlineAt ?? null)
+}
+
 export function unlock(): void {
   useSession.setState({ locked: false })
 }
@@ -229,6 +377,187 @@ export function unlock(): void {
 export async function setConversationAlerts(enabled: boolean): Promise<void> {
   if (!enabled) clearConversationNotices()
   await updateSettings({ conversationAlerts: enabled }).catch(() => say(t('settingsSaveFailed')))
+}
+
+// This pairing's offline notices. Core keeps the choice per device, so its bridge can push while
+// the computer itself is unreachable. Another computer's choice is never sent here.
+export async function setOfflineAlerts(enabled: boolean): Promise<void> {
+  const computer = computerOf()
+  if (!computer) return
+  const recovery = enabled ? computer.offlineRecovery ?? false : false
+  await updateComputer(computer.key, (each) => ({ ...each, offlineAlerts: enabled, offlineRecovery: recovery }))
+    .catch(() => say(t('settingsSaveFailed')))
+  if (!enabled) {
+    clearOfflineTimer()
+    computerNotices.clear(computer.key)
+    if (computer.offlineRelay == null) clearStoredOfflineMarker(computer.key)
+  }
+  applyOfflineSettings()
+  await syncOfflineAlerts()
+}
+
+export async function setOfflineRecovery(enabled: boolean): Promise<void> {
+  const computer = computerOf()
+  if (!computer) return
+  await updateComputer(computer.key, (each) => ({ ...each, offlineRecovery: enabled }))
+    .catch(() => say(t('settingsSaveFailed')))
+  applyOfflineSettings()
+  await syncOfflineAlerts()
+}
+
+// This pairing's own topic for the notice a bridge pushes; null keeps the local notice.
+export async function setOfflinePushUrl(url: string | null): Promise<void> {
+  const computer = computerOf()
+  if (!computer) return
+  await updateComputer(computer.key, (each) => ({ ...each, offlinePushUrl: url }))
+    .catch(() => say(t('settingsSaveFailed')))
+  await syncOfflineAlerts()
+}
+
+async function updateComputer(computerKey: string, change: (computer: Computer) => Computer): Promise<void> {
+  await updateComputers((computers) => computers.map((each) => each.key === computerKey ? change(each) : each))
+}
+
+async function syncOfflineAlerts(): Promise<void> {
+  const link = connection
+  const computer = computerOf()
+  if (!computer) return
+  if (!link) {
+    // Edited while disconnected: show it as waiting to sync, not as if the computer has it.
+    await updateComputer(computer.key, (each) => ({ ...each, offlinePending: true })).catch(() => {})
+    useSession.setState({ offlinePending: true })
+    return
+  }
+  const preference = offlinePreference(computer)
+  try {
+    const result = await link.call('mobile.setOfflineAlerts', {
+      enabled: preference.alerts, recovery: preference.recovery, url: preference.url,
+      ...(computer.forgetPending ? { withdraw: true } : {})
+    })
+    if (connection !== link || useSession.getState().current !== computer.key) return
+    await applyOfflineState(computer.key, result)
+    // Forgetting waits for the bridge to confirm it dropped this phone before the pairing goes.
+    if (computer.forgetPending) {
+      if (result.pending === false) await finishForget(computer.key)
+      return
+    }
+    if (result.state === 'arming' && result.version != null) await acknowledgeHandoff(link, computer.key, result.version)
+  } catch (error) {
+    if (connection !== link || useSession.getState().current !== computer.key) return
+    await updateComputer(computer.key, (each) => ({ ...each, offlinePending: true })).catch(() => {})
+    useSession.setState({ offlinePending: true })
+    if (error instanceof RpcError && error.reason === 'mobile-offline-topic-taken') say(t('offlineTopicTaken'))
+    else if (error instanceof RpcError && error.reason === 'mobile-offline-topic-invalid') say(t('offlinePushUrlInvalid'))
+  }
+}
+
+// Persist the explicit handoff this phone was told, by the version that names it. A late answer or
+// an older welcome can never take a confirmed ownership back, and an absent snapshot never
+// overrides it at all. Returns nothing: the caller re-reads the state.
+async function applyOfflineState(computerKey: string, snapshot: MobileOfflineAlerts): Promise<void> {
+  const computer = useSession.getState().computers.find((each) => each.key === computerKey)
+  if (!computer) return
+  const persisted = computer.offlineVersion ?? -1
+  const previous = computer.offlineRelay?.state ?? 'local'
+  const version = snapshot.version
+  if (version != null && version < persisted) return
+  // What this version finally settled on. An ownership recorded while still pending was never
+  // confirmed for its version, so a refusal at that same version may still take it back; a
+  // confirmed ownership is terminal and survives any later same-version answer.
+  const settled = version != null && version === persisted
+    ? computer.offlineOutcome ?? (previous === 'owned' && computer.offlinePending !== true ? 'owned' : undefined)
+    : undefined
+  let state: 'local' | 'arming' | 'owned'
+  if (version == null) {
+    // A core from before the explicit handoff: a relay flag is the whole of it, and a missing one
+    // must not take a confirmed ownership away.
+    state = snapshot.relay ? 'owned' : previous
+  } else if (settled != null) {
+    // Same version, already settled: only an echo of that outcome applies. A late pending, arming
+    // or the other terminal state cannot reverse it.
+    state = snapshot.state === settled ? settled : previous
+  } else {
+    state = snapshot.state ?? (snapshot.relay ? 'owned' : version > persisted ? 'local' : previous)
+    // At the same version an older stable ownership stays silent until a real refusal arrives. A
+    // provisional ownership (still pending) was never confirmed for this version, so an explicit
+    // local now is that refusal rather than an older answer taking something delivered away.
+    if (version === persisted && previous === 'owned' && state !== 'owned' &&
+      !(snapshot.state === 'local' && computer.offlinePending === true)) state = 'owned'
+  }
+  // Record the version's terminal outcome: a confirmed owned, or an explicit local that arrived
+  // after this phone was already arming or owned. A local first seen at a fresh version is only
+  // provisional (the bridge has not answered yet) and stays open for the arming that follows.
+  const outcome = version == null ? computer.offlineOutcome
+    : version > persisted
+      ? snapshot.state === 'owned' && snapshot.pending !== true ? 'owned' : undefined
+      : settled ?? (
+        snapshot.state === 'owned' && snapshot.pending !== true && state === 'owned' ? 'owned'
+          : snapshot.state === 'local' && previous !== 'local' ? 'local' : undefined)
+  const offlineVersion = Math.max(persisted, version ?? persisted)
+  const relay = state === 'local' ? null : { state, version: Math.max(0, offlineVersion) }
+  const pending = Boolean(snapshot.pending)
+  const changed = state !== previous || offlineVersion !== persisted ||
+    Boolean(computer.offlinePending) !== pending || outcome !== computer.offlineOutcome
+  if (changed) {
+    await updateComputer(computerKey, (each) => ({ ...each, offlineRelay: relay, offlineVersion, offlinePending: pending, offlineOutcome: outcome })).catch(() => {})
+  }
+  if (useSession.getState().current !== computerKey) return
+  useSession.setState({
+    offlinePush: state === 'owned', offlineRelay: state, offlinePending: pending,
+    ...(snapshot.available != null ? { offlineAvailable: snapshot.available } : {})
+  })
+  offline.relay(state !== 'local')
+  scheduleOfflineCheck()
+}
+
+async function acknowledgeHandoff(link: MobileConnection, computerKey: string, version: number): Promise<void> {
+  if (acknowledged?.computer === computerKey && acknowledged.version === version) return
+  acknowledged = { computer: computerKey, version }
+  try {
+    const result = await link.call('mobile.ackOfflineAlerts', { version })
+    if (connection !== link || useSession.getState().current !== computerKey) return
+    await applyOfflineState(computerKey, result)
+  } catch {
+    // A core that predates the ack keeps its own answer; the next connect asks again.
+    if (acknowledged?.version === version) acknowledged = null
+  }
+}
+
+// The bridge confirmed it dropped this phone: the pairing the user asked to forget can go.
+async function finishForget(computerKey: string): Promise<void> {
+  const current = useSession.getState().current === computerKey
+  if (pairing?.computer === computerKey) pairing.cancel()
+  // Keep the old transport only long enough to unregister UnifiedPush on the computer.
+  const link = current ? detachLink() : null
+  const closed = link ? unregisterPush(link).finally(() => link.close()) : undefined
+  void closed?.catch(() => {})
+  try {
+    clearConversationNotices(computerKey)
+    computerNotices.clear(computerKey)
+    if (current) {
+      clearOfflineTimer()
+      offline.reset()
+      stopBackground()
+      useSession.setState({
+        current: null, status: 'idle', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null,
+        drafts: {}, deliveries: {}, offlinePush: false, offlineRelay: 'local', offlinePending: false, offlineAvailable: false
+      })
+    }
+    const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
+    try {
+      forgetPush(computerKey)
+      dropCache(computerKey)
+    } finally {
+      await saved
+    }
+  } finally {
+    await closed
+  }
+}
+
+// The stored marker only says an outage was told of; it goes when that outage is over.
+function clearStoredOfflineMarker(key: string): void {
+  void updateComputers((computers) => computers.map((each) => each.key === key && each.offlineNotifiedAt != null ? { ...each, offlineNotifiedAt: null } : each)).catch(() => {})
 }
 
 function clearConversationNotices(computer?: string, conversation?: string): void {
@@ -417,9 +746,23 @@ function probe(link: MobileConnection): void {
     if (connection !== link) return
     probing = null
     clearProbe()
-    if (answered) scheduleProbe(link)
-    else link.close()
+    if (answered) {
+      touchOnline(link)
+      scheduleProbe(link)
+    } else link.close()
   })
+}
+
+// A successful authentication or probe: the freshest "last online" for the notice's text.
+let lastOnlineWrite = 0
+function touchOnline(link: MobileConnection): void {
+  if (connection !== link) return
+  const now = Date.now()
+  if (now - lastOnlineWrite < 60_000) return
+  lastOnlineWrite = now
+  const computer = computerOf()
+  if (!computer) return
+  void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, lastOnlineAt: now } : each)).catch(() => {})
 }
 
 function scheduleProbe(link: MobileConnection): void {
@@ -468,6 +811,9 @@ function closeLink(): void {
 
 function suspendLink(): void {
   clearRetry()
+  // The app left the foreground without a background connection: nothing is owed for that.
+  clearOfflineTimer()
+  offline.suspend()
   if (!connection && !handshake) return
   closeLink()
   useSession.setState({ status: 'offline' })
@@ -476,12 +822,17 @@ function suspendLink(): void {
 export async function disconnect(): Promise<void> {
   pairing?.cancel()
   const computer = computerOf()
-  if (computer) clearConversationNotices(computer.key)
+  if (computer) {
+    clearConversationNotices(computer.key)
+    computerNotices.clear(computer.key)
+  }
+  clearOfflineTimer()
+  offline.reset()
   closeLink()
   stopBackground()
   if (!computer || computer.paused === 'revoked') return
-  useSession.setState({ status: 'disconnected', welcome: null, usage: null })
-  await updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, paused: 'disconnected' } : each))
+  useSession.setState({ status: 'disconnected', welcome: null, usage: null, offlinePush: false, offlineRelay: 'local', offlinePending: false })
+  await updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, paused: 'disconnected', offlineNotifiedAt: null } : each))
     .catch(() => say(t('settingsSaveFailed')))
 }
 
@@ -515,19 +866,33 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
   const computerKey = computer.key
   const switching = useSession.getState().current !== computerKey
   const previous = useSession.getState().current
-  if (switching && previous) clearConversationNotices(previous)
+  if (switching && previous) {
+    clearConversationNotices(previous)
+    computerNotices.clear(previous)
+  }
+  if (switching) {
+    clearOfflineTimer()
+    offline.reset()
+    // The marker belongs to this computer, not the one just left: a notice it already showed is
+    // not shown again, and its relay ownership comes only from this computer's own handshake.
+    if (computer.offlineNotifiedAt != null) offline.restore(true, computer.lastOnlineAt ?? null)
+  }
   closeLink()
   const owner = generation
   const abort = new AbortController()
   handshake = abort
   if (switching || explicit) attempt = 0
   if (switching) stopBackground()
-  useSession.setState({ current: computerKey, status: 'connecting', ...(switching ? { welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} } : {}) })
+  useSession.setState({ current: computerKey, status: 'connecting', ...(switching ? { welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {}, offlinePush: false, offlineRelay: 'local', offlinePending: false, offlineAvailable: false } : {}) })
   if (switching || explicit) startBackgroundConnection()
   if (switching) {
     watched.clear()
     opened.length = 0
   }
+  // The persisted handoff applies while the handshake runs too, so a cold start during the same
+  // outage neither shows a local notice nor loses the relay's ownership.
+  applyOfflineSettings()
+  restoreOfflineMarker(computer)
   try {
     if (switching) await showCached(computerKey, owner)
     if (generation !== owner) return
@@ -546,18 +911,22 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
       return
     }
     useSession.setState({ status: 'offline' })
+    markUnreachable()
     retryLater(computerKey)
   }
 }
 
 function revoked(computerKey: string): void {
   clearConversationNotices(computerKey)
+  computerNotices.clear(computerKey)
+  clearOfflineTimer()
+  offline.reset()
   closeLink()
   stopBackground()
   dropCache(computerKey)
   forgetPush(computerKey)
-  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
-  void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
+  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {}, offlinePush: false, offlineRelay: 'local', offlinePending: false, offlineAvailable: false })
+  void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked', offlineNotifiedAt: null, offlineRelay: null, offlineOutcome: undefined } : each)).catch(() => {})
 }
 
 async function connected(link: MobileConnection, computer: Computer): Promise<void> {
@@ -568,6 +937,47 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   taskUpdates = tasks
   attempt = 0
   const { welcome } = link
+  // Back in touch: any outage notice this phone showed is replaced by its recovery (if asked), and
+  // the explicit handoff this pairing persisted is re-applied before anything judges an outage.
+  computerNotices.clear(computer.key)
+  const preference = offlinePreference(computerOf())
+  offline.configure(preference.alerts, preference.recovery)
+  offline.relay(computerOf()?.offlineRelay != null)
+  acknowledged = null
+  // The welcome is one snapshot among several; a stale one must not undo a confirmed ownership,
+  // and an absent one leaves the persisted state alone. The notification and each answer carry the
+  // same version, so whichever arrives first wins.
+  // A welcome only confirms a handoff the bridge installed. Its relay=false is the gateway's view
+  // of an earlier answer, not proof that this phone was dropped: a commit may already be installed
+  // while its confirmation is missing. Only the explicit offlineAlerts answer or notification (which
+  // carries `state`) may take the phone back to its own notice.
+  if (welcome.offlineState?.relay) {
+    await applyOfflineState(computer.key, {
+      enabled: preference.alerts, recovery: preference.recovery, relay: true,
+      version: welcome.offlineState.version, available: welcome.offlineState.available
+    })
+  } else if (welcome.offlinePush) {
+    await applyOfflineState(computer.key, {
+      enabled: preference.alerts, recovery: welcome.offlinePush.recovery, relay: true,
+      state: 'owned', version: welcome.offlinePush.version
+    })
+  }
+  if (connection !== link || useSession.getState().current !== computer.key) return
+  const wasReported = offline.connectedAt(Date.now())
+  clearOfflineTimer()
+  // Back in touch: the outage that was told of is over, whether or not a recovery is shown.
+  if (wasReported) clearStoredOfflineMarker(computer.key)
+  // This moment is a successful authentication, the freshest "last online" there is.
+  void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, lastOnlineAt: Date.now() } : each)).catch(() => {})
+  link.on('mobile.offlineAlerts', (alerts) => {
+    if (connection !== link) return
+    void applyOfflineState(computer.key, alerts).then(() => {
+      if (connection !== link || useSession.getState().current !== computer.key) return
+      // Arming is the phone's promise to stop its own notice and acknowledge; only its own ack lets
+      // core commit the destination.
+      if (alerts.state === 'arming' && alerts.version != null) void acknowledgeHandoff(link, computer.key, alerts.version)
+    })
+  })
   const hosts = [...new Set([...(welcome.hosts ?? []), ...computer.hosts])].slice(0, 16)
   // A computer that says which bridges it has is believed: one it left would only fail.
   const bridges = welcome.bridges ?? computer.bridges
@@ -659,11 +1069,13 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
       return
     }
     useSession.setState({ status: 'offline' })
-    void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, lastOnlineAt: Date.now() } : each)).catch(() => {})
+    // `lastOnlineAt` stays at the last authentication or probe that succeeded, not this moment.
+    markUnreachable()
     retryLater(computer.key)
   })
   useSession.setState({ status: 'online', welcome })
   link.startReceiving()
+  if (welcome.features.includes('mobile-offline-alerts')) void syncOfflineAlerts()
   scheduleProbe(link)
   void syncPush(link, computer, true, () => connection === link).catch(() => {})
   await refresh()
@@ -883,6 +1295,7 @@ async function call<M extends RpcMethod>(method: M, params: RpcParams<M>): Promi
   }
   try {
     const result = await link.call(method, params)
+    if (connection === link) touchOnline(link)
     return connection === link ? result : null
   } catch (error) {
     if (connection === link) say(failure(error))
@@ -1261,16 +1674,22 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     }
     pairing = null
     clearConversationNotices()
+    const previousKey = useSession.getState().current
+    if (previousKey) computerNotices.clear(previousKey)
+    clearOfflineTimer()
+    offline.reset()
     closeLink()
     stopBackground()
     const computer: Computer = {
       key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
-      access: link.welcome.access, pairedAt: Date.now(), lastOnlineAt: Date.now()
+      access: link.welcome.access, pairedAt: Date.now(), lastOnlineAt: Date.now(),
+      // A new pairing starts with its own notice choices; no other computer's topic follows it.
+      offlineAlerts: false, offlineRecovery: false, offlinePushUrl: null, offlineRelay: null, offlineVersion: 0, offlinePending: false, offlineOutcome: undefined
     }
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0
-    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {}, offlinePush: false, offlineRelay: 'local', offlinePending: false, offlineAvailable: false })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
     else {
@@ -1302,34 +1721,52 @@ async function unregisterPush(link: MobileConnection): Promise<void> {
 }
 
 export async function forget(computerKey: string): Promise<void> {
-  if (forgetting.has(computerKey)) return
+  const state = useSession.getState()
+  const target = state.computers.find((each) => each.key === computerKey)
+  if (!target || forgetting.has(computerKey)) return
   forgetting.add(computerKey)
-  const current = useSession.getState().current === computerKey
-  if (pairing?.computer === computerKey) pairing.cancel()
-  // Keep the old transport only long enough to unregister on the computer.
-  const link = current ? detachLink() : null
-  const closed = link ? unregisterPush(link).finally(() => link.close()) : undefined
-  // Closing can finish before the queued write. Observe failures until the final await.
-  void closed?.catch(() => {})
   try {
-    clearConversationNotices(computerKey)
-    if (current) {
-      stopBackground()
-      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+    const link = state.current === computerKey && state.status === 'online' ? connection : null
+    // Withdraw this pairing's bridge delivery first and wait for the bridge to confirm it. Only then
+    // may the pairing go: a bridge that still holds its topic would post a false outage after it is
+    // gone from here. A retained pairing may still be waiting on an earlier withdrawal.
+    const mayRelay = target.forgetPending || target.offlineRelay != null || Boolean(target.offlineAlerts && target.offlinePushUrl)
+    let confirmed = !mayRelay
+    if (link && mayRelay) {
+      try {
+        const result = await link.call('mobile.setOfflineAlerts', { enabled: false, recovery: false, url: null, withdraw: true })
+        confirmed = result.pending === false
+      } catch {
+        confirmed = false
+      }
+      if (connection !== link) confirmed = false
     }
-    const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
-    try {
-      forgetPush(computerKey)
-      dropCache(computerKey)
-    } finally {
-      await saved
+    if (confirmed) {
+      await finishForget(computerKey)
+      return
+    }
+    // Keep the pairing, unseen, until a connection can confirm the withdrawal; the phone's own
+    // notice is already off and no new one is started here.
+    clearConversationNotices(computerKey)
+    computerNotices.clear(computerKey)
+    if (pairing?.computer === computerKey) pairing?.cancel()
+    dropCache(computerKey)
+    await updateComputer(computerKey, (each) => ({
+      ...each, offlineAlerts: false, offlineRecovery: false, offlinePushUrl: null, offlineRelay: null,
+      offlinePending: false, offlineOutcome: undefined, forgetPending: true
+    })).catch(() => {})
+    if (useSession.getState().current === computerKey) {
+      clearOfflineTimer()
+      offline.reset()
+      closeLink()
+      stopBackground()
+      useSession.setState({
+        status: 'disconnected', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {},
+        deliveries: {}, offlinePush: false, offlineRelay: 'local', offlinePending: false, offlineAvailable: false
+      })
     }
   } finally {
-    try {
-      await closed
-    } finally {
-      forgetting.delete(computerKey)
-    }
+    forgetting.delete(computerKey)
   }
 }
 

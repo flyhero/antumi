@@ -27,7 +27,11 @@ export const MobileDevice = z.object({
   lastSeenAt: z.number().nullable(),
   online: z.boolean(),
   // Whether the phone gave its own push endpoint. Absent from an older core.
-  push: z.boolean().optional()
+  push: z.boolean().optional(),
+  // This phone's own computer-offline notices, and whether the bridge pushes them; absent from an
+  // older core.
+  offlineAlerts: z.boolean().optional(),
+  offlineRecovery: z.boolean().optional()
 })
 export type MobileDevice = z.infer<typeof MobileDevice>
 
@@ -52,7 +56,17 @@ export const MobileBridge = z.object({
   // host:port, as the user gave it.
   address: z.string(),
   state: MobileBridgeState,
-  error: z.string().nullable()
+  error: z.string().nullable(),
+  // The bridge accepts offline notices from an administrator-approved source, so a phone may hand
+  // its notice over. Absent from an older bridge.
+  notify: z.boolean().optional(),
+  // Why the bridge cannot push, when it cannot: `no-tls` means the control link is not a verified
+  // encrypted one (the operator must place a TLS proxy in front, or explicitly trust a local one),
+  // `no-destination` means no outbound host was approved. Absent when there is nothing to explain.
+  notifyReason: z.enum(['no-tls', 'no-destination']).optional(),
+  // A changed notice setting is not yet with the bridge (it is not connected or still handshaking);
+  // shown as pending.
+  pending: z.boolean().optional()
 })
 export type MobileBridge = z.infer<typeof MobileBridge>
 
@@ -99,6 +113,34 @@ export const MobileStatus = z.object({
 })
 export type MobileStatus = z.infer<typeof MobileStatus>
 
+// Whether this phone wants a system notice when its computer stays unreachable, and one when it
+// comes back. Kept on the device row in core so a bridge can push while the computer is offline.
+//
+// `state` is the explicit handoff, so the phone and the bridge never each infer that they may post:
+// `local` is the phone's own notice, `arming` means the phone has taken itself out of the way and is
+// waiting for the bridge to install the destination, and `owned` means the bridge is delivering.
+// `relay` stays true only for `owned`; an older phone that does not read `state` therefore keeps
+// its own notice while the handoff is still arming.
+export const MobileOfflineRelayState = z.enum(['local', 'arming', 'owned'])
+export type MobileOfflineRelayState = z.infer<typeof MobileOfflineRelayState>
+export const MobileOfflineAlerts = z.object({
+  enabled: z.boolean(),
+  recovery: z.boolean(),
+  // Whether the computer's bridge will push this notice instead of the phone's own link. Absent
+  // from a core or bridge that cannot.
+  relay: z.boolean().optional(),
+  // The explicit handoff state; absent from a core that predates it.
+  state: MobileOfflineRelayState.optional(),
+  // Whether the bridge can push at all, even before this phone agrees to hand its notice over.
+  available: z.boolean().optional(),
+  // This phone's choice is not with the bridge yet (it is unreachable, or the handoff is still
+  // arming). The phone shows it as waiting to sync rather than claiming it is done.
+  pending: z.boolean().optional(),
+  // Grows with every change to the handoff, so a phone can tell a newer answer from an older one.
+  version: z.number().int().nonnegative().optional()
+})
+export type MobileOfflineAlerts = z.infer<typeof MobileOfflineAlerts>
+
 export const MobilePort = z.number().int().min(1024).max(65535)
 export const MobilePushUrl = z.string().trim().url().max(500).refine((url) => /^https?:\/\//i.test(url), 'http or https only')
 
@@ -135,13 +177,17 @@ export const MobileExtraHost = z.string().trim().refine((host) => HOST_NAME.test
 export const MOBILE_EXTRA_HOSTS_MAX = 8
 
 export const MOBILE_BRIDGE_DEFAULT_PORT = 7830
-// A bridge's host, with its port when not the default.
+// A bridge's host, with its port when not the default. `wss://` names a TLS reverse proxy in front
+// of the bridge; plain `ws://` is refused, as the bridge only trusts a confidential control link
+// with a push address.
 export const MobileBridgeAddress = z.string().trim().refine((address) => {
-  const match = /^(.+?)(?::(\d{1,5}))?$/.exec(address)
+  const rest = address.replace(/^wss:\/\//i, '')
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(rest)) return false
+  const match = /^(.+?)(?::(\d{1,5}))?$/.exec(rest)
   const host = match?.[1] ?? ''
   const port = match?.[2] === undefined ? MOBILE_BRIDGE_DEFAULT_PORT : Number(match[2])
   return MobileExtraHost.safeParse(host).success && !host.includes(':') && port >= 1 && port <= 65535
-}, 'a host name or an IPv4 address, with :port if not 7830')
+}, 'a host name or IPv4 address, with :port if not 7830; wss:// when a TLS proxy is in front')
 
 export const MOBILE_RELAY_DEFAULT_PORT = 51820
 export const MobileRelayServer = z.object({
@@ -268,7 +314,16 @@ export const MobileControl = z.union([
     // Where the computer can be reached now, for the phone to keep: its addresses change.
     hosts: z.array(z.string()).max(16).optional(),
     // The bridges the computer is reachable through now; a phone keeps no others.
-    bridges: z.array(z.string()).max(4).optional()
+    bridges: z.array(z.string()).max(4).optional(),
+    // This computer's bridge can push when the computer goes offline, so the phone leaves that
+    // notice to it rather than showing its own. Present only when the relay is ready and this
+    // phone agreed to the handoff; `version` orders changes. Kept for older phones: presence still
+    // means "owned".
+    offlinePush: z.object({ recovery: z.boolean(), version: z.number().int().nonnegative().optional() }).optional(),
+    // The same handoff as an explicit snapshot, including a withdrawal (`relay: false`). A new
+    // phone uses the version to ignore a stale welcome; an absent snapshot never overrides a
+    // previously confirmed state.
+    offlineState: z.object({ relay: z.boolean(), version: z.number().int().nonnegative(), available: z.boolean().optional() }).optional()
   }),
   z.object({ type: z.literal('closing'), reason: z.enum(['revoked', 'shutdown', 'replaced', 'error']).catch('error') })
 ])

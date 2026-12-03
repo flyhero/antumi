@@ -72,9 +72,9 @@ describe('pairing codes', () => {
     expect(decodeChatLink(encodePairingCode({ v: MOBILE_PROTOCOL_VERSION, name: 'S', key: 'k', pairing: 'p', psk: 'x', port: 1, hosts: [] }))).toBeNull()
   })
 
-  it('takes a bridge as a host, with a port when not the default, and nothing more', () => {
-    for (const address of ['8.159.153.95', 'relay.example.com:443', 'my-box:7830']) expect(MobileBridgeAddress.safeParse(address).success, address).toBe(true)
-    for (const address of ['ws://8.8.8.8', '8.8.8.8:99999', 'fd00::2', 'host:', '']) expect(MobileBridgeAddress.safeParse(address).success, address).toBe(false)
+  it('takes a bridge as a host, with a port when not the default, or as a TLS proxy address', () => {
+    for (const address of ['8.159.153.95', 'relay.example.com:443', 'my-box:7830', 'wss://relay.example.com', 'wss://relay.example.com:8443']) expect(MobileBridgeAddress.safeParse(address).success, address).toBe(true)
+    for (const address of ['ws://8.8.8.8', 'wss://relay.example.com/path', '8.8.8.8:99999', 'fd00::2', 'host:', '']) expect(MobileBridgeAddress.safeParse(address).success, address).toBe(false)
   })
 })
 

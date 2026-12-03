@@ -22,6 +22,29 @@ export const Computer = z.object({
   access: MobileAccess.nullable(),
   pairedAt: z.number(),
   lastOnlineAt: z.number().nullable(),
+  // When this phone last told the user the computer was offline, so a restart does not tell again.
+  offlineNotifiedAt: z.number().nullable().catch(null).optional(),
+  // This pairing's own notice choice and topic. Absent on a pairing made before they were kept per
+  // computer; migration fills them from the old global settings once.
+  offlineAlerts: z.boolean().optional(),
+  offlineRecovery: z.boolean().optional(),
+  offlinePushUrl: z.string().nullable().optional(),
+  // The bridge handoff this phone persisted: `arming` means it stopped its own notice and is
+  // waiting for the bridge to install the destination, `owned` means the bridge delivers. Kept so
+  // a cold start during the same outage neither notifies locally nor loses the ownership.
+  offlineRelay: z.object({ state: z.enum(['arming', 'owned']), version: z.number().int().nonnegative() }).nullable().optional(),
+  // The newest handoff snapshot applied, so an older welcome or answer cannot take a confirmed
+  // state back.
+  offlineVersion: z.number().int().nonnegative().optional(),
+  // What that version finally settled on, once the bridge refused it (`local`) or confirmed it
+  // (`owned`); a snapshot that arrives later for the same version cannot reverse it. Absent while
+  // the version is still arming, or while an old ownership waits to be confirmed.
+  offlineOutcome: z.enum(['local', 'owned']).nullable().optional(),
+  // This pairing's choice has not been confirmed by the computer's bridge yet.
+  offlinePending: z.boolean().optional(),
+  // Forgotten while the computer was unreachable, so the relay's grant could not be withdrawn yet.
+  // The pairing stays until a connection lets the withdrawal be confirmed.
+  forgetPending: z.boolean().optional(),
   paused: z.enum(['disconnected', 'revoked']).optional()
 })
 export type Computer = z.infer<typeof Computer>
@@ -30,7 +53,16 @@ const Settings = z.object({
   lock: z.boolean().catch(false),
   backgroundConnection: z.boolean().catch(false),
   conversationAlerts: z.boolean().catch(false),
-  defaultProviders: z.record(z.string(), z.record(z.string(), z.string().nullable())).optional()
+  defaultProviders: z.record(z.string(), z.record(z.string(), z.string().nullable())).optional(),
+  // A system notice when this computer stays unreachable, and one when it returns.
+  offlineAlerts: z.boolean().catch(false),
+  offlineRecovery: z.boolean().catch(false),
+  // This phone's own ntfy-style topic for the notice a bridge pushes; null uses the computer-wide
+  // one set on the computer.
+  offlinePushUrl: z.string().nullable().catch(null),
+  // The old global offline choices were copied to the computer they belonged to; never copy them
+  // again, or a second pairing would silently inherit the first one's topic.
+  offlinePrefsMigrated: z.boolean().catch(false)
 })
 export type Settings = z.infer<typeof Settings>
 

@@ -99,6 +99,20 @@ const zh = {
   reconnect: '重新连接',
   settingsSaveFailed: '无法保存本机设置',
   conversationAlerts: '会话通知',
+  offlineAlerts: '电脑掉线通知',
+  offlineRecoveryAlerts: '恢复时提示',
+  offlineAlertsRelay: '由你服务器上的 Antumi 中转推送，App 关闭时也能收到',
+  offlineAlertsArming: '正在交给服务器上的 Antumi 中转…',
+  offlineAlertsPending: '设置待同步到电脑。',
+  offlineAlertsLocal: 'App 保持后台连接时提醒；App 被系统结束后收不到',
+  offlinePushUrl: '这台手机的推送主题',
+  offlinePushUrlHint: '只对这台电脑生效；填这台手机自己的 ntfy 主题，留空时用本地提醒',
+  offlineTopicTaken: '这个推送主题已被另一台手机使用，请换一个',
+  offlinePushUrlInvalid: '推送主题必须是 http 或 https 地址',
+  offlinePushUrlPlaceholder: 'https://ntfy.sh/…',
+  offlineNoticesBlocked: 'Android 当前未允许显示电脑掉线通知',
+  offlineNoticeBody: '电脑已离线，上次在线 {when}',
+  offlineNoticeRecovered: '电脑已恢复连接',
   noticeWaiting: '在等你确认或回答',
   noticeCrashed: 'Agent 意外退出了',
   noticeFinished: '本轮结束了',
@@ -458,6 +472,20 @@ const en: Strings = {
   reconnect: 'Reconnect',
   settingsSaveFailed: 'Could not save settings on this phone',
   conversationAlerts: 'Conversation notifications',
+  offlineAlerts: 'Computer offline notifications',
+  offlineRecoveryAlerts: 'Notify when it is back',
+  offlineAlertsRelay: 'Pushed by the Antumi bridge on your server, even with the app closed.',
+  offlineAlertsArming: 'Handing the notice to the Antumi bridge on your server…',
+  offlineAlertsPending: 'Waiting to sync with the computer.',
+  offlineAlertsLocal: 'Shown while the app keeps its background connection; not after the system stops it.',
+  offlinePushUrl: 'This phone\'s push topic',
+  offlinePushUrlHint: 'Only for this computer; its own ntfy topic, or empty to keep the local notice.',
+  offlineTopicTaken: 'Another phone already uses this push topic. Choose another.',
+  offlinePushUrlInvalid: 'The push topic must be an http or https address.',
+  offlinePushUrlPlaceholder: 'https://ntfy.sh/…',
+  offlineNoticesBlocked: 'Android is blocking computer offline notifications',
+  offlineNoticeBody: 'Computer offline, last seen {when}',
+  offlineNoticeRecovered: 'Computer is back online',
   noticeWaiting: 'Waiting for your answer',
   noticeCrashed: 'The agent exited unexpectedly',
   noticeFinished: 'Turn finished',
@@ -727,6 +755,11 @@ export function t(key: Key, values: Record<string, string | number> = {}): strin
 // A template's {names} filled in; one with no value stays as written.
 export function fill(template: string, values: Record<string, string | number> = {}): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match))
+}
+
+// A short absolute time for a notice that outlives the moment ("last seen 14:32").
+export function clock(at: number): string {
+  return new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(at))
 }
 
 export function ago(at: number, now = Date.now()): string {

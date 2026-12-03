@@ -1,3 +1,4 @@
+import { createServer as createHttpServer } from 'node:http'
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import os from 'node:os'
@@ -55,6 +56,16 @@ function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
         managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0, archivedAt: archived ? 1 : null
       }
     },
+    'mobile.setOfflineAlerts': ({ enabled, recovery, url, withdraw }, connection) => {
+      const deviceId = connection.mobile?.deviceId
+      if (!deviceId) throw new Rejection('mobile-device-unknown', 'no paired phone')
+      return mobile().setOfflineAlerts(deviceId, enabled, recovery ?? false, url, withdraw ?? false)
+    },
+    'mobile.ackOfflineAlerts': ({ version }, connection) => {
+      const deviceId = connection.mobile?.deviceId
+      if (!deviceId) throw new Rejection('mobile-device-unknown', 'no paired phone')
+      return mobile().ackOfflineAlerts(deviceId, version)
+    },
     'files.read': () => {
       calls.push('files.read')
       throw new Rejection('unexpected')
@@ -78,8 +89,11 @@ function inProcess(onPort: (port: number) => void): GatewayLauncher {
           gateway = new Gateway({
             port: 0, host: '127.0.0.1', coreUrl: config.coreUrl, computerName: config.computerName,
             staticKey: keyPairFromPrivate(base64Url.decode(config.privateKey)),
+            // This test's bridge is plain loopback, which the operator explicitly trusts.
+            allowPlainNotify: true,
             onPairing: (pairing) => onMessage({ type: 'paired', ...pairing }),
-            onBridge: (state) => onMessage({ type: 'bridge', ...state })
+            onBridge: (state) => onMessage({ type: 'bridge', ...state }),
+            onNotifyStatus: (status) => onMessage({ ...status })
           })
           void gateway.start().then((port) => {
             onPort(port)
@@ -90,6 +104,7 @@ function inProcess(onPort: (port: number) => void): GatewayLauncher {
         else if (message.type === 'pairing') gateway?.setPairing(message.pairing)
         else if (message.type === 'answer') gateway?.answerPairing(message.pairingId, message.answer)
         else if (message.type === 'bridge') gateway?.setBridge(message.bridge)
+        else if (message.type === 'bridgeNotify') gateway?.setBridgeNotify({ devices: message.notify, version: message.version }, message.phase)
         else gateway?.revoke(message.deviceId)
       },
       stop: () => void gateway?.stop().then(onExit)
@@ -254,6 +269,76 @@ describe('the phone link', () => {
       expect(connection.welcome.bridges).toEqual([connection.url])
       expect(await connection.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).toEqual({ ok: true })
       expect(await connection.call('projects.recent', {})).toEqual(BIG)
+    } finally {
+      await bridge.stop()
+    }
+  })
+
+  it('lets the bridge push the offline notice a phone handed it once the computer is gone', async () => {
+    const received: string[] = []
+    const receiver = createHttpServer((request, response) => {
+      const chunks: Buffer[] = []
+      request.on('data', (chunk: Buffer) => chunks.push(chunk))
+      request.on('end', () => {
+        received.push(Buffer.concat(chunks).toString('utf8'))
+        response.end('ok')
+      })
+    })
+    await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve))
+    const bound = receiver.address()
+    const receiverPort = typeof bound === 'object' && bound ? bound.port : 0
+    const bridge = new BridgeServer({ port: 0, host: '127.0.0.1', notifyGraceMs: 80, trustLoopbackProxy: true, notify: { hosts: [`127.0.0.1:${receiverPort}`], allowPrivate: true } })
+    const bridgePort = await bridge.start()
+    try {
+      await mobile.setBridge(`127.0.0.1:${bridgePort}`)
+      await until(() => (mobile.status().bridge?.state === 'connected' ? true : undefined))
+      const { connection } = await pair(generateKeyPair())
+      const alerts: { relay?: boolean; state?: string; version?: number }[] = []
+      connection.on('mobile.offlineAlerts', (value) => alerts.push(value))
+      const result = await connection.call('mobile.setOfflineAlerts', { enabled: true, recovery: true, url: `http://127.0.0.1:${receiverPort}/phone` })
+      expect(result.relay).toBe(false)
+      // Core validated the destination; the phone persists its arming state and acknowledges it,
+      // and only that commit hands the notice to the bridge.
+      const arming = await until(() => alerts.find((value) => value.state === 'arming'))
+      expect(arming.relay).toBe(false)
+      const acked = await connection.call('mobile.ackOfflineAlerts', { version: arming.version! })
+      expect(acked).toMatchObject({ relay: true, state: 'owned' })
+      await until(() => (alerts.some((value) => value.relay === true) ? true : undefined))
+      mobile.stop()
+      await until(() => (received.length > 0 ? true : undefined), 3_000)
+      expect(received[0]).toContain('已离线')
+    } finally {
+      await bridge.stop()
+      await new Promise<void>((resolve) => receiver.close(() => resolve()))
+    }
+  })
+
+  it('tells a reconnecting phone only what the bridge actually installed', async () => {
+    const bridge = new BridgeServer({ port: 0, host: '127.0.0.1', trustLoopbackProxy: true, notify: { hosts: ['127.0.0.1:1'], allowPrivate: true } })
+    const bridgePort = await bridge.start()
+    try {
+      await mobile.setBridge(`127.0.0.1:${bridgePort}`)
+      await until(() => (mobile.status().bridge?.state === 'connected' ? true : undefined))
+      const phone = generateKeyPair()
+      const { connection, computerKey } = await pair(phone)
+      const alerts: { relay?: boolean; state?: string; version?: number }[] = []
+      connection.on('mobile.offlineAlerts', (value) => alerts.push(value))
+      expect(await connection.call('mobile.setOfflineAlerts', { enabled: true, recovery: false, url: 'http://127.0.0.1:1/phone' })).toMatchObject({ relay: false, pending: true })
+      const arming = await until(() => alerts.find((value) => value.state === 'arming'))
+      // The bridge validated the destination but the phone has not acknowledged it: no welcome may
+      // claim the notice is owned.
+      connection.close()
+      const second = await connectMobile({ urls: url(), mode: 'connect', staticKey: phone, computerKey, hello: { name: 'Pixel', platform: 'android', app: 'test' } })
+      open.push(second)
+      expect(second.welcome.offlinePush).toBeUndefined()
+      expect(second.welcome.offlineState?.relay ?? false).toBe(false)
+      // Only after the acknowledgement does the bridge install it, and the next welcome says so.
+      expect(await second.call('mobile.ackOfflineAlerts', { version: arming.version! })).toMatchObject({ relay: true, state: 'owned' })
+      second.close()
+      const third = await connectMobile({ urls: url(), mode: 'connect', staticKey: phone, computerKey, hello: { name: 'Pixel', platform: 'android', app: 'test' } })
+      open.push(third)
+      expect(third.welcome.offlinePush).toMatchObject({ recovery: false })
+      expect(third.welcome.offlineState).toMatchObject({ relay: true })
     } finally {
       await bridge.stop()
     }

@@ -1,6 +1,8 @@
 package app.antumi.android
 
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -19,14 +21,32 @@ class AntumiAndroidModule : Module() {
     private val timers = mutableMapOf<Int, Runnable>()
     private var serviceOwner: Int? = null
     private var tappedNotice: String? = null
+    // What the system's default-network callback last said; null until the first callback.
+    private var reliableNetwork: Boolean? = null
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = announce(true)
+        override fun onLost(network: Network) = announce(false)
+        private fun announce(available: Boolean) {
+            reliableNetwork = available
+            sendEvent("network", mapOf("available" to available))
+        }
+    }
     private val notices by lazy { ConversationNotices(requireNotNull(appContext.reactContext).applicationContext) }
     private val taskReviews by lazy { PairedNotices(requireNotNull(appContext.reactContext).applicationContext) }
+    private val computerNotices by lazy { ComputerNotices(requireNotNull(appContext.reactContext).applicationContext) }
 
     private fun noticeToken(intent: Intent?) = notices.token(intent) ?: taskReviews.token(intent)
 
     override fun definition() = ModuleDefinition {
         Name("AntumiAndroid")
-        Events("timer", "connectionService", "conversationNoticeTapped")
+        Events("timer", "connectionService", "conversationNoticeTapped", "network")
+
+        OnCreate {
+            runCatching {
+                requireNotNull(appContext.reactContext).getSystemService(ConnectivityManager::class.java)
+                    .registerDefaultNetworkCallback(networkCallback)
+            }
+        }
 
         Function("scheduleTimer") { id: Int, delay: Int ->
             handler.post {
@@ -51,8 +71,10 @@ class AntumiAndroidModule : Module() {
                 return@AsyncFunction false
             }
             serviceOwner = owner
-            ConnectionService.start(context, owner, channel, title, body) { type ->
-                sendEvent("connectionService", mapOf("owner" to owner, "type" to type))
+            ConnectionService.start(context, owner, channel, title, body) { type, available ->
+                val event = mutableMapOf<String, Any>("owner" to owner, "type" to type)
+                if (available != null) event["available"] = available
+                sendEvent("connectionService", event)
             }
         }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
 
@@ -89,6 +111,23 @@ class AntumiAndroidModule : Module() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             })
         }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+        AsyncFunction("canNotifyComputer") { channel: String -> computerNotices.allowed(channel) }
+            .runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+        AsyncFunction("showComputerNotice") { computer: String, channel: String, title: String, body: String ->
+            computerNotices.show(computer, channel, title, body)
+        }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+        // A cheaper, reliable presence: the module remembers what the system's network callbacks
+        // last said, so a caller does not mistake a just-lost network for a computer gone.
+        AsyncFunction("networkKnown") { reliableNetwork != null }
+            .runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+        AsyncFunction("clearComputerNotices") { computer: String ->
+            computerNotices.clear(computer)
+        }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+        // Whether the phone has a network at all: the system's callback when it has spoken, else a
+        // look at the default network. Neither says anything about the internet.
+        AsyncFunction("networkAvailable") {
+            reliableNetwork ?: (appContext.reactContext?.getSystemService(ConnectivityManager::class.java)?.activeNetwork != null)
+        }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
 
         OnNewIntent { intent ->
             noticeToken(intent)?.let {
@@ -98,6 +137,10 @@ class AntumiAndroidModule : Module() {
         }
 
         OnDestroy {
+            runCatching {
+                appContext.reactContext?.getSystemService(ConnectivityManager::class.java)
+                    ?.unregisterNetworkCallback(networkCallback)
+            }
             handler.post {
                 timers.values.forEach(handler::removeCallbacks)
                 timers.clear()

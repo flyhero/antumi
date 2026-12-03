@@ -35,16 +35,27 @@ const pushNative = vi.hoisted(() => ({
   changed: (_event: { instance: string }) => {},
   addListener(_event: string, listener: (event: { instance: string }) => void) { this.changed = listener; return { remove() {} } }
 }))
+const computerNotices = vi.hoisted(() => ({
+  available: true, allowed: vi.fn(async () => true), show: vi.fn(async () => true), clear: vi.fn()
+}))
+const settings = vi.hoisted(() => ({
+  lock: false, backgroundConnection: false, conversationAlerts: false,
+  offlineAlerts: false, offlineRecovery: false, offlinePushUrl: null, offlinePrefsMigrated: true
+}))
 const transport = vi.hoisted(() => vi.fn<(options: MobileConnectOptions) => Promise<MobileConnection>>())
 vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
 vi.mock('expo', () => ({ requireOptionalNativeModule: (name: string) => name === 'AntumiPush' ? pushNative : null }))
 vi.mock('expo-application', () => ({ nativeApplicationVersion: '0.1' }))
 vi.mock('expo-device', () => ({ deviceName: 'Phone' }))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
-vi.mock('./android-connection', () => ({ androidNotices: notices, backgroundService: native, scheduleLink: native.later }))
+vi.mock('./android-connection', () => ({
+  androidNotices: notices, backgroundService: native, scheduleLink: native.later,
+  computerNotices, networkNow: vi.fn(async () => true),
+  networkChanges: { available: true, listen: vi.fn(() => ({ remove: () => {} })) }
+}))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 vi.mock('./storage', () => ({
-  phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
+  phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false, offlineAlerts: false, offlineRecovery: false, offlinePushUrl: null, offlinePrefsMigrated: true })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {})
 }))
@@ -405,7 +416,7 @@ describe('task actions from the Android session', () => {
 describe('phone link ownership', () => {
   it.each(['active', 'background', null])('restores saved background connection from boot when AppState is %s', async (initial) => {
     vi.mocked(loadComputers).mockResolvedValueOnce([computer])
-    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: true, conversationAlerts: false })
+    vi.mocked(loadSettings).mockResolvedValueOnce({ ...settings, backgroundConnection: true })
     app.currentState = initial
     const live = link()
     transport.mockResolvedValueOnce(live.connection)
@@ -628,6 +639,276 @@ describe('phone link ownership', () => {
     } finally {
       stopRouting()
     }
+  })
+
+  it('acknowledges an arming handoff and keeps only its confirmed ownership', async () => {
+    const networked = { ...computer, offlineAlerts: true, offlinePushUrl: 'https://ntfy.sh/phone' }
+    vi.mocked(loadComputers).mockResolvedValueOnce([networked])
+    const handlers: Record<string, (value: unknown) => void> = {}
+    const calls: string[] = []
+    const live = link()
+    const call = vi.fn(async (method: string, params: unknown) => {
+      calls.push(method)
+      if (method === 'mobile.setOfflineAlerts') return { enabled: true, recovery: false, relay: false, state: 'local', available: true, version: 5 }
+      if (method === 'mobile.ackOfflineAlerts') {
+        const version = (params as { version: number }).version
+        return { enabled: true, recovery: false, relay: true, state: 'owned', available: true, version }
+      }
+      return []
+    })
+    transport.mockResolvedValueOnce({
+      ...live.connection,
+      welcome: { ...live.connection.welcome, features: ['mobile-offline-alerts'] },
+      call: call as MobileConnection['call'],
+      on: ((event: string, handler: (value: unknown) => void) => { handlers[event] = handler; return () => {} }) as MobileConnection['on']
+    })
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    // Core validated the destination and the phone saved that it stopped its own notice: ack it.
+    handlers['mobile.offlineAlerts']?.({ enabled: true, recovery: false, relay: false, state: 'arming', available: true, version: 6 })
+    await vi.waitFor(() => expect(calls).toContain('mobile.ackOfflineAlerts'))
+    await vi.waitFor(() => expect(session.useSession.getState().offlineRelay).toBe('owned'))
+    expect(session.useSession.getState().offlinePush).toBe(true)
+    expect(session.useSession.getState().computers[0]).toMatchObject({ offlineRelay: { state: 'owned', version: 6 }, offlineVersion: 6 })
+    await session.disconnect()
+  })
+
+  it('retains a pending withdrawal if a disconnected pairing is forgotten twice', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [{
+      ...computer, offlineAlerts: true, offlinePushUrl: 'https://ntfy.sh/phone',
+      offlineRelay: { state: 'owned', version: 4 }, offlineVersion: 4
+    }] })
+
+    await session.forget(computer.key)
+    expect(session.useSession.getState().computers).toEqual([expect.objectContaining({ key: computer.key, forgetPending: true })])
+    await session.forget(computer.key)
+    expect(session.useSession.getState().computers).toEqual([expect.objectContaining({ key: computer.key, forgetPending: true })])
+  })
+
+  it('ignores a welcome from a connection closed during offline state persistence', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const live = link()
+    live.connection.welcome.offlineState = { relay: true, version: 4, available: true }
+    const save = deferred<void>()
+    vi.mocked(saveComputers).mockImplementationOnce(() => save.promise)
+    transport.mockResolvedValueOnce(live.connection)
+
+    const connecting = session.connect(computer.key)
+    try {
+      await vi.waitFor(() => expect(saveComputers).toHaveBeenCalled())
+      const disconnecting = session.disconnect()
+      await vi.waitFor(() => expect(live.close).toHaveBeenCalled())
+      save.resolve()
+      await Promise.all([connecting, disconnecting])
+      expect(session.useSession.getState()).toMatchObject({ status: 'disconnected', welcome: null })
+      expect(live.connection.startReceiving).not.toHaveBeenCalled()
+    } finally {
+      save.resolve()
+      await session.disconnect()
+    }
+  })
+
+  it('starts receiving with notifications wired up before syncing offline settings', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const live = link()
+    const subscribe = vi.fn(live.connection.on)
+    live.connection.on = subscribe
+    live.connection.welcome.features = ['mobile-offline-alerts']
+    let readyAtSync = false
+    live.call.mockImplementation(async (method) => {
+      if (method !== 'mobile.setOfflineAlerts') return []
+      readyAtSync = vi.mocked(live.connection.startReceiving).mock.calls.length === 1 &&
+        subscribe.mock.calls.some(([event]) => event === 'mobile.offlineAlerts')
+      return { enabled: false, recovery: false, relay: false, state: 'local', available: true }
+    })
+    transport.mockResolvedValueOnce(live.connection)
+    try {
+      await session.connect(computer.key)
+      expect(live.call).toHaveBeenCalledWith('mobile.setOfflineAlerts', { enabled: false, recovery: false, url: null })
+      expect(readyAtSync).toBe(true)
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('does not let an older welcome take a confirmed relay ownership away', async () => {
+    const owned = {
+      ...computer, offlineAlerts: true, offlinePushUrl: 'https://ntfy.sh/phone',
+      offlineRelay: { state: 'owned' as const, version: 4 }, offlineVersion: 4
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([owned])
+    const live = link()
+    // A welcome built from a gateway that has not caught up yet.
+    live.connection.welcome = {
+      ...live.connection.welcome, features: ['mobile-offline-alerts'],
+      offlineState: { relay: false, version: 3, available: true }
+    }
+    // The setOfflineAlerts answer never arrives; only the welcome is under test.
+    live.connection.call = vi.fn(() => new Promise<never>(() => {})) as MobileConnection['call']
+    transport.mockResolvedValueOnce(live.connection)
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    expect(session.useSession.getState().offlineRelay).toBe('owned')
+    expect(session.useSession.getState().offlinePush).toBe(true)
+    await session.disconnect()
+  })
+
+  it('keeps a confirmed ownership across a cold start in the same outage', async () => {
+    const owned = {
+      ...computer, offlineAlerts: true, offlineRecovery: true, offlinePushUrl: 'https://ntfy.sh/phone',
+      offlineRelay: { state: 'owned' as const, version: 4 }, offlineVersion: 4
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([owned])
+    // The computer is still away: the handshake never answers. The persisted handoff must apply
+    // before any link does, so the phone neither counts down to a local notice nor forgets it.
+    transport.mockReturnValueOnce(new Promise<never>(() => {}))
+    await session.boot()
+    expect(session.useSession.getState()).toMatchObject({
+      current: computer.key, status: 'connecting', offlineRelay: 'owned', offlinePush: true, offlinePending: false
+    })
+    expect(session.useSession.getState().computers[0]).toMatchObject({ offlineRelay: { state: 'owned', version: 4 } })
+    await session.disconnect()
+  })
+
+  it('keeps an arming handoff when the welcome has not caught up', async () => {
+    const armed = {
+      ...computer, offlineAlerts: true, offlinePushUrl: 'https://ntfy.sh/phone',
+      offlineRelay: { state: 'arming' as const, version: 4 }, offlineVersion: 4
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([armed])
+    const live = link()
+    // The gateway only knows what the bridge answered; a lost commit answer still reads false.
+    live.connection.welcome = {
+      ...live.connection.welcome, features: ['mobile-offline-alerts'],
+      offlineState: { relay: false, version: 4, available: true }
+    }
+    // The explicit answer never arrives: only the welcome is under test.
+    live.connection.call = vi.fn(() => new Promise<never>(() => {})) as MobileConnection['call']
+    transport.mockResolvedValueOnce(live.connection)
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    // A commit may already be installed, so the phone must not resume its own notice.
+    expect(session.useSession.getState().offlineRelay).toBe('arming')
+    expect(session.useSession.getState().offlinePush).toBe(false)
+    expect(session.useSession.getState().computers[0]).toMatchObject({ offlineRelay: { state: 'arming', version: 4 } })
+    await session.disconnect()
+  })
+
+  it('takes a confirmed ownership back when a newer answer withdraws it', async () => {
+    const owned = {
+      ...computer, offlineAlerts: true, offlinePushUrl: 'https://ntfy.sh/phone',
+      offlineRelay: { state: 'owned' as const, version: 4 }, offlineVersion: 4
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([owned])
+    const live = link()
+    // The user removed the bridge on the computer: a newer answer says this phone notifies again.
+    live.connection.welcome = {
+      ...live.connection.welcome, features: ['mobile-offline-alerts'],
+      offlineState: { relay: false, version: 5, available: false }
+    }
+    live.connection.call = vi.fn(async (method: string) => method === 'mobile.setOfflineAlerts'
+      ? { enabled: true, recovery: false, relay: false, state: 'local', available: false, version: 5 }
+      : []) as MobileConnection['call']
+    transport.mockResolvedValueOnce(live.connection)
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    await vi.waitFor(() => expect(session.useSession.getState().offlineRelay).toBe('local'))
+    expect(session.useSession.getState().offlinePush).toBe(false)
+    expect(session.useSession.getState().computers[0]).toMatchObject({ offlineRelay: null, offlineVersion: 5 })
+    await session.disconnect()
+  })
+
+  it('returns to local notices when the new bridge explicitly refuses the already pending version', async () => {
+    const stored = {
+      ...computer, offlineAlerts: true, offlinePushUrl: 'https://ntfy.sh/phone',
+      offlineRelay: { state: 'owned' as const, version: 4 }, offlineVersion: 4
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([stored])
+    const live = link()
+    const handlers: Record<string, (params: unknown) => void> = {}
+    live.connection.on = ((name: string, listener: (params: unknown) => void) => {
+      handlers[name] = listener
+      return () => {}
+    }) as MobileConnection['on']
+    live.connection.welcome.features = ['mobile-offline-alerts']
+    live.connection.call = vi.fn(async (method: string) => {
+      if (method === 'mobile.setOfflineAlerts') {
+        // A new bridge re-registers the old ownership, but it has not confirmed it for this version.
+        return { enabled: true, recovery: false, relay: true, state: 'owned', available: true, version: 5, pending: true }
+      }
+      return []
+    }) as MobileConnection['call']
+    transport.mockResolvedValueOnce(live.connection)
+    await session.boot()
+    await vi.waitFor(() => {
+      expect(session.useSession.getState().computers[0]).toMatchObject({ offlineRelay: { state: 'owned', version: 5 }, offlinePending: true })
+    })
+    // The bridge refused the destination at that very version: the phone must notify locally again.
+    handlers['mobile.offlineAlerts']?.({ enabled: true, recovery: false, relay: false, state: 'local', available: true, version: 5, pending: true })
+    await vi.waitFor(() => expect(session.useSession.getState().offlineRelay).toBe('local'))
+    expect(session.useSession.getState().offlinePush).toBe(false)
+    expect(session.useSession.getState().computers[0]?.offlineRelay).toBeNull()
+    expect(session.useSession.getState().computers[0]).toMatchObject({ offlineVersion: 5 })
+    await session.disconnect()
+  })
+
+  it('does not let a lagging same-version pending or arming undo the explicit refusal', async () => {
+    const stored = {
+      ...computer, offlineAlerts: true, offlinePushUrl: 'https://ntfy.sh/phone',
+      offlineRelay: { state: 'owned' as const, version: 4 }, offlineVersion: 4
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([stored])
+    const live = link()
+    const handlers: Record<string, (params: unknown) => void> = {}
+    live.connection.on = ((name: string, listener: (params: unknown) => void) => {
+      handlers[name] = listener
+      return () => {}
+    }) as MobileConnection['on']
+    live.connection.welcome.features = ['mobile-offline-alerts']
+    live.connection.call = vi.fn(async (method: string) => method === 'mobile.setOfflineAlerts'
+      ? { enabled: true, recovery: false, relay: true, state: 'owned', available: true, version: 5, pending: true }
+      : []) as MobileConnection['call']
+    transport.mockResolvedValueOnce(live.connection)
+    await session.boot()
+    await vi.waitFor(() => {
+      expect(session.useSession.getState().computers[0]).toMatchObject({ offlineRelay: { state: 'owned', version: 5 }, offlinePending: true })
+    })
+    handlers['mobile.offlineAlerts']?.({ enabled: true, recovery: false, relay: false, state: 'local', available: true, version: 5, pending: true })
+    await vi.waitFor(() => expect(session.useSession.getState().offlineRelay).toBe('local'))
+    // A snapshot from before the refusal that arrives late cannot take the local notice away again.
+    handlers['mobile.offlineAlerts']?.({ enabled: true, recovery: false, relay: false, state: 'arming', available: true, version: 5, pending: true })
+    handlers['mobile.offlineAlerts']?.({ enabled: true, recovery: false, relay: false, state: 'owned', available: true, version: 5 })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(session.useSession.getState().offlineRelay).toBe('local')
+    expect(session.useSession.getState().offlinePush).toBe(false)
+    expect(session.useSession.getState().computers[0]?.offlineRelay).toBeNull()
+    await session.disconnect()
+  })
+
+  it('restores an explicit refusal from a cold start', async () => {
+    const refused = {
+      ...computer, offlineAlerts: true, offlinePushUrl: 'https://ntfy.sh/phone',
+      offlineRelay: null, offlineVersion: 5, offlinePending: true, offlineOutcome: 'local' as const
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([refused])
+    const live = link()
+    live.connection.welcome.features = ['mobile-offline-alerts']
+    const call = vi.fn(async (method: string) => method === 'mobile.setOfflineAlerts'
+      ? { enabled: true, recovery: false, relay: true, state: 'owned', available: true, version: 5, pending: true }
+      : [])
+    live.connection.call = call as MobileConnection['call']
+    transport.mockResolvedValueOnce(live.connection)
+    await session.boot()
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('mobile.setOfflineAlerts', expect.anything()))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    // The bridge re-registers the refused version as owned and pending; the persisted refusal
+    // still keeps this phone sending its own notice.
+    expect(session.useSession.getState()).toMatchObject({ current: computer.key, offlineRelay: 'local', offlinePush: false })
+    expect(session.useSession.getState().computers[0]).toMatchObject({ offlineOutcome: 'local', offlineRelay: null })
+    await session.disconnect()
   })
 
   it('tells of live changes only after the list and outside the conversation on screen', async () => {
@@ -1029,7 +1310,7 @@ describe('phone link ownership', () => {
     pushNative.distributor.mockReturnValue('test-distributor')
     transport.mockResolvedValueOnce(oldLink.connection).mockResolvedValueOnce(otherLink.connection)
     vi.mocked(loadComputers).mockResolvedValueOnce([computer, other])
-    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: false, conversationAlerts: true })
+    vi.mocked(loadSettings).mockResolvedValueOnce({ ...settings, conversationAlerts: true })
     await session.boot()
     reset({ name: 'conversations' })
     const stopRouting = session.startNotificationRouting()
@@ -1109,7 +1390,7 @@ describe('phone link ownership', () => {
     const event = (method: string, params: object) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', method, params }))
     const delivery = { id: '21d98f36-e912-44ca-b990-bbac0f48895b', taskId: id }
     vi.mocked(loadComputers).mockResolvedValueOnce([computer])
-    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: true, backgroundConnection: false, conversationAlerts: true })
+    vi.mocked(loadSettings).mockResolvedValueOnce({ ...settings, lock: true, conversationAlerts: true })
     transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
     const stopRouting = session.startNotificationRouting()
     try {
@@ -1165,7 +1446,7 @@ describe('phone link ownership', () => {
         rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
       })
       vi.mocked(loadComputers).mockResolvedValueOnce([computer])
-      vi.mocked(loadSettings).mockResolvedValueOnce({ lock: true, backgroundConnection: false, conversationAlerts: true })
+      vi.mocked(loadSettings).mockResolvedValueOnce({ ...settings, lock: true, conversationAlerts: true })
       pushNative.distributor.mockReturnValue('ntfy')
       pushNative.registration.mockReturnValue({ endpoint: 'https://example.invalid/up', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) })
       const live = { ...link().connection, ...rpc }
@@ -1255,7 +1536,7 @@ describe('phone link ownership', () => {
     }))
     const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: leaderId }
     vi.mocked(loadComputers).mockResolvedValueOnce([computer])
-    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: true, conversationAlerts: true })
+    vi.mocked(loadSettings).mockResolvedValueOnce({ ...settings, backgroundConnection: true, conversationAlerts: true })
     transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
     const stopRouting = session.startNotificationRouting()
     try {
@@ -1380,7 +1661,7 @@ describe('phone link ownership', () => {
       rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'conversations.get' ? chat : [] }))
     })
     vi.mocked(loadComputers).mockResolvedValueOnce([computer])
-    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: false, conversationAlerts: true })
+    vi.mocked(loadSettings).mockResolvedValueOnce({ ...settings, conversationAlerts: true })
     transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
     const currentRoute = () => useNavigation.getState().stack.at(-1)
     try {

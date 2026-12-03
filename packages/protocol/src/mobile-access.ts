@@ -70,7 +70,11 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'tasks.cancel': 'operate',
   'attachments.begin': 'operate',
   'attachments.append': 'operate',
-  'attachments.commit': 'operate'
+  'attachments.commit': 'operate',
+  // This phone's own notice preference; it changes nothing on the computer or other devices.
+  'mobile.setOfflineAlerts': 'view',
+  // The phone persisted the handoff and lets the bridge take the notice over; still only its own.
+  'mobile.ackOfflineAlerts': 'view'
 }
 
 export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<RpcNotificationName>([
@@ -86,7 +90,8 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'usage.changed',
   'quota.alert',
   'agentCalls.changed',
-  'todos.changed'
+  'todos.changed',
+  'mobile.offlineAlerts'
 ])
 
 // Whether a device with this access may call the method.

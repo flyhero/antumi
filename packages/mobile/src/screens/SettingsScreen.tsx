@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Switch, Text, View } from 'react-native'
+import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Switch, Text, TextInput, View } from 'react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
 import { BatteryCharging, Bell, Download, Fingerprint, Info, Laptop, LogOut, RefreshCw, Shield, Wifi, WifiOff } from 'lucide-react-native'
-import { androidNotices, backgroundService } from '../android-connection'
+import { androidNotices, backgroundService, computerNotices } from '../android-connection'
 import { apkUpdatesAvailable, openApkUpdate } from '../apk-update'
 import { ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
 import { pop, reset, useNavigation } from '../navigation'
-import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, startBackgroundConnection, useSession } from '../session'
+import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, setOfflineAlerts, setOfflinePushUrl, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
 import { quotaNotices, openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
+import type { Computer } from '../storage'
 import { radius, type, useTheme } from '../theme'
 import { checkNow, currentVersion, useUpdate } from '../updates'
 import { updateFailure } from '../update-failure'
@@ -67,12 +68,15 @@ export function SettingsScreen({ app }: { app: boolean }) {
   const status = useSession((s) => s.status)
   const background = useSession((s) => s.backgroundState)
   const pushState = usePush((s) => s.state)
+  const offlineRelay = useSession((s) => s.offlineRelay)
+  const offlinePending = useSession((s) => s.offlinePending)
   const current = useSession(computerOf)
   const computer = app ? null : current
   const backgroundText = background === 'running' ? t('backgroundRunning') : background === 'starting' ? t('backgroundStarting')
     : background === 'failed' ? t('backgroundFailed') : t('backgroundStopped')
   const [lockable, setLockable] = useState<boolean | null>(null)
   const [noticesAllowed, setNoticesAllowed] = useState<boolean | null>(null)
+  const [offlineAllowed, setOfflineAllowed] = useState<boolean | null>(null)
   const [quotaAllowed, setQuotaAllowed] = useState<boolean | null>(null)
   const [checked, setChecked] = useState<null | 'checking' | 'none' | { failure: string }>(null)
   // One the daily check found shows here before anything is checked by hand.
@@ -91,9 +95,20 @@ export function SettingsScreen({ app }: { app: boolean }) {
     const resumed = AppState.addEventListener('change', (state) => { if (state === 'active') checkPermission() })
     return () => resumed.remove()
   }, [])
+  useEffect(() => {
+    if (!computerNotices.available) return
+    const checkPermission = () => void computerNotices.allowed().then(setOfflineAllowed, () => setOfflineAllowed(false))
+    checkPermission()
+    const resumed = AppState.addEventListener('change', (state) => { if (state === 'active') checkPermission() })
+    return () => resumed.remove()
+  }, [])
   const toggleNotices = (enabled: boolean) => {
     void setConversationAlerts(enabled)
     if (enabled) void androidNotices.allowed(true).then(setNoticesAllowed, () => setNoticesAllowed(false))
+  }
+  const toggleOffline = (enabled: boolean) => {
+    void setOfflineAlerts(enabled)
+    if (enabled) void computerNotices.allowed(true).then(setOfflineAllowed, () => setOfflineAllowed(false))
   }
   const check = async () => {
     setChecked('checking')
@@ -150,6 +165,26 @@ export function SettingsScreen({ app }: { app: boolean }) {
           ) : null}
         </ListGroup>
       ) : null}
+      {computerNotices.available && computer ? (
+        <ListGroup>
+          <ListRow leading={<RowIcon icon={WifiOff} />} title={t('offlineAlerts')}
+            subtitle={offlineRelay === 'arming' ? t('offlineAlertsArming') : offlinePending ? t('offlineAlertsPending')
+              : computer.offlineAlerts ? t(offlineRelay === 'owned' ? 'offlineAlertsRelay' : 'offlineAlertsLocal') : null}
+            subtitleLines={3} chevron={false}
+            trailing={<Switch accessibilityLabel={t('offlineAlerts')} value={Boolean(computer.offlineAlerts)} onValueChange={toggleOffline} trackColor={{ true: theme.accent, false: theme.sunken }} />} />
+          {computer.offlineAlerts ? (
+            <ListRow leading={<RowIcon icon={Bell} />} title={t('offlineRecoveryAlerts')} chevron={false}
+              trailing={<Switch accessibilityLabel={t('offlineRecoveryAlerts')} value={Boolean(computer.offlineRecovery)} onValueChange={(enabled) => void setOfflineRecovery(enabled)} trackColor={{ true: theme.accent, false: theme.sunken }} />} />
+          ) : null}
+          {computer.offlineAlerts ? <PushTopicRow computer={computer} /> : null}
+          {computer.offlineAlerts && offlineAllowed === false ? (
+            <>
+              <ListRow title={t('offlineNoticesBlocked')} subtitleLines={3} chevron={false} />
+              <ListRow title={t('systemNotificationSettings')} onPress={() => void Linking.openSettings()} />
+            </>
+          ) : null}
+        </ListGroup>
+      ) : null}
       {computer ? (
         <ListGroup title={t('thisComputer')}>
           <ListRow leading={<RowIcon icon={Laptop} />} title={computer.name} subtitle={computer.hosts.join(' · ')} chevron={false} />
@@ -176,6 +211,38 @@ export function SettingsScreen({ app }: { app: boolean }) {
   )
 }
 
+// This pairing's own ntfy topic for the notice a bridge pushes, so two phones never share one.
+function PushTopicRow({ computer }: { computer: Computer }) {
+  const theme = useTheme()
+  const saved = computer.offlinePushUrl ?? ''
+  const [draft, setDraft] = useState(saved)
+  useEffect(() => setDraft(saved), [saved])
+  const trimmed = draft.trim()
+  const valid = trimmed === '' || /^https?:\/\/\S+$/i.test(trimmed)
+  const changed = trimmed !== saved
+  return (
+    <View style={styles.topicRow}>
+      <Text style={[type.rowTitle, { color: theme.text }]}>{t('offlinePushUrl')}</Text>
+      <Text style={[type.secondary, { color: theme.textMuted }]}>{t('offlinePushUrlHint')}</Text>
+      <TextInput
+        value={draft}
+        onChangeText={setDraft}
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        placeholder={t('offlinePushUrlPlaceholder')}
+        placeholderTextColor={theme.text3}
+        accessibilityLabel={t('offlinePushUrl')}
+        onSubmitEditing={() => { if (valid && changed) void setOfflinePushUrl(trimmed || null) }}
+        onBlur={() => { if (valid && changed) void setOfflinePushUrl(trimmed || null) }}
+        style={[styles.topicInput, { backgroundColor: theme.raised, color: theme.text, borderColor: valid ? theme.border : theme.danger }]}
+      />
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
-  icon: { width: 32, height: 32, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' }
+  icon: { width: 32, height: 32, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
+  topicRow: { paddingHorizontal: 16, paddingVertical: 12, gap: 6 },
+  topicInput: { minHeight: 40, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12, fontSize: 15 }
 })

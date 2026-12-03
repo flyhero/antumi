@@ -582,7 +582,19 @@ export const MIGRATIONS = [
    CREATE UNIQUE INDEX discussion_opening_post ON discussion_posts(discussion_id) WHERE initial = 1;`,
   `ALTER TABLE conversations ADD COLUMN project_group_path TEXT;`,
   // A read-only member no mode fences (Conversation.readOnlyByInstruction).
-  `ALTER TABLE conversations ADD COLUMN read_only_by_instruction INTEGER NOT NULL DEFAULT 0;`
+  `ALTER TABLE conversations ADD COLUMN read_only_by_instruction INTEGER NOT NULL DEFAULT 0;`,
+  // A phone's own notices when its computer stays unreachable, and one when it returns
+  // (docs/MOBILE.md, 通知). Per device: another phone keeps its own choice.
+  `ALTER TABLE mobile_devices ADD COLUMN offline_alerts INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE mobile_devices ADD COLUMN offline_recovery INTEGER NOT NULL DEFAULT 0;`,
+  // Each phone's own push topic and whether it agreed that the bridge pushes for it, so two phones
+  // never share one topic (docs/MOBILE.md, 通知).
+  `ALTER TABLE mobile_devices ADD COLUMN notify_url TEXT;
+   ALTER TABLE mobile_devices ADD COLUMN notify_relay INTEGER NOT NULL DEFAULT 0;`,
+  // Whether a commit may already have installed this phone's destination while its answer is still
+  // missing (docs/MOBILE.md, 通知). Persisted so a timeout or restart never resumes the local notice
+  // while the bridge may be posting.
+  `ALTER TABLE mobile_devices ADD COLUMN notify_armed INTEGER NOT NULL DEFAULT 0;`
 ]
 
 

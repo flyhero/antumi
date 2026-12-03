@@ -1,11 +1,13 @@
 import { WebSocket } from 'ws'
-import { bridgeControl, bridgePaths, bridgeUrl } from './bridge-protocol'
+import { BRIDGE_NOTIFY_FEATURE, bridgeControl, bridgePaths, bridgeUrl, sealNotify, type BridgeNotifyDevice, type BridgeNotifyPhase, type BridgeNotifyReason, type BridgeNotifyStatus } from './bridge-protocol'
 
 // The gateway's side of the bridge (docs/MOBILE.md): a control socket kept open to it, and for each
 // phone it announces, a socket opened for that phone, handed to the gateway like one a phone opened
 // on the port. The phone link runs over it unchanged.
 
-export type BridgeLinkState = { state: 'connecting' | 'connected' | 'failed'; error: string | null }
+export type BridgeLinkState = { state: 'connecting' | 'connected' | 'failed'; error: string | null; features?: string[]; notifyReason?: BridgeNotifyReason }
+
+export type BridgeNotify = { devices: BridgeNotifyDevice[] | null; version: number }
 
 export type BridgeLinkOptions = {
   address: string
@@ -14,6 +16,14 @@ export type BridgeLinkOptions = {
   // A phone's socket, open and with the bridge's hello sent; `from` is the phone's address.
   onSocket(socket: WebSocket, from: string): void
   onState(state: BridgeLinkState): void
+  // The bridge's answer to a prepare or commit, so core can finish the handoff.
+  onNotifyStatus?(status: BridgeNotifyStatus): void
+  // What the bridge should post while this computer cannot answer, per phone, with the version
+  // that came before. Sent as a prepare until core commits what the bridge accepted.
+  notify?: BridgeNotify
+  // For tests of a local bridge over plain `ws://`: production only sends a push address over a
+  // `wss://` control link whose certificate Node verified, or one the operator explicitly trusts.
+  allowPlainNotify?: boolean
 }
 
 const RETRY_MS = [1_000, 5_000, 15_000, 30_000, 60_000]
@@ -25,12 +35,35 @@ export class BridgeLink {
   private pinger: NodeJS.Timeout | null = null
   private attempts = 0
   private stopped = false
+  private ready = false
+  private features: string[] = []
+  private notify: BridgeNotify
 
-  constructor(private readonly options: BridgeLinkOptions) {}
+  constructor(private readonly options: BridgeLinkOptions) {
+    this.notify = options.notify ?? { devices: null, version: 0 }
+  }
 
   start(): void {
     this.stopped = false
     this.connect()
+  }
+
+  // The list core wants the bridge to hold. `prepare` asks it to validate, `commit` installs what
+  // it accepted. A bridge that does not know this form is never sent one.
+  setNotify(notify: BridgeNotify, phase: BridgeNotifyPhase = 'commit'): void {
+    this.notify = notify
+    if (this.ready && this.control?.readyState === WebSocket.OPEN) this.sendNotify(this.control, phase)
+  }
+
+  // Null is sent too: it is how the bridge learns the notices were turned off. Sealed with this
+  // computer's secret, so the push address never crosses the control link in the clear.
+  private sendNotify(control: WebSocket, phase: BridgeNotifyPhase): void {
+    if (!this.features.includes(BRIDGE_NOTIFY_FEATURE)) return
+    // The bridge refuses to read a push address over a plain link; do not even send one. Node
+    // verifies a `wss://` certificate unless the operator deliberately disabled it.
+    if (!this.options.allowPlainNotify && !/^wss:\/\//i.test(bridgeUrl(this.options.address))) return
+    const sealed = sealNotify(this.notify.devices, this.notify.version, this.options.secret, phase)
+    control.send(JSON.stringify({ type: 'notify', sealed }))
   }
 
   stop(): void {
@@ -64,7 +97,15 @@ export class BridgeLink {
       if (!message) return
       if (message.type === 'ready') {
         this.attempts = 0
-        this.options.onState({ state: 'connected', error: null })
+        this.ready = true
+        this.features = message.features
+        // A new control connection carries no grants the bridge kept from an earlier one, and this
+        // computer's standing requests are still what the user last chose: ask again. Core then
+        // re-confirms with a newer prepare, which supersedes this one.
+        this.sendNotify(control, 'prepare')
+        this.options.onState({ state: 'connected', error: null, features: message.features, ...(message.notify ? { notifyReason: message.notify } : {}) })
+      } else if (message.type === 'notifyStatus') {
+        this.options.onNotifyStatus?.(message)
       } else {
         this.answer(message.stream, message.from)
       }
@@ -80,6 +121,8 @@ export class BridgeLink {
       if (this.pinger) clearInterval(this.pinger)
       if (this.control !== control || this.stopped) return
       this.control = null
+      this.ready = false
+      this.features = []
       this.options.onState({ state: 'failed', error: code === 4401 ? 'wrong-secret' : why.toString() || reason || `closed ${code}` })
       const delay = RETRY_MS[Math.min(this.attempts, RETRY_MS.length - 1)]!
       this.attempts += 1

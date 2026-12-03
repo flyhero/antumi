@@ -437,6 +437,10 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
         <div className="mobile-relay-step">
           <p className="settings-row-label">{t('MobileSettings.bridgeStep3')}</p>
           <p className="settings-row-description" role="status">{bridgeStateText(bridge)}</p>
+          {bridge.state === 'connected' ? <p className="settings-row-description">{bridge.notify
+            ? t('MobileSettings.bridgeNotifyOn')
+            : bridge.notifyReason === 'no-tls' ? t('MobileSettings.bridgeNotifyNoTls') : t('MobileSettings.bridgeNotifyOff')}</p> : null}
+          {bridge.pending ? <p className="settings-row-description" role="status">{t('MobileSettings.bridgePending')}</p> : null}
           <p className="settings-row-description">{t('MobileSettings.bridgeStep3Description')}</p>
         </div>
       )}

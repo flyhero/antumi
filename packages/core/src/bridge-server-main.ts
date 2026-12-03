@@ -13,6 +13,16 @@ function argument(name: string): string | undefined {
   return index >= 0 ? process.argv[index + 1] : undefined
 }
 
+// Repeatable: --notify-host ntfy.sh --notify-host push.example.com:8443. The operator names every
+// destination offline notices may leave through.
+function argumentsOf(name: string): string[] {
+  const values: string[] = []
+  for (let index = 0; index < process.argv.length; index += 1) {
+    if (process.argv[index] === `--${name}` && process.argv[index + 1]) values.push(process.argv[index + 1]!)
+  }
+  return values
+}
+
 const port = Number(argument('port') ?? BRIDGE_DEFAULT_PORT)
 const data = argument('data') ?? process.env.STATE_DIRECTORY ?? path.resolve('antumi-bridge-data')
 const file = path.join(data, 'computers.json')
@@ -38,8 +48,25 @@ const persist = (next: Record<string, BridgeRecord>) => {
 }
 persist(records)
 
-const server = new BridgeServer({ port, records, persist })
-server.start().then((listening) => console.log(`[antumi-bridge] listening on ${listening}`), (error: unknown) => {
+// Offline notices leave only to what the operator named here; with none, the bridge advertises no
+// notice capability and phones keep their own notice.
+const notifyHosts = [...argumentsOf('notify-host'), ...(process.env.ANTUMI_BRIDGE_NOTIFY_HOST ?? '').split(',')]
+  .map((host) => host.trim())
+  .filter(Boolean)
+const allowPrivate = process.argv.includes('--notify-allow-private') || process.env.ANTUMI_BRIDGE_NOTIFY_ALLOW_PRIVATE === '1'
+// A push address only crosses a verified encrypted control link. A TLS reverse proxy on this same
+// host forwards over loopback, which is not encrypted itself, so the operator must say so.
+const trustLoopbackProxy = process.argv.includes('--notify-trust-loopback') || process.env.ANTUMI_BRIDGE_TRUST_LOOPBACK === '1'
+const notify = notifyHosts.length > 0 ? { hosts: notifyHosts, allowPrivate } : undefined
+
+const server = new BridgeServer({ port, records, persist, trustLoopbackProxy, ...(notify ? { notify } : {}) })
+server.start().then((listening) => {
+  console.log(`[antumi-bridge] listening on ${listening}`)
+  console.log(notify
+    ? `[antumi-bridge] offline notices may go to ${notify.hosts.join(', ')} over a verified TLS connection` +
+      (trustLoopbackProxy ? ' or a trusted local proxy' : ' (put a TLS proxy in front, or add --notify-trust-loopback)')
+    : '[antumi-bridge] offline notices are off (no --notify-host)')
+}, (error: unknown) => {
   console.error('[antumi-bridge] could not start:', error)
   process.exit(1)
 })

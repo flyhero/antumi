@@ -764,6 +764,18 @@ export function createRpcHandlers(
     'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
     'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
     'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
+    // From the paired phone itself; the device id comes from the connection, never the request.
+    'mobile.setOfflineAlerts': ({ enabled, recovery, url, withdraw }, connection) => {
+      const deviceId = connection.mobile?.deviceId
+      if (!deviceId) throw new Rejection('mobile-device-unknown', 'no paired phone on this connection')
+      // The device is the one the handshake fixed on this connection, never a request's to name.
+      return mobileService().setOfflineAlerts(deviceId, enabled, recovery ?? false, url, withdraw ?? false)
+    },
+    'mobile.ackOfflineAlerts': ({ version }, connection) => {
+      const deviceId = connection.mobile?.deviceId
+      if (!deviceId) throw new Rejection('mobile-device-unknown', 'no paired phone on this connection')
+      return mobileService().ackOfflineAlerts(deviceId, version)
+    },
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'visualizations.read': ({ conversationId, stageId, path }) => {

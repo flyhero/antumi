@@ -4,11 +4,12 @@ import type { ConversationAlert, WorkFailureNotice } from '@antumi/protocol'
 import type { ConversationNoticeTarget, NotificationTarget, TaskReviewTarget } from './conversation-notifications'
 import { t } from './i18n'
 
-type ServiceEvent = { owner: number; type: 'started' | 'failed' | 'stopped' | 'network' }
+type ServiceEvent = { owner: number; type: 'started' | 'failed' | 'stopped' | 'network'; available?: boolean }
 type Events = {
   timer: (event: { id: number }) => void
   connectionService: (event: ServiceEvent) => void
   conversationNoticeTapped: () => void
+  network: (event: { available: boolean }) => void
 }
 
 declare class AntumiAndroidModule extends NativeModule<Events> {
@@ -23,6 +24,11 @@ declare class AntumiAndroidModule extends NativeModule<Events> {
   clearNotices(computer: string, conversation: string): Promise<void>
   takeNotice(): Promise<NotificationTarget | null>
   installUpdate(contentUri: string): Promise<void>
+  canNotifyComputer(channel: string): Promise<boolean>
+  showComputerNotice(computer: string, channel: string, title: string, body: string): Promise<boolean>
+  clearComputerNotices(computer: string): Promise<void>
+  networkAvailable(): Promise<boolean>
+  networkKnown(): Promise<boolean>
 }
 
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<AntumiAndroidModule>('AntumiAndroid') : null
@@ -82,4 +88,37 @@ export const androidNotices = {
   },
   take: () => native?.takeNotice?.() ?? Promise.resolve(null),
   listen: (onTap: () => void) => native?.addListener('conversationNoticeTapped', onTap)
+}
+
+// The computer's own offline and recovery notices, in a channel apart from conversation alerts.
+export const computerNotices = {
+  available: Boolean(native?.canNotifyComputer),
+  async allowed(request = false): Promise<boolean> {
+    if (!native?.canNotifyComputer) return false
+    if (request && Number(Platform.Version) >= 33) {
+      const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+      if (!await PermissionsAndroid.check(permission)) await PermissionsAndroid.request(permission)
+    }
+    return native.canNotifyComputer(t('offlineAlerts'))
+  },
+  // True only when the system actually took the notice; a denied permission or a closed channel
+  // reports false, so the caller does not record the outage as told.
+  show(computer: string, title: string, body: string): Promise<boolean> {
+    return native?.showComputerNotice?.(computer, t('offlineAlerts'), title, body).catch(() => false) ?? Promise.resolve(false)
+  },
+  clear(computer: string): void {
+    void native?.clearComputerNotices?.(computer).catch(() => {})
+  }
+}
+
+// The system's own default-network callback, for a caller that must not mistake a just-lost network
+// for a computer gone. On iOS there is none.
+export const networkChanges = {
+  available: Boolean(native?.networkKnown),
+  listen: (onChange: (available: boolean) => void) => native?.addListener('network', ({ available }: { available: boolean }) => onChange(available))
+}
+
+// null when the platform cannot say (iOS); the caller then assumes a network.
+export function networkNow(): Promise<boolean | null> {
+  return native?.networkAvailable?.() ?? Promise.resolve(null)
 }

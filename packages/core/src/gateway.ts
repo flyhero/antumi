@@ -14,7 +14,7 @@ import {
 } from '@antumi/protocol'
 import { MobileLink, NoiseError, NoiseHandshake, mobileDeviceId, pairingConfirmationCode, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { BridgeLink, type BridgeLinkState } from './bridge-link'
-import { bridgePhoneUrl } from './bridge-protocol'
+import { BRIDGE_NOTIFY_FEATURE, bridgePhoneUrl, type BridgeNotifyDevice, type BridgeNotifyPhase, type BridgeNotifyStatus } from './bridge-protocol'
 
 // The phone link's listener (docs/MOBILE.md): it owns the port phones reach, runs the Noise
 // handshake and pairing, and carries each paired phone's JSON-RPC to core over a loopback
@@ -28,7 +28,7 @@ const HANDSHAKE_TIMEOUT_MS = 10_000
 const FAILURES_PER_MINUTE = 10
 const SEND_HIGH_WATER = 4 * 1024 * 1024
 
-export type GatewayDevice = { id: string; publicKey: string; access: MobileAccess }
+export type GatewayDevice = { id: string; publicKey: string; access: MobileAccess; offlineAlerts: boolean; offlineRecovery: boolean; offlineRelay: boolean }
 export type GatewayPairing = { id: string; psk: string; expiresAt: number }
 export type PairingAnswer = { deviceId: string; access: MobileAccess } | { rejected: string }
 export type GatewayBridge = { address: string; id: string; secret: string }
@@ -43,9 +43,14 @@ export type GatewayOptions = {
   onPairing(pairing: { pairingId: string; publicKey: string; hello: Hello; code: string }): void
   onSeen?(deviceId: string): void
   onBridge?(state: BridgeLinkState): void
+  // The bridge accepted or rejected a handoff; core finishes it with a commit.
+  onNotifyStatus?(status: BridgeNotifyStatus): void
   // Bound for tests; any interface otherwise.
   host?: string
   now?: () => number
+  // Tests only: a local bridge over plain `ws://`. Production refuses to send a push address over
+  // anything but a verified `wss://` link.
+  allowPlainNotify?: boolean
 }
 
 // Loopback, the private ranges, CGNAT (Tailscale's 100.64/10), link-local and IPv6 ULA. A filter
@@ -83,6 +88,16 @@ export class Gateway {
   private timer: NodeJS.Timeout | null = null
   private hosts: string[] = []
   private toBridge: { config: GatewayBridge; link: BridgeLink } | null = null
+  private bridgeNotify: { devices: BridgeNotifyDevice[] | null; version: number } = { devices: null, version: 0 }
+  private bridgeFeatures: string[] = []
+  private bridgeNotifyReason: 'no-tls' | 'no-destination' | undefined
+  // What the bridge last acknowledged it installed, and the version that names it. A welcome is
+  // built from this rather than from the device rows, which core updates separately and which a
+  // reconnecting phone could otherwise read stale. Only the bridge's own answer updates it.
+  private committedNotify: { version: number; ids: Set<string> } | null = null
+  // The full list a prepare validated; a commit installs a subset of it.
+  private preparedNotifyIds: Set<string> | null = null
+  private preparedNotifyVersion: number | null = null
   private readonly now: () => number
 
   constructor(private readonly options: GatewayOptions) {
@@ -149,15 +164,65 @@ export class Gateway {
     if (same) return
     this.toBridge?.link.stop()
     this.toBridge = null
+    this.bridgeFeatures = []
+    this.bridgeNotifyReason = undefined
+    // A different bridge (or none) holds none of the old one's grants.
+    this.committedNotify = null
+    this.preparedNotifyIds = null
+    this.preparedNotifyVersion = null
     if (!config) return
     const link = new BridgeLink({
       ...config,
+      notify: this.bridgeNotify,
+      ...(this.options.allowPlainNotify ? { allowPlainNotify: true } : {}),
       // Its own failure limits per phone: the bridge's address is every phone's.
       onSocket: (socket, from) => this.admit(socket, `bridge:${from}`),
-      onState: (state) => this.options.onBridge?.(state)
+      onState: (state) => {
+        this.bridgeFeatures = state.features ?? []
+        this.bridgeNotifyReason = state.notifyReason
+        this.options.onBridge?.(state)
+      },
+      onNotifyStatus: (status) => {
+        this.bridgeNotifyStatus(status)
+        this.options.onNotifyStatus?.(status)
+      }
     })
     this.toBridge = { config, link }
     link.start()
+  }
+
+  // What the bridge should post while this computer cannot answer; a bridge that says it can.
+  // `prepare` asks it to validate and `commit` installs what it accepted.
+  setBridgeNotify(notify: { devices: BridgeNotifyDevice[] | null; version: number }, phase: BridgeNotifyPhase = 'commit'): void {
+    this.bridgeNotify = notify
+    // Prepare names the full list the bridge is validating. The snapshot a welcome carries is only
+    // updated from the bridge's own answer, never from what core merely asked it to install.
+    if (phase === 'prepare') {
+      this.preparedNotifyIds = new Set((notify.devices ?? []).map((device) => device.id))
+      this.preparedNotifyVersion = notify.version
+    }
+    this.toBridge?.link.setNotify(notify, phase)
+  }
+
+  // The bridge confirms it installed (commit) or validated (prepare) a handoff. A two-step commit
+  // installs one phone at a time, so it merges; a computer that sends only a commit replaces the
+  // whole set, as it always did.
+  private bridgeNotifyStatus(status: BridgeNotifyStatus): void {
+    if (this.committedNotify && status.version < this.committedNotify.version) return
+    if (status.phase === 'prepare') {
+      // An answer to a prepare core already replaced must not become the snapshot's basis.
+      if (this.preparedNotifyVersion !== null && status.version < this.preparedNotifyVersion) return
+      this.preparedNotifyIds = new Set(status.accepted)
+      this.preparedNotifyVersion = status.version
+      return
+    }
+    const declared = this.preparedNotifyVersion === status.version ? this.preparedNotifyIds : null
+    const previous = this.committedNotify?.ids ?? new Set<string>()
+    const installed = declared === null
+      ? new Set(status.accepted)
+      : new Set([...previous].filter((id) => declared.has(id)))
+    for (const id of status.accepted) installed.add(id)
+    this.committedNotify = { version: status.version, ids: installed }
   }
 
   revoke(deviceId: string): void {
@@ -296,7 +361,7 @@ export class Gateway {
     // What came in early belongs to the link now.
     const early = incoming.splice(0).filter((message) => message.isBinary).map((message) => message.bytes)
 
-    let device: { id: string; access: MobileAccess }
+    let device: { id: string; access: MobileAccess; offlineAlerts: boolean; offlineRecovery: boolean; offlineRelay: boolean }
     if (pairing) {
       // Taken at once: one code, one phone, whatever the user answers.
       pairing.used = true
@@ -313,7 +378,7 @@ export class Gateway {
         return
       }
       if (answer.deviceId !== mobileDeviceId(remote)) throw new Error('device id mismatch')
-      device = { id: answer.deviceId, access: answer.access }
+      device = { id: answer.deviceId, access: answer.access, offlineAlerts: false, offlineRecovery: false, offlineRelay: false }
     } else {
       const known = this.devices.get(publicKey)
       if (!known) {
@@ -322,7 +387,7 @@ export class Gateway {
         socket.close()
         return
       }
-      device = { id: known.id, access: known.access }
+      device = { id: known.id, access: known.access, offlineAlerts: known.offlineAlerts, offlineRecovery: known.offlineRecovery, offlineRelay: known.offlineRelay }
     }
 
     const others = [...this.sessions].filter((other) => other !== session && other.deviceId === device.id)
@@ -338,7 +403,7 @@ export class Gateway {
   }
 
   // One loopback connection to core per phone connection, declared as that device's.
-  private async bridge(session: Session, link: MobileLink, device: { id: string; access: MobileAccess }, early: Uint8Array[]): Promise<void> {
+  private async bridge(session: Session, link: MobileLink, device: { id: string; access: MobileAccess; offlineAlerts: boolean; offlineRecovery: boolean; offlineRelay: boolean }, early: Uint8Array[]): Promise<void> {
     const core = new WebSocket(this.options.coreUrl, { maxPayload: 16 * 1024 * 1024 })
     session.core = core
     await new Promise<void>((resolve, reject) => {
@@ -358,11 +423,16 @@ export class Gateway {
       core.send(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'system.hello', params: { protocolVersion: PROTOCOL_VERSION, client: { kind: 'mobile', deviceId: device.id } } }))
     })
     this.options.onSeen?.(device.id)
+    // The bridge is the one that knows what it installed; the device rows core updates separately
+    // can lag a reconnect, and a welcome built from them would take a confirmed handoff away.
+    const relayed = this.committedNotify?.ids.has(device.id) ?? false
     link.send(JSON.stringify({
       mobile: {
         type: 'welcome', deviceId: device.id, access: device.access, computer: this.options.computerName,
         serverVersion: hello.serverVersion, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), hosts: this.hosts,
-        bridges: this.toBridge ? [bridgePhoneUrl(this.toBridge.config.address, this.toBridge.config.id)] : []
+        bridges: this.toBridge ? [bridgePhoneUrl(this.toBridge.config.address, this.toBridge.config.id)] : [],
+        ...(relayed && this.committedNotify ? { offlinePush: { recovery: device.offlineRecovery, version: this.committedNotify.version } } : {}),
+        ...(this.committedNotify ? { offlineState: { relay: relayed, version: this.committedNotify.version, available: this.bridgeFeatures.includes(BRIDGE_NOTIFY_FEATURE) } } : {})
       }
     }))
 

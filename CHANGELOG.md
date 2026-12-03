@@ -6,6 +6,7 @@
 
 ### 新功能
 
+- Android 主会话可打开「委派」，查看成员状态、任务和结果，并进入子会话查看实时进度（感谢 @xuanxuanfeng 贡献）。
 - 「设置 → 服务商」可监控 New API 的 Key 余量和账户余额，低于设定阈值、耗尽或恢复时可在桌面和 Android 收到提醒（感谢 @xuanxuanfeng 贡献）。
 - Agent 账号额度偏低、耗尽或恢复时，桌面和 Android 都会提醒；Android 可在设置里单独开启，点开通知可查看对应额度（感谢 @xuanxuanfeng 贡献）。
 - 「设置 → Pet · 宠物」可导入 ZIP、文件夹或本机 Codex 里的宠物（兼容 Codex Pet V1/V2），也能在 Petdex 社区浏览、预览并一键安装（感谢 @EchoanH 贡献）。

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation, type Task } from '@antumi/protocol'
+import { AgentCall, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation, type Task } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NotificationTarget } from './conversation-notifications'
 
@@ -96,6 +96,135 @@ beforeEach(async () => {
     return () => clearTimeout(handle)
   })
   session = await import('./session')
+})
+
+describe('delegation progress on the phone', () => {
+  const delegated = AgentCall.parse({
+    id: '11111111-1111-4111-8111-111111111111', parentId: '22222222-2222-4222-8222-222222222222', conversationId: '33333333-3333-4333-8333-333333333333',
+    profile: { id: '44444444-4444-4444-8444-444444444444', name: 'Reviewer', agent: 'codex', archivedAt: null, createdAt: 0, updatedAt: 0 },
+    instruction: 'Review the changes', permissionMode: 'readOnly', readOnly: true, state: 'queued', createdAt: 1, updatedAt: 1,
+    result: null, error: null, delivered: false
+  })
+  it('keeps a live change ahead of a delayed snapshot and stops receiving after leaving', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    phone.connection.welcome.features.push('mobile-agent-calls')
+    const listing = deferred<AgentCall[]>()
+    phone.call.mockImplementation(async (method) => method === 'agentCalls.list' ? listing.promise : [])
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      if (method === 'agentCalls.list') {
+        void listing.promise.then((result) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result })))
+      } else rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: [] }))
+    })
+    const request = vi.spyOn(rpc, 'call')
+    transport.mockResolvedValueOnce({ ...phone.connection, ...rpc })
+    const change = (call: AgentCall) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'agentCalls.changed', params: { call } }))
+    await session.connect(computer.key)
+    const receive = vi.fn(), failed = vi.fn()
+    const stop = session.watchAgentCalls(delegated.parentId, receive, failed)
+    try {
+      change({ ...delegated, parentId: delegated.id })
+      expect(receive).not.toHaveBeenCalled()
+      change({ ...delegated, state: 'running' })
+      listing.resolve([delegated])
+      await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(2))
+      expect(receive.mock.lastCall?.[0]).toEqual([{ ...delegated, state: 'running' }])
+      expect(request).toHaveBeenCalledWith('agentCalls.list', { id: delegated.parentId })
+      expect(failed).not.toHaveBeenCalled()
+      stop()
+      change({ ...delegated, state: 'completed' })
+      expect(receive).toHaveBeenCalledTimes(2)
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('ignores a late snapshot from a closed connection and reloads after reconnecting', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const old = link()
+    old.connection.welcome.features.push('mobile-agent-calls')
+    const listing = deferred<AgentCall[]>()
+    old.call.mockImplementation(async (method) => method === 'agentCalls.list' ? listing.promise : [])
+    transport.mockResolvedValueOnce(old.connection)
+    await session.connect(computer.key)
+    const receive = vi.fn(), failed = vi.fn()
+    const stop = session.watchAgentCalls(delegated.parentId, receive, failed)
+    await session.disconnect()
+    listing.resolve([delegated])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(receive).not.toHaveBeenCalled()
+    stop()
+    const fresh = link()
+    fresh.connection.welcome.features.push('mobile-agent-calls')
+    fresh.call.mockImplementation(async (method) => method === 'agentCalls.list' ? [{ ...delegated, state: 'completed' }] : [])
+    transport.mockResolvedValueOnce(fresh.connection)
+    await session.connect(computer.key)
+    const unsubscribe = session.watchAgentCalls(delegated.parentId, receive, failed)
+    try {
+      await vi.waitFor(() => expect(receive).toHaveBeenCalledWith([{ ...delegated, state: 'completed' }]))
+    } finally {
+      unsubscribe()
+      await session.disconnect()
+    }
+  })
+
+  it('reports a read failure without treating it as an empty list', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    phone.connection.welcome.features.push('mobile-agent-calls')
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'agentCalls.list') throw new Error('cannot read')
+      return []
+    })
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    const receive = vi.fn(), failed = vi.fn()
+    const stop = session.watchAgentCalls(delegated.parentId, receive, failed)
+    try {
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledWith(expect.stringContaining('cannot read')))
+      expect(receive).not.toHaveBeenCalled()
+    } finally {
+      stop()
+      await session.disconnect()
+    }
+  })
+
+  it('fetches a missing child before opening its chat and ignores a lookup after navigating away', async () => {
+    const { push, reset, pop, useNavigation } = await import('./navigation')
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    const child: Conversation = { id: delegated.conversationId, title: 'Reviewer', titleLocked: false, agent: 'codex', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 's', parentConversationId: delegated.parentId, createdAt: 1, updatedAt: 1 }
+    phone.call.mockImplementation(async (method) => method === 'conversations.get' ? child : [])
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    reset({ name: 'chat', id: delegated.parentId })
+    push({ name: 'delegations', id: delegated.parentId })
+    try {
+      await session.openAgentCall(delegated)
+      expect(session.useSession.getState().conversations[child.id]).toEqual(child)
+      expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: child.id })
+      pop()
+      const lookup = deferred<Conversation>()
+      phone.call.mockReturnValueOnce(lookup.promise)
+      const opening = session.openAgentCall(delegated)
+      pop()
+      lookup.resolve(child)
+      await opening
+      expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: delegated.parentId })
+      phone.call.mockRejectedValueOnce(new RpcError('gone', -32000, 'conversation-not-found'))
+      await session.openAgentCall(delegated)
+      expect(session.useSession.getState().notice).toBeTruthy()
+      expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: delegated.parentId })
+    } finally {
+      await session.disconnect()
+    }
+  })
 })
 
 describe('local alerts while a push registration is unconfirmed', () => {
@@ -1218,7 +1347,7 @@ describe('phone link ownership', () => {
       'react-native-keyboard-controller': 'KeyboardProvider', 'lucide-react-native': 'Fingerprint',
       './components/quota': 'QuotaScreen', './components/ui': 'Button', './screens/ChatScreen': 'ChatScreen',
       './screens/ComputersScreen': 'ComputersScreen', './screens/ConversationsScreen': 'ConversationsScreen',
-      './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
+      './screens/DelegationsScreen': 'DelegationsScreen', './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
       './screens/PairScreen': 'PairScreen', './screens/SettingsScreen': 'SettingsScreen',
       './screens/NewTaskScreen': 'NewTaskScreen', './screens/TaskScreen': 'TaskScreen', './screens/TasksScreen': 'TasksScreen',
       'expo-local-authentication': 'authenticateAsync', './status-bar': 'restoreStatusBar', './updates': 'checkDaily'

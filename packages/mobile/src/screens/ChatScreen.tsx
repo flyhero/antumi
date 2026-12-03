@@ -4,7 +4,7 @@ import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-k
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as ImagePicker from 'expo-image-picker'
-import { ArrowUp, ChevronDown, MessageSquare, Plus, SlidersHorizontal, Square, X } from 'lucide-react-native'
+import { ArrowUp, ChevronDown, MessageSquare, Plus, SlidersHorizontal, Square, Users, X } from 'lucide-react-native'
 import { MAX_CHAT_IMAGES, chatItemKey, conversationAsking, conversationWaiting, conversationWorking, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
   ApprovalDock, AssistantText, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, TodosCard, ToolGroup, TurnEnd, TurnHead, UsageLimitLine, UserMessage,
@@ -273,6 +273,10 @@ function openCaller(id: string): void {
   const { stack } = useNavigation.getState()
   const below = stack[stack.length - 2]
   if (below?.name === 'chat' && below.id === id) pop()
+  else if (below?.name === 'delegations' && below.id === id) {
+    pop()
+    pop()
+  }
   else push({ name: 'chat', id })
 }
 
@@ -298,6 +302,7 @@ export function ChatScreen({ id }: { id: string }) {
   const conversation = useSession((s) => s.conversations[id])
   const chat = useSession((s) => s.chats[id])
   const status = useSession((s) => s.status)
+  const delegationsSupported = useSession((s) => s.welcome?.features.includes('mobile-agent-calls') ?? false)
   const [options, setOptions] = useState(false)
   useEffect(() => {
     if (status === 'online') void watch(id)
@@ -328,7 +333,11 @@ export function ChatScreen({ id }: { id: string }) {
       subtitle={<Subtitle place={where(conversation)} context={state?.context ?? conversation.context ?? null} />}
       onBack={() => pop()}
       scroll={false}
-      actions={operate && !caller && (state || handoff) ? <IconButton icon={SlidersHorizontal} label={t('options')} onPress={() => setOptions(true)} /> : null}
+      actions={<>
+        {delegationsSupported && !caller && !conversation.discussionId && !conversation.squadRunId && !conversation.helperOf && !conversation.routineId
+          ? <IconButton icon={Users} label={t('delegations')} onPress={() => push({ name: 'delegations', id })} /> : null}
+        {operate && !caller && (state || handoff) ? <IconButton icon={SlidersHorizontal} label={t('options')} onPress={() => setOptions(true)} /> : null}
+      </>}
     >
       <ProjectRoots.Provider value={conversation.projectPaths}>
       <KeyboardLift>

@@ -23,6 +23,7 @@ import {
   prependChatItems,
   replaceChatStage,
   shiftChatReferences,
+  type AgentCall,
   type ChatCatalog,
   type ChatDecision,
   type ChatOption,
@@ -768,6 +769,43 @@ async function loadChat(id: string): Promise<void> {
   const page = await link.call('conversations.watchChat', { id, limit: PAGE_LIMIT })
   if (connection !== link) return
   useSession.setState((state) => ({ chats: { ...state.chats, [id]: { items: page.items, before: page.before, truncated: page.truncated ?? false } }, deliveries: { ...state.deliveries, [id]: reconcileDeliveries(state.deliveries[id] ?? [], page.items) } }))
+}
+
+// Subscribe before the snapshot so a running member cannot revert to queued when the list arrives.
+export function watchAgentCalls(id: string, receive: (calls: AgentCall[]) => void, failed: (message: string) => void): () => void {
+  const link = connection
+  if (!link) return () => {}
+  if (!link.welcome.features.includes('mobile-agent-calls')) {
+    failed(t('delegationsUnavailable'))
+    return () => {}
+  }
+  let active = true
+  const updates = new LiveListUpdates<AgentCall>()
+  const merge = updates.snapshot()
+  let latest: AgentCall[] = []
+  const off = link.on('agentCalls.changed', ({ call }) => {
+    if (!active || connection !== link || call.parentId !== id) return
+    updates.changed(call)
+    latest = [...latest.filter((entry) => entry.id !== call.id), call]
+    receive(latest)
+  })
+  void link.call('agentCalls.list', { id }).then((calls) => {
+    if (active && connection === link) {
+      latest = Object.values(merge(calls))
+      receive(latest)
+    }
+  }).catch((error: unknown) => {
+    if (active && connection === link) failed(failure(error))
+  })
+  return () => { active = false; off() }
+}
+
+export async function openAgentCall(delegation: AgentCall): Promise<void> {
+  const route = useNavigation.getState().stack.at(-1)
+  const child = await call('conversations.get', { id: delegation.conversationId })
+  if (!child || useNavigation.getState().stack.at(-1) !== route) return
+  useSession.setState((state) => ({ conversations: { ...state.conversations, [child.id]: child } }))
+  push({ name: 'chat', id: child.id })
 }
 
 export async function watch(id: string): Promise<void> {

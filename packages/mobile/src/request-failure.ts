@@ -8,6 +8,7 @@ export function requestFailure(error: unknown): string {
     switch (error.reason) {
       case 'mobile-folder-not-shared': return t('folderNotShared')
       case 'mobile-folder-unavailable': return t('folderUnavailable')
+      case 'conversation-not-found': return t('noticeConversationGone')
       case 'chat-request-gone': return t('requestGone')
       case 'task-conversation':
       case 'task-chat-needs-resume':

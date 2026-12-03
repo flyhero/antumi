@@ -8,6 +8,7 @@ export type Route =
   | { name: 'pair'; link?: string }
   | { name: 'conversations' }
   | { name: 'chat'; id: string }
+  | { name: 'delegations'; id: string }
   | { name: 'handoff'; id: string }
   | { name: 'new' }
   | { name: 'quota'; target: string }

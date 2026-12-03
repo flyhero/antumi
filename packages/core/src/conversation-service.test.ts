@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConversationService, type ConversationEvent } from './conversation-service'
 import { ConversationStore } from './conversation-store'
+import { AgentCall } from '@antumi/protocol'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { zcode } from './agents/zcode/zcode-adapter'
@@ -490,6 +491,29 @@ describe('ConversationService', () => {
       service.setProfiles(() => profile)
       expect(service.configuration(source.id)).toMatchObject({ modelProvider: null, account: 'work' })
     })
+  })
+
+  it('lets phones observe delegated work without consuming the caller’s pending result', async () => {
+    const parent = store.create('claude', root, [root])
+    const records = new AgentProfileStore(path.join(root, 'antumi.db'))
+    const profiles = new AgentProfileService(records, service, { profile() {}, call() {} })
+    try {
+      const profile = profiles.save({ name: 'Reviewer', agent: 'claude', capability: 'readOnly' })
+      const call = records.saveCall(AgentCall.parse({
+        id: randomUUID(), parentId: parent.id, conversationId: randomUUID(), profile, instruction: 'Review',
+        permissionMode: 'readOnly', readOnly: true, state: 'completed', result: 'All checked', error: null, delivered: false, createdAt: 1, updatedAt: 1
+      }))
+      await withLimits(async (limits) => {
+        const handlers = chatRpc(limits, profiles)
+        for (const access of ['view', 'operate'] as const) {
+          const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access } }
+          expect(await handlers['agentCalls.list']({ id: parent.id }, phone)).toMatchObject([{ id: call.id, delivered: false }])
+          expect(() => handlers['agentCalls.list']({ id: parent.id, read: true }, phone)).toThrow(expect.objectContaining({ reason: 'mobile-not-allowed' }))
+          expect(records.call(call.id).delivered).toBe(false)
+        }
+        expect(await handlers['agentCalls.list']({ id: parent.id, read: true }, connection)).toMatchObject([{ delivered: true }])
+      })
+    } finally { await profiles.close() }
   })
 
   it('lets the browser leave for a site once no agent is left to ask through', async () => {

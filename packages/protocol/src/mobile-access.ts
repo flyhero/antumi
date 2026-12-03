@@ -24,6 +24,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'system.environment': 'view',
   // A conversation's to-dos, as its inspector shows them on the computer.
   'todos.list': 'view',
+  'agentCalls.list': 'view',
   // A phone that only views is told of conversations too.
   'mobile.pushKey': 'view',
   'mobile.setPush': 'view',
@@ -84,6 +85,7 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'tasks.deleted',
   'usage.changed',
   'quota.alert',
+  'agentCalls.changed',
   'todos.changed'
 ])
 

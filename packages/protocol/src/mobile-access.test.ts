@@ -18,6 +18,13 @@ describe('the phone allowlist', () => {
 
   it('lets a viewing phone read and nothing more, and keeps settings and terminals off every phone', () => {
     expect(mobileMayCall('conversations.list', 'view')).toBe(true)
+    expect(mobileMayCall('agentCalls.list', 'view')).toBe(true)
+    expect(mobileMayCall('agentCalls.list', 'operate')).toBe(true)
+    expect(MOBILE_NOTIFICATIONS.has('agentCalls.changed')).toBe(true)
+    for (const method of ['agentCalls.cancel', 'agentCalls.resume', 'agentCalls.redirect', 'agentCalls.steer'] as const) {
+      expect(mobileMayCall(method, 'view')).toBe(false)
+      expect(mobileMayCall(method, 'operate')).toBe(false)
+    }
     expect(mobileMayCall('conversations.send', 'view')).toBe(false)
     expect(mobileMayCall('conversations.send', 'operate')).toBe(true)
     expect(mobileMayCall('tasks.create', 'view')).toBe(false)

@@ -14,6 +14,7 @@ import { boot, openComputer, startNotificationRouting, unlock, useSession } from
 import { restoreStatusBar } from './status-bar'
 import { checkDaily } from './updates'
 import { useTheme } from './theme'
+import { DelegationsScreen } from './screens/DelegationsScreen'
 import { ChatScreen } from './screens/ChatScreen'
 import { ComputersScreen } from './screens/ComputersScreen'
 import { ConversationsScreen } from './screens/ConversationsScreen'
@@ -31,6 +32,7 @@ function CurrentScreen() {
     case 'computers': return <ComputersScreen />
     case 'pair': return <PairScreen key={route.link ?? ''} route={route} />
     case 'conversations': return <ConversationsScreen />
+    case 'delegations': return <DelegationsScreen id={route.id} />
     case 'chat': return <ChatScreen id={route.id} />
     case 'handoff': return <HandoffScreen id={route.id} />
     case 'new': return <NewConversationScreen />

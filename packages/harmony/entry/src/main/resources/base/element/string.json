@@ -817,6 +817,18 @@
       "value": "全部放行"
     },
     {
+      "name": "mode_mcode_ask",
+      "value": "询问"
+    },
+    {
+      "name": "mode_mcode_auto",
+      "value": "自动"
+    },
+    {
+      "name": "mode_mcode_bypass",
+      "value": "全部放行"
+    },
+    {
       "name": "mode_workbuddy_ask",
       "value": "每次询问"
     },

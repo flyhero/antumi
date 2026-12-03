@@ -690,6 +690,8 @@ omp（oh-my-pi）使用官方 `omp acp` 和通用 ACP driver。omp 的批准方�
 
 Hermes Agent 使用官方 `hermes acp` 和通用 ACP driver，几乎只用标准协议：三种模式（default / accept_edits / dont_ask）是它的编辑审批策略，经标准 `session/set_mode` 切换（dialect 声明 `sessionModes`：configOptions 里同类的 `edit_approval_policy` 只是它的另一种写法，driver 不收）；认证在 initialize 后发 `authenticate`（methodId `custom`，沿用 Hermes 已配置的凭证）；模型与推理档位随会话 configOptions 报出（`optionsFromState`）；危险命令与敏感路径的询问是标准 `session/request_permission`，选项 `allow_once` / `allow_session` / `allow_always` / `deny`，任何模式都在。它没有规划模式；它不认为危险的命令任何模式下都不询问，所以不支持只读。细节见 [Hermes](HERMES.md)。
 
+MiniMax Code 的 ACP 会话模式和工具权限互相独立。适配器通过 `permissionMode` 配置项设置审批策略；新会话默认请求 Ask，并等 CLI 确认后才发送消息。见 [MiniMax Code](MINIMAX-CODE.md)。
+
 ### 项目 Star
 
 设置 → 支持与反馈集中提供项目地址、GitHub Star 和 GitHub Issues 反馈入口，交流尚未开放时显示文字占位；关于页保留版本、更新、连接状态、Git 与快捷键。支持页可查询并为 `flyhero/antumi` 点 Star。desktop 仅调用 `support.starStatus` / `support.star`，通过 `project-star` 能力判断 core 是否支持；旧 core 只提供 GitHub 网页入口。状态不写入本机偏好，进入支持页或返回窗口时自动检查，以 GitHub 的响应为准，不提供手动检测按钮。

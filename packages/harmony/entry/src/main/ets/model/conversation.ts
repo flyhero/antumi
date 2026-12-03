@@ -180,7 +180,8 @@ const AGENT_NAMES: Record<string, string> = {
   trae: 'TRAE CLI',
   omp: 'omp',
   hermes: 'Hermes Agent',
-  workbuddy: 'WorkBuddy'
+  workbuddy: 'WorkBuddy',
+  mcode: 'MiniMax Code'
 }
 
 // An agent a newer core added shows by its id.

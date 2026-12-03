@@ -43,6 +43,8 @@ export interface AcpDialect {
   // Its modes are the session's standard ones, switched with session/set_mode; a configOptions entry
   // of the mode category only mirrors them under values of its own (Hermes' edit-approval policy).
   readonly sessionModes?: boolean
+  // A separate config option controls tool approval; session modes only select an interaction style.
+  readonly permissionConfigId?: string
   // When an agent has no native readOnly mode, lock read-only stages to this mode (typically
   // 'ask') and automatically deny file-write permission requests in Antumi instead.
   readonly readOnlyMode?: ChatPermissionMode

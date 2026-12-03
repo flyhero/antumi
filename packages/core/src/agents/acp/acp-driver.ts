@@ -1066,12 +1066,14 @@ export class AcpDriver implements ChatDriver {
   // A model switch answers with the whole config. A level the new model lacks is left out, and the
   // previous model's level must not stay selected. A one-option update is not that answer.
   private catalog(opened: z.infer<typeof Opened>, dropThought = false): void {
-    const config = this.withModelMeta((opened.configOptions ?? []).filter((entry) => !(this.dialect.sessionModes && entry.category === 'mode')), opened.models)
+    const permissionId = this.dialect.permissionConfigId
+    const options = (opened.configOptions ?? []).filter((entry) => !(this.dialect.sessionModes && entry.category === 'mode'))
+    const config = this.withModelMeta(permissionId ? options.map((entry) => entry.id === permissionId ? { ...entry, category: 'mode' } : entry) : options, opened.models)
     if ((dropThought || (!this.dialect.models && config.some((entry) => entry.category === 'model'))) && !config.some((entry) => entry.category === 'thought_level')) {
       this.config = this.config.filter((entry) => entry.category !== 'thought_level')
     }
     this.modern = new Set([...this.modern, ...config.flatMap((entry) => entry.category ? [entry.category] : [])])
-    const modes = opened.modes
+    const modes = permissionId ? undefined : opened.modes
     const models = opened.models
     const legacy: AcpConfig[] = [
       ...(modes ? [{ id: 'mode', name: 'Mode', category: 'mode', currentValue: modes.currentModeId, options: modes.availableModes.map((mode) => ({ value: mode.id, name: mode.name, description: mode.description })) }] : []),
@@ -1179,7 +1181,7 @@ export class AcpDriver implements ChatDriver {
     }
 
     if (update.sessionUpdate === 'config_option_update' && update.configOptions) { this.catalog({ configOptions: update.configOptions }); return }
-    if (update.sessionUpdate === 'current_mode_update' && update.currentModeId) {
+    if (update.sessionUpdate === 'current_mode_update' && update.currentModeId && !this.dialect.permissionConfigId) {
       this.config = this.config.map((entry) => entry.category === 'mode' ? { ...entry, currentValue: update.currentModeId ?? entry.currentValue } : entry)
       this.publishConfig(); return
     }

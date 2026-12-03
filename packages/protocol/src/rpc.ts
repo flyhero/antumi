@@ -951,9 +951,11 @@ export const rpcMethods = {
   'mobile.setEnabled': { params: z.object({ enabled: z.boolean() }), result: MobileStatus },
   'mobile.setPort': { params: z.object({ port: MobilePort }), result: MobileStatus },
   'mobile.setPushUrl': { params: z.object({ url: MobilePushUrl.nullable() }), result: MobileStatus },
-  // Replaces the user's own addresses; phones learn them on their next connection.
+  // The folder operating phones may start conversations under (null stops sharing), and the
+  // folders directly in one of its directories, the shared folder itself when no path is given.
   'mobile.setProjectRoot': { params: z.object({ path: z.string().min(1).nullable() }), result: MobileStatus },
   'mobile.projectFolders': { params: z.object({ path: z.string().min(1).optional() }), result: z.object({ path: z.string(), folders: z.array(z.string()) }) },
+  // Replaces the user's own addresses; phones learn them on their next connection.
   'mobile.setExtraHosts': { params: z.object({ hosts: z.array(MobileExtraHost).max(MOBILE_EXTRA_HOSTS_MAX) }), result: MobileStatus },
   // The relay through the user's own server: keys are made the first time and kept when the
   // server changes; removing it forgets them.

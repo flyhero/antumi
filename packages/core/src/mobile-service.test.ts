@@ -8,7 +8,7 @@ import { base64Url, decodeChatLink, decodePairingCode, type Conversation, type M
 import type { CoreToGateway } from './gateway-ipc'
 import { MobileService, type GatewayLauncher } from './mobile-service'
 import type { HarmonyNotice } from './harmony-push'
-import { MobileStore } from './mobile-store'
+import { MobileSettings, MobileStore } from './mobile-store'
 import type { Connection } from './rpc-server'
 import { TaskStore } from './task-store'
 
@@ -111,6 +111,11 @@ describe('MobileService', () => {
     await expect(service.sharedProject(path.join(root, 'missing'))).rejects.toMatchObject({ reason: 'mobile-folder-unavailable' })
     await service.setProjectRoot(null)
     await expect(service.sharedProject(project)).rejects.toMatchObject({ reason: 'mobile-folder-not-shared' })
+  })
+
+  it('keeps the other settings when a stored shared folder is unreadable', () => {
+    expect(MobileSettings.parse({ enabled: true, port: 7311, pushUrl: null, projectRoot: 5, extraHosts: [], subscriptions: {} })).toMatchObject({ enabled: true, projectRoot: null })
+    expect(MobileSettings.parse({ enabled: true, port: 7311, pushUrl: null, extraHosts: [], subscriptions: {} })).toMatchObject({ enabled: true, projectRoot: null })
   })
 
   it('keeps its settings, and starts the gateway only once turned on', async () => {

@@ -19,7 +19,7 @@ export const MobileSettings = z.object({
   enabled: z.boolean().catch(false),
   port: MobilePort.catch(MOBILE_DEFAULT_PORT),
   pushUrl: MobilePushUrl.nullable().catch(null),
-  projectRoot: z.string().nullable().default(null),
+  projectRoot: z.string().nullable().catch(null),
   extraHosts: z.array(MobileExtraHost).max(MOBILE_EXTRA_HOSTS_MAX).catch([]),
   // Each phone's own push endpoint, by device id, kept here rather than in a column of its own.
   subscriptions: z.record(z.string(), MobilePushSubscription).catch({})

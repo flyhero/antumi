@@ -135,10 +135,13 @@ function WindowTraySettings() {
 
 function StartupSettings() {
   const [state, setState] = useState<{ supported: boolean; enabled: boolean } | null>(null)
+  // Read again on focus: the user may have just changed it in System Settings or Task Manager.
   useEffect(() => {
     let live = true
-    void getLoginItem().then((found) => { if (live) setState(found) })
-    return () => { live = false }
+    const read = () => void getLoginItem().then((found) => { if (live) setState(found) })
+    read()
+    window.addEventListener('focus', read)
+    return () => { live = false; window.removeEventListener('focus', read) }
   }, [])
   const toggle = async (enabled: boolean) => {
     setState((current) => current && { ...current, enabled })

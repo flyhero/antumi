@@ -1,3 +1,5 @@
+import { editPatch } from '@antumi/protocol'
+
 export const LONG_DOCUMENT_LINES = 6
 export const LONG_DOCUMENT_CHARS = 240
 
@@ -25,12 +27,6 @@ const CLOSERS = ['"}', '"}}', '"}]}', '"}]}}', '}', '}}', '}]}', '}]}}']
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype
-}
-
-// The same body as core's editPatch: the lines that go, then the lines that come.
-function editPatch(before: string, after: string): string {
-  const lines = (text: string) => (text === '' ? [] : text.replace(/\n$/, '').split('\n'))
-  return ['@@', ...lines(before).map((line) => `-${line}`), ...lines(after).map((line) => `+${line}`)].join('\n')
 }
 
 function documentPath(input: Record<string, unknown>): string | null {

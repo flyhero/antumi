@@ -1153,11 +1153,14 @@ export function createRpcHandlers(
     },
     'chatCommands.pin': ({ id, pinned }) => chatCommands.pin(id, pinned),
     'sessions.attach': async ({ sessionId, fromOffset }, connection) => {
+      // A panel-owned pipe prints a login helper's messages; an agent pipe carries private protocol
+      // frames. Check before subscribing, while preserving older clients' direct PTY attachments.
+      if (!terminals.owns(sessionId) && (await sessions.request('attach', { sessionId })).io === 'pipe') {
+        throw new Rejection('chat-session', 'this session runs in chat mode')
+      }
       connection.attached.add(sessionId)
       try {
-        const { buffer, bufferStart, endOffset, exited, io } = await sessions.request('attach', { sessionId })
-        // An agent's output is JSON for core, not a terminal to draw; keystrokes would reach its stdin.
-        if (io === 'pipe') throw new Rejection('chat-session', 'this session runs in chat mode')
+        const { buffer, bufferStart, endOffset, exited } = await sessions.request('attach', { sessionId })
         const start = Math.max(bufferStart, Math.min(fromOffset ?? bufferStart, endOffset))
         return { buffer: buffer.slice(start - bufferStart), bufferStart: start, endOffset, exited }
       } catch (error) {

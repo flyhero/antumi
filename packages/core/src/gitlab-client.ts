@@ -176,9 +176,12 @@ async function glabRun(args: string[], signal: AbortSignal): Promise<string | nu
     const env: NodeJS.ProcessEnv = { ...process.env, NO_PROMPT: '1', GLAB_NO_PROMPT: '1', GLAB_CHECK_UPDATE: 'false', GLAB_SEND_TELEMETRY: 'false', GIT_TERMINAL_PROMPT: '0' }
     for (const name of GLAB_TOKEN_ENV) delete env[name]
     const launch = planLaunch('glab', args, process.cwd(), env)
-    const { stdout } = await execFileAsync(launch.file, launch.args, {
+    const pending = execFileAsync(launch.file, launch.args, {
       env: launch.env, encoding: 'utf8', windowsHide: true, timeout: 5_000, maxBuffer: 64 * 1024, signal
     })
+    // Read-only probes have no input. Some Windows launchers wait for EOF before exiting.
+    pending.child.stdin?.end()
+    const { stdout } = await pending
     return stdout.trim() || null
   } catch {
     return null
@@ -187,7 +190,7 @@ async function glabRun(args: string[], signal: AbortSignal): Promise<string | nu
 
 // What the GitLab CLI holds for a host in its own config: the token, and its API's protocol and
 // host where they differ from the host's own (`glab config get … --host`).
-async function glabHost(host: string, signal: AbortSignal): Promise<GlabHost | null> {
+export async function glabHost(host: string, signal: AbortSignal): Promise<GlabHost | null> {
   if (!HOST.test(host)) return null
   const token = Token.safeParse(await glabRun(['config', 'get', 'token', '--host', host], signal))
   if (!token.success) return null

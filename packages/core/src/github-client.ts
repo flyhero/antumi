@@ -115,9 +115,12 @@ async function ghRun(args: string[], signal: AbortSignal): Promise<string | null
   try {
     const env = { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' }
     const launch = planLaunch('gh', args, process.cwd(), env)
-    const { stdout } = await execFileAsync(launch.file, launch.args, {
+    const pending = execFileAsync(launch.file, launch.args, {
       env: launch.env, encoding: 'utf8', windowsHide: true, timeout: 5_000, maxBuffer: 64 * 1024, signal
     })
+    // Read-only probes have no input. Some Windows launchers wait for EOF before exiting.
+    pending.child.stdin?.end()
+    const { stdout } = await pending
     return stdout.trim() || null
   } catch {
     return null
@@ -127,7 +130,7 @@ async function ghRun(args: string[], signal: AbortSignal): Promise<string | null
 // Every account gh is signed in to on github.com, the active one first, each with its token: a
 // person often has a work and a personal one, and a repo may take only one of them. A gh too old
 // to list them gives the active account's token alone.
-async function ghAccounts(signal: AbortSignal): Promise<GhAccount[]> {
+export async function ghAccounts(signal: AbortSignal): Promise<GhAccount[]> {
   const status = GhStatus.safeParse(JSON.parse(await ghRun(['auth', 'status', '--hostname', 'github.com', '--json', 'hosts'], signal) ?? 'null'))
   const logins = status.success
     ? (status.data.hosts['github.com'] ?? []).filter((entry) => !entry.state || entry.state === 'success').sort((a, b) => Number(b.active ?? false) - Number(a.active ?? false)).map((entry) => entry.login)

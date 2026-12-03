@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { PullRequestRepo } from '@antumi/protocol'
 import type { SourceCredential } from './source-provider'
-import { GitLabClient, gitlabDetail, gitlabLogTail, normalizeOrigin, type GlabHost } from './gitlab-client'
+import { GitLabClient, gitlabDetail, gitlabLogTail, glabHost, normalizeOrigin, type GlabHost } from './gitlab-client'
 import { HostError } from './pull-request-host'
+import { writeTestNodeCommand } from './test-node-command'
 
 type Call = { url: string; origin: string; path: string; method: string; token: string; body: unknown; signal: AbortSignal | null | undefined; redirect: string | undefined }
 type Reply = (call: Call) => Response | undefined
@@ -282,4 +286,18 @@ describe('GitLab helpers', () => {
     expect(gitlabLogTail('progress 10%\rprogress 100%\nline 2\n', 10)).toBe('progress 100%\nline 2')
     expect(gitlabLogTail(Array.from({ length: 300 }, (_, index) => `l${index}`).join('\n'), 3)).toBe('l297\nl298\nl299')
   })
+})
+
+describe('the glab credential probe', () => {
+  it('closes stdin on a launcher that waits for the end of redirected input', async () => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'antumi-glab-probe-'))
+    try {
+      writeTestNodeCommand(bin, 'glab', "process.stdin.on('end', () => console.log(process.argv.includes('token') ? 'glpat_probe' : '')); process.stdin.resume()")
+      vi.stubEnv('PATH', bin)
+      expect(await glabHost('code.corp', AbortSignal.timeout(10_000))).toEqual({ token: 'glpat_probe', origin: 'https://code.corp' })
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(bin, { recursive: true, force: true })
+    }
+  }, 15_000)
 })

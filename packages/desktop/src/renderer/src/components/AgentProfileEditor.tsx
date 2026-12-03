@@ -102,7 +102,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const save = async () => {
-    if (modelPending || readOnlyUnsupported || platformUnsupported || saving.current) return
+    if (modelPending || importedModelCheck || readOnlyUnsupported || platformUnsupported || saving.current) return
     if (!fields.name.trim()) { setError(t('ProfileEditor.nameRequired')); setSection('basics'); requestAnimationFrame(() => document.getElementById(`${formId}-name`)?.focus()); return }
     const parsed = AgentProfileFields.safeParse(fields)
     if (!parsed.success) { setError(parsed.error.issues[0]?.message ?? ''); return }
@@ -273,7 +273,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       <button type="button" className="button ghost" disabled={busy || (!fields.name.trim() && !(fields.instructions ?? '').trim())} onClick={() => downloadAgentProfileMarkdown(fields)}><DownloadIcon />{t('AgentMarkdown.exportShort')}</button>
       {(copyFrom || imported) && <button type="button" className="button ghost" disabled={busy} onClick={() => void cancelTransient()}>{t('ChatCommandSettings.cancel')}</button>}
       {!copyFrom && !imported && draft.dirty && <button type="button" className="button ghost" disabled={busy} onClick={() => void discard()}>{t('ProfileEditor.discard')}</button>}
-      <button type="submit" form={formId} className="button primary" disabled={busy || modelPending || readOnlyUnsupported || platformUnsupported || (!draft.dirty && Boolean(profile))}>{t(busy ? 'ProfileEditor.saving' : 'FileEditor.save')}</button>
+      <button type="submit" form={formId} className="button primary" disabled={busy || modelPending || importedModelCheck || readOnlyUnsupported || platformUnsupported || (!draft.dirty && Boolean(profile))}>{t(busy ? 'ProfileEditor.saving' : 'FileEditor.save')}</button>
     </footer>
   </div>
 }

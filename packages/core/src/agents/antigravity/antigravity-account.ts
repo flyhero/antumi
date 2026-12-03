@@ -11,7 +11,7 @@ import { hasAnyAntigravityCredential, readAntigravityIdentity, syncAfterAntigrav
 async function prepare(home: string): Promise<void> {
   const own = defaultGeminiHome()
   const names = await readdir(own).catch(() => [])
-  const privateEntries = new Set(['antigravity-acp', 'antigravity-cli', 'antigravity-cli-acp', 'antigravity-acp-meta.json', 'tmp'])
+  const privateEntries = new Set(['antigravity-acp', 'antigravity-cli', 'antigravity-cli-acp', 'antigravity-acp-meta.json', 'jetski-standalone-oauth-token', 'tmp'])
   const shared = names.filter(name => !privateEntries.has(name) && !name.endsWith('.lock'))
   await linkShared(home, own, shared.map(name => ({ name })))
   // Windows may refuse file symlinks; preserve global rules without replacing account files.

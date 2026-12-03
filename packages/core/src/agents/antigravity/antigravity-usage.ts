@@ -5,7 +5,7 @@ import type { UsageWindow } from '@antumi/protocol'
 import { fetchUsageJson, parseJson, UsageFetchError, type UsageReading } from '../../usage-source'
 import { ANTIGRAVITY_VERSION, antigravityTokenFile } from './antigravity-runtime'
 import { activeAntigravityBackend } from './antigravity-backend'
-import { readManagedCredential, readAgyCliCredential, readAntigravityMeta, findOAuthClientTemplate, toManagedToken, refreshHash, refreshAgyCliAccessTokenSilently, clearAgyAccessTokenCache } from './antigravity-credentials'
+import { readManagedCredential, readAgyCliCredential, readStandaloneAgyCliCredential, readAntigravityMeta, findOAuthClientTemplate, toManagedToken, refreshHash, refreshAgyCliAccessTokenSilently, clearAgyAccessTokenCache } from './antigravity-credentials'
 
 // What the server's own /usage asks (ccpa_client.retrieve_user_quota_summary in 1.4.1): CCPA's
 // quota summary for the project its sign-in resolved. Free and Pro accounts are served from the
@@ -96,7 +96,8 @@ const Project = z.object({ cloudaicompanionProject: z.union([z.string(), z.objec
 
 export async function readAntigravityUsage(home?: string): Promise<UsageReading> {
   const backend = await activeAntigravityBackend()
-  const [managed, agy] = await Promise.all([readManagedCredential(home), readAgyCliCredential(home)])
+  const [managed, ownAgy] = await Promise.all([readManagedCredential(home), readAgyCliCredential(home)])
+  const agy = ownAgy ?? (!managed && backend === 'agy-cli' ? await readStandaloneAgyCliCredential(home) : null)
   const useAgy = backend === 'agy-cli' ? agy !== null : managed === null && agy !== null
   const credential = useAgy ? null : managed
   const refreshToken = credential?.refresh_token ?? agy?.token.refresh_token

@@ -14,7 +14,7 @@ Antumi 通过 ACP 接入 Antigravity，兼容 **agy 原生 ACP** 和 **独立 An
 
 已有安装默认保留「独立 ACP Server」，避免静默迁移；全新安装默认「自动」。选择保存在聊天设置的 `agentBackends.antigravity`。全局运行时切换仅对新建会话生效，已有会话默认沿用上一阶段所绑定的后端；若原后端不可用则直接报错提示，不会自动回退到另一后端或静默触发摘要 Handoff。所选后端未安装时，仍可在该行切回其他后端。
 
-两种后端均使用 设置 → 账号 中的 Antigravity 账号池。`agy-cli` 的凭据和会话保存在各自 Gemini home 下的 `<home>/antigravity-cli-acp/`，通过 `--gemini-dir` 指定隔离目录，并设置 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`，不访问系统 Keyring，也不读写 `~/.gemini/antigravity-cli/`。
+两种后端均使用 设置 → 账号 中的 Antigravity 账号池。`agy-cli` 的凭据和会话保存在各自 Gemini home 下的 `<home>/antigravity-cli-acp/`，通过 `--gemini-dir` 指定隔离目录，并设置 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`，不访问系统 Keyring，也不改写 `~/.gemini/antigravity-cli/`。若本机账号在 Antumi 中尚未登录，且本机已有独立 `agy` CLI 的文件登录凭据（`~/.gemini/antigravity-cli/antigravity-oauth-token` 或旧版 `~/.gemini/jetski-standalone-oauth-token`），使用 `agy 原生 ACP` 时会自动识别其登录状态与额度，并在首次加载模型目录或发起会话时只读复制到 `<home>/antigravity-cli-acp/` 后直接使用；独立 `agy` 仅存在系统钥匙串中的登录不会跨进程读取，仍需在 Antumi 内登录一次。
 
 凭据只在登录或切换后端时显式同步，以经过验证的 Google `sub` 确认账号身份；身份冲突时拒绝静默覆盖。额度检查严格只读，不同步或改写凭据。
 
@@ -45,7 +45,7 @@ Antumi 通过 ACP 接入 Antigravity，兼容 **agy 原生 ACP** 和 **独立 An
 - Antumi 启动服务时设置 `AGY_ACP_FORCE_FILE_STORAGE=1`，登录凭据存在 `~/.gemini/antigravity-acp/acp_token.json`（权限 0600），而不是 macOS 钥匙串。原因是读钥匙串里别的程序存的条目，每次都会弹授权框，而读用量需要凭据。所以在 Zed、JetBrains 里登录过的账号（存在钥匙串里）在 Antumi 里还要再登录一次。外部智能体 的「已登录」就是查这个文件。
 - 没登录时，Antumi 不去探测模型目录，免得没人操作就弹出登录页。模型列表要等第一次对话打开会话后才有。
 
-独立 ACP Server 的本机账号使用默认的 `GEMINI_HOME`（`~/.gemini`），读取用户自己的全局规则（`~/.gemini/GEMINI.md` 等）和 `~/.gemini/config/mcp_config.json`。原生 ACP 使用上文的隔离运行目录；两个后端的会话目录分别保存，仅通过只读历史扫描统一展示。
+独立 ACP Server 的本机账号使用默认的 `GEMINI_HOME`（`~/.gemini`），读取用户自己的全局规则（`~/.gemini/GEMINI.md` 等）和 `~/.gemini/config/mcp_config.json`。原生 ACP 使用上文的隔离运行目录，并在本机账号未单独登录时自动复用已有独立 `agy` CLI 的文件凭据（不修改原目录，添加的多账号槽位保持隔离）；两个后端的会话目录分别保存，仅通过只读历史扫描统一展示。
 
 ## 多账号
 

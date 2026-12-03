@@ -113,12 +113,16 @@ const dp0Path = (group: string): string => `"${DP0}(?<${group}>[^"\\r\\n]+)"`
 const ECHO_OFF = String.raw`@echo off\n`
 // npm's cmd-shim finds its own folder through a subroutine.
 const FIND_DP0 = String.raw`GOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n`
+// The %_prog% shim's trailing line: cmd-shim 9 keeps the PATHEXT strip here, ahead of the
+// interpreter; older ones put it in the ELSE branch. cmd runs the same program either way.
+const RUN_LINE = String.raw`endLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & `
+const PATHEXT_STRIP_INLINE = String.raw`(?:set PATHEXT=%PATHEXT:;\.JS;=;% & )?`
 // pnpm prepends its virtual store, so the script resolves its dependencies.
 const NODE_PATH_BLOCK = String.raw`(?:@IF NOT DEFINED NODE_PATH \(\n@SET "NODE_PATH=(?<nodePath>[^"\r\n]*)"\n\) ELSE \(\n@SET "NODE_PATH=(?<nodePathElse>[^"\r\n]*)"\n\)\n)?`
 const PATHEXT_STRIP = String.raw`SET PATHEXT=%PATHEXT:;\.JS;=;%`
 
-// Current cmd-shim (codex.cmd): the interpreter goes into %_prog%, run from one trailing line.
-const NPM_PROG_NODE_SHIM = new RegExp(String.raw`^${ECHO_OFF}${FIND_DP0}IF EXIST ${DP0_NODE_EXE} \(\nSET "_prog=${DP0}node\.exe"\n\) ELSE \(\nSET "_prog=node"\n${PATHEXT_STRIP}\n\)\nendLocal & goto #_undefined_# 2>NUL \|\| title %COMSPEC% & "%_prog%" +${dp0Path('script')} +%\*$`, 'i')
+// The %_prog% shim (codex.cmd, cmd-shim 4.3 through 9): the interpreter is chosen first, run from one trailing line.
+const NPM_PROG_NODE_SHIM = new RegExp(String.raw`^${ECHO_OFF}${FIND_DP0}IF EXIST ${DP0_NODE_EXE} \(\nSET "_prog=${DP0}node\.exe"\n\) ELSE \(\nSET "_prog=node"\n(?:${PATHEXT_STRIP}\n)?\)\n${RUN_LINE}${PATHEXT_STRIP_INLINE}"%_prog%" +${dp0Path('script')} +%\*$`, 'i')
 // Older cmd-shim and pnpm's: the script spelled once per interpreter branch.
 const BRANCHED_NODE_SHIM = new RegExp(String.raw`^(?:@SETLOCAL\n)?${NODE_PATH_BLOCK}@?IF EXIST ${DP0_NODE_EXE} \(\n${DP0_NODE_EXE} +${dp0Path('script')} +%\*\n\) ELSE \(\n(?:@?SETLOCAL\n)?@?${PATHEXT_STRIP}\nnode +${dp0Path('scriptElse')} +%\*\n\)$`, 'i')
 // A target that needs no interpreter (a bundled .exe), from npm and from pnpm.

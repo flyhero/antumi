@@ -21,6 +21,8 @@ import { channelPlatform, forChannels, allowsChannels } from '@antumi/protocol'
 import { usePreferences } from '../preferences'
 import { newAgentConversation, pinAgent } from '../pinned-agents'
 import { AgentProfileEditor, type ProfileEditorSection } from './AgentProfileEditor'
+import { ListSearch } from './ListSearch'
+import { narrowList, searchNeedle } from '../list-search'
 import './agent-profiles.css'
 
 // section: the one the editor opens on, where something led here about it (an agent's memory).
@@ -65,7 +67,10 @@ function ProfilesView() {
   const editing = view === 'editor'
   const all = Object.values(profiles).sort((a, b) => b.updatedAt - a.updatedAt)
   const archived = all.filter((item) => item.archivedAt !== null)
-  const shown = tab === 'archived' ? archived : all.filter((item) => item.archivedAt === null)
+  const [query, setQuery] = useState('')
+  const shown = narrowList(all, tab, query)
+  const searching = searchNeedle(query) !== ''
+  const emptyText = searching ? t('AgentProfiles.noSearchMatches', { query: query.trim() }) : tab === 'archived' ? t('AgentProfiles.noArchived') : t('AgentTemplates.emptyHint')
   const [busy, setBusy] = useState(false)
   const now = Date.now()
   const create = () => useProfileEditor.setState({ templatesOpen: true })
@@ -103,8 +108,8 @@ function ProfilesView() {
         <span id={tabsId} className="visually-hidden">{t('RoutinesSection.show')}</span>
         <Segmented labelId={tabsId} value={tab} options={[{ value: 'active', label: t('Squads.inUse', { value1: all.length - archived.length }) }, { value: 'archived', label: t('Squads.archived', { value1: archived.length }) }]} onChange={setTab} />
       </div>
-      {tab === 'archived' && shown.length === 0 && <p className="worktrees-empty muted">{t('AgentProfiles.noArchived')}</p>}
-      {tab === 'active' && shown.length === 0 ? <p className="agent-templates-empty muted">{t('AgentTemplates.emptyHint')}</p> : <ul className="squad-cards agent-profile-list">{shown.map((item) => <li key={item.id}>
+      <ListSearch label={t('AgentProfiles.search')} hint={t('ListSearch.byNameOrDescription')} value={query} onChange={setQuery} />
+      {shown.length === 0 ? <p className={!searching && tab === 'active' ? 'agent-templates-empty muted' : 'worktrees-empty muted'}>{emptyText}</p> : <ul className="squad-cards agent-profile-list">{shown.map((item) => <li key={item.id}>
         <article className="squad-card agent-profile-card" data-archived={item.archivedAt !== null || undefined}>
           <button type="button" className="agent-profile-card-main" onClick={() => edit(item)}>
             <span className="squad-card-top"><span className="squad-card-icon"><AgentAvatar id={item.id} /></span><span className="squad-card-name">{item.name}</span>{item.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}</span>
@@ -126,7 +131,7 @@ function ProfilesView() {
           </footer>
         </article>
       </li>)}
-      {tab === 'active' && <li><button type="button" className="squad-card squad-card-new" onClick={create}><span className="squad-card-plus"><PlusIcon /></span>{t('AgentProfiles.create')}<span className="squad-card-new-hint">{t('AgentProfiles.createHint')}</span></button></li>}
+      {tab === 'active' && !searching && <li><button type="button" className="squad-card squad-card-new" onClick={create}><span className="squad-card-plus"><PlusIcon /></span>{t('AgentProfiles.create')}<span className="squad-card-new-hint">{t('AgentProfiles.createHint')}</span></button></li>}
       </ul>}
     </section>}
     {templatesOpen && <AgentProfileTemplatesDialog onPick={pick} onBlank={blank} onClose={() => useProfileEditor.setState({ templatesOpen: false })} />}

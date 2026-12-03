@@ -853,6 +853,9 @@ export const MESSAGES = {
   "AgentProfiles.unpinFromSidebar": {"zh": "取消固定智能体", "en": "Unpin agent"},
   "AgentProfiles.agentActions": {"zh": "智能体 {name} 的操作", "en": "Actions for agent {name}"},
   "AgentProfiles.roles": {"zh": "我的智能体", "en": "My agents"},
+  "AgentProfiles.search": {"zh": "搜索我的智能体", "en": "Search my agents"},
+  "AgentProfiles.noSearchMatches": {"zh": "没有匹配「{query}」的智能体。", "en": "No agents match “{query}”."},
+  "ListSearch.byNameOrDescription": {"zh": "按名称或描述搜索", "en": "Search by name or description"},
   "AgentProfiles.role": {"zh": "智能体", "en": "Agent"},
   "AgentProfiles.configure": {"zh": "配置智能体", "en": "Configure agent"},
   "AgentProfiles.description": {"zh": "保存指令、模型与工具配置，直接聊天、加入团队或接受委派。", "en": "Save instructions, models and tools for conversations, teams and delegated work."},
@@ -9619,6 +9622,14 @@ export const MESSAGES = {
   "Squads.developmentSquads": {
     "zh": "团队",
     "en": "Teams"
+  },
+  "Squads.search": {
+    "zh": "搜索团队",
+    "en": "Search teams"
+  },
+  "Squads.noSearchMatches": {
+    "zh": "没有匹配「{query}」的团队。",
+    "en": "No teams match “{query}”."
   },
   "Squads.inUse": {
     "zh": "使用中 · {value1}",

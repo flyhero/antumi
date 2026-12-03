@@ -174,7 +174,7 @@ function AntumiMobileSettings({ status, onStatus }: { status: MobileStatus; onSt
         <SettingsRow
           label={t('MobileSettings.harmony')}
           description={t('MobileSettings.harmonyDescription')}
-          control={() => <a className="button" href={`${PROJECT_GITHUB_URL}/releases?q=harmony-v&expanded=true`} target="_blank" rel="noreferrer">{t('MobileSettings.openReleases')}</a>}
+          control={() => <a className="button" href={`${PROJECT_GITHUB_URL}/releases?q=tag:harmony-v0&expanded=true`} target="_blank" rel="noreferrer">{t('MobileSettings.openReleases')}</a>}
         />
       </SettingsGroup>
     </>

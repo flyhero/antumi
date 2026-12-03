@@ -198,9 +198,10 @@ describe('ConversationService', () => {
 
   it('checks every draft project before a phone may discover commands or search files', async () => {
     const read = vi.spyOn(service, 'chatCommands').mockResolvedValue([])
-    const shared = path.join(root, 'shared')
+    mkdirSync(path.join(root, 'shared'))
+    // The shared root is kept resolved; macOS's tmpdir is a symlink to /private/var.
+    const shared = realpathSync(path.join(root, 'shared'))
     const recent = path.join(root, 'recent')
-    mkdirSync(shared)
     mkdirSync(recent)
     projects.remember([recent])
     writeFileSync(path.join(shared, 'picker.ts'), '')

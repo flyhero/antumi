@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -279,6 +279,38 @@ describe('the phone link', () => {
     await expect(connectMobile(options(base64Url.decode(code.psk)))).rejects.toBeInstanceOf(MobileConnectError)
     mobile.confirmPairing(pairing.id, 'operate')
     open.push(await right)
+  })
+
+  it('refuses system.hello once paired, so a view phone cannot switch to an operate device', async () => {
+    const { connection: operate } = await pair(generateKeyPair(), 'operate')
+    const { connection: viewer } = await pair(generateKeyPair(), 'view')
+    await expect(viewer.call('system.hello', {
+      protocolVersion: PROTOCOL_VERSION,
+      client: { kind: 'mobile', deviceId: operate.welcome.deviceId }
+    })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+    await expect(viewer.call('system.hello', { protocolVersion: PROTOCOL_VERSION })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+    await expect(viewer.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' }))
+      .rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+    expect(calls).toEqual([])
+    expect(await viewer.call('conversations.list', {})).toEqual([])
+  })
+
+  it('turns away a malformed upgrade URL without crashing the RPC server', async () => {
+    const statusLine = await new Promise<string>((resolve, reject) => {
+      let response = ''
+      const socket = connect(server.port, '127.0.0.1', () => {
+        socket.write('GET //: HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')
+      })
+      socket.on('data', (chunk) => { response += chunk.toString() })
+      socket.on('close', () => resolve(response.split('\r\n')[0] ?? ''))
+      socket.on('error', (error) => {
+        if (response) resolve(response.split('\r\n')[0] ?? '')
+        else reject(error)
+      })
+    })
+    expect(statusLine).toMatch(/^HTTP\/1\.1 401\b/)
+    const { connection } = await pair(generateKeyPair())
+    expect(await connection.call('conversations.list', {})).toEqual([])
   })
 
   it('tells a phone it was refused, and closes a revoked one', async () => {

@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Terminal } from '@antumi/protocol'
+import { AgentProxySettings, type Terminal } from '@antumi/protocol'
+import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
 import type { DaemonMethod, DaemonParams, DaemonResult } from '@antumi/protocol/node'
 import type { SessionHost } from './daemon-client'
 import { TaskStore } from './task-store'
@@ -107,6 +108,29 @@ describe('TerminalService', () => {
     expect((await service.open(path.join(root, 'missing'))).cwd).toBe(os.homedir())
     expect((await service.open('relative/dir')).cwd).toBe(os.homedir())
     expect(emitted.at(-1)).toHaveLength(3)
+  })
+
+  it('passes the host proxy to new interactive shells and keeps OAuth callbacks local', async () => {
+    const proxy = new AgentProxyService(AgentProxySettings.parse({ mode: 'system', agents: { antigravity: 'noProxy' } }), {
+      platform: 'win32', env: {}, run: async () => '    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    127.0.0.1:7897'
+    })
+    setActiveAgentProxy(proxy)
+    try {
+      await service.open(root)
+      expect(daemon.spawns[0]?.env).toMatchObject({ HTTPS_PROXY: 'http://127.0.0.1:7897', NO_PROXY: 'localhost,127.0.0.1,::1' })
+      expect(daemon.spawns[0]?.unsetEnv).toContain('ALL_PROXY')
+      daemon.features.splice(daemon.features.indexOf('unset-env'), 1)
+      await service.open(root)
+      expect(daemon.spawns[1]?.unsetEnv).toBeUndefined()
+      expect(daemon.spawns[1]?.env).toMatchObject({ HTTPS_PROXY: 'http://127.0.0.1:7897', ALL_PROXY: '' })
+
+      await proxy.updateSettings(AgentProxySettings.parse({ mode: 'none' }))
+      await service.open(root)
+      expect(daemon.spawns[2]?.env).not.toHaveProperty('HTTPS_PROXY')
+    } finally {
+      setActiveAgentProxy(null)
+      await proxy.close()
+    }
   })
 
   it('says the terminal takes colour, and asks for a prompt in colour only when the client does', async () => {

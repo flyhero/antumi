@@ -103,6 +103,9 @@ export function fakeChatDaemon() {
         if (text.includes('"subtype":"initialize"') && fake.answerInit) {
           queueMicrotask(() => fake.emit(sessionId, { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init', response: { models: fake.models } } }))
         }
+        if (text.includes('"method":"skills/list"')) {
+          queueMicrotask(() => fake.emit(sessionId, { id: 'antumi-skills', result: { data: [] } }))
+        }
         // A mode switch is taken as Claude takes it: acknowledged, then reported.
         const switched = /"request_id":"(antumi-option-\d+)","request":\{"subtype":"set_permission_mode","mode":"(\w+)"/.exec(text)
         if (switched) {

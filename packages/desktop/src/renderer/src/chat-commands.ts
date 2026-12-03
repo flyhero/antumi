@@ -84,7 +84,7 @@ export function commandQuery(
 
 // Mid-text slash queries only offer skills; leading queries offer saved and agent commands too.
 export function offeredCommands(entries: readonly CommandEntry[], range: CommandRange): CommandEntry[] {
-  return range.leading ? [...entries] : entries.filter((entry) => entry.source === 'agent' && entry.kind === 'skill')
+  return range.leading ? [...entries] : entries.filter((entry) => entry.source === 'agent' && entry.kind === 'skill' && entry.inline === true)
 }
 
 // Replace only the active /query, adding spaces around it where neighboring text would run into it,

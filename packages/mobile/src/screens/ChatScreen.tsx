@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -10,6 +10,7 @@ import {
   ApprovalDock, AssistantText, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, TodosCard, ToolGroup, TurnEnd, TurnHead, UsageLimitLine, UserMessage,
   WorkingLine, type Tool
 } from '../components/chat'
+import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
 import { ChoiceList, Sheet } from '../components/sheet'
 import { EmptyState, IconButton, Muted, Screen, confirmTap, tap } from '../components/ui'
 import { t } from '../i18n'
@@ -185,6 +186,7 @@ function Composer({ conversation, state, onOptions }: { conversation: Conversati
   // Over the keyboard, the navigation bar's inset is the keyboard's own.
   const keyboardOpen = useKeyboardState((state) => state.isVisible)
   const { text, images } = useSession((s) => s.drafts[conversation.id]) ?? EMPTY_DRAFT
+  const saved = useSavedCommands(conversation.projectPaths)
   const setText = (next: string) => setDraftText(conversation.id, next)
   const [uploading, setUploading] = useState(false)
   // Only background work left running: the turn is over and a message starts the next one.
@@ -205,7 +207,7 @@ function Composer({ conversation, state, onOptions }: { conversation: Conversati
   const submit = () => {
     if (empty) return
     confirmTap()
-    submitDraft(conversation.id)
+    submitDraft(conversation.id, expandSaved(text, saved) ?? undefined)
   }
   return (
     <View style={[styles.composerWrap, { paddingBottom: keyboardOpen ? space.sm : Math.max(insets.bottom, space.sm) }]}>
@@ -223,7 +225,7 @@ function Composer({ conversation, state, onOptions }: { conversation: Conversati
             {uploading ? <View style={[styles.uploading, { backgroundColor: theme.raised }]}><Muted>…</Muted></View> : null}
           </View>
         ) : null}
-        <TextInput
+        <ComposerInput id={conversation.id} agent={conversation.agent} projects={conversation.projectPaths} commands={state?.commands} saved={saved}
           style={[type.body, styles.input, { color: theme.text }]}
           placeholder={running ? t('queuePlaceholder') : t('messagePlaceholder')}
           placeholderTextColor={theme.text3}

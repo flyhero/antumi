@@ -1,6 +1,7 @@
 // The app's words, in Chinese or English by the phone's language.
 
 const zh = {
+  composerSkill: '技能',
   switchProvider: '更换服务商',
   provider: '服务商',
   ownConfiguration: '沿用本机配置',
@@ -325,6 +326,7 @@ const zh = {
 type Strings = typeof zh
 
 const en: Strings = {
+  composerSkill: 'Skill',
   switchProvider: 'Switch provider',
   provider: 'Provider',
   ownConfiguration: 'Use local configuration',

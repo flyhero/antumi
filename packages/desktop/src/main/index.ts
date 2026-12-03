@@ -956,8 +956,8 @@ const updater = app.isPackaged || updateApi ? new AppUpdater({
     if (process.platform === 'linux') return appImageBlocked(process.env.APPIMAGE)
     return 'unsupported'
   },
-  install: async (installer, version) => {
-    if (process.platform === 'win32') return installOnWindows(installer)
+  install: async (installer, version, confirmed) => {
+    if (process.platform === 'win32') return installOnWindows(installer, confirmed)
     if (process.platform === 'linux') return installAppImage(installer)
     const bundle = bundleOf(app.getPath('exe'))
     if (!bundle) throw new Error('not-a-bundle')
@@ -972,16 +972,16 @@ const updater = app.isPackaged || updateApi ? new AppUpdater({
 }) : null
 
 // Windows will not overwrite an exe that runs, and daemon and core run as Antumi.exe from the
-// install folder; so they go first, which the daemon allows only while no agent or terminal runs.
+// install folder, so both must exit before the installer starts.
 // The installer then runs silently into the same folder (--updated keeps it an update) and starts
 // the new version when done (--force-run).
-async function installOnWindows(installer: string): Promise<void> {
-  const backend = await stopBackendForInstall()
+async function installOnWindows(installer: string, confirmed?: readonly string[]): Promise<void> {
+  const backend = await stopBackendForInstall(confirmed)
   if (!backend.stopped) {
     if (backend.blockers) throw new InstallBlocked(backend.blockers)
     // Part of it may have gone before the rest would not: bring back what is missing.
     void ensureBackend()
-    throw new Error('backend-unresponsive')
+    throw new Error(backend.process === 'core' ? 'core-unresponsive' : 'daemon-unresponsive')
   }
   const child = spawn(installer, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true })
   try {
@@ -1017,9 +1017,10 @@ async function removeUpdateLeftovers(): Promise<void> {
 
 ipcMain.handle('antumi:update-state', () => updater?.current() ?? null)
 ipcMain.handle('antumi:update-check', () => updater?.check())
-ipcMain.handle('antumi:update-install', (event) => {
+ipcMain.handle('antumi:update-install', (event, confirmed: unknown) => {
   if (event.sender !== mainWindow?.webContents) return
-  return updater?.install()
+  const ids = z.array(z.string().min(1)).nonempty().optional().safeParse(confirmed)
+  if (ids.success) return updater?.install(ids.data)
 })
 ipcMain.handle('antumi:update-skip', (_event, version: unknown) => updater?.skip(typeof version === 'string' ? version : null))
 ipcMain.handle('antumi:update-automatic', (event, automatic: unknown) => {
@@ -1089,7 +1090,9 @@ void app.whenReady().then(async () => {
   ))
   // A failed check is only logged: the next tick tries again.
   setInterval(
-    () => void backend.replaceOldDaemon().catch((error: unknown) => console.error('[antumi] the old daemon was not replaced', error)),
+    () => {
+      if (updater?.current().status !== 'installing') void backend.replaceOldDaemon().catch((error: unknown) => console.error('[antumi] the old daemon was not replaced', error))
+    },
     OLD_DAEMON_CHECK_MS
   ).unref()
   app.on('activate', () => {

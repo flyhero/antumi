@@ -83,7 +83,6 @@
 .appearance-preview-window[data-comparing] { border-style: dashed; }
 .settings .appearance-preview-window[data-section='terminal'] .appearance-preview-chat { display: none; }
 .appearance-preview-window[data-section='chat'] .appearance-preview-terminal,
-.appearance-preview-window[data-section='language'] .appearance-preview-terminal { display: none; }
 .appearance-preview-window[data-section='terminal'] .appearance-preview-terminal { padding: 24px 20px; border-top: 0; }
 .appearance-preview-terminal .appearance-preview-code { margin-top: 24px; line-height: inherit; font-family: inherit; }
 .appearance-preview-code code { font-family: inherit; }

@@ -5,6 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { Fingerprint } from 'lucide-react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
+import { ApkUpdateSheet } from './components/apk-update-sheet'
 import { QuotaScreen } from './components/quota'
 import { Button } from './components/ui'
 import { t } from './i18n'
@@ -102,6 +103,7 @@ export function App() {
         <StatusBar style="auto" />
         <View style={[styles.app, { backgroundColor: theme.bg }]}>
           {!ready ? null : locked ? <LockScreen /> : <CurrentScreen />}
+          {ready && !locked ? <ApkUpdateSheet /> : null}
         </View>
       </KeyboardProvider>
     </SafeAreaProvider>

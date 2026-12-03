@@ -55,7 +55,7 @@ import {
   RobotIcon,
   PulseIcon,
   ProxyIcon,
-  TerminalIcon, PhoneIcon, ArchiveIcon, LaptopIcon, MonitorIcon, PlayIcon } from './icons'
+  TerminalIcon, PhoneIcon, LaptopIcon, TuningIcon } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
 import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
 import { SkillsSettingsSection } from './SkillsSettingsSection'
@@ -154,6 +154,24 @@ function StartupSettings() {
         <Toggle labelId={labelId} checked={state?.enabled ?? false} disabled={!state?.supported} onChange={(next) => void toggle(next)} />
       )}
     />
+  )
+}
+
+function GeneralSettings() {
+  const language = usePreferences((s) => s.language)
+  const closeBehavior = useCloseBehaviorSupported()
+  const storage = useAttachmentSweepSupported()
+  return (
+    <>
+      <SettingsGroup>
+        <SettingsRow label={t('language.interfaceLanguage')} description={t('language.description')}
+          control={(labelId) => <Segmented labelId={labelId} value={language} onChange={(value) => setPreference('language', value)}
+            options={[{ value: 'system', label: t('SettingsPage.system') }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }]} />} />
+        {canManageLoginItem() && <StartupSettings />}
+        {closeBehavior && <WindowTraySettings />}
+      </SettingsGroup>
+      {storage && <StorageSettings />}
+    </>
   )
 }
 
@@ -740,7 +758,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.appearance'),
     description: t('SettingsPage.colorsChatAndTerminalDisplay'),
-    keywords: [t('MarkdownTheme.reading'), 'Markdown', 'md', t('MarkdownTheme.title'), 'language', 'locale', 'English', '简体中文', '语言', t('language.interfaceLanguage'), t('SettingsPage.theme'), t('SettingsPage.light'), t('SettingsPage.dark'), t('SettingsPage.system'), t('SettingsPage.colors'), t('SettingsPage.palette'), t('SettingsPage.terminal'), t('SettingsPage.code'), t('SettingsPage.fontSize'), t('SettingsPage.font'), t('SettingsPage.lineHeight'), t('SettingsPage.prompt'), 'zsh', t('SettingsPage.chat'), t('SettingsPage.width'), t('SettingsPage.fullWidth'), t('FileSource.fold'), t('ModelBreakdown.turns'), t('SettingsPage.worked'), t('SettingsPage.chineseFont'), t('SettingsControls.resetToDefault_1523'), t('CjkFontPicker.default')],
+    keywords: [t('MarkdownTheme.reading'), 'Markdown', 'md', t('MarkdownTheme.title'), t('SettingsPage.theme'), t('SettingsPage.light'), t('SettingsPage.dark'), t('SettingsPage.system'), t('SettingsPage.colors'), t('SettingsPage.palette'), t('SettingsPage.terminal'), t('SettingsPage.code'), t('SettingsPage.fontSize'), t('SettingsPage.font'), t('SettingsPage.lineHeight'), t('SettingsPage.prompt'), 'zsh', t('SettingsPage.chat'), t('SettingsPage.width'), t('SettingsPage.fullWidth'), t('FileSource.fold'), t('ModelBreakdown.turns'), t('SettingsPage.worked'), t('SettingsPage.chineseFont'), t('SettingsControls.resetToDefault_1523'), t('CjkFontPicker.default')],
     Icon: ContrastIcon,
     Body: AppearanceSettings,
     grouped: true
@@ -824,31 +842,33 @@ const SECTIONS: readonly Section[] = localized(() => ([
   }
 ]))
 
-// macOS and Windows only: Electron has no login item on Linux.
-const STARTUP_SECTION: Section = localized(() => ({
-  id: 'startup',
-  group: t('SettingsPage.interface'),
-  title: t('Startup.title'),
-  description: t('Startup.description'),
-  keywords: ['startup', 'launch', 'login', 'boot', 'autostart', 'auto start', '启动', '开机', '登录', '自动启动', t('Startup.openAtLoginLabel')],
-  Icon: PlayIcon,
-  Body: StartupSettings
-}))
-
-// Windows and Linux only: macOS keeps the app in the dock and plain browsers have no tray.
-const WINDOW_TRAY_SECTION: Section = localized(() => ({
-  id: 'window-tray',
-  group: t('SettingsPage.interface'),
-  title: t('WindowTray.title'),
-  description: t('WindowTray.description'),
-  keywords: [
-    'tray', 'system tray', 'close', 'window', 'minimize', 'quit', 'exit', 'ask',
-    '托盘', '系统托盘', '关闭', '最小化', '退出', '窗口', '询问',
-    t('WindowTray.closeActionLabel'), t('WindowTray.optionTray'), t('WindowTray.optionQuit'), t('WindowTray.optionAsk')
-  ],
-  Icon: MonitorIcon,
-  Body: WindowTraySettings
-}))
+function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boolean): Section {
+  return {
+    id: 'general',
+    group: t('SettingsPage.interface'),
+    title: t('SettingsPage.general'),
+    description: t('SettingsPage.generalDescription'),
+    keywords: [
+      'language', 'locale', 'English', '简体中文', '语言', t('language.interfaceLanguage'),
+      ...(loginItem ? [
+        'startup', 'launch', 'login', 'boot', 'autostart', 'auto start', '启动', '开机', '登录', '自动启动',
+        t('Startup.title'), t('Startup.openAtLoginLabel')
+      ] : []),
+      ...(closeBehavior ? [
+        'tray', 'system tray', 'close', 'window', 'minimize', 'quit', 'exit', 'ask',
+        '托盘', '系统托盘', '关闭', '退出', '窗口', '询问',
+        t('WindowTray.title'), t('WindowTray.closeActionLabel'), t('WindowTray.optionTray'), t('WindowTray.optionQuit'), t('WindowTray.optionAsk')
+      ] : []),
+      ...(storage ? [
+        'storage', 'disk', 'attachments', 'images', 'clean', '存储', '空间', '附件', '图片', '清理', '磁盘',
+        t('StorageSettings.title'), t('StorageSettings.description'), t('StorageSettings.attachments'), t('StorageSettings.automatic'), t('StorageSettings.sweep')
+      ] : [])
+    ],
+    Icon: TuningIcon,
+    Body: GeneralSettings,
+    grouped: true
+  }
+}
 
 // Keep the permissions id for links from scheduled runs and the setup guide.
 const RUN_PERMISSIONS_SECTION: Section = localized(() => ({
@@ -1005,17 +1025,6 @@ const BROWSER_SECTION: Section = localized(() => ({
   Body: BrowserRows
 }))
 
-// How much stored images take, and sweeping those nothing refers to; on a core that sweeps them.
-const STORAGE_SECTION: Section = localized(() => ({
-  id: 'storage',
-  group: t('ChatFontPicker.other'),
-  title: t('StorageSettings.title'),
-  description: t('StorageSettings.description'),
-  keywords: ['storage', 'disk', 'attachments', 'images', 'clean', '存储', '空间', '附件', '图片', '清理', '磁盘'],
-  Icon: ArchiveIcon,
-  Body: StorageSettings
-}))
-
 const BACKEND_LOCATION_SECTION: Section = localized(() => ({
   id: 'backend-location',
   group: t('SettingsPage.workspace'),
@@ -1101,6 +1110,7 @@ export function SettingsPage() {
   const run = useRunSettingsShown()
   const permissions = usePermissionSettingsShown()
   const backendLocation = useBackendLocationShown()
+  const loginItem = canManageLoginItem()
   const closeBehavior = useCloseBehaviorSupported()
   const sections = useMemo(() => {
     // 更新 leads the final utility pages; 调试 sits last, after every section a user visits by choice.
@@ -1108,17 +1118,20 @@ export function SettingsPage() {
     const support = SECTIONS.filter((section) => section.id === 'support')
     const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support')
       .flatMap((section) => {
-        if (section.id === 'keyboard-shortcuts') return [section, ...(canManageLoginItem() ? [STARTUP_SECTION] : []), ...(closeBehavior ? [WINDOW_TRAY_SECTION] : [])]
+        if (section.id === 'keyboard-shortcuts') return [section, generalSection(loginItem, closeBehavior, storage)]
         if (section.id === 'agents') return [
           section, ...(accounts ? [ACCOUNTS_SECTION] : []), ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(agentProxy ? [AGENT_PROXY_SECTION] : []), ...(run || permissions ? [RUN_PERMISSIONS_SECTION] : []),
           ...(backendLocation ? [BACKEND_LOCATION_SECTION] : []), CONVERSATION_SECTION, ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(sessionImport ? [SESSION_IMPORT_SECTION] : [])
         ]
         return [section]
       })
-    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourceSections(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...update, ...(storage ? [STORAGE_SECTION] : []), ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
-  }, [sources, browser, phones, storage, knowledge, skills, mcp, sessionImport, accounts, modelProviders, agentProxy, chatCommands, wireLog, plugins, run, permissions, backendLocation, closeBehavior, locale])
+    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourceSections(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
+  }, [sources, browser, phones, storage, knowledge, skills, mcp, sessionImport, accounts, modelProviders, agentProxy, chatCommands, wireLog, plugins, run, permissions, backendLocation, loginItem, closeBehavior, locale])
   const requestedId = useCore((state) => state.settingsSection)
-  const activeId = requestedId === 'danmaku' ? 'notifications' : requestedId === 'run' ? 'permissions' : requestedId ?? SECTIONS[0]?.id ?? ''
+  let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
+  if (requestedId === 'danmaku') activeId = 'notifications'
+  if (requestedId === 'run') activeId = 'permissions'
+  if (requestedId === 'startup' || requestedId === 'window-tray' || requestedId === 'storage') activeId = 'general'
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [requestedId])
   const needle = query.trim().toLowerCase()

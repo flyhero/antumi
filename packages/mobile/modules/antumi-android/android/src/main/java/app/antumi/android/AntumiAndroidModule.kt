@@ -1,6 +1,7 @@
 package app.antumi.android
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.lifecycle.Lifecycle
@@ -79,6 +80,14 @@ class AntumiAndroidModule : Module() {
             val token = tappedNotice ?: noticeToken(appContext.currentActivity?.intent)
             tappedNotice = null
             token?.let { notices.take(it) ?: taskReviews.take(it) }
+        }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
+
+        AsyncFunction("installUpdate") { contentUri: String ->
+            val activity = requireNotNull(appContext.currentActivity)
+            activity.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse(contentUri), "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
         }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
 
         OnNewIntent { intent ->

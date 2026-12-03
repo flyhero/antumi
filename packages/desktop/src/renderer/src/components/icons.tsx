@@ -811,6 +811,17 @@ export function SlidersIcon() {
   )
 }
 
+// Solar Linear Tuning 2: general settings, apart from the gear of Settings itself.
+export function TuningIcon() {
+  return (
+    <svg {...solarStroked}>
+      <circle cx="9.5" cy="17" r="3" />
+      <circle cx="14.5" cy="7" r="3" />
+      <path d="M15 17h7M9 7H2M2 17h2M22 7h-2" />
+    </svg>
+  )
+}
+
 export function FilterIcon() {
   return (
     <svg {...stroked}>

@@ -90,7 +90,14 @@ export class AppBackend {
         const real = nodeSshHost(join(antumiPaths().home, 'ssh'))
         const config = this.options.packaged ? undefined : this.options.sshConfig
         const host = config ? { ...real, spawn: (file: string, args: string[], spawnOptions: SpawnOptions) => real.spawn(file, ['-F', config, ...args], spawnOptions) } : real
-        session = new SshSession({ destination: chosen.host, version: this.options.version, archive: (arch) => this.linuxArchive(arch), host, fetchNode: fetchNodeInto(this.options.nodeCache) })
+        session = new SshSession({
+          destination: chosen.host,
+          version: this.options.version,
+          archive: (arch) => this.linuxArchive(arch),
+          host,
+          fetchNode: fetchNodeInto(this.options.nodeCache),
+          allowSharedStorage: chosen.allowSharedStorage === true
+        })
       } else {
         return
       }

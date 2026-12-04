@@ -8,7 +8,7 @@ import { t, tr } from '../i18n'
 import { ChatPicker, type PickerOption } from './ChatPicker'
 import { CopyButton } from './CopyButton'
 import { WarningIcon } from './icons'
-import { SettingsRow } from './SettingsControls'
+import { SettingsRow, Toggle } from './SettingsControls'
 
 // 设置 → 工作区 → 运行位置. See docs/WSL.md and docs/REMOTE.md.
 
@@ -86,7 +86,7 @@ function SshNodeFix() {
   )
 }
 
-type ProblemContent = { title: string; body: ReactNode; retry: boolean }
+type ProblemContent = { title: string; body: ReactNode; retry: boolean; acceptSharedStorage?: boolean }
 
 // What went wrong on a server, as a title, and what to do about it; null for a problem only WSL has.
 function sshProblemContent(problem: BackendProblem, host: string): ProblemContent | null {
@@ -100,7 +100,12 @@ function sshProblemContent(problem: BackendProblem, host: string): ProblemConten
     case 'ssh-unreachable':
       return { title: t('BackendLocation.problemSshUnreachable', { host }), body: <><p>{t('BackendLocation.problemSshUnreachableFix')}</p><Detail text={problem.detail} /></>, retry: true }
     case 'ssh-shared-storage':
-      return { title: t('BackendLocation.problemSshSharedStorage', { host, filesystem: problem.filesystem }), body: <p>{tr('BackendLocation.problemSshSharedStorageFix', { home: <code>~/.antumi</code> })}</p>, retry: true }
+      return {
+        title: t('BackendLocation.problemSshSharedStorage', { host, filesystem: problem.filesystem }),
+        body: <p>{t('BackendLocation.problemSshSharedStorageFix')}</p>,
+        retry: false,
+        acceptSharedStorage: true
+      }
     case 'os':
       return { title: t('BackendLocation.problemOs', { host, os: problem.os }), body: null, retry: false }
     case 'arch':
@@ -222,12 +227,20 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
     await switchTo(value.startsWith(WSL_PREFIX) ? { kind: 'wsl', distro: value.slice(WSL_PREFIX.length) } : { kind: 'local' })
   }
   const server = sshLocation(typedHost)
+  const chosenServer = state.chosen.kind === 'ssh' ? state.chosen : null
+  // Accepting shared storage is part of the location: main saves it and restarts the app like any
+  // other switch, and the next connection is let through.
+  const setSharedStorage = async (allow: boolean) => {
+    if (!chosenServer || switching) return
+    if (allow && !await askConfirm({ message: t('BackendLocation.confirmSharedStorage', { host: chosenServer.host }), confirm: t('BackendLocation.confirmSharedStorageAction') })) return
+    await apply({ ...chosenServer, allowSharedStorage: allow })
+  }
 
   const chosen = state.chosen.kind === 'local' ? null : state.chosen
   const fellBack = chosen !== null && state.running === 'local'
   const problem = state.problem && chosen !== null ? problemContent(state.problem, chosen) : null
   const showsWsl = state.wsl && (state.chosen.kind !== 'ssh')
-  const showsHost = askingHost || state.chosen.kind === 'ssh'
+  const showsHost = askingHost || chosenServer !== null
   const recheck = (
     <button type="button" className="button" disabled={reading} onClick={() => void readBackendLocation()}>
       {reading ? t('BackendLocation.rechecking') : t('BackendLocation.recheck')}
@@ -285,6 +298,20 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
           )}
         />
       )}
+      {chosenServer && (
+        <SettingsRow
+          label={t('BackendLocation.allowSharedStorage')}
+          description={tr('BackendLocation.allowSharedStorageDescription', { host: <code>{chosenServer.host}</code> })}
+          control={(labelId) => (
+            <Toggle
+              labelId={labelId}
+              checked={chosenServer.allowSharedStorage === true}
+              disabled={switching}
+              onChange={(checked) => void setSharedStorage(checked)}
+            />
+          )}
+        />
+      )}
       {showsWsl && state.distros === null && <div className="backend-location-block"><p>{t('BackendLocation.unlisted')}</p><div>{recheck}</div></div>}
       {showsWsl && state.distros?.length === 0 && (
         <div className="backend-location-block">
@@ -302,6 +329,11 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
         <div className="backend-location-block backend-location-problem" role="alert">
           <p className="backend-location-problem-title"><WarningIcon />{problem.title}</p>
           {problem.body}<SupportActions error={problem.title} />
+          {problem.acceptSharedStorage && chosenServer && (
+            <div>
+              <button type="button" className="button" disabled={switching} onClick={() => void setSharedStorage(true)}>{t('BackendLocation.acceptSharedStorage')}</button>
+            </div>
+          )}
           {problem.retry && (
             <div>
               <button type="button" className="button" disabled={switching} onClick={() => void apply(state.chosen)}>{t('BackendLocation.restart')}</button>

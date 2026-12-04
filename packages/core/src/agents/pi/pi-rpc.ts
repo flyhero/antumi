@@ -138,7 +138,7 @@ function toolDiffs(name: string, args: Record<string, unknown>): ChatDiff[] {
 function appliedDiff(name: string, path: string | null, details: unknown): ChatDiff | null {
   const patch = z.looseObject({ patch: z.string() }).safeParse(details).data?.patch
   if (name !== 'edit' || !patch || !path) return null
-  const body = patch.split('\n').filter((line) => !line.startsWith('--- ') && !line.startsWith('+++ ')).join('\n').replace(/\n$/, '')
+  const body = patch.replace(/^--- [^\n]*\n\+\+\+ [^\n]*\n/, '').replace(/\n$/, '')
   return { path, change: 'update', patch: clip(body, MAX_PATCH) }
 }
 

@@ -279,6 +279,19 @@ describe('Pi over RPC', () => {
     expect(() => driver.send('look', [image])).toThrow(/图片/)
   })
 
+  it('keeps header-like code lines in the applied edit', () => {
+    const driver = opened()
+    send(driver, 'go')
+    const edit = { toolCallId: 'edit', toolName: 'edit' }
+    receive(driver, { ...edit, type: 'tool_execution_start', args: { path: 'src/query.sql', oldText: '-- old', newText: '++ new' } })
+    const hunk = '@@ -1 +1 @@\n--- old\n+++ new'
+    receive(driver, {
+      ...edit, type: 'tool_execution_end', isError: false,
+      result: { content: [{ type: 'text', text: 'ok' }], details: { patch: `--- src/query.sql\n+++ src/query.sql\n${hunk}\n` } }
+    })
+    expect(items(driver, 'tool').at(-1)).toMatchObject({ status: 'done', diffs: [{ path: 'src/query.sql', patch: hunk }] })
+  })
+
   it('switches model, effort and mode between turns, as Pi confirms them', () => {
     const driver = opened(OPTIONS)
     const [model] = driver.setOption('model', 'zai/glm-5')

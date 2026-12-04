@@ -7921,6 +7921,12 @@ export const MESSAGES = {
     "zh": "收起，有新的请求再弹出",
     "en": "Collapse; show again for new requests"
   },
+  "labels.restoreRoutineConversation": {"zh": "会话已归档，恢复后可以继续", "en": "Restore the archived conversation to continue"},
+  "RoutineEditor.conversationMode": {"zh": "运行方式", "en": "Conversation"},
+  "RoutineEditor.newConversationEachRun": {"zh": "每次新建会话", "en": "New conversation each run"},
+  "RoutineEditor.reuseConversation": {"zh": "在同一会话续跑", "en": "Reuse the same conversation"},
+  "RoutineEditor.pickAgentOnFirstRun": {"zh": "首次运行时自动选 Agent，后续沿用该会话的 Agent。", "en": "The first run picks an agent automatically. Later runs keep that conversation's agent."},
+  "RoutinesSection.openConversation": {"zh": "打开会话", "en": "Open conversation"},
   "RoutineEditor.daily": {
     "zh": "每天",
     "en": "Daily"
@@ -8104,9 +8110,9 @@ export const MESSAGES = {
     "zh": "还没有定时任务。点「新建定时」写下要重复做的事和什么时候做，或者从「模板」里挑一个。",
     "en": "No routines yet. Click “New routine” to set recurring instructions and timing, or choose a template."
   },
-  "RoutinesView.repeatingTasksEachRunOpensANewConversation": {
-    "zh": "到点新开一个会话，以「{value1}」无人值守地做完（{value2}）；结果在每条规则的历史里看，不进左侧会话列表。",
-    "en": "Each run opens a new conversation that works unattended in “{value1}” mode ({value2}); see results in each routine's history, not the sidebar."
+  "RoutinesView.scheduledPermissions": {
+    "zh": "定时任务按计划运行，采用「{value1}」权限。{value2}",
+    "en": "Routines run on a schedule with “{value1}” permissions. {value2}"
   },
   "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe": {
     "zh": "电脑睡着时到点不会运行，醒来后只补最近错过的一次。{value1}",

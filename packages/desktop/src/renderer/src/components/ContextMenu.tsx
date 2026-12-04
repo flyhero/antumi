@@ -89,8 +89,7 @@ export function menuItems<T = HTMLElement>(menu: { querySelectorAll(selector: st
 // The items of whichever menu (or open submenu) holds the focus.
 function focusedMenuItems(root: HTMLElement): HTMLElement[] {
   const menu = document.activeElement?.closest<HTMLElement>('[role="menu"]')
-  const target = menu && root.contains(menu) ? menu : root
-  return menuItems<HTMLElement>({ querySelectorAll: (selector) => target.querySelectorAll<HTMLElement>(selector) })
+  return menuItems<HTMLElement>(menu && root.contains(menu) ? menu : root)
 }
 
 // A menu at a point: the pointer for a right-click, or under a button with `align: 'end'`; with

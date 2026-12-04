@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentCall, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type ChatPermissionMode, type Conversation, type Task } from '@antumi/protocol'
+import { AgentCall, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type ChatPermissionMode, type Conversation, type RoutineSummary, type Task } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NotificationTarget } from './conversation-notifications'
 
@@ -156,6 +156,54 @@ describe('conversation search on the phone', () => {
     await session.connect(computer.key)
     expect(await session.searchConversations('search')).toBeNull()
     expect(session.useSession.getState().notice).toBeNull()
+  })
+})
+
+describe('mobile routine history', () => {
+  const routine: RoutineSummary = {
+    id: '11111111-1111-4111-8111-111111111111', title: 'Daily', enabled: true, schedule: { kind: 'daily', time: '09:00' },
+    conversationMode: 'reuse', nextRunAt: 9, lastRun: null
+  }
+
+  it('keeps a routine notification that arrives while its initial list is in flight', async () => {
+    const phone = link()
+    phone.connection.welcome.features.push('mobile-routines')
+    const snapshot = deferred<RoutineSummary[]>()
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      if (method === 'mobile.routines') void snapshot.promise.then((result) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result })))
+      else rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: [] }))
+    })
+    const call = vi.spyOn(rpc, 'call')
+    transport.mockResolvedValueOnce({ ...phone.connection, ...rpc })
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const connected = session.connect(computer.key)
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('mobile.routines', {}))
+    const live = { ...routine, title: 'Updated daily' }
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'mobile.routinesChanged', params: { routines: [live] } }))
+    snapshot.resolve([routine])
+    await connected
+    expect(session.useSession.getState().routines).toEqual([live])
+  })
+
+  it('keeps history and summaries with their paired computer', async () => {
+    const first = link(), second = link()
+    first.connection.welcome.features.push('mobile-routines')
+    const pending = deferred<[]>()
+    first.call.mockImplementation(async (method) => method === 'mobile.routines' ? [routine] : method === 'routines.runs' ? pending.promise : [])
+    transport.mockResolvedValueOnce(first.connection).mockResolvedValueOnce(second.connection)
+    await session.boot()
+    session.useSession.setState({ computers: [computer, { ...computer, key: otherKey }] })
+    await session.connect(computer.key)
+    expect(session.useSession.getState().routines).toEqual([routine])
+    const history = session.routineRuns(routine.id, 42, 30)
+    expect(first.call).toHaveBeenCalledWith('routines.runs', { routineId: routine.id, before: 42, limit: 30 })
+    await session.connect(otherKey)
+    pending.resolve([])
+    expect(await history).toBeNull()
+    expect(session.useSession.getState().routines).toBeNull()
+    expect(second.call).not.toHaveBeenCalledWith('mobile.routines', {})
   })
 })
 
@@ -1504,7 +1552,7 @@ describe('phone link ownership', () => {
       './components/quota': 'QuotaScreen', './components/ui': 'Button', './components/apk-update-sheet': 'ApkUpdateSheet', './screens/ChatScreen': 'ChatScreen',
       './screens/ComputersScreen': 'ComputersScreen', './screens/ConversationsScreen': 'ConversationsScreen',
       './screens/DelegationsScreen': 'DelegationsScreen', './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
-      './screens/PairScreen': 'PairScreen', './screens/SettingsScreen': 'SettingsScreen',
+      './screens/PairScreen': 'PairScreen', './screens/RoutineScreen': 'RoutineScreen', './screens/SettingsScreen': 'SettingsScreen',
       './screens/NewTaskScreen': 'NewTaskScreen', './screens/TaskScreen': 'TaskScreen', './screens/TasksScreen': 'TasksScreen',
       'expo-local-authentication': 'authenticateAsync', './status-bar': 'restoreStatusBar', './updates': 'checkDaily'
     }

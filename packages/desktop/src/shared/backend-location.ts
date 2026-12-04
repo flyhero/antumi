@@ -6,8 +6,13 @@ import { z } from 'zod'
 export const BackendLocation = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local') }),
   z.object({ kind: z.literal('wsl'), distro: z.string().min(1).max(200) }),
-  // What ssh takes as the destination: `user@host` or an alias of ~/.ssh/config.
-  z.object({ kind: z.literal('ssh'), host: z.string().min(1).max(255).regex(/^[^-\s][^\s]*$/) })
+  // What ssh takes as the destination: `user@host` or an alias of ~/.ssh/config. The flag is the
+  // user accepting a data home on a shared filesystem for this one server (docs/REMOTE.md).
+  z.object({
+    kind: z.literal('ssh'),
+    host: z.string().min(1).max(255).regex(/^[^-\s][^\s]*$/),
+    allowSharedStorage: z.boolean().optional()
+  })
 ])
 export type BackendLocation = z.infer<typeof BackendLocation>
 

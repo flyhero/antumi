@@ -470,4 +470,56 @@ process.stdin.resume()
     for (let attempt = 0; attempt < 50 && alive(child); attempt++) await new Promise((resolve) => setTimeout(resolve, 100))
     expect(alive(child)).toBe(false)
   })
+
+  // A root that exits first cannot be reached by taskkill, and a descendant that inherited no stdio
+  // does not close our pipes: the tree must still be found from the group (POSIX) or parent ids (Windows).
+  it('stops a leaf the root left behind when it exited before answering, with or without a reply', async () => {
+    const script = path.join(root, 'server.js')
+    const pidFile = path.join(root, 'leaf.pid')
+    writeFileSync(script, `
+const { spawn } = require('node:child_process')
+const { writeFileSync } = require('node:fs')
+const mode = process.argv[2]
+const pidFile = process.argv[3]
+const leaf = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: process.platform === 'win32', stdio: 'ignore' })
+leaf.unref()
+writeFileSync(pidFile, String(leaf.pid))
+process.stdin.setEncoding('utf8')
+let buffer = ''
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let end
+  while ((end = buffer.indexOf('\\n')) >= 0) {
+    const line = buffer.slice(0, end)
+    buffer = buffer.slice(end + 1)
+    if (!line.trim()) continue
+    const frame = JSON.parse(line)
+    if (frame.method === 'initialize') process.stdout.write(JSON.stringify({ id: frame.id, result: {} }) + '\\n')
+    if (frame.method !== 'account/rateLimits/read') continue
+    if (mode === 'success') {
+      process.stdout.write(JSON.stringify({ id: frame.id, result: ${JSON.stringify(body)} }) + '\\n')
+    } else if (mode === 'answer') {
+      process.stdout.write(JSON.stringify({ id: frame.id, result: ${JSON.stringify(body)} }) + '\\n', () => process.exit(0))
+    } else {
+      process.exit(0)
+    }
+  }
+})
+`)
+    const alive = (pid: number) => {
+      try { process.kill(pid, 0); return true } catch { return false }
+    }
+    const gone = async (pid: number) => {
+      for (let attempt = 0; attempt < 100 && alive(pid); attempt++) await new Promise((resolve) => setTimeout(resolve, 50))
+      return !alive(pid)
+    }
+    for (const [mode, outcome] of [['early', 'error'], ['answer', 'answer'], ['success', 'answer']] as const) {
+      const leafFile = path.join(root, `${mode}.pid`)
+      const call = readTraeUsage(undefined, account, { command: process.execPath, args: [script, mode, leafFile], timeoutMs: 2_000 })
+        .then(() => 'answer' as const, () => 'error' as const)
+      expect(await call).toBe(outcome)
+      const leaf = Number(readFileSync(leafFile, 'utf8'))
+      expect(await gone(leaf)).toBe(true)
+    }
+  })
 })

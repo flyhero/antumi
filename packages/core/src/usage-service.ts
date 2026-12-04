@@ -65,12 +65,6 @@ export class UsageService {
     return [...this.usage.values()]
   }
 
-  // The token each slot's newest read carries; a slot that was forgotten has none. Exposed so the
-  // regression harness can tell a dropped token apart from a marker left behind.
-  get revisions(): ReadonlyMap<string, object> {
-    return this.tokens
-  }
-
   decorateWith(decorate: (entry: AgentUsage) => AgentUsage): void { this.decorate = decorate }
 
   start(): void {

@@ -433,12 +433,13 @@ describe('UsageService slot lifecycle', () => {
     expect(row(again)?.wallet?.balance).toBe('1')
   })
 
-  it('suppresses an answer whose slot was removed while the source ran, without keeping its token', async () => {
+  it('suppresses an answer whose slot was removed while the source ran', async () => {
     const started = defer<void>()
     const result = defer<UsageReading>()
     const called: Array<string | undefined> = []
     let accounts: TestAccount[] = [slot(async () => who('old')), own]
-    const service = new UsageService({ trae: async (home) => { called.push(home); started.resolve(); return result.promise } }, () => {}, Date.now, {}, () => accounts)
+    const emitted: AgentUsage[] = []
+    const service = new UsageService({ trae: async (home) => { called.push(home); started.resolve(); return result.promise } }, (entry) => emitted.push(entry), Date.now, {}, () => accounts)
     const read = service.readAccount('trae', 'a')
     await started.promise
     accounts = [own]
@@ -446,7 +447,7 @@ describe('UsageService slot lifecycle', () => {
     await read
     expect(called).toEqual(['fixture-a'])
     expect(row(service)).toBeUndefined()
-    expect(service.revisions.has('trae/a')).toBe(false)
+    expect(emitted).toEqual([])
   })
 
   it('keeps the last known identity when a check cannot tell again', async () => {
@@ -486,10 +487,20 @@ describe('UsageService slot lifecycle', () => {
     expect({ during, after: seen }).toEqual({ during: [], after: ['signed-out'] })
   })
 
-  it('leaves no token for a forgotten slot that never comes back', () => {
-    const service = new UsageService({ trae: async () => reading('1') }, () => {})
-    service.forget('trae', 'removed')
-    expect(service.revisions.has('trae/removed')).toBe(false)
+  it('suppresses a forgotten reading even if the account list still has the slot', async () => {
+    const started = defer<void>()
+    const result = defer<UsageReading>()
+    const emitted: AgentUsage[] = []
+    const service = new UsageService({
+      trae: async () => { started.resolve(); return result.promise }
+    }, (entry) => emitted.push(entry), Date.now, {}, () => [slot()])
+    const read = service.readAccount('trae', 'a')
+    await started.promise
+    service.forget('trae', 'a')
+    result.resolve(reading('1'))
+    await read
+    expect(service.list()).toEqual([])
+    expect(emitted).toEqual([])
   })
 
   it('calls a reset handler the account list has, without a usage source', async () => {

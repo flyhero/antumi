@@ -57,11 +57,21 @@ export const TRAE_SITES: Record<string, { TRAECLI_LOGIN_URL: string; TRAECLI_ACC
   cn: null,
   intl: { TRAECLI_LOGIN_URL: 'https://www.trae.ai', TRAECLI_ACCOUNT_API_HOST: 'https://api-sg-central.trae.ai' }
 }
+// The variables a site is set by. A slot saved with a site owns both: it clears whatever the
+// process that started Antumi had (on Windows in any case), then the international site sets its
+// own. The China site leaves them cleared, so the CLI's own default stands.
+const TRAE_SITE_ENV = ['TRAECLI_LOGIN_URL', 'TRAECLI_ACCOUNT_API_HOST'] as const
+export function traeSiteEnv(site: string | null): { env: Record<string, string>; unsetEnv: string[] } {
+  // The user's own folder has no saved site: its environment is the user's, as any other process.
+  if (site === null) return { env: {}, unsetEnv: [] }
+  const config = TRAE_SITES[site]
+  return { env: config ? { ...config } : {}, unsetEnv: [...TRAE_SITE_ENV] }
+}
 export const traeAccounts: AccountSupport = {
   env: (home) => ({ TRAE_HOME: home }),
   prepare,
   identity: async (home) => traeIdentity(await readAuth(home)),
   login: PERSONAL_SIGN_IN,
   logout: ['logout'],
-  site: (site): Record<string, string> => ({ ...TRAE_SITES[site] })
+  site: (site) => traeSiteEnv(site)
 }

@@ -17,6 +17,8 @@ describe('settings quota readings', () => {
   it('never presents missing or signed-out readings as zero usage', () => {
     expect(render()).toContain('还没有额度数据')
     expect(render()).not.toContain('<meter')
+    // A signed-in answer with nothing in it (an older CLI) is as empty as no answer at all.
+    expect(render({ ...usage, windows: [] })).toContain('还没有额度数据')
     expect(render({ ...usage, status: 'signed-out' })).toContain('未登录')
     expect(render({ ...usage, status: 'signed-out' })).not.toContain('<meter')
   })

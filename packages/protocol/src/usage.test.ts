@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LEGACY_USAGE_WINDOW_KINDS, QUOTA_STALE_MS, quotaVerdict, tightestWindow, usageLevel, usageReadable, type AgentUsage, type UsageWindow } from './usage'
+import { LEGACY_USAGE_WINDOW_KINDS, QUOTA_STALE_MS, quotaVerdict, tightestWindow, usageLevel, usagePresentable, usageReadable, type AgentUsage, type UsageWindow } from './usage'
 
 const window = (usedPercent: number, extra: Partial<UsageWindow> = {}): UsageWindow => ({
   kind: 'weekly',
@@ -87,5 +87,16 @@ describe('usageReadable', () => {
     const gemini = usage([window(25, { kind: 'daily', model: 'gemini-2.5-pro' })], { agent: 'gemini' })
     expect(usageReadable(new Set(['session', 'weekly', 'monthly']), gemini)).toBe(false)
     expect(usageReadable(new Set(['session', 'weekly', 'monthly', 'daily']), gemini)).toBe(true)
+  })
+})
+
+describe('usagePresentable', () => {
+  it('counts a window, a wallet or a subscription, and nothing else', () => {
+    expect(usagePresentable(usage([window(10)]))).toBe(true)
+    expect(usagePresentable(usage([], { wallet: { balance: '0', hasCredits: true, unlimited: false } }))).toBe(true)
+    expect(usagePresentable(usage([], { subscription: { status: 'none', remainingPercent: null, endsAt: null } }))).toBe(true)
+    // An older CLI answered nothing: not signed out, but nothing to draw.
+    expect(usagePresentable(usage([]))).toBe(false)
+    expect(usagePresentable(usage([window(10)], { status: 'signed-out' }))).toBe(false)
   })
 })

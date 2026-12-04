@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -64,6 +64,17 @@ describe('parseTraeRateLimits', () => {
     expect(parseTraeRateLimits(response({ rateLimits: snapshot({ credits: null }) })).wallet).toBeUndefined()
   })
 
+  it('shows a balance the service printed as it printed it, and no percentage or exponent in its place', () => {
+    const wallet = (balance: string) => parseTraeRateLimits(response({ rateLimits: snapshot({ credits: { hasCredits: true, unlimited: false, balance } }) })).wallet
+    // The precision is the service's: the digits are never parsed, so trailing zeros survive.
+    expect(wallet('0012.3400')).toEqual({ balance: '0012.3400', hasCredits: true, unlimited: false })
+    expect(wallet(' 0 ')).toEqual({ balance: '0', hasCredits: true, unlimited: false })
+    // A percentage is a reading of something else, not this balance.
+    expect(wallet('12%')).toEqual({ balance: null, hasCredits: true, unlimited: false })
+    expect(wallet('1e3')).toEqual({ balance: null, hasCredits: true, unlimited: false })
+    expect(wallet('$3')).toEqual({ balance: null, hasCredits: true, unlimited: false })
+  })
+
   it('reports an active plan’s remaining percentage and end, and the plans that have neither', () => {
     const plan = (personalPlan: unknown) => parseTraeRateLimits(response({ personalPlan })).subscription
     expect(plan({ type: 'active', remainingPercent: 37, endsAt: 1_800_000_000 })).toEqual({ status: 'active', remainingPercent: 37, endsAt: 1_800_000_000_000 })
@@ -74,13 +85,13 @@ describe('parseTraeRateLimits', () => {
     expect(plan(null)).toBeUndefined()
   })
 
-  it('reads a window only by its own duration, clamping the percentage and converting its seconds', () => {
+  it('reads a window only by its own duration, dropping a percentage outside the range', () => {
     const windows = (primary: unknown) => parseTraeRateLimits(response({ rateLimits: snapshot({ primary }) })).windows
-    expect(windows({ usedPercent: 140, windowDurationMins: 1_440, resetsAt: 1_800_000_000 })).toEqual([
-      { kind: 'daily', model: null, usedPercent: 100, windowMinutes: 1_440, resetsAt: 1_800_000_000_000 }
-    ])
-    expect(windows({ usedPercent: -5, windowDurationMins: 43_200, resetsAt: null })).toEqual([
-      { kind: 'monthly', model: null, usedPercent: 0, windowMinutes: 43_200, resetsAt: null }
+    // Out of range is a bad field, not a full or empty one: the window is not shown.
+    expect(windows({ usedPercent: 140, windowDurationMins: 1_440, resetsAt: 1_800_000_000 })).toEqual([])
+    expect(windows({ usedPercent: -5, windowDurationMins: 43_200, resetsAt: null })).toEqual([])
+    expect(windows({ usedPercent: 10, windowDurationMins: 300, resetsAt: 1_800_000_000 })).toEqual([
+      { kind: 'session', model: null, usedPercent: 10, windowMinutes: 300, resetsAt: 1_800_000_000_000 }
     ])
     // A release a minute off its nominal length still names the same period.
     expect(windows({ usedPercent: 10, windowDurationMins: 301, resetsAt: null })[0]?.kind).toBe('session')
@@ -88,6 +99,60 @@ describe('parseTraeRateLimits', () => {
     expect(windows({ usedPercent: 10, windowDurationMins: null, resetsAt: null })).toEqual([])
     expect(windows({ usedPercent: 10, windowDurationMins: 120, resetsAt: null })).toEqual([])
     expect(windows({ usedPercent: '10', windowDurationMins: 300 })).toEqual([])
+  })
+
+  it('drops a date outside the Date range but keeps the same window and answer', () => {
+    const windows = (primary: unknown) => parseTraeRateLimits(response({ rateLimits: snapshot({ primary }) })).windows
+    expect(windows({ usedPercent: 10, windowDurationMins: 300, resetsAt: -1 })).toEqual([
+      { kind: 'session', model: null, usedPercent: 10, windowMinutes: 300, resetsAt: null }
+    ])
+    expect(windows({ usedPercent: 10, windowDurationMins: 300, resetsAt: 1e20 })).toEqual([
+      { kind: 'session', model: null, usedPercent: 10, windowMinutes: 300, resetsAt: null }
+    ])
+    const reading = parseTraeRateLimits(response({
+      personalPlan: { type: 'active', remainingPercent: 140, endsAt: -5 },
+      rateLimits: snapshot({ primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: 1_800_000_000 } })
+    }))
+    // The bad subscription fields go; the subscription and the window that were readable stay.
+    expect(reading.subscription).toEqual({ status: 'active', remainingPercent: null, endsAt: null })
+    expect(reading.windows).toEqual([{ kind: 'session', model: null, usedPercent: 30, windowMinutes: 300, resetsAt: 1_800_000_000_000 }])
+    expect(reading.plan).toBe('free')
+    expect(reading.wallet).toEqual({ balance: '1234.5', hasCredits: true, unlimited: false })
+  })
+
+  it('drops a field of the wrong type but keeps the same answer’s windows and plan', () => {
+    const reading = parseTraeRateLimits(response({
+      personalPlan: { type: 'active', remainingPercent: '42', endsAt: 1_800_000_000 },
+      rateLimits: snapshot({
+        primary: { usedPercent: 30, windowDurationMins: 300, resetsAt: 1_800_000_000 },
+        credits: { hasCredits: true, unlimited: false, balance: 1234.5 }
+      }),
+      // No valid mirror to stand in for the malformed wallet.
+      rateLimitsByLimitId: {}
+    }))
+    expect(reading.subscription).toBeUndefined()
+    expect(reading.wallet).toBeUndefined()
+    expect(reading.windows).toEqual([{ kind: 'session', model: null, usedPercent: 30, windowMinutes: 300, resetsAt: 1_800_000_000_000 }])
+    expect(reading.plan).toBe('free')
+    // A bucket the service shaped wrongly is skipped; the other buckets still read.
+    expect(parseTraeRateLimits({
+      personalPlan: null,
+      rateLimits: snapshot(),
+      rateLimitsByLimitId: { broken: 'not a bucket' }
+    }).plan).toBe('free')
+  })
+
+  it('reads the desensitized 0.219.0 answer with a subscription and both windows', () => {
+    const fixture = JSON.parse(readFileSync(new URL('./fixtures/trae-rate-limits.json', import.meta.url), 'utf8'))
+    expect(parseTraeRateLimits(fixture)).toEqual({
+      windows: [
+        { kind: 'session', model: null, usedPercent: 12, windowMinutes: 300, resetsAt: 1_800_000_000_000 },
+        { kind: 'weekly', model: null, usedPercent: 7, windowMinutes: 10_080, resetsAt: 1_800_600_000_000 }
+      ],
+      plan: 'pro',
+      wallet: { balance: '1234.567890', hasCredits: true, unlimited: false },
+      subscription: { status: 'active', remainingPercent: 42.5, endsAt: 1_800_000_000_000 }
+    })
   })
 
   it('names another metered bucket so its rows are told apart', () => {
@@ -108,16 +173,17 @@ describe('parseTraeRateLimits', () => {
 })
 
 // A stand-in for the child process: writes are recorded and answered from the test's handler, stdout
-// is the lines it pushes, and the process ends either at the handler's request or when killed.
+// is the chunks it pushes (text or bytes), and closing ends it. close is idempotent, as the real one.
 class FakeServer {
   readonly writes: string[] = []
   stderrText = ''
-  killCount = 0
+  closeCount = 0
   onWrite: (line: string) => void = () => {}
   readonly io: AppServerIo
-  private readonly chunks: string[] = []
-  private readonly waiting: Array<(result: IteratorResult<unknown>) => void> = []
+  private readonly chunks: Array<string | Uint8Array> = []
+  private readonly waiting: Array<(result: IteratorResult<string | Uint8Array>) => void> = []
   private ended = false
+  private closed: Promise<void> | null = null
   private readonly exit: () => void
   readonly exited: Promise<void>
 
@@ -133,17 +199,17 @@ class FakeServer {
       stdout: { [Symbol.asyncIterator]: () => ({ next: () => this.next() }) },
       stderr: () => this.stderrText,
       exited: this.exited,
-      kill: () => {
-        this.killCount++
+      close: () => this.closed ??= (async () => {
+        this.closeCount++
         this.end()
-      }
+      })()
     }
   }
 
-  push(text: string): void {
+  push(chunk: string | Buffer): void {
     const waiter = this.waiting.shift()
-    if (waiter) waiter({ value: text, done: false })
-    else this.chunks.push(text)
+    if (waiter) waiter({ value: chunk, done: false })
+    else this.chunks.push(chunk)
   }
 
   frame(frame: unknown): void {
@@ -157,7 +223,7 @@ class FakeServer {
     for (const waiter of this.waiting.splice(0)) waiter({ value: undefined, done: true })
   }
 
-  private next(): Promise<IteratorResult<unknown>> {
+  private next(): Promise<IteratorResult<string | Uint8Array>> {
     const chunk = this.chunks.shift()
     if (chunk !== undefined) return Promise.resolve({ value: chunk, done: false })
     if (this.ended) return Promise.resolve({ value: undefined, done: true })
@@ -178,6 +244,9 @@ function answering(result: unknown = body): FakeServer {
   }
   return server
 }
+
+// Whether an environment has a variable, whatever case the platform stored it in.
+const hasKey = (env: NodeJS.ProcessEnv, name: string) => Object.keys(env).some((key) => key.toUpperCase() === name)
 
 describe('readTraeUsage over the app server', () => {
   let root: string
@@ -208,7 +277,8 @@ describe('readTraeUsage over the app server', () => {
     expect(initialize).toMatchObject({ id: 0, method: 'initialize', params: { capabilities: { experimentalApi: true } } })
     expect(initialized).toEqual({ method: 'initialized' })
     expect(read).toMatchObject({ id: 1, method: 'account/rateLimits/read' })
-    expect(server.killCount).toBeGreaterThan(0)
+    // One cleanup on the normal path.
+    expect(server.closeCount).toBe(1)
   })
 
   it('is signed out when the CLI asks for a sign-in', async () => {
@@ -219,7 +289,7 @@ describe('readTraeUsage over the app server', () => {
       else if (frame.method === 'account/rateLimits/read') server.frame({ id: frame.id, error: { code: -32600, message: 'TRAE CLI account authentication required to read rate limits' } })
     }
     expect(await readTraeUsage(undefined, account, { command: process.execPath, spawn: () => server.io })).toEqual({ signedIn: false })
-    expect(server.killCount).toBeGreaterThan(0)
+    expect(server.closeCount).toBe(1)
   })
 
   it('takes an old CLI that has no such method as signed in with nothing to show', async () => {
@@ -229,6 +299,7 @@ describe('readTraeUsage over the app server', () => {
       if (frame.method === 'initialize') unsupported.frame({ id: frame.id, error: { code: -32601, message: 'method not found' } })
     }
     expect(await readTraeUsage(undefined, account, { command: process.execPath, spawn: () => unsupported.io })).toEqual({ signedIn: true, windows: [], plan: null })
+    expect(unsupported.closeCount).toBe(1)
 
     const unrecognized = new FakeServer()
     unrecognized.onWrite = (line) => {
@@ -239,6 +310,7 @@ describe('readTraeUsage over the app server', () => {
       }
     }
     expect(await readTraeUsage(undefined, account, { command: process.execPath, spawn: () => unrecognized.io })).toEqual({ signedIn: true, windows: [], plan: null })
+    expect(unrecognized.closeCount).toBe(1)
   })
 
   it('reports a process that stops before answering, and a malformed answer, as failures', async () => {
@@ -246,19 +318,53 @@ describe('readTraeUsage over the app server', () => {
     stopped.onWrite = (line) => {
       if ((JSON.parse(line) as { method?: string }).method === 'initialize') stopped.end()
     }
-    await expect(readTraeUsage(undefined, account, { command: process.execPath, spawn: () => stopped.io })).rejects.toMatchObject({ code: 'request-failed' })
+    // What it said on stderr is not passed on: it can hold a token or a balance.
+    stopped.stderrText = 'token=SECRET balance=999'
+    const failure = await readTraeUsage(undefined, account, { command: process.execPath, spawn: () => stopped.io }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'request-failed' })
+    expect((failure as Error).message).not.toMatch(/SECRET|999/)
+    expect(stopped.closeCount).toBe(1)
 
     const malformed = answering({ personalPlan: null })
     await expect(readTraeUsage(undefined, account, { command: process.execPath, spawn: () => malformed.io })).rejects.toMatchObject({ code: 'request-failed' })
+    expect(malformed.closeCount).toBe(1)
   })
 
-  it('gives up at its timeout and kills the process', async () => {
+  it('gives up at its timeout, closing the process once', async () => {
     const server = new FakeServer()
     const started = Date.now()
     await expect(readTraeUsage(undefined, account, { command: process.execPath, spawn: () => server.io, timeoutMs: 30 }))
       .rejects.toMatchObject({ code: 'request-failed' })
-    expect(server.killCount).toBeGreaterThan(0)
+    expect(server.closeCount).toBe(1)
     expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  it('fails a frame larger than it will hold rather than growing without bound', async () => {
+    const server = answering()
+    // One unterminated line past the cap, then the end: nothing is accumulated past the limit.
+    server.push(`${'x'.repeat(1_100_000)}\n`)
+    const failure = await readTraeUsage(undefined, account, { command: process.execPath, spawn: () => server.io }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'request-failed' })
+    expect((failure as Error).message).toContain('过大')
+    expect(server.closeCount).toBe(1)
+  })
+
+  it('reads a last answer that comes without a newline, and a character split across chunks', async () => {
+    const server = new FakeServer()
+    const answer = Buffer.from(`${JSON.stringify({ id: 1, result: response({ rateLimits: snapshot({ planType: '免费' }) }) })}`)
+    const split = answer.indexOf(Buffer.from('免')) + 1
+    server.onWrite = (line) => {
+      const frame = JSON.parse(line) as { id?: number; method?: string }
+      if (frame.method === 'initialize') server.frame({ id: frame.id, result: {} })
+      else if (frame.method === 'account/rateLimits/read') {
+        // A multi-byte character divided between two chunks, and no trailing newline before the end.
+        server.push(answer.subarray(0, split))
+        server.push(answer.subarray(split))
+        server.end()
+      }
+    }
+    expect(await readTraeUsage(undefined, account, { command: process.execPath, spawn: () => server.io })).toMatchObject({ signedIn: true, plan: '免费' })
+    expect(server.closeCount).toBe(1)
   })
 
   it('skips the process for an account the store says is signed out and its own folder agrees', async () => {
@@ -276,7 +382,11 @@ describe('readTraeUsage over the app server', () => {
     expect(spawn).toHaveBeenCalledOnce()
   })
 
-  it('gives each account its own folder and site variables, and reads them apart', async () => {
+  it('gives each account its own folder and site variables, so a saved site never inherits the parent’s', async () => {
+    // The process Antumi was started from names the international site: a China slot must clear it,
+    // an international slot sets its own, and the user's own folder keeps what it was given.
+    process.env.TRAECLI_LOGIN_URL = 'https://www.trae.ai'
+    process.env.TRAECLI_ACCOUNT_API_HOST = 'https://api-sg-central.trae.ai'
     const seen: Array<{ env: NodeJS.ProcessEnv; cwd: string }> = []
     const spawn: SpawnAppServer = (_file, _args, options) => {
       seen.push({ env: options.env, cwd: options.cwd })
@@ -284,18 +394,35 @@ describe('readTraeUsage over the app server', () => {
     }
     await readTraeUsage('/accounts/trae/a', { id: 'a', site: 'intl', signedIn: true }, { command: process.execPath, spawn })
     await readTraeUsage('/accounts/trae/b', { id: 'b', site: 'cn', signedIn: true }, { command: process.execPath, spawn })
+    await readTraeUsage(undefined, { id: 'default', site: null, signedIn: true }, { command: process.execPath, spawn })
     expect(seen[0]?.env.TRAE_HOME).toBe('/accounts/trae/a')
     expect(seen[0]?.env.TRAECLI_LOGIN_URL).toBe('https://www.trae.ai')
     expect(seen[0]?.env.TRAECLI_ACCOUNT_API_HOST).toBe('https://api-sg-central.trae.ai')
     expect(seen[1]?.env.TRAE_HOME).toBe('/accounts/trae/b')
-    expect(seen[1]?.env.TRAECLI_LOGIN_URL).toBeUndefined()
-    expect(seen[1]?.env.TRAECLI_ACCOUNT_API_HOST).toBeUndefined()
+    // The China slot falls back to the CLI's own default, not the parent's international values.
+    expect(hasKey(seen[1]?.env ?? {}, 'TRAECLI_LOGIN_URL')).toBe(false)
+    expect(hasKey(seen[1]?.env ?? {}, 'TRAECLI_ACCOUNT_API_HOST')).toBe(false)
+    expect(seen[2]?.env.TRAE_HOME).toBeUndefined()
+    expect(seen[2]?.env.TRAECLI_LOGIN_URL).toBe('https://www.trae.ai')
+    expect(seen[2]?.env.TRAECLI_ACCOUNT_API_HOST).toBe('https://api-sg-central.trae.ai')
     expect(seen[0]?.env.TRAE_HOME).not.toBe(seen[1]?.env.TRAE_HOME)
+    expect(seen[0]?.cwd).toBe(seen[1]?.cwd)
   })
 
-  it.skipIf(process.platform === 'win32')('speaks JSONL to a real separate process', async () => {
-    const script = path.join(root, 'traecli')
-    writeFileSync(script, `#!${process.execPath}
+  it.skipIf(process.platform !== 'win32')('clears a parent site variable whatever case the platform stored it in', async () => {
+    vi.stubEnv('TraeCli_Login_Url', 'https://www.trae.ai')
+    const seen: NodeJS.ProcessEnv[] = []
+    const spawn: SpawnAppServer = (_file, _args, options) => {
+      seen.push(options.env)
+      return answering().io
+    }
+    await readTraeUsage('/accounts/trae/b', { id: 'b', site: 'cn', signedIn: true }, { command: process.execPath, spawn })
+    expect(hasKey(seen[0] ?? {}, 'TRAECLI_LOGIN_URL')).toBe(false)
+  })
+
+  it('speaks JSONL to a real separate process, taking its last line without a newline', async () => {
+    const script = path.join(root, 'server.js')
+    writeFileSync(script, `
 let buffer = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => {
@@ -307,14 +434,40 @@ process.stdin.on('data', (chunk) => {
     if (!line.trim()) continue
     const frame = JSON.parse(line)
     if (frame.method === 'initialize') process.stdout.write(JSON.stringify({ id: frame.id, result: {} }) + '\\n')
-    else if (frame.method === 'account/rateLimits/read') process.stdout.write(JSON.stringify({ id: frame.id, result: ${JSON.stringify(body)} }) + '\\n')
+    else if (frame.method === 'account/rateLimits/read') {
+      // No trailing newline: the close event still delivers the answer.
+      process.stdout.write(JSON.stringify({ id: frame.id, result: ${JSON.stringify(body)} }), () => process.exit(0))
+    }
   }
 })
-`, { mode: 0o755 })
-    expect(await readTraeUsage(undefined, account, { command: script })).toMatchObject({
+`)
+    expect(await readTraeUsage(undefined, account, { command: process.execPath, args: [script] })).toMatchObject({
       signedIn: true,
       plan: 'free',
       wallet: { balance: '1234.5', hasCredits: true, unlimited: false }
     })
+  })
+
+  it('closes a real process and what it started when the answer never comes', async () => {
+    const script = path.join(root, 'server.js')
+    const pidFile = path.join(root, 'child.pid')
+    writeFileSync(script, `
+const { spawn } = require('node:child_process')
+const { writeFileSync } = require('node:fs')
+const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+writeFileSync(process.argv[2], String(child.pid))
+process.stdin.resume()
+`)
+    const started = Date.now()
+    await expect(readTraeUsage(undefined, account, { command: process.execPath, args: [script, pidFile], timeoutMs: 400 }))
+      .rejects.toMatchObject({ code: 'request-failed' })
+    expect(Date.now() - started).toBeLessThan(5_000)
+    const child = Number(readFileSync(pidFile, 'utf8'))
+    const alive = (pid: number) => {
+      try { process.kill(pid, 0); return true } catch { return false }
+    }
+    // The timeout's cleanup takes the whole tree, not only the child Antumi started.
+    for (let attempt = 0; attempt < 50 && alive(child); attempt++) await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(alive(child)).toBe(false)
   })
 })

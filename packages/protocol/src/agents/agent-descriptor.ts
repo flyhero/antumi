@@ -47,6 +47,9 @@ export type AgentDescriptor = {
     squadPlanning?: boolean
     // Runs with nobody there: schedules and routines.
     unattended: boolean
+    // Its readings have metered windows an 'auto' routine can compare it by. Unset: a usage source
+    // it has is for showing its account (a wallet, say), never for picking it by quota.
+    usageRanking?: boolean
     // Can run with nothing asked and nothing sandboxed, where the user allows it.
     bypass: boolean
     // Offers auto where its catalog says the model takes it.

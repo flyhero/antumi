@@ -91,8 +91,9 @@ export type AccountSupport = {
   login: readonly string[]
   logout: readonly string[]
   // Where the agent has several sites to sign in at (its descriptor's accountSites): the variables
-  // that sign in at that one, beside env(home). For sign-in only.
-  site?(site: string): Record<string, string>
+  // that sign in at that one, beside env(home), and those to clear first so one site never inherits
+  // another's. For sign-in only.
+  site?(site: string): { env: Record<string, string>; unsetEnv: string[] }
   // Managed runtimes may authenticate over their protocol instead of a CLI subcommand.
   authCommand?(action: 'login' | 'logout', home?: string): Promise<AccountAuthCommand>
   // Synchronizes credentials after a login terminal exits successfully.

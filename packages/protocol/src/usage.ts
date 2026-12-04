@@ -121,6 +121,13 @@ export function usageReadable(kinds: ReadonlySet<string>, usage: AgentUsage): bo
   return usage.windows.every((window) => kinds.has(window.kind))
 }
 
+// Something a client can show: a window, a wallet, or a subscription. A signed-out account, or an
+// older CLI that answered nothing, has none, and the status bar leaves it out rather than draw an
+// empty segment.
+export function usagePresentable(usage: AgentUsage): boolean {
+  return usage.status !== 'signed-out' && (usage.windows.length > 0 || usage.wallet != null || usage.subscription != null)
+}
+
 export type UsageLevel = 'normal' | 'warning' | 'critical'
 
 export function usageLevel(usedPercent: number): UsageLevel {

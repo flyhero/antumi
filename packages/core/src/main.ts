@@ -593,10 +593,9 @@ const authentication: Partial<Record<AgentKind, () => Promise<AgentAuthenticatio
 for (const kind of AGENT_KINDS) {
   const adapter = adapterOf(kind)
   const source = adapter.usage
-  if (source) usageSources[kind] = async (home, account) => {
-    if (account) await accounts.refreshIdentity(kind, account.id)
-    return source(home, account)
-  }
+  // The account's identity is refreshed by UsageService (through homes().identify) before each
+  // reading, so a changed slot never inherits the previous owner's wallet.
+  if (source) usageSources[kind] = source
   if (adapter.useResetCredit) resetCreditUses[kind] = adapter.useResetCredit
   const check = adapter.signedIn
   // The account its next process starts on.

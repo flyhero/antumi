@@ -20,7 +20,9 @@ vi.mock('zustand', async (importOriginal) => {
   } }
 })
 
-const reading = (agent: AgentKind, status: AgentUsage['status'] = 'ok'): AgentUsage => ({ agent, status, plan: null, error: null, updatedAt: Date.now(), resetCredits: null, windows: [] })
+const session = { kind: 'session' as const, model: null, usedPercent: 10, windowMinutes: 300, resetsAt: null }
+const reading = (agent: AgentKind, status: AgentUsage['status'] = 'ok'): AgentUsage => ({ agent, status, plan: null, error: null, updatedAt: Date.now(), resetCredits: null, windows: status === 'ok' ? [session] : [] })
+const walletOnly = (agent: AgentKind): AgentUsage => ({ ...reading(agent), windows: [], wallet: { balance: '12.5', hasCredits: true, unlimited: false }, subscription: { status: 'none', remainingPercent: null, endsAt: null } })
 const render = () => renderToStaticMarkup(createElement(UsageBar))
 
 beforeEach(() => {
@@ -57,5 +59,13 @@ describe('status bar usage visibility', () => {
     usePreferences.setState({ hiddenUsageAgents: ['claude'] })
     expect(render()).toContain('未检测到 Codex 的登录')
     expect(render()).not.toContain('Claude Code')
+  })
+
+  it('shows a reading that is only a wallet, and hides one with nothing to show', () => {
+    useCore.setState({ usage: { claude: walletOnly('claude') } })
+    expect(render()).toContain('12.5')
+    // An older CLI that answered nothing is no sign-in failure, and draws no segment.
+    useCore.setState({ usage: { claude: { ...reading('claude'), windows: [] } } })
+    expect(render()).toBe('')
   })
 })

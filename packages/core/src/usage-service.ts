@@ -1,5 +1,5 @@
 import { AGENT_KINDS, DEFAULT_ACCOUNT, agentDescriptor, usageAccount, usageReadable, type AgentKind, type AgentUsage, type GlobalResets, type ResetCreditOutcome } from '@antumi/protocol'
-import { replaceWindows, UsageFetchError, type ResetCreditUse, type UsageReport, type UsageSource } from './usage-source'
+import { replaceWindows, UsageFetchError, type ResetCreditUse, type UsageIdentity, type UsageReport, type UsageSource } from './usage-source'
 
 const POLL_MS = 15 * 60_000
 // Manual refreshes and session exits come in bursts, and the provider endpoints are rate-limited too.
@@ -17,7 +17,16 @@ export function readableUsage(kinds: Set<string>, named: readonly string[] | und
 
 // An account whose usage is read: its folder, or undefined for the user's own. site and signedIn are
 // what the account store already knows of it, handed to a source that asks the account's CLI.
-export type UsageAccount = { agent: AgentKind; id: string; home: string | undefined; site?: string | null; signedIn?: boolean | null }
+// identify refreshes and returns that knowledge: a reading started for an account that has gone or
+// changed since is not written.
+export type UsageAccount = {
+  agent: AgentKind
+  id: string
+  home: string | undefined
+  site?: string | null
+  signedIn?: boolean | null
+  identify?: () => Promise<UsageIdentity>
+}
 
 const keyOf = (agent: AgentKind, account: string) => `${agent}/${account}`
 
@@ -29,6 +38,10 @@ export class UsageService {
   private readonly usage = new Map<string, AgentUsage>()
   // What the reset tracker says, kept apart: it arrives on its own schedule, and rides each reading.
   private readonly globals = new Map<AgentKind, GlobalResets>()
+  // The read each account last started, and the identity it was started for: a later read wins even
+  // if an earlier one finishes after it, and a slot that changed hands keeps no old numbers.
+  private readonly revisions = new Map<string, number>()
+  private readonly identities = new Map<string, { identity: string | null; signedIn: boolean | null }>()
   private manualRefresh: () => void = () => {}
   private inFlight: Promise<AgentUsage[]> | null = null
   private lastRefresh = Number.NEGATIVE_INFINITY
@@ -95,12 +108,14 @@ export class UsageService {
     }
     this.lastRefresh = this.now()
     const accounts = this.accounts().filter((account) => this.sources[account.agent])
-    // An account no longer kept is no longer shown.
+    // An account no longer kept is no longer shown, and a read already under way for it is dropped.
     const kept = new Set(accounts.map((account) => keyOf(account.agent, account.id)))
-    for (const key of [...this.usage.keys()]) if (!kept.has(key)) this.usage.delete(key)
-    this.inFlight = Promise.all(accounts.map((account) => this.refreshAccount(account))).finally(() => {
-      this.inFlight = null
-    })
+    for (const key of new Set([...this.usage.keys(), ...this.revisions.keys()])) if (!kept.has(key)) this.invalidate(key)
+    this.inFlight = Promise.all(accounts.map((account) => this.refreshAccount(account, kept)))
+      .then(() => this.list())
+      .finally(() => {
+        this.inFlight = null
+      })
     return this.inFlight
   }
 
@@ -108,7 +123,8 @@ export class UsageService {
   // was cleared and what is left are the point. A refresh already under way read from before.
   async useResetCredit(agent: AgentKind, requestId: string, creditId?: string, account = DEFAULT_ACCOUNT): Promise<ResetCreditOutcome> {
     const use = this.resets[agent]
-    const target = this.accounts().find((each) => each.agent === agent && each.id === account)
+    const accounts = this.accounts().filter((each) => this.sources[each.agent])
+    const target = accounts.find((each) => each.agent === agent && each.id === account)
     if (!target) throw new Error('没有这个账号')
     if (!use) {
       throw new Error(`${agentDescriptor(agent).label} 的重置卡只能在它自己的应用里使用`)
@@ -126,19 +142,21 @@ export class UsageService {
       throw error
     } finally {
       await this.inFlight
-      await this.refreshAccount(target)
+      await this.refreshAccount(target, new Set(accounts.map((each) => keyOf(each.agent, each.id))))
     }
   }
 
   // Reads one account now, whatever was read lately: it was just signed in.
   async readAccount(agent: AgentKind, id: string): Promise<void> {
     if (this.stopped) return
-    const account = this.accounts().find((each) => each.agent === agent && each.id === id)
-    if (account && this.sources[agent]) await this.refreshAccount(account)
+    const accounts = this.accounts().filter((each) => this.sources[each.agent])
+    const account = accounts.find((each) => each.agent === agent && each.id === id)
+    if (account) await this.refreshAccount(account, new Set(accounts.map((each) => keyOf(each.agent, each.id))))
   }
 
+  // An account removed: its numbers go, and a read still under way for it reports nothing.
   forget(agent: AgentKind, id: string): void {
-    this.usage.delete(keyOf(agent, id))
+    this.invalidate(keyOf(agent, id))
   }
 
   // A running agent's own word on its limits. Only the windows it names change; until a poll has
@@ -171,11 +189,47 @@ export class UsageService {
     }
   }
 
-  private async refreshAccount(account: UsageAccount): Promise<AgentUsage> {
-    const next = this.decorate({ ...(await this.read(account)), globalResets: this.globals.get(account.agent) ?? null })
-    this.usage.set(keyOf(account.agent, account.id), next)
+  private async refreshAccount(account: UsageAccount, kept: ReadonlySet<string>): Promise<void> {
+    const key = keyOf(account.agent, account.id)
+    // The store's latest word, refetched so a sign-in or sign-out that just happened is seen before
+    // this read: an account that has gone is dropped, and one signed in as someone else keeps nothing
+    // of the old identity's wallet or subscription.
+    const snapshot = await account.identify?.().catch(() => undefined)
+    if (snapshot && !snapshot.exists) {
+      this.invalidate(key)
+      return
+    }
+    if (snapshot) {
+      const previous = this.identities.get(key)
+      const changed = previous !== undefined && (
+        (snapshot.identity !== null && snapshot.identity !== previous.identity) ||
+        (snapshot.signedIn !== null && previous.signedIn !== null && snapshot.signedIn !== previous.signedIn)
+      )
+      if (changed) this.usage.delete(key)
+      this.identities.set(key, {
+        identity: snapshot.identity ?? previous?.identity ?? null,
+        signedIn: snapshot.signedIn ?? previous?.signedIn ?? null
+      })
+    }
+    // A read started now is the one that may be written: an earlier one still waiting loses.
+    const revision = this.startRead(key)
+    const context = snapshot && snapshot.signedIn !== null ? { ...account, signedIn: snapshot.signedIn } : account
+    const next = this.decorate({ ...(await this.read(context)), globalResets: this.globals.get(account.agent) ?? null })
+    if (this.revisions.get(key) !== revision || !kept.has(key)) return
+    this.usage.set(key, next)
     this.emit(next)
-    return next
+  }
+
+  private startRead(key: string): number {
+    const revision = (this.revisions.get(key) ?? 0) + 1
+    this.revisions.set(key, revision)
+    return revision
+  }
+
+  private invalidate(key: string): void {
+    this.usage.delete(key)
+    this.identities.delete(key)
+    this.startRead(key)
   }
 
   private async read(context: UsageAccount): Promise<AgentUsage> {

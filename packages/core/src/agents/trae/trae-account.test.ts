@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, wr
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { TRAE_SITES, hasTraeCredentials, traeAccounts, traeIdentity } from './trae-account'
+import { TRAE_SITES, hasTraeCredentials, traeAccounts, traeIdentity, traeSiteEnv } from './trae-account'
 import { traeInstallation } from './trae-cli'
 import { traeUsageLimit } from './trae-dialect'
 
@@ -47,12 +47,19 @@ describe('TRAE accounts', () => {
   })
 
   it('signs in at trae.cn by default and at trae.ai for the international site', () => {
-    expect(traeAccounts.site?.('cn')).toEqual({})
+    // A saved site owns both variables: it clears whatever Antumi's process had, so the China site
+    // falls back to the CLI's own default and the international one sets its own.
+    expect(traeAccounts.site?.('cn')).toEqual({ env: {}, unsetEnv: ['TRAECLI_LOGIN_URL', 'TRAECLI_ACCOUNT_API_HOST'] })
     // Both, or the page signs in at trae.ai and the code is taken to the China API, which refuses it.
-    expect(traeAccounts.site?.('intl')).toEqual({ TRAECLI_LOGIN_URL: 'https://www.trae.ai', TRAECLI_ACCOUNT_API_HOST: 'https://api-sg-central.trae.ai' })
-    expect(Object.keys(TRAE_SITES)).toEqual(['cn', 'intl'])
+    expect(traeAccounts.site?.('intl')).toEqual({
+      env: { TRAECLI_LOGIN_URL: 'https://www.trae.ai', TRAECLI_ACCOUNT_API_HOST: 'https://api-sg-central.trae.ai' },
+      unsetEnv: ['TRAECLI_LOGIN_URL', 'TRAECLI_ACCOUNT_API_HOST']
+    })
     // An id the descriptor does not name adds nothing: core refuses it before it gets here.
-    expect(traeAccounts.site?.('mars')).toEqual({})
+    expect(traeAccounts.site?.('mars')).toEqual({ env: {}, unsetEnv: ['TRAECLI_LOGIN_URL', 'TRAECLI_ACCOUNT_API_HOST'] })
+    // The user's own folder has no saved site: it keeps the environment it was started with.
+    expect(traeSiteEnv(null)).toEqual({ env: {}, unsetEnv: [] })
+    expect(Object.keys(TRAE_SITES)).toEqual(['cn', 'intl'])
   })
 
   it('shares the user’s config, skills and history, but never the sign-in, its lock or a database’s journal', async () => {

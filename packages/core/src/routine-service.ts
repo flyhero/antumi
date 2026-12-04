@@ -140,14 +140,15 @@ export class RoutineService {
   }
 
   // Which agent an 'auto' routine's run spends now: the one best spent now (rankAgents), quota
-  // about to go unused ahead of quota that keeps. Only an agent whose quota Antumi reads: one paid
-  // by whatever provider it is set up with (OpenCode) is picked by name, never by chance.
+  // about to go unused ahead of quota that keeps. Only an agent whose metered windows Antumi reads
+  // and can rank: one paid by whatever provider it is set up with (OpenCode) is picked by name,
+  // never by chance, and a reading that is only a wallet (TRAE's) is shown but does not rank it.
   pickAgent(routine: Routine): AgentKind {
     if (routine.target.agent !== 'auto') return routine.target.agent
     const usage = this.deps.usage.list()
     // One that says it is signed out has no quota to run on, however long the others wait.
     const signedOut = (agent: AgentKind) => usage.some((reading) => reading.agent === agent && reading.status === 'signed-out')
-    const agents = AGENT_KINDS.filter((agent) => agentDescriptor(agent).capabilities.unattended && adapterOf(agent).usage !== undefined && !signedOut(agent))
+    const agents = AGENT_KINDS.filter((agent) => agentDescriptor(agent).capabilities.unattended && agentDescriptor(agent).capabilities.usageRanking === true && adapterOf(agent).usage !== undefined && !signedOut(agent))
     return rankAgents(usage, agents, this.now())[0] ?? 'claude'
   }
 

@@ -15,6 +15,7 @@ import { adapterOf } from './agents'
 import type { AccountSession as Session, AccountSupport, CreditsAuth } from './agents/agent-adapter'
 import type { CredentialStore } from './credential-store'
 import { Rejection } from './rejection'
+import type { UsageIdentity } from './usage-source'
 
 // What the file keeps of an account; whether it is signed in is read again at each load.
 const Saved = z.object({
@@ -116,8 +117,16 @@ function support(agent: AgentKind): AccountSupport {
   return accounts
 }
 
-// One account as usage polling sees it: its folder, and what the store already knows of its sign-in.
-export type AccountUsageHome = { agent: AgentKind; id: string; home: string | undefined; site: string | null; signedIn: boolean | null }
+// One account as usage polling sees it: its folder, what the store already knows of its sign-in, and
+// a way to read that again before a reading, so a slot that changed hands does not keep old numbers.
+export type AccountUsageHome = {
+  agent: AgentKind
+  id: string
+  home: string | undefined
+  site: string | null
+  signedIn: boolean | null
+  identify?: () => Promise<UsageIdentity>
+}
 
 // The agents' accounts (Settings → Agent → 账号): the list in one file, each account but the user's
 // own in a folder under `root`, named by its id and never moved, since Claude Code keys its sign-in
@@ -249,8 +258,27 @@ export class AgentAccountStore {
     // An agent without accounts has no sign-in of its own kept here: null leaves that judgement to
     // its usage source rather than calling the user's own login signed out.
     return AGENT_KINDS.flatMap((agent): AccountUsageHome[] => accountsSupported(agent)
-      ? accounts.filter((account) => account.agent === agent).map((account) => ({ agent, id: account.id, home: this.home(agent, account.id), site: account.site ?? null, signedIn: account.signedIn }))
+      ? accounts.filter((account) => account.agent === agent).map((account) => ({
+          agent,
+          id: account.id,
+          home: this.home(agent, account.id),
+          site: account.site ?? null,
+          signedIn: account.signedIn,
+          identify: () => this.usageIdentity(agent, account.id)
+        }))
       : [{ agent, id: DEFAULT_ACCOUNT, home: undefined, site: null, signedIn: null }])
+  }
+
+  // The account now, for a usage reading: whether it is still kept, and who and whether it is signed
+  // in as. Reading it again is what refreshes the accounts file's idea of a sign-in that just changed.
+  private async usageIdentity(agent: AgentKind, id: string): Promise<UsageIdentity> {
+    if (!accountsSupported(agent)) return { exists: true, identity: null, signedIn: null }
+    if (!this.find(agent, id)) return { exists: false, identity: null, signedIn: null }
+    await this.check(agent, id)
+    const current = this.find(agent, id)
+    return current
+      ? { exists: true, identity: current.email, signedIn: this.signedIn.get(key(agent, id)) ?? null }
+      : { exists: false, identity: null, signedIn: null }
   }
 
   async refreshIdentity(agent: AgentKind, id: string): Promise<void> {
@@ -646,8 +674,8 @@ export class AgentAccountStore {
         const command = await accounts.authCommand?.('login', home) ?? { command: agentDescriptor(agent).cli, args: [...accounts.login] }
         const loginBackend = 'backend' in command ? command.backend : undefined
         await refreshActiveAgentProxy()
-        const siteEnv = name.site && accounts.site ? accounts.site(name.site) : {}
-        const proxy = applyActiveAgentProxy(agent, { ...(home ? accounts.env(home) : {}), ...siteEnv, ...command.env }, command.unsetEnv)
+        const site = name.site && accounts.site ? accounts.site(name.site) : { env: {}, unsetEnv: [] }
+        const proxy = applyActiveAgentProxy(agent, { ...(home ? accounts.env(home) : {}), ...site.env, ...command.env }, [...site.unsetEnv, ...(command.unsetEnv ?? [])])
         const terminal = await this.deps.signIn(command, proxy.env, title, agent, folder, proxy.unsetEnv)
         this.loginTerminals.set(slot, terminal.id)
         return { terminal, loginBackend }

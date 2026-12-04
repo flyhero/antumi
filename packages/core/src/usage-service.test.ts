@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentUsage, ResetCreditOutcome, UsageWindow } from '@antumi/protocol'
 import { readableUsage, UsageService } from './usage-service'
-import { UsageFetchError, type UsageReading } from './usage-source'
+import { UsageFetchError, type UsageIdentity, type UsageReading } from './usage-source'
 
 const window: UsageWindow = { kind: 'session', model: null, usedPercent: 40, windowMinutes: 300, resetsAt: null }
 
@@ -241,6 +241,141 @@ describe('UsageService accounts', () => {
     expect(service.list().map((usage) => [usage.account, usage.windows[0]?.usedPercent])).toEqual([['default', 10], ['work', 100]])
     service.forget('claude', 'work')
     expect(service.list().map((usage) => usage.account)).toEqual(['default'])
+  })
+})
+
+describe('UsageService readings that finish late or for another identity', () => {
+  const wallet = { balance: '5', hasCredits: true, unlimited: false }
+  const subscription = { status: 'active' as const, remainingPercent: 50, endsAt: 2_000_000_000_000 }
+  type TestAccount = { agent: 'claude'; id: string; home: string | undefined; identify?: () => Promise<UsageIdentity> }
+  const account = (id = 'default', extra: Partial<TestAccount> = {}): TestAccount => ({ agent: 'claude', id, home: undefined, ...extra })
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('keeps the newer read when an older one for the same account finishes after it', async () => {
+    const pending: Array<(reading: UsageReading) => void> = []
+    const events: AgentUsage[] = []
+    const service = new UsageService(
+      { claude: () => new Promise<UsageReading>((resolve) => pending.push(resolve)) },
+      (usage) => events.push(usage),
+      () => 1_000_000,
+      {},
+      () => [account()]
+    )
+    const older = service.readAccount('claude', 'default')
+    await settle()
+    const newer = service.readAccount('claude', 'default')
+    await settle()
+    expect(pending).toHaveLength(2)
+    pending[1]!({ signedIn: true, windows: [{ ...window, usedPercent: 80 }], plan: null })
+    await newer
+    expect(service.list().map((usage) => usage.windows[0]?.usedPercent)).toEqual([80])
+    pending[0]!({ signedIn: true, windows: [{ ...window, usedPercent: 10 }], plan: null })
+    await older
+    expect(service.list().map((usage) => usage.windows[0]?.usedPercent)).toEqual([80])
+    expect(events.map((usage) => usage.windows[0]?.usedPercent)).toEqual([80])
+  })
+
+  it('drops a slot’s old wallet and subscription when it signs in as someone else, even if the new read fails', async () => {
+    let identity = 'a@mail.com'
+    let fail = false
+    let now = 1_000_000
+    const events: AgentUsage[] = []
+    const service = new UsageService(
+      { claude: async () => {
+        if (fail) throw new UsageFetchError('request-failed', 'down')
+        return { signedIn: true, windows: [window], plan: null, wallet, subscription }
+      } },
+      (usage) => events.push(usage),
+      () => now,
+      {},
+      () => [account('default', { identify: async () => ({ exists: true, identity, signedIn: true }) })]
+    )
+    await service.refresh()
+    expect(service.list()[0]).toMatchObject({ wallet, subscription })
+    identity = 'b@mail.com'
+    fail = true
+    now += 60_000
+    await service.refresh()
+    expect(service.list()[0]).toMatchObject({ status: 'error', error: 'request-failed' })
+    expect(service.list()[0]?.wallet).toBeUndefined()
+    expect(service.list()[0]?.subscription).toBeUndefined()
+    expect(events.at(-1)).toMatchObject({ status: 'error' })
+    expect(events.at(-1)?.wallet).toBeUndefined()
+  })
+
+  it('drops the old numbers when the account is signed out, and keeps a temporary failure stale', async () => {
+    let signedIn: boolean | null = true
+    let fail = false
+    let now = 1_000_000
+    const service = new UsageService(
+      { claude: async (): Promise<UsageReading> => {
+        if (fail) throw new UsageFetchError('request-failed', 'down')
+        return { signedIn: true, windows: [window], plan: null, wallet, subscription }
+      } },
+      () => {},
+      () => now,
+      {},
+      () => [account('default', { identify: async () => ({ exists: true, identity: 'me@mail.com', signedIn }) })]
+    )
+    await service.refresh()
+    // A failure while the same sign-in holds keeps what was really read, marked stale.
+    fail = true
+    now += 60_000
+    await service.refresh()
+    expect(service.list()[0]).toMatchObject({ status: 'error', wallet, subscription })
+    // A sign-out is not a temporary failure: the previous identity's wallet goes.
+    signedIn = false
+    now += 60_000
+    await service.refresh()
+    expect(service.list()[0]?.wallet).toBeUndefined()
+    expect(service.list()[0]?.subscription).toBeUndefined()
+  })
+
+  it('drops a reading for an account that was removed while it waited, and never reads the default slot in its place', async () => {
+    const calls: Array<string | undefined> = []
+    let exists = true
+    const events: AgentUsage[] = []
+    const service = new UsageService(
+      { claude: async (home) => {
+        calls.push(home)
+        return { signedIn: true, windows: [window], plan: null }
+      } },
+      (usage) => events.push(usage),
+      () => 1_000_000,
+      {},
+      () => [
+        { agent: 'claude', id: 'default', home: undefined },
+        account('work', { home: '/accounts/claude/work', identify: async () => ({ exists, identity: 'work@mail.com', signedIn: true }) })
+      ]
+    )
+    await service.refresh()
+    expect(calls).toEqual([undefined, '/accounts/claude/work'])
+    exists = false
+    events.length = 0
+    const late = service.readAccount('claude', 'work')
+    await late
+    expect(calls).toEqual([undefined, '/accounts/claude/work'])
+    expect(service.list().map((usage) => usage.account)).toEqual(['default'])
+    expect(events).toEqual([])
+  })
+
+  it('writes and emits nothing from a read that was deleted while it waited', async () => {
+    let release!: (reading: UsageReading) => void
+    const events: AgentUsage[] = []
+    const service = new UsageService(
+      { claude: () => new Promise<UsageReading>((resolve) => { release = resolve }) },
+      (usage) => events.push(usage),
+      () => 1_000_000,
+      {},
+      () => [account()]
+    )
+    const read = service.readAccount('claude', 'default')
+    await settle()
+    service.forget('claude', 'default')
+    release({ signedIn: true, windows: [window], plan: null })
+    await read
+    expect(service.list()).toEqual([])
+    expect(events).toEqual([])
   })
 })
 

@@ -589,10 +589,11 @@ describe('AgentAccountStore', () => {
     }))
     const service = new UsageService({ claude, cursor }, () => {}, () => now, {}, () => accounts.homes())
     await service.refresh()
-    // Each is told which account it reads, for the sources (TRAE's) that ask the account's own CLI.
+    // Each is told which account it reads, for the sources (TRAE's) that ask the account's own CLI,
+    // and the fresh sign-in the store just read: the work slot is signed in before this poll.
     expect(claude.mock.calls).toEqual([
       [undefined, { id: 'default', site: null, signedIn: false }],
-      [path.join(root, 'agent-accounts', 'claude', 'work'), { id: 'work', site: null, signedIn: false }]
+      [path.join(root, 'agent-accounts', 'claude', 'work'), { id: 'work', site: null, signedIn: true }]
     ])
     expect(cursor).toHaveBeenCalledExactlyOnceWith(undefined, { id: 'default', site: null, signedIn: null })
     expect(service.list()).toEqual(expect.arrayContaining([
@@ -608,7 +609,8 @@ describe('AgentAccountStore', () => {
     now += 30_000
     await service.refresh()
     expect(cursor).toHaveBeenCalledTimes(2)
-    expect(service.list().map((entry) => [entry.agent, entry.account])).toEqual([['claude', 'default'], ['cursor', 'default']])
+    // Readings land in the order their sources finish; which account is one of them, not the order.
+    expect(service.list().map((entry) => `${entry.agent}/${entry.account}`).sort()).toEqual(['claude/default', 'cursor/default'])
   })
 
   it('adds an account by signing in, in its own folder, and reads who signed in once the terminal ends', async () => {

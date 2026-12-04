@@ -6,6 +6,10 @@ import type { AgentKind, ResetCreditOutcome, ResetCredits, UsageSubscription, Us
 // null says the store cannot tell.
 export type UsageAccountContext = { id: string; site: string | null; signedIn: boolean | null }
 
+// What the account store says of an account before its usage is read: whether it is still kept, and
+// who and whether it is signed in as. `identity` is the name its sign-in holds, null when not known.
+export type UsageIdentity = { exists: boolean; identity: string | null; signedIn: boolean | null }
+
 export type UsageReading =
   | { signedIn: false }
   | {

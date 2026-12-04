@@ -10,6 +10,7 @@ import {
   scheduledQuotaReset,
   tightestWindow,
   usageAccount,
+  usagePresentable,
   windowPace,
   usageLevel,
   type AgentAccount,
@@ -284,6 +285,9 @@ function AccountList({ accounts, active, now }: { accounts: readonly AgentAccoun
           const usage = accountUsage(readings, account.agent, account.id)
           const tightest = tightestWindow(usage?.windows.filter((window) => window.model === null) ?? [])
           const spent = quotaVerdict(usage, now).state === 'exhausted'
+          // A service that reports only a wallet has no window to be the tightest: show its balance
+          // (or what stands in for a missing one) where the window would be.
+          const fact = tightest ? null : usage?.wallet ? walletText(usage.wallet) : usage?.subscription ? subscriptionText(usage.subscription) : null
           const chosen = account.id === active
           return (
             <button
@@ -307,7 +311,8 @@ function AccountList({ accounts, active, now }: { accounts: readonly AgentAccoun
                     {spent ? t('AgentAccounts.spent') : `${windowLabel(tightest)} ${percentText(tightest, display)}`}
                   </span>
                 </>
-              ) : <span className="usage-card-account-value">{t('AgentAccounts.noUsage')}</span>}
+              ) : fact ? <span className="usage-card-account-value">{fact}</span>
+                : <span className="usage-card-account-value">{t('AgentAccounts.noUsage')}</span>}
             </button>
           )
         })}
@@ -438,6 +443,9 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
   // Worth a mark on the status bar: quota about to go unused, or running out early.
   const nudge = advice.find((item) => item.kind === 'use-more' || item.kind === 'slow-down')
   const windows = inlineWindows(usage.windows)
+  // A service that reports only a wallet or a subscription has no window to put here; its figure
+  // stands in for the rows, missing balance included.
+  const fact = usage.windows.length === 0 ? usage.wallet ? walletText(usage.wallet) : usage.subscription ? subscriptionText(usage.subscription) : null : null
   // The meter follows the numbers beside it, so a model's cap moves it once it is shown.
   const tightest = tightestWindow(windows)
   const cardId = useId()
@@ -548,6 +556,7 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
             <span style={{ width: `${shownPercent(tightest, display)}%` }} />
           </span>
         )}
+        {fact && <span className="usage-window">{fact}</span>}
         {windows.map((window, index) => (
           <span key={`${window.kind}-${window.model}`} className="usage-window" data-level={usageLevel(window.usedPercent)}>
             {index > 0 && <span className="usage-separator">·</span>}
@@ -604,13 +613,17 @@ export function UsageBar() {
   const known = AGENT_KINDS.map((agent) => usage[agent]).filter((entry) => entry !== undefined)
   const selected = known.filter((entry) => !hidden.includes(entry.agent))
   if (known.length > 0 && selected.length === 0) return null
-  const shown = selected.filter((entry) => entry.status !== 'signed-out')
+  // Only a reading with something to show gets a segment; an empty one (an older CLI, no answer) is
+  // not a sign-in failure, so it is not named in the hint either.
+  const shown = selected.filter(usagePresentable)
+  const signedOut = selected.filter((entry) => entry.status === 'signed-out')
+  if (known.length > 0 && shown.length === 0 && signedOut.length === 0) return null
 
   return (
     <div className="statusbar-group" aria-label={t('UsageBar.agentUsageQuota')}>
       {known.length === 0 && <span className="statusbar-hint">{t('UsageBar.loadingUsageQuota')}</span>}
-      {known.length > 0 && shown.length === 0 && (
-        <span className="statusbar-hint">{tr('UsageBar.noSignInDetectedForUsageQuotaAppears', { value1: new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(selected.map((entry) => agentLabel(entry.agent))) })}</span>
+      {known.length > 0 && shown.length === 0 && signedOut.length > 0 && (
+        <span className="statusbar-hint">{tr('UsageBar.noSignInDetectedForUsageQuotaAppears', { value1: new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(signedOut.map((entry) => agentLabel(entry.agent))) })}</span>
       )}
       {shown.map((entry) => (
         <UsageSegment key={entry.agent} usage={entry} now={now} />

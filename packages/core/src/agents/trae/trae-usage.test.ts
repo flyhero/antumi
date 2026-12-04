@@ -1,9 +1,24 @@
+import { execFile } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UsageFetchError, type UsageAccountContext } from '../../usage-source'
 import { parseTraeRateLimits, readTraeUsage, type AppServerIo, type SpawnAppServer } from './trae-usage'
+
+vi.mock('node:child_process', async (original) => {
+  const childProcess = await original<typeof import('node:child_process')>()
+  return {
+    ...childProcess,
+    execFile: vi.fn(childProcess.execFile).mockImplementation((file, ...args) => {
+      // A regression must fail without starting a host process sweep.
+      if (/^(?:taskkill|powershell)(?:\.exe)?$/i.test(path.basename(file))) {
+        throw new Error('Unexpected process tree cleanup')
+      }
+      return childProcess.execFile(file, ...args)
+    })
+  }
+})
 
 // TRAE's app server answers in the shape its generated GetAccountRateLimitsResponse describes. The
 // figures below are made up: the real account used to verify this has no credits to print.
@@ -421,6 +436,7 @@ describe('readTraeUsage over the app server', () => {
   })
 
   it('speaks JSONL to a real separate process, taking its last line without a newline', async () => {
+    vi.mocked(execFile).mockClear()
     const script = path.join(root, 'server.js')
     writeFileSync(script, `
 let buffer = ''
@@ -446,44 +462,43 @@ process.stdin.on('data', (chunk) => {
       plan: 'free',
       wallet: { balance: '1234.5', hasCredits: true, unlimited: false }
     })
+    expect(vi.mocked(execFile).mock.calls.map(([file]) => path.basename(file))).not.toEqual(expect.arrayContaining([expect.stringMatching(/^(?:taskkill|powershell)(?:\.exe)?$/i)]))
   })
 
-  it('closes a real process and what it started when the answer never comes', async () => {
+  it('stops a real process within the cleanup deadline when the answer never comes', async () => {
     const script = path.join(root, 'server.js')
-    const pidFile = path.join(root, 'child.pid')
+    const pidFile = path.join(root, 'server.pid')
     writeFileSync(script, `
-const { spawn } = require('node:child_process')
 const { writeFileSync } = require('node:fs')
-const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-writeFileSync(process.argv[2], String(child.pid))
+writeFileSync(process.argv[2], String(process.pid))
 process.stdin.resume()
+setTimeout(() => {}, 10_000)
 `)
     const started = Date.now()
     await expect(readTraeUsage(undefined, account, { command: process.execPath, args: [script, pidFile], timeoutMs: 400 }))
       .rejects.toMatchObject({ code: 'request-failed' })
     expect(Date.now() - started).toBeLessThan(5_000)
-    const child = Number(readFileSync(pidFile, 'utf8'))
-    const alive = (pid: number) => {
-      try { process.kill(pid, 0); return true } catch { return false }
-    }
-    // The timeout's cleanup takes the whole tree, not only the child Antumi started.
-    for (let attempt = 0; attempt < 50 && alive(child); attempt++) await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(alive(child)).toBe(false)
+    const pid = Number(readFileSync(pidFile, 'utf8'))
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
   })
 
-  // A root that exits first cannot be reached by taskkill, and a descendant that inherited no stdio
-  // does not close our pipes: the tree must still be found from the group (POSIX) or parent ids (Windows).
-  it('stops a leaf the root left behind when it exited before answering, with or without a reply', async () => {
+  it.each([false, true])('handles descendants with an early-exiting root (intermediate parent: %s)', async (intermediate) => {
     const script = path.join(root, 'server.js')
-    const pidFile = path.join(root, 'leaf.pid')
+    const branch = path.join(root, 'branch.js')
+    writeFileSync(branch, `
+const { spawn } = require('node:child_process')
+const { writeFileSync } = require('node:fs')
+const leaf = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6_000)'], { detached: process.platform === 'win32', stdio: 'ignore' })
+leaf.unref()
+writeFileSync(process.argv[2], String(leaf.pid))
+`)
     writeFileSync(script, `
 const { spawn } = require('node:child_process')
 const { writeFileSync } = require('node:fs')
 const mode = process.argv[2]
 const pidFile = process.argv[3]
-const leaf = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: process.platform === 'win32', stdio: 'ignore' })
-leaf.unref()
-writeFileSync(pidFile, String(leaf.pid))
+const branch = process.argv[4]
+const start = () => {
 process.stdin.setEncoding('utf8')
 let buffer = ''
 process.stdin.on('data', (chunk) => {
@@ -496,7 +511,9 @@ process.stdin.on('data', (chunk) => {
     const frame = JSON.parse(line)
     if (frame.method === 'initialize') process.stdout.write(JSON.stringify({ id: frame.id, result: {} }) + '\\n')
     if (frame.method !== 'account/rateLimits/read') continue
-    if (mode === 'success') {
+    if (mode === 'timeout') {
+      continue
+    } else if (mode === 'success') {
       process.stdout.write(JSON.stringify({ id: frame.id, result: ${JSON.stringify(body)} }) + '\\n')
     } else if (mode === 'answer') {
       process.stdout.write(JSON.stringify({ id: frame.id, result: ${JSON.stringify(body)} }) + '\\n', () => process.exit(0))
@@ -505,6 +522,15 @@ process.stdin.on('data', (chunk) => {
     }
   }
 })
+}
+if (branch) {
+  spawn(process.execPath, [branch, pidFile], { stdio: 'ignore' }).once('exit', start)
+} else {
+  const leaf = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6_000)'], { detached: process.platform === 'win32', stdio: 'ignore' })
+  leaf.unref()
+  writeFileSync(pidFile, String(leaf.pid))
+  start()
+}
 `)
     const alive = (pid: number) => {
       try { process.kill(pid, 0); return true } catch { return false }
@@ -513,13 +539,19 @@ process.stdin.on('data', (chunk) => {
       for (let attempt = 0; attempt < 100 && alive(pid); attempt++) await new Promise((resolve) => setTimeout(resolve, 50))
       return !alive(pid)
     }
-    for (const [mode, outcome] of [['early', 'error'], ['answer', 'answer'], ['success', 'answer']] as const) {
+    for (const [mode, outcome] of [['early', 'error'], ['answer', 'answer'], ['success', 'answer'], ['timeout', 'error']] as const) {
       const leafFile = path.join(root, `${mode}.pid`)
-      const call = readTraeUsage(undefined, account, { command: process.execPath, args: [script, mode, leafFile], timeoutMs: 2_000 })
+      const args = [script, mode, leafFile, ...(intermediate ? [branch] : [])]
+      const call = readTraeUsage(undefined, account, { command: process.execPath, args, timeoutMs: 1_000 })
         .then(() => 'answer' as const, () => 'error' as const)
       expect(await call).toBe(outcome)
       const leaf = Number(readFileSync(leafFile, 'utf8'))
-      expect(await gone(leaf)).toBe(true)
+      if (process.platform === 'win32') {
+        // The bounded fixture exits on its own. The query has no handle for this process.
+        expect(alive(leaf)).toBe(true)
+      } else {
+        expect(await gone(leaf)).toBe(true)
+      }
     }
   })
 })

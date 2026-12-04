@@ -11,6 +11,8 @@ Antumi 通过官方 `traecli acp serve` 接入字节跳动的 TRAE CLI 2.0，复
 - 升级：用官方安装脚本装在 `~/.local/share/traecli`（Windows 是 `%LOCALAPPDATA%\TraeCLI`）下的，设置 → 外部智能体 用 `traecli update` 升级，最新版本读安装脚本自己的发布信息（`v2/public/stable/latest.json`）。安装时带了 `--no-auto-update`（Windows 是 `-NoAutoUpdate`），或用离线包安装的，装出来的 `trae-installation.json` 里 `auto_update` 是 `false`，`traecli update` 会回「Updates are disabled for this installation」而拒绝；这种安装重新运行安装脚本（不带那个开关）升级，就会重新开启自动更新。
 
 ## 多账号与额度用完自动换号
+
+额度查询结束或超时时，Antumi 会停止它启动的 TRAE CLI。macOS 和 Linux 也会清理查询的进程组。Windows 只持有 CLI 主进程的句柄，CLI 启动的其他进程可能继续运行。
 TRAE CLI 的登录在 `<TRAE_HOME>/cli/auth.json`（`TRAE_HOME` 默认 `~/.trae`），所以 设置 → 账号 里添加的每个 TRAE 账号都用自己的 `TRAE_HOME`：`~/.antumi/agent-accounts/trae/<账号id>`，在终端里用 **个人账号**登录，添加时可以选 **国内版（trae.cn）或国际版（trae.ai）**。
 
 登录运行的是 `traecli --enable personal_user_login login --personal`，而不是 `traecli login`：不带参数的 `traecli login` 打开的是企业版 SSO 登录页（`console.enterprise.trae.cn`），个人账号在那里登不进去。个人登录是 TRAE CLI 里一个没有写进帮助的功能，要用 `--enable personal_user_login` 打开（只对这一次命令生效，不写账号目录里的 `traecli.toml`），`--personal` 也不在 `traecli login --help` 里。官方文档写的是「仅 TRAE 企业版的旗舰版套餐客户可使用 TRAE CLI 2.0」，个人账号能用只是实际行为，TRAE 随时可能收掉，到时这一步会失败。国际版要同时设两个变量：`TRAECLI_LOGIN_URL=https://www.trae.ai`（登录页）和 `TRAECLI_ACCOUNT_API_HOST=https://api-sg-central.trae.ai`（登录页发的授权码要去哪个接口换令牌；这是 trae.ai 登录成功后自己告诉客户端的接口主机，`api.trae.ai` 上没有这个接口，会回 404）。只设前一个，授权码是 trae.ai 发的，却被拿去国内的 `api.trae.com.cn` 换，会得到 `Trae personal token exchange failed with status 400`。换令牌请求的主机是用一个只记录、不转发的本机代理看到的，没有用真实授权码；登录成功后 CLI 之后调模型用的是国际接口，还是靠这两个变量，没有用真实的国际账号验证过。选的站点记在这个账号上，之后「重新登录」沿用它。

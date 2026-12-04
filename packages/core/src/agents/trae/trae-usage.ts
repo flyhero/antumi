@@ -1,10 +1,9 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import os from 'node:os'
-import path from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { z } from 'zod'
 import type { UsageSubscription, UsageWallet, UsageWindow } from '@antumi/protocol'
-import { envValue, planLaunch } from '@antumi/protocol/node'
+import { planLaunch } from '@antumi/protocol/node'
 import { buildActiveAgentChildEnv, refreshActiveAgentProxy } from '../../agent-proxy'
 import { UsageFetchError, type UsageAccountContext, type UsageReading } from '../../usage-source'
 import { hasTraeCredentials, traeSiteEnv } from './trae-account'
@@ -23,8 +22,6 @@ const MAX_STDERR = 8_000
 // One answer is small; a frame larger than this is not one Antumi will hold in memory.
 const MAX_FRAME = 1_048_576
 const KILL_WAIT_MS = 1_500
-// A sweep of the tree after the root has gone is slower than taskkill, but covers what it cannot see.
-const TREE_KILL_MS = 5_000
 // A server's timestamps are Unix seconds, or already milliseconds. Neither can be earlier than 1970
 // or later than the Date range; anything else is a field to drop, not a date to show.
 const MAX_DATE_MS = 8.64e15
@@ -224,7 +221,7 @@ export type AppServerIo = {
   stderr(): string
   // Resolves once the process has exited and its stdio has closed, so the last line is in.
   exited: Promise<void>
-  // Ends the process and every descendant and waits for them; safe to call more than once.
+  // Stops the process and closes its pipes. Safe to call more than once.
   close(): Promise<void>
 }
 
@@ -235,81 +232,16 @@ const delay = (ms: number): Promise<void> => new Promise((resolve) => {
   timer.unref()
 })
 
-// Windows keeps a child's parent id after the parent exits, so a whole tree is still found from the
-// root Antumi started, even a detached descendant that inherited no stdio. The script is fixed and
-// reads the root and its start time from the environment: no value is ever put together as shell text.
-const WINDOWS_TREE_KILL = String.raw`
-$ErrorActionPreference = 'Stop'
-$root = [int]$env:ANTUMI_TRAE_ROOT
-$since = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$env:ANTUMI_TRAE_SINCE).UtcDateTime.AddSeconds(-5)
-function Stop-TraeChildren([int] $parentId) {
-  foreach ($row in (Get-CimInstance Win32_Process -Filter "ParentProcessId=$parentId" -Property ProcessId)) {
-    $child = $null
-    try {
-      $child = [Diagnostics.Process]::GetProcessById([int]$row.ProcessId)
-      $null = $child.Handle
-      if ($child.StartTime.ToUniversalTime() -lt $since) { continue }
-      Stop-TraeChildren $child.Id
-      if (!$child.HasExited) { $child.Kill(); [void]$child.WaitForExit(300) }
-    } catch [ArgumentException] { } catch [InvalidOperationException] { }
-    finally { if ($child) { $child.Dispose() } }
-  }
-}
-Stop-TraeChildren $root
-`
-
-const taskkill = (pid: number): Promise<void> => new Promise((resolve) => {
-  execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: KILL_WAIT_MS }, () => resolve())
-})
-
-// A descendant that left the root's own tree is still named by its parent's id: walk that from the
-// root and stop each process, pinning its handle first so a recycled id cannot name another.
-const windowsTreeKill = (pid: number, startedAt: number): Promise<void> => new Promise((resolve) => {
-  const powershell = path.win32.join(envValue(process.env, 'SystemRoot', 'win32') ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-  let done = false
-  const finish = () => {
-    if (done) return
-    done = true
-    resolve()
-  }
-  try {
-    execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_TREE_KILL], {
-      env: { ...process.env, ANTUMI_TRAE_ROOT: String(pid), ANTUMI_TRAE_SINCE: String(startedAt) },
-      windowsHide: true,
-      timeout: TREE_KILL_MS
-    }, finish)
-  } catch {
-    finish()
-  }
-})
-
-// On Windows the root first when it is still ours, then the sweep for what outlived it; on POSIX its
-// own process group, which is signalled even when the leader has already exited.
-const killTree = async (child: ReturnType<typeof spawn>, startedAt: number): Promise<void> => {
-  if (child.pid === undefined) return
-  if (process.platform === 'win32') {
-    if (child.exitCode === null && child.signalCode === null) await taskkill(child.pid)
-    await windowsTreeKill(child.pid, startedAt)
-    if (child.exitCode === null && child.signalCode === null) {
-      try { child.kill() } catch {}
-    }
-    return
-  }
-  try { process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch {} }
-}
-
 // The real process: an executable already resolved (a Windows shim read by launchFile), started
-// without a shell, its stdin and stdout the protocol's two directions. A read is short and
-// read-only, so closing it ends the process and anything it started, never only the first child.
+// without a shell, its stdin and stdout the protocol's two directions.
 const spawnAppServer: SpawnAppServer = (file, args, options) => {
-  // A descendant is only ours if it started after we started the root.
-  const startedAt = Date.now()
+  const group = process.platform !== 'win32'
   const child = spawn(file, [...args], {
     env: options.env,
     cwd: options.cwd,
     windowsHide: options.windowsHide,
     stdio: ['pipe', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32'
+    detached: group
   })
   let stderr = ''
   child.stderr.setEncoding('utf8')
@@ -336,9 +268,13 @@ const spawnAppServer: SpawnAppServer = (file, args, options) => {
   // One cleanup on every path: a normal answer, a failure, or the timeout.
   const close = (): Promise<void> => closing ??= (async () => {
     try { child.stdin.end() } catch {}
-    // Always ask for the tree: on POSIX the group and on Windows the parent chain outlive the root,
-    // so a root that exited first is no reason to leave what it started running.
-    try { await killTree(child, startedAt) } catch {}
+    // The POSIX group can outlive its leader. On Windows only the spawned handle proves ownership.
+    if (group && child.pid !== undefined) {
+      try { process.kill(-child.pid, 'SIGKILL') } catch {}
+    }
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill('SIGKILL') } catch {}
+    }
     // The close event is the end of the output; a descendant that kept a pipe open does not hold us.
     await Promise.race([exited, delay(KILL_WAIT_MS)])
     for (const stream of [child.stdin, child.stdout, child.stderr]) {
@@ -368,7 +304,7 @@ function errorOf(frame: Frame): { code: number | null; message: string } | null 
 async function rateLimitsFromAppServer(io: AppServerIo, timeoutMs = TIMEOUT_MS): Promise<unknown> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { void io.close(); reject(new TraeTimeout()) }, timeoutMs)
+    timer = setTimeout(() => reject(new TraeTimeout()), timeoutMs)
   })
   const read = (async (): Promise<unknown> => {
     io.send(JSON.stringify({ id: INIT_ID, method: 'initialize', params: { clientInfo: { name: 'antumi', version: '0.1.0' }, capabilities: { experimentalApi: true } } }))

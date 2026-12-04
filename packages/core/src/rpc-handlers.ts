@@ -764,6 +764,7 @@ export function createRpcHandlers(
     'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
     'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
     'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
+    'mobile.setOfflineAlerts': (preferences, connection) => mobileService().setOfflineAlerts(connection, preferences),
     'mobile.chatDefaults': () => {
       const current = chatSettings.current()
       return { defaultPermissionMode: current.defaultPermissionMode, projectColors: current.projectColors }

@@ -1029,6 +1029,132 @@ describe('AgentAccountStore', () => {
     await settled(accounts)
   })
 
+  describe('usage identity of a slot checked while it changes hands', () => {
+    const defer = <T,>() => {
+      let resolve!: (value: T) => void
+      const promise = new Promise<T>((done) => { resolve = done })
+      return { promise, resolve }
+    }
+    const trae = async (deps: Partial<AccountDeps> = {}) => {
+      const traeOwn = path.join(root, 'own-trae')
+      mkdirSync(path.join(traeOwn, 'cli'), { recursive: true })
+      vi.stubEnv('TRAE_HOME', traeOwn)
+      const accounts = store(deps)
+      await accounts.load()
+      const added = (await accounts.add('trae', null)).account
+      const folder = path.join(root, 'agent-accounts', 'trae', added.id)
+      const auth = (user_name: string | null, user_id: string | null, signed = true) => {
+        mkdirSync(path.join(folder, 'cli'), { recursive: true })
+        writeFileSync(path.join(folder, 'cli', 'auth.json'), JSON.stringify({ trae: { ...(signed ? { refresh_token: 'r' } : {}), user_name, user_id } }))
+      }
+      auth('alice', 'id-1')
+      exits.shift()?.()
+      await vi.waitFor(() => expect(touched).toEqual([['trae', added.id, false]]))
+      const slot = () => accounts.homes().find((entry) => entry.agent === 'trae' && entry.id === added.id)!
+      return { accounts, added, folder, auth, slot }
+    }
+    // The display name is the account's label; the id its own file keeps is who it is, for the
+    // store's usage comparison.
+    it('compares by the sign-in’s user id, not by a display name that can be renamed or shared', async () => {
+      const { accounts, added, auth, slot } = await trae()
+      expect(await slot().identify!()).toMatchObject({ exists: true, identity: 'id-1', signedIn: true })
+      auth('renamed', 'id-1')
+      expect(await slot().identify!()).toMatchObject({ identity: 'id-1', signedIn: true })
+      auth('alice-again', 'id-2')
+      expect(await slot().identify!()).toMatchObject({ identity: 'id-2', signedIn: true })
+      expect(accounts.list().accounts.find((account) => account.id === added.id)?.email).toBe('alice-again')
+      await settled(accounts)
+    })
+
+    it('does not let an older identity check put back a sign-in or name a newer one has replaced', async () => {
+      const { accounts, added, auth, slot } = await trae()
+      const adapter = adapters.adapterOf('trae')
+      const support = adapter.accounts!
+      const original = support.identity
+      const held = defer<void>()
+      const resume = defer<void>()
+      let first = true
+      vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
+        ? { ...adapter, accounts: { ...support, identity: async (home) => {
+            const result = await original(home)
+            if (first) {
+              first = false
+              held.resolve()
+              await resume.promise
+            }
+            return result
+          } } }
+        : originalAdapterOf(agent))
+      const older = slot().identify!()
+      await held.promise
+      auth(null, null, false)
+      expect(await slot().identify!()).toMatchObject({ exists: true, identity: null, signedIn: false })
+      resume.resolve()
+      await older
+      expect(accounts.list().accounts.find((account) => account.id === added.id)).toMatchObject({ signedIn: false })
+      expect(await slot().identify!()).toMatchObject({ signedIn: false })
+      await settled(accounts)
+    })
+
+    it('keeps the name a newer check read when an older one was reading the previous sign-in', async () => {
+      const { accounts, added, auth, slot } = await trae()
+      const adapter = adapters.adapterOf('trae')
+      const support = adapter.accounts!
+      const original = support.identity
+      const held = defer<void>()
+      const resume = defer<void>()
+      let first = true
+      vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
+        ? { ...adapter, accounts: { ...support, identity: async (home) => {
+            const result = await original(home)
+            if (first) {
+              first = false
+              held.resolve()
+              await resume.promise
+            }
+            return result
+          } } }
+        : originalAdapterOf(agent))
+      const older = slot().identify!()
+      await held.promise
+      // The same slot signed in as someone else before the older check came back.
+      auth('new-owner', 'id-2')
+      expect(await slot().identify!()).toMatchObject({ identity: 'id-2', signedIn: true })
+      resume.resolve()
+      await older
+      expect(accounts.list().accounts.find((account) => account.id === added.id)?.email).toBe('new-owner')
+      expect(await slot().identify!()).toMatchObject({ identity: 'id-2' })
+      await settled(accounts)
+    })
+
+    it('does not reinsert an account a check read before it was removed', async () => {
+      const { accounts, added, folder, auth, slot } = await trae()
+      const adapter = adapters.adapterOf('trae')
+      const support = adapter.accounts!
+      const original = support.identity
+      const held = defer<void>()
+      const resume = defer<void>()
+      vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
+        ? { ...adapter, accounts: { ...support, identity: async (home) => {
+            const result = await original(home)
+            held.resolve()
+            await resume.promise
+            return result
+          } } }
+        : originalAdapterOf(agent))
+      const check = slot().identify!()
+      await held.promise
+      auth('changed-during-remove', 'id-2')
+      await accounts.remove('trae', added.id)
+      resume.resolve()
+      await check
+      expect(accounts.exists('trae', added.id)).toBe(false)
+      expect(JSON.parse(readFileSync(path.join(root, 'agent-accounts.json'), 'utf8')).accounts.some((account: { id: string }) => account.id === added.id)).toBe(false)
+      expect(existsSync(folder)).toBe(false)
+      await settled(accounts)
+    })
+  })
+
   it('removes an account, its links and folder, never what they lead to, and falls back to the user’s own', async () => {
     const accounts = store()
     await accounts.load()

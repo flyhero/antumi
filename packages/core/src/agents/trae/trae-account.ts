@@ -71,6 +71,12 @@ export const traeAccounts: AccountSupport = {
   env: (home) => ({ TRAE_HOME: home }),
   prepare,
   identity: async (home) => traeIdentity(await readAuth(home)),
+  // The sign-in's own user id: a display name can be renamed, and another account can use the same
+  // name, so only this tells one account's wallet from another's.
+  usageIdentity: async (home) => {
+    const user = Auth.safeParse(await readAuth(home)).data?.trae
+    return user?.user_id?.trim() || null
+  },
   login: PERSONAL_SIGN_IN,
   logout: ['logout'],
   site: (site) => traeSiteEnv(site)

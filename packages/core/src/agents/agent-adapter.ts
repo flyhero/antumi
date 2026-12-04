@@ -87,6 +87,10 @@ export type AccountSupport = {
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
   prepare(home: string, account?: { edition: string | null; sessions: () => readonly string[] }): Promise<void>
   identity(home: string | undefined): Promise<{ email: string | null }>
+  // Who the sign-in is, stably, where its own file keeps an id that outlives a rename: two readings
+  // with the same id are the same account, and a different one is another. Internal to the store's
+  // usage comparison; never shown, sent, or logged.
+  usageIdentity?(home: string | undefined): Promise<string | null>
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
   logout: readonly string[]

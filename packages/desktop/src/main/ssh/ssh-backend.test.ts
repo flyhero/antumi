@@ -152,6 +152,9 @@ describe('parseProbe', () => {
     expect(parseProbe('os=Linux\narch=x86_64\ndataFs=parastor\ndatabaseFs=parastor\n')).toEqual({ os: 'Linux', arch: 'x86_64', endsSessions: false, sharedFilesystem: 'parastor' })
     expect(parseProbe('os=Linux\narch=x86_64\ndatabaseFs=nfs4\n')).toMatchObject({ sharedFilesystem: 'nfs4' })
   })
+  it('still lets a marker in the data home accept shared filesystems', () => {
+    expect(parseProbe('os=Linux\narch=x86_64\ndataFs=parastor\ndatabaseFs=parastor\nallowShared=1\n')).toEqual({ os: 'Linux', arch: 'x86_64', endsSessions: false })
+  })
   it('counts on systemd ending sessions only where it would for this user', () => {
     expect(parseProbe(PROBE_OK)).toEqual({ os: 'Linux', arch: 'x86_64', endsSessions: false })
     expect(parseProbe('os=Linux\narch=x86_64\nkill=b true\nlinger=yes\nuid=1000\n')?.endsSessions).toBe(false)

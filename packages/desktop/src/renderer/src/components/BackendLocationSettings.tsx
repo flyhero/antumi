@@ -112,7 +112,8 @@ function sshProblemContent(problem: BackendProblem, host: string): ProblemConten
       return {
         title: t('BackendLocation.problemSshSharedStorage', { host, filesystem: problem.filesystem }),
         body: <p>{t('BackendLocation.problemSshSharedStorageFix')}</p>,
-        retry: false,
+        // Restarting still helps once the data folder has moved to a local disk.
+        retry: true,
         acceptSharedStorage: true
       }
     case 'os':
@@ -198,7 +199,7 @@ export function BackendLocationSettings(): ReactElement {
 }
 
 // The server as typed: what ssh takes as a destination, or null with why not.
-export function sshLocation(typed: string): RemoteLocation | null {
+export function sshLocation(typed: string): Extract<BackendLocation, { kind: 'ssh' }> | null {
   const parsed = BackendLocation.safeParse({ kind: 'ssh', host: typed.trim() })
   return parsed.success && parsed.data.kind === 'ssh' ? parsed.data : null
 }
@@ -244,7 +245,9 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
     setAskingHost(false)
     await switchTo(value.startsWith(WSL_PREFIX) ? { kind: 'wsl', distro: value.slice(WSL_PREFIX.length) } : { kind: 'local' })
   }
-  const server = sshLocation(typedHost)
+  // A saved server typed again keeps the consent it was saved with.
+  const typed = sshLocation(typedHost)
+  const server = typed && (state.servers ?? []).some((saved) => saved.host === typed.host && saved.allowSharedStorage === true) ? { ...typed, allowSharedStorage: true } : typed
   const chosenServer = state.chosen.kind === 'ssh' ? state.chosen : null
   // Accepting shared storage is part of the location: main saves it and restarts the app like any
   // other switch, and the next connection is let through.
@@ -253,6 +256,8 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
     if (allow && !await askConfirm({ message: t('BackendLocation.confirmSharedStorage', { host: chosenServer.host }), confirm: t('BackendLocation.confirmSharedStorageAction') })) return
     await apply({ ...chosenServer, allowSharedStorage: allow })
   }
+  // Offered once a server reports shared storage, so others are not asked about it up front.
+  const showsSharedStorage = chosenServer !== null && (chosenServer.allowSharedStorage === true || state.problem?.kind === 'ssh-shared-storage')
   const savedServer = chosenServer !== null && (state.servers ?? []).some((server) => server.host === chosenServer.host)
   // Saving only writes the picker's list; the backend this app talks to does not move.
   const setServerSaved = async (saved: boolean) => {
@@ -348,7 +353,7 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
           )}
         />
       )}
-      {chosenServer && (
+      {chosenServer && showsSharedStorage && (
         <SettingsRow
           label={t('BackendLocation.allowSharedStorage')}
           description={tr('BackendLocation.allowSharedStorageDescription', { host: <code>{chosenServer.host}</code> })}

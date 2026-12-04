@@ -206,10 +206,14 @@ describe('backend location on a server', () => {
     expect(settings(sshFailed({ kind: 'os', os: 'Darwin' }))).not.toContain('重启 Antumi 再试')
   })
 
-  it('lets the user allow a shared data folder for the chosen server', () => {
-    expect(settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh' })).toContain('允许共享数据目录')
+  it('lets the user allow a shared data folder once the server reports one', () => {
+    expect(settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh' })).not.toContain('允许共享数据目录')
+    const refused = settings(sshFailed({ kind: 'ssh-shared-storage', filesystem: 'lustre' }))
+    expect(refused).toContain('允许共享数据目录')
+    // Moving the data to a local disk and restarting still works.
+    expect(refused).toContain('重启 Antumi 再试')
     // The switch is off until the user accepts, and stays on once saved.
-    expect(settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh' })).not.toMatch(/role="switch"[^>]*checked/)
+    expect(refused).not.toMatch(/role="switch"[^>]*checked/)
     expect(settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box', allowSharedStorage: true }, running: 'ssh' })).toMatch(/role="switch"[^>]*checked/)
   })
 

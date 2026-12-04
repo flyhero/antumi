@@ -14656,7 +14656,7 @@ export const MESSAGES = {
   "BackendLocation.problemSshUnreachable": {"zh": "连不上「{host}」。", "en": "Could not connect to {host}."},
   "BackendLocation.problemSshUnreachableFix": {"zh": "检查地址、网络和 ~/.ssh/config，过一会儿重启 Antumi 再试。ssh 的输出：", "en": "Check the address, the network and ~/.ssh/config, then restart Antumi in a moment. ssh said:"},
   "BackendLocation.problemSshSharedStorage": {"zh": "「{host}」上的 Antumi 数据位于共享文件系统（{filesystem}）。", "en": "Antumi data on {host} is on a shared filesystem ({filesystem})."},
-  "BackendLocation.problemSshSharedStorageFix": {"zh": "数据目录在共享文件系统上。固定连接这一台服务器，并接受共享存储后可以继续使用；数据库仍在共享盘上，可靠性低于本地磁盘。", "en": "The data folder is on a shared filesystem. Pin the connection to this one server and accept shared storage to continue; the database stays on the shared disk, which is less reliable than local storage."},
+  "BackendLocation.problemSshSharedStorageFix": {"zh": "把数据目录移到这台服务器的本地磁盘后重启；或固定连接这一台服务器并接受共享存储，数据库仍在共享盘上，可靠性低于本地磁盘。", "en": "Move the data folder to this server’s local disk and restart, or pin the connection to this one server and accept shared storage; the database then stays on the shared disk, which is less reliable than local storage."},
   "BackendLocation.acceptSharedStorage": {"zh": "接受共享存储并重启", "en": "Accept shared storage and restart"},
   "BackendLocation.saveServer": {"zh": "保存这台服务器", "en": "Save this server"},
   "BackendLocation.saveServerDescription": {"zh": "重启后仍会出现在下拉栏里，可直接切换；保存不会改变当前连接。", "en": "Keeps this server in the dropdown after a restart so you can switch back to it. Saving does not change the current connection."},

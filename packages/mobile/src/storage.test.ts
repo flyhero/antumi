@@ -16,3 +16,10 @@ it('loads settings saved before project views and preserves them on the next sav
   vi.mocked(getItemAsync).mockResolvedValue(vi.mocked(setItemAsync).mock.calls[0]![1])
   expect(await loadSettings()).toMatchObject({ lock: true, conversationAlerts: true, conversationLists: { pc: { view: 'project', sort: 'created', folded: ['project:/work/app'] } } })
 })
+
+it('keeps the app lock when a saved list setting is one this version does not know', async () => {
+  vi.mocked(getItemAsync).mockResolvedValue(JSON.stringify({ lock: true, conversationLists: { pc: { view: 'agent', sort: 'size', folded: 'x' }, other: 3 } }))
+  const settings = await loadSettings()
+  expect(settings.lock).toBe(true)
+  expect(settings.conversationLists?.pc).toEqual(DEFAULT_CONVERSATION_LIST)
+})

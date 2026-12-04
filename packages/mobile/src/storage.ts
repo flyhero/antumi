@@ -26,16 +26,17 @@ export const Computer = z.object({
 })
 export type Computer = z.infer<typeof Computer>
 
+// An unknown value (one saved by a newer version) falls back alone rather than resetting every setting, the app lock with them.
 export const ConversationListSettings = z.object({
-  view: z.enum(['status', 'project']).default('status'),
-  sort: ConversationSort.default('recent'),
-  folded: z.array(z.string()).default([])
+  view: z.enum(['status', 'project']).catch('status'),
+  sort: ConversationSort.catch('recent'),
+  folded: z.array(z.string()).catch([])
 })
 export type ConversationListSettings = z.infer<typeof ConversationListSettings>
 export const DEFAULT_CONVERSATION_LIST: ConversationListSettings = ConversationListSettings.parse({})
 
 const Settings = z.object({
-  conversationLists: z.record(z.string(), ConversationListSettings).optional(),
+  conversationLists: z.record(z.string(), ConversationListSettings.catch(DEFAULT_CONVERSATION_LIST)).optional().catch(undefined),
   lock: z.boolean().catch(false),
   backgroundConnection: z.boolean().catch(false),
   conversationAlerts: z.boolean().catch(false),

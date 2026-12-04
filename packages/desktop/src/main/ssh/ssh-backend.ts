@@ -66,6 +66,9 @@ const PROBE_SCRIPT = [
   '    findmnt -n -o FSTYPE -T "$target" 2> /dev/null || stat -f -c %T -- "$target" 2> /dev/null',
   '  }',
   '  data_home=${ANTUMI_HOME:-"$HOME/.antumi"}',
+  '  if [ -f "$data_home/allow-shared-storage" ]; then',
+  '    printf "allowShared=1\\n"',
+  '  fi',
   '  printf "dataFs=%s\\n" "$(mount_type "$data_home")"',
   '  if [ -e "$data_home/antumi.db" ]; then',
   '    printf "databaseFs=%s\\n" "$(mount_type "$data_home/antumi.db")"',
@@ -112,7 +115,8 @@ export function parseProbe(stdout: string): ServerProbe | null {
   if (!os || !arch) return null
   // root is never killed (KillExcludeUsers), and a lingering user keeps their processes.
   const endsSessions = values.get('kill') === 'b true' && values.get('linger') !== 'yes' && values.get('uid') !== '0'
-  const sharedFilesystem = [values.get('dataFs'), values.get('databaseFs')].find((type) => type && SHARED_FILESYSTEM.test(type))
+  // The marker in the data home is the user accepting shared storage for one fixed backend host.
+  const sharedFilesystem = values.get('allowShared') === '1' ? undefined : [values.get('dataFs'), values.get('databaseFs')].find((type) => type && SHARED_FILESYSTEM.test(type))
   return { os, arch, endsSessions, ...(sharedFilesystem ? { sharedFilesystem } : {}) }
 }
 

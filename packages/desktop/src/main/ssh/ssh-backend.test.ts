@@ -101,6 +101,11 @@ describe('findSshBackendPlace', () => {
     expect(await find(host)).toMatchObject({ ok: true })
   })
 
+  it('lets the user accept shared storage for one fixed backend host', async () => {
+    const { host } = ready((script) => script.includes('uname -s') ? { code: 0, stdout: `${PROBE_OK}dataFs=parastor\ndatabaseFs=parastor\nallowShared=1\n` } : undefined)
+    expect(await find(host)).toMatchObject({ ok: true })
+  })
+
   it('says what is wrong with the connection or the server', async () => {
     const problem = async (overrides: (script: string) => Reply | undefined, archive?: (arch: string) => typeof ARCHIVE | null) => {
       const found = await find(ready(overrides).host, archive)
@@ -143,6 +148,9 @@ describe('findSshBackendPlace', () => {
 })
 
 describe('parseProbe', () => {
+  it('lets a marker in the data home accept shared filesystems', () => {
+    expect(parseProbe('os=Linux\narch=x86_64\ndataFs=parastor\ndatabaseFs=parastor\nallowShared=1\n')).toEqual({ os: 'Linux', arch: 'x86_64', endsSessions: false })
+  })
   it('counts on systemd ending sessions only where it would for this user', () => {
     expect(parseProbe(PROBE_OK)).toEqual({ os: 'Linux', arch: 'x86_64', endsSessions: false })
     expect(parseProbe('os=Linux\narch=x86_64\nkill=b true\nlinger=yes\nuid=1000\n')?.endsSessions).toBe(false)

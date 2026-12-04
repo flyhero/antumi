@@ -2,13 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentAccounts, AgentUsage, Terminal } from '@antumi/protocol'
+import { accountUsage, connectRpc, coreUrl, PROTOCOL_VERSION, usageReadable, type AgentAccounts, type AgentUsage, type Terminal } from '@antumi/protocol'
 import { AgentAccountStore, type AccountDeps } from './agent-accounts'
 import { agentCliAccess } from './agent-cli-access'
 import * as adapters from './agents'
 import type { CredentialRecord } from './credential-store'
 import type { Session } from './agents/workbuddy/workbuddy-signin'
-import { UsageService } from './usage-service'
+import { readableUsage, UsageService } from './usage-service'
+import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
 import type { UsageReading } from './usage-source'
 import { writeTestNodeCommand } from './test-node-command'
 
@@ -1032,8 +1033,9 @@ describe('AgentAccountStore', () => {
   describe('usage identity of a slot checked while it changes hands', () => {
     const defer = <T,>() => {
       let resolve!: (value: T) => void
-      const promise = new Promise<T>((done) => { resolve = done })
-      return { promise, resolve }
+      let reject!: (error: unknown) => void
+      const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+      return { promise, resolve, reject }
     }
     const trae = async (deps: Partial<AccountDeps> = {}) => {
       const traeOwn = path.join(root, 'own-trae')
@@ -1053,6 +1055,177 @@ describe('AgentAccountStore', () => {
       const slot = () => accounts.homes().find((entry) => entry.agent === 'trae' && entry.id === added.id)!
       return { accounts, added, folder, auth, slot }
     }
+
+    const wallet = (balance: string): UsageReading => ({
+      signedIn: true, windows: [], plan: null, wallet: { balance, hasCredits: true, unlimited: false }
+    })
+
+    it.each(['new owner', 'alice', null])('clears the cached wallet before announcing a change to %s', async (name) => {
+      const next = defer<UsageReading>()
+      const started = defer<void>()
+      const source = vi.fn<() => Promise<UsageReading>>()
+        .mockResolvedValueOnce(wallet('101'))
+        .mockImplementationOnce(() => { started.resolve(); return next.promise })
+      const events: Array<AgentUsage | AgentAccounts> = []
+      const { accounts, added, auth } = await trae({
+        usageIdentityChanged: (...args) => service.invalidateIdentity(...args),
+        changed: (list) => events.push(list)
+      })
+      const service = new UsageService({ trae: source }, (entry) => events.push(entry), Date.now, {}, () => accounts.homes())
+      const row = () => accountUsage(service.list(), 'trae', added.id)
+      await service.readAccount('trae', added.id)
+      expect(row()?.wallet?.balance).toBe('101')
+      events.length = 0
+
+      auth(name, 'id-2')
+      await accounts.refresh('trae')
+      expect(events).toEqual([
+        expect.objectContaining({ agent: 'trae', account: added.id, windows: [], plan: null }),
+        expect.objectContaining({ accounts: expect.arrayContaining([
+          expect.objectContaining({ agent: 'trae', id: added.id, signedIn: true, email: name ?? 'alice' })
+        ]) })
+      ])
+      expect(row()?.wallet).toBeUndefined()
+      expect(source).toHaveBeenCalledTimes(1)
+
+      const request = service.readAccount('trae', added.id)
+      await started.promise
+      expect(row()?.wallet).toBeUndefined()
+      next.reject(new Error('fixture network failure'))
+      await request
+      expect(row()).toMatchObject({ status: 'error' })
+      expect(row()?.wallet).toBeUndefined()
+      const output = JSON.stringify(events) + readFileSync(path.join(root, 'agent-accounts.json'), 'utf8')
+      expect(output).not.toMatch(/id-[12]/)
+    })
+
+    it('drops a late wallet from notifications and RPC replies after a background switch', async () => {
+      const late = defer<UsageReading>()
+      const started = defer<void>()
+      let server: RpcServer | undefined
+      const { accounts, added, auth } = await trae({
+        usageIdentityChanged: (...args) => service.invalidateIdentity(...args),
+        changed: (list) => server?.broadcast('accounts.changed', { accounts: list })
+      })
+      const service = new UsageService({
+        trae: async (home) => {
+          if (!home) return wallet('707')
+          started.resolve()
+          return late.promise
+        }
+      }, (entry) => server?.connections.forEach((connection) => {
+        if (usageReadable(connection.usageKinds, entry)) connection.notify('usage.changed', { usage: entry })
+      }), Date.now, {}, () => accounts.homes())
+      const handlers: Pick<RpcHandlers, 'system.hello' | 'usage.list' | 'usage.refresh'> = {
+        'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: 'test' }),
+        'usage.list': ({ windowKinds }, connection) => readableUsage(connection.usageKinds, windowKinds, service.list()),
+        'usage.refresh': async ({ windowKinds }, connection) => readableUsage(connection.usageKinds, windowKinds, await service.requestRefresh())
+      }
+      server = await startRpcServer({ port: 0, token: 'fixture', handlers: handlers as RpcHandlers })
+      const client = await connectRpc(coreUrl({ port: server.port, token: 'fixture' }))
+      try {
+        const events: Array<AgentUsage | AgentAccounts> = []
+        client.on('usage.changed', ({ usage }) => { if (usage.account === added.id) events.push(usage) })
+        client.on('accounts.changed', ({ accounts }) => events.push(accounts))
+        const refresh = client.call('usage.refresh', {})
+        await started.promise
+        auth('new owner', 'id-2')
+        await accounts.refresh('trae')
+        const during = await client.call('usage.list', {})
+        late.resolve(wallet('101'))
+        const after = await refresh
+        for (const list of [during, after, await client.call('usage.list', {})]) {
+          expect(accountUsage(list, 'trae', added.id)?.wallet).toBeUndefined()
+          expect(accountUsage(list, 'trae', 'default')?.wallet?.balance).toBe('707')
+        }
+        expect(events).toEqual([
+          expect.objectContaining({ agent: 'trae', account: added.id }),
+          expect.objectContaining({ accounts: expect.arrayContaining([
+            expect.objectContaining({ id: added.id, email: 'new owner' })
+          ]) })
+        ])
+        expect(JSON.stringify([events, during, after])).not.toMatch(/id-[12]/)
+      } finally {
+        late.resolve(wallet('101'))
+        await service.stop()
+        client.close()
+        await server.close()
+      }
+    })
+
+    it('uses the new identity once when the usage read detects the switch itself', async () => {
+      const source = vi.fn<() => Promise<UsageReading>>().mockResolvedValueOnce(wallet('101')).mockResolvedValueOnce(wallet('202'))
+      const entries: AgentUsage[] = []
+      const { accounts, added, auth } = await trae({
+        usageIdentityChanged: (...args) => service.invalidateIdentity(...args)
+      })
+      const service = new UsageService({ trae: source }, (entry) => entries.push(entry), Date.now, {}, () => accounts.homes())
+      await service.readAccount('trae', added.id)
+      auth(null, 'id-2')
+      await service.readAccount('trae', added.id)
+      expect(entries.map((entry) => entry.wallet?.balance)).toEqual(['101', undefined, '202'])
+      expect(source).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps stale usage through a rename or unreadable login, and clears it on confirmed logout', async () => {
+      const events: Array<AgentUsage | AgentAccounts> = []
+      const { accounts, added, auth, folder } = await trae({
+        usageIdentityChanged: (...args) => service.invalidateIdentity(...args),
+        changed: (list) => events.push(list)
+      })
+      const source = vi.fn().mockResolvedValueOnce(wallet('101')).mockRejectedValue(new Error('fixture network failure'))
+      const service = new UsageService({ trae: source }, (entry) => events.push(entry), Date.now, {}, () => accounts.homes())
+      const read = () => service.readAccount('trae', added.id)
+      const row = () => accountUsage(service.list(), 'trae', added.id)
+      await read()
+
+      auth('renamed', 'id-1')
+      await accounts.refresh('trae')
+      expect(row()?.wallet?.balance).toBe('101')
+      writeFileSync(path.join(folder, 'cli', 'auth.json'), '{')
+      await accounts.refresh('trae')
+      await read()
+      expect(row()).toMatchObject({ status: 'error', wallet: { balance: '101' } })
+      expect(accounts.list().accounts.find((account) => account.id === added.id)).toMatchObject({ signedIn: true, email: 'renamed' })
+
+      events.length = 0
+      auth(null, null, false)
+      await accounts.refresh('trae')
+      expect(events).toEqual([
+        expect.objectContaining({ agent: 'trae', account: added.id, status: 'signed-out' }),
+        expect.objectContaining({ accounts: expect.arrayContaining([
+          expect.objectContaining({ id: added.id, signedIn: false })
+        ]) })
+      ])
+      expect(row()?.wallet).toBeUndefined()
+      expect(source).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps a removed account out of usage when its last query finishes late', async () => {
+      const started = defer<void>()
+      const result = defer<UsageReading>()
+      const entries: AgentUsage[] = []
+      let service: UsageService
+      const { accounts, added } = await trae({
+        usageIdentityChanged: (...args) => service.invalidateIdentity(...args),
+        accountChanged: (agent, id, removed) => {
+          touched.push([agent, id, removed])
+          if (removed) service.forget(agent, id)
+        }
+      })
+      const source = vi.fn<() => Promise<UsageReading>>()
+        .mockResolvedValueOnce(wallet('101'))
+        .mockImplementationOnce(() => { started.resolve(); return result.promise })
+      service = new UsageService({ trae: source }, (entry) => entries.push(entry), Date.now, {}, () => accounts.homes())
+      await service.readAccount('trae', added.id)
+      const pending = service.readAccount('trae', added.id)
+      await started.promise
+      await accounts.remove('trae', added.id)
+      result.resolve(wallet('102'))
+      await pending
+      expect(service.list()).toEqual([])
+      expect(entries.map((entry) => entry.wallet?.balance)).toEqual(['101'])
+    })
     // The display name is the account's label; the id its own file keeps is who it is, for the
     // store's usage comparison.
     it('compares by the sign-in’s user id, not by a display name that can be renamed or shared', async () => {
@@ -1067,15 +1240,16 @@ describe('AgentAccountStore', () => {
     })
 
     it('does not let an older identity check put back a sign-in or name a newer one has replaced', async () => {
-      const { accounts, added, auth, slot } = await trae()
+      const usageIdentityChanged = vi.fn()
+      const { accounts, added, auth, slot } = await trae({ usageIdentityChanged })
       const adapter = adapters.adapterOf('trae')
       const support = adapter.accounts!
-      const original = support.identity
+      const original = support.checkIdentity!
       const held = defer<void>()
       const resume = defer<void>()
       let first = true
       vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
-        ? { ...adapter, accounts: { ...support, identity: async (home) => {
+        ? { ...adapter, accounts: { ...support, checkIdentity: async (home) => {
             const result = await original(home)
             if (first) {
               first = false
@@ -1091,21 +1265,23 @@ describe('AgentAccountStore', () => {
       expect(await slot().identify!()).toMatchObject({ exists: true, identity: null, signedIn: false })
       resume.resolve()
       await older
+      expect(usageIdentityChanged).toHaveBeenCalledExactlyOnceWith('trae', added.id, false, undefined)
       expect(accounts.list().accounts.find((account) => account.id === added.id)).toMatchObject({ signedIn: false })
       expect(await slot().identify!()).toMatchObject({ signedIn: false })
       await settled(accounts)
     })
 
     it('keeps the name a newer check read when an older one was reading the previous sign-in', async () => {
-      const { accounts, added, auth, slot } = await trae()
+      const usageIdentityChanged = vi.fn()
+      const { accounts, added, auth, slot } = await trae({ usageIdentityChanged })
       const adapter = adapters.adapterOf('trae')
       const support = adapter.accounts!
-      const original = support.identity
+      const original = support.checkIdentity!
       const held = defer<void>()
       const resume = defer<void>()
       let first = true
       vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
-        ? { ...adapter, accounts: { ...support, identity: async (home) => {
+        ? { ...adapter, accounts: { ...support, checkIdentity: async (home) => {
             const result = await original(home)
             if (first) {
               first = false
@@ -1122,6 +1298,7 @@ describe('AgentAccountStore', () => {
       expect(await slot().identify!()).toMatchObject({ identity: 'id-2', signedIn: true })
       resume.resolve()
       await older
+      expect(usageIdentityChanged).toHaveBeenCalledExactlyOnceWith('trae', added.id, true, undefined)
       expect(accounts.list().accounts.find((account) => account.id === added.id)?.email).toBe('new-owner')
       expect(await slot().identify!()).toMatchObject({ identity: 'id-2' })
       await settled(accounts)
@@ -1131,11 +1308,11 @@ describe('AgentAccountStore', () => {
       const { accounts, added, folder, auth, slot } = await trae()
       const adapter = adapters.adapterOf('trae')
       const support = adapter.accounts!
-      const original = support.identity
+      const original = support.checkIdentity!
       const held = defer<void>()
       const resume = defer<void>()
       vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
-        ? { ...adapter, accounts: { ...support, identity: async (home) => {
+        ? { ...adapter, accounts: { ...support, checkIdentity: async (home) => {
             const result = await original(home)
             held.resolve()
             await resume.promise

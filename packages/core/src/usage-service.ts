@@ -25,7 +25,7 @@ export type UsageAccount = {
   home: string | undefined
   site?: string | null
   signedIn?: boolean | null
-  identify?: () => Promise<UsageIdentity>
+  identify?: (readToken?: object) => Promise<UsageIdentity>
 }
 
 const keyOf = (agent: AgentKind, account: string) => `${agent}/${account}`
@@ -165,6 +165,15 @@ export class UsageService {
     this.dropSlot(keyOf(agent, id))
   }
 
+  invalidateIdentity(agent: AgentKind, id: string, signedIn: boolean, readToken?: object): void {
+    if (!this.sources[agent]) return
+    const key = keyOf(agent, id)
+    // The read that found the change is still identifying and will query the new owner.
+    if (this.tokens.get(key) !== readToken) this.tokens.delete(key)
+    this.identities.delete(key)
+    this.publishCleared({ agent, id }, signedIn)
+  }
+
   // A running agent's own word on its limits. Only the windows it names change; until a poll has
   // signed the agent in, the report is all there is to show. One older than the reading held, as a
   // stage replayed from its log reports what was true then, changes nothing and asks for nothing.
@@ -214,7 +223,7 @@ export class UsageService {
     // The store's latest word, refetched so a sign-in or sign-out that just happened is seen before
     // this read: an account that has gone is dropped, and one signed in as someone else keeps nothing
     // of the old identity's wallet or subscription.
-    const snapshot = await account.identify?.().catch(() => undefined)
+    const snapshot = await account.identify?.(token).catch(() => undefined)
     if (!mine()) return
     if (!present() || (snapshot && !snapshot.exists)) {
       this.dropSlot(key)
@@ -253,11 +262,11 @@ export class UsageService {
     if (snapshot.signedIn !== false) this.publishCleared(account)
   }
 
-  private publishCleared(account: UsageAccount): void {
+  private publishCleared(account: Pick<UsageAccount, 'agent' | 'id'>, signedIn = true): void {
     const cleared = this.decorate({
       agent: account.agent,
       account: account.id,
-      status: 'ok',
+      status: signedIn ? 'ok' : 'signed-out',
       windows: [],
       plan: null,
       error: null,

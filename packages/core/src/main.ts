@@ -804,6 +804,7 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
     else void usage.readAccount(agent, id)
     void environment.check(true).catch(() => {})
   },
+  usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
   credentials,

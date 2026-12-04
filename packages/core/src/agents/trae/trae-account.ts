@@ -3,7 +3,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { linkShared, type SharedEntry } from '../../agent-account-home'
-import { parseJson } from '../../usage-source'
 import type { AccountSupport } from '../agent-adapter'
 // The user's own folder, as TRAE CLI finds it without Antumi (TRAE_HOME, or ~/.trae).
 export function traeDefaultHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -28,19 +27,30 @@ async function prepare(home: string): Promise<void> {
   const rest = names.filter((name) => !OWN_CLI.test(name) && !/-(wal|shm|journal)$/.test(name) && !/\.lock$/.test(name)).map((name) => ({ name }))
   await linkShared(path.join(home, 'cli'), path.join(own, 'cli'), rest)
 }
-const Auth = z.object({ trae: z.object({ user_name: z.string().nullish(), user_id: z.string().nullish() }).nullish() })
-// The name its sign-in holds, for the account's label. Read only; no token is read.
-export function traeIdentity(auth: unknown): { email: string | null } {
-  const user = Auth.safeParse(auth).data?.trae
-  return { email: user?.user_name?.trim() || null }
-}
-async function readAuth(home: string | undefined): Promise<unknown> {
-  return parseJson(await readFile(path.join(home ?? traeDefaultHome(), 'cli', 'auth.json'), 'utf8').catch(() => null))
+const Auth = z.object({
+  trae: z.object({ user_name: z.unknown().optional(), user_id: z.unknown().optional(), refresh_token: z.unknown().optional() }).nullish()
+})
+const authString = (value: unknown): string | null => typeof value === 'string' ? value.trim() || null : null
+const unknownIdentity = { email: null, identity: null, signedIn: null }
+const signedOut = { ...unknownIdentity, signedIn: false }
+
+async function checkTraeIdentity(home: string | undefined) {
+  try {
+    const parsed = Auth.safeParse(JSON.parse(await readFile(path.join(home ?? traeDefaultHome(), 'cli', 'auth.json'), 'utf8')))
+    if (!parsed.success) return unknownIdentity
+    const user = parsed.data.trae
+    const token = user?.refresh_token
+    if (token == null || token === '') return signedOut
+    if (typeof token !== 'string') return unknownIdentity
+    return { email: authString(user?.user_name), identity: authString(user?.user_id), signedIn: true }
+  } catch (error) {
+    // The CLI removes the file on logout. A file we failed to read or parse says nothing.
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT' ? signedOut : unknownIdentity
+  }
 }
 // Signed in when its auth.json holds a sign-in with a refresh token: a signed-out one has none.
 export async function hasTraeCredentials(home?: string): Promise<boolean> {
-  const parsed = z.object({ trae: z.object({ refresh_token: z.string().min(1) }).nullish() }).safeParse(await readAuth(home))
-  return parsed.success && parsed.data.trae != null
+  return (await checkTraeIdentity(home)).signedIn === true
 }
 // Its sign-in is the enterprise one unless told otherwise: a bare `traecli login` opens the enterprise
 // SSO page (console.enterprise.trae.cn), which a personal account cannot sign in at. The personal
@@ -70,13 +80,8 @@ export function traeSiteEnv(site: string | null): { env: Record<string, string>;
 export const traeAccounts: AccountSupport = {
   env: (home) => ({ TRAE_HOME: home }),
   prepare,
-  identity: async (home) => traeIdentity(await readAuth(home)),
-  // The sign-in's own user id: a display name can be renamed, and another account can use the same
-  // name, so only this tells one account's wallet from another's.
-  usageIdentity: async (home) => {
-    const user = Auth.safeParse(await readAuth(home)).data?.trae
-    return user?.user_id?.trim() || null
-  },
+  identity: async (home) => ({ email: (await checkTraeIdentity(home)).email }),
+  checkIdentity: checkTraeIdentity,
   login: PERSONAL_SIGN_IN,
   logout: ['logout'],
   site: (site) => traeSiteEnv(site)

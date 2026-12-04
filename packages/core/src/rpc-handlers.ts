@@ -764,7 +764,10 @@ export function createRpcHandlers(
     'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
     'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
     'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
-    'mobile.chatDefaults': () => ({ defaultPermissionMode: chatSettings.current().defaultPermissionMode }),
+    'mobile.chatDefaults': () => {
+      const current = chatSettings.current()
+      return { defaultPermissionMode: current.defaultPermissionMode, projectColors: current.projectColors }
+    },
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'visualizations.read': ({ conversationId, stageId, path }) => {

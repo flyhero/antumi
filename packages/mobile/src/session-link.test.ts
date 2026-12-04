@@ -2096,6 +2096,78 @@ const other = { ...computer, key: otherKey, name: 'Other' }
     }
   })
 
+  it('syncs project colors on refresh and live updates, and resets on older computers or switch', async () => {
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      const result = method === 'mobile.chatDefaults'
+        ? { defaultPermissionMode: null, projectColors: { '/work/antumi/': 'purple' } }
+        : []
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+    const base = link()
+    const connection: MobileConnection = {
+      ...base.connection,
+      ...rpc,
+      welcome: { ...base.connection.welcome, features: ['default-permission-mode', 'project-colors'] }
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    transport.mockResolvedValueOnce(connection)
+
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().projectColors).toEqual({ '/work/antumi': 'purple' }))
+
+    rpc.receive(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'mobile.chatDefaultsChanged',
+      params: { defaultPermissionMode: null, projectColors: { '/work/antumi': 'teal' } }
+    }))
+    expect(session.useSession.getState().projectColors).toEqual({ '/work/antumi': 'teal' })
+
+    // Restoring default color on desktop removes the entry on the phone too.
+    rpc.receive(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'mobile.chatDefaultsChanged',
+      params: { defaultPermissionMode: null, projectColors: {} }
+    }))
+    expect(session.useSession.getState().projectColors).toEqual({})
+
+    rpc.receive(JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'mobile.chatDefaultsChanged',
+      params: { defaultPermissionMode: null, projectColors: { '/work/antumi': 'pink' } }
+    }))
+    expect(session.useSession.getState().projectColors).toEqual({ '/work/antumi': 'pink' })
+
+    // Switching to another computer drops the previous computer's colors and loads the new one's.
+    const other = { ...computer, key: otherKey, name: 'Other' }
+    session.useSession.setState({ computers: [computer, other] })
+    const secondRpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      const result = method === 'mobile.chatDefaults'
+        ? { defaultPermissionMode: null, projectColors: { '/srv/beta': 'green' } }
+        : []
+      secondRpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+    const secondBase = link()
+    transport.mockResolvedValueOnce({
+      ...secondBase.connection,
+      ...secondRpc,
+      welcome: { ...secondBase.connection.welcome, features: ['default-permission-mode', 'project-colors'] }
+    })
+    await session.connect(other.key)
+    await vi.waitFor(() => expect(session.useSession.getState().projectColors).toEqual({ '/srv/beta': 'green' }))
+    await session.disconnect()
+
+    // An older computer without project-colors clears any previously synced overrides.
+    const legacy = link()
+    legacy.call.mockResolvedValue([])
+    transport.mockResolvedValueOnce(legacy.connection)
+    await session.connect(computer.key)
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    expect(session.useSession.getState().projectColors).toEqual({})
+    await session.disconnect()
+  })
+
   it('reports the active backend when listing ready agents', async () => {
     await session.boot()
     session.useSession.setState({ computers: [computer] })

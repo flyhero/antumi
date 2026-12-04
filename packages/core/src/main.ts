@@ -593,10 +593,9 @@ const authentication: Partial<Record<AgentKind, () => Promise<AgentAuthenticatio
 for (const kind of AGENT_KINDS) {
   const adapter = adapterOf(kind)
   const source = adapter.usage
-  if (source) usageSources[kind] = async (home) => {
-    const account = accounts.homes().find((entry) => entry.agent === kind && entry.home === home)
+  if (source) usageSources[kind] = async (home, account) => {
     if (account) await accounts.refreshIdentity(kind, account.id)
-    return source(home)
+    return source(home, account)
   }
   if (adapter.useResetCredit) resetCreditUses[kind] = adapter.useResetCredit
   const check = adapter.signedIn

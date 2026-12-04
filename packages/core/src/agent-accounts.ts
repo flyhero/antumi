@@ -116,6 +116,9 @@ function support(agent: AgentKind): AccountSupport {
   return accounts
 }
 
+// One account as usage polling sees it: its folder, and what the store already knows of its sign-in.
+export type AccountUsageHome = { agent: AgentKind; id: string; home: string | undefined; site: string | null; signedIn: boolean | null }
+
 // The agents' accounts (Settings → Agent → 账号): the list in one file, each account but the user's
 // own in a folder under `root`, named by its id and never moved, since Claude Code keys its sign-in
 // by the folder's exact path. Changes run one at a time.
@@ -239,12 +242,15 @@ export class AgentAccountStore {
     return this.find(agent, id) !== null
   }
 
-  // Usage also reads the user's own login for agents without managed accounts.
-  homes(): Array<{ agent: AgentKind; id: string; home: string | undefined }> {
+  // Usage also reads the user's own login for agents without managed accounts. site and signedIn
+  // are what the accounts store already knows, for a usage source that asks the account's own CLI.
+  homes(): AccountUsageHome[] {
     const accounts = this.list().accounts
-    return AGENT_KINDS.flatMap((agent) => accountsSupported(agent)
-      ? accounts.filter((account) => account.agent === agent).map((account) => ({ agent, id: account.id, home: this.home(agent, account.id) }))
-      : [{ agent, id: DEFAULT_ACCOUNT, home: undefined }])
+    // An agent without accounts has no sign-in of its own kept here: null leaves that judgement to
+    // its usage source rather than calling the user's own login signed out.
+    return AGENT_KINDS.flatMap((agent): AccountUsageHome[] => accountsSupported(agent)
+      ? accounts.filter((account) => account.agent === agent).map((account) => ({ agent, id: account.id, home: this.home(agent, account.id), site: account.site ?? null, signedIn: account.signedIn }))
+      : [{ agent, id: DEFAULT_ACCOUNT, home: undefined, site: null, signedIn: null }])
   }
 
   async refreshIdentity(agent: AgentKind, id: string): Promise<void> {

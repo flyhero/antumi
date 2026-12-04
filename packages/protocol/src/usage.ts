@@ -26,6 +26,25 @@ export type UsageWindow = z.infer<typeof UsageWindow>
 export const UsageStatus = z.enum(['ok', 'signed-out', 'error'])
 export type UsageStatus = z.infer<typeof UsageStatus>
 
+// A provider's wallet beside its plan windows: what the service says is left, exactly as it printed
+// it. A null balance is the service not saying, not a balance of zero; hasCredits false is a wallet
+// with none of them.
+export const UsageWallet = z.object({
+  balance: z.string().nullable(),
+  hasCredits: z.boolean(),
+  unlimited: z.boolean()
+})
+export type UsageWallet = z.infer<typeof UsageWallet>
+
+// A subscription the service reports apart from its windows: active with what remains of the period,
+// unlimited, or none. endsAt is Unix milliseconds.
+export const UsageSubscription = z.object({
+  status: z.enum(['active', 'unlimited', 'none']),
+  remainingPercent: z.number().min(0).max(100).nullable(),
+  endsAt: z.number().nullable()
+})
+export type UsageSubscription = z.infer<typeof UsageSubscription>
+
 // A "usage limit reset" the account holds: using it restores the windows in `clears` once.
 export const ResetCredit = z.object({
   // The service's id for it, where it names one: spending this one rather than whichever it picks.
@@ -88,6 +107,10 @@ export const AgentUsage = z.object({
   updatedAt: z.number(),
   // Only Codex reports these; null when there are none to show or the agent has no such thing.
   resetCredits: ResetCredits.nullable().default(null),
+  // The wallet the service reports apart from its windows (TRAE's credits); older cores leave it out.
+  wallet: UsageWallet.nullable().optional(),
+  // The subscription it reports apart from its windows; older cores leave it out.
+  subscription: UsageSubscription.nullable().optional(),
   // For an agent the tracker follows (AgentDescriptor.resetTracker), while the user has it on
   // (ChatSettings.resetAnnouncements). Older cores leave it out.
   globalResets: GlobalResets.nullable().optional()

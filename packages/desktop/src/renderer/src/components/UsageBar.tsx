@@ -29,7 +29,7 @@ import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { usePreferences, type Preferences } from '../preferences'
 import { adviceText, alternativeAgent, lighterWorkStep, paceText, spacedText } from '../quota-advice-text'
-import { clearsText, elapsedPercent, formatClock, formatDuration, globalResetText, percentText, resetText, shownPercent, SPEND_OUTCOME_TEXT, spendNote, useNow, windowLabel } from '../usage-format'
+import { clearsText, elapsedPercent, formatClock, formatDuration, globalResetText, percentText, resetText, shownPercent, SPEND_OUTCOME_TEXT, spendNote, subscriptionText, useNow, walletText, windowLabel } from '../usage-format'
 import { AgentIcon, CheckIcon, InfoIcon, WarningIcon } from './icons'
 import { Spinner } from './Spinner'
 import { forecastRunsOut, useQuotaForecasts } from '../quota-forecast'
@@ -376,6 +376,19 @@ function UsageCard({ usage, accounts, accountLabel, now, advice, alternative, sh
         </span>
         {timed && <MeterHint display={display} />}
       </div>
+      {/* What the service reports beside its windows. Neither is a meter, since neither came with a period. */}
+      {usage.wallet && (
+        <div className="usage-card-fact">
+          <span className="usage-card-label">{t('AgentAccounts.wallet')}</span>
+          <span className="usage-card-value">{walletText(usage.wallet)}</span>
+        </div>
+      )}
+      {usage.subscription && (
+        <div className="usage-card-fact">
+          <span className="usage-card-label">{t('AgentAccounts.subscription')}</span>
+          <span className="usage-card-value">{subscriptionText(usage.subscription)}</span>
+        </div>
+      )}
       {usage.windows.map((window) => (
         <UsageWindowRow
           key={`${window.kind}-${window.model}`}

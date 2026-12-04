@@ -15,8 +15,9 @@ export function readableUsage(kinds: Set<string>, named: readonly string[] | und
   return list.filter((entry) => usageReadable(kinds, entry))
 }
 
-// An account whose usage is read: its folder, or undefined for the user's own.
-export type UsageAccount = { agent: AgentKind; id: string; home: string | undefined }
+// An account whose usage is read: its folder, or undefined for the user's own. site and signedIn are
+// what the account store already knows of it, handed to a source that asks the account's CLI.
+export type UsageAccount = { agent: AgentKind; id: string; home: string | undefined; site?: string | null; signedIn?: boolean | null }
 
 const keyOf = (agent: AgentKind, account: string) => `${agent}/${account}`
 
@@ -158,6 +159,8 @@ export class UsageService {
         error: null,
         updatedAt: report.at,
         resetCredits: previous?.resetCredits ?? null,
+        ...(previous?.wallet !== undefined ? { wallet: previous.wallet } : {}),
+        ...(previous?.subscription !== undefined ? { subscription: previous.subscription } : {}),
         globalResets: this.globals.get(agent) ?? null
       })
       this.usage.set(keyOf(agent, account), next)
@@ -175,11 +178,12 @@ export class UsageService {
     return next
   }
 
-  private async read({ agent, id: account, home }: UsageAccount): Promise<AgentUsage> {
+  private async read(context: UsageAccount): Promise<AgentUsage> {
+    const { agent, id: account, home } = context
     try {
       const source = this.sources[agent]
       if (!source) throw new Error(`no usage source for ${agent}`)
-      const reading = await source(home)
+      const reading = await source(home, { id: account, site: context.site ?? null, signedIn: context.signedIn ?? null })
       return reading.signedIn
         ? {
             agent,
@@ -189,7 +193,9 @@ export class UsageService {
             plan: reading.plan,
             error: null,
             updatedAt: this.now(),
-            resetCredits: reading.resetCredits ? { ...reading.resetCredits, usable: this.resets[agent] !== undefined } : null
+            resetCredits: reading.resetCredits ? { ...reading.resetCredits, usable: this.resets[agent] !== undefined } : null,
+            ...(reading.wallet !== undefined ? { wallet: reading.wallet } : {}),
+            ...(reading.subscription !== undefined ? { subscription: reading.subscription } : {})
           }
         : { agent, account, status: 'signed-out', windows: [], plan: null, error: null, updatedAt: this.now(), resetCredits: null }
     } catch (error) {
@@ -204,7 +210,9 @@ export class UsageService {
         error: error instanceof UsageFetchError ? error.code : 'request-failed',
         // Keep when the windows were really read, so the UI can tell how stale they are.
         updatedAt: previous?.updatedAt ?? this.now(),
-        resetCredits: previous?.resetCredits ?? null
+        resetCredits: previous?.resetCredits ?? null,
+        ...(previous?.wallet !== undefined ? { wallet: previous.wallet } : {}),
+        ...(previous?.subscription !== undefined ? { subscription: previous.subscription } : {})
       }
     }
   }

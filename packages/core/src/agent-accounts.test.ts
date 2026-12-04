@@ -589,8 +589,12 @@ describe('AgentAccountStore', () => {
     }))
     const service = new UsageService({ claude, cursor }, () => {}, () => now, {}, () => accounts.homes())
     await service.refresh()
-    expect(claude.mock.calls).toEqual([[undefined], [path.join(root, 'agent-accounts', 'claude', 'work')]])
-    expect(cursor).toHaveBeenCalledExactlyOnceWith(undefined)
+    // Each is told which account it reads, for the sources (TRAE's) that ask the account's own CLI.
+    expect(claude.mock.calls).toEqual([
+      [undefined, { id: 'default', site: null, signedIn: false }],
+      [path.join(root, 'agent-accounts', 'claude', 'work'), { id: 'work', site: null, signedIn: false }]
+    ])
+    expect(cursor).toHaveBeenCalledExactlyOnceWith(undefined, { id: 'default', site: null, signedIn: null })
     expect(service.list()).toEqual(expect.arrayContaining([
       expect.objectContaining({ agent: 'claude', account: 'default', status: 'ok' }),
       expect.objectContaining({ agent: 'claude', account: 'work', status: 'ok' }),

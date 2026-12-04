@@ -48,6 +48,24 @@ describe('UsageService', () => {
     })
   })
 
+  it('carries a wallet and a subscription beside the windows, through a failed refresh too', async () => {
+    let fail = false
+    const wallet = { balance: '5', hasCredits: true, unlimited: false }
+    const subscription = { status: 'active' as const, remainingPercent: 50, endsAt: 2_000_000_000_000 }
+    const { service, advance } = setup(async () => {
+      if (fail) {
+        throw new UsageFetchError('request-failed', 'down')
+      }
+      return { signedIn: true, windows: [window], plan: null, wallet, subscription }
+    })
+    await service.refresh()
+    expect(service.list().find((entry) => entry.agent === 'claude')).toMatchObject({ wallet, subscription })
+    fail = true
+    advance(60_000)
+    const [claude] = await service.refresh()
+    expect(claude).toMatchObject({ status: 'error', wallet, subscription })
+  })
+
   it('answers bursts with the numbers it holds instead of refetching', async () => {
     let calls = 0
     const { service, advance } = setup(async () => {

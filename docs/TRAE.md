@@ -21,7 +21,11 @@ TRAE CLI 的登录在 `<TRAE_HOME>/cli/auth.json`（`TRAE_HOME` 默认 `~/.trae`
 
 添加账号时如果登录没有完成（关掉终端、取消授权、登录失败），这个新账号会被自动删掉，不会留一个没登录的名字；这一条对所有在终端里登录的智能体都一样。账号目录里只有登录凭据（`cli/auth.json`）是自己的，配置 `traecli.toml`、技能、模型服务商、插件、钩子和会话历史、数据库都链接到本机目录，所以换号后原来的会话能接着用，设置也不用重配。本机账号继续用 `~/.trae`。账号的名称取自它登录信息里的用户名，只读这个字段，不读令牌。
 
-TRAE 不提供额度查询，Antumi 读不到各账号还剩多少，所以换号只看「这个账号被拦下了」：一轮因为 `You have exceeded your usage quota for this period`、`model quota exceeded` 这类额度用完的提示而失败，就记作额度用完（识别的是 0.218.0 自己的原文，限流的「Too many requests」和要管理员开通的「Pay-as-you-go billing is not enabled」不算）。设置 → 账号 里「额度用完自动换号」开着时，Antumi 把 TRAE 切到另一个已登录的账号，并让这个会话接着跑；没有别的已登录账号，或手动指定了账号的会话，就停在这个账号上等重置（TRAE 不告诉重置时间，按下一次的预约重试）。已登录的账号都没有读数，没法挑额度多的，所以轮流换：先换到最久没被拦下过的那个，三个以上账号也会挨个用过来，不会只在前两个之间来回。这个先后记在内存里，重启后从头算。
+TRAE CLI 的 `app-server` 能读到每个账号的额度：Antumi 为这个账号单独启动一次 `traecli app-server --stdio`（标准输入输出走 JSONL，不是 ACP），依次发 `initialize`（声明 `experimentalApi`）、`initialized` 和 `account/rateLimits/read`，读到回答就结束进程，最多等 15 秒；查询用的是这个账号自己的 `TRAE_HOME`（本机账号仍是 `~/.trae`），国际版还带上登录时那两个站点变量，所以各账号不会读串。它只读 CLI 打印的额度，不读、不保存、不输出任何令牌。
+
+回答里有三样东西，彼此独立：钱包 `credits`（`hasCredits`、`unlimited`、余额字符串 `balance`）、个人订阅 `personalPlan`（`active` 时是剩余百分比 `remainingPercent` 和到期时间 `endsAt`，另有 `unlimited` 和 `noActiveSubscription`）、以及按周期统计的通用窗口 `primary`/`secondary`（`usedPercent`、`windowDurationMins`、`resetsAt`）。`rateLimitsByLimitId` 里镜像了同一条时只算一次。Antumi 在 设置 → 账号 里照原样显示：余额字符串缺失时，有余额的显示「服务未提供余额」，没有额度的显示「无可用额度」，都不填 0；`unlimited` 显示「无限」；订阅只显示服务算得出的剩余百分比，算不出时只说有效，不制造重置时间；通用窗口按自己的周期长度（`windowDurationMins`）、百分比和重置时间显示，服务没给周期长度的不猜它是哪一个窗口。钱包余额不会被换算成百分比，也不据此安排换号。支持范围在 0.219.0 public 上实测；更低版本能否回答没有可证的下限，所以 Antumi 在运行时探测这个方法，旧版或没有这个方法的 CLI 只显示「没有读数」，不报错；未登录显示为未登录；查询失败或超时保留上一次读数，并在 设置 → 账号 标注。
+
+换号仍以「这个账号被拦下了」为准：一轮因为 `You have exceeded your usage quota for this period`、`model quota exceeded` 这类额度用完的提示而失败，就记作额度用完（识别的是 0.218.0 自己的原文，限流的「Too many requests」和要管理员开通的「Pay-as-you-go billing is not enabled」不算）。设置 → 账号 里「额度用完自动换号」开着时，Antumi 把 TRAE 切到另一个已登录的账号，并让这个会话接着跑；没有别的已登录账号，或手动指定了账号的会话，就停在这个账号上等重置。读到的通用窗口会参与挑账号：有读数且没到上限的账号优先；没有窗口读数时仍按最久没被拦下过的顺序轮流，三个以上账号也会挨个用过来，不会只在前两个之间来回。这个先后记在内存里，重启后从头算。
 
 ## 权限与边界
 
@@ -42,10 +46,12 @@ TRAE 的规划（Plan）只是提示模型不要改动，本身不拦写操作�
 
 会话绑定原工作目录，恢复使用 `session/load`，历史重放不会重复进入聊天。它在 ACP 里声明了 `session/fork`，没有验证过，分叉通过交接创建新会话。额外项目通过 ACP `additionalDirectories` 传入。
 
-Antumi 的 MCP 和用户选择的 MCP 随会话传入，不改写 TRAE 配置。它自己的 MCP 服务器写在 `~/.trae/traecli.toml` 的 `[mcp_servers.*]` 里，设置 → MCP 暂不导入。暂不注入 Antumi 技能库、不使用 Antumi 托管的模型服务商，也不支持外部历史导入或额度查询（见下「多账号」）；TRAE 自己配置的技能、插件和模型照常生效。它返回每轮 token 用量和上下文占用。会话标题、翻译回复、分支名和提交说明这类小活用 `traecli exec` 一次性完成：只读沙箱、不留会话、关掉它自带的记忆，默认用它最快的 Doubao Seed Turbo（没有时用 Flash 模型），可在设置的「轻量任务用的模型」里改。
+Antumi 的 MCP 和用户选择的 MCP 随会话传入，不改写 TRAE 配置。它自己的 MCP 服务器写在 `~/.trae/traecli.toml` 的 `[mcp_servers.*]` 里，设置 → MCP 暂不导入。暂不注入 Antumi 技能库、不使用 Antumi 托管的模型服务商，也不支持外部历史导入；额度查询见下「多账号」；TRAE 自己配置的技能、插件和模型照常生效。它返回每轮 token 用量和上下文占用。会话标题、翻译回复、分支名和提交说明这类小活用 `traecli exec` 一次性完成：只读沙箱、不留会话、关掉它自带的记忆，默认用它最快的 Doubao Seed Turbo（没有时用 Flash 模型），可在设置的「轻量任务用的模型」里改。
 
 ## 参考与验证
 
 - [TRAE CLI 2.0 文档](https://docs.trae.cn/cli_about-trae-code-cli-2)，其中的 [Agent Client Protocol](https://docs.trae.cn/cli_agent-client-protocol) 和 [权限与沙箱](https://docs.trae.cn/cli_permission-and-sandbox)
+
+额度的字段按 `traecli app-server generate-json-schema --out <临时目录> --experimental` 生成的 `v2/GetAccountRateLimitsResponse.json` 核对，并在本机 0.219.0 public 上实测过；0.219.0 的账号没有活跃订阅，也没有通用窗口，只用去敏夹具覆盖了这两种回答。
 
 `packages/core/src/agents/trae/fixtures/` 保存官方 0.217.0 CLI（macOS arm64，用安装脚本的 `offline-download` 下载并核对 SHA-256）经 Antumi 的 ACP driver 对本地模拟模型的通信记录：在独立的 `TRAE_HOME` 里用 `traecli.toml` 的 `[model_providers.*]` 把模型指到本地 OpenAI 兼容服务（Responses），不需要 TRAE 账号或网络。测试覆盖模式、命令审批的允许和拒绝、表单提问、计划审批后的模式同步、会话恢复与重放、未登录提示、CLI 检测和版本要求，以及关闭自带记忆时的启动参数。录制方式见 `trae-recordings.md`。

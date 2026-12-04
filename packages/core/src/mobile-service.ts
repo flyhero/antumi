@@ -36,7 +36,7 @@ import { GatewayToCore, type CoreToGateway } from './gateway-ipc'
 import { isPrivateAddress } from './gateway'
 import { bridgeInstallScript, readBridgeBundle } from './bridge-install'
 import { OFFLINE_BATCH_MAX, type OfflineReceipt } from './bridge-protocol'
-import { offlinePushUrl, OFFLINE_PUSH_TTL, postOfflinePush, type OfflineLetter } from './bridge-offline'
+import { offlinePushUrl, OFFLINE_PUSH_TTL, type OfflineLetter } from './bridge-offline'
 import { MobileBridgeSettings } from './mobile-bridge'
 import { MobileRelay, type RelayDeps } from './mobile-relay'
 import type { MobileSettings, MobileStore } from './mobile-store'
@@ -579,14 +579,7 @@ export class MobileService {
       }
       if (!stillValid()) return
       const body = encryptWebPush(new TextEncoder().encode(JSON.stringify(payload)), subscription.p256dh, subscription.auth)
-      const now = this.now()
-      const authorization = vapidAuthorization(subscription.endpoint, vapid, now)
-      if (payload.v === 5 && !this.options.webPush) {
-        await postOfflinePush({ endpoint: subscription.endpoint, authorization, body: body.toString('base64url'),
-          ticket: '', expiresAt: now + 60_000 }, () => !stillValid())
-        return
-      }
-      const headers = { 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: payload.v === 5 ? OFFLINE_PUSH_TTL : '86400', Urgency: 'high', Authorization: authorization }
+      const headers = { 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: payload.v === 5 ? OFFLINE_PUSH_TTL : '86400', Urgency: 'high', Authorization: vapidAuthorization(subscription.endpoint, vapid, this.now()) }
       const status = await (this.options.webPush ?? defaultWebPush)(subscription.endpoint, headers, body)
       // Gone for good: the phone unregistered, or its distributor dropped the endpoint.
       if (status === 404 || status === 410) {

@@ -191,8 +191,7 @@ const offline = new OfflineAlerts({
   show: (notice) => {
     const name = useSession.getState().computers.find((each) => offlinePairing(each) === notice.computer)?.name ?? ''
     return notice.kind === 'recovery'
-      ? (computerNotices.recover?.(notice.computer, name, t('offlineNoticeRecovered'), notice.token, notice.offlineToken)
-        ?? computerNotices.show(notice.computer, name, t('offlineNoticeRecovered'), notice.token, false))
+      ? computerNotices.recover(notice.computer, name, t('offlineNoticeRecovered'), notice.token, notice.offlineToken)
       : computerNotices.show(notice.computer, name, t('offlineNoticeBody', { when: clock(notice.lastOnlineAt) }), notice.token, true)
   },
   cancel: (pairing, token) => computerNotices.clear(pairing, token)

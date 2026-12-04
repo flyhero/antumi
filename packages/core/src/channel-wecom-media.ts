@@ -5,8 +5,6 @@ import { decryptFile } from '@wecom/aibot-node-sdk'
 import { MAX_ATTACHMENT_BYTES } from '@antumi/protocol'
 import { publicNetworkAddress } from './public-network-address'
 
-export { publicNetworkAddress as publicMediaAddress } from './public-network-address'
-
 export async function fetchWecomPicture(rawUrl: string, key: string, stop: AbortSignal): Promise<Buffer> {
   const url = new URL(rawUrl)
   if (url.protocol !== 'https:' || url.username || url.password || url.port || isIP(url.hostname.replace(/^\[|\]$/g, ''))) throw new Error('invalid image address')

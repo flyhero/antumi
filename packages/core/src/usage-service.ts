@@ -38,10 +38,14 @@ export class UsageService {
   private readonly usage = new Map<string, AgentUsage>()
   // What the reset tracker says, kept apart: it arrives on its own schedule, and rides each reading.
   private readonly globals = new Map<AgentKind, GlobalResets>()
-  // The read each account last started, and the identity it was started for: a later read wins even
-  // if an earlier one finishes after it, and a slot that changed hands keeps no old numbers.
-  private readonly revisions = new Map<string, number>()
+  // The newest read of each slot, by a token taken before it first waits: a read writes only while
+  // its token is still the slot's, so a later read wins even when an earlier one finishes after it,
+  // and removing the token is all it takes to drop a read already under way.
+  private readonly tokens = new Map<string, object>()
+  // The identity each slot was last read as, so one that changed hands keeps nothing of the other's.
   private readonly identities = new Map<string, { identity: string | null; signedIn: boolean | null }>()
+  // Reads that did not come from a poll, so stop can wait for them too.
+  private readonly reads = new Set<Promise<void>>()
   private manualRefresh: () => void = () => {}
   private inFlight: Promise<AgentUsage[]> | null = null
   private lastRefresh = Number.NEGATIVE_INFINITY
@@ -61,6 +65,12 @@ export class UsageService {
     return [...this.usage.values()]
   }
 
+  // The token each slot's newest read carries; a slot that was forgotten has none. Exposed so the
+  // regression harness can tell a dropped token apart from a marker left behind.
+  get revisions(): ReadonlyMap<string, object> {
+    return this.tokens
+  }
+
   decorateWith(decorate: (entry: AgentUsage) => AgentUsage): void { this.decorate = decorate }
 
   start(): void {
@@ -73,7 +83,8 @@ export class UsageService {
   async stop(): Promise<void> {
     this.stopped = true
     clearInterval(this.timer)
-    await this.inFlight
+    // A read already under way cleans up before we are done; none is started after this.
+    await Promise.all([this.inFlight, ...this.reads])
   }
 
   // The user asked to refresh: the usage, and whatever else rides it.
@@ -110,8 +121,8 @@ export class UsageService {
     const accounts = this.accounts().filter((account) => this.sources[account.agent])
     // An account no longer kept is no longer shown, and a read already under way for it is dropped.
     const kept = new Set(accounts.map((account) => keyOf(account.agent, account.id)))
-    for (const key of new Set([...this.usage.keys(), ...this.revisions.keys()])) if (!kept.has(key)) this.invalidate(key)
-    this.inFlight = Promise.all(accounts.map((account) => this.refreshAccount(account, kept)))
+    for (const key of new Set([...this.usage.keys(), ...this.tokens.keys(), ...this.identities.keys()])) if (!kept.has(key)) this.dropSlot(key)
+    this.inFlight = Promise.all(accounts.map((account) => this.track(this.refreshAccount(account))))
       .then(() => this.list())
       .finally(() => {
         this.inFlight = null
@@ -123,8 +134,9 @@ export class UsageService {
   // was cleared and what is left are the point. A refresh already under way read from before.
   async useResetCredit(agent: AgentKind, requestId: string, creditId?: string, account = DEFAULT_ACCOUNT): Promise<ResetCreditOutcome> {
     const use = this.resets[agent]
-    const accounts = this.accounts().filter((each) => this.sources[each.agent])
-    const target = accounts.find((each) => each.agent === agent && each.id === account)
+    // A reset's source may be the agent's own app rather than its usage source, so the account is
+    // found in the full list; only reading it again waits on a source.
+    const target = this.accounts().find((each) => each.agent === agent && each.id === account)
     if (!target) throw new Error('没有这个账号')
     if (!use) {
       throw new Error(`${agentDescriptor(agent).label} 的重置卡只能在它自己的应用里使用`)
@@ -142,7 +154,7 @@ export class UsageService {
       throw error
     } finally {
       await this.inFlight
-      await this.refreshAccount(target, new Set(accounts.map((each) => keyOf(each.agent, each.id))))
+      if (this.sources[agent]) await this.track(this.refreshAccount(target))
     }
   }
 
@@ -151,12 +163,12 @@ export class UsageService {
     if (this.stopped) return
     const accounts = this.accounts().filter((each) => this.sources[each.agent])
     const account = accounts.find((each) => each.agent === agent && each.id === id)
-    if (account) await this.refreshAccount(account, new Set(accounts.map((each) => keyOf(each.agent, each.id))))
+    if (account) await this.track(this.refreshAccount(account))
   }
 
   // An account removed: its numbers go, and a read still under way for it reports nothing.
   forget(agent: AgentKind, id: string): void {
-    this.invalidate(keyOf(agent, id))
+    this.dropSlot(keyOf(agent, id))
   }
 
   // A running agent's own word on its limits. Only the windows it names change; until a poll has
@@ -189,47 +201,86 @@ export class UsageService {
     }
   }
 
-  private async refreshAccount(account: UsageAccount, kept: ReadonlySet<string>): Promise<void> {
+  private track(work: Promise<void>): Promise<void> {
+    this.reads.add(work)
+    const done = () => { this.reads.delete(work) }
+    work.then(done, done)
+    return work
+  }
+
+  private async refreshAccount(account: UsageAccount): Promise<void> {
+    if (this.stopped) return
     const key = keyOf(account.agent, account.id)
+    // Taken before anything waits: whatever answer comes back later belongs to this read alone.
+    const token = {}
+    this.tokens.set(key, token)
+    // Both checked, because the list can lose the slot without this read being forgotten first.
+    const mine = () => this.tokens.get(key) === token
+    const present = () => this.accounts().some((each) => each.agent === account.agent && each.id === account.id)
     // The store's latest word, refetched so a sign-in or sign-out that just happened is seen before
     // this read: an account that has gone is dropped, and one signed in as someone else keeps nothing
     // of the old identity's wallet or subscription.
     const snapshot = await account.identify?.().catch(() => undefined)
-    if (snapshot && !snapshot.exists) {
-      this.invalidate(key)
+    if (!mine()) return
+    if (!present() || (snapshot && !snapshot.exists)) {
+      this.dropSlot(key)
       return
     }
-    if (snapshot) {
-      const previous = this.identities.get(key)
-      const changed = previous !== undefined && (
-        (snapshot.identity !== null && snapshot.identity !== previous.identity) ||
-        (snapshot.signedIn !== null && previous.signedIn !== null && snapshot.signedIn !== previous.signedIn)
-      )
-      if (changed) this.usage.delete(key)
-      this.identities.set(key, {
-        identity: snapshot.identity ?? previous?.identity ?? null,
-        signedIn: snapshot.signedIn ?? previous?.signedIn ?? null
-      })
-    }
-    // A read started now is the one that may be written: an earlier one still waiting loses.
-    const revision = this.startRead(key)
+    if (snapshot) this.rememberIdentity(account, snapshot)
+    // A newer read wins over this one; the slot going away takes its data and token with it.
+    if (!mine()) return
+    if (!present()) { this.dropSlot(key); return }
     const context = snapshot && snapshot.signedIn !== null ? { ...account, signedIn: snapshot.signedIn } : account
     const next = this.decorate({ ...(await this.read(context)), globalResets: this.globals.get(account.agent) ?? null })
-    if (this.revisions.get(key) !== revision || !kept.has(key)) return
+    if (!mine()) return
+    if (!present()) { this.dropSlot(key); return }
     this.usage.set(key, next)
     this.emit(next)
   }
 
-  private startRead(key: string): number {
-    const revision = (this.revisions.get(key) ?? 0) + 1
-    this.revisions.set(key, revision)
-    return revision
+  // The slot's new identity, after the store said who it is now. A different stable identity, or a
+  // sign-out, is a change of hands: the old wallet and subscription go. A name that is only unknown
+  // again says nothing, so the last identity stands and a temporary failure still shows it stale.
+  private rememberIdentity(account: UsageAccount, snapshot: UsageIdentity): void {
+    const key = keyOf(account.agent, account.id)
+    const previous = this.identities.get(key)
+    const known = snapshot.identity !== null && snapshot.identity !== undefined
+    const changed =
+      (known && previous?.identity != null && snapshot.identity !== previous.identity) ||
+      (snapshot.signedIn === false && previous?.signedIn === true)
+    this.identities.set(key, {
+      identity: snapshot.identity ?? previous?.identity ?? null,
+      signedIn: snapshot.signedIn ?? previous?.signedIn ?? null
+    })
+    if (!changed) return
+    this.usage.delete(key)
+    // A different person is not the old reading overdue: what the service reported for them is gone
+    // before the next answer comes. A sign-out is told by the signed-out entry that follows.
+    if (snapshot.signedIn !== false) this.publishCleared(account)
   }
 
-  private invalidate(key: string): void {
+  private publishCleared(account: UsageAccount): void {
+    const cleared = this.decorate({
+      agent: account.agent,
+      account: account.id,
+      status: 'ok',
+      windows: [],
+      plan: null,
+      error: null,
+      updatedAt: this.now(),
+      resetCredits: null,
+      globalResets: this.globals.get(account.agent) ?? null
+    })
+    this.usage.set(keyOf(account.agent, account.id), cleared)
+    this.emit(cleared)
+  }
+
+  private dropSlot(key: string): void {
     this.usage.delete(key)
     this.identities.delete(key)
-    this.startRead(key)
+    // Dropping the token is what stops a read that already started, with no marker kept for a slot
+    // that may never come back.
+    this.tokens.delete(key)
   }
 
   private async read(context: UsageAccount): Promise<AgentUsage> {

@@ -379,6 +379,142 @@ describe('UsageService readings that finish late or for another identity', () =>
   })
 })
 
+describe('UsageService slot lifecycle', () => {
+  type TestAccount = { agent: 'trae'; id: string; home: string | undefined; identify?: () => Promise<UsageIdentity> }
+  const who = (identity: string | null, signedIn = true, exists = true): UsageIdentity => ({ exists, identity, signedIn })
+  const reading = (balance: string): UsageReading => ({ signedIn: true, windows: [], plan: null, wallet: { balance, hasCredits: true, unlimited: false } })
+  const slot = (identify?: () => Promise<UsageIdentity>): TestAccount => ({ agent: 'trae', id: 'a', home: 'fixture-a', ...(identify ? { identify } : {}) })
+  const own: TestAccount = { agent: 'trae', id: 'default', home: undefined }
+  const row = (service: UsageService) => service.list().find((entry) => entry.account === 'a')
+  const defer = <T,>() => {
+    let resolve!: (value: T) => void
+    let reject!: (error: unknown) => void
+    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+    return { promise, resolve, reject }
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('drops a slot forgotten while its identify waits, never asking its source', async () => {
+    const snapshot = defer<UsageIdentity>()
+    const called: Array<string | undefined> = []
+    const emitted: AgentUsage[] = []
+    let accounts: TestAccount[] = [slot(() => snapshot.promise), own]
+    const service = new UsageService({ trae: async (home) => { called.push(home); return reading('1') } }, (entry) => emitted.push(entry), Date.now, {}, () => accounts)
+    const work = service.readAccount('trae', 'a')
+    await settle()
+    accounts = [own]
+    service.forget('trae', 'a')
+    snapshot.resolve(who('old'))
+    await work
+    expect({ called, rows: service.list().length, emitted: emitted.length }).toEqual({ called: [], rows: 0, emitted: 0 })
+  })
+
+  it('keeps the newer reading when an older identify comes back after it, or finds the slot gone', async () => {
+    const old = defer<UsageIdentity>()
+    let identify = () => old.promise
+    let calls = 0
+    const service = new UsageService({ trae: async () => reading(++calls === 1 ? '2' : '1') }, () => {}, Date.now, {}, () => [slot(identify)])
+    const first = service.readAccount('trae', 'a')
+    identify = async () => who('new')
+    await service.readAccount('trae', 'a')
+    old.resolve(who('old'))
+    await first
+    expect(row(service)?.wallet?.balance).toBe('2')
+
+    const absent = defer<UsageIdentity>()
+    let second = () => absent.promise
+    let next = 0
+    const again = new UsageService({ trae: async () => reading(String(++next)) }, () => {}, Date.now, {}, () => [slot(second)])
+    const older = again.readAccount('trae', 'a')
+    second = async () => who('new')
+    await again.readAccount('trae', 'a')
+    absent.resolve(who(null, true, false))
+    await older
+    expect(row(again)?.wallet?.balance).toBe('1')
+  })
+
+  it('suppresses an answer whose slot was removed while the source ran, without keeping its token', async () => {
+    const started = defer<void>()
+    const result = defer<UsageReading>()
+    const called: Array<string | undefined> = []
+    let accounts: TestAccount[] = [slot(async () => who('old')), own]
+    const service = new UsageService({ trae: async (home) => { called.push(home); started.resolve(); return result.promise } }, () => {}, Date.now, {}, () => accounts)
+    const read = service.readAccount('trae', 'a')
+    await started.promise
+    accounts = [own]
+    result.resolve(reading('1'))
+    await read
+    expect(called).toEqual(['fixture-a'])
+    expect(row(service)).toBeUndefined()
+    expect(service.revisions.has('trae/a')).toBe(false)
+  })
+
+  it('keeps the last known identity when a check cannot tell again', async () => {
+    const identities = [who(null), who('same')]
+    let step = 0
+    let fail = false
+    const service = new UsageService({ trae: async () => { if (fail) throw new UsageFetchError('request-failed', 'down'); return reading('1') } }, () => {}, Date.now, {}, () => [slot(async () => identities[step++] ?? who('same'))])
+    await service.readAccount('trae', 'a')
+    fail = true
+    await service.readAccount('trae', 'a')
+    // A name that was unknown and now resolves to one is not proof the slot changed hands.
+    expect(row(service)?.wallet?.balance).toBe('1')
+    expect(row(service)?.status).toBe('error')
+  })
+
+  it('drops an older reading that finishes after a newer request has begun identifying', async () => {
+    const firstStarted = defer<void>()
+    const firstResult = defer<UsageReading>()
+    const logout = defer<UsageIdentity>()
+    const seen: string[] = []
+    let step = 0
+    const service = new UsageService({
+      trae: async (_home, context) => {
+        if (context?.signedIn === false) return { signedIn: false }
+        firstStarted.resolve()
+        return firstResult.promise
+      }
+    }, (entry) => seen.push(entry.status), Date.now, {}, () => [slot(() => (step++ === 0 ? Promise.resolve(who('old')) : logout.promise))])
+    const first = service.readAccount('trae', 'a')
+    await firstStarted.promise
+    const second = service.readAccount('trae', 'a')
+    firstResult.resolve(reading('1'))
+    await first
+    const during = [...seen]
+    logout.resolve(who(null, false))
+    await second
+    expect({ during, after: seen }).toEqual({ during: [], after: ['signed-out'] })
+  })
+
+  it('leaves no token for a forgotten slot that never comes back', () => {
+    const service = new UsageService({ trae: async () => reading('1') }, () => {})
+    service.forget('trae', 'removed')
+    expect(service.revisions.has('trae/removed')).toBe(false)
+  })
+
+  it('calls a reset handler the account list has, without a usage source', async () => {
+    let calls = 0
+    const service = new UsageService({}, () => {}, Date.now, { codex: async () => { calls++; return 'reset' } })
+    expect(await service.useResetCredit('codex', 'fixture')).toBe('reset')
+    expect(calls).toBe(1)
+  })
+
+  it('waits for a single account read already started when it stops', async () => {
+    const started = defer<void>()
+    const result = defer<UsageReading>()
+    const service = new UsageService({ trae: async () => { started.resolve(); return result.promise } }, () => {}, Date.now, {}, () => [slot(async () => who('old'))])
+    const read = service.readAccount('trae', 'a')
+    await started.promise
+    let stopped = false
+    const stopping = service.stop().then(() => { stopped = true })
+    await settle()
+    const releasedWhilePending = stopped
+    result.resolve(reading('1'))
+    await Promise.all([read, stopping])
+    expect(releasedWhilePending).toBe(false)
+  })
+})
+
 describe('readableUsage', () => {
   const monthly: UsageWindow = { kind: 'monthly', model: null, usedPercent: 9, windowMinutes: 43_200, resetsAt: null }
   const entry = (agent: AgentUsage['agent'], windows: UsageWindow[]): AgentUsage => ({ agent, status: 'ok', windows, plan: null, error: null, updatedAt: 0, resetCredits: null })

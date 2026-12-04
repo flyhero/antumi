@@ -37,6 +37,7 @@ WSL 已经把这条路走通了（[WSL.md](WSL.md)）：后端包、安装、替
 ## 连接
 
 - **用系统的 `ssh`**，不自己实现 SSH：用户的 `~/.ssh/config`、ssh-agent、跳板机、known_hosts 都照常生效。「服务器」一栏填的就是 `ssh` 认得的目标（`user@host`，或 config 里的别名）。
+- **保存服务器**：连接过的服务器可以勾选「保存这台服务器」，重启应用后仍会出现在「运行位置」的下拉栏里，直接切换。保存的目标连同是否接受共享存储一起记在应用的 `backend-servers.json` 里；保存不改变当前后端。
 - 第一版只支持**不用输入密码的登录**（密钥在 ssh-agent 里，或密钥没有口令）：用 `BatchMode=yes`，有提示就直接失败并说明。没见过的主机密钥也会失败，提示用户先在终端里 `ssh` 一次。在应用内输入密码（askpass）放到以后。
 - 每条命令都加 `-T`、`RemoteCommand=none`、`ClearAllForwardings=yes`：用户 config 里给交互登录配的远程命令和端口转发不能混进来。保活用 `ServerAliveInterval=15`。
 - 除 Windows 外用 `ControlMaster`：一次握手，后面每条命令复用，套接字放在 `~/.antumi/ssh/`。问 core 在哪这类小命令因此很便宜。

@@ -54,6 +54,8 @@ Antumi 的 MCP 和用户选择的 MCP 随会话传入，不改写 TRAE 配置。
 
 - [TRAE CLI 2.0 文档](https://docs.trae.cn/cli_about-trae-code-cli-2)，其中的 [Agent Client Protocol](https://docs.trae.cn/cli_agent-client-protocol) 和 [权限与沙箱](https://docs.trae.cn/cli_permission-and-sandbox)
 
-额度的字段按 `traecli app-server generate-json-schema --out <临时目录> --experimental` 生成的 `v2/GetAccountRateLimitsResponse.json` 核对，并在本机 0.219.0 public 上实测过；0.219.0 的账号没有活跃订阅，也没有通用窗口，只用去敏夹具覆盖了这两种回答。
+额度的字段按 `traecli app-server generate-json-schema --out <临时目录> --experimental` 生成的 `v2/GetAccountRateLimitsResponse.json` 核对。在 Windows 上用已登录的本机默认账号实测了 0.219.0 public，设置和状态栏显示了余额，查询返回时启动的 CLI 主进程已退出。活跃订阅和通用窗口由去敏夹具覆盖。
+
+Windows 超时验证使用了合成进程。主进程在查询返回前已退出，派生进程在返回时仍存活，随后自行退出。macOS 和 Linux 的额度查询及进程组清理缺少真实 CLI 实测。
 
 `packages/core/src/agents/trae/fixtures/` 保存官方 0.217.0 CLI（macOS arm64，用安装脚本的 `offline-download` 下载并核对 SHA-256）经 Antumi 的 ACP driver 对本地模拟模型的通信记录：在独立的 `TRAE_HOME` 里用 `traecli.toml` 的 `[model_providers.*]` 把模型指到本地 OpenAI 兼容服务（Responses），不需要 TRAE 账号或网络。测试覆盖模式、命令审批的允许和拒绝、表单提问、计划审批后的模式同步、会话恢复与重放、未登录提示、CLI 检测和版本要求，以及关闭自带记忆时的启动参数。录制方式见 `trae-recordings.md`。

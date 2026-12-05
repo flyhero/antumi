@@ -5,6 +5,7 @@ import type { StateCreator } from 'zustand'
 import type { BackendLocationState, BackendProblem } from '../../../shared/backend-location'
 import { notStarted, sameLocation, useBackendLocation } from '../backend-location-state'
 import { setLocale } from '../i18n'
+import { usePreferences } from '../preferences'
 import { BackendLocationNotice } from './BackendLocationNotice'
 import { backendLocationOptions, BackendLocationSettings, confirmSwitch, sshLocation } from './BackendLocationSettings'
 
@@ -16,7 +17,8 @@ vi.mock('zustand', async (original) => {
   } }
 })
 const askConfirm = vi.hoisted(() => vi.fn(async () => false))
-vi.mock('../confirm-dialog', () => ({ askConfirm }))
+const askConfirmWithOption = vi.hoisted(() => vi.fn(async (): Promise<{ option: boolean } | null> => null))
+vi.mock('../confirm-dialog', () => ({ askConfirm, askConfirmWithOption }))
 
 const DISTROS = [
   { name: 'Ubuntu', version: 2 as const, isDefault: true },
@@ -33,7 +35,12 @@ const notice = (state: BackendLocationState | null) => {
   return renderToStaticMarkup(createElement(BackendLocationNotice))
 }
 
-beforeEach(() => useBackendLocation.setState(useBackendLocation.getInitialState(), true))
+beforeEach(() => {
+  useBackendLocation.setState(useBackendLocation.getInitialState(), true)
+  usePreferences.setState({ backendSwitchConfirm: true })
+  askConfirm.mockClear()
+  askConfirmWithOption.mockClear()
+})
 afterEach(() => setLocale('zh-CN'))
 
 describe('backend location settings', () => {
@@ -122,11 +129,21 @@ describe('backend location settings', () => {
   })
 
   it('asks before switching, saying the app restarts and the other place has its own data', async () => {
-    askConfirm.mockResolvedValueOnce(true)
+    askConfirmWithOption.mockResolvedValueOnce({ option: false })
     expect(await confirmSwitch({ kind: 'wsl', distro: 'Ubuntu' })).toBe(true)
+    askConfirmWithOption.mockResolvedValueOnce(null)
     expect(await confirmSwitch({ kind: 'local' })).toBe(false)
-    expect(askConfirm).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: expect.stringMatching(/^把后端换到 WSL 里的「Ubuntu」？ Antumi 会立即重启。那边有自己的一份任务、会话和设置/), confirm: '切换并重启' }))
-    expect(askConfirm).toHaveBeenNthCalledWith(2, expect.objectContaining({ message: expect.stringMatching(/^把后端换到本机？/) }))
+    expect(askConfirmWithOption).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: expect.stringMatching(/^把后端换到 WSL 里的「Ubuntu」？ Antumi 会立即重启。那边有自己的一份任务、会话和设置/), confirm: '切换并重启', option: { label: '不再提醒', checked: false } }))
+    expect(askConfirmWithOption).toHaveBeenNthCalledWith(2, expect.objectContaining({ message: expect.stringMatching(/^把后端换到本机？/) }))
+  })
+
+  it('stops asking once the user ticks 不再提醒', async () => {
+    askConfirmWithOption.mockResolvedValueOnce({ option: true })
+    expect(await confirmSwitch({ kind: 'ssh', host: 'dev@box' })).toBe(true)
+    expect(usePreferences.getState().backendSwitchConfirm).toBe(false)
+    askConfirmWithOption.mockClear()
+    expect(await confirmSwitch({ kind: 'local' })).toBe(true)
+    expect(askConfirmWithOption).not.toHaveBeenCalled()
   })
 })
 
@@ -150,6 +167,23 @@ describe('backend location on a server', () => {
     })
     expect(options.some((option) => option.value === 'saved:dev@box')).toBe(false)
     expect(options.find((option) => option.value === 'saved:other@box')).toMatchObject({ label: '服务器 other@box', description: '已保存' })
+  })
+
+  it('shows the name given to a saved server, with its destination underneath', () => {
+    const state: BackendLocationState = {
+      ...MAC,
+      servers: [{ host: 'dev@box', name: '生产机' }, { host: 'other@box', name: '测试机' }]
+    }
+    expect(backendLocationOptions(state).find((option) => option.value === 'saved:dev@box')).toMatchObject({ label: '生产机', description: 'dev@box' })
+    const chosen = { ...state, chosen: { kind: 'ssh' as const, host: 'dev@box' } }
+    expect(backendLocationOptions(chosen).find((option) => option.value === 'ssh')).toMatchObject({ label: '生产机', description: 'dev@box' })
+  })
+
+  it('offers to name the chosen server', () => {
+    const html = settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh', servers: [{ host: 'dev@box', name: '生产机' }] })
+    expect(html).toContain('>名称<')
+    expect(html).toContain('value="生产机"')
+    expect(html).toContain('填写名称会自动保存这台服务器')
   })
 
   it('offers to keep the chosen server after a restart', () => {
@@ -213,14 +247,15 @@ describe('backend location on a server', () => {
     // Moving the data to a local disk and restarting still works.
     expect(refused).toContain('重启 Antumi 再试')
     // The switch is off until the user accepts, and stays on once saved.
-    expect(refused).not.toMatch(/role="switch"[^>]*checked/)
-    expect(settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box', allowSharedStorage: true }, running: 'ssh' })).toMatch(/role="switch"[^>]*checked/)
+    const sharedSwitch = (html: string) => html.slice(html.indexOf('允许共享数据目录')).match(/role="switch"[^>]*checked/)
+    expect(sharedSwitch(refused)).toBeNull()
+    expect(sharedSwitch(settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box', allowSharedStorage: true }, running: 'ssh' }))).not.toBeNull()
   })
 
   it('asks before moving to a server', async () => {
-    askConfirm.mockResolvedValueOnce(true)
+    askConfirmWithOption.mockResolvedValueOnce({ option: false })
     expect(await confirmSwitch({ kind: 'ssh', host: 'dev@box' })).toBe(true)
-    expect(askConfirm).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringMatching(/^把后端换到服务器「dev@box」？ Antumi 会立即重启。/) }))
+    expect(askConfirmWithOption).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringMatching(/^把后端换到服务器「dev@box」？ Antumi 会立即重启。/) }))
   })
 })
 
@@ -244,5 +279,6 @@ describe('backend location notice', () => {
 
   it('names the server when the one there did not start', () => {
     expect(notice(sshFailed({ kind: 'ssh-unreachable', detail: '' }))).toContain('服务器「dev@box」上的后端没能启动，现在显示的是本机的任务和会话。')
+    expect(notice({ ...sshFailed({ kind: 'ssh-unreachable', detail: '' }), servers: [{ host: 'dev@box', name: '生产机' }] })).toContain('服务器「生产机」上的后端没能启动，现在显示的是本机的任务和会话。')
   })
 })

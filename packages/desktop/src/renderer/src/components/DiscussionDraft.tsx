@@ -1,19 +1,19 @@
 import { useDiscussionAttachments } from './DiscussionAttachments'
 import { localized, t, tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
-import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_ROUNDS, MIN_DISCUSSION_MEMBERS, type AgentKind, type Discussion, type DiscussionFormat } from '@antumi/protocol'
-import { resolveModel, useAgentCatalog } from '../agent-models'
-import { closeConversationDraft, selectDiscussion, useCore, useDiscussionFormatsSupported, useDiscussionModelProvidersSupported, useDiscussionRequirementsSupported, type DraftCarry } from '../core-store'
+import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_ROUNDS, MIN_DISCUSSION_MEMBERS, type AgentKind, type Discussion, type DiscussionFormat, type DiscussionPreset } from '@antumi/protocol'
+import { useAgentCatalog } from '../agent-models'
+import { closeConversationDraft, openDiscussionPresets, selectDiscussion, useCore, useDiscussionFormatsSupported, useDiscussionModelProvidersSupported, useDiscussionPresetsSupported, useDiscussionRequirementsSupported, type DraftCarry } from '../core-store'
 import { composerDraft } from '../composer-drafts'
-import { createDiscussion, defaultMemberName, loadDiscussionPosts } from '../discussions'
+import { createDiscussion, defaultMemberName, discussionPresetDraftSettings, loadDiscussionPosts } from '../discussions'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { useShortcutLabel } from '../keyboard-shortcuts'
-import { effortLabel } from './ChatOptionsBar'
-import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
+import { ChatPicker } from './ChatPicker'
 import { sendsMessage } from './ChatComposer'
+import { DiscussionMemberModelPicker } from './DiscussionMemberModelPicker'
 import { AgentIcon, ChevronDownIcon, CloseIcon, EnterIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
 import { DiscussionRequirements } from './DiscussionRequirements'
@@ -47,8 +47,7 @@ function MemberRow({ member, index, agents, providersSupported, chair, author, b
 }) {
   const providers = useCore((state) => state.modelProviders)
   const provider = providersSupported ? providerFor(providers, member.modelProvider, member.agent) : null
-  const catalog = useAgentCatalog(member.agent, true, provider, member.modelProvider)
-  const { model, effort } = resolveModel(catalog, { model: member.model, effort: member.effort })
+  const catalog = useAgentCatalog(member.agent, true, provider, providersSupported ? member.modelProvider : undefined)
   const shownName = member.name ?? defaultMemberName(member.agent, member.model ?? null)
   return (
     <li className="discussion-draft-member" data-provider={providersSupported || undefined}>
@@ -74,21 +73,14 @@ function MemberRow({ member, index, agents, providersSupported, chair, author, b
           />
         </span>
       )}
-      {!catalog && <span className="chat-options-note muted">{catalog === undefined ? t('AgentModelPicker.loadingModels') : t('ChatPicker.defaultModel')}</span>}
-      {catalog && (
-        <ChatModelPicker
-          align="start"
-          models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
-          model={model?.id ?? null}
-          effort={effort ?? null}
-          disabled={busy}
-          onModel={(value) => {
-            const next = catalog.models.find((each) => each.id === value)
-            if (next) onChange({ ...member, model: next.id, effort: member.effort && next.efforts.includes(member.effort) ? member.effort : undefined })
-          }}
-          onEffort={(value) => onChange({ ...member, effort: value })}
-        />
-      )}
+      <DiscussionMemberModelPicker
+        member={member}
+        catalog={catalog}
+        provider={provider}
+        providersSupported={providersSupported}
+        disabled={busy}
+        onChange={onChange}
+      />
       <input
         className="discussion-draft-name"
         aria-label={t('DiscussionDraft.memberSNameUsedToMentionThem', { value1: index + 1 })}
@@ -150,22 +142,67 @@ function settingsFrom(from: Discussion): Settings {
   }
 }
 
+export type DiscussionDraftPresetState = {
+  topic: string
+  projectPaths: string[]
+  appliedPreset: DiscussionPreset | null
+  choice: FormatChoice
+  members: Draft[]
+  chair: number
+  roundsPicked: number | null
+  anonymous: boolean
+  requirements: string
+}
+
+// Switching or clearing a saved config in an open draft updates only the preset-owned lineup and
+// discussion settings, keeping the user's current topic and selected projects intact.
+export function applyPresetChoiceToDraft(
+  state: DiscussionDraftPresetState,
+  value: string,
+  presets: readonly DiscussionPreset[],
+  recommendedFormat: DiscussionFormat,
+  available: readonly DiscussionFormat[]
+): { next: DiscussionDraftPresetState; nextShownFormat?: DiscussionFormat } {
+  if (!value) {
+    return { next: { ...state, appliedPreset: null } }
+  }
+  const picked = presets.find((item) => item.id === value)
+  if (!picked) return { next: state }
+  const next = discussionPresetDraftSettings(picked)
+  return {
+    nextShownFormat: chosenFormat(next.choice, recommendedFormat, available),
+    next: {
+      ...state,
+      appliedPreset: picked,
+      choice: next.choice,
+      members: next.members,
+      chair: next.chair,
+      roundsPicked: next.rounds,
+      anonymous: next.anonymous,
+      requirements: next.requirements
+    }
+  }
+}
+
 // The new page set to a group chat: the topic is written where a first message would be, the
 // projects sit above it, and the members and options are in the middle. One begun from another
 // group starts with its members, projects and options, for a topic of its own.
-export function DiscussionDraft({ from }: { from: Discussion | null }) {
+export function DiscussionDraft({ from, preset = null }: { from: Discussion | null; preset?: DiscussionPreset | null }) {
   const installed = useInstalledAgents()
   const sendKey = useShortcutLabel('send-message')
   const width = usePreferences((p) => p.chatWidth)
   const typeface = useChatTypeface()
   const requirementsSupported = useDiscussionRequirementsSupported()
   const providersSupported = useDiscussionModelProvidersSupported()
+  const presetsSupported = useDiscussionPresetsSupported()
+  const savedPresets = useCore((s) => s.discussionPresets)
   // From one agent's draft: what was written, its projects, and its agent as the first member.
   const [carry] = useState(() => useCore.getState().conversationDraftCarry)
   const requested = useCore((s) => s.conversationDraftProjects)
+  const [appliedPreset, setAppliedPreset] = useState<DiscussionPreset | null>(() => (from ? null : preset))
   // Going on from what a group chat produced, the format asked for comes along.
   const [settings] = useState<Settings>(() => {
-    const base = from ? settingsFrom(from) : kept ?? {
+    const base = from ? settingsFrom(from) : preset ? discussionPresetDraftSettings(preset) : kept ?? {
       choice: 'auto', members: membersFor(installed, providersSupported ? carry : carry && { ...carry, modelProvider: null }), chair: 0, rounds: null, anonymous: false, requirements: DEFAULT_DISCUSSION_REQUIREMENTS
     }
     return carry?.format ? { ...base, choice: carry.format, rounds: null } : base
@@ -182,7 +219,7 @@ export function DiscussionDraft({ from }: { from: Discussion | null }) {
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const voice = useVoiceInput({ textarea: topicInput, setText: setTopic, disabled: busy, resetKey: from?.id ?? 'new-discussion' })
-  useEffect(() => { if (!from) kept = { choice, members, chair, rounds: roundsPicked, anonymous, requirements } }, [from, choice, members, chair, roundsPicked, anonymous, requirements])
+  useEffect(() => { if (!from && !appliedPreset) kept = { choice, members, chair, rounds: roundsPicked, anonymous, requirements } }, [from, appliedPreset, choice, members, chair, roundsPicked, anonymous, requirements])
   const formatsSupported = useDiscussionFormatsSupported()
   const available: readonly DiscussionFormat[] = formatsSupported ? ['roundtable', 'review', 'research'] : ['roundtable']
   // Auto follows what is written: the rule's guess at once, then a member agent's small model's
@@ -201,6 +238,24 @@ export function DiscussionDraft({ from }: { from: Discussion | null }) {
     if (shownFormat.current !== format) setRoundsPicked(null)
     shownFormat.current = format
   }, [format])
+  const sortedPresets = [...savedPresets].sort((a, b) => b.updatedAt - a.updatedAt)
+  const selectPreset = (value: string) => {
+    const { next, nextShownFormat } = applyPresetChoiceToDraft(
+      { topic, projectPaths, appliedPreset, choice, members, chair, roundsPicked, anonymous, requirements },
+      value,
+      sortedPresets,
+      recommended.format,
+      available
+    )
+    if (nextShownFormat) shownFormat.current = nextShownFormat
+    setAppliedPreset(next.appliedPreset)
+    setChoice(next.choice)
+    setMembers(next.members)
+    setChair(next.chair)
+    setRoundsPicked(next.roundsPicked)
+    setAnonymous(next.anonymous)
+    setRequirements(next.requirements)
+  }
   const rounds = roundsPicked ?? defaultRounds(format)
   const turns = discussionTurns(format, members.length, rounds)
   // A debate also sets who argues which side and who judges; the stances stay the user's to change.
@@ -272,7 +327,35 @@ export function DiscussionDraft({ from }: { from: Discussion | null }) {
           <div className="chat-list chat-draft">
             <div className="chat-draft-start discussion-draft-start">
               <DraftModeSwitch mode="group" carry={toSingle} disabled={busy} />
-              {from && <p className="discussion-draft-from">{tr('DiscussionDraft.reuseMembersProjectsAndSettingsFromEachMember', { value1: from.title })}</p>}
+              {presetsSupported && (
+                <div className="discussion-draft-preset">
+                  <span className="discussion-draft-format-label">{t('DiscussionDraft.presetLabel')}</span>
+                  {sortedPresets.length > 0 && (
+                    <ChatPicker
+                      label={t('DiscussionDraft.presetLabel')}
+                      value={appliedPreset?.id ?? ''}
+                      placeholder={appliedPreset?.name ?? t('DiscussionDraft.presetPlaceholder')}
+                      placement="below"
+                      disabled={busy}
+                      options={[
+                        { value: '', label: t('DiscussionDraft.presetCustom') },
+                        ...sortedPresets.map((item) => ({
+                          value: item.id,
+                          label: item.name,
+                          description: item.description || t('DiscussionPresets.metaSummary', { count: item.members.length, format: DISCUSSION_FORMATS[item.format].label })
+                        }))
+                      ]}
+                      onChange={selectPreset}
+                    />
+                  )}
+                  <button type="button" className="link-button" disabled={busy} onClick={openDiscussionPresets}>
+                    {t('DiscussionDraft.managePresets')}
+                  </button>
+                </div>
+              )}
+              {appliedPreset
+                ? <p className="discussion-draft-from">{t('DiscussionDraft.presetApplied', { name: appliedPreset.name })}</p>
+                : from && <p className="discussion-draft-from">{tr('DiscussionDraft.reuseMembersProjectsAndSettingsFromEachMember', { value1: from.title })}</p>}
               <div className="discussion-draft-format">
                 {formatsSupported && (
                   <>

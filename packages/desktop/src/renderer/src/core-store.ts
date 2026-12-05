@@ -50,6 +50,7 @@ import {
   type ScheduledRun,
   type Discussion,
   type DiscussionFormat,
+  type DiscussionPreset,
   type Squad,
   type SquadRun,
   type SquadPlanRef,
@@ -141,7 +142,7 @@ export type CoreState = {
   // Why core's latest listing of an agent's memory failed, for where it is shown to say and to ask
   // again; gone once one is asked for.
   agentMemoryProblems: Record<string, string>
-  agentProfilesTab: 'profiles' | 'squads'
+  agentProfilesTab: 'profiles' | 'squads' | 'discussions'
   draftProfileId: string | null
   squads: Record<string, Squad>
   squadRuns: Record<string, SquadRun>
@@ -150,6 +151,7 @@ export type CoreState = {
   squadLaunch: boolean
   squadPlan: SquadPlanRef | null
   discussions: Record<string, Discussion>
+  discussionPresets: DiscussionPreset[]
   selectedDiscussionId: string | null
   // The plugin page the plugin section shows.
   pluginPage: PluginPageRef | null
@@ -157,6 +159,10 @@ export type CoreState = {
   plugins: PluginInfo[] | null
   // The group a new group chat copies, if any: a new object each time, so the page starts over.
   discussionDraftFrom: { discussion: Discussion } | null
+  // The saved preset a new group chat starts from, if any: a new object each time, so the page starts over.
+  discussionDraftPreset: { key: string; preset: DiscussionPreset } | null
+  // The existing group chat currently open in the Save as Config modal; null when closed.
+  saveDiscussionPresetTarget: Discussion | null
   // The projects the new-conversation page was last asked to start with; a new object each time, so
   // asking again applies again.
   conversationDraftProjects: { paths: readonly string[] } | null
@@ -313,10 +319,13 @@ export const useCore = create<CoreState>()(() => ({
   squadLaunch: false,
   squadPlan: null,
   discussions: {},
+  discussionPresets: [],
   selectedDiscussionId: null,
   pluginPage: null,
   plugins: null,
   discussionDraftFrom: null,
+  discussionDraftPreset: null,
+  saveDiscussionPresetTarget: null,
   conversationDraftMode: 'single',
   conversationDraftCarry: null,
   taskMemberConversationId: null,
@@ -969,7 +978,7 @@ export type DraftIssue = { provider: string; instance: string; key: string; titl
 // `projects`: what the page starts with, as from a project's group; without, it starts with none.
 // `issue`: the inbox issue the conversation is opened to look into.
 export function openConversationDraft(projects?: readonly string[], issue: DraftIssue | null = null, from: CoreState['conversationDraftFrom'] = null, profileId: string | null = null): void {
-  useCore.setState((s) => ({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftMode: 'single', conversationDraftCarry: null, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, draftProfileId: reusableAgentProfile(s.agentProfiles, profileId ?? from?.configuration.profileId, from?.configuration.agent)?.id ?? null }))
+  useCore.setState((s) => ({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftMode: 'single', conversationDraftCarry: null, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, discussionDraftPreset: null, draftProfileId: reusableAgentProfile(s.agentProfiles, profileId ?? from?.configuration.profileId, from?.configuration.agent)?.id ?? null }))
 }
 
 export function reusableAgentProfile(profiles: Readonly<Record<string, AgentProfile>>, profileId: string | null | undefined, agent?: AgentKind): AgentProfile | null {
@@ -993,7 +1002,7 @@ export type DraftCarry = { text: string; projects: readonly string[]; agent: Age
 
 // The new page switching between one agent and a group chat, taking along what was written.
 export function switchDraftMode(mode: DraftMode, carry: DraftCarry): void {
-  useCore.setState({ conversationDraftMode: mode, conversationDraftCarry: { ...carry, projects: [...carry.projects] }, discussionDraftFrom: null })
+  useCore.setState({ conversationDraftMode: mode, conversationDraftCarry: { ...carry, projects: [...carry.projects] }, discussionDraftFrom: null, discussionDraftPreset: null })
 }
 
 export function useSourceInvestigateSupported(): boolean {
@@ -1008,6 +1017,10 @@ const PAGES_CLOSED = { settingsOpen: false, worktreesOpen: false, routinesOpen: 
 
 export function selectSquad(id: string | null, draft = false): void {
   useCore.setState({ section: 'squads', agentProfilesTab: 'squads', selectedSquadId: id, squadDraft: draft, ...PAGES_CLOSED })
+}
+
+export function openDiscussionPresets(): void {
+  useCore.setState({ section: 'squads', agentProfilesTab: 'discussions', selectedSquadId: null, squadDraft: false, ...PAGES_CLOSED })
 }
 
 // A plugin's page, full size in the main pane. Whatever else is selected stays so, for leaving it.
@@ -1050,12 +1063,30 @@ export function openDiscussionDraftWith(from: Discussion, text: string, format?:
 
 // The new page, set to a group chat. from: a group whose members, projects and options it starts with.
 export function openDiscussionDraft(from?: Discussion): void {
-  useCore.setState({ selectedConversationId: null, selectedDiscussionId: null, section: 'conversations', conversationDraft: true, conversationDraftMode: 'group', conversationDraftCarry: null, conversationDraftIssue: null, conversationDraftFrom: null, discussionDraftFrom: from ? { discussion: from } : null, draftProfileId: null, ...PAGES_CLOSED })
+  useCore.setState({ selectedConversationId: null, selectedDiscussionId: null, section: 'conversations', conversationDraft: true, conversationDraftMode: 'group', conversationDraftCarry: null, conversationDraftProjects: null, conversationDraftIssue: null, conversationDraftFrom: null, discussionDraftFrom: from ? { discussion: from } : null, discussionDraftPreset: null, draftProfileId: null, ...PAGES_CLOSED })
+}
+
+// Opens a fresh group chat draft prefilled from a saved config. Topic and projects stay per-session.
+export function openDiscussionDraftPreset(preset: DiscussionPreset): void {
+  useCore.setState({ selectedConversationId: null, selectedDiscussionId: null, section: 'conversations', conversationDraft: true, conversationDraftMode: 'group', conversationDraftCarry: null, conversationDraftProjects: null, conversationDraftIssue: null, conversationDraftFrom: null, discussionDraftFrom: null, discussionDraftPreset: { key: crypto.randomUUID(), preset }, draftProfileId: null, ...PAGES_CLOSED })
+}
+
+export function openSaveDiscussionPreset(discussion: Discussion): void {
+  useCore.setState({ saveDiscussionPresetTarget: discussion })
+}
+
+export function closeSaveDiscussionPreset(): void {
+  useCore.setState({ saveDiscussionPresetTarget: null })
 }
 
 // Whether core runs group chats (discussions.*).
 export function useDiscussionsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussions') ?? false)
+}
+
+// Whether core saves and lists reusable group chat configs (discussionPresets.*).
+export function useDiscussionPresetsSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('discussion-presets') ?? false)
 }
 
 // Whether core runs group chats as other than a round table: a review (Discussion.format).
@@ -1913,6 +1944,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         const runChanges = new Map<string, SquadRun | null>()
         const squadChanges = new Map<string, Squad | null>()
         const profileChanges = new Map<string, AgentProfile | null>()
+        let changedPresets: DiscussionPreset[] | null = null
         if (withPetContext) rpc.on('agentProfiles.changed', ({ profile }) => {
           if (!initialized) profileChanges.set(profile.id, profile)
           useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [profile.id]: profile } }))
@@ -2037,8 +2069,16 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           saveDiscussionComposerDraft(id, EMPTY_DISCUSSION_DRAFT)
           useCore.setState((s) => {
             const { [id]: _removed, ...discussions } = s.discussions
-            return { discussions, selectedDiscussionId: s.selectedDiscussionId === id ? null : s.selectedDiscussionId }
+            return {
+              discussions,
+              selectedDiscussionId: s.selectedDiscussionId === id ? null : s.selectedDiscussionId,
+              saveDiscussionPresetTarget: s.saveDiscussionPresetTarget?.id === id ? null : s.saveDiscussionPresetTarget
+            }
           })
+        })
+        if (full && rpc.features.includes('discussion-presets')) rpc.on('discussionPresets.changed', ({ presets }) => {
+          if (!initialized) changedPresets = presets
+          useCore.setState({ discussionPresets: presets })
         })
         if (full) rpc.on('discussions.posts', ({ discussionId, posts }) => receiveDiscussionPosts(discussionId, posts))
         if (full) rpc.on('todos.changed', ({ conversationId, groups }) => receiveTodos(conversationId, groups))
@@ -2084,6 +2124,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         const agentProfiles = withPetContext && rpc.features.includes('agent-profiles') ? await rpc.call('agentProfiles.list', {}) : []
         const squads = full && rpc.features.includes('squads') ? await rpc.call('squads.list', {}) : []
         const discussions = full && rpc.features.includes('discussions') ? await rpc.call('discussions.list', {}).catch(() => []) : []
+        const discussionPresets = full && rpc.features.includes('discussion-presets') ? await rpc.call('discussionPresets.list', {}).catch(() => []) : []
         if (full && rpc.features.includes('chat-commands')) void rpc.call('chatCommands.list', {}).then((chatCommands) => useCore.setState({ chatCommands })).catch(() => {})
         if (full && rpc.features.includes('skills-library')) void rpc.call('skills.list', {}).then((skillRepos) => useCore.setState({ skillRepos })).catch(() => {})
         if (full && rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
@@ -2104,6 +2145,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           squads: replaySummaryChanges(squads, squadChanges),
           squadRuns: replaySummaryChanges(activeSquadRuns, runChanges),
           discussions: replaySummaryChanges(discussions, discussionChanges),
+          discussionPresets: changedPresets ?? discussionPresets,
           attentionSummaryMode: attentionSummaryMode(rpc),
           attentionSummaryLoading: false,
           attentionSummaryError: summaryError,

@@ -586,7 +586,9 @@ export const MIGRATIONS = [
   `ALTER TABLE routines ADD COLUMN conversation_mode TEXT NOT NULL DEFAULT 'new';
    ALTER TABLE routines ADD COLUMN conversation_id TEXT;
    ALTER TABLE scheduled_runs ADD COLUMN result TEXT;
-   CREATE INDEX scheduled_runs_routine_chat ON scheduled_runs(conversation_id) WHERE routine_id IS NOT NULL;`
+   CREATE INDEX scheduled_runs_routine_chat ON scheduled_runs(conversation_id) WHERE routine_id IS NOT NULL;`,
+  // Reusable named group chat configurations (#257).
+  `CREATE TABLE discussion_presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);`
 ]
 
 

@@ -11233,6 +11233,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .discussion-draft-start > .chat-draft-mode,
 .discussion-draft-start > .chat-draft-hint { align-self: center; text-align: center; }
 .discussion-draft-start p { margin: 0; }
+.discussion-draft-preset { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
 .discussion-draft-format { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
 .discussion-draft-format-label { color: var(--text-muted); font-size: 13px; }
 .discussion-draft-format-flow { font-size: 12px; }
@@ -11281,6 +11282,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .discussion-draft-member { display: grid; grid-template-columns: 20px minmax(96px, 132px) minmax(96px, 140px) minmax(100px, 150px) minmax(120px, 1fr) auto 24px; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .discussion-draft-member[data-provider] { grid-template-columns: 20px minmax(90px, 120px) minmax(100px, 132px) minmax(100px, 140px) minmax(100px, 140px) minmax(120px, 1fr) auto 24px; }
 .discussion-draft-member > .chat-picker { justify-self: start; max-width: 100%; }
+.discussion-draft-member > .chat-options-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .discussion-draft-provider { min-width: 0; }
 .discussion-draft-provider > .chat-picker { max-width: 100%; }
 .discussion-draft-member-head { padding-block: 0; border-color: transparent; font-size: 12px; color: var(--text-muted); }

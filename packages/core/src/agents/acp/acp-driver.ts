@@ -1654,6 +1654,7 @@ export class AcpDriver implements ChatDriver {
     const model = this.config.find((entry) => entry.category === 'model')?.currentValue ?? null
     if (this.turn) {
       this.settledTurns.set(this.turn.ref, { usage: tokens, mainCostUsd, extraCostUsd, model })
+      // Pinned entries correspond to in-flight abandoned review forks (bounded by MAX_PENDING_CLEANUPS <= 32).
       if (this.settledTurns.size > 32) {
         for (const key of this.settledTurns.keys()) {
           if (this.settledTurns.size <= 32) break

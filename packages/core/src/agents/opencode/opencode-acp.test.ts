@@ -868,7 +868,146 @@ describe('OpenCode over ACP', () => {
     expect(driver.activity()).toBe('idle')
     expect(driver.queuedToSend()).toMatchObject({ text: '第 1 轮上限后的带图消息', ref: 'max-img-ref' })
     const plainAfterMax = driver.send('第 1 轮上限后的带图消息', [fakeImg])
-    expect(JSON.stringify(plainAfterMax.wire)).not.toContain('Continuing autonomous /goal execution.')
+    expect(JSON.stringify(plainAfterMax.wire)).not.toContain('Continue working toward the active goal.')
+    expect(Request.parse(plainAfterMax.wire)).toMatchObject({
+      method: 'session/prompt',
+      params: {
+        sessionId: 'ses_1',
+        prompt: [
+          { type: 'text', text: expect.stringMatching(/第 1 轮上限后的带图消息$/) },
+          { type: 'image', mimeType: 'image/png', data: Buffer.from('img').toString('base64') }
+        ]
+      }
+    })
+  })
+
+  it('guards providerModels allowlist & fork config drift, preserves text+image batch steers, replays maxRounds send() deterministically, credits unresponded & incremental usage_update costs, and preserves stalls across /compact', () => {
+    const providerModels = [{ id: 'vendor/a', label: 'Vendor A', description: null, efforts: [], isDefault: true }]
+    const makeBothModels = (model: string, mode: string) => [
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'build' }, { value: 'antumi-readonly', name: 'antumi-readonly' }] },
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'A' }, { value: 'vendor/b', name: 'B' }] }
+    ]
+    const pDriver = new OpenCodeAcp('stage', { ...OPTIONS, providerModels })
+    due(pDriver)
+    receive(pDriver, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(pDriver)
+    receive(pDriver, { id: 'opencode-auth', result: {} })
+    due(pDriver)
+    // Main session updates to disallowed 'vendor/b' (not in providerModels): review fork must be rejected & deleted!
+    receive(pDriver, { id: 'opencode-session', result: { sessionId: 'ses_p', configOptions: makeBothModels('vendor/b', 'build') } })
+    const ps1 = pDriver.send('/goal disallowed model test')
+    pDriver.apply({ dir: 'out', at: 1, frame: ps1.logged, ref: 'p-1' })
+    receive(pDriver, { id: Request.parse(ps1.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    const [pFork1] = due(pDriver)
+    receive(pDriver, { id: pFork1!.id, result: { sessionId: 'ses_disallowed', configOptions: makeBothModels('vendor/b', 'antumi-readonly') } }, 3)
+    const [pDel1] = due(pDriver)
+    expect(pDel1).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_disallowed' } })
+    receive(pDriver, { id: pDel1!.id, result: {} }, 4)
+    expect(pDriver.activity()).toBe('idle')
+
+    // Fork session/update drifting mode from antumi-readonly -> build before due() sends judge pauses & deletes fork!
+    const records: Parameters<OpenCodeAcp['apply']>[0][] = []
+    const base = new OpenCodeAcp('stage', OPTIONS)
+    const rawApply = base.apply.bind(base)
+    base.apply = (rec) => { records.push(rec); rawApply(rec) }
+    const driver = opened(OPTIONS, { ...INITIALIZED, _meta: { steering: { supported: true } } }, base)
+
+    const d1 = driver.send('/goal drift & batch & cost & stalls')
+    driver.apply({ dir: 'out', at: 5, frame: d1.logged, ref: 'd-1' })
+    receive(driver, { id: Request.parse(d1.logged).id, result: { stopReason: 'end_turn' } }, 6)
+    const [fDrift] = due(driver)
+    receive(driver, { id: fDrift!.id, result: { sessionId: 'ses_drift', configOptions: config(undefined, 'antumi-readonly') } }, 7)
+    // Before due() is called to emit judge, fork emits current_mode_update -> 'build'!
+    receive(driver, { method: 'session/update', params: { sessionId: 'ses_drift', update: { sessionUpdate: 'current_mode_update', currentModeId: 'build' } } }, 7)
+    const afterDrift = due(driver)
+    expect(afterDrift).toEqual([expect.objectContaining({ method: 'session/delete', params: { sessionId: 'ses_drift' } })])
+    receive(driver, { id: afterDrift[0]!.id, result: {} }, 8)
+    expect(driver.activity()).toBe('idle')
+
+    // Same-batch text steer + image steer: text steer runs in continue, image steer queues without wiping continue!
+    // Also test round-steer arriving while fork is still in-flight (Claude NB-5) & bare /goal status steer!
+    const d2 = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 9, frame: d2.logged, ref: 'd-2' })
+    receive(driver, { id: Request.parse(d2.logged).id, result: { stopReason: 'end_turn' } }, 10)
+    const [fInFlight] = due(driver)
+    // Bare /goal status steer prints status locally without wrapping as LLM prompt or changing rounds!
+    const statusSteer = driver.steer('/goal')
+    driver.apply({ dir: 'out', at: 11, frame: statusSteer.logged, ref: 'st-status' })
+    receive(driver, { id: Request.parse(statusSteer.logged).id, result: {} }, 11)
+    expect(items(driver, 'assistant').at(-1)?.text).toContain('当前目标（进行中）：drift & batch & cost & stalls')
+
+    const textFirst = driver.steer('先发文本')
+    driver.apply({ dir: 'out', at: 12, frame: textFirst.logged, ref: 'st-txt' })
+    const fakeImg = { id: 'att_b', width: 4, height: 4, mime: 'image/png' as const, path: '/tmp/b.png', read: () => Buffer.from('b') }
+    const imgSecond = driver.steer('同批后发图片', [fakeImg])
+    driver.apply({ dir: 'out', at: 12, frame: imgSecond.logged, ref: 'st-img', images: [{ id: 'att_b', width: 4, height: 4 }] })
+    receive(driver, { id: Request.parse(textFirst.logged).id, result: {} }, 13)
+    receive(driver, { id: Request.parse(imgSecond.logged).id, result: {} }, 13)
+    // Late fork response arrives after round-steer already staged continue -> orphan fork deleted, continue intact!
+    receive(driver, { id: fInFlight!.id, result: { sessionId: 'ses_orphan_inflight', configOptions: config(undefined, 'antumi-readonly') } }, 14)
+    const batchFrames = due(driver)
+    expect(batchFrames).toContainEqual(expect.objectContaining({ method: 'session/delete', params: { sessionId: 'ses_orphan_inflight' } }))
+    const contText = batchFrames.find((f) => f.method === 'session/prompt')
+    expect(z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(contText!.params).prompt[0]?.text).toContain('先发文本')
+    receive(driver, { id: batchFrames.find((f) => f.method === 'session/delete')!.id, result: {} }, 15)
+    expect(driver.queuedToSend()).toBeNull()
+
+    // Cost delta without PromptResponse ($0.10) + trailing usage_update ($0.20) + stalls preservation across /compact!
+    // Round finishes WITHOUT tools -> judge says "continue" ("need tests") -> stalls becomes 1!
+    receive(driver, { id: contText!.id, result: { stopReason: 'end_turn' } }, 16)
+    const [fStall1] = due(driver)
+    receive(driver, { id: fStall1!.id, result: { sessionId: 'ses_stall_1', configOptions: config(undefined, 'antumi-readonly') } }, 17)
+    const [jStall1] = due(driver)
+    receive(driver, { method: 'session/update', params: { sessionId: 'ses_stall_1', update: { sessionUpdate: 'usage_update', used: 50, size: 200000, cost: { amount: 0.1, currency: 'USD' } } } }, 18)
+    receive(driver, { method: 'session/update', params: { sessionId: 'ses_stall_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"continue","reason":"need tests"}' } } } }, 18)
+    receive(driver, { id: jStall1!.id, result: { stopReason: 'end_turn' } }, 19)
+    // Trailing cumulative usage_update ($0.20) arrives AFTER jStall1 PromptResponse -> adds +$0.10 delta!
+    receive(driver, { method: 'session/update', params: { sessionId: 'ses_stall_1', update: { sessionUpdate: 'usage_update', used: 60, size: 200000, cost: { amount: 0.2, currency: 'USD' } } } }, 19)
+    const stall1Frames = due(driver)
+    receive(driver, { id: stall1Frames.find((f) => f.method === 'session/delete')!.id, result: {} }, 20)
+    const contAfterStall1 = stall1Frames.find((f) => f.method === 'session/prompt')!
+    receive(driver, { id: contAfterStall1.id, result: { stopReason: 'end_turn' } }, 21)
+
+    // Steer /compact during review boundary, then judge repeats SAME "need tests" -> stalls stays 1 (NOT bumped to 2)!
+    const [fBeforeCompact] = due(driver)
+    receive(driver, { id: fBeforeCompact!.id, result: { sessionId: 'ses_unanswered_cost', configOptions: config(undefined, 'antumi-readonly') } }, 22)
+    due(driver) // emits judge on ses_unanswered_cost (which will send $0.10 usage_update and NEVER answer PromptResponse!)
+    receive(driver, { method: 'session/update', params: { sessionId: 'ses_unanswered_cost', update: { sessionUpdate: 'usage_update', used: 40, size: 200000, cost: { amount: 0.1, currency: 'USD' } } } }, 23)
+    const cmpSteer = driver.steer('/compact')
+    driver.apply({ dir: 'out', at: 24, frame: cmpSteer.logged, ref: 'cmp-st' })
+    receive(driver, { id: Request.parse(cmpSteer.logged).id, result: {} }, 24)
+    const cmpOut = due(driver)
+    receive(driver, { id: cmpOut.find((f) => f.method === 'session/delete')!.id, result: {} }, 25)
+    receive(driver, { id: cmpOut.find((f) => f.method === 'session/prompt')!.id, result: { stopReason: 'end_turn' } }, 26)
+    const [fAfterCompact] = due(driver)
+    receive(driver, { id: fAfterCompact!.id, result: { sessionId: 'ses_after_cmp', configOptions: config(undefined, 'antumi-readonly') } }, 27)
+    const [jAfterCompact] = due(driver)
+    receive(driver, { method: 'session/update', params: { sessionId: 'ses_after_cmp', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"continue","reason":"need tests"}' } } } }, 28)
+    receive(driver, { id: jAfterCompact!.id, result: { stopReason: 'end_turn' } }, 29)
+    // Verify stalls stayed 1 (if it had bumped to 2 and one more stall hit 3, it would pause early): check /goal status!
+    const pauseSteer = driver.steer('/goal pause')
+    driver.apply({ dir: 'out', at: 30, frame: pauseSteer.logged, ref: 'p-st' })
+    receive(driver, { id: Request.parse(pauseSteer.logged).id, result: {} }, 30)
+    const [delAfterCmp] = due(driver)
+    receive(driver, { id: delAfterCmp!.id, result: {} }, 31)
+    expect(driver.queuedToSend()).toMatchObject({ text: '同批后发图片', ref: 'st-img' })
+    driver.apply({ dir: 'queue', at: 31, ref: 'st-img', text: null })
+    expect(driver.items.get('turn:d-2')).toMatchObject({ state: 'completed', metering: { reportedCostUsd: 0.3 } })
+    expect(z.object({ stalls: z.number() }).parse(driver.sessionState()).stalls).toBe(1)
+
+    // Idle send() at maxRounds logs max-rounds-plain _meta so ChatLog replay deterministically pauses without forking!
+    driver.apply({ dir: 'driver', at: 32, state: { id: 'goal:rep', objective: '回放触顶', status: 'active', rounds: 1, maxRounds: 1, stalls: 0 } })
+    const overMaxSend = driver.send('触顶后的普通消息')
+    driver.apply({ dir: 'out', at: 33, frame: overMaxSend.logged, ref: 'rep-max' })
+    receive(driver, { id: Request.parse(overMaxSend.logged).id, result: { stopReason: 'end_turn' } }, 34)
+    expect(driver.activity()).toBe('idle')
+    expect(driver.due()).toEqual([])
+
+    const replayed = new OpenCodeAcp('stage', OPTIONS)
+    for (const rec of records) replayed.apply(rec)
+    expect(replayed.activity()).toBe('idle')
+    expect(replayed.due()).toEqual([])
+    expect(replayed.sessionState()).toEqual(driver.sessionState())
   })
 })
 

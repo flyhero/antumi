@@ -2127,38 +2127,37 @@ describe('OpenCode over ACP', () => {
     expect(mJudgePrompt).toContain('EVIDENCE_ONLY_FIELD')
     expect(mJudgePrompt).toContain('"passed":7')
 
-    // 5. Round 14 regressions:
-    //    (a) Cross-stage /goal resume never matches an earlier stage's opencode-prompt-1 even when the new stage prompt fails before saving:
-    const stageA = new OpenCodeAcp('stage-alpha', { ...OPTIONS, providerModels })
+    // 5. Round 14/15 regressions:
+    //    (a) Cross-stage /goal resume where BOTH stages send exact RPC ID opencode-prompt-1 never matches the earlier stage's message:
+    const stageA = new OpenCodeAcp('stage-alpha', { ...OPTIONS, resume: 'ses_cross_stage', providerModels })
+    stageA.apply({ dir: 'driver', at: 0, state: { id: 'goal:cross', objective: '跨阶段唯一定位', status: 'paused', rounds: 0, maxRounds: 50, stalls: 0 } })
     due(stageA)
-    receive(stageA, { id: 'opencode-init', result: INITIALIZED })
+    receive(stageA, { id: 'opencode-init', result: INITIALIZED }, 1)
     due(stageA)
-    receive(stageA, { id: 'opencode-auth', result: {} })
+    receive(stageA, { id: 'opencode-auth', result: {} }, 2)
     due(stageA)
-    receive(stageA, { id: 'opencode-session', result: { sessionId: 'ses_cross_stage', configOptions: makeCfg('vendor/a', 'build') } })
-    const saStart = stageA.send('/goal 跨阶段唯一定位')
-    stageA.apply({ dir: 'out', at: 1, frame: saStart.logged, ref: 'sa-0' })
-    receive(stageA, { id: Request.parse(saStart.logged).id, result: { stopReason: 'cancelled' } }, 2)
+    receive(stageA, { id: 'opencode-session', result: { sessionId: 'ses_cross_stage', configOptions: makeCfg('vendor/a', 'build') } }, 3)
     const saRes1 = stageA.send('/goal resume')
+    expect(Request.parse(saRes1.logged).id).toBe('opencode-prompt-1')
     const saRes1Wire = z.object({ params: z.object({ prompt: z.array(z.object({ text: z.string() })) }) }).parse(saRes1.wire).params.prompt[0]!.text
-    stageA.apply({ dir: 'out', at: 3, frame: saRes1.logged, ref: 'sa-1' })
-    receive(stageA, { id: Request.parse(saRes1.logged).id, result: { stopReason: 'cancelled' } }, 4)
+    stageA.apply({ dir: 'out', at: 4, frame: saRes1.logged, ref: 'sa-1' })
+    receive(stageA, { id: 'opencode-prompt-1', result: { stopReason: 'cancelled' } }, 5)
     const savedCross = stageA.sessionState()
 
     const stageB = new OpenCodeAcp('stage-beta', { ...OPTIONS, resume: 'ses_cross_stage', providerModels })
-    stageB.apply({ dir: 'driver', at: 5, state: savedCross })
+    stageB.apply({ dir: 'driver', at: 6, state: savedCross })
     due(stageB)
-    receive(stageB, { id: 'opencode-init', result: INITIALIZED }, 6)
+    receive(stageB, { id: 'opencode-init', result: INITIALIZED }, 7)
     due(stageB)
-    receive(stageB, { id: 'opencode-auth', result: {} }, 7)
+    receive(stageB, { id: 'opencode-auth', result: {} }, 8)
     due(stageB)
-    receive(stageB, { id: 'opencode-session', result: { sessionId: 'ses_cross_stage', configOptions: makeCfg('vendor/a', 'build') } }, 8)
-    const sbRes1 = stageB.send('/goal resume') // Also opencode-prompt-1 in stage-beta, but tagged stage-beta:opencode-prompt-1!
-    stageB.apply({ dir: 'out', at: 9, frame: sbRes1.logged, ref: 'sb-1' })
-    // OpenCode only saved stageA's msg_01 (stageB's prompt failed before saving):
+    receive(stageB, { id: 'opencode-session', result: { sessionId: 'ses_cross_stage', configOptions: makeCfg('vendor/a', 'build') } }, 9)
+    const sbRes1 = stageB.send('/goal resume')
+    expect(Request.parse(sbRes1.logged).id).toBe('opencode-prompt-1')
+    stageB.apply({ dir: 'out', at: 10, frame: sbRes1.logged, ref: 'sb-1' })
     expect(placeMessage([{ id: 'msg_01', text: saRes1Wire }], placementSchema.parse(stageB.rewindTarget('sb-1')))).toBeNull()
 
-    //    (b) Tool replay with BOTH content text AND custom rawOutput.metadata preserves BOTH in judge evidence:
+    //    (b) Tool replay preserves custom metadata even when rawOutput exceeds 12,000 chars AND a follow-up frame updates only content:
     const bothMetaDrv = new OpenCodeAcp('stage-both-meta', { ...OPTIONS, resume: 'ses_both_meta', providerModels })
     const bothLog: Array<{ dir: 'in' | 'out'; at: number; frame: unknown }> = []
     for (const f of bothMetaDrv.due()) { bothLog.push({ dir: 'out', at: 1, frame: f }); bothMetaDrv.apply({ dir: 'out', at: 1, frame: f }) }
@@ -2168,7 +2167,22 @@ describe('OpenCode over ACP', () => {
     receive(bothMetaDrv, { id: 'opencode-auth', result: {} }, 4)
     bothLog.push({ dir: 'in', at: 4, frame: { jsonrpc: '2.0', id: 'opencode-auth', result: {} } })
     for (const f of bothMetaDrv.due()) { bothLog.push({ dir: 'out', at: 5, frame: f }); bothMetaDrv.apply({ dir: 'out', at: 5, frame: f }) }
-    const bothChunk = bothMetaDrv.logged({
+    const bothChunk1 = bothMetaDrv.logged({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_both_meta',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc_both',
+          name: 'bash',
+          status: 'in_progress',
+          content: [{ type: 'content', content: { type: 'text', text: 'INITIAL_CONTENT' } }],
+          rawOutput: { output: 'X'.repeat(15_000), metadata: { exitCode: 0, verify: 'COEXIST_META_FIELD', count: 9 } }
+        }
+      }
+    })
+    const bothChunk2 = bothMetaDrv.logged({
       jsonrpc: '2.0',
       method: 'session/update',
       params: {
@@ -2178,16 +2192,16 @@ describe('OpenCode over ACP', () => {
           toolCallId: 'tc_both',
           name: 'bash',
           status: 'completed',
-          content: [{ type: 'content', content: { type: 'text', text: 'STDOUT_TEXT_PRESENT' } }],
-          rawOutput: { metadata: { exitCode: 0, verify: 'COEXIST_META_FIELD', count: 9 } }
+          content: [{ type: 'content', content: { type: 'text', text: 'STDOUT_TEXT_PRESENT' } }]
         }
       }
     })
-    bothLog.push({ dir: 'in', at: 6, frame: bothChunk })
+    bothLog.push({ dir: 'in', at: 6, frame: bothChunk1 })
+    bothLog.push({ dir: 'in', at: 6.5, frame: bothChunk2 })
     const bothMetaRestarted = new OpenCodeAcp('stage-both-meta', { ...OPTIONS, resume: 'ses_both_meta', providerModels })
     for (const entry of bothLog) bothMetaRestarted.apply(entry)
     receive(bothMetaRestarted, { id: 'opencode-session', result: { sessionId: 'ses_both_meta', configOptions: makeCfg('vendor/a', 'build') } }, 7)
-    const bmGoal = bothMetaRestarted.send('/goal 验证文本与元数据共存')
+    const bmGoal = bothMetaRestarted.send('/goal 验证长输出与分帧更新下元数据保留')
     bothMetaRestarted.apply({ dir: 'out', at: 8, frame: bmGoal.logged, ref: 'bm-1' })
     receive(bothMetaRestarted, { id: Request.parse(bmGoal.logged).id, result: { stopReason: 'end_turn' } }, 9)
     const [bmFork] = due(bothMetaRestarted)
@@ -2197,23 +2211,31 @@ describe('OpenCode over ACP', () => {
     expect(bmPrompt).toContain('STDOUT_TEXT_PRESENT')
     expect(bmPrompt).toContain('COEXIST_META_FIELD')
 
-    //    (c) Late session/delete success after timeout clears blocked state so /goal resume automatically reviews again in the same process:
-    receive(timeoutCleanupDrv, { id: tkDel!.id, result: {} }, 16_500)
+    //    (c) After session/delete timeout (with zero late response), /goal resume immediately re-emits session/delete and restores review once answered:
     const tkRes = timeoutCleanupDrv.send('/goal resume')
     timeoutCleanupDrv.apply({ dir: 'out', at: 16_600, frame: tkRes.logged, ref: 'tk-2' })
+    const [tkRetriedDel] = due(timeoutCleanupDrv)
+    expect(tkRetriedDel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_unconfirmed_del' } })
+    receive(timeoutCleanupDrv, { id: tkRetriedDel!.id, result: {} }, 16_650)
     receive(timeoutCleanupDrv, { id: Request.parse(tkRes.logged).id, result: { stopReason: 'end_turn' } }, 16_700)
     const [tkRecoveredFork] = due(timeoutCleanupDrv)
     expect(tkRecoveredFork).toMatchObject({ method: 'session/new' })
 
-    //    (d) mergeCutSessionState preserves uncleaned review fork IDs created after cutAt:
-    expect(drv.mergeCutSessionState(undefined, { status: 'paused', id: 'g', objective: 'o', rounds: 1, maxRounds: 20, stalls: 0, pendingCleanupSessionIds: ['ses_post_cut'] })).toEqual({
-      orphanCleanupSessionIds: ['ses_post_cut']
+    //    (d) mergeCutSessionState prioritizes new post-cutAt orphan IDs even when cutState already holds 32 older IDs:
+    const old32 = Array.from({ length: 32 }, (_, idx) => `ses_old_${idx}`)
+    const mergedFullCap = drv.mergeCutSessionState(
+      { orphanCleanupSessionIds: old32 },
+      { status: 'paused', id: 'g', objective: 'o', rounds: 1, maxRounds: 20, stalls: 0, pendingCleanupSessionIds: ['ses_post_cut_priority'] }
+    )
+    expect(mergedFullCap).toMatchObject({
+      orphanCleanupSessionIds: expect.arrayContaining(['ses_post_cut_priority'])
     })
 
-    //    (e) parseGoalVerdict rejects outputs containing multiple verdict JSON candidates (single-line or multi-line, including valid done followed by empty-reason continue):
+    //    (e) parseGoalVerdict rejects parallel, nested, and duplicate-key conflicting verdicts:
     expect(parseGoalVerdict('{"verdict":"done","reason":"ok"}\n{"verdict":"continue","reason":"   "}')).toBeNull()
     expect(parseGoalVerdict('{"verdict":"done","reason":"ok"}\n{\n  "verdict": "continue",\n  "reason": ""\n}')).toBeNull()
-    expect(parseGoalVerdict('{"verdict":"done","reason":"ok"}\n{"verdict":"continue","reason":"not yet"}')).toBeNull()
+    expect(parseGoalVerdict('{"verdict":"done","reason":"ok","nested":{"verdict":"blocked","reason":"wait"}}')).toBeNull()
+    expect(parseGoalVerdict('{"verdict":"blocked","reason":"ok","verdict":"done"}')).toBeNull()
     expect(parseGoalVerdict('Note {step 1}:\n{\n  "verdict": "done",\n  "reason": "single clean verdict"\n}')).toEqual({
       verdict: 'done',
       reason: 'single clean verdict'

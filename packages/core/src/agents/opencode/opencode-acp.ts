@@ -55,6 +55,7 @@ type ReplayToolState = {
   exitCode: number | null
   input: string
   output: string
+  extraMeta: string
   diffs: string[]
 }
 
@@ -200,10 +201,10 @@ export class OpenCodeAcp extends AcpDriver {
       return { orphanCleanupSessionIds: fullCleanups.slice(0, MAX_PENDING_CLEANUPS) }
     }
     if ('orphanCleanupSessionIds' in cutParsed.data) {
-      const merged = [...new Set([...cutParsed.data.orphanCleanupSessionIds, ...fullCleanups])].slice(0, MAX_PENDING_CLEANUPS)
+      const merged = [...new Set([...fullCleanups, ...cutParsed.data.orphanCleanupSessionIds])].slice(0, MAX_PENDING_CLEANUPS)
       return { orphanCleanupSessionIds: merged }
     }
-    const merged = [...new Set([...(cutParsed.data.pendingCleanupSessionIds ?? []), ...fullCleanups])].slice(0, MAX_PENDING_CLEANUPS)
+    const merged = [...new Set([...fullCleanups, ...(cutParsed.data.pendingCleanupSessionIds ?? [])])].slice(0, MAX_PENDING_CLEANUPS)
     return { ...cutParsed.data, pendingCleanupSessionIds: merged }
   }
 
@@ -1108,32 +1109,27 @@ export class OpenCodeAcp extends AcpDriver {
       }).safeParse(u.rawOutput).data
       const exitCode = rawMeta?.exitCode ?? rawMeta?.metadata?.exitCode ?? prevTool?.exitCode ?? null
       const extraRaw = this.extractExtraRawOutputFields(u.rawOutput)
-      let combinedOut = ''
+      let baseOut = ''
       if (typeof u.rawOutput === 'string') {
-        const rawTrimmed = u.rawOutput.trim()
-        combinedOut = textFromContent || rawTrimmed
+        baseOut = textFromContent || u.rawOutput.trim()
       } else {
         const primaryOut = rawMeta?.output?.trim() || rawMeta?.metadata?.output?.trim() || rawMeta?.error?.trim() || ''
-        const baseOut = textFromContent || primaryOut
-        if (baseOut && extraRaw && !baseOut.includes(extraRaw)) {
-          combinedOut = `${baseOut}\nMetadata: ${extraRaw}`
-        } else if (baseOut) {
-          combinedOut = baseOut
-        } else if (extraRaw) {
-          combinedOut = extraRaw
-        } else if (u.rawOutput !== undefined && exitCode == null) {
+        baseOut = textFromContent || primaryOut
+        if (!baseOut && !extraRaw && u.rawOutput !== undefined && exitCode == null) {
           const serialized = JSON.stringify(u.rawOutput)
-          if (serialized && serialized !== '{}' && serialized !== '{"metadata":{}}') combinedOut = serialized
+          if (serialized && serialized !== '{}' && serialized !== '{"metadata":{}}') baseOut = serialized
         }
       }
-      const output = combinedOut ? clipMiddle(combinedOut, 12_000) : (prevTool?.output ?? '')
+      const output = baseOut ? clipMiddle(baseOut, 12_000) : (prevTool?.output ?? '')
+      const extraMeta = extraRaw ? clipMiddle(extraRaw, 4_000) : (prevTool?.extraMeta ?? '')
       const diffs = diffsFromContent.length > 0 ? diffsFromContent : (prevTool?.diffs ?? [])
 
-      const toolState: ReplayToolState = { name, title, status: normalizedStatus, exitCode, input, output, diffs }
+      const toolState: ReplayToolState = { name, title, status: normalizedStatus, exitCode, input, output, extraMeta, diffs }
       const exitSuffix = exitCode != null ? `, exitCode=${exitCode}` : ''
       const parts = [`[Tool: ${name} | title: ${title} | status: ${normalizedStatus}${exitSuffix}]`]
       if (input) parts.push(`Input: ${input}`)
       if (output) parts.push(`Output:\n${output}`)
+      if (extraMeta && !output.includes(extraMeta)) parts.push(`Metadata: ${extraMeta}`)
       for (const diff of diffs) parts.push(diff)
       const summary = parts.join('\n')
       if (existing) {
@@ -1293,6 +1289,17 @@ export class OpenCodeAcp extends AcpDriver {
         this.activeCreatedForkIds.delete(forkSessionId)
         this.failedDeleteForkIds.delete(forkSessionId)
         this.deferredStartupCleanups.delete(forkSessionId)
+        for (const [otherReqId, otherEntry] of [...this.cleanupForks.entries()]) {
+          if (otherEntry.forkSessionId === forkSessionId) {
+            this.cleanupForks.delete(otherReqId)
+            this.dropInternalRequest(otherReqId)
+          }
+        }
+        for (const [timedReqId, timedFid] of [...this.timedOutDeletes.entries()]) {
+          if (timedFid === forkSessionId) {
+            this.timedOutDeletes.delete(timedReqId)
+          }
+        }
         if (this.goal?.pendingCleanupSessionIds) {
           const remaining = this.goal.pendingCleanupSessionIds.filter((fid) => fid !== forkSessionId)
           const { pendingCleanupSessionIds: _old, ...restGoal } = this.goal
@@ -1721,10 +1728,7 @@ export class OpenCodeAcp extends AcpDriver {
 
   private retryTransientFailedDeletes(at: number): void {
     if (!this.supportsSessionDelete || this.forkDeleteUnsupported || this.failedDeleteForkIds.size === 0) return
-    const inFlightTimedOut = new Set(this.timedOutDeletes.values())
     for (const forkId of [...this.failedDeleteForkIds]) {
-      if (inFlightTimedOut.has(forkId)) continue
-      this.failedDeleteForkIds.delete(forkId)
       this.enqueueForkDelete(forkId, 1, at)
     }
   }
@@ -1809,9 +1813,11 @@ export class OpenCodeAcp extends AcpDriver {
     for (const [key, val] of Object.entries(rawOutput)) {
       if (key === 'exitCode' || key === 'output' || key === 'error') continue
       if (key === 'metadata' && typeof val === 'object' && val !== null && !Array.isArray(val)) {
+        const packedExtra = Reflect.get(val, '_antumiExtra')
+        if (typeof packedExtra === 'string' && packedExtra) return packedExtra
         const extraMeta: Record<string, unknown> = {}
         for (const [mk, mv] of Object.entries(val)) {
-          if (mk === 'exitCode' || mk === 'output') continue
+          if (mk === 'exitCode' || mk === 'output' || mk === '_antumiExtra') continue
           extraMeta[mk] = mv
         }
         if (Object.keys(extraMeta).length > 0) extra.metadata = extraMeta
@@ -1892,12 +1898,10 @@ export class OpenCodeAcp extends AcpDriver {
             const outStr = meta?.output ?? meta?.metadata?.output ?? meta?.error ?? serializedClipped
             const code = meta?.exitCode ?? meta?.metadata?.exitCode
             const extraRaw = this.extractExtraRawOutputFields(clippedObj)
-            const combined = extraRaw && outStr !== serializedClipped
-              ? `${outStr}\nMetadata: ${extraRaw}`
-              : outStr
             compactOutput = {
               ...(code != null ? { exitCode: code } : {}),
-              output: clipMiddle(combined, 12_000)
+              output: clipMiddle(outStr === serializedClipped && extraRaw ? '' : outStr, 8_000),
+              ...(extraRaw ? { metadata: { ...(code != null ? { exitCode: code } : {}), _antumiExtra: clipMiddle(extraRaw, 4_000) } } : {})
             }
           }
         }

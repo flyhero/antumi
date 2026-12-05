@@ -314,21 +314,67 @@ function findBalancedJsonObjectEnd(text: string, openBraceIndex: number): number
   return -1
 }
 
+function countVerdictKeysInRawJsonObject(slice: string): number {
+  let count = 0
+  let i = 0
+  while (i < slice.length) {
+    if (slice[i] !== '"') {
+      i++
+      continue
+    }
+    const strStart = i
+    i++
+    let escaped = false
+    while (i < slice.length) {
+      const ch = slice[i]
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        break
+      }
+      i++
+    }
+    if (i >= slice.length) break
+    const strEnd = i
+    i++
+    let k = i
+    while (k < slice.length && /\s/.test(slice[k]!)) k++
+    if (slice[k] === ':') {
+      try {
+        if (JSON.parse(slice.slice(strStart, strEnd + 1)) === 'verdict') {
+          count++
+        }
+      } catch {
+        // Invalid JSON string escapes are caught by outer JSON.parse.
+      }
+    }
+  }
+  return count
+}
+
 export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
-  if (!text.includes('"verdict"')) return null
+  if (!text.includes('verdict')) return null
   let verdictCandidateCount = 0
   let decodedSingle: OpenCodeGoalVerdict | null = null
   for (let i = 0; i < text.length; i++) {
     if (text[i] !== '{') continue
     const end = findBalancedJsonObjectEnd(text, i)
     if (end === -1) continue
+    const slice = text.slice(i, end + 1)
     let parsedJson: unknown
     try {
-      parsedJson = JSON.parse(text.slice(i, end + 1))
+      parsedJson = JSON.parse(slice)
     } catch {
       continue
     }
-    if (HasVerdictField.safeParse(parsedJson).success) {
+    if (typeof parsedJson !== 'object' || parsedJson === null || Array.isArray(parsedJson)) {
+      continue
+    }
+    const verdictKeyCount = countVerdictKeysInRawJsonObject(slice)
+    if (verdictKeyCount > 1) return null
+    if (verdictKeyCount === 1 || HasVerdictField.safeParse(parsedJson).success) {
       verdictCandidateCount++
       if (verdictCandidateCount > 1) return null
       decodedSingle = tryDecodeVerdictValue(parsedJson)

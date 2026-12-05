@@ -1301,7 +1301,13 @@ export class ChatHost {
     // Let the owner mark this as an intentional stop before the agent has a chance to exit from
     // the cancellation frame; otherwise that clean exit could briefly look like a crash.
     this.sink.turnStalled?.(live.conversationId, live.sessionId)
-    void Promise.all(frames.map((frame) => this.write(live, frame))).catch(ignore)
+    for (const frame of frames) {
+      try {
+        void this.write(live, frame).catch(ignore)
+      } catch {
+        break
+      }
+    }
     this.pump(live)
     this.flush(live)
   }

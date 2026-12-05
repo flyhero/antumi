@@ -61,6 +61,7 @@ type ArtifactMtimes = z.infer<typeof ArtifactMtimes>
 
 const SyncedSession = z.object({
   owner: z.string(),
+  lastAccountKey: z.string().optional(),
   backend: AntigravityBackend,
   dbSig: z.string().default(''),
   transcriptSig: z.string().default(''),
@@ -1431,6 +1432,41 @@ function timestampsCompatible(a: RawTranscriptEntry, b: RawTranscriptEntry): boo
   return a.rawTs === b.rawTs
 }
 
+function tokensCompatibleForSameTurn(sa: ParsedTranscriptStep, sb: ParsedTranscriptStep): boolean {
+  if (!sa.hasTokens || !sb.hasTokens) return true
+  const dimCompatible = (x: number, y: number): boolean => x === 0 || y === 0 || x === y
+  if (
+    !dimCompatible(sa.inputTokens, sb.inputTokens) ||
+    !dimCompatible(sa.cacheReadTokens, sb.cacheReadTokens) ||
+    !dimCompatible(sa.cacheWriteTokens, sb.cacheWriteTokens)
+  ) {
+    return false
+  }
+  let outputAlignedPositive = false
+  if (sa.thinkingTokens > 0 && sb.thinkingTokens > 0) {
+    if (sa.thinkingTokens !== sb.thinkingTokens || !dimCompatible(sa.visibleOutputTokens, sb.visibleOutputTokens)) {
+      return false
+    }
+    outputAlignedPositive = true
+  } else if (sa.thinkingTokens === 0 && sb.thinkingTokens === 0) {
+    if (!dimCompatible(sa.billedOutput, sb.billedOutput)) return false
+    outputAlignedPositive = sa.billedOutput > 0 && sa.billedOutput === sb.billedOutput
+  } else {
+    const p0 = sa.thinkingTokens === 0 ? sa : sb
+    const p1 = sa.thinkingTokens === 0 ? sb : sa
+    if (p0.billedOutput > 0 && p1.visibleOutputTokens > 0 && p0.billedOutput !== p1.billedOutput && p0.billedOutput !== p1.visibleOutputTokens) {
+      return false
+    }
+    outputAlignedPositive = p0.billedOutput > 0 && (p0.billedOutput === p1.billedOutput || p0.billedOutput === p1.visibleOutputTokens)
+  }
+  return (
+    (sa.inputTokens > 0 && sa.inputTokens === sb.inputTokens) ||
+    outputAlignedPositive ||
+    (sa.cacheReadTokens > 0 && sa.cacheReadTokens === sb.cacheReadTokens) ||
+    (sa.cacheWriteTokens > 0 && sa.cacheWriteTokens === sb.cacheWriteTokens)
+  )
+}
+
 function sameTranscriptTurnHeuristic(a: RawTranscriptEntry, b: RawTranscriptEntry): boolean {
   if (a.stepIndex !== null && b.stepIndex !== null) return a.stepIndex === b.stepIndex
   const sa = a.parsed
@@ -1445,24 +1481,12 @@ function sameTranscriptTurnHeuristic(a: RawTranscriptEntry, b: RawTranscriptEntr
   if (!timestampsCompatible(a, b)) return false
   if (a.ord === b.ord) {
     if (sa.isCompletedModel && sa.hasTokens && sb.hasTokens) {
-      return (
-        sa.inputTokens === sb.inputTokens &&
-        sa.billedOutput === sb.billedOutput &&
-        sa.thinkingTokens === sb.thinkingTokens &&
-        sa.cacheReadTokens === sb.cacheReadTokens &&
-        sa.cacheWriteTokens === sb.cacheWriteTokens
-      )
+      return tokensCompatibleForSameTurn(sa, sb)
     }
     return true
   }
   if (sa.isCompletedModel && sa.hasTokens && sb.hasTokens) {
-    return (
-      sa.inputTokens === sb.inputTokens &&
-      sa.billedOutput === sb.billedOutput &&
-      sa.thinkingTokens === sb.thinkingTokens &&
-      sa.cacheReadTokens === sb.cacheReadTokens &&
-      sa.cacheWriteTokens === sb.cacheWriteTokens
-    )
+    return tokensCompatibleForSameTurn(sa, sb)
   }
   if (sa.isUser && sa.contentText && sb.contentText) {
     return sa.contentText === sb.contentText
@@ -1486,28 +1510,47 @@ function mergeTranscriptRecordPair(
   const fullUsage = typeof fullRec.usage === 'object' && fullRec.usage !== null && !Array.isArray(fullRec.usage)
     ? object(fullRec.usage)
     : null
-  const tokenKeys = [
-    'input_tokens',
-    'output_tokens',
-    'thinking_tokens',
-    'reasoning_tokens',
-    'cache_read_tokens',
-    'cache_write_tokens',
-    'cache_creation_tokens'
-  ] as const
   const mergedUsage: Record<string, unknown> | null = compUsage || fullUsage
     ? { ...(compUsage ?? {}), ...(fullUsage ?? {}) }
     : null
-  for (const key of tokenKeys) {
-    const hasTop = compRec[key] !== undefined || fullRec[key] !== undefined
-    const cTop = nonNegInt(compRec[key] ?? compUsage?.[key])
-    const fTop = nonNegInt(fullRec[key] ?? fullUsage?.[key])
-    const best = Math.max(cTop, fTop)
-    if (hasTop || best > 0) merged[key] = best
-    if (mergedUsage && (compUsage?.[key] !== undefined || fullUsage?.[key] !== undefined)) {
-      mergedUsage[key] = best
+
+  const applyPairGroup = (keys: readonly string[]) => {
+    let anyTop = false
+    let anyUsage = false
+    let best = 0
+    for (const key of keys) {
+      if (compRec[key] !== undefined || fullRec[key] !== undefined) anyTop = true
+      if (compUsage?.[key] !== undefined || fullUsage?.[key] !== undefined) anyUsage = true
+      best = Math.max(
+        best,
+        nonNegInt(compRec[key]),
+        nonNegInt(fullRec[key]),
+        nonNegInt(compUsage?.[key]),
+        nonNegInt(fullUsage?.[key])
+      )
+    }
+    if (anyTop || best > 0) {
+      for (const key of keys) {
+        if (compRec[key] !== undefined || fullRec[key] !== undefined || key === keys[0]) {
+          merged[key] = best
+        }
+      }
+    }
+    if (mergedUsage && anyUsage) {
+      for (const key of keys) {
+        if (compUsage?.[key] !== undefined || fullUsage?.[key] !== undefined) {
+          mergedUsage[key] = best
+        }
+      }
     }
   }
+
+  applyPairGroup(['input_tokens'])
+  applyPairGroup(['output_tokens'])
+  applyPairGroup(['thinking_tokens', 'reasoning_tokens'])
+  applyPairGroup(['cache_read_tokens'])
+  applyPairGroup(['cache_write_tokens', 'cache_creation_tokens'])
+
   const hasRespOut =
     (compRec.response_output_tokens !== undefined && compRec.response_output_tokens !== null) ||
     (fullRec.response_output_tokens !== undefined && fullRec.response_output_tokens !== null) ||
@@ -1515,12 +1558,21 @@ function mergeTranscriptRecordPair(
     (fullUsage?.response_output_tokens !== undefined && fullUsage.response_output_tokens !== null)
   if (hasRespOut) {
     const bestRespOut = Math.max(
-      nonNegInt(compRec.response_output_tokens ?? compUsage?.response_output_tokens),
-      nonNegInt(fullRec.response_output_tokens ?? fullUsage?.response_output_tokens)
+      nonNegInt(compRec.response_output_tokens),
+      nonNegInt(compUsage?.response_output_tokens),
+      nonNegInt(fullRec.response_output_tokens),
+      nonNegInt(fullUsage?.response_output_tokens)
     )
-    merged.response_output_tokens = bestRespOut
-    if (mergedUsage && (compUsage?.response_output_tokens !== undefined || fullUsage?.response_output_tokens !== undefined)) {
-      mergedUsage.response_output_tokens = bestRespOut
+    const bestOut = nonNegInt(merged.output_tokens)
+    const bestThink = Math.max(nonNegInt(merged.thinking_tokens), nonNegInt(merged.reasoning_tokens))
+    if (bestRespOut === 0 && bestOut > bestThink) {
+      delete merged.response_output_tokens
+      if (mergedUsage) delete mergedUsage.response_output_tokens
+    } else {
+      merged.response_output_tokens = bestRespOut
+      if (mergedUsage && (compUsage?.response_output_tokens !== undefined || fullUsage?.response_output_tokens !== undefined)) {
+        mergedUsage.response_output_tokens = bestRespOut
+      }
     }
   }
   if (mergedUsage) merged.usage = mergedUsage
@@ -1545,6 +1597,46 @@ function mergeTranscriptRecordPair(
   return merged
 }
 
+type FifoBucket = { items: number[]; head: number }
+
+function pushBucket(map: Map<string, FifoBucket>, key: string, idx: number): void {
+  const existing = map.get(key)
+  if (existing) existing.items.push(idx)
+  else map.set(key, { items: [idx], head: 0 })
+}
+
+const MAX_BUCKET_PROBE = 16
+
+function popUnusedBucket(
+  map: Map<string, FifoBucket>,
+  key: string,
+  used: ReadonlySet<number>,
+  fullEntries: readonly RawTranscriptEntry[],
+  accept?: (f: RawTranscriptEntry) => boolean
+): number {
+  const bucket = map.get(key)
+  if (!bucket) return -1
+  while (bucket.head < bucket.items.length && used.has(bucket.items[bucket.head]!)) {
+    bucket.head++
+  }
+  let probed = 0
+  for (let pos = bucket.head; pos < bucket.items.length && probed < MAX_BUCKET_PROBE; pos++) {
+    const idx = bucket.items[pos]!
+    if (used.has(idx)) continue
+    probed++
+    if (!accept || accept(fullEntries[idx]!)) {
+      if (pos === bucket.head) bucket.head++
+      return idx
+    }
+  }
+  return -1
+}
+
+function normalizedTsBucketKey(entry: RawTranscriptEntry): string {
+  if (!entry.rawTs) return '*'
+  return Number.isFinite(entry.tsMs) ? `ms:${entry.tsMs}` : `raw:${entry.rawTs}`
+}
+
 async function readTranscriptStepRecordsSplit(
   transcriptFile: string,
   transcriptFullFile: string
@@ -1556,37 +1648,22 @@ async function readTranscriptStepRecordsSplit(
   const usedFull = new Set<number>()
   const matchedFullForComp = new Map<number, number>()
 
-  const fullByStep = new Map<number, number[]>()
-  const fullByRespId = new Map<string, number[]>()
-  const fullByMsgId = new Map<string, number[]>()
+  const fullByStep = new Map<string, FifoBucket>()
+  const fullByRespId = new Map<string, FifoBucket>()
+  const fullByMsgId = new Map<string, FifoBucket>()
   const fullByOrd = new Map<number, number>()
   for (let i = 0; i < fullEntries.length; i++) {
     const f = fullEntries[i]!
     fullByOrd.set(f.ord, i)
     if (f.stepIndex !== null) {
-      const list = fullByStep.get(f.stepIndex) ?? []
-      list.push(i)
-      fullByStep.set(f.stepIndex, list)
+      pushBucket(fullByStep, String(f.stepIndex), i)
     }
     if (f.parsed.respId) {
-      const list = fullByRespId.get(f.parsed.respId) ?? []
-      list.push(i)
-      fullByRespId.set(f.parsed.respId, list)
+      pushBucket(fullByRespId, f.parsed.respId, i)
     }
     if (f.parsed.msgId) {
-      const list = fullByMsgId.get(f.parsed.msgId) ?? []
-      list.push(i)
-      fullByMsgId.set(f.parsed.msgId, list)
+      pushBucket(fullByMsgId, f.parsed.msgId, i)
     }
-  }
-
-  const takeUnused = (candidates: readonly number[] | undefined, accept?: (f: RawTranscriptEntry) => boolean): number => {
-    if (!candidates) return -1
-    for (const idx of candidates) {
-      if (usedFull.has(idx)) continue
-      if (!accept || accept(fullEntries[idx]!)) return idx
-    }
-    return -1
   }
 
   // Pass 1: O(n) exact matching on explicit step_index, response_id, or message_id so heuristic matches never steal explicit IDs.
@@ -1594,17 +1671,23 @@ async function readTranscriptStepRecordsSplit(
     const comp = compactEntries[ci]!
     let fi = -1
     if (comp.stepIndex !== null) {
-      fi = takeUnused(fullByStep.get(comp.stepIndex))
+      fi = popUnusedBucket(fullByStep, String(comp.stepIndex), usedFull, fullEntries)
     }
     if (fi === -1 && comp.parsed.respId) {
-      fi = takeUnused(
-        fullByRespId.get(comp.parsed.respId),
+      fi = popUnusedBucket(
+        fullByRespId,
+        comp.parsed.respId,
+        usedFull,
+        fullEntries,
         (f) => comp.stepIndex === null || f.stepIndex === null || comp.stepIndex === f.stepIndex
       )
     }
     if (fi === -1 && comp.parsed.msgId) {
-      fi = takeUnused(
-        fullByMsgId.get(comp.parsed.msgId),
+      fi = popUnusedBucket(
+        fullByMsgId,
+        comp.parsed.msgId,
+        usedFull,
+        fullEntries,
         (f) =>
           (comp.stepIndex === null || f.stepIndex === null || comp.stepIndex === f.stepIndex) &&
           (!comp.parsed.respId || !f.parsed.respId || comp.parsed.respId === f.parsed.respId)
@@ -1616,22 +1699,34 @@ async function readTranscriptStepRecordsSplit(
     }
   }
 
-  // Pass 2: O(n) bucketed heuristic matching for remaining unindexed/unmatched entries.
-  const fullByTokenSig = new Map<string, number[]>()
-  const fullByUserText = new Map<string, number[]>()
+  // Pass 2: Strictly O(n) FIFO-bucketed heuristic matching keyed by (model|*, ts|*, exactSig|inputSig|userText).
+  const fullHeuristic = new Map<string, FifoBucket>()
   for (let i = 0; i < fullEntries.length; i++) {
     if (usedFull.has(i)) continue
     const f = fullEntries[i]!
     const sb = f.parsed
+    const mKey = sb.modelName || '*'
+    const tKey = normalizedTsBucketKey(f)
     if (sb.isCompletedModel && sb.hasTokens) {
-      const sig = `${sb.inputTokens}:${sb.billedOutput}:${sb.thinkingTokens}:${sb.cacheReadTokens}:${sb.cacheWriteTokens}`
-      const list = fullByTokenSig.get(sig) ?? []
-      list.push(i)
-      fullByTokenSig.set(sig, list)
+      const exactSig = `exact:${sb.inputTokens}:${sb.billedOutput}:${sb.thinkingTokens}:${sb.cacheReadTokens}:${sb.cacheWriteTokens}`
+      for (const mk of mKey === '*' ? ['*'] : [mKey, '*']) {
+        for (const tk of tKey === '*' ? ['*'] : [tKey, '*']) {
+          pushBucket(fullHeuristic, `m|${mk}|${tk}|${exactSig}`, i)
+          if (sb.inputTokens > 0 && sb.billedOutput > 0) {
+            pushBucket(fullHeuristic, `m|${mk}|${tk}|io:${sb.inputTokens}:${sb.billedOutput}`, i)
+            if (sb.thinkingTokens > 0 && sb.visibleOutputTokens > 0 && sb.visibleOutputTokens !== sb.billedOutput) {
+              pushBucket(fullHeuristic, `m|${mk}|${tk}|io:${sb.inputTokens}:${sb.visibleOutputTokens}`, i)
+            }
+          }
+          if (sb.inputTokens > 0) {
+            pushBucket(fullHeuristic, `m|${mk}|${tk}|in:${sb.inputTokens}`, i)
+          }
+        }
+      }
     } else if (sb.isUser && sb.contentText) {
-      const list = fullByUserText.get(sb.contentText) ?? []
-      list.push(i)
-      fullByUserText.set(sb.contentText, list)
+      for (const tk of tKey === '*' ? ['*'] : [tKey, '*']) {
+        pushBucket(fullHeuristic, `u|${tk}|${sb.contentText}`, i)
+      }
     }
   }
 
@@ -1643,13 +1738,33 @@ async function readTranscriptStepRecordsSplit(
     if (sameOrdIdx !== undefined && !usedFull.has(sameOrdIdx) && sameTranscriptTurnHeuristic(comp, fullEntries[sameOrdIdx]!)) {
       fi = sameOrdIdx
     }
-    if (fi === -1 && comp.parsed.isCompletedModel && comp.parsed.hasTokens) {
-      const sa = comp.parsed
-      const sig = `${sa.inputTokens}:${sa.billedOutput}:${sa.thinkingTokens}:${sa.cacheReadTokens}:${sa.cacheWriteTokens}`
-      fi = takeUnused(fullByTokenSig.get(sig), (f) => sameTranscriptTurnHeuristic(comp, f))
+    const sa = comp.parsed
+    const mKey = sa.modelName || '*'
+    const tKey = normalizedTsBucketKey(comp)
+    if (fi === -1 && sa.isCompletedModel && sa.hasTokens) {
+      const exactSig = `exact:${sa.inputTokens}:${sa.billedOutput}:${sa.thinkingTokens}:${sa.cacheReadTokens}:${sa.cacheWriteTokens}`
+      const keysToTry = [
+        `m|${mKey}|${tKey}|${exactSig}`,
+        ...(tKey !== '*' ? [`m|${mKey}|*|${exactSig}`] : []),
+        ...(mKey !== '*' ? [`m|*|${tKey}|${exactSig}`] : []),
+        ...(sa.inputTokens > 0 && sa.billedOutput > 0 ? [`m|${mKey}|${tKey}|io:${sa.inputTokens}:${sa.billedOutput}`] : []),
+        ...(sa.inputTokens > 0 && sa.billedOutput > 0 && tKey !== '*' ? [`m|${mKey}|*|io:${sa.inputTokens}:${sa.billedOutput}`] : []),
+        ...(sa.inputTokens > 0 && sa.billedOutput > 0 && mKey !== '*' ? [`m|*|${tKey}|io:${sa.inputTokens}:${sa.billedOutput}`] : []),
+        ...(sa.inputTokens > 0 ? [`m|${mKey}|${tKey}|in:${sa.inputTokens}`] : []),
+        ...(sa.inputTokens > 0 && tKey !== '*' ? [`m|${mKey}|*|in:${sa.inputTokens}`] : []),
+        ...(sa.inputTokens > 0 && mKey !== '*' ? [`m|*|${tKey}|in:${sa.inputTokens}`] : [])
+      ]
+      for (const k of keysToTry) {
+        fi = popUnusedBucket(fullHeuristic, k, usedFull, fullEntries, (f) => sameTranscriptTurnHeuristic(comp, f))
+        if (fi !== -1) break
+      }
     }
-    if (fi === -1 && comp.parsed.isUser && comp.parsed.contentText) {
-      fi = takeUnused(fullByUserText.get(comp.parsed.contentText), (f) => sameTranscriptTurnHeuristic(comp, f))
+    if (fi === -1 && sa.isUser && sa.contentText) {
+      const userKeys = [`u|${tKey}|${sa.contentText}`, ...(tKey !== '*' ? [`u|*|${sa.contentText}`] : [])]
+      for (const k of userKeys) {
+        fi = popUnusedBucket(fullHeuristic, k, usedFull, fullEntries, (f) => sameTranscriptTurnHeuristic(comp, f))
+        if (fi !== -1) break
+      }
     }
     if (fi !== -1) {
       usedFull.add(fi)
@@ -1721,19 +1836,27 @@ function parseTranscriptStepRecord(rec: Record<string, unknown>, fallbackMtimeMs
   const tsProto = encodeTimestampProtoMs(tsMs)
 
   const usageObj = typeof rec.usage === 'object' && rec.usage !== null && !Array.isArray(rec.usage) ? object(rec.usage) : null
-  const inputTokens = nonNegInt(rec.input_tokens ?? usageObj?.input_tokens)
-  const rawOut = nonNegInt(rec.output_tokens ?? usageObj?.output_tokens)
-  const thinkingTokens = nonNegInt(
-    rec.thinking_tokens ?? rec.reasoning_tokens ?? usageObj?.thinking_tokens ?? usageObj?.reasoning_tokens
+  const inputTokens = Math.max(nonNegInt(rec.input_tokens), nonNegInt(usageObj?.input_tokens))
+  const rawOut = Math.max(nonNegInt(rec.output_tokens), nonNegInt(usageObj?.output_tokens))
+  const thinkingTokens = Math.max(
+    nonNegInt(rec.thinking_tokens),
+    nonNegInt(rec.reasoning_tokens),
+    nonNegInt(usageObj?.thinking_tokens),
+    nonNegInt(usageObj?.reasoning_tokens)
   )
-  const explicitResponseOut = rec.response_output_tokens ?? usageObj?.response_output_tokens
-  const visibleOutputTokens = explicitResponseOut !== undefined && explicitResponseOut !== null
-    ? nonNegInt(explicitResponseOut)
+  const hasExplicitRespOut =
+    (rec.response_output_tokens !== undefined && rec.response_output_tokens !== null) ||
+    (usageObj?.response_output_tokens !== undefined && usageObj.response_output_tokens !== null)
+  const visibleOutputTokens = hasExplicitRespOut
+    ? Math.max(nonNegInt(rec.response_output_tokens), nonNegInt(usageObj?.response_output_tokens))
     : (thinkingTokens > 0 && rawOut >= thinkingTokens ? rawOut - thinkingTokens : rawOut)
   const billedOutput = visibleOutputTokens + thinkingTokens
-  const cacheReadTokens = nonNegInt(rec.cache_read_tokens ?? usageObj?.cache_read_tokens)
-  const cacheWriteTokens = nonNegInt(
-    rec.cache_write_tokens ?? rec.cache_creation_tokens ?? usageObj?.cache_write_tokens ?? usageObj?.cache_creation_tokens
+  const cacheReadTokens = Math.max(nonNegInt(rec.cache_read_tokens), nonNegInt(usageObj?.cache_read_tokens))
+  const cacheWriteTokens = Math.max(
+    nonNegInt(rec.cache_write_tokens),
+    nonNegInt(rec.cache_creation_tokens),
+    nonNegInt(usageObj?.cache_write_tokens),
+    nonNegInt(usageObj?.cache_creation_tokens)
   )
   const hasTokens = (inputTokens + billedOutput + cacheReadTokens + cacheWriteTokens) > 0
   const contentText = string(rec.content) || string(rec.text)
@@ -1931,6 +2054,89 @@ function rewriteStepMetadataForAllReaders(options: {
   return concatProtoBytes(parts)
 }
 
+function mergeModelUsageSubmessages(usages: readonly Uint8Array[]): Uint8Array {
+  const tokenFields = new Map<number, number>()
+  const stringFields = new Map<number, string>()
+  const preservedRawSlices: Uint8Array[] = []
+  const knownVarints = new Set([2, 3, 4, 5, 9, 10])
+  const knownStrings = new Set([1, 7, 11, 12])
+
+  for (const buf of usages) {
+    let offset = 0
+    while (offset < buf.length) {
+      const start = offset
+      const tag = readProtoVarintAt(buf, offset)
+      if (!tag) break
+      const wt = Number(tag.value & 7n)
+      const fb = tag.value >> 3n
+      if (fb <= 0n || fb > 0xffff_ffffn) break
+      const fn = Number(fb)
+      if (wt === 0) {
+        const val = readProtoVarintAt(buf, tag.next)
+        if (!val) break
+        offset = val.next
+        if (knownVarints.has(fn)) {
+          const num = val.value <= 0x7fff_ffff_ffff_ffffn ? Number(val.value) : 0
+          if (num > 0 || !tokenFields.has(fn)) {
+            tokenFields.set(fn, num)
+          }
+        } else {
+          preservedRawSlices.push(buf.subarray(start, offset))
+        }
+      } else if (wt === 1) {
+        if (tag.next + 8 > buf.length) break
+        offset = tag.next + 8
+        preservedRawSlices.push(buf.subarray(start, offset))
+      } else if (wt === 2) {
+        const len = readProtoVarintAt(buf, tag.next)
+        if (!len || len.value > BigInt(buf.length - len.next)) break
+        offset = len.next + Number(len.value)
+        if (knownStrings.has(fn)) {
+          const str = Buffer.from(buf.subarray(len.next, offset)).toString('utf8')
+          if (str.trim() || !stringFields.has(fn)) {
+            stringFields.set(fn, str)
+          }
+        } else {
+          preservedRawSlices.push(buf.subarray(start, offset))
+        }
+      } else if (wt === 5) {
+        if (tag.next + 4 > buf.length) break
+        offset = tag.next + 4
+        preservedRawSlices.push(buf.subarray(start, offset))
+      } else {
+        break
+      }
+    }
+  }
+
+  const outParts: Uint8Array[] = []
+  for (const fn of [1, 7, 11, 12]) {
+    const s = stringFields.get(fn)
+    if (s) outParts.push(encodeProtoStringField(fn, s))
+  }
+  for (const fn of [2, 3, 4, 5, 9, 10]) {
+    const v = tokenFields.get(fn)
+    if (v !== undefined) outParts.push(encodeProtoVarintField(fn, v))
+  }
+  for (const raw of preservedRawSlices) outParts.push(raw)
+  return concatProtoBytes(outParts)
+}
+
+function stripGenMetadataPrimaryUsage(genBlob: Uint8Array): Uint8Array | null {
+  let modified = false
+  const rewritten = filterProtoWireFields(genBlob, (f, wt, _raw, payload) => {
+    if (f === 1 && wt === 2 && payload) {
+      const strippedChat = filterProtoWireFields(payload, (cf, cwt) => (cf === 4 && cwt === 2 ? 'drop' : 'keep'))
+      if (strippedChat?.changed) {
+        modified = true
+        return encodeProtoBytesField(1, strippedChat.bytes)
+      }
+    }
+    return 'keep'
+  })
+  return modified && rewritten ? rewritten.bytes : null
+}
+
 function decodeUsageTokenSignature(usage: Uint8Array): string {
   const input = protoLastNumber(usage, 2) ?? 0
   const billedOut = protoLastNumber(usage, 3) ?? 0
@@ -1942,7 +2148,7 @@ function decodeUsageTokenSignature(usage: Uint8Array): string {
 
 // Ensure every completed model step in the staged .db copy exposes consistent usage, timestamp, and per-step ModelInfo
 // across Cockpit, CC Switch (which reads only steps.metadata field 9 + field 1 timestamp), and ccusage (which reads FIRST field 9):
-// 1) Canonicalize multi-occurrence field 9 / field 1 and promote single-step linked gen_metadata ModelUsage into steps.metadata;
+// 1) Canonicalize multi-occurrence field 9 / field 1 and promote linked gen_metadata ModelUsage into steps.metadata;
 // 2) Backfill missing model step usage from transcript JSONL without duplicating DB usage or writing model tokens onto non-model steps.
 async function normalizeAndEnrichStagedDb(
   sessionId: string,
@@ -1950,7 +2156,8 @@ async function normalizeAndEnrichStagedDb(
   transcriptFullFile: string,
   tempDb: string,
   hasTranscripts: boolean,
-  fallbackMtimeMs: number
+  fallbackMtimeMs: number,
+  sanitizeSharedUsage = false
 ): Promise<void> {
   if (!(await pathExists(tempDb))) return
   const splitTranscripts = hasTranscripts
@@ -1997,20 +2204,15 @@ async function normalizeAndEnrichStagedDb(
       existingStepTypes.set(idx, stepType)
       const meta = rec.metadata instanceof Uint8Array ? rec.metadata : null
       existingSteps.set(idx, meta)
-      if (meta) {
+      if (meta && stepType === 15) {
         const allField9 = protoWireAllBytes(meta, 9)
-        for (const u of allField9) {
-          if (modelUsageHasPositiveTokens(u)) collectUsageIds(u)
-        }
-        const uLast = allField9.at(-1)
-        const canonicalPositive = (uLast && modelUsageHasPositiveTokens(uLast))
-          ? uLast
-          : allField9.find((u) => modelUsageHasPositiveTokens(u))
-        if (canonicalPositive) {
+        const mergedField9 = allField9.length > 1 ? mergeModelUsageSubmessages(allField9) : allField9[0]
+        if (mergedField9 && modelUsageHasPositiveTokens(mergedField9)) {
+          collectUsageIds(mergedField9)
           const modelInfoBytes = protoWireLastBytes(meta, 24)
           const stepModel = modelInfoBytes ? trimRustWhitespace(protoLastStrictUtf8Text(modelInfoBytes, 12)) : ''
           existingDbUsageSignatures.push({
-            sig: decodeUsageTokenSignature(canonicalPositive),
+            sig: decodeUsageTokenSignature(mergedField9),
             model: stepModel,
             claimed: false
           })
@@ -2020,7 +2222,7 @@ async function normalizeAndEnrichStagedDb(
               stepsNeedingTimestampOnly.add(idx)
             }
           } else {
-            stepsNeedingUsageCanonicalization.set(idx, canonicalPositive)
+            stepsNeedingUsageCanonicalization.set(idx, mergedField9)
           }
         }
       }
@@ -2030,7 +2232,16 @@ async function normalizeAndEnrichStagedDb(
     let genHasIdxData = false
     let genHasSize = false
     const singleLinkedGenByStep = new Map<number, { gIdx: number; usageBytes: Uint8Array; modelName: string; tsProto: Uint8Array | null }>()
-    const multiStepGenLinked = new Set<number>()
+    const multiStepGenRows: Array<{
+      gIdx: number
+      rawBlob: Uint8Array
+      linkedIndices: number[]
+      usageBytes: Uint8Array
+      hadUsageId: boolean
+      modelName: string
+      tsProto: Uint8Array | null
+    }> = []
+    const multiStepGenByStep = new Map<number, (typeof multiStepGenRows)[number]>()
 
     if (tables.has('gen_metadata')) {
       const genCols = new Set(conn.prepare('PRAGMA table_info(gen_metadata)').all().map((col) => string(object(col).name)))
@@ -2051,7 +2262,8 @@ async function normalizeAndEnrichStagedDb(
           const rawGenTs = protoWireFirstBytes(chatModel, 3)
           const genTsProto = rawGenTs && protoPositiveTokenVarint(rawGenTs, 1) ? rawGenTs : null
           const primaryUsages = protoWireAllBytes(chatModel, 4)
-          const positiveUsage = primaryUsages.find((u) => modelUsageHasPositiveTokens(u))
+          const mergedGenUsage = primaryUsages.length > 1 ? mergeModelUsageSubmessages(primaryUsages) : primaryUsages[0]
+          const positiveUsage = mergedGenUsage && modelUsageHasPositiveTokens(mergedGenUsage) ? mergedGenUsage : undefined
           if (!positiveUsage) continue
           const hadId = collectUsageIds(positiveUsage)
           if (linkedIndices.length === 1) {
@@ -2070,12 +2282,17 @@ async function normalizeAndEnrichStagedDb(
               })
             }
           } else if (linkedIndices.length > 1) {
-            for (const sIdx of linkedIndices) multiStepGenLinked.add(sIdx)
-            existingDbUsageSignatures.push({
-              sig: decodeUsageTokenSignature(positiveUsage),
-              model: genModelName,
-              claimed: false
-            })
+            const entry = {
+              gIdx,
+              rawBlob: rec.data,
+              linkedIndices,
+              usageBytes: positiveUsage,
+              hadUsageId: hadId,
+              modelName: genModelName,
+              tsProto: genTsProto
+            }
+            multiStepGenRows.push(entry)
+            for (const sIdx of linkedIndices) multiStepGenByStep.set(sIdx, entry)
           } else if (!hadId) {
             hasUnlinkedAnonGenUsage = true
           }
@@ -2092,13 +2309,8 @@ async function normalizeAndEnrichStagedDb(
     const parsedUnindexed = splitTranscripts.unindexed.map((rec) => parseTranscriptStepRecord(rec, fallbackMtimeMs))
     let nextFreshStepIdx = maxTranscriptIdx + 1
 
-    const canAttachModelUsageToExistingStep = (idx: number): boolean => {
-      if (!existingSteps.has(idx)) return true
-      const st = existingStepTypes.get(idx)
-      if (st === 15) return true
-      const meta = existingSteps.get(idx)
-      return Boolean(meta && (protoWireFirstBytes(meta, 9) || protoWireFirstBytes(meta, 20) || protoWireFirstBytes(meta, 24)))
-    }
+    const canAttachModelUsageToExistingStep = (idx: number): boolean =>
+      !existingSteps.has(idx) || existingStepTypes.get(idx) === 15
 
     const matchesUnclaimedExistingDbUsage = (step: ParsedTranscriptStep): boolean => {
       const sig = `${step.inputTokens}:${step.billedOutput}:${step.thinkingTokens}:${step.cacheReadTokens}:${step.cacheWriteTokens}`
@@ -2122,9 +2334,10 @@ async function normalizeAndEnrichStagedDb(
       existingGenIdx: number | null
     }
     const plannedWrites: PlannedWrite[] = []
+    const genBlobsToRewrite = new Map<number, Uint8Array>()
     const defaultTsProto = encodeTimestampProtoMs(fallbackMtimeMs > 0 ? fallbackMtimeMs : Date.now())
 
-    // 1a) Collapse multi-occurrence field 9 usage in steps.metadata to a single canonical field 9:
+    // 1a) Collapse multi-occurrence field 9 usage in steps.metadata to a single field-merged canonical field 9:
     for (const [idx, canonicalUsage] of stepsNeedingUsageCanonicalization) {
       const trStep = parsedIndexed.get(idx)
       const genEntry = singleLinkedGenByStep.get(idx)
@@ -2172,12 +2385,19 @@ async function normalizeAndEnrichStagedDb(
       stepsWithCanonicalPositiveUsage.add(idx)
     }
 
-    // 3a) Backfill remaining missing completed model steps from indexed transcript JSONL records:
+    // 3a) Backfill remaining missing completed model steps from indexed transcript JSONL records (including multi-step gen_metadata rows):
     for (const [idx, step] of parsedIndexed) {
       if (!step.isCompletedModel || !step.hasTokens) continue
-      if (stepsWithCanonicalPositiveUsage.has(idx) || multiStepGenLinked.has(idx)) continue
-      if ((step.msgId && existingUsageIds.has(step.msgId)) || (step.respId && existingUsageIds.has(step.respId))) continue
-      if (hasUnlinkedAnonGenUsage && !step.msgId && !step.respId) continue
+      if (stepsWithCanonicalPositiveUsage.has(idx)) continue
+      const multiGen = multiStepGenByStep.get(idx)
+      if (multiGen && sanitizeSharedUsage && multiGen.hadUsageId && !step.msgId && !step.respId) {
+        // Defer to 2b so the ID-bearing gen_metadata usage is promoted intact and deduplicates with sourceDb in ccusage.
+        continue
+      }
+      if (!multiGen && ((step.msgId && existingUsageIds.has(step.msgId)) || (step.respId && existingUsageIds.has(step.respId)))) {
+        continue
+      }
+      if (!multiGen && hasUnlinkedAnonGenUsage && !step.msgId && !step.respId) continue
       let targetIdx = idx
       let targetExists = existingSteps.has(idx)
       if (targetExists && !canAttachModelUsageToExistingStep(idx)) {
@@ -2185,18 +2405,62 @@ async function normalizeAndEnrichStagedDb(
         targetIdx = nextFreshStepIdx++
         targetExists = false
       }
-      const rawUsageField = buildStepUsageField(step)
+      const stepForUsage = multiGen && sanitizeSharedUsage && !multiGen.hadUsageId
+        ? { ...step, msgId: '', respId: '' }
+        : step
+      const rawUsageField = buildStepUsageField(stepForUsage)
       const usagePayload = protoWireFirstBytes(rawUsageField, 9) ?? Buffer.alloc(0)
+      const effectiveModel = step.modelName || multiGen?.modelName || ''
       plannedWrites.push({
         idx: targetIdx,
         exists: targetExists,
         contentText: step.contentText,
         tsProto: step.tsProto,
         usagePayload,
-        modelName: step.modelName,
-        existingGenIdx: null
+        modelName: effectiveModel,
+        existingGenIdx: multiGen ? multiGen.gIdx : null
       })
       stepsWithCanonicalPositiveUsage.add(targetIdx)
+      existingDbUsageSignatures.push({
+        sig: `${step.inputTokens}:${step.billedOutput}:${step.thinkingTokens}:${step.cacheReadTokens}:${step.cacheWriteTokens}`,
+        model: effectiveModel,
+        claimed: false
+      })
+      if (multiGen) {
+        const strippedBlob = stripGenMetadataPrimaryUsage(multiGen.rawBlob)
+        if (strippedBlob) genBlobsToRewrite.set(multiGen.gIdx, strippedBlob)
+      }
+    }
+
+    // 2b) For any multi-step gen_metadata row whose linked steps still have zero step-level usage (e.g. no JSONL present),
+    // promote its usage onto a linked step_type=15 row and strip redundant primary usage from the staged gen_metadata row:
+    for (const multiGen of multiStepGenRows) {
+      const anyStepCovered = multiGen.linkedIndices.some((sIdx) => stepsWithCanonicalPositiveUsage.has(sIdx))
+      if (anyStepCovered) {
+        const strippedBlob = stripGenMetadataPrimaryUsage(multiGen.rawBlob)
+        if (strippedBlob) genBlobsToRewrite.set(multiGen.gIdx, strippedBlob)
+        continue
+      }
+      const candidateStep = [...multiGen.linkedIndices].reverse().find((sIdx) => canAttachModelUsageToExistingStep(sIdx))
+      if (candidateStep === undefined) continue
+      const trStep = parsedIndexed.get(candidateStep)
+      plannedWrites.push({
+        idx: candidateStep,
+        exists: existingSteps.has(candidateStep),
+        contentText: trStep?.contentText ?? '',
+        tsProto: multiGen.tsProto ?? trStep?.tsProto ?? defaultTsProto,
+        usagePayload: multiGen.usageBytes,
+        modelName: multiGen.modelName || trStep?.modelName || '',
+        existingGenIdx: multiGen.gIdx
+      })
+      stepsWithCanonicalPositiveUsage.add(candidateStep)
+      existingDbUsageSignatures.push({
+        sig: decodeUsageTokenSignature(multiGen.usageBytes),
+        model: multiGen.modelName,
+        claimed: false
+      })
+      const strippedBlob = stripGenMetadataPrimaryUsage(multiGen.rawBlob)
+      if (strippedBlob) genBlobsToRewrite.set(multiGen.gIdx, strippedBlob)
     }
 
     // 3b) Backfill unindexed transcript JSONL model records only when not already represented in DB steps:
@@ -2220,7 +2484,7 @@ async function normalizeAndEnrichStagedDb(
       stepsWithCanonicalPositiveUsage.add(targetIdx)
     }
 
-    if (plannedWrites.length === 0) return
+    if (plannedWrites.length === 0 && genBlobsToRewrite.size === 0) return
 
     conn.exec('BEGIN IMMEDIATE')
     if (!hadMetadataCol) {
@@ -2230,6 +2494,15 @@ async function normalizeAndEnrichStagedDb(
       conn.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL)')
       genHasIdxData = true
       genHasSize = true
+    }
+    if (genBlobsToRewrite.size > 0 && genHasIdxData) {
+      const updateGen = genHasSize
+        ? conn.prepare('UPDATE gen_metadata SET data = ?, size = ? WHERE idx = ?')
+        : conn.prepare('UPDATE gen_metadata SET data = ? WHERE idx = ?')
+      for (const [gIdx, nextBlob] of genBlobsToRewrite) {
+        if (genHasSize) updateGen.run(nextBlob, nextBlob.length, gIdx)
+        else updateGen.run(nextBlob, gIdx)
+      }
     }
     const updateStepMeta = conn.prepare('UPDATE steps SET metadata = ? WHERE idx = ?')
     const insertStep = conn.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (?, ?, ?, ?, ?)')
@@ -2514,6 +2787,27 @@ async function foreignSiblingRootHasSession(
   }
   const results = await Promise.all(checks)
   return results.some(Boolean)
+}
+
+async function isSourceScannedByCcusage(geminiHome: string, sourceDir: string): Promise<boolean> {
+  const sourceReal = await realpath(sourceDir).catch(() => null)
+  if (!sourceReal) return false
+  const sourceCanon = canonicalPath(sourceReal)
+  const nativeReal = await realpath(nativeAntigravityDataDir(geminiHome)).catch(() => nativeAntigravityDataDir(geminiHome))
+  if (sourceCanon === canonicalPath(nativeReal)) return false
+  const userHomeDir = process.env.GEMINI_HOME ? path.dirname(path.resolve(geminiHome)) : os.homedir()
+  const ccusageSiblingRoots = [
+    path.join(geminiHome, 'antigravity-cli'),
+    path.join(geminiHome, 'antigravity-ide'),
+    path.join(geminiHome, 'antigravity-acp'),
+    path.join(userHomeDir, '.config', 'antigravity'),
+    ...(process.env.XDG_CONFIG_HOME ? [path.join(process.env.XDG_CONFIG_HOME, 'antigravity')] : [])
+  ]
+  for (const candidate of ccusageSiblingRoots) {
+    const resolved = await realpath(candidate).catch(() => null)
+    if (resolved && canonicalPath(resolved) === sourceCanon) return true
+  }
+  return false
 }
 
 async function checkNativeCompanionConflict(
@@ -3586,12 +3880,13 @@ async function syncSingleSession(options: {
   backend: AntigravityBackend
   fallbackCwd: string
   fromArchive?: boolean
+  preserveTombstones?: boolean
   scanEntry?: { scanSig: string; childIds: string[] }
   hooks?: SyncHooks
 }): Promise<SyncOutcome> {
-  const { geminiHome, sourceDir, sourceDbOverride, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd, fromArchive = false, scanEntry, hooks } = options
+  const { geminiHome, sourceDir, sourceDbOverride, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd, fromArchive = false, preserveTombstones = false, scanEntry, hooks } = options
   if (!SAFE_SESSION_ID.test(sessionId)) return { published: false, complete: true }
-  if (fromArchive && isRemovedSessionActive(manifest, sessionId, ownerInfo)) {
+  if ((fromArchive || preserveTombstones) && isRemovedSessionActive(manifest, sessionId, ownerInfo)) {
     return { published: false, complete: true }
   }
 
@@ -3607,7 +3902,7 @@ async function syncSingleSession(options: {
   if (existing?.removing) {
     const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, undefined, { recordTombstone: false })
     if (!cleaned) return { published: false, complete: false }
-    if (fromArchive && isRemovedSessionActive(manifest, sessionId, ownerInfo)) return { published: false, complete: true }
+    if ((fromArchive || preserveTombstones) && isRemovedSessionActive(manifest, sessionId, ownerInfo)) return { published: false, complete: true }
   }
   const activeExisting = manifest.sessions[sessionId]
   const retiredToken = manifest.retiredDbTokens?.[sessionId]
@@ -3626,7 +3921,7 @@ async function syncSingleSession(options: {
   const srcAnnotation = path.join(sourceDir, 'annotations', `${sessionId}.pbtxt`)
   const sourceSummaryDb = path.join(sourceDir, 'conversation_summaries.db')
 
-  const sanitizeSharedUsage = backend === 'managed-acp' && ownerInfo.sharedManaged
+  const sanitizeSharedUsage = (backend === 'managed-acp' && ownerInfo.sharedManaged) || await isSourceScannedByCcusage(geminiHome, sourceDir)
   const targetDb = targetDbPathFor(nativeDir, sessionId)
   const nativeSummaryDbPath = path.join(nativeDir, 'conversation_summaries.db')
   const [rawDbFp, transcriptFp, transcriptFullFp, membersFp, annotationFp, sourceSummaryFp] = await Promise.all([
@@ -3681,9 +3976,17 @@ async function syncSingleSession(options: {
       }
     }
     if (dbOk && summaryOk) {
+      let metaMutated = false
       if (scanEntry && activeExisting.childrenScanSig !== scanEntry.scanSig) {
         activeExisting.childrenScanSig = scanEntry.scanSig
         activeExisting.childIds = scanEntry.childIds
+        metaMutated = true
+      }
+      if (!fromArchive && !preserveTombstones && activeExisting.lastAccountKey !== ownerInfo.accountKey) {
+        activeExisting.lastAccountKey = ownerInfo.accountKey
+        metaMutated = true
+      }
+      if (metaMutated) {
         await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
       }
       return { published: false, complete: true }
@@ -3700,7 +4003,7 @@ async function syncSingleSession(options: {
   }
   if (!hasValidDb && !hasTranscripts) return { published: false, complete: true }
 
-  if (!fromArchive && manifest.removedSessions) {
+  if (!fromArchive && !preserveTombstones && manifest.removedSessions) {
     for (const key of [
       removedSessionKey(ownerInfo.tombstoneOwner, sessionId),
       ...(!ownerInfo.sharedManaged ? [
@@ -3892,9 +4195,14 @@ async function syncSingleSession(options: {
   const shouldStageDb = async (): Promise<boolean> => {
     if (!dbFp.sig || hadUnownedTarget || preCompanion.error || preTargetState.state === 'error') return false
     const prevMtime = artifactMtimes.db ?? 0
+    const prevTranscriptMtime = artifactMtimes.transcript ?? 0
+    const prevRawDbSig = (activeExisting?.dbSig ?? '').split('|tr:')[0] ?? ''
     const upgradingFromSynth = Boolean(activeExisting?.dbSig.startsWith('synth:') && !dbFp.sig.startsWith('synth:'))
-    const losingTranscriptEnrichment = Boolean(fromArchive && !hasTranscripts && activeExisting?.dbSig.includes('|tr:'))
+    const losingTranscriptEnrichment = Boolean((fromArchive || preserveTombstones) && !hasTranscripts && activeExisting?.dbSig.includes('|tr:'))
     if (losingTranscriptEnrichment && dbFp.mtimeMs <= prevMtime) return false
+    if (prevRawDbSig && prevRawDbSig === rawDbFp.sig && prevTranscriptMtime > 0) {
+      if (!hasTranscripts || synthTranscriptMtimeMs < prevTranscriptMtime) return false
+    }
     if (!upgradingFromSynth && prevMtime > 0 && dbFp.mtimeMs < prevMtime) return false
     const exists = await pathExists(targetDb)
     if (activeExisting?.dbSig === dbFp.sig && exists) return false
@@ -3919,7 +4227,15 @@ async function syncSingleSession(options: {
         if (hasValidDb) {
           if (hooks?.stageArtifact) await hooks.stageArtifact('db', srcDb, tempDb)
           else await snapshotSqliteDbToTemp(srcDb, tempDb)
-          await normalizeAndEnrichStagedDb(sessionId, srcTranscript, srcTranscriptFull, tempDb, hasTranscripts, synthTranscriptMtimeMs || rawDbFp.mtimeMs)
+          await normalizeAndEnrichStagedDb(
+            sessionId,
+            srcTranscript,
+            srcTranscriptFull,
+            tempDb,
+            hasTranscripts,
+            synthTranscriptMtimeMs || rawDbFp.mtimeMs,
+            sanitizeSharedUsage
+          )
         } else {
           stagedHasData = await synthesizeDbFromTranscripts(sessionId, srcTranscript, srcTranscriptFull, tempDb, synthTranscriptMtimeMs)
         }
@@ -3966,6 +4282,7 @@ async function syncSingleSession(options: {
       pendingDbToken = preparedDb.plannedToken
       manifest.sessions[sessionId] = {
         owner: ownerInfo.owner,
+        lastAccountKey: (fromArchive || preserveTombstones) ? (activeExisting?.lastAccountKey ?? ownerInfo.accountKey) : ownerInfo.accountKey,
         backend,
         ...nextSigs,
         summarySig,
@@ -4003,6 +4320,9 @@ async function syncSingleSession(options: {
             delete manifest.retiredDbTokens[sessionId]
           }
           artifactMtimes.db = Math.max(artifactMtimes.db ?? 0, preparedDb.mtimeMs)
+          if (synthTranscriptMtimeMs > 0) {
+            artifactMtimes.transcript = Math.max(artifactMtimes.transcript ?? 0, synthTranscriptMtimeMs)
+          }
           nextSigs.dbSig = preparedDb.sig
           publishedAny = true
         } else {
@@ -4176,6 +4496,7 @@ async function syncSingleSession(options: {
         pendingSummaryToken = plannedSummaryToken
         manifest.sessions[sessionId] = {
           owner: ownerInfo.owner,
+          lastAccountKey: (fromArchive || preserveTombstones) ? (activeExisting?.lastAccountKey ?? ownerInfo.accountKey) : ownerInfo.accountKey,
           backend,
           ...nextSigs,
           summarySig,
@@ -4276,6 +4597,7 @@ async function syncSingleSession(options: {
         )
         manifest.sessions[sessionId] = {
           owner: ownerInfo.owner,
+          lastAccountKey: (fromArchive || preserveTombstones) ? (activeExisting?.lastAccountKey ?? ownerInfo.accountKey) : ownerInfo.accountKey,
           backend,
           ...nextSigs,
           summarySig,
@@ -4428,11 +4750,34 @@ async function discoverArchivedAccountFiles(
 
   if (manifest) {
     const targetIds = new Set([...agySessionIds, ...managedSessionIds])
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const presentSummaryIds = new Set<string>()
+    const nativeSummaryPath = path.join(nativeDir, 'conversation_summaries.db')
+    if (targetIds.size > 0 && (await pathExists(nativeSummaryPath))) {
+      let sumDb: sqlite.DatabaseSync | null = null
+      try {
+        sumDb = openSqlite(nativeSummaryPath, { readOnly: true, queryOnly: true, timeoutMs: 1000 })
+        if (transcriptTables(sumDb).has('conversation_summaries')) {
+          for (const row of sumDb.prepare('SELECT conversation_id FROM conversation_summaries').all()) {
+            const cid = string(object(row).conversation_id)
+            if (cid) presentSummaryIds.add(cid)
+          }
+        }
+      } catch {
+        // Leave presentSummaryIds incomplete so archive reconciliation re-verifies rather than skipping.
+      } finally {
+        sumDb?.close()
+      }
+    }
     for (const sid of targetIds) {
       const sess = manifest.sessions[sid]
       if (sess && !sess.removing) {
         const est = sess.established !== undefined ? sess.established : Boolean(sess.summarySig && (sess.dbToken || sess.targetHashes?.db))
-        if (est) sigParts.push(`live-mirror:${sid}:${sess.owner}`)
+        const hasOnDiskDb = !(sess.dbToken || sess.targetHashes?.db) || await pathExists(targetDbPathFor(nativeDir, sid))
+        const hasOnDiskSummary = !sess.summaryToken || presentSummaryIds.has(sid)
+        if (est && hasOnDiskDb && hasOnDiskSummary) {
+          sigParts.push(`live-mirror:${sid}:${sess.owner}`)
+        }
       }
     }
     if (manifest.removedSessions) {
@@ -4769,6 +5114,12 @@ export async function removeSyncedAntigravitySession(
     }
     if (!sameOwner(existing, ownerInfo)) return
     const tombKey = removedSessionKey(ownerInfo.tombstoneOwner, sessionId)
+    if (ownerInfo.sharedManaged && existing.lastAccountKey && existing.lastAccountKey !== ownerInfo.accountKey) {
+      // Preserve another account's live shared mirror while recording this account's own archive tombstone.
+      manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [tombKey]: Date.now() })
+      await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
+      return
+    }
     manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [tombKey]: Date.now() })
     const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, hooks?.afterMoveBeforeVerify, {
       recordTombstone: true,
@@ -4812,7 +5163,17 @@ export async function syncAntigravityAccountSessions(home: string): Promise<{ co
       }
       for (const sessionId of candidateIds) {
         try {
-          const outcome = await syncSingleSession({ geminiHome, sourceDir, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd: '' })
+          const outcome = await syncSingleSession({
+            geminiHome,
+            sourceDir,
+            nativeDir,
+            manifest,
+            sessionId,
+            ownerInfo,
+            backend,
+            fallbackCwd: '',
+            preserveTombstones: true
+          })
           if (!outcome.complete) complete = false
         } catch (error) {
           complete = false

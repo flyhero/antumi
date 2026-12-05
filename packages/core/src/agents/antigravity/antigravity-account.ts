@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readdir, mkdir, copyFile, cp, rename, rm, lstat, rmdir, unlink, constants } from 'node:fs/promises'
+import { readdir, mkdir, copyFile, rename, rm, lstat, realpath, rmdir, unlink, utimes, constants } from 'node:fs/promises'
 import path from 'node:path'
 import { linkShared } from '../../agent-account-home'
 import type { AccountSupport } from '../agent-adapter'
@@ -29,6 +29,19 @@ async function prepare(home: string): Promise<void> {
   await mkdir(path.join(home, 'antigravity-cli-acp'), { recursive: true, mode: 0o700 })
 }
 
+function canonicalFsPath(target: string): string {
+  const resolved = path.resolve(target)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+function isStrictSubpath(parentReal: string, childReal: string): boolean {
+  const parent = canonicalFsPath(parentReal)
+  const child = canonicalFsPath(childReal)
+  if (parent === child) return false
+  const rel = path.relative(parent, child)
+  return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
 async function isDirectory(target: string): Promise<boolean> {
   const info = await lstat(target).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
@@ -37,14 +50,54 @@ async function isDirectory(target: string): Promise<boolean> {
   return Boolean(info && info.isDirectory() && !info.isSymbolicLink())
 }
 
+async function isOwnedSubdirectory(homeReal: string, target: string): Promise<boolean> {
+  if (!await isDirectory(target)) return false
+  const targetReal = await realpath(target).catch(() => null)
+  return Boolean(targetReal && isStrictSubpath(homeReal, targetReal))
+}
+
+async function preserveSqliteTimestamps(srcDb: string, dstDb: string): Promise<void> {
+  const [mainStat, walStat] = await Promise.all([
+    lstat(srcDb).catch(() => null),
+    lstat(`${srcDb}-wal`).catch(() => null)
+  ])
+  if (!mainStat || mainStat.isSymbolicLink()) return
+  const mtimeMs = Math.max(mainStat.mtimeMs, walStat && !walStat.isSymbolicLink() ? walStat.mtimeMs : 0)
+  await utimes(dstDb, mainStat.atime, new Date(mtimeMs)).catch(() => {})
+}
+
+async function copyRegularFilePreservingTimestamps(src: string, dst: string, flags?: number): Promise<void> {
+  const info = await lstat(src)
+  if (!info.isFile() || info.isSymbolicLink()) return
+  await copyFile(src, dst, flags)
+  await utimes(dst, info.atime, info.mtime).catch(() => {})
+}
+
+async function copyDirPreservingTimestamps(homeReal: string, srcDir: string, dstDir: string): Promise<void> {
+  if (!await isOwnedSubdirectory(homeReal, srcDir)) return
+  await mkdir(dstDir, { recursive: true, mode: 0o700 })
+  const entries = await readdir(srcDir, { withFileTypes: true })
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue
+    const srcChild = path.join(srcDir, entry.name)
+    const dstChild = path.join(dstDir, entry.name)
+    if (entry.isDirectory()) {
+      await copyDirPreservingTimestamps(homeReal, srcChild, dstChild)
+    } else if (entry.isFile()) {
+      await copyRegularFilePreservingTimestamps(srcChild, dstChild)
+    }
+  }
+}
+
 async function archiveCompatCompanions(
+  homeReal: string,
   sourceDir: string,
   compatDir: string,
   options: { includePrivateConversations?: boolean } = {}
 ): Promise<void> {
-  if (!await isDirectory(sourceDir)) return
+  if (!await isOwnedSubdirectory(homeReal, sourceDir)) return
   const summaryFile = path.join(sourceDir, 'conversation_summaries.db')
-  const hasSummary = await lstat(summaryFile).then((info) => info.isFile(), (error: NodeJS.ErrnoException) => {
+  const hasSummary = await lstat(summaryFile).then((info) => info.isFile() && !info.isSymbolicLink(), (error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false
     throw error
   })
@@ -55,20 +108,21 @@ async function archiveCompatCompanions(
     try {
       await snapshotSqliteDbToTemp(summaryFile, tempSummary)
       await rename(tempSummary, targetSummary)
+      await preserveSqliteTimestamps(summaryFile, targetSummary)
     } finally {
       await rm(tempSummary, { force: true }).catch(() => {})
     }
   }
 
-  // Archive private non-symlinked managed-acp conversation DBs (consolidating WAL frames) when pre-remove sync is incomplete.
+  // Archive private non-symlinked managed-acp conversation DBs (consolidating WAL frames).
   // Always create the conversations directory marker when convDir is a private directory so archive recovery never falls back to shared managed-acp.
   if (options.includePrivateConversations) {
     const convDir = path.join(sourceDir, 'conversations')
-    if (await isDirectory(convDir)) {
+    if (await isOwnedSubdirectory(homeReal, convDir)) {
       const targetConvDir = path.join(compatDir, 'conversations')
       await mkdir(targetConvDir, { recursive: true, mode: 0o700 })
       const convEntries = await readdir(convDir, { withFileTypes: true })
-      const dbs = convEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.db'))
+      const dbs = convEntries.filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.db'))
       for (const entry of dbs) {
         const srcDb = path.join(convDir, entry.name)
         const dstDb = path.join(targetConvDir, entry.name)
@@ -76,6 +130,7 @@ async function archiveCompatCompanions(
         try {
           await snapshotSqliteDbToTemp(srcDb, tempDb)
           await rename(tempDb, dstDb)
+          await preserveSqliteTimestamps(srcDb, dstDb)
         } finally {
           await rm(tempDb, { force: true }).catch(() => {})
         }
@@ -84,43 +139,52 @@ async function archiveCompatCompanions(
   }
 
   const annDir = path.join(sourceDir, 'annotations')
-  if (await isDirectory(annDir)) {
+  if (await isOwnedSubdirectory(homeReal, annDir)) {
     const annEntries = await readdir(annDir, { withFileTypes: true })
-    const pbtxts = annEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.pbtxt'))
+    const pbtxts = annEntries.filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.pbtxt'))
     if (pbtxts.length > 0) {
       await mkdir(path.join(compatDir, 'annotations'), { recursive: true, mode: 0o700 })
       for (const entry of pbtxts) {
-        await copyFile(path.join(annDir, entry.name), path.join(compatDir, 'annotations', entry.name))
+        await copyRegularFilePreservingTimestamps(path.join(annDir, entry.name), path.join(compatDir, 'annotations', entry.name))
       }
     }
   }
 
   const brainDir = path.join(sourceDir, 'brain')
-  if (await isDirectory(brainDir)) {
+  if (await isOwnedSubdirectory(homeReal, brainDir)) {
     const brainEntries = await readdir(brainDir, { withFileTypes: true })
     for (const entry of brainEntries) {
-      if (!entry.isDirectory()) continue
-      const sysGen = path.join(brainDir, entry.name, '.system_generated')
-      if (!await isDirectory(sysGen)) continue
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+      const sessionBrainDir = path.join(brainDir, entry.name)
+      if (!await isOwnedSubdirectory(homeReal, sessionBrainDir)) continue
+      const sysGen = path.join(sessionBrainDir, '.system_generated')
+      if (!await isOwnedSubdirectory(homeReal, sysGen)) continue
       const targetSysGen = path.join(compatDir, 'brain', entry.name, '.system_generated')
-      await mkdir(path.dirname(targetSysGen), { recursive: true, mode: 0o700 })
-      await cp(sysGen, targetSysGen, { recursive: true, force: true })
+      await copyDirPreservingTimestamps(homeReal, sysGen, targetSysGen)
     }
   }
 }
 
-async function hasArchivableCompanions(sourceDir: string, includePrivateConversations = false): Promise<boolean> {
-  const hasSummary = await lstat(path.join(sourceDir, 'conversation_summaries.db')).then((info) => info.isFile(), () => false)
+async function hasArchivableCompanions(homeReal: string, sourceDir: string, includePrivateConversations = false): Promise<boolean> {
+  if (!await isOwnedSubdirectory(homeReal, sourceDir)) return false
+  const hasSummary = await lstat(path.join(sourceDir, 'conversation_summaries.db')).then((info) => info.isFile() && !info.isSymbolicLink(), () => false)
   if (hasSummary) return true
-  if (await isDirectory(path.join(sourceDir, 'annotations'))) return true
-  if (await isDirectory(path.join(sourceDir, 'brain'))) return true
-  if (includePrivateConversations && await isDirectory(path.join(sourceDir, 'conversations'))) {
+  if (await isOwnedSubdirectory(homeReal, path.join(sourceDir, 'annotations'))) return true
+  if (await isOwnedSubdirectory(homeReal, path.join(sourceDir, 'brain'))) return true
+  if (includePrivateConversations && await isOwnedSubdirectory(homeReal, path.join(sourceDir, 'conversations'))) {
     return true
   }
   return false
 }
 
 async function beforeRemove(home: string): Promise<void> {
+  const own = defaultGeminiHome()
+  const [homeReal, ownReal] = await Promise.all([
+    realpath(home).catch(() => path.resolve(home)),
+    realpath(own).catch(() => path.resolve(own))
+  ])
+  if (canonicalFsPath(homeReal) === canonicalFsPath(ownReal)) return
+
   const syncStatus = await syncAntigravityAccountSessions(home).catch((error: unknown) => {
     console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
     return { complete: false }
@@ -128,30 +192,31 @@ async function beforeRemove(home: string): Promise<void> {
   const cliDir = path.join(home, 'antigravity-cli-acp')
   const managedDir = path.join(home, 'antigravity-acp')
   const source = path.join(cliDir, 'conversations')
-  const destination = path.join(defaultGeminiHome(), 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
-  const files = (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return []
-    throw error
-  })).filter(entry => entry.isFile())
+  const destination = path.join(own, 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
+  const ownedCliConv = (await isOwnedSubdirectory(homeReal, cliDir)) && (await isOwnedSubdirectory(homeReal, source))
+  const files = ownedCliConv
+    ? (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      })).filter(entry => entry.isFile() && !entry.isSymbolicLink())
+    : []
   const [hasCliCompat, hasManagedCompat] = await Promise.all([
-    hasArchivableCompanions(cliDir, false),
-    hasArchivableCompanions(managedDir, true)
+    hasArchivableCompanions(homeReal, cliDir, false),
+    hasArchivableCompanions(homeReal, managedDir, true)
   ])
   if (!syncStatus.complete || files.length > 0 || hasCliCompat || hasManagedCompat) {
     await mkdir(destination, { recursive: true, mode: 0o700 })
     await writePrivateJsonAtomic(path.join(destination, '.account-meta.json'), { home: path.resolve(home) })
-    await archiveCompatCompanions(cliDir, path.join(destination, '.compat'))
-    await archiveCompatCompanions(managedDir, path.join(destination, '.compat-managed'), { includePrivateConversations: true })
+    await archiveCompatCompanions(homeReal, cliDir, path.join(destination, '.compat'))
+    await archiveCompatCompanions(homeReal, managedDir, path.join(destination, '.compat-managed'), { includePrivateConversations: true })
   }
   if (!files.length) return
-  await mkdir(destination, { recursive: true, mode: 0o700 })
-  await writePrivateJsonAtomic(path.join(destination, '.account-meta.json'), { home: path.resolve(home) })
   // A fresh prefix keeps DB/WAL/metadata together without replacing an earlier archive.
   const existing = new Set(await readdir(destination))
   const prefix = files.some(entry => existing.has(entry.name)) ? randomUUID() + '-' : ''
   for (const entry of files) {
     const file = path.join(source, entry.name)
-    await copyFile(file, path.join(destination, prefix + entry.name), constants.COPYFILE_EXCL)
+    await copyRegularFilePreservingTimestamps(file, path.join(destination, prefix + entry.name), constants.COPYFILE_EXCL)
   }
   // Copying exclusively also works across volumes; retain all originals on copy failure.
   for (const entry of files) await rm(path.join(source, entry.name))

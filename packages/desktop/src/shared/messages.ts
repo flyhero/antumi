@@ -8001,9 +8001,25 @@ export const MESSAGES = {
     "zh": "星期",
     "en": "Weekday"
   },
-  "RoutineEditor.everyHoursStartingAtMidnight": {
-    "zh": "每{value1}小时，从 0 点起算",
-    "en": "Every {value1} {value1, plural, one {hour} other {hours}}, starting at midnight"
+  "RoutineEditor.everyHours": {
+    "zh": "每 {value1} 小时",
+    "en": "Every {value1} h"
+  },
+  "RoutineEditor.atMinute": {
+    "zh": "第 {value1} 分钟",
+    "en": "At minute {value1}"
+  },
+  "RoutineEditor.hourInterval": {
+    "zh": "小时间隔",
+    "en": "Interval in hours"
+  },
+  "RoutineEditor.triggerMinute": {
+    "zh": "触发分钟",
+    "en": "Trigger minute"
+  },
+  "RoutineEditor.minuteRange": {
+    "zh": "请输入 0 到 59 的整数。",
+    "en": "Enter a whole number from 0 to 59."
   },
   "RoutineEditor.runsOnlyWhenYouClickRunNow": {
     "zh": "只在你点「立即运行一次」时运行，不会自动执行。",
@@ -12901,6 +12917,10 @@ export const MESSAGES = {
   "routines.everyHours": {
     "zh": "每 {value1} 小时",
     "en": "Every {value1} {value1, plural, one {hour} other {hours}}"
+  },
+  "routines.hourlyAtMinute": {
+    "zh": "{interval}，第 {minute} 分钟",
+    "en": "{interval} at minute {minute}"
   },
   "routines.dailyAt": {
     "zh": "每天 {value1}",

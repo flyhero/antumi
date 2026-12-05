@@ -68,4 +68,9 @@ describe('status bar usage visibility', () => {
     useCore.setState({ usage: { claude: { ...reading('claude'), windows: [] } } })
     expect(render()).toBe('')
   })
+
+  it('keeps a failed read with nothing read yet, so its warning still shows', () => {
+    useCore.setState({ usage: { claude: { ...reading('claude', 'error'), error: 'auth-expired' } } })
+    expect(render()).toContain('usage-stale')
+  })
 })

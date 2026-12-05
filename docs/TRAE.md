@@ -12,7 +12,6 @@ Antumi 通过官方 `traecli acp serve` 接入字节跳动的 TRAE CLI 2.0，复
 
 ## 多账号与额度用完自动换号
 
-额度查询结束或超时时，Antumi 会停止它启动的 TRAE CLI。macOS 和 Linux 也会清理查询的进程组。Windows 只持有 CLI 主进程的句柄，CLI 启动的其他进程可能继续运行。
 TRAE CLI 的登录在 `<TRAE_HOME>/cli/auth.json`（`TRAE_HOME` 默认 `~/.trae`），所以 设置 → 账号 里添加的每个 TRAE 账号都用自己的 `TRAE_HOME`：`~/.antumi/agent-accounts/trae/<账号id>`，在终端里用 **个人账号**登录，添加时可以选 **国内版（trae.cn）或国际版（trae.ai）**。
 
 登录运行的是 `traecli --enable personal_user_login login --personal`，而不是 `traecli login`：不带参数的 `traecli login` 打开的是企业版 SSO 登录页（`console.enterprise.trae.cn`），个人账号在那里登不进去。个人登录是 TRAE CLI 里一个没有写进帮助的功能，要用 `--enable personal_user_login` 打开（只对这一次命令生效，不写账号目录里的 `traecli.toml`），`--personal` 也不在 `traecli login --help` 里。官方文档写的是「仅 TRAE 企业版的旗舰版套餐客户可使用 TRAE CLI 2.0」，个人账号能用只是实际行为，TRAE 随时可能收掉，到时这一步会失败。国际版要同时设两个变量：`TRAECLI_LOGIN_URL=https://www.trae.ai`（登录页）和 `TRAECLI_ACCOUNT_API_HOST=https://api-sg-central.trae.ai`（登录页发的授权码要去哪个接口换令牌；这是 trae.ai 登录成功后自己告诉客户端的接口主机，`api.trae.ai` 上没有这个接口，会回 404）。只设前一个，授权码是 trae.ai 发的，却被拿去国内的 `api.trae.com.cn` 换，会得到 `Trae personal token exchange failed with status 400`。换令牌请求的主机是用一个只记录、不转发的本机代理看到的，没有用真实授权码；登录成功后 CLI 之后调模型用的是国际接口，还是靠这两个变量，没有用真实的国际账号验证过。选的站点记在这个账号上，之后「重新登录」沿用它。
@@ -24,6 +23,8 @@ TRAE CLI 的登录在 `<TRAE_HOME>/cli/auth.json`（`TRAE_HOME` 默认 `~/.trae`
 添加账号时如果登录没有完成（关掉终端、取消授权、登录失败），这个新账号会被自动删掉，不会留一个没登录的名字；这一条对所有在终端里登录的智能体都一样。账号目录里只有登录凭据（`cli/auth.json`）是自己的，配置 `traecli.toml`、技能、模型服务商、插件、钩子和会话历史、数据库都链接到本机目录，所以换号后原来的会话能接着用，设置也不用重配。本机账号继续用 `~/.trae`。账号的名称取自它登录信息里的用户名，只读这个字段，不读令牌。
 
 TRAE CLI 的 `app-server` 能读到每个账号的额度：Antumi 为这个账号单独启动一次 `traecli app-server --stdio`（标准输入输出走 JSONL，不是 ACP），依次发 `initialize`（声明 `experimentalApi`）、`initialized` 和 `account/rateLimits/read`，读到回答就结束进程，最多等 15 秒；查询用的是这个账号自己的 `TRAE_HOME`（本机账号仍是 `~/.trae`），所以各账号不会读串。国际版账号带上登录时那两个站点变量；国内版账号先清掉进程继承来的这两个变量，再用 CLI 自己的国内默认值，免得在预置了国际值的环境里被带到国际站。本机账号没有保存的站点，保留启动 Antumi 时的环境。它只读 CLI 打印的额度，不读、不保存、不输出任何令牌。
+
+额度查询结束或超时时，Antumi 会停止它启动的 TRAE CLI。macOS 和 Linux 也会清理查询的进程组。Windows 只持有 CLI 主进程的句柄，CLI 启动的其他进程可能继续运行。
 
 回答里有三样东西，彼此独立：钱包 `credits`（`hasCredits`、`unlimited`、余额字符串 `balance`）、个人订阅 `personalPlan`（`active` 时是剩余百分比 `remainingPercent` 和到期时间 `endsAt`，另有 `unlimited` 和 `noActiveSubscription`）、以及按周期统计的通用窗口 `primary`/`secondary`（`usedPercent`、`windowDurationMins`、`resetsAt`）。`rateLimitsByLimitId` 里镜像了同一条时只算一次。Antumi 在 设置 → 账号 里照原样显示：余额字符串缺失时，有余额的显示「服务未提供余额」，没有额度的显示「无可用额度」，都不填 0；`unlimited` 显示「无限」；订阅只显示服务算得出的剩余百分比，算不出时只说有效，不制造重置时间；通用窗口按自己的周期长度（`windowDurationMins`）、百分比和重置时间显示，服务没给周期长度的不猜它是哪一个窗口。余额只接受十进制字符串并保留原精度（末尾的 0 也不丢），像 `12%` 这样的百分比不会被当成余额。超出 0–100 的百分比、早于 1970 或超出日期范围的时间这类坏字段会被丢掉，但同一回答里其他合法字段照常显示。钱包余额不会被换算成百分比，也不据此安排换号。支持范围在 0.219.0 public 上实测；更低版本能否回答没有可证的下限，所以 Antumi 在运行时探测这个方法，旧版或没有这个方法的 CLI 只显示「没有读数」，不报错；未登录显示为未登录；查询失败或超时保留上一次读数，并在 设置 → 账号 标注。
 

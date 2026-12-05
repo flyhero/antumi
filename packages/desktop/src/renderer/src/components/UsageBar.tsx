@@ -617,8 +617,9 @@ export function UsageBar() {
   const selected = known.filter((entry) => !hidden.includes(entry.agent))
   if (known.length > 0 && selected.length === 0) return null
   // Only a reading with something to show gets a segment; an empty one (an older CLI, no answer) is
-  // not a sign-in failure, so it is not named in the hint either.
-  const shown = selected.filter(usagePresentable)
+  // not a sign-in failure, so it is not named in the hint either. A failed read keeps its segment
+  // even with nothing read yet: its warning is what tells the user to sign in again.
+  const shown = selected.filter((entry) => entry.status === 'error' || usagePresentable(entry))
   const signedOut = selected.filter((entry) => entry.status === 'signed-out')
   if (known.length > 0 && shown.length === 0 && signedOut.length === 0) return null
 

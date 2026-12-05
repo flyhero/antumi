@@ -1,0 +1,123 @@
+package app.antumi.ssh
+
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.JSchException
+import com.jcraft.jsch.KeyPair
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Security
+import java.util.UUID
+import org.bouncycastle.crypto.util.OpenSSHPublicKeyUtil
+import org.bouncycastle.crypto.util.PublicKeyFactory
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import org.bouncycastle.util.encoders.Base64
+
+data class SshKeyInfo(val id: String, val algorithm: String, val fingerprint: String, val publicKey: String)
+data class SshKeyMaterial(
+    val algorithm: String,
+    val fingerprint: String,
+    val privateContent: ByteArray,
+    val publicKey: String,
+    val passphrase: ByteArray?
+)
+
+// Keys stay native: the JS side gets an id, the public key and the fingerprint, never the private
+// part. The private bytes and an import passphrase are sealed by the Keystore before hitting disk.
+class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
+    private data class Record(val info: SshKeyInfo, val privateContent: ByteArray, val passphrase: ByteArray?)
+
+    private val records = linkedMapOf<String, Record>()
+
+    init {
+        load()
+    }
+
+    fun generate(): SshKeyInfo {
+        val generator = KeyPairGenerator.getInstance("Ed25519", "BC")
+        val pair = generator.generateKeyPair()
+        val blob = OpenSSHPublicKeyUtil.encodePublicKey(PublicKeyFactory.createKey(pair.public.encoded))
+        return add(pem("PRIVATE KEY", pair.private.encoded), null, "ssh-ed25519", blob)
+    }
+
+    fun import(content: String, passphrase: String?): SshKeyInfo {
+        val bytes = content.toByteArray()
+        val pair = try {
+            KeyPair.load(JSch(), bytes, null)
+        } catch (error: JSchException) {
+            throw SshFailure("auth", "ERR_KEY_FORMAT", "This file is not a private key Antumi can read")
+        }
+        var secret: ByteArray? = null
+        if (pair.isEncrypted()) {
+            val candidate = passphrase?.toByteArray()
+            if (candidate == null || !pair.decrypt(candidate)) {
+                throw SshFailure("auth", "ERR_KEY_PASSPHRASE", "The passphrase does not open this key")
+            }
+            secret = candidate
+        }
+        val blob = pair.publicKeyBlob ?: throw SshFailure("auth", "ERR_KEY_FORMAT", "The key has no public part")
+        return add(bytes, secret, pair.keyTypeString ?: "ssh-ed25519", blob)
+    }
+
+    fun list(): List<SshKeyInfo> = records.values.map { it.info }
+
+    fun material(id: String): SshKeyMaterial {
+        val record = records[id] ?: throw SshFailure("auth", "ERR_KEY_MISSING", "That SSH key is no longer saved")
+        return SshKeyMaterial(record.info.algorithm, record.info.fingerprint, record.privateContent, record.info.publicKey, record.passphrase)
+    }
+
+    fun delete(id: String) {
+        if (records.remove(id) != null) persist()
+    }
+
+    private fun add(privateContent: ByteArray, passphrase: ByteArray?, algorithm: String, blob: ByteArray): SshKeyInfo {
+        val info = SshKeyInfo(
+            id = UUID.randomUUID().toString(),
+            algorithm = algorithm,
+            fingerprint = fingerprint(blob),
+            publicKey = "$algorithm ${Base64.toBase64String(blob)}"
+        )
+        records[info.id] = Record(info, privateContent, passphrase)
+        persist()
+        return info
+    }
+
+    private fun load() {
+        store.read()?.lineSequence()?.filter { it.isNotBlank() }?.forEach { line ->
+            val parts = line.split('\t')
+            if (parts.size < 6) return@forEach
+            val info = SshKeyInfo(parts[0], parts[1], parts[2], parts[5])
+            records[info.id] = Record(
+                info,
+                Base64.decode(parts[3]),
+                if (parts[4] == "-") null else Base64.decode(parts[4])
+            )
+        }
+    }
+
+    private fun persist() {
+        store.write(records.values.joinToString("\n") { record ->
+            listOf(
+                record.info.id,
+                record.info.algorithm,
+                record.info.fingerprint,
+                Base64.toBase64String(box.seal(record.privateContent)),
+                record.passphrase?.let { Base64.toBase64String(box.seal(it)) } ?: "-",
+                record.info.publicKey
+            ).joinToString("\t")
+        })
+    }
+
+    private companion object {
+        init {
+            if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
+        }
+
+        fun fingerprint(blob: ByteArray): String =
+            "SHA256:" + Base64.toBase64String(MessageDigest.getInstance("SHA-256").digest(blob)).trimEnd('=')
+
+        fun pem(label: String, der: ByteArray): ByteArray {
+            val body = Base64.toBase64String(der).chunked(64).joinToString("\n")
+            return "-----BEGIN $label-----\n$body\n-----END $label-----\n".toByteArray()
+        }
+    }
+}

@@ -109,6 +109,17 @@ async function archiveCompatCompanions(
   }
 }
 
+async function hasArchivableCompanions(sourceDir: string, includePrivateConversations = false): Promise<boolean> {
+  const hasSummary = await lstat(path.join(sourceDir, 'conversation_summaries.db')).then((info) => info.isFile(), () => false)
+  if (hasSummary) return true
+  if (await isDirectory(path.join(sourceDir, 'annotations'))) return true
+  if (await isDirectory(path.join(sourceDir, 'brain'))) return true
+  if (includePrivateConversations && await isDirectory(path.join(sourceDir, 'conversations'))) {
+    return true
+  }
+  return false
+}
+
 async function beforeRemove(home: string): Promise<void> {
   const syncStatus = await syncAntigravityAccountSessions(home).catch((error: unknown) => {
     console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
@@ -118,16 +129,20 @@ async function beforeRemove(home: string): Promise<void> {
   const managedDir = path.join(home, 'antigravity-acp')
   const source = path.join(cliDir, 'conversations')
   const destination = path.join(defaultGeminiHome(), 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
-  if (!syncStatus.complete) {
+  const files = (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })).filter(entry => entry.isFile())
+  const [hasCliCompat, hasManagedCompat] = await Promise.all([
+    hasArchivableCompanions(cliDir, false),
+    hasArchivableCompanions(managedDir, true)
+  ])
+  if (!syncStatus.complete || files.length > 0 || hasCliCompat || hasManagedCompat) {
     await mkdir(destination, { recursive: true, mode: 0o700 })
     await writePrivateJsonAtomic(path.join(destination, '.account-meta.json'), { home: path.resolve(home) })
     await archiveCompatCompanions(cliDir, path.join(destination, '.compat'))
     await archiveCompatCompanions(managedDir, path.join(destination, '.compat-managed'), { includePrivateConversations: true })
   }
-  const files = (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return []
-    throw error
-  })).filter(entry => entry.isFile())
   if (!files.length) return
   await mkdir(destination, { recursive: true, mode: 0o700 })
   await writePrivateJsonAtomic(path.join(destination, '.account-meta.json'), { home: path.resolve(home) })

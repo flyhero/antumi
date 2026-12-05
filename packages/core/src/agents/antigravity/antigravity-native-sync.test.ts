@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, symlink, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -2561,12 +2561,200 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     }
 
     // Late foreign sibling conflict AFTER archive reconciliation retracts the archived mirror on next reconcile!
-    await createTrajectoryDb(path.join(geminiHome, 'antigravity-cli', 'conversations', `${sharedCollideId}.db`), {
+    const lateCliConflictDb = path.join(geminiHome, 'antigravity-cli', 'conversations', `${sharedCollideId}.db`)
+    await createTrajectoryDb(lateCliConflictDb, {
       prompt: 'Late foreign CLI conflict after archive',
       genMeta: 'late-cli-win',
       cwd: root
     })
     await reconcilePendingAntigravitySync()
     expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${sharedCollideId}.db`)
+
+    // Removing the late foreign CLI conflict re-publishes the archived session despite unchanged archive files!
+    await rm(lateCliConflictDb, { force: true })
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${sharedCollideId}.db`)
+  }, 30_000)
+
+  it('preserves .retired.bak on transient restore errors, resolves symlinked agy-cli source roots, canonicalizes multi-occurrence protobuf fields without polluting user steps, merges JSONL tokens losslessly, scopes shared tombstones per account, and archives transcripts on clean removal', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    const preservedDir = path.join(nativeDir, '.antumi-preserved')
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r12-acct-a')
+    const accountB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r12-acct-b')
+    await antigravityAccounts.prepare(accountA)
+    await antigravityAccounts.prepare(accountB)
+    const srcA = backendDataDir('agy-cli', accountA)
+
+    // 1. Transient non-EEXIST error during .retired.bak restore keeps .retired.bak (never .conflict.bak) and restores once cleared:
+    const transientRetireId = 'r12-transient-retire-001'
+    await mkdir(preservedDir, { recursive: true })
+    const retiredFile = path.join(preservedDir, `${transientRetireId}.db.${randomUUID()}.retired.bak`)
+    await createTrajectoryDb(retiredFile, { prompt: 'Foreign retired DB awaiting restore', genMeta: 'foreign-keep', cwd: root })
+    // Block conversations/ path creation with a regular file so mkdir(dirname(targetDb)) fails with EEXIST/ENOTDIR (not link EEXIST on targetDb):
+    const convPath = path.join(nativeDir, 'conversations')
+    const tempMovedConv = path.join(nativeDir, 'conversations.aside')
+    await rename(convPath, tempMovedConv).catch(() => {})
+    await writeFile(convPath, 'blocking-file')
+    await reconcilePendingAntigravitySync().catch(() => {})
+    const preservedAfterErr = await readdir(preservedDir)
+    expect(preservedAfterErr.some((n) => n.endsWith('.retired.bak'))).toBe(true)
+    expect(preservedAfterErr.some((n) => n.endsWith('.conflict.bak'))).toBe(false)
+    // Clear transient blocker -> next reconcile restores foreign DB to conversations/<id>.db!
+    await rm(convPath, { force: true })
+    await rename(tempMovedConv, convPath).catch(async () => { await mkdir(convPath, { recursive: true }) })
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(convPath)).toContain(`${transientRetireId}.db`)
+    await rm(path.join(convPath, `${transientRetireId}.db`), { force: true })
+
+    // 2. Symlinked ~/.gemini/antigravity-cli -> ~/.gemini/antigravity-cli-acp does NOT falsely retract default account's agy-cli mirror:
+    const symlinkDefaultId = 'r12-default-cli-symlink-002'
+    const defaultCliAcpDir = backendDataDir('agy-cli')
+    await createTrajectoryDb(path.join(defaultCliAcpDir, 'conversations', `${symlinkDefaultId}.db`), {
+      prompt: 'Default agy-cli session via symlink',
+      genMeta: 'default-symlink-ok',
+      cwd: root
+    })
+    const cliAlias = path.join(geminiHome, 'antigravity-cli')
+    await rm(cliAlias, { recursive: true, force: true })
+    await symlink(defaultCliAcpDir, cliAlias, process.platform === 'win32' ? 'junction' : 'dir')
+    await syncAntigravitySessionToNative({ sessionId: symlinkDefaultId, backend: 'agy-cli', cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${symlinkDefaultId}.db`)
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${symlinkDefaultId}.db`)
+    await (process.platform === 'win32' ? rmdir(cliAlias) : rm(cliAlias, { recursive: true, force: true }))
+
+    // 3. normalizeAndEnrichStagedDb:
+    //    - Collapses [100, 200] multi-occurrence field 9 to single 200-token field 9;
+    //    - Strips explicit 0-second field 1 timestamp so prost (last-wins) reads positive timestamp;
+    //    - Unindexed JSONL with 100 tokens does NOT overwrite idx=0 user step or duplicate idx=1 (100 tokens)!
+    const normMultiId = 'r12-norm-canonical-003'
+    const normMultiPath = path.join(srcA, 'conversations', `${normMultiId}.db`)
+    await mkdir(path.dirname(normMultiPath), { recursive: true })
+    const nmDb = new DatabaseSync(normMultiPath)
+    nmDb.exec(`
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB, metadata BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL);
+    `)
+    // idx=0: USER step (step_type=14)
+    nmDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (0, 14, 3, ?, ?)').run(
+      protoField(19, protoField(1, 'User step 0')),
+      protoField(1, protoVarint(1, 1700000100))
+    )
+    // idx=1: MODEL step (step_type=15) with explicit 0-sec field 1 AND divergent [100, 200] field 9 entries:
+    const zeroTsField1 = protoField(1, Buffer.concat([protoVarint(1, 0), protoVarint(2, 0)]))
+    const u100 = Buffer.concat([protoVarint(2, 100), protoVarint(3, 40), protoVarint(4, 0), protoVarint(5, 0), protoVarint(9, 0)])
+    const u200 = Buffer.concat([protoVarint(2, 200), protoVarint(3, 60), protoVarint(4, 0), protoVarint(5, 0), protoVarint(9, 0)])
+    nmDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (1, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Model step 1')),
+      Buffer.concat([zeroTsField1, protoField(9, u100), protoField(9, u200)])
+    )
+    nmDb.close()
+    // Unindexed JSONL repeating the 200/60 model turn without step_index:
+    const nmLogsDir = path.join(srcA, 'brain', normMultiId, '.system_generated', 'logs')
+    await mkdir(nmLogsDir, { recursive: true })
+    await writeFile(
+      path.join(nmLogsDir, 'transcript_full.jsonl'),
+      JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', input_tokens: 200, output_tokens: 60 }) + '\n'
+    )
+    await syncAntigravitySessionToNative({ sessionId: normMultiId, backend: 'agy-cli', home: accountA, cwd: root })
+    const checkNm = new DatabaseSync(path.join(nativeDir, 'conversations', `${normMultiId}.db`), { readOnly: true })
+    try {
+      const rows = checkNm.prepare('SELECT idx, step_type, metadata FROM steps ORDER BY idx ASC').all()
+      expect(rows).toHaveLength(2)
+      const s0 = rows[0]
+      const s1 = rows[1]
+      if (!(s0?.metadata instanceof Uint8Array) || !(s1?.metadata instanceof Uint8Array)) throw new Error('missing step metadata')
+      // idx=0 user step has NO field 9 model usage attached!
+      expect(Buffer.from(s0.metadata).includes(protoField(9, u200))).toBe(false)
+      // idx=1 has ONLY u200 (u100 stripped) and NO trailing zero-second field 1!
+      expect(Buffer.from(s1.metadata).includes(protoField(9, u100))).toBe(false)
+      expect(Buffer.from(s1.metadata).includes(protoField(9, u200))).toBe(true)
+      expect(Buffer.from(s1.metadata).includes(zeroTsField1)).toBe(false)
+    } finally {
+      checkNm.close()
+    }
+
+    // 4. Transcript merging: numeric ISO timestamp equality (.000Z vs Z), non-zero token preservation when full has 0,
+    //    and distinct models at same ordinal do NOT merge into one step!
+    const trMergeId = 'r12-transcript-merge-004'
+    const trMergeLogs = path.join(srcA, 'brain', trMergeId, '.system_generated', 'logs')
+    await mkdir(trMergeLogs, { recursive: true })
+    await writeFile(
+      path.join(trMergeLogs, 'transcript.jsonl'),
+      [
+        JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-05T12:00:00Z', model: 'gemini-4-carbon', input_tokens: 250, output_tokens: 50 }),
+        JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-05T12:05:00Z', model: 'gemini-4-carbon', input_tokens: 120, output_tokens: 30 })
+      ].join('\n') + '\n'
+    )
+    await writeFile(
+      path.join(trMergeLogs, 'transcript_full.jsonl'),
+      [
+        JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-05T12:00:00.000Z', model: 'gemini-4-carbon', input_tokens: 0, output_tokens: 0, content: 'Full text with zeroed tokens' }),
+        JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-05T12:05:00Z', model: 'claude-opus-5-5', input_tokens: 120, output_tokens: 30, content: 'Different model at same ord' })
+      ].join('\n') + '\n'
+    )
+    await syncAntigravitySessionToNative({ sessionId: trMergeId, backend: 'agy-cli', home: accountA, cwd: root })
+    const checkTrMerge = new DatabaseSync(path.join(nativeDir, 'conversations', `${trMergeId}.db`), { readOnly: true })
+    try {
+      const steps = checkTrMerge.prepare('SELECT idx, metadata FROM steps ORDER BY idx ASC').all()
+      // Turn 1 (.000Z + Z, same model) merged into 1 step keeping 250/50 tokens; Turn 2 (different models) stayed 2 separate steps -> 3 steps total!
+      expect(steps).toHaveLength(3)
+      const m0 = steps[0]?.metadata
+      if (!(m0 instanceof Uint8Array)) throw new Error('missing merged step 0 metadata')
+      expect(Buffer.from(m0).includes(protoVarint(2, 250))).toBe(true)
+    } finally {
+      checkTrMerge.close()
+    }
+
+    // 5. Shared managed-acp per-account tombstones & legacy bare removedSessions[S]:
+    const sharedTombId = 'r12-shared-tomb-005'
+    const mLogsB = path.join(accountB, 'antigravity-acp', 'brain', sharedTombId, '.system_generated', 'logs')
+    await mkdir(mLogsB, { recursive: true })
+    await writeFile(
+      path.join(mLogsB, 'transcript_full.jsonl'),
+      JSON.stringify({ step_index: 0, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-carbon', input_tokens: 180, output_tokens: 40, content: 'Account B shared managed turn' }) + '\n'
+    )
+    await antigravityAccounts.beforeRemove?.(accountB)
+    await rm(accountB, { recursive: true, force: true })
+    // Clean sharedTombId under Account A AND inject legacy bare key in removedSessions -> neither blocks Account B's archive!
+    await removeSyncedAntigravitySession(sharedTombId, 'managed-acp', accountA, 'r12-acct-a')
+    const mfRaw = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    mfRaw.removedSessions = { ...mfRaw.removedSessions, [sharedTombId]: Date.now() }
+    delete mfRaw.sessions[sharedTombId]
+    await rm(path.join(nativeDir, 'conversations', `${sharedTombId}.db`), { force: true })
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(mfRaw))
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${sharedTombId}.db`)
+
+    // 6. Clean account removal (pre-remove sync succeeds) still archives .compat transcripts so re-reconcile preserves enriched tokens:
+    const cleanRemoveAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r12-clean-rm')
+    await antigravityAccounts.prepare(cleanRemoveAcct)
+    const cleanRmId = 'r12-clean-rm-enrich-006'
+    await createTrajectoryDb(path.join(backendDataDir('agy-cli', cleanRemoveAcct), 'conversations', `${cleanRmId}.db`), {
+      prompt: 'User-only DB before clean account removal',
+      cwd: root
+    })
+    const cleanRmLogs = path.join(backendDataDir('agy-cli', cleanRemoveAcct), 'brain', cleanRmId, '.system_generated', 'logs')
+    await mkdir(cleanRmLogs, { recursive: true })
+    await writeFile(
+      path.join(cleanRmLogs, 'transcript_full.jsonl'),
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-carbon', input_tokens: 777, output_tokens: 111, content: 'Enriched before clean remove' }) + '\n'
+    )
+    await antigravityAccounts.beforeRemove?.(cleanRemoveAcct)
+    await rm(cleanRemoveAcct, { recursive: true, force: true })
+    // Retract via temporary conflict then remove conflict and reconcile from archive -> step 1 with 777 tokens is preserved!
+    const tmpConflict = path.join(geminiHome, 'antigravity-cli', 'conversations', `${cleanRmId}.db`)
+    await createTrajectoryDb(tmpConflict, { prompt: 'temp', cwd: root })
+    await reconcilePendingAntigravitySync()
+    await rm(tmpConflict, { force: true })
+    await reconcilePendingAntigravitySync()
+    const checkCleanRm = new DatabaseSync(path.join(nativeDir, 'conversations', `${cleanRmId}.db`), { readOnly: true })
+    try {
+      const s1 = checkCleanRm.prepare('SELECT metadata FROM steps WHERE idx = 1').get()
+      if (!(s1?.metadata instanceof Uint8Array)) throw new Error('missing archived enriched step 1')
+      expect(Buffer.from(s1.metadata).includes(protoVarint(2, 777))).toBe(true)
+    } finally {
+      checkCleanRm.close()
+    }
   }, 30_000)
 })

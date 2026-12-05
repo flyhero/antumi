@@ -221,6 +221,7 @@ function firstOpen(urls: readonly string[], options: MobileConnectOptions): Prom
       late = false
       if (trying.size === 0 && next >= addresses.length) finish(null)
     }, () => {
+      if (done) return
       late = false
       if (trying.size === 0 && next >= addresses.length) finish(null)
     })

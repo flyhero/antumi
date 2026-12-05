@@ -106,4 +106,16 @@ describe('findTodoChatTool', () => {
     expect(findTodoChatTool([reply('r1', 200_000)], query(), false)).toEqual({ kind: 'not-found' })
     expect(findTodoChatTool([reply('r1', 200_000)], query(), true)).toEqual({ kind: 'load-older' })
   })
+
+  it('does not locate a hand-added item at a later call that only echoed its id', () => {
+    const laterCall = addCall(
+      'tool-2',
+      200_000,
+      { title: '别的事', items: ['第二轮新增项'] },
+      '## 上线前检查（组 id group-1）\n- [ ] 核对回调白名单 · 要用户做（id item-1）\n## 别的事（组 id group-2）\n- [ ] 第二轮新增项 · 要用户做（id item-2）'
+    )
+    const items = [reply('r1', 30_000), laterCall]
+    expect(findTodoChatTool(items, query(), false)).toEqual({ kind: 'not-found' })
+    expect(findTodoChatTool(items, query({ itemId: null, text: '上线前检查' }), false)).toEqual({ kind: 'not-found' })
+  })
 })

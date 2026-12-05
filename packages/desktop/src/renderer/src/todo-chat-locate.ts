@@ -1,4 +1,4 @@
-import { todoToolKind, type ChatItem } from '@antumi/protocol'
+import { todoGroupMarker, todoItemMarker, todoToolKind, type ChatItem } from '@antumi/protocol'
 
 export type TodoToolItem = Extract<ChatItem, { kind: 'tool' }>
 
@@ -31,7 +31,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function hasTargetId(tool: TodoToolItem, target: TodoLocateQuery): boolean {
   if (!tool.output) return false
-  const marker = target.itemId !== null ? `（id ${target.itemId}）` : `（组 id ${target.groupId}）`
+  const marker = target.itemId !== null ? todoItemMarker(target.itemId) : todoGroupMarker(target.groupId)
   return tool.output.includes(marker)
 }
 
@@ -96,7 +96,9 @@ export function findTodoChatTool(
     return { kind: 'load-older' }
   }
 
-  const earliestById = addCalls.find((tool) => hasTargetId(tool, target))
+  // Every later add echoes the whole list, so only a call begun before the to-do existed made it;
+  // one the user added by hand has none and falls through to find.
+  const earliestById = addCalls.find((tool) => hasTargetId(tool, target) && tool.at <= target.createdAt + CREATION_AFTER_MS)
   if (earliestById) return { kind: 'found', tool: earliestById }
 
   const byInput = addCalls.filter((tool) => inputMatchesTarget(tool, target))

@@ -5,7 +5,6 @@ import {
   chatBlocks,
   disclosuresOfTools,
   finalReplies,
-  foldsOfTools,
   flushChatDeltas,
   mergeItems,
   pathShortener,
@@ -248,7 +247,6 @@ describe('chatBlocks', () => {
       .toEqual(['u', { fold: ['tools:a', 'tools:b'] }, 'tools:dev', 'answer', 'end'])
     const done = blocksOf(items(background('dev', { status: 'done' })))
     expect(shape(done)).toEqual(['u', { fold: ['tools:a', 'tools:dev', 'tools:b'] }, 'answer', 'end'])
-    expect(foldsOfTools(done).get('chat-stage/dev')).toBe('fold:item:chat-stage/end')
     expect(disclosuresOfTools(done).get('chat-stage/dev')).toEqual(['fold:item:chat-stage/end'])
   })
 

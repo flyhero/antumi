@@ -61,25 +61,23 @@ async function archiveCompatCompanions(
   }
 
   // Archive private non-symlinked managed-acp conversation DBs (consolidating WAL frames) when pre-remove sync is incomplete.
+  // Always create the conversations directory marker when convDir is a private directory so archive recovery never falls back to shared managed-acp.
   if (options.includePrivateConversations) {
     const convDir = path.join(sourceDir, 'conversations')
     if (await isDirectory(convDir)) {
+      const targetConvDir = path.join(compatDir, 'conversations')
+      await mkdir(targetConvDir, { recursive: true, mode: 0o700 })
       const convEntries = await readdir(convDir, { withFileTypes: true })
       const dbs = convEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.db'))
-      if (dbs.length > 0) {
-        const targetConvDir = path.join(compatDir, 'conversations')
-        await mkdir(targetConvDir, { recursive: true, mode: 0o700 })
-        for (const entry of dbs) {
-          const srcDb = path.join(convDir, entry.name)
-          const dstDb = path.join(targetConvDir, entry.name)
-          const tempDb = path.join(targetConvDir, `${entry.name}.${randomUUID()}.tmp`)
-          try {
-            await snapshotSqliteDbToTemp(srcDb, tempDb)
-            await rename(tempDb, dstDb)
-          } catch {
-            await rm(tempDb, { force: true }).catch(() => {})
-            await copyFile(srcDb, dstDb)
-          }
+      for (const entry of dbs) {
+        const srcDb = path.join(convDir, entry.name)
+        const dstDb = path.join(targetConvDir, entry.name)
+        const tempDb = path.join(targetConvDir, `${entry.name}.${randomUUID()}.tmp`)
+        try {
+          await snapshotSqliteDbToTemp(srcDb, tempDb)
+          await rename(tempDb, dstDb)
+        } finally {
+          await rm(tempDb, { force: true }).catch(() => {})
         }
       }
     }

@@ -2999,4 +2999,234 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     await reconcilePendingAntigravitySync()
     expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${missingMirrorId}.db`)
   }, 30_000)
+
+  it('protects native credentials & links during AgentAccountStore.remove on junctioned homes, merges complementary JSONL & deep response_id matches, preserves multi-step gen_metadata remainders & explicit zero overrides, retains fresher shared transcripts across newest-to-oldest syncs, preserves sub-ms mtimes, re-sanitizes upgraded agy-cli aliases, and caches post-publish archive signatures', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    await mkdir(path.join(geminiHome, 'antigravity-cli-acp'), { recursive: true })
+    await mkdir(path.join(geminiHome, 'antigravity-acp'), { recursive: true })
+    const nativeCliToken = path.join(geminiHome, 'antigravity-cli-acp', 'antigravity-oauth-token')
+    const nativeAcpToken = path.join(geminiHome, 'antigravity-acp', 'acp_token.json')
+    await writeFile(nativeCliToken, '{"token":"native-cli-secret"}')
+    await writeFile(nativeAcpToken, '{"token":"native-acp-secret"}')
+    const nativeInnerTarget = path.join(root, 'native-inner-link-target')
+    await mkdir(nativeInnerTarget, { recursive: true })
+    const nativeInnerLink = path.join(geminiHome, 'shared-native-link')
+    await symlink(nativeInnerTarget, nativeInnerLink, process.platform === 'win32' ? 'junction' : 'dir')
+
+    // 1. Real AgentAccountStore.remove on BOTH a root-junctioned home AND a subdir-junctioned antigravity-cli-acp:
+    const accountsFile = path.join(antumiHome, 'accounts-r14.json')
+    const accountsRoot = path.join(antumiHome, 'agent-accounts-r14')
+    await mkdir(path.join(accountsRoot, 'antigravity'), { recursive: true })
+    await writeFile(
+      accountsFile,
+      JSON.stringify({
+        version: 1,
+        accounts: [
+          { id: 'a1b2c3d4', agent: 'antigravity', label: 'RootJunc', email: null, plan: null, createdAt: 1 },
+          { id: 'b2c3d4e5', agent: 'antigravity', label: 'SubJunc', email: null, createdAt: 2, plan: null }
+        ],
+        active: {},
+        autoSwitch: false
+      })
+    )
+    await symlink(geminiHome, path.join(accountsRoot, 'antigravity', 'a1b2c3d4'), process.platform === 'win32' ? 'junction' : 'dir')
+    const subHome = path.join(accountsRoot, 'antigravity', 'b2c3d4e5')
+    await mkdir(subHome, { recursive: true })
+    await symlink(path.join(geminiHome, 'antigravity-cli-acp'), path.join(subHome, 'antigravity-cli-acp'), process.platform === 'win32' ? 'junction' : 'dir')
+
+    const store = new AgentAccountStore(accountsFile, accountsRoot, {
+      signIn: async () => ({ id: 't', sessionId: 's', cwd: root, title: 'login', createdAt: 1 }),
+      waitForExit: async () => 0,
+      accountChanged: () => {},
+      changed: () => {},
+      signOut: async (command, args, env) => {
+        await promisify(execFile)(command, args, { env: { ...process.env, ...env } })
+      }
+    })
+    await store.load()
+    await store.remove('antigravity', 'a1b2c3d4')
+    await store.remove('antigravity', 'b2c3d4e5')
+    expect(await readFile(nativeCliToken, 'utf8')).toBe('{"token":"native-cli-secret"}')
+    expect(await readFile(nativeAcpToken, 'utf8')).toBe('{"token":"native-acp-secret"}')
+    expect((await lstat(nativeInnerLink)).isSymbolicLink()).toBe(true)
+
+    // 2. Complementary JSONL ({input: 100} + {output: 40} -> single [100, 40] step) AND 19th response_id match beyond old 16-item cap:
+    const acctA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r14-acct-a')
+    const acctB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r14-acct-b')
+    await antigravityAccounts.prepare(acctA)
+    await antigravityAccounts.prepare(acctB)
+    const srcA = backendDataDir('agy-cli', acctA)
+    const compJsonlId = 'r14-comp-deep-resp-002'
+    const cjLogs = path.join(srcA, 'brain', compJsonlId, '.system_generated', 'logs')
+    await mkdir(cjLogs, { recursive: true })
+    await writeFile(
+      path.join(cjLogs, 'transcript.jsonl'),
+      [
+        JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: '2026-12-06T00:00:00Z', model: 'gemini-4-carbon', input_tokens: 100 }),
+        JSON.stringify({ step_index: 99, type: 'PLANNER_RESPONSE', response_id: 'resp-deep', input_tokens: 300 })
+      ].join('\n') + '\n'
+    )
+    const deepFullLines = [
+      JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-06T00:00:00Z', model: 'gemini-4-carbon', output_tokens: 40 }),
+      ...Array.from({ length: 18 }, (_, k) =>
+        JSON.stringify({ step_index: k + 1, type: 'PLANNER_RESPONSE', status: 'DONE', response_id: 'resp-deep', input_tokens: 10 + k, output_tokens: 5 })
+      ),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', status: 'DONE', response_id: 'resp-deep', input_tokens: 300, output_tokens: 77 })
+    ]
+    await writeFile(path.join(cjLogs, 'transcript_full.jsonl'), deepFullLines.join('\n') + '\n')
+    await syncAntigravitySessionToNative({ sessionId: compJsonlId, backend: 'agy-cli', home: acctA, cwd: root })
+    const checkCj = new DatabaseSync(path.join(nativeDir, 'conversations', `${compJsonlId}.db`), { readOnly: true })
+    try {
+      const steps = checkCj.prepare('SELECT idx, metadata FROM steps ORDER BY idx ASC').all()
+      // 18 indexed (1..18) + 1 merged idx=99 + 1 merged unindexed complementary (idx=100) = 20 steps (NOT 22)!
+      expect(steps).toHaveLength(20)
+      const s99 = checkCj.prepare('SELECT metadata FROM steps WHERE idx = 99').get()?.metadata
+      const s100 = checkCj.prepare('SELECT metadata FROM steps WHERE idx = 100').get()?.metadata
+      if (!(s99 instanceof Uint8Array) || !(s100 instanceof Uint8Array)) throw new Error('missing s99/s100')
+      expect(Buffer.from(s99).includes(Buffer.concat([protoVarint(2, 300), protoVarint(3, 77)]))).toBe(true)
+      expect(Buffer.from(s100).includes(Buffer.concat([protoVarint(2, 100), protoVarint(3, 40)]))).toBe(true)
+    } finally {
+      checkCj.close()
+    }
+
+    // 3. Partial multi-step gen_metadata ([2, 3] total 150/50, only step 2 in JSONL with 90/30 -> step 3 receives 60/20 remainder!)
+    //    AND multi-occurrence field 9 [{f2: 100}, {f2: 0}] overrides 100 to 0:
+    const remId = 'r14-multistep-rem-003'
+    const remDbPath = path.join(srcA, 'conversations', `${remId}.db`)
+    await mkdir(path.dirname(remDbPath), { recursive: true })
+    const remDb = new DatabaseSync(remDbPath)
+    remDb.exec(`
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB, metadata BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL);
+    `)
+    remDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (1, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Zero override step')),
+      Buffer.concat([protoField(1, protoVarint(1, 1700000400)), protoField(9, protoVarint(2, 100)), protoField(9, protoVarint(2, 0))])
+    )
+    remDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (2, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Step 2')),
+      protoField(1, protoVarint(1, 1700000401))
+    )
+    remDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (3, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Step 3')),
+      protoField(1, protoVarint(1, 1700000402))
+    )
+    const mgBlob = Buffer.concat([
+      protoField(1, Buffer.concat([protoField(19, 'gemini-4-carbon'), protoField(4, Buffer.concat([protoVarint(2, 150), protoVarint(3, 50)]))])),
+      protoVarint(2, 2),
+      protoVarint(2, 3)
+    ])
+    remDb.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (7, ?, ?)').run(mgBlob, mgBlob.length)
+    remDb.close()
+    const remLogs = path.join(srcA, 'brain', remId, '.system_generated', 'logs')
+    await mkdir(remLogs, { recursive: true })
+    await writeFile(
+      path.join(remLogs, 'transcript_full.jsonl'),
+      JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', input_tokens: 90, output_tokens: 30 }) + '\n'
+    )
+    await syncAntigravitySessionToNative({ sessionId: remId, backend: 'agy-cli', home: acctA, cwd: root })
+    const checkRem = new DatabaseSync(path.join(nativeDir, 'conversations', `${remId}.db`), { readOnly: true })
+    try {
+      const m1 = checkRem.prepare('SELECT metadata FROM steps WHERE idx = 1').get()?.metadata
+      const m2 = checkRem.prepare('SELECT metadata FROM steps WHERE idx = 2').get()?.metadata
+      const m3 = checkRem.prepare('SELECT metadata FROM steps WHERE idx = 3').get()?.metadata
+      if (!(m1 instanceof Uint8Array) || !(m2 instanceof Uint8Array) || !(m3 instanceof Uint8Array)) throw new Error('missing rem metadata')
+      expect(Buffer.from(m1).includes(protoVarint(2, 100))).toBe(false)
+      expect(Buffer.from(m2).includes(Buffer.concat([protoVarint(2, 90), protoVarint(3, 30)]))).toBe(true)
+      expect(Buffer.from(m3).includes(Buffer.concat([protoVarint(2, 60), protoVarint(3, 20)]))).toBe(true)
+    } finally {
+      checkRem.close()
+    }
+
+    // 4. Shared managed-acp newest-to-oldest restart sync (B then A) + shared DB update preserves B's fresher transcript AND B's live mirror:
+    const sharedOrderId = 'r14-shared-order-004'
+    const sharedDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${sharedOrderId}.db`)
+    await createTrajectoryDb(sharedDbPath, { prompt: 'Shared order v1', cwd: root })
+    const logsOrderA = path.join(acctA, 'antigravity-acp', 'brain', sharedOrderId, '.system_generated', 'logs')
+    const logsOrderB = path.join(acctB, 'antigravity-acp', 'brain', sharedOrderId, '.system_generated', 'logs')
+    await mkdir(logsOrderA, { recursive: true })
+    await mkdir(logsOrderB, { recursive: true })
+    const trOrderA = path.join(logsOrderA, 'transcript_full.jsonl')
+    const trOrderB = path.join(logsOrderB, 'transcript_full.jsonl')
+    await writeFile(trOrderA, JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', input_tokens: 111, output_tokens: 11 }) + '\n')
+    await writeFile(trOrderB, JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', input_tokens: 999, output_tokens: 99 }) + '\n')
+    const olderSec = (Date.now() - 30_000) / 1000
+    await utimes(trOrderA, olderSec, olderSec)
+
+    // Restart sync order: B syncs first, then A syncs on fast-path, then shared DB updates, then A syncs AGAIN, then A cleans up!
+    await syncAntigravitySessionToNative({ sessionId: sharedOrderId, backend: 'managed-acp', home: acctB, accountId: 'r14-acct-b', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: sharedOrderId, backend: 'managed-acp', home: acctA, accountId: 'r14-acct-a', cwd: root })
+    const updDb = new DatabaseSync(sharedDbPath)
+    updDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (2, 14, 3, ?)').run(protoField(19, protoField(1, 'Follow-up user step')))
+    updDb.close()
+    await syncAntigravitySessionToNative({ sessionId: sharedOrderId, backend: 'managed-acp', home: acctA, accountId: 'r14-acct-a', cwd: root })
+    await removeSyncedAntigravitySession(sharedOrderId, 'managed-acp', acctA, 'r14-acct-a')
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${sharedOrderId}.db`)
+    const checkOrder = new DatabaseSync(path.join(nativeDir, 'conversations', `${sharedOrderId}.db`), { readOnly: true })
+    try {
+      const m1 = checkOrder.prepare('SELECT metadata FROM steps WHERE idx = 1').get()?.metadata
+      if (!(m1 instanceof Uint8Array)) throw new Error('missing shared order step 1')
+      expect(Buffer.from(m1).includes(protoVarint(2, 999))).toBe(true)
+      expect(Buffer.from(m1).includes(protoVarint(2, 111))).toBe(false)
+    } finally {
+      checkOrder.close()
+    }
+
+    // 5. Sub-millisecond fractional mtimeMs on archived DB & missing targetDb recovery even when prevMtime > archived mtimeMs:
+    const fracAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r14-frac-acct')
+    await antigravityAccounts.prepare(fracAcct)
+    const fracId = 'r14-subms-archive-005'
+    const fracDbPath = path.join(backendDataDir('agy-cli', fracAcct), 'conversations', `${fracId}.db`)
+    await createTrajectoryDb(fracDbPath, { prompt: 'Sub-millisecond timestamp', cwd: root })
+    const fracSec = 1700000123.75
+    await utimes(fracDbPath, fracSec, fracSec)
+    await syncAntigravitySessionToNative({ sessionId: fracId, backend: 'agy-cli', home: fracAcct, accountId: 'r14-frac-acct', cwd: root })
+    await antigravityAccounts.beforeRemove?.(fracAcct)
+    await rm(fracAcct, { recursive: true, force: true })
+    await rm(path.join(nativeDir, 'conversations', `${fracId}.db`), { force: true })
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${fracId}.db`)
+
+    // 6. Existing unsanitized agy-cli mirror is re-sanitized when antigravity-cli -> antigravity-cli-acp symlink is added later:
+    const lateAliasId = 'r14-late-alias-sanitize-006'
+    const defaultCliDir = backendDataDir('agy-cli')
+    const lateRetryBlob = protoField(2, Buffer.concat([protoVarint(2, 88), protoVarint(3, 22)]))
+    const laDbPath = path.join(defaultCliDir, 'conversations', `${lateAliasId}.db`)
+    await mkdir(path.dirname(laDbPath), { recursive: true })
+    const laDb = new DatabaseSync(laDbPath)
+    laDb.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB, metadata BLOB)')
+    laDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (0, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Pre-alias mirror')),
+      Buffer.concat([protoField(1, protoVarint(1, 1700000500)), protoField(28, lateRetryBlob)])
+    )
+    laDb.close()
+    // Sync BEFORE alias exists -> mirror keeps retryBlob:
+    await syncAntigravitySessionToNative({ sessionId: lateAliasId, backend: 'agy-cli', cwd: root })
+    // Now add antigravity-cli junction WITHOUT touching laDbPath and re-sync -> mirror is re-sanitized!
+    const lateCliAlias = path.join(geminiHome, 'antigravity-cli')
+    await rm(lateCliAlias, { recursive: true, force: true })
+    await symlink(defaultCliDir, lateCliAlias, process.platform === 'win32' ? 'junction' : 'dir')
+    await syncAntigravitySessionToNative({ sessionId: lateAliasId, backend: 'agy-cli', cwd: root })
+    await (process.platform === 'win32' ? rmdir(lateCliAlias) : rm(lateCliAlias, { recursive: true, force: true }))
+    const checkLa = new DatabaseSync(path.join(nativeDir, 'conversations', `${lateAliasId}.db`), { readOnly: true })
+    try {
+      const m0 = checkLa.prepare('SELECT metadata FROM steps WHERE idx = 0').get()?.metadata
+      if (!(m0 instanceof Uint8Array)) throw new Error('missing late alias metadata')
+      expect(Buffer.from(m0).includes(lateRetryBlob)).toBe(false)
+    } finally {
+      checkLa.close()
+    }
+
+    // 7. Archive cache when pre-remove sync did NOT publish mirror: 1st reconcile publishes & caches postSyncSig; deleting mirror + 2nd reconcile restores it!
+    const unpubArchAcctId = 'r14-unpub-arch-acct'
+    const unpubArchDir = path.join(geminiHome, 'antigravity-cli-acp', 'archived-conversations', unpubArchAcctId)
+    await mkdir(unpubArchDir, { recursive: true })
+    const unpubSid = 'r14-first-from-archive-007'
+    await createTrajectoryDb(path.join(unpubArchDir, `${unpubSid}.db`), { prompt: 'First published via archive reconcile', cwd: root })
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${unpubSid}.db`)
+    await rm(path.join(nativeDir, 'conversations', `${unpubSid}.db`), { force: true })
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${unpubSid}.db`)
+  }, 30_000)
 })

@@ -2,7 +2,7 @@ import { applyActiveAgentProxy, buildActiveAgentChildEnv, refreshActiveAgentProx
 import { agentCliAccess } from './agent-cli-access'
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, readdir, rm, unlink } from 'node:fs/promises'
+import { lstat, mkdir, readdir, rm, rmdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type { AccountAuthCommand } from './agent-command'
 import { z } from 'zod'
@@ -17,7 +17,28 @@ import type { CredentialStore } from './credential-store'
 import { Rejection } from './rejection'
 import type { UsageIdentity } from './usage-source'
 
-// What the file keeps of an account; whether it is signed in is read again at each load.
+async function unlinkSymbolicLinksInside(dir: string): Promise<void> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    const child = path.join(dir, entry.name)
+    if (entry.isSymbolicLink()) {
+      await unlink(child).catch(() => rmdir(child)).catch(() => {})
+    } else if (entry.isDirectory()) {
+      await unlinkSymbolicLinksInside(child)
+    }
+  }
+}
+
+async function removeAccountHomeSafely(home: string): Promise<void> {
+  const rootStat = await lstat(home).catch(() => null)
+  if (!rootStat) return
+  if (rootStat.isSymbolicLink()) {
+    await unlink(home).catch(() => rmdir(home)).catch(() => {})
+    return
+  }
+  await unlinkSymbolicLinksInside(home)
+  await rm(home, { recursive: true, force: true })
+}
 const Saved = z.object({
   id: AgentAccountId,
   agent: AgentKind,
@@ -549,11 +570,7 @@ export class AgentAccountStore {
       const home = this.home(agent, id)!
       if (this.active[agent] === id) this.active = Object.fromEntries(Object.entries(this.active).filter(([kind]) => kind !== agent))
       await this.write(this.saved.filter((each) => !(each.agent === agent && each.id === id)))
-      for (const name of await readdir(home).catch(() => [])) {
-        const entry = path.join(home, name)
-        if ((await lstat(entry).catch(() => null))?.isSymbolicLink()) await unlink(entry).catch(() => {})
-      }
-      await rm(home, { recursive: true, force: true })
+      await removeAccountHomeSafely(home)
       this.signedIn.delete(key(agent, id))
       this.stableIdentities.delete(key(agent, id))
       this.deps.accountChanged(agent, id, true)
@@ -611,11 +628,7 @@ export class AgentAccountStore {
       if (active[agent] === id) delete active[agent]
       this.active = active
       await this.write(this.saved.filter((each) => !(each.agent === agent && each.id === id)))
-      for (const name of await readdir(home).catch(() => [])) {
-        const entry = path.join(home, name)
-        if ((await lstat(entry)).isSymbolicLink()) await unlink(entry)
-      }
-      await rm(home, { recursive: true, force: true })
+      await removeAccountHomeSafely(home)
       this.signedIn.delete(key(agent, id))
       this.stableIdentities.delete(key(agent, id))
       this.deps.accountChanged(agent, id, true)

@@ -63,14 +63,14 @@ async function preserveSqliteTimestamps(srcDb: string, dstDb: string): Promise<v
   ])
   if (!mainStat || mainStat.isSymbolicLink()) return
   const mtimeMs = Math.max(mainStat.mtimeMs, walStat && !walStat.isSymbolicLink() ? walStat.mtimeMs : 0)
-  await utimes(dstDb, mainStat.atime, new Date(mtimeMs)).catch(() => {})
+  await utimes(dstDb, mainStat.atimeMs / 1000, mtimeMs / 1000).catch(() => {})
 }
 
 async function copyRegularFilePreservingTimestamps(src: string, dst: string, flags?: number): Promise<void> {
   const info = await lstat(src)
   if (!info.isFile() || info.isSymbolicLink()) return
   await copyFile(src, dst, flags)
-  await utimes(dst, info.atime, info.mtime).catch(() => {})
+  await utimes(dst, info.atimeMs / 1000, info.mtimeMs / 1000).catch(() => {})
 }
 
 async function copyDirPreservingTimestamps(homeReal: string, srcDir: string, dstDir: string): Promise<void> {
@@ -178,6 +178,8 @@ async function hasArchivableCompanions(homeReal: string, sourceDir: string, incl
 }
 
 async function beforeRemove(home: string): Promise<void> {
+  const homeStat = await lstat(home).catch(() => null)
+  if (!homeStat || !homeStat.isDirectory() || homeStat.isSymbolicLink()) return
   const own = defaultGeminiHome()
   const [homeReal, ownReal] = await Promise.all([
     realpath(home).catch(() => path.resolve(home)),
@@ -185,9 +187,8 @@ async function beforeRemove(home: string): Promise<void> {
   ])
   if (canonicalFsPath(homeReal) === canonicalFsPath(ownReal)) return
 
-  const syncStatus = await syncAntigravityAccountSessions(home).catch((error: unknown) => {
+  await syncAntigravityAccountSessions(home).catch((error: unknown) => {
     console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
-    return { complete: false }
   })
   const cliDir = path.join(home, 'antigravity-cli-acp')
   const managedDir = path.join(home, 'antigravity-acp')
@@ -204,7 +205,7 @@ async function beforeRemove(home: string): Promise<void> {
     hasArchivableCompanions(homeReal, cliDir, false),
     hasArchivableCompanions(homeReal, managedDir, true)
   ])
-  if (!syncStatus.complete || files.length > 0 || hasCliCompat || hasManagedCompat) {
+  if (files.length > 0 || hasCliCompat || hasManagedCompat) {
     await mkdir(destination, { recursive: true, mode: 0o700 })
     await writePrivateJsonAtomic(path.join(destination, '.account-meta.json'), { home: path.resolve(home) })
     await archiveCompatCompanions(homeReal, cliDir, path.join(destination, '.compat'))
@@ -324,6 +325,42 @@ createInterface({ input: child.stdout }).on('line', (line) => {
 send(1, 'initialize', { protocolVersion: 1, clientInfo: { name: 'antumi', version: '1' }, clientCapabilities: {} });
 `
 
+const antigravityLogoutScript = String.raw`
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const expand = (p) => p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p;
+const canon = (p) => process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+const defaultHome = expand(process.argv[1]);
+const home = expand(process.env.GEMINI_HOME || defaultHome);
+const homeStat = fs.lstatSync(home, { throwIfNoEntry: false });
+if (!homeStat || !homeStat.isDirectory() || homeStat.isSymbolicLink()) process.exit(0);
+let homeReal;
+try { homeReal = fs.realpathSync(home); } catch { process.exit(0); }
+if (canon(home) !== canon(defaultHome)) {
+  try {
+    if (canon(homeReal) === canon(fs.realpathSync(defaultHome))) process.exit(0);
+  } catch {}
+}
+for (const rel of ['antigravity-acp/acp_token.json', 'antigravity-cli-acp/antigravity-oauth-token', 'antigravity-acp-meta.json']) {
+  const dir = path.dirname(rel);
+  if (dir !== '.') {
+    const sub = path.join(home, dir);
+    const subStat = fs.lstatSync(sub, { throwIfNoEntry: false });
+    if (!subStat || !subStat.isDirectory() || subStat.isSymbolicLink()) continue;
+    let subReal;
+    try { subReal = fs.realpathSync(sub); } catch { continue; }
+    const relReal = path.relative(canon(homeReal), canon(subReal));
+    if (!relReal || relReal.startsWith('..') || path.isAbsolute(relReal)) continue;
+  }
+  const target = path.join(home, rel);
+  const fileStat = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (fileStat && fileStat.isFile() && !fileStat.isSymbolicLink()) {
+    fs.rmSync(target, { force: true });
+  }
+}
+`
+
 export const antigravityAccounts: AccountSupport = {
   env: (home) => ({ GEMINI_HOME: home }),
   prepare,
@@ -337,7 +374,7 @@ export const antigravityAccounts: AccountSupport = {
     const nodeEnv = process.versions.electron ? { ...helperEnv, ELECTRON_RUN_AS_NODE: '1' } : helperEnv
     if (action === 'logout') return {
       command: process.execPath,
-      args: ['-e', "const fs = require('node:fs'); const path = require('node:path'); const configured = process.env.GEMINI_HOME || process.argv[1]; const home = configured.startsWith('~/') ? path.join(require('node:os').homedir(), configured.slice(2)) : configured; for (const file of ['antigravity-acp/acp_token.json', 'antigravity-cli-acp/antigravity-oauth-token', 'antigravity-acp-meta.json']) fs.rmSync(path.join(home, file), { force: true });", defaultGeminiHome()],
+      args: ['-e', antigravityLogoutScript, defaultGeminiHome()],
       env: nodeEnv
     }
     const backend = await activeAntigravityBackend()

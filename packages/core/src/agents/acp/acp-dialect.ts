@@ -1,4 +1,4 @@
-import { CHAT_PERMISSION_MODES, type ChatContextUse, type ChatPermissionMode, type ChatTodo } from '@antumi/protocol'
+import { CHAT_PERMISSION_MODES, type ChatCommand, type ChatContextUse, type ChatPermissionMode, type ChatTodo } from '@antumi/protocol'
 import type { AcpModel } from './acp-schema'
 import type { ChatStageOptions } from '../../chat-driver'
 import type { AgentMcpServer } from '../../agent-command'
@@ -98,6 +98,8 @@ export interface AcpDialect {
   // A runtime extension that must be present before a session is opened.
   initializeError?(result: unknown): string | null
   startNote?(options: ChatStageOptions): string | null
+  // Argument metadata for slash commands whose ACP available_commands_update leaves out hints or rules.
+  readonly commands?: Readonly<Record<string, Partial<Pick<ChatCommand, 'argumentHint' | 'argumentMode' | 'requiresArgument'>>>>
   // The bridge can leave slash syntax in an ordinary prompt unexpanded.
   readonly literalSlashPrompt?: boolean
   // Antumi's own MCP server reaches the agent on its command rather than in session/new: the agent

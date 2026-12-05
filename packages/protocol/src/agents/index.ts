@@ -25,6 +25,7 @@ import { kiro } from './kiro'
 export type { AgentDescriptor, AgentModeText } from './agent-descriptor'
 export { modelPrice } from './model-prices'
 export { CODEX_CHAT_COMMANDS } from './codex'
+export { OPENCODE_CHAT_COMMANDS } from './opencode'
 
 // One entry per agent kind: one left out fails to compile.
 export const AGENT_DESCRIPTORS = { claude, codex, cursor, opencode, pi, dsh, antigravity, zcode, kimi, gemini, codebuddy, codearts, trae, omp, hermes, workbuddy, mcode, qoder, qodercn, kiro } satisfies Record<AgentKind, AgentDescriptor>

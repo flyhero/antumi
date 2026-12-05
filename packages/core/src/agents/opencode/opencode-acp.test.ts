@@ -255,5 +255,232 @@ describe('OpenCode over ACP', () => {
     for (const record of records) rebuilt.apply(record)
     expect(['a', 'b', 'c'].map((ref) => rebuilt.rewindTarget(ref))).toEqual(['a', 'b', 'c'].map((ref) => driver.rewindTarget(ref)))
   })
+
+  it('enriches /goal in available_commands_update with required-argument metadata', () => {
+    const driver = opened()
+    update(driver, {
+      sessionUpdate: 'available_commands_update',
+      availableCommands: [
+        { name: 'compact', description: 'Compact context' },
+        { name: 'goal', description: 'keep working until an objective is met [pause|resume|clear]' }
+      ]
+    })
+    expect(items(driver, 'state').at(-1)?.commands).toEqual([
+      { name: 'compact', description: 'Compact context', argumentHint: null, argumentMode: 'none', kind: 'command' },
+      { name: 'goal', description: 'keep working until an objective is met [pause|resume|clear]', argumentHint: '<目标> | pause | resume | clear', argumentMode: 'any', requiresArgument: true, kind: 'command' }
+    ])
+  })
+
+  it('drives /goal across multiple rounds on a third-party provider, isolates judge forks, and replays deterministically', () => {
+    const providerModels = [
+      { id: 'antumi-gateway/deepseek-chat', label: 'DeepSeek Chat', description: null, efforts: [], isDefault: true },
+      { id: 'antumi-gateway/qwen-coder', label: 'Qwen Coder', description: null, efforts: [], isDefault: false }
+    ]
+    const providerConfig = (model = 'antumi-gateway/deepseek-chat', mode = 'build') => [
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        type: 'select',
+        currentValue: model,
+        options: [
+          { value: 'antumi-gateway/deepseek-chat', name: 'Gateway / DeepSeek Chat' },
+          { value: 'antumi-gateway/qwen-coder', name: 'Gateway / Qwen Coder' },
+          { value: 'anthropic/claude-sonnet-5-5', name: 'Anthropic / Claude Sonnet 5.5' }
+        ]
+      },
+      {
+        id: 'mode',
+        name: 'Session Mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: mode,
+        options: [
+          { value: 'build', name: 'Build' },
+          { value: 'plan', name: 'Plan' },
+          { value: 'antumi-readonly', name: 'antumi-readonly' }
+        ]
+      }
+    ]
+
+    const records: Parameters<OpenCodeAcp['apply']>[0][] = []
+    const tracked = new OpenCodeAcp('stage', { ...OPTIONS, instructions: 'Always verify with tests.', providerModels })
+    const rawApply = tracked.apply.bind(tracked)
+    tracked.apply = (record) => { records.push(record); rawApply(record) }
+
+    due(tracked)
+    receive(tracked, { id: 'opencode-init', result: { ...INITIALIZED, agentInfo: { name: 'OpenCode', version: '2.4.4' }, _meta: { steering: { supported: true } } } })
+    due(tracked)
+    receive(tracked, { id: 'opencode-auth', result: {} })
+    due(tracked)
+    receive(tracked, { id: 'opencode-session', result: { sessionId: 'ses_1', configOptions: providerConfig('antumi-gateway/qwen-coder') } })
+
+    const outgoing = tracked.send('/goal "修复登录按钮并运行单测"')
+    const wirePrompt = z.object({ params: z.object({ prompt: z.array(z.object({ text: z.string() })) }) }).parse(outgoing.wire)
+    expect(wirePrompt.params.prompt[0]?.text).toContain('Always verify with tests.')
+    expect(wirePrompt.params.prompt[0]?.text).toContain('<untrusted_objective>\n修复登录按钮并运行单测\n</untrusted_objective>')
+    expect(wirePrompt.params.prompt[0]?.text.trimStart().startsWith('/goal')).toBe(false)
+
+    tracked.apply({ dir: 'out', at: 10, frame: outgoing.logged, ref: 'goal-1' })
+    expect(items(tracked, 'user')[0]).toMatchObject({ id: 'u:goal-1', text: '/goal "修复登录按钮并运行单测"' })
+    expect(items(tracked, 'state').at(-1)?.activity).toBe('正在执行目标（第 1/50 轮）')
+
+    // Round 1: edits code, ends turn -> triggers forked read-only reviewer check.
+    update(tracked, { sessionUpdate: 'agent_message_chunk', messageId: 'msg_r1', content: { type: 'text', text: 'Updated LoginButton.tsx.' } })
+    update(tracked, { sessionUpdate: 'tool_call', toolCallId: 'call_edit', name: 'edit', title: 'LoginButton.tsx', kind: 'edit', status: 'completed', rawInput: { path: '/work/repo/LoginButton.tsx' } })
+    receive(tracked, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 40 } } }, 11)
+    expect(tracked.activity()).toBe('running')
+    expect(items(tracked, 'state').at(-1)?.activity).toBe('正在检查目标完成情况')
+
+    const [fork1] = due(tracked)
+    expect(fork1).toMatchObject({ method: 'session/fork', params: { cwd: '/work/repo', sessionId: 'ses_1', mcpServers: [] } })
+    // Simulate fork defaulting to another model and build mode: driver syncs third-party model + antumi-readonly before judging.
+    receive(tracked, { id: fork1!.id, result: { sessionId: 'ses_judge_1', configOptions: providerConfig('antumi-gateway/deepseek-chat', 'build') } }, 12)
+
+    const [cfgModel] = due(tracked)
+    expect(cfgModel).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_judge_1', configId: 'model', value: 'antumi-gateway/qwen-coder' } })
+    receive(tracked, { id: cfgModel!.id, result: { configOptions: providerConfig('antumi-gateway/qwen-coder', 'build') } }, 13)
+    expect(items(tracked, 'state').at(-1)?.model).toBe('antumi-gateway/qwen-coder')
+
+    const [cfgMode] = due(tracked)
+    expect(cfgMode).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_judge_1', configId: 'mode', value: 'antumi-readonly' } })
+    receive(tracked, { id: cfgMode!.id, result: { configOptions: providerConfig('antumi-gateway/qwen-coder', 'antumi-readonly') } }, 14)
+    // Main session mode stays ask ('build'), unaffected by the temporary judge fork's read-only config.
+    expect(items(tracked, 'state').at(-1)?.permissionMode).toBe('ask')
+
+    const [judge1] = due(tracked)
+    expect(judge1).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_judge_1' } })
+    receive(tracked, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_judge_1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"continue","reason":"尚未运行单元测试","next_step":"运行 pnpm test"}' } }
+      }
+    }, 15)
+    receive(tracked, { id: judge1!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 80, outputTokens: 20 } } }, 16)
+
+    // Fork deletion + Round 2 continuation are emitted together without creating a second user bubble.
+    const round2Frames = due(tracked)
+    expect(round2Frames.map((frame) => frame.method)).toEqual(['session/delete', 'session/prompt'])
+    expect(round2Frames[0]).toMatchObject({ params: { sessionId: 'ses_judge_1' } })
+    expect(round2Frames[1]).toMatchObject({ params: { sessionId: 'ses_1', prompt: [{ text: expect.stringContaining('Next step: 运行 pnpm test') }] } })
+    receive(tracked, { id: round2Frames[0]!.id, result: {} }, 17)
+    expect(items(tracked, 'user')).toHaveLength(1)
+    expect(items(tracked, 'state').at(-1)?.activity).toBe('正在执行目标（第 2/50 轮）')
+
+    // Round 2: runs tests, finishes -> judge answers "done".
+    update(tracked, { sessionUpdate: 'tool_call', toolCallId: 'call_test', name: 'shell', title: 'pnpm test', kind: 'execute', status: 'completed', rawInput: { command: 'pnpm test' } })
+    update(tracked, { sessionUpdate: 'agent_message_chunk', messageId: 'msg_r2', content: { type: 'text', text: 'All tests passed.' } })
+    receive(tracked, { id: round2Frames[1]!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 120, outputTokens: 30 } } }, 18)
+
+    const [fork2] = due(tracked)
+    receive(tracked, { id: fork2!.id, result: { sessionId: 'ses_judge_2', configOptions: providerConfig('antumi-gateway/qwen-coder', 'antumi-readonly') } }, 19)
+    const [judge2] = due(tracked)
+    receive(tracked, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_judge_2',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"登录按钮已修复且单测通过"}' } }
+      }
+    }, 20)
+    receive(tracked, { id: judge2!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 90, outputTokens: 15 } } }, 21)
+    const [del2] = due(tracked)
+    expect(del2).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_judge_2' } })
+    receive(tracked, { id: del2!.id, result: {} }, 22)
+
+    expect(tracked.activity()).toBe('idle')
+    expect(items(tracked, 'turn')).toEqual([
+      expect.objectContaining({
+        state: 'completed',
+        error: null,
+        usage: { input: 390, output: 105 }
+      })
+    ])
+    expect(items(tracked, 'assistant').map((item) => item.text)).toEqual(['Updated LoginButton.tsx.', 'All tests passed.'])
+    expect(items(tracked, 'notice')).toContainEqual(expect.objectContaining({ level: 'info', text: '目标已达成：登录按钮已修复且单测通过' }))
+
+    // Deterministic replay from ChatLog records.
+    const replayed = new OpenCodeAcp('stage', { ...OPTIONS, instructions: 'Always verify with tests.', providerModels })
+    for (const record of records) replayed.apply(record)
+    expect(replayed.due()).toEqual([])
+    expect(items(replayed, 'turn')).toEqual(items(tracked, 'turn'))
+    expect(replayed.rewindTarget('goal-1')).toEqual({ text: '/goal "修复登录按钮并运行单测"', after: null, reply: 'msg_r1' })
+  })
+
+  it('supports /goal status, pause, resume, clear, interrupt during judge, and objective length validation without breaking /compact', () => {
+    const records: Parameters<OpenCodeAcp['apply']>[0][] = []
+    const base = new OpenCodeAcp('stage', OPTIONS)
+    const rawApply = base.apply.bind(base)
+    base.apply = (record) => { records.push(record); rawApply(record) }
+    const driver = opened(OPTIONS, { ...INITIALIZED, agentInfo: { name: 'OpenCode', version: '2.4.4' }, _meta: { steering: { supported: true } } }, base)
+
+    // Bare /goal when no goal is set uses no-op authenticate on wire and displays usage.
+    const status0 = driver.send('/goal')
+    expect(Request.parse(status0.wire)).toMatchObject({ method: 'authenticate' })
+    driver.apply({ dir: 'out', at: 3, frame: status0.logged, ref: 'g0' })
+    receive(driver, { id: Request.parse(status0.logged).id, result: {} }, 4)
+    expect(items(driver, 'assistant').at(-1)?.text).toContain('用法：/goal <目标> | pause | resume | clear')
+
+    // Over-limit objective fails cleanly without invoking an LLM prompt.
+    const tooLong = driver.send(`/goal ${'x'.repeat(4001)}`)
+    expect(Request.parse(tooLong.wire)).toMatchObject({ method: 'authenticate' })
+    driver.apply({ dir: 'out', at: 5, frame: tooLong.logged, ref: 'g-long' })
+    receive(driver, { id: Request.parse(tooLong.logged).id, result: {} }, 6)
+    expect(items(driver, 'turn').at(-1)).toMatchObject({ state: 'failed', error: expect.stringContaining('4000') })
+
+    // Start /goal, then interrupt while judge is in flight -> cancels judge fork, deletes fork, and pauses goal.
+    const start = driver.send('/goal 迁移数据库脚本')
+    driver.apply({ dir: 'out', at: 7, frame: start.logged, ref: 'g1' })
+    update(driver, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Step 1 done.' } })
+    receive(driver, { id: Request.parse(start.logged).id, result: { stopReason: 'end_turn' } }, 8)
+    const [fork] = due(driver)
+    receive(driver, { id: fork!.id, result: { sessionId: 'ses_judge_int', configOptions: config(undefined, 'antumi-readonly') } }, 9)
+    const [judge] = due(driver)
+    expect(judge).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_judge_int' } })
+
+    const cancelFrames = driver.interrupt()
+    cancelFrames.forEach((frame) => driver.apply({ dir: 'out', at: 10, frame }))
+    expect(cancelFrames).toContainEqual({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'ses_judge_int' } })
+    const [delInterrupted] = due(driver)
+    expect(delInterrupted).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_judge_int' } })
+    receive(driver, { id: delInterrupted!.id, result: {} }, 11)
+    expect(items(driver, 'turn').at(-1)).toMatchObject({ state: 'interrupted' })
+
+    // Resume the paused goal -> continues and completes when judge says done.
+    const resume = driver.send('/goal resume')
+    expect(z.object({ params: z.object({ prompt: z.array(z.object({ text: z.string() })) }) }).parse(resume.wire).params.prompt[0]?.text).toContain('The user resumed the goal.')
+    driver.apply({ dir: 'out', at: 12, frame: resume.logged, ref: 'g-resume' })
+    update(driver, { sessionUpdate: 'tool_call', toolCallId: 'call_mig', name: 'shell', title: 'migrate', kind: 'execute', status: 'completed', rawInput: { command: 'pnpm migrate' } })
+    update(driver, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Migration verified.' } })
+    receive(driver, { id: Request.parse(resume.logged).id, result: { stopReason: 'end_turn' } }, 13)
+    const [forkResume] = due(driver)
+    receive(driver, { id: forkResume!.id, result: { sessionId: 'ses_judge_done', configOptions: config(undefined, 'antumi-readonly') } }, 14)
+    const [judgeResume] = due(driver)
+    receive(driver, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_judge_done',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"迁移完成"}' } }
+      }
+    }, 15)
+    receive(driver, { id: judgeResume!.id, result: { stopReason: 'end_turn' } }, 16)
+    const [delResume] = due(driver)
+    receive(driver, { id: delResume!.id, result: {} }, 17)
+    expect(items(driver, 'turn').at(-1)).toMatchObject({ state: 'completed' })
+
+    // Clear completed goal, and ensure /compact still passes straight through untouched.
+    const clear = driver.send('/goal clear')
+    driver.apply({ dir: 'out', at: 18, frame: clear.logged, ref: 'g-clear' })
+    receive(driver, { id: Request.parse(clear.logged).id, result: {} }, 19)
+    expect(items(driver, 'assistant').at(-1)?.text).toContain('已清除目标：迁移数据库脚本')
+
+    const compact = driver.send('/compact')
+    expect(Request.parse(compact.wire)).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_1', prompt: [{ type: 'text', text: '/compact' }] } })
+
+    const replayed = new OpenCodeAcp('stage', OPTIONS)
+    for (const record of records) replayed.apply(record)
+    expect(replayed.due()).toEqual([])
+    expect(items(replayed, 'turn')).toEqual(items(driver, 'turn'))
+  })
 })
 

@@ -192,6 +192,8 @@ export const ChatCommand = z.object({
   argumentHint: z.string().nullable(),
   // The driver's argument restriction, independent of the hint it displays.
   argumentMode: z.enum(['none', 'single', 'any']).optional(),
+  // Picking this command from the menu leaves it in the input so the user can fill in its argument.
+  requiresArgument: z.boolean().optional(),
   // A command of its own, or one of its skills. Older cores leave it out.
   kind: z.enum(['command', 'skill']).optional(),
   // The driver can attach this skill anywhere in the message alongside other skills.

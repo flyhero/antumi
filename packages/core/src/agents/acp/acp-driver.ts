@@ -381,6 +381,7 @@ export class AcpDriver implements ChatDriver {
     const parsed = Frame.safeParse(frame)
     if (!parsed.success) return null
     const { method, id } = parsed.data
+    if (id !== undefined && this.isInternalRequestId(id)) return dir === 'in' ? 'turn' : null
     if (dir === 'out' && method === 'session/prompt' && id !== undefined && String(id).startsWith(this.id('steer-'))) return null
     if (dir === 'out' && method === 'session/prompt' && this.commandMode(Prompt.safeParse(parsed.data.params).data?.prompt.map((part) => part.text ?? '').join('') ?? '')) return null
     if (dir === 'out') return method === 'session/prompt' ? 'prompt' : method && RESTORING.has(method) ? 'session-load' : method === 'session/new' || method === 'session/fork' ? 'session-new' : method === 'session/cancel' ? 'cancel' : null
@@ -491,7 +492,7 @@ export class AcpDriver implements ChatDriver {
   }
 
   private changing(): boolean {
-    return this.modeChanges.size > 0 || [...this.requests.values()].some((request) => ['session/set_config_option', 'session/set_mode', 'session/set_model'].includes(request.method))
+    return this.modeChanges.size > 0 || [...this.requests.entries()].some(([key, request]) => !this.isInternalRequestKey(key) && ['session/set_config_option', 'session/set_mode', 'session/set_model'].includes(request.method))
   }
 
   optionResult(frame: unknown): { pending: boolean; error: string | null } {
@@ -687,6 +688,10 @@ export class AcpDriver implements ChatDriver {
       if (frame.id !== undefined) {
         this.requests.set(keyOf(frame.id), { method: frame.method, params: frame.params })
         this.serial++
+        if (this.isInternalRequestId(frame.id)) {
+          this.onInternalRequestSent(frame, at)
+          return
+        }
       }
       if (frame.method === this.dialect.rewind?.method && frame.id !== undefined) this.rewinds.set(keyOf(frame.id), 'pending')
       if (this.isSteerRequest(frame) && this.steerBy && frame.id !== undefined) {
@@ -701,7 +706,12 @@ export class AcpDriver implements ChatDriver {
       else if (frame.method === 'authenticate') this.authSent = true
       else if (frame.method === this.dialect.models?.method) this.modelsSent = true
       else if (OPENING.has(frame.method)) this.sessionSent = true
-      else if (frame.method === 'session/cancel') { this.stopping = true; this.execution = null; this.owed.delete(READ_ONLY_CANCEL) }
+      else if (frame.method === 'session/cancel') {
+        this.stopping = true
+        this.execution = null
+        this.owed.delete(READ_ONLY_CANCEL)
+        this.onCancelSent(frame, at)
+      }
       else if (['session/set_config_option', 'session/set_model'].includes(frame.method) && frame.id !== undefined && !String(frame.id).startsWith(this.id('initial-'))) this.clearDeferredInitial()
       else if (frame.method === 'session/prompt' && frame.id !== undefined) {
         const prompt = Prompt.safeParse(frame.params)
@@ -717,7 +727,8 @@ export class AcpDriver implements ChatDriver {
         // A reply plan's answer goes with the plan note on it, which the chat leaves out.
         const note = this.dialect.replyPlan ? `${this.dialect.replyPlan.note}\n\n` : null
         const text = note && sentText.startsWith(note) ? sentText.slice(note.length) : sentText
-        if (!this.command(text, this.literal(text, references, literalSlashPrompt))) this.noted = true
+        const literalPrompt = this.literal(text, references, literalSlashPrompt)
+        if (!this.command(text, literalPrompt)) this.noted = true
         this.answerPlans(at)
         const eventRef = ref ?? `${this.dialect.idPrefix}:${++this.turns}`
         if (ref) this.turns++
@@ -730,6 +741,7 @@ export class AcpDriver implements ChatDriver {
         this.items.put({ id: `u:${eventRef}`, kind: 'user', text, images: [...images] }, at)
         this.messages.push({ role: 'user', text: messageText(text, images), eventKey: `chat:${eventRef}:user`, complete: false })
         this.place(eventRef, text)
+        this.onUserPromptSent(text, eventRef, literalPrompt, at)
       }
       return
     }
@@ -799,6 +811,7 @@ export class AcpDriver implements ChatDriver {
     this.items.put({ id: `u:${message.ref}`, kind: 'user', text: message.text, images: message.images, steer: true }, at)
     this.messages.push({ role: 'user', text: messageText(message.text, message.images), eventKey: `chat:${message.ref}:user`, complete: false })
     this.place(message.ref, message.text)
+    this.onSteerAccepted(message.text, this.literal(message.text, message.references, message.literalSlashPrompt), at)
   }
 
   // A message sent again under its ref (a retry) keeps where it first went: taking it back from
@@ -830,6 +843,7 @@ export class AcpDriver implements ChatDriver {
       const update = z.looseObject({ sessionId: z.string(), update: Update }).safeParse(frame.params)
       if (!update.success) return
       if (this.session && update.data.sessionId !== this.session) {
+        this.onForeignSessionUpdate(update.data.sessionId, update.data.update, at)
         const subagent = this.subagents.get(update.data.sessionId)
         if (subagent && this.turn) this.subagentUpdate(subagent, update.data.update, at)
         return
@@ -843,6 +857,10 @@ export class AcpDriver implements ChatDriver {
     if (!request) return
     this.requests.delete(id)
     this.initial.delete(id)
+    if (this.isInternalRequestId(frame.id) && this.turn?.id !== id) {
+      this.onInternalResponse(frame, request, at)
+      return
+    }
     if (request.method === this.dialect.rewind?.method) {
       this.rewinds.set(id, frame.error ? frame.error.message : this.dialect.rewind.outcome(frame.result))
       return
@@ -903,7 +921,10 @@ export class AcpDriver implements ChatDriver {
             return
           }
           const detail = errorDetail(frame.error.data)
-          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', detail && this.dialect.promptError ? this.dialect.promptError(detail) : frame.error.message, at, this.turnMetering(null))
+          const state: ChatTurnState = this.stopping || this.turn.interrupted ? 'interrupted' : 'failed'
+          const message = detail && this.dialect.promptError ? this.dialect.promptError(detail) : frame.error.message
+          this.onTurnPromptEnding(state, message, at)
+          this.finish(state, message, at, this.turnMetering(null))
         }
       }
       else if (!this.setup || String(frame.id).startsWith(this.id('initial-')) || OPENING.has(request.method)) {
@@ -988,7 +1009,13 @@ export class AcpDriver implements ChatDriver {
       const provider = this.peelProviderError(at)
       const ref = this.turn?.ref ?? null
       const error = stop === 'refusal' ? `${this.name} 拒绝了请求` : provider?.summary ?? this.turn.error ?? null
-      this.finish(this.stopping || this.turn.interrupted || stop === 'cancelled' ? 'interrupted' : error ? 'failed' : 'completed', error, at, this.turnMetering(frame.result))
+      const state: ChatTurnState = this.stopping || this.turn.interrupted || stop === 'cancelled' ? 'interrupted' : error ? 'failed' : 'completed'
+      if (this.onTurnPromptSettled(frame, { state, error }, at)) {
+        if (this.turn) this.turn.usage = mergeTurnTokens(this.turn.usage, this.responseTokens(frame.result))
+        return
+      }
+      this.onTurnPromptEnding(state, error, at)
+      this.finish(state, error, at, this.turnMetering(frame.result))
       if (provider && ref) {
         this.items.notice('warning', provider.detail, at, {
           id: `${this.id('provider')}:${ref}`,
@@ -1238,7 +1265,19 @@ export class AcpDriver implements ChatDriver {
     if (update.sessionUpdate === 'available_commands_update') {
       // The extension's mode command is Antumi's to send: picked by hand, the mode would change behind the chat's back.
       const own = (name: string) => CHAT_PERMISSION_MODES.some((mode) => { const value = this.dialect.modes[mode]; return value !== undefined && Boolean(this.dialect.modeCommand?.(value).startsWith(`/${name} `)) })
-      this.state.set({ commands: (update.availableCommands ?? []).filter((command) => !own(command.name)).map((command) => ({ name: command.name, description: command.description, argumentHint: command.input?.hint ?? null, kind: command.kind === 'skill' ? 'skill' : 'command' })) }); return
+      this.state.set({
+        commands: (update.availableCommands ?? []).filter((command) => !own(command.name)).map((command) => {
+          const meta = this.dialect.commands?.[command.name]
+          return {
+            name: command.name,
+            description: command.description,
+            argumentHint: command.input?.hint ?? meta?.argumentHint ?? null,
+            ...(meta?.argumentMode ? { argumentMode: meta.argumentMode } : {}),
+            ...(meta?.requiresArgument !== undefined ? { requiresArgument: meta.requiresArgument } : {}),
+            kind: command.kind === 'skill' ? 'skill' : 'command'
+          }
+        })
+      }); return
     }
     // Compactions past are replayed too, before the session is set up.
     if (update.sessionUpdate === 'session_info_update') {
@@ -1277,7 +1316,10 @@ export class AcpDriver implements ChatDriver {
         }
         this.turn.text += text
       }
-    } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') this.tool(update, frame, at)
+    } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+      if (update.sessionUpdate === 'tool_call') this.onToolCall(at)
+      this.tool(update, frame, at)
+    }
     else if (update.sessionUpdate === 'subagent_spawned') this.spawned(update, null)
     else if (update.sessionUpdate === 'subagent_state_update') {
       const subagent = this.subagents.get(SubagentState.safeParse(update).data?.subagentSessionId ?? '')
@@ -1609,6 +1651,75 @@ export class AcpDriver implements ChatDriver {
     this.state.endTurn()
     this.turn = null
   }
+
+  protected get sessionId(): string | null { return this.session }
+  protected get stageOptions(): ChatStageOptions { return this.options }
+  protected get supportsSessionFork(): boolean { return this.forks }
+  protected get isStoppingTurn(): boolean { return this.stopping }
+  protected get isExited(): boolean { return this.exited }
+  protected get nextTurnIndex(): number { return this.turns + 1 }
+  protected hasOpenTurn(): boolean { return this.turn !== null }
+  protected isChangingOptions(): boolean { return this.changing() }
+  protected hasRequestInFlight(id: string | number): boolean { return this.requests.has(keyOf(id)) }
+  protected currentOption(option: ChatOption): string | null { return this.current(option) }
+  protected isLiteralSlash(text: string, references: readonly ChatReference[] | undefined, literalSlashPrompt: boolean | undefined): boolean {
+    return this.literal(text, references, literalSlashPrompt)
+  }
+  protected markStartNoted(): void { this.noted = true }
+  protected setStageActivity(activity: string | null): void { this.state.set({ activity }) }
+  protected currentStageActivity(): string | null { return this.state.current.activity }
+  protected composeExpandedPromptWire(id: string, promptText: string, images: readonly ChatImageFile[]): unknown {
+    const start = !this.dialect.noteAtLaunch && !this.noted ? [startNote({ instructions: this.options.instructions, knowledgeBase: this.options.knowledgeBase, todos: Boolean(this.options.mcp) && this.options.todos !== false }), this.dialect.startNote?.(this.options)].filter(Boolean).join('\n\n') : null
+    const plan = this.dialect.replyPlan && this.held === 'plan' ? `${this.dialect.replyPlan.note}\n\n` : ''
+    const prefix = `${start ? `${start}\n\n` : ''}${plan}`
+    const wire = rpc(id, 'session/prompt', {
+      sessionId: this.session,
+      prompt: [{ type: 'text', text: `${prefix}${promptText}` }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))]
+    })
+    this.assertWireSize(wire)
+    return wire
+  }
+  protected recordSegmentTokens(result: unknown): void {
+    if (this.turn) this.turn.usage = mergeTurnTokens(this.turn.usage, this.responseTokens(result))
+  }
+  protected rebindTurnRequest(id: string | number, at: number): void {
+    if (!this.turn) return
+    const block = this.turn.block ? this.items.get(this.turn.block) : null
+    if (block?.kind === 'assistant' || block?.kind === 'reasoning') this.items.put({ ...block, streaming: false }, at)
+    this.turn.block = null
+    if (this.turn.text && !this.turn.text.endsWith('\n')) this.turn.separateText = true
+    this.turn.id = keyOf(id)
+  }
+  protected appendAssistantText(text: string, at: number): void {
+    if (!this.turn || !text) return
+    const previous = this.turn.block ? this.items.get(this.turn.block) : undefined
+    if (previous?.kind === 'assistant' || previous?.kind === 'reasoning') this.items.put({ ...previous, streaming: false }, at)
+    const id = `assistant:${this.turn.ref}:${++this.turn.blocks}`
+    this.items.put({ id, kind: 'assistant', text, streaming: false }, at)
+    this.turn.block = null
+    if (this.turn.text && !this.turn.text.endsWith('\n')) this.turn.text += '\n\n'
+    this.turn.text += text
+  }
+  protected finishOpenTurn(state: ChatTurnState, error: string | null, at: number, result: unknown = null): void {
+    this.finish(state, error, at, this.turnMetering(result))
+  }
+  protected cancelSessionFrames(extraSessionIds: readonly string[] = []): unknown[] {
+    return [
+      ...this.cancelFrames(),
+      ...extraSessionIds.map((sessionId) => ({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } }))
+    ]
+  }
+  protected isInternalRequestId(_id: string | number): boolean { return false }
+  protected isInternalRequestKey(_key: string): boolean { return false }
+  protected onCancelSent(_frame: Frame, _at: number): void {}
+  protected onInternalRequestSent(_frame: Frame, _at: number): void {}
+  protected onInternalResponse(_frame: Frame, _request: Request, _at: number): void {}
+  protected onUserPromptSent(_text: string, _ref: string, _literal: boolean, _at: number): void {}
+  protected onSteerAccepted(_text: string, _literal: boolean, _at: number): void {}
+  protected onForeignSessionUpdate(_sessionId: string, _update: z.infer<typeof Update>, _at: number): void {}
+  protected onToolCall(_at: number): void {}
+  protected onTurnPromptSettled(_frame: Frame, _outcome: { state: ChatTurnState; error: string | null }, _at: number): boolean { return false }
+  protected onTurnPromptEnding(_state: ChatTurnState, _error: string | null, _at: number): void {}
 }
 
 // What an error says beyond its JSON-RPC title ("Invalid params"): Cursor puts the reason in

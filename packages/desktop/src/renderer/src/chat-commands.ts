@@ -28,12 +28,17 @@ export function pinnedCommands(commands: readonly SavedChatCommand[], projectPat
 }
 
 export function agentEntries(commands: readonly ChatCommand[], builtIn: readonly ChatCommand[] = []): CommandEntry[] {
-  return commands.map((command) => ({
-    ...command,
-    argumentMode: command.argumentMode ?? builtIn.find((entry) => entry.name === command.name)?.argumentMode,
-    source: 'agent',
-    kind: command.kind ?? 'command'
-  }))
+  return commands.map((command) => {
+    const known = builtIn.find((entry) => entry.name === command.name)
+    return {
+      ...command,
+      argumentHint: command.argumentHint ?? known?.argumentHint ?? null,
+      argumentMode: command.argumentMode ?? known?.argumentMode,
+      requiresArgument: command.requiresArgument ?? known?.requiresArgument,
+      source: 'agent',
+      kind: command.kind ?? 'command'
+    }
+  })
 }
 
 export function isAgentCommand(text: string, entries: readonly CommandEntry[]): boolean {
@@ -41,9 +46,9 @@ export function isAgentCommand(text: string, entries: readonly CommandEntry[]): 
   return input !== null && entries.some((entry) => entry.source === 'agent' && commandMatches(entry, input))
 }
 
-// Drafts only complete names; skills always wait for the user's task before being sent.
+// Drafts only complete names; skills and commands requiring arguments wait in the input before being sent.
 export function commandSelection(entry: CommandEntry, complete: boolean): { text: string; send: boolean } {
-  if (complete || (entry.source === 'antumi' && entry.argumentHint) || (entry.source === 'agent' && entry.kind === 'skill')) {
+  if (complete || (entry.source === 'antumi' && entry.argumentHint) || (entry.source === 'agent' && (entry.kind === 'skill' || entry.requiresArgument === true))) {
     return { text: `/${entry.name} `, send: false }
   }
   return entry.source === 'antumi'

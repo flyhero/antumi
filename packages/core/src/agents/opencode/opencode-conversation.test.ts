@@ -4,9 +4,11 @@ import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { AttachmentStore } from '../../attachment-store'
+import { CredentialStore } from '../../credential-store'
 import { ConversationService } from '../../conversation-service'
 import { ConversationStore } from '../../conversation-store'
 import { fakeChatDaemon } from '../../fake-chat-agent'
+import { ModelProviderStore } from '../../model-providers'
 import { ProjectRegistry } from '../../project-registry'
 import { TaskStore } from '../../task-store'
 import { writePrivateJson } from '@antumi/protocol/node'
@@ -28,6 +30,7 @@ let sessions: number
 let kept: Map<string, Array<{ id: string; text: string }>>
 let messages: number
 let files: Array<{ file: string; additions: number; deletions: number }>
+let customWrite: ((sessionId: string, frame: z.infer<typeof Frame>) => boolean) | null
 const api = vi.mocked(opencodeApi)
 const id = (n: number) => `msg_${String(n).padStart(3, '0')}`
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -41,6 +44,7 @@ beforeEach(() => {
   kept = new Map()
   messages = 0
   files = [{ file: 'a.txt', additions: 1, deletions: 1 }]
+  customWrite = null
   api.mockReset()
   api.mockImplementation(async (method, url, _cwd, body) => {
     const [, session, rest] = /^\/api\/session\/([^/]+)\/([^?]+)/.exec(url) ?? []
@@ -77,11 +81,13 @@ beforeEach(() => {
     const write = z.object({ sessionId: z.string(), data: z.string() }).parse(params)
     for (const line of write.data.split('\n').filter(Boolean)) {
       const frame = Frame.parse(JSON.parse(line))
+      if (customWrite?.(write.sessionId, frame)) continue
       const reply = (body: unknown) => queueMicrotask(() => daemon.emit(write.sessionId, { id: frame.id, result: body }))
       if (frame.method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { additionalDirectories: {}, fork: {} } }, authMethods: [{ id: 'opencode-login' }] })
       else if (frame.method === 'authenticate') reply({})
       else if (frame.method === 'session/new' || frame.method === 'session/fork') reply({ sessionId: `ses_${++sessions}`, configOptions })
       else if (frame.method === 'session/load') reply({ configOptions })
+      else if (frame.method === 'session/delete') reply({})
       else if (frame.method === 'session/set_config_option') reply({ configOptions })
       else if (frame.method === 'session/prompt') {
         const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
@@ -224,4 +230,92 @@ it('leaves the chat as it was where OpenCode fails to take its session back', as
   await expect(service.rewind(source, second.stageId, second.id, 'again')).rejects.toMatchObject({ reason: 'rewind-failed', message: 'OpenCode 没能回退会话：database is locked' })
   expect(userTexts(source)).toEqual(['first', 'second'])
   expect(service.get(source).sessionId).toBeNull()
+})
+
+it('executes /goal end-to-end on a third-party model provider and keeps in-place rewind working (#246)', async () => {
+  const credentials = new CredentialStore(path.join(root, 'credentials.json'))
+  await credentials.load()
+  const providers = new ModelProviderStore(path.join(root, 'providers.json'), credentials)
+  await providers.load()
+  const savedProvider = await providers.save({
+    id: null,
+    name: 'ThirdParty Gateway',
+    preset: 'custom',
+    anthropic: null,
+    openai: { chatUrl: 'https://api.thirdparty.example/v1', responsesUrl: null },
+    agents: ['opencode'],
+    models: [{ id: 'deepseek-v3', label: 'DeepSeek V3', contextWindow: 128000, maxOutput: 16384, efforts: [], images: false }],
+    defaultModel: 'deepseek-v3',
+    smallModel: 'deepseek-v3',
+    apiKey: 'sk-third-party-test'
+  })
+  service.setModelProviders(providers)
+
+  const providerConfigOptions = [
+    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: `antumi-${savedProvider.id}/deepseek-v3`, options: [{ value: `antumi-${savedProvider.id}/deepseek-v3`, name: 'DeepSeek V3' }] },
+    ...configOptions
+  ]
+
+  let judgeRound = 0
+  const deletedSessions: string[] = []
+  customWrite = (sessionId, frame) => {
+    const reply = (body: unknown) => queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, result: body }))
+    if (frame.method === 'initialize') {
+      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { additionalDirectories: {}, fork: {}, delete: {} } }, authMethods: [{ id: 'opencode-login' }] })
+      return true
+    }
+    if (frame.method === 'session/new' || frame.method === 'session/fork') {
+      reply({ sessionId: `ses_${++sessions}`, configOptions: providerConfigOptions })
+      return true
+    }
+    if (frame.method === 'session/load' || frame.method === 'session/set_config_option') {
+      reply({ configOptions: providerConfigOptions })
+      return true
+    }
+    if (frame.method === 'session/delete') {
+      deletedSessions.push(z.object({ sessionId: z.string() }).parse(frame.params).sessionId)
+      reply({})
+      return true
+    }
+    if (frame.method === 'session/prompt') {
+      const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
+      const text = prompt.prompt.map((part) => part.text).join('')
+      if (prompt.sessionId !== 'ses_1') {
+        judgeRound++
+        const verdict = judgeRound === 1
+          ? '{"verdict":"continue","reason":"请补充单测验证","next_step":"运行测试"}'
+          : '{"verdict":"done","reason":"改造与测试均已完成"}'
+        queueMicrotask(() => {
+          daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: verdict } } } })
+          daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+        })
+        return true
+      }
+      kept.set(prompt.sessionId, [...kept.get(prompt.sessionId) ?? [], { id: id(++messages), text }])
+      const msgId = id(++messages)
+      queueMicrotask(() => {
+        daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: `tool_${messages}`, name: 'shell', title: 'pnpm test', kind: 'execute', status: 'completed', rawInput: { command: 'pnpm test' } } } })
+        daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: msgId, content: { type: 'text', text: `round-${judgeRound + 1}-done` } } } })
+        daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+      })
+      return true
+    }
+    return false
+  }
+
+  const created = await service.create('opencode', [], false, { modelProvider: savedProvider.id })
+  await service.send(created.id, '/goal 完成第三方服务接口改造并运行测试')
+  for (let tick = 0; tick < 20; tick++) await settle()
+
+  expect(turns(created.id)).toEqual([expect.objectContaining({ state: 'completed', error: null })])
+  expect(userTexts(created.id)).toEqual(['/goal 完成第三方服务接口改造并运行测试'])
+  expect(service.chatPage(created.id).items.flatMap((item) => (item.kind === 'assistant' ? [item.text] : []))).toEqual(['round-1-done', 'round-2-done'])
+  expect(notices(created.id)).toContain('目标已达成：改造与测试均已完成')
+  expect(deletedSessions).toEqual(['ses_2', 'ses_3'])
+  // Kickoff went out expanded rather than as raw /goal, so opencode acp never short-circuits on prompt.command.
+  expect(kept.get('ses_1')?.[0]?.text).toContain('<untrusted_objective>\n完成第三方服务接口改造并运行测试\n</untrusted_objective>')
+
+  // In-place rewind check still locates the /goal message cleanly.
+  const goalUser = userItem(created.id, '/goal 完成第三方服务接口改造并运行测试')
+  expect(await service.rewindCheck(created.id, goalUser.stageId, goalUser.id)).toMatchObject({ inPlace: true, reason: null })
 })

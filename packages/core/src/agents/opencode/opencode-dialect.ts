@@ -1,4 +1,4 @@
-import { RESERVED_MCP_SERVER_NAME } from '@antumi/protocol'
+import { OPENCODE_CHAT_COMMANDS, RESERVED_MCP_SERVER_NAME } from '@antumi/protocol'
 import type { AcpDialect } from '../acp/acp-dialect'
 import { OPENCODE_AUTO_AGENT, OPENCODE_BYPASS_AGENT, OPENCODE_READ_ONLY_AGENT } from './opencode-config'
 
@@ -19,6 +19,7 @@ export const opencodeDialect: AcpDialect = {
   modes: { ask: 'build', acceptEdits: OPENCODE_AUTO_AGENT, plan: 'plan', readOnly: OPENCODE_READ_ONLY_AGENT, bypass: OPENCODE_BYPASS_AGENT },
   authMethod: 'opencode-login',
   ownMcpOnCommand: true,
+  commands: OPENCODE_CHAT_COMMANDS,
   // It names an MCP tool <server>_<tool>; Antumi knows its own as antumi.<tool>, as Codex and
   // Cursor name them. Its built-in tools are left to their kind; any other keeps its own name,
   // which says more than the kind `other`.

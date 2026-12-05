@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { SavedChatCommand } from '@antumi/protocol'
+import { OPENCODE_CHAT_COMMANDS, type SavedChatCommand } from '@antumi/protocol'
 import { agentEntries, commandQuery, commandRange, commandSelection, expandPrompt, antumiEntries, insertCommand, isAgentCommand, matchCommands, offeredCommands, pinnedCommands, typedAntumiCommand } from './chat-commands'
 
 const saved = (name: string, prompt: string, projectPath: string | null = null): SavedChatCommand => ({
@@ -121,10 +121,23 @@ describe('command selection before the first message', () => {
     expect(commandSelection(skill, true)).toEqual({ text: '/review ', send: false })
   })
 
-  it('completes a draft command even when its agent does not distinguish skills', () => {
+  it('completes a draft command even when its agent does not distinguish skills, and waits for required arguments on OpenCode /goal', () => {
     const command = agentEntries([{ name: 'review-pr', description: '', argumentHint: null }])[0]!
     expect(commandSelection(command, true)).toEqual({ text: '/review-pr ', send: false })
     expect(commandSelection(command, false)).toEqual({ text: '/review-pr', send: true })
+
+    const opencodeCommands = agentEntries(
+      [
+        { name: 'compact', description: 'Compact session', argumentHint: null },
+        { name: 'goal', description: 'Autonomous goal execution', argumentHint: null }
+      ],
+      Object.values(OPENCODE_CHAT_COMMANDS)
+    )
+    expect(opencodeCommands[0]).toMatchObject({ name: 'compact', argumentHint: null })
+    expect(commandSelection(opencodeCommands[0]!, false)).toEqual({ text: '/compact', send: true })
+    expect(opencodeCommands[1]).toMatchObject({ name: 'goal', argumentHint: '<目标> | pause | resume | clear', requiresArgument: true })
+    expect(commandSelection(opencodeCommands[1]!, false)).toEqual({ text: '/goal ', send: false })
+    expect(isAgentCommand('/goal fix the build and run tests', opencodeCommands)).toBe(true)
   })
 
   it('still expands the user’s own commands and leaves their arguments to fill in', () => {

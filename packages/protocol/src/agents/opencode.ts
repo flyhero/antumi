@@ -1,4 +1,10 @@
 import type { AgentDescriptor } from './agent-descriptor'
+import type { ChatCommand } from '../chat'
+
+export const OPENCODE_CHAT_COMMANDS = {
+  compact: { name: 'compact', description: '压缩当前会话上下文，腾出窗口空间', argumentHint: null, argumentMode: 'none' },
+  goal: { name: 'goal', description: '持续自主执行直到达成目标，或暂停、继续、清除当前目标', argumentHint: '<目标> | pause | resume | clear', argumentMode: 'any', requiresArgument: true }
+} as const satisfies Record<string, ChatCommand>
 
 // Antumi's modes are OpenCode's primary agents: ask is its Build agent, which allows every tool
 // unless the user's config says otherwise, plan its Plan agent; acceptEdits, readOnly and bypass
@@ -16,6 +22,7 @@ export const opencode: AgentDescriptor = {
     usageWhere: "Check with your model provider"
   } },
   label: 'OpenCode',
+  builtInChatCommands: Object.values(OPENCODE_CHAT_COMMANDS),
   cli: 'opencode',
   setup: 'provider',
   modes: {

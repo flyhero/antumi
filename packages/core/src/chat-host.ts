@@ -460,6 +460,20 @@ export class ChatHost {
   restoreQueue(conversationId: string, previous: ChatStage): void {
     const source = ChatLog.of(this.sessionsRoot, previous.conversationId, previous.stageId)
     const records = source.read().records
+    const attached = this.liveOf(conversationId)
+    if (attached?.attached && attached.agent === previous.agent && attached.options.resume && !attached.options.fork) {
+      let priorDriver: ChatDriver
+      if (previous.cutAt == null) {
+        priorDriver = this.driverOf(previous)
+      } else {
+        priorDriver = createDriver(previous)
+        records.filter((record) => record.at < previous.cutAt!).forEach((record) => priorDriver.apply(record))
+      }
+      if (priorDriver.providerSessionId() === attached.options.resume && !attached.log.read().records.some((record) => record.dir === 'driver')) {
+        const sessionState = priorDriver.sessionState?.()
+        if (sessionState !== undefined) this.record(attached, { dir: 'driver', at: this.now(), state: sessionState })
+      }
+    }
     // A stage that lost its session, or whose agent crashed, leaves its queue unsent; held, it waits for the user.
     if (!records.some((record) => record.dir === 'note' && record.id?.startsWith('send-failed:') || record.dir === 'exit' && record.code !== 0)) return
     const live = this.running(conversationId)

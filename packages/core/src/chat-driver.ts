@@ -36,6 +36,8 @@ export type ChatRecord =
   // reorders without releasing it.
   | { dir: 'queue'; at: number; text: string | null; ref?: string; images?: ChatImage[]; references?: ChatReference[]; release?: boolean; held?: boolean; before?: string; move?: 'up' | 'down'; edit?: boolean; deliveryAttempt?: string; literalSlashPrompt?: boolean }
   | { dir: 'exit'; at: number; code: number | null; stderr: string }
+  // Session-scoped driver state carried into a new stage that resumes the same provider session.
+  | { dir: 'driver'; at: number; state: unknown }
   // An item as another record showed it: a session run outside Antumi, imported.
   | { dir: 'item'; at: number; item: ChatItem }
   // Antumi asked the user something mid-chat (the site its browser may open), and what they answered.
@@ -164,6 +166,8 @@ export interface ChatDriver {
   // Stable per attempted turn in this process, including while its start request awaits a reply.
   interruptTurnKey?(): string | null
   providerSessionId(): string | null
+  // Session-scoped driver state to carry into the next stage when resuming the same providerSessionId.
+  sessionState?(): unknown
   // Frames for the user's actions; each throws a Rejection when the stage cannot take it now.
   send(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing
   // A message into the running turn, for an agent that takes one (canSteer); a Rejection otherwise.

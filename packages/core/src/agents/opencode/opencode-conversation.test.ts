@@ -268,8 +268,13 @@ it('executes /goal end-to-end on a third-party model provider and keeps in-place
       reply({ sessionId: `ses_${++sessions}`, configOptions: providerConfigOptions })
       return true
     }
-    if (frame.method === 'session/load' || frame.method === 'session/set_config_option') {
+    if (frame.method === 'session/load') {
       reply({ configOptions: providerConfigOptions })
+      return true
+    }
+    if (frame.method === 'session/set_config_option') {
+      const change = z.object({ configId: z.string(), value: z.string() }).parse(frame.params)
+      reply({ configOptions: providerConfigOptions.map((opt) => opt.id === change.configId ? { ...opt, currentValue: change.value } : opt) })
       return true
     }
     if (frame.method === 'session/delete') {
@@ -318,4 +323,64 @@ it('executes /goal end-to-end on a third-party model provider and keeps in-place
   // In-place rewind check still locates the /goal message cleanly.
   const goalUser = userItem(created.id, '/goal 完成第三方服务接口改造并运行测试')
   expect(await service.rewindCheck(created.id, goalUser.stageId, goalUser.id)).toMatchObject({ inPlace: true, reason: null })
+})
+
+it('preserves paused /goal state across process exit when reopening the same OpenCode session (#246)', async () => {
+  let judgeDone = false
+  customWrite = (sessionId, frame) => {
+    const reply = (body: unknown) => queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, result: body }))
+    if (frame.method === 'initialize') {
+      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { additionalDirectories: {}, fork: {}, delete: {} } }, authMethods: [{ id: 'opencode-login' }] })
+      return true
+    }
+    if (frame.method === 'session/new' || frame.method === 'session/fork') {
+      reply({ sessionId: `ses_${++sessions}`, configOptions })
+      return true
+    }
+    if (frame.method === 'session/load' || frame.method === 'session/delete' || frame.method === 'authenticate') {
+      reply(frame.method === 'session/load' ? { configOptions } : {})
+      return true
+    }
+    if (frame.method === 'session/set_config_option') {
+      const change = z.object({ configId: z.string(), value: z.string() }).parse(frame.params)
+      reply({ configOptions: configOptions.map((opt) => opt.id === change.configId ? { ...opt, currentValue: change.value } : opt) })
+      return true
+    }
+    if (frame.method === 'session/prompt') {
+      const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
+      if (prompt.sessionId !== 'ses_1') {
+        const verdict = judgeDone
+          ? '{"verdict":"done","reason":"跨阶段恢复已完成"}'
+          : '{"verdict":"blocked","reason":"等待用户确认"}'
+        queueMicrotask(() => {
+          daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: verdict } } } })
+          daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+        })
+        return true
+      }
+      kept.set(prompt.sessionId, [...kept.get(prompt.sessionId) ?? [], { id: id(++messages), text: prompt.prompt.map((part) => part.text).join('') }])
+      const msgId = id(++messages)
+      queueMicrotask(() => {
+        daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: msgId, content: { type: 'text', text: judgeDone ? 'resumed-work' : 'initial-work' } } } })
+        daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+      })
+      return true
+    }
+    return false
+  }
+
+  const created = await service.create('opencode', [])
+  await service.send(created.id, '/goal 跨进程恢复测试')
+  for (let tick = 0; tick < 15; tick++) await settle()
+  expect(notices(created.id)).toContain('目标已暂停：等待用户确认')
+
+  // Stop the OpenCode process so the next message opens a new stage resuming ses_1.
+  await service.stop(created.id)
+  expect(service.get(created.id).sessionId).toBeNull()
+
+  judgeDone = true
+  await service.continue(created.id)
+  await service.send(created.id, '/goal resume')
+  for (let tick = 0; tick < 20; tick++) await settle()
+  expect(notices(created.id)).toContain('目标已达成：跨阶段恢复已完成')
 })

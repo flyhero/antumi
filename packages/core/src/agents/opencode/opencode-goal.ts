@@ -6,15 +6,18 @@ export const MAX_GOAL_STALLS = 3
 
 export const GOAL_USAGE = '用法：/goal <目标> | pause | resume | clear'
 
-export type OpenCodeGoalState = {
-  id: string
-  objective: string
-  status: 'active' | 'paused' | 'complete'
-  rounds: number
-  maxRounds: number
-  stalls: number
-  reason?: string
-}
+export const OpenCodeGoalStateSchema = z.object({
+  id: z.string(),
+  objective: z.string(),
+  status: z.enum(['active', 'paused', 'complete']),
+  rounds: z.number().int().nonnegative(),
+  maxRounds: z.number().int().positive(),
+  stalls: z.number().int().nonnegative(),
+  reason: z.string().optional(),
+  lastJudgeReason: z.string().optional()
+})
+
+export type OpenCodeGoalState = z.infer<typeof OpenCodeGoalStateSchema>
 
 export type OpenCodeGoalCommand =
   | { kind: 'status' }
@@ -109,8 +112,6 @@ export function buildGoalJudgePrompt(objective: string): string {
     '<untrusted_objective>',
     escapeObjective(objective),
     '</untrusted_objective>',
-    '',
-    'No background shells are running.',
     '',
     'Reply with exactly one line of JSON and nothing else, in one of these shapes:',
     '{"verdict":"done","reason":"<the evidence that the goal is met>"}',

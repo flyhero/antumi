@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ChatReference, ChatTurnState } from '@antumi/protocol'
 import { Rejection } from '../../rejection'
 import type { ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions } from '../../chat-driver'
+import { ACP_LITERAL_PROMPT } from '../acp/acp-dialect'
 import { AcpConfigs, valuesOf } from '../acp/acp-schema'
 import { AcpDriver } from '../acp/acp-driver'
 import { OPENCODE_READ_ONLY_AGENT } from './opencode-config'
@@ -11,6 +12,7 @@ import {
   MAX_GOAL_OBJECTIVE,
   MAX_GOAL_ROUNDS,
   MAX_GOAL_STALLS,
+  OpenCodeGoalStateSchema,
   buildGoalContinuationPrompt,
   buildGoalJudgePrompt,
   buildGoalKickoffPrompt,
@@ -22,21 +24,36 @@ import {
 } from './opencode-goal'
 
 export const OPENCODE_MODES = opencodeDialect.modes
+export const OPENCODE_GOAL_META = 'antumi/opencodeGoal'
 
 const INTERNAL_PREFIX = 'opencode-goal-'
 const GOAL_CHECKING = '正在检查目标完成情况'
 
+const GoalMeta = z.object({
+  kind: z.enum(['start', 'resume', 'control', 'round-steer']),
+  steerId: z.string().optional()
+})
+
 const ForkOpened = z.looseObject({
   sessionId: z.string().optional(),
+  configOptions: AcpConfigs.optional()
+})
+const ConfigResponse = z.looseObject({
   configOptions: AcpConfigs.optional()
 })
 const TextChunk = z.looseObject({
   sessionUpdate: z.literal('agent_message_chunk'),
   content: z.looseObject({ type: z.string(), text: z.string().optional() }).optional()
 })
+const UsageUpdate = z.looseObject({
+  sessionUpdate: z.literal('usage_update'),
+  cost: z.looseObject({ amount: z.number().nonnegative(), currency: z.string() }).nullish()
+})
 const PromptResponseShape = z.looseObject({
   stopReason: z.string().optional()
 })
+
+type ImageBlock = { type: 'image'; mimeType: string; data: string }
 
 type GoalStep =
   | { phase: 'fork'; requestId: string; attempt: 1 | 2 }
@@ -46,8 +63,8 @@ type GoalStep =
       attempt: 1 | 2
       pendingConfigs: Array<{ requestId: string; configId: string; value: string }>
     }
-  | { phase: 'judge'; requestId: string; forkSessionId: string; attempt: 1 | 2; text: string }
-  | { phase: 'continue'; requestId: string; promptText: string }
+  | { phase: 'judge'; requestId: string; forkSessionId: string; attempt: 1 | 2; text: string; costUsd: number | null }
+  | { phase: 'continue'; requestId: string; prompt: Array<{ type: 'text'; text: string } | ImageBlock> }
 
 type ControlOutcome = { state: ChatTurnState; reply: string | null; error: string | null }
 
@@ -61,23 +78,47 @@ function isContextOverflowError(message: string): boolean {
   return /context.*(overflow|window|limit|exceed|too\s+long|too\s+large)|prompt\s+is\s+too\s+long|maximum\s+context\s+length/i.test(message)
 }
 
+function isMissingSessionError(message: string): boolean {
+  return /not\s*found|unknown\s*session|does\s*not\s*exist/i.test(message)
+}
+
 export class OpenCodeAcp extends AcpDriver {
   private goal: OpenCodeGoalState | null = null
   private goalStep: GoalStep | null = null
   private pendingControl: ControlOutcome | null = null
   private roundUsedTools = false
   private goalSeq = 0
-  private readonly cleanupForks = new Map<string, string>()
+  private readonly cleanupForks = new Map<string, { forkSessionId: string; attempts: number }>()
+  private readonly abandonedJudges = new Map<string, { forkSessionId: string; costUsd: number | null }>()
+  private readonly pendingSteerImages = new Map<string, ImageBlock[]>()
 
   constructor(stageId: string, options: ChatStageOptions) {
     super(opencodeDialect, stageId, options)
   }
 
+  sessionState(): unknown {
+    if (!this.goal) return undefined
+    return this.goal.status === 'active'
+      ? { ...this.goal, status: 'paused' as const, reason: this.goal.reason ?? '会话已重开' }
+      : { ...this.goal }
+  }
+
   override apply(record: ChatRecord): void {
+    if (record.dir === 'driver') {
+      const restored = OpenCodeGoalStateSchema.safeParse(record.state)
+      if (restored.success) {
+        this.goal = restored.data.status === 'active'
+          ? { ...restored.data, status: 'paused', reason: restored.data.reason ?? '会话已重开' }
+          : restored.data
+      }
+      return
+    }
     if (record.dir === 'exit') {
       this.goalStep = null
       this.pendingControl = null
       this.cleanupForks.clear()
+      this.abandonedJudges.clear()
+      this.pendingSteerImages.clear()
       if (this.goal?.status === 'active') {
         this.goal = { ...this.goal, status: 'paused', reason: '进程已退出' }
       }
@@ -91,9 +132,9 @@ export class OpenCodeAcp extends AcpDriver {
     if (!this.ready() || this.isExited) return base
     const extra: unknown[] = []
 
-    for (const [requestId, forkSessionId] of this.cleanupForks) {
+    for (const [requestId, entry] of this.cleanupForks) {
       if (!this.hasRequestInFlight(requestId)) {
-        extra.push(rpc(requestId, 'session/delete', { sessionId: forkSessionId }))
+        extra.push(rpc(requestId, 'session/delete', { sessionId: entry.forkSessionId }))
       }
     }
 
@@ -115,7 +156,7 @@ export class OpenCodeAcp extends AcpDriver {
       }
     } else if (step.phase === 'continue') {
       if (!this.hasRequestInFlight(step.requestId)) {
-        extra.push(rpc(step.requestId, 'session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text: step.promptText }] }))
+        extra.push(rpc(step.requestId, 'session/prompt', { sessionId: this.sessionId, prompt: step.prompt }))
       }
     }
 
@@ -132,49 +173,107 @@ export class OpenCodeAcp extends AcpDriver {
     if (this.isChangingOptions()) throw new Rejection('chat-option-changing', '请等待 OpenCode 确认配置变更')
     if (images.length && !this.supportsImageInput()) throw new Rejection('chat-images-unsupported', '此 OpenCode CLI 不支持图片输入')
 
-    const promptId = `opencode-prompt-${this.nextTurnIndex}`
-    const logged = rpc(promptId, 'session/prompt', { sessionId: this.sessionId, prompt: [{ type: 'text', text }] })
-
+    const promptId = this.promptRequestId()
     if (command.kind === 'start') {
       const wire = this.composeExpandedPromptWire(promptId, buildGoalKickoffPrompt(command.objective), images)
+      const logged = rpc(promptId, 'session/prompt', {
+        sessionId: this.sessionId,
+        prompt: [{ type: 'text', text }],
+        _meta: { [OPENCODE_GOAL_META]: { kind: 'start' } }
+      })
       return { wire, logged }
     }
     if (command.kind === 'resume' && this.goal?.status === 'paused') {
       const wire = this.composeExpandedPromptWire(promptId, buildGoalContinuationPrompt(this.goal.objective, ['The user resumed the goal.']), images)
+      const logged = rpc(promptId, 'session/prompt', {
+        sessionId: this.sessionId,
+        prompt: [{ type: 'text', text }],
+        _meta: { [OPENCODE_GOAL_META]: { kind: 'resume' } }
+      })
       return { wire, logged }
     }
 
-    // Local /goal control and validation commands use OpenCode's no-op authenticate RPC so the log and turn lifecycle stay synchronous without invoking an LLM turn.
+    // Local /goal control and validation commands use OpenCode's no-op authenticate RPC so the log and turn lifecycle stay synchronous without creating a provider user message.
     return {
       wire: rpc(promptId, 'authenticate', { methodId: 'opencode-login' }),
-      logged
+      logged: rpc(promptId, 'session/prompt', {
+        sessionId: this.sessionId,
+        prompt: [{ type: 'text', text }],
+        _meta: { [OPENCODE_GOAL_META]: { kind: 'control' } }
+      })
+    }
+  }
+
+  override steer(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing {
+    const literal = this.isLiteralSlash(text, references, literalSlashPrompt)
+    const command = parseOpenCodeGoalCommand(text, literal)
+    const localControl = command?.kind === 'pause' || command?.kind === 'clear'
+    const roundBoundary = !localControl && this.goalStep !== null
+    if (!localControl && !roundBoundary) return super.steer(text, images, references, literalSlashPrompt)
+
+    const spec = this.activeSteerSpec()
+    if (!spec) throw new Rejection('chat-no-steer', 'OpenCode ACP 不支持向正在执行的回合追加消息')
+    if (!this.canSteer() || !this.sessionId) throw new Rejection('chat-no-steer', '没有可以追加消息的回合')
+    if (images.length && !this.supportsImageInput()) throw new Rejection('chat-images-unsupported', '此 OpenCode CLI 不支持图片输入')
+
+    const id = this.steerRequestId()
+    const imageBlocks: ImageBlock[] = images.map((image) => ({
+      type: 'image',
+      mimeType: image.mime,
+      data: Buffer.from(image.read()).toString('base64')
+    }))
+    if (roundBoundary) {
+      this.assertOutgoingWireSize(rpc(id, 'session/prompt', {
+        sessionId: this.sessionId,
+        prompt: [{ type: 'text', text }, ...imageBlocks]
+      }))
+      if (imageBlocks.length > 0) this.pendingSteerImages.set(id, imageBlocks)
+    }
+
+    const goalMeta = localControl ? { kind: 'control' as const } : { kind: 'round-steer' as const, steerId: id }
+    const metadata = {
+      ...spec.meta,
+      ...(literal ? { [ACP_LITERAL_PROMPT]: true } : {}),
+      [OPENCODE_GOAL_META]: goalMeta
+    }
+    return {
+      wire: rpc(id, 'authenticate', { methodId: 'opencode-login' }),
+      logged: rpc(id, spec.method, { sessionId: this.sessionId, [spec.key]: [{ type: 'text', text }], _meta: metadata })
     }
   }
 
   override interrupt(): unknown[] {
     if (!this.hasOpenTurn()) throw new Rejection('chat-idle', '没有正在执行的回合')
     const step = this.goalStep
-    if (step && (step.phase === 'configure-fork' || step.phase === 'judge')) {
+    if (step?.phase === 'judge' && this.hasRequestInFlight(step.requestId)) {
       return this.cancelSessionFrames([step.forkSessionId])
     }
     return super.interrupt()
   }
 
+  protected override resolveSteerOutcome(entry: { meta?: Record<string, unknown> }): string | null | undefined {
+    const meta = GoalMeta.safeParse(entry.meta?.[OPENCODE_GOAL_META]).data
+    return meta?.kind === 'control' || meta?.kind === 'round-steer' ? null : undefined
+  }
+
   protected override onCancelSent(frame: { params?: unknown }, at: number): void {
     const cancelledSession = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
     if (cancelledSession && this.sessionId && cancelledSession !== this.sessionId) return
-    const step = this.goalStep
-    this.goalStep = null
     if (this.goal?.status === 'active') {
       this.goal = { ...this.goal, status: 'paused', reason: '用户已停止执行' }
     }
     this.clearGoalActivity()
-    if (step) {
-      if (step.phase === 'configure-fork' || step.phase === 'judge') {
-        this.enqueueForkDelete(step.forkSessionId)
-      }
-      this.finishOpenTurn('interrupted', null, at)
+    const step = this.goalStep
+    if (!step) return
+    if (step.phase === 'judge' && this.hasRequestInFlight(step.requestId)) {
+      // Wait for the cancelled judge PromptResponse so reported judge tokens and cost are preserved.
+      return
     }
+    if (step.phase === 'configure-fork' || step.phase === 'judge') {
+      this.enqueueForkDelete(step.forkSessionId)
+    }
+    this.goalStep = null
+    this.finishOpenTurn('interrupted', null, at)
   }
 
   protected override isInternalRequestId(id: string | number): boolean {
@@ -189,14 +288,16 @@ export class OpenCodeAcp extends AcpDriver {
     this.roundUsedTools = true
   }
 
-  protected override onUserPromptSent(text: string, ref: string, literal: boolean): void {
+  protected override onUserPromptSent(text: string, ref: string, literal: boolean, _at: number, promptMeta?: Record<string, unknown>): void {
+    const meta = GoalMeta.safeParse(promptMeta?.[OPENCODE_GOAL_META]).data
+    if (!meta) return
     const command = parseOpenCodeGoalCommand(text, literal)
     if (!command) return
 
     this.goalStep = null
     this.pendingControl = null
 
-    if (command.kind === 'start') {
+    if (meta.kind === 'start' && command.kind === 'start') {
       this.markStartNoted()
       this.goal = {
         id: `goal:${ref}`,
@@ -211,21 +312,25 @@ export class OpenCodeAcp extends AcpDriver {
       return
     }
 
-    if (command.kind === 'resume') {
-      if (this.goal?.status === 'paused') {
-        this.markStartNoted()
-        this.goal = {
-          id: this.goal.id,
-          objective: this.goal.objective,
-          status: 'active',
-          rounds: 1,
-          maxRounds: this.goal.maxRounds,
-          stalls: 0
-        }
-        this.roundUsedTools = false
-        this.setStageActivity(`正在执行目标（第 1/${this.goal.maxRounds} 轮）`)
-        return
+    if (meta.kind === 'resume' && command.kind === 'resume' && this.goal?.status === 'paused') {
+      this.markStartNoted()
+      this.goal = {
+        id: this.goal.id,
+        objective: this.goal.objective,
+        status: 'active',
+        rounds: 0,
+        maxRounds: this.goal.maxRounds,
+        stalls: 0
       }
+      this.roundUsedTools = false
+      this.setStageActivity(`正在执行目标（第 1/${this.goal.maxRounds} 轮）`)
+      return
+    }
+
+    // Local control and validation turns send no user prompt to OpenCode, so exclude them from rewind placement.
+    this.deletePlacement(ref)
+
+    if (command.kind === 'resume') {
       this.pendingControl = { state: 'completed', reply: '当前没有已暂停的目标可继续。\n' + GOAL_USAGE, error: null }
       return
     }
@@ -265,32 +370,69 @@ export class OpenCodeAcp extends AcpDriver {
     this.pendingControl = { state: 'completed', reply: describeGoalState(this.goal), error: null }
   }
 
-  protected override onSteerAccepted(text: string, literal: boolean): void {
+  protected override onSteerAccepted(text: string, literal: boolean, at: number, ref: string, steerMeta?: Record<string, unknown>): void {
+    const meta = GoalMeta.safeParse(steerMeta?.[OPENCODE_GOAL_META]).data
+    if (meta?.kind === 'control') this.deletePlacement(ref)
+
     const command = parseOpenCodeGoalCommand(text, literal)
-    if (!command) return
-    if (command.kind === 'pause' && this.goal?.status === 'active') {
-      this.goal = { ...this.goal, status: 'paused', reason: '用户已暂停目标' }
+    if (command?.kind === 'pause' || command?.kind === 'clear') {
+      if (command.kind === 'pause' && this.goal?.status === 'active') {
+        this.goal = { ...this.goal, status: 'paused', reason: '用户已暂停目标' }
+      } else if (command.kind === 'clear') {
+        this.goal = null
+      }
       this.clearGoalActivity()
-    } else if (command.kind === 'clear') {
-      this.goal = null
-      this.clearGoalActivity()
+      this.settleBetweenRoundControl(at)
+      return
+    }
+
+    if (meta?.kind === 'round-steer') {
+      this.retireActiveReviewFork()
+      const imageBlocks = meta.steerId ? (this.pendingSteerImages.get(meta.steerId) ?? []) : []
+      if (meta.steerId) this.pendingSteerImages.delete(meta.steerId)
+      let promptText = text
+      if (command?.kind === 'start') {
+        this.goal = {
+          id: `goal:${ref}`,
+          objective: command.objective,
+          status: 'active',
+          rounds: 0,
+          maxRounds: MAX_GOAL_ROUNDS,
+          stalls: 0
+        }
+        promptText = buildGoalKickoffPrompt(command.objective)
+      } else if (this.goal?.status === 'active') {
+        const header = buildGoalContinuationPrompt(this.goal.objective, ['Address the user message below while continuing toward the goal.'])
+        promptText = `${header}\n\n${text}`
+      }
+      this.roundUsedTools = false
+      this.goalStep = { phase: 'continue', requestId: this.nextInternalId('continue'), prompt: [{ type: 'text', text: promptText }, ...imageBlocks] }
+      if (this.goal?.status === 'active') {
+        this.setStageActivity(`正在执行目标（第 ${this.goal.rounds + 1}/${this.goal.maxRounds} 轮）`)
+      }
     }
   }
 
   protected override onForeignSessionUpdate(sessionId: string, update: unknown): void {
-    if (this.goalStep?.phase !== 'judge' || this.goalStep.forkSessionId !== sessionId) return
-    const chunk = TextChunk.safeParse(update)
-    if (chunk.success && chunk.data.content?.text) {
-      this.goalStep.text += chunk.data.content.text
+    const costUpdate = UsageUpdate.safeParse(update)
+    const usd = costUpdate.success && costUpdate.data.cost?.currency === 'USD' ? costUpdate.data.cost.amount : null
+    if (this.goalStep?.phase === 'judge' && this.goalStep.forkSessionId === sessionId) {
+      if (usd !== null) this.goalStep.costUsd = usd
+      const chunk = TextChunk.safeParse(update)
+      if (chunk.success && chunk.data.content?.text) {
+        this.goalStep.text += chunk.data.content.text
+      }
+      return
+    }
+    if (usd !== null) {
+      for (const abandoned of this.abandonedJudges.values()) {
+        if (abandoned.forkSessionId === sessionId) abandoned.costUsd = usd
+      }
     }
   }
 
   protected override onInternalRequestSent(frame: { id?: string | number; method?: string }, at: number): void {
     const id = frame.id !== undefined ? String(frame.id) : ''
-    if (this.cleanupForks.has(id)) {
-      this.cleanupForks.delete(id)
-      return
-    }
     if (this.goalStep?.phase === 'continue' && this.goalStep.requestId === id) {
       this.goalStep = null
       this.rebindTurnRequest(id, at)
@@ -298,6 +440,10 @@ export class OpenCodeAcp extends AcpDriver {
   }
 
   protected override onTurnPromptEnding(state: ChatTurnState, error: string | null): void {
+    const step = this.goalStep
+    if (step && (step.phase === 'configure-fork' || step.phase === 'judge')) {
+      this.enqueueForkDelete(step.forkSessionId)
+    }
     this.goalStep = null
     this.pendingControl = null
     if (this.goal?.status === 'active') {
@@ -373,44 +519,102 @@ export class OpenCodeAcp extends AcpDriver {
     at: number
   ): void {
     const id = frame.id !== undefined ? String(frame.id) : ''
-    if (id.startsWith(`${INTERNAL_PREFIX}delete-`)) return
+
+    if (id.startsWith(`${INTERNAL_PREFIX}delete-`)) {
+      const entry = this.cleanupForks.get(id)
+      this.cleanupForks.delete(id)
+      if (entry && frame.error && !isMissingSessionError(frame.error.message) && entry.attempts < 2) {
+        this.cleanupForks.set(this.nextInternalId('delete'), {
+          forkSessionId: entry.forkSessionId,
+          attempts: entry.attempts + 1
+        })
+      }
+      return
+    }
+
+    const abandoned = this.abandonedJudges.get(id)
+    if (abandoned) {
+      this.abandonedJudges.delete(id)
+      this.recordSegmentTokens(frame.result)
+      this.recordExtraTurnCost(abandoned.costUsd)
+      this.enqueueForkDelete(abandoned.forkSessionId)
+      return
+    }
 
     const step = this.goalStep
-    if (!step || !this.hasOpenTurn()) return
-
-    if (step.phase === 'fork' && step.requestId === id) {
+    if (id.startsWith(`${INTERNAL_PREFIX}fork-`)) {
       const opened = !frame.error ? ForkOpened.safeParse(frame.result ?? {}) : null
       const forkSessionId = opened?.success ? opened.data.sessionId : undefined
+      if (!step || step.phase !== 'fork' || step.requestId !== id || !this.hasOpenTurn() || this.isStoppingTurn || !this.goal || this.goal.status !== 'active') {
+        if (forkSessionId) this.enqueueForkDelete(forkSessionId)
+        if (step?.phase === 'fork' && step.requestId === id) {
+          this.goalStep = null
+          this.clearGoalActivity()
+          if (this.hasOpenTurn()) {
+            this.finishOpenTurn(this.isStoppingTurn ? 'interrupted' : 'completed', null, at)
+          }
+        }
+        return
+      }
       if (!forkSessionId) {
         this.pauseAndFinishGoal('warning', `目标已暂停：无法创建审查分支（${frame.error?.message ?? '未返回会话 ID'}），可发送 /goal resume 继续`, at)
         return
       }
 
       const configs = opened?.data?.configOptions ?? []
-      const pendingConfigs: Array<{ requestId: string; configId: string; value: string }> = []
-      const wantedModel = this.currentOption('model')
-      const forkModel = configs.find((entry) => entry.category === 'model')
-      if (wantedModel && forkModel && forkModel.currentValue !== wantedModel && valuesOf(forkModel).some((opt) => opt.value === wantedModel)) {
-        pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: forkModel.id, value: wantedModel })
-      }
       const forkMode = configs.find((entry) => entry.category === 'mode')
       const safeMode = forkMode ? [OPENCODE_READ_ONLY_AGENT, 'plan'].find((candidate) => valuesOf(forkMode).some((opt) => opt.value === candidate)) : undefined
-      if (forkMode && safeMode && forkMode.currentValue !== safeMode) {
+      if (!forkMode || !safeMode) {
+        this.enqueueForkDelete(forkSessionId)
+        this.pauseAndFinishGoal('warning', '目标已暂停：无法将审查分支切换为只读模式，可发送 /goal resume 继续', at)
+        return
+      }
+
+      const pendingConfigs: Array<{ requestId: string; configId: string; value: string }> = []
+      const wantedModel = this.currentOption('model')
+      if (wantedModel) {
+        const forkModel = configs.find((entry) => entry.category === 'model')
+        if (!forkModel || (forkModel.currentValue !== wantedModel && !valuesOf(forkModel).some((opt) => opt.value === wantedModel))) {
+          this.enqueueForkDelete(forkSessionId)
+          this.pauseAndFinishGoal('warning', '目标已暂停：审查分支不支持当前所选模型，可发送 /goal resume 继续', at)
+          return
+        }
+        if (forkModel.currentValue !== wantedModel) {
+          pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: forkModel.id, value: wantedModel })
+        }
+      }
+      if (forkMode.currentValue !== safeMode) {
         pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: forkMode.id, value: safeMode })
       }
 
       if (pendingConfigs.length > 0) {
         this.goalStep = { phase: 'configure-fork', forkSessionId, attempt: step.attempt, pendingConfigs }
       } else {
-        this.goalStep = { phase: 'judge', requestId: this.nextInternalId('judge'), forkSessionId, attempt: step.attempt, text: '' }
+        this.goalStep = { phase: 'judge', requestId: this.nextInternalId('judge'), forkSessionId, attempt: step.attempt, text: '', costUsd: null }
       }
       return
     }
 
+    if (!step || !this.hasOpenTurn()) return
+
     if (step.phase === 'configure-fork' && step.pendingConfigs[0]?.requestId === id) {
-      step.pendingConfigs.shift()
+      const expected = step.pendingConfigs.shift()!
+      if (!this.goal || this.goal.status !== 'active' || this.isStoppingTurn) {
+        this.enqueueForkDelete(step.forkSessionId)
+        this.goalStep = null
+        this.clearGoalActivity()
+        this.finishOpenTurn(this.isStoppingTurn ? 'interrupted' : 'completed', null, at)
+        return
+      }
+      const returnedConfigs = !frame.error ? ConfigResponse.safeParse(frame.result).data?.configOptions : undefined
+      const returnedMatch = returnedConfigs?.find((entry) => entry.id === expected.configId)
+      if (frame.error || (returnedMatch && returnedMatch.currentValue !== expected.value)) {
+        this.enqueueForkDelete(step.forkSessionId)
+        this.pauseAndFinishGoal('warning', `目标已暂停：无法配置审查分支（${frame.error?.message ?? '配置未生效'}），可发送 /goal resume 继续`, at)
+        return
+      }
       if (step.pendingConfigs.length === 0) {
-        this.goalStep = { phase: 'judge', requestId: this.nextInternalId('judge'), forkSessionId: step.forkSessionId, attempt: step.attempt, text: '' }
+        this.goalStep = { phase: 'judge', requestId: this.nextInternalId('judge'), forkSessionId: step.forkSessionId, attempt: step.attempt, text: '', costUsd: null }
       }
       return
     }
@@ -418,6 +622,18 @@ export class OpenCodeAcp extends AcpDriver {
     if (step.phase === 'judge' && step.requestId === id) {
       this.enqueueForkDelete(step.forkSessionId)
       this.recordSegmentTokens(frame.result)
+      this.recordExtraTurnCost(step.costUsd)
+
+      const stop = PromptResponseShape.safeParse(frame.result).data?.stopReason
+      if (stop === 'cancelled' || this.isStoppingTurn) {
+        if (this.goal?.status === 'active') {
+          this.goal = { ...this.goal, status: 'paused', reason: '用户已停止执行' }
+        }
+        this.goalStep = null
+        this.clearGoalActivity()
+        this.finishOpenTurn('interrupted', null, at)
+        return
+      }
 
       if (!this.goal || this.goal.status !== 'active') {
         this.goalStep = null
@@ -435,15 +651,6 @@ export class OpenCodeAcp extends AcpDriver {
         return
       }
 
-      const stop = PromptResponseShape.safeParse(frame.result).data?.stopReason
-      if (stop === 'cancelled' || this.isStoppingTurn) {
-        this.goal = { ...this.goal, status: 'paused', reason: '用户已停止执行' }
-        this.goalStep = null
-        this.clearGoalActivity()
-        this.finishOpenTurn('interrupted', null, at)
-        return
-      }
-
       const verdict = parseGoalVerdict(step.text)
       if (!verdict) {
         if (step.attempt === 1) {
@@ -455,7 +662,7 @@ export class OpenCodeAcp extends AcpDriver {
       }
 
       if (verdict.verdict === 'done') {
-        this.goal = { ...this.goal, status: 'complete', reason: verdict.reason }
+        this.goal = { ...this.goal, status: 'complete', reason: verdict.reason, lastJudgeReason: verdict.reason }
         this.goalStep = null
         this.clearGoalActivity()
         this.items.notice('info', `目标已达成：${verdict.reason}`, at)
@@ -464,7 +671,7 @@ export class OpenCodeAcp extends AcpDriver {
       }
 
       if (verdict.verdict === 'blocked' || verdict.verdict === 'paused') {
-        this.goal = { ...this.goal, status: 'paused', reason: verdict.reason }
+        this.goal = { ...this.goal, status: 'paused', reason: verdict.reason, lastJudgeReason: verdict.reason }
         this.goalStep = null
         this.clearGoalActivity()
         this.items.notice('info', `目标已暂停：${verdict.reason}`, at)
@@ -472,10 +679,10 @@ export class OpenCodeAcp extends AcpDriver {
         return
       }
 
-      const stalled = sameGoalReason(this.goal.reason, verdict.reason) || !this.roundUsedTools
+      const stalled = sameGoalReason(this.goal.lastJudgeReason, verdict.reason) || !this.roundUsedTools
       const stalls = stalled ? this.goal.stalls + 1 : 0
       if (stalls >= MAX_GOAL_STALLS) {
-        this.goal = { ...this.goal, status: 'paused', stalls, reason: `连续未取得进展：${verdict.reason}` }
+        this.goal = { ...this.goal, status: 'paused', stalls, reason: `连续未取得进展：${verdict.reason}`, lastJudgeReason: verdict.reason }
         this.goalStep = null
         this.clearGoalActivity()
         this.items.notice('warning', `目标已暂停（连续 ${stalls} 轮未取得实质进展）：${verdict.reason}`, at)
@@ -484,15 +691,58 @@ export class OpenCodeAcp extends AcpDriver {
       }
 
       const rounds = this.goal.rounds + 1
-      this.goal = { ...this.goal, rounds, stalls, reason: verdict.reason }
+      if (rounds >= this.goal.maxRounds) {
+        this.goal = { ...this.goal, status: 'paused', rounds, stalls, reason: `已达到最大轮数上限（${this.goal.maxRounds} 轮）`, lastJudgeReason: verdict.reason }
+        this.goalStep = null
+        this.clearGoalActivity()
+        this.items.notice('warning', `目标已暂停：已达到最大轮数上限（${this.goal.maxRounds} 轮），可发送 /goal resume 继续执行`, at)
+        this.finishOpenTurn('completed', null, at)
+        return
+      }
+
+      this.goal = { ...this.goal, rounds, stalls, reason: verdict.reason, lastJudgeReason: verdict.reason }
       this.roundUsedTools = false
       const promptText = buildGoalContinuationPrompt(this.goal.objective, [
         verdict.reason,
         verdict.nextStep ? `Next step: ${verdict.nextStep}` : undefined
       ])
-      this.goalStep = { phase: 'continue', requestId: this.nextInternalId('continue'), promptText }
+      this.goalStep = { phase: 'continue', requestId: this.nextInternalId('continue'), prompt: [{ type: 'text', text: promptText }] }
       this.setStageActivity(`正在执行目标（第 ${rounds + 1}/${this.goal.maxRounds} 轮）`)
     }
+  }
+
+  private settleBetweenRoundControl(at: number): void {
+    const step = this.goalStep
+    if (!step) return
+    if (step.phase === 'judge' && this.hasRequestInFlight(step.requestId)) {
+      this.queueWireFrame(`cancel:${step.forkSessionId}`, {
+        jsonrpc: '2.0',
+        method: 'session/cancel',
+        params: { sessionId: step.forkSessionId }
+      })
+      return
+    }
+    if (step.phase === 'configure-fork' || step.phase === 'judge') {
+      this.enqueueForkDelete(step.forkSessionId)
+    }
+    this.goalStep = null
+    this.finishOpenTurn('completed', null, at)
+  }
+
+  private retireActiveReviewFork(): void {
+    const step = this.goalStep
+    if (!step) return
+    if (step.phase === 'judge' && this.hasRequestInFlight(step.requestId)) {
+      this.abandonedJudges.set(step.requestId, { forkSessionId: step.forkSessionId, costUsd: step.costUsd })
+      this.queueWireFrame(`cancel:${step.forkSessionId}`, {
+        jsonrpc: '2.0',
+        method: 'session/cancel',
+        params: { sessionId: step.forkSessionId }
+      })
+    } else if (step.phase === 'configure-fork' || step.phase === 'judge') {
+      this.enqueueForkDelete(step.forkSessionId)
+    }
+    this.goalStep = null
   }
 
   private nextInternalId(kind: string): string {
@@ -500,7 +750,7 @@ export class OpenCodeAcp extends AcpDriver {
   }
 
   private enqueueForkDelete(forkSessionId: string): void {
-    this.cleanupForks.set(this.nextInternalId('delete'), forkSessionId)
+    this.cleanupForks.set(this.nextInternalId('delete'), { forkSessionId, attempts: 1 })
   }
 
   private clearGoalActivity(): void {

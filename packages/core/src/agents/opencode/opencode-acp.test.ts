@@ -441,10 +441,22 @@ describe('OpenCode over ACP', () => {
     const cancelFrames = driver.interrupt()
     cancelFrames.forEach((frame) => driver.apply({ dir: 'out', at: 10, frame }))
     expect(cancelFrames).toContainEqual({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'ses_judge_int' } })
+    receive(driver, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_judge_int',
+        update: { sessionUpdate: 'usage_update', used: 90, size: 200000, cost: { amount: 0.05, currency: 'USD' } }
+      }
+    }, 10)
+    receive(driver, { id: judge!.id, result: { stopReason: 'cancelled', usage: { inputTokens: 80, outputTokens: 10 } } }, 10)
     const [delInterrupted] = due(driver)
     expect(delInterrupted).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_judge_int' } })
     receive(driver, { id: delInterrupted!.id, result: {} }, 11)
-    expect(items(driver, 'turn').at(-1)).toMatchObject({ state: 'interrupted' })
+    expect(items(driver, 'turn').at(-1)).toMatchObject({
+      state: 'interrupted',
+      usage: { input: 80, output: 10 },
+      metering: { reportedCostUsd: 0.05 }
+    })
 
     // Resume the paused goal -> continues and completes when judge says done.
     const resume = driver.send('/goal resume')
@@ -481,6 +493,115 @@ describe('OpenCode over ACP', () => {
     for (const record of records) replayed.apply(record)
     expect(replayed.due()).toEqual([])
     expect(items(replayed, 'turn')).toEqual(items(driver, 'turn'))
+  })
+
+  it('excludes local /goal control commands from rewind placement, ignores legacy pre-fix logs, and merges judge USD cost', () => {
+    const driver = opened()
+
+    // Pre-fix legacy log entry (no antumi/opencodeGoal metadata) does NOT activate goal or fork.
+    const legacyPrompt = { jsonrpc: '2.0', id: 'opencode-prompt-1', method: 'session/prompt', params: { sessionId: 'ses_1', prompt: [{ type: 'text', text: '/goal legacy' }] } }
+    driver.apply({ dir: 'out', at: 1, frame: legacyPrompt, ref: 'legacy-ref' })
+    receive(driver, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } }, 2)
+    expect(driver.activity()).toBe('idle')
+    expect(driver.due()).toEqual([])
+
+    // Local /goal status command leaves rewindTarget null so a subsequent prompt never maps /goal to its provider message.
+    const status = driver.send('/goal')
+    driver.apply({ dir: 'out', at: 3, frame: status.logged, ref: 'status-ref' })
+    receive(driver, { id: Request.parse(status.logged).id, result: {} }, 4)
+    expect(driver.rewindTarget('status-ref')).toBeNull()
+
+    const normal = driver.send('fix bug')
+    driver.apply({ dir: 'out', at: 5, frame: normal.logged, ref: 'normal-ref' })
+    update(driver, { sessionUpdate: 'agent_message_chunk', messageId: 'msg_04', content: { type: 'text', text: 'fixed' } })
+    receive(driver, { id: Request.parse(normal.logged).id, result: { stopReason: 'end_turn' } }, 6)
+    expect(driver.rewindTarget('normal-ref')).toEqual({ text: 'fix bug', after: null, reply: 'msg_04' })
+
+    // Main turn + judge fork USD costs combine cleanly when not on a third-party provider.
+    const start = driver.send('/goal verify cost')
+    driver.apply({ dir: 'out', at: 7, frame: start.logged, ref: 'cost-ref' })
+    update(driver, { sessionUpdate: 'usage_update', used: 500, size: 200000, cost: { amount: 0.2, currency: 'USD' } })
+    receive(driver, { id: Request.parse(start.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 20 } } }, 8)
+    const [fork] = due(driver)
+    receive(driver, { id: fork!.id, result: { sessionId: 'ses_cost_fork', configOptions: config(undefined, 'antumi-readonly') } }, 9)
+    const [judge] = due(driver)
+    receive(driver, { method: 'session/update', params: { sessionId: 'ses_cost_fork', update: { sessionUpdate: 'usage_update', used: 600, size: 200000, cost: { amount: 0.3, currency: 'USD' } } } }, 10)
+    receive(driver, { method: 'session/update', params: { sessionId: 'ses_cost_fork', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"ok"}' } } } }, 10)
+    receive(driver, { id: judge!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 50, outputTokens: 10 } } }, 11)
+    const [del] = due(driver)
+    // Transient delete failure retries once, then cleans up.
+    receive(driver, { id: del!.id, error: { code: -32000, message: 'database is locked' } }, 12)
+    const [delRetry] = due(driver)
+    expect(delRetry).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_cost_fork' } })
+    receive(driver, { id: delRetry!.id, result: {} }, 13)
+    expect(driver.due()).toEqual([])
+    expect(items(driver, 'turn').at(-1)).toMatchObject({
+      state: 'completed',
+      usage: { input: 150, output: 30 },
+      metering: { reportedCostUsd: 0.5 }
+    })
+  })
+
+  it('refuses unconfigured review forks, settles mid-fork /goal clear steers, accepts round-boundary steers, and deletes late forks', () => {
+    const driver = opened(OPTIONS, { ...INITIALIZED, _meta: { steering: { supported: true } } })
+
+    // 1. Fork config rejection pauses goal and deletes fork without invoking judge prompt.
+    const start1 = driver.send('/goal check config')
+    driver.apply({ dir: 'out', at: 1, frame: start1.logged, ref: 'g-cfg' })
+    receive(driver, { id: Request.parse(start1.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    const [fork1] = due(driver)
+    receive(driver, { id: fork1!.id, result: { sessionId: 'ses_bad_cfg', configOptions: config('anthropic/claude-sonnet-5-5', 'build') } }, 3)
+    const [modeCfg] = due(driver)
+    expect(modeCfg).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_bad_cfg', configId: 'mode', value: 'antumi-readonly' } })
+    receive(driver, { id: modeCfg!.id, error: { code: -32602, message: 'mode rejected' } }, 4)
+    const [delBadCfg] = due(driver)
+    expect(delBadCfg).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_bad_cfg' } })
+    receive(driver, { id: delBadCfg!.id, result: {} }, 5)
+    expect(driver.activity()).toBe('idle')
+    expect(items(driver, 'notice').at(-1)?.text).toContain('无法配置审查分支')
+
+    // 2. Interrupt while session/fork is in flight deletes the late-arriving fork session.
+    const resume1 = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 6, frame: resume1.logged, ref: 'g-res1' })
+    receive(driver, { id: Request.parse(resume1.logged).id, result: { stopReason: 'end_turn' } }, 7)
+    const [fork2] = due(driver)
+    driver.interrupt().forEach((frame) => driver.apply({ dir: 'out', at: 8, frame }))
+    expect(driver.activity()).toBe('idle')
+    receive(driver, { id: fork2!.id, result: { sessionId: 'ses_late_int', configOptions: config(undefined, 'antumi-readonly') } }, 9)
+    const [delLateInt] = due(driver)
+    expect(delLateInt).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_late_int' } })
+    receive(driver, { id: delLateInt!.id, result: {} }, 10)
+
+    // 3. Steer /goal clear while session/fork is in flight settles turn to idle and deletes late fork.
+    const resume2 = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 11, frame: resume2.logged, ref: 'g-res2' })
+    receive(driver, { id: Request.parse(resume2.logged).id, result: { stopReason: 'end_turn' } }, 12)
+    const [fork3] = due(driver)
+    const clearSteer = driver.steer('/goal clear')
+    expect(Request.parse(clearSteer.wire)).toMatchObject({ method: 'authenticate' })
+    driver.apply({ dir: 'out', at: 13, frame: clearSteer.logged, ref: 'steer-clear' })
+    receive(driver, { id: Request.parse(clearSteer.logged).id, result: {} }, 14)
+    expect(driver.activity()).toBe('idle')
+    expect(driver.rewindTarget('steer-clear')).toBeNull()
+    receive(driver, { id: fork3!.id, result: { sessionId: 'ses_late_clear', configOptions: config(undefined, 'antumi-readonly') } }, 15)
+    const [delLateClear] = due(driver)
+    expect(delLateClear).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_late_clear' } })
+    receive(driver, { id: delLateClear!.id, result: {} }, 16)
+
+    // 4. Normal user steer during review round boundary cancels review fork and continues on main session.
+    const start2 = driver.send('/goal add feature')
+    driver.apply({ dir: 'out', at: 17, frame: start2.logged, ref: 'g-steer' })
+    receive(driver, { id: Request.parse(start2.logged).id, result: { stopReason: 'end_turn' } }, 18)
+    const [fork4] = due(driver)
+    receive(driver, { id: fork4!.id, result: { sessionId: 'ses_steer_fork', configOptions: config(undefined, 'antumi-readonly') } }, 19)
+    const userSteer = driver.steer('不要修改 README.md')
+    driver.apply({ dir: 'out', at: 20, frame: userSteer.logged, ref: 'u-steer' })
+    receive(driver, { id: Request.parse(userSteer.logged).id, result: {} }, 21)
+    const roundFrames = due(driver)
+    expect(roundFrames).toContainEqual(expect.objectContaining({ method: 'session/delete', params: { sessionId: 'ses_steer_fork' } }))
+    const cont = roundFrames.find((frame) => frame.method === 'session/prompt')
+    expect(cont).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_1' } })
+    expect(z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(cont!.params).prompt[0]?.text).toMatch(/\n\n不要修改 README\.md$/)
   })
 })
 

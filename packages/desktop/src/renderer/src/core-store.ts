@@ -116,8 +116,9 @@ export type CoreState = {
   connectionError: string | null
   rpc: RpcConnection | null
   quotaAlert: QuotaAlert | null
-  // Latest New API provider quota alert shown in-app (agent quota stays visible in UsageBar).
-  providerQuotaAlert: QuotaAlert | null
+  // New API provider quota alerts not yet seen in-app, one per provider and window, newest last
+  // (agent quota stays visible in UsageBar). Core tells of each change once, so none may be dropped.
+  providerQuotaAlerts: QuotaAlert[]
   workFailure: WorkFailureNotice | null
   // The latest automatic run core stopped because its issue changed, or whose question on the
   // issue went unanswered, to tell the user of.
@@ -292,7 +293,7 @@ export const useCore = create<CoreState>()(() => ({
   connectionError: null,
   rpc: null,
   quotaAlert: null,
-  providerQuotaAlert: null,
+  providerQuotaAlerts: [],
   workFailure: null,
   sourceRunStopped: null,
   tasks: {},
@@ -1840,24 +1841,33 @@ export function dismissError(): void {
   useCore.setState({ error: null })
 }
 
-export function dismissProviderQuotaAlert(): void {
-  useCore.setState({ providerQuotaAlert: null })
+export function dismissProviderQuotaAlert(id: string): void {
+  useCore.setState((s) => ({ providerQuotaAlerts: s.providerQuotaAlerts.filter((alert) => alert.id !== id) }))
 }
 
+export function clearProviderQuotaAlerts(): void {
+  if (useCore.getState().providerQuotaAlerts.length > 0) useCore.setState({ providerQuotaAlerts: [] })
+}
+
+const sameProviderWindow = (a: QuotaAlert, b: QuotaAlert) =>
+  a.target.kind === 'provider' && b.target.kind === 'provider' && a.target.id === b.target.id && a.window === b.window
+
+// A restored alert replaces only the warning it ends: another provider's, or the other window's,
+// stays until seen.
 export function receiveQuotaAlert(quotaAlert: QuotaAlert): void {
   useCore.setState((s) => ({
     quotaAlert,
     ...(quotaAlert.target.kind === 'provider'
       && usePreferences.getState().quotaAdvice
       && !(s.settingsOpen && s.settingsSection === 'model-providers')
-      ? { providerQuotaAlert: quotaAlert } : {})
+      ? { providerQuotaAlerts: [...s.providerQuotaAlerts.filter((alert) => !sameProviderWindow(alert, quotaAlert)), quotaAlert] } : {})
   }))
 }
 
-export function providerAlertStillRelevant(alert: QuotaAlert | null, providers: readonly ModelProvider[]): QuotaAlert | null {
-  if (alert?.target.kind !== 'provider') return null
-  const id = alert.target.id
-  return providers.some((provider) => provider.id === id && provider.newApiThreshold != null) ? alert : null
+export function providerAlertsStillRelevant(alerts: QuotaAlert[], providers: readonly ModelProvider[]): QuotaAlert[] {
+  const kept = alerts.filter(({ target }) =>
+    target.kind === 'provider' && providers.some((provider) => provider.id === target.id && provider.newApiThreshold != null))
+  return kept.length === alerts.length ? alerts : kept
 }
 
 // Runs an RPC action and turns a rejection into a visible, localized message.
@@ -2046,7 +2056,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full) rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
         if (full) rpc.on('modelProviders.changed', ({ providers }) => useCore.setState((s) => ({
           modelProviders: providers,
-          providerQuotaAlert: providerAlertStillRelevant(s.providerQuotaAlert, providers)
+          providerQuotaAlerts: providerAlertsStillRelevant(s.providerQuotaAlerts, providers)
         })))
         let pluginsChanged = false
         if (full) rpc.on('plugins.changed', ({ plugins }) => { pluginsChanged = true; receivePlugins(plugins) })
@@ -2143,7 +2153,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           sources,
           pullRequests,
           modelProviders,
-          providerQuotaAlert: providerAlertStillRelevant(s.providerQuotaAlert, modelProviders),
+          providerQuotaAlerts: providerAlertsStillRelevant(s.providerQuotaAlerts, modelProviders),
           sourceUpdates: Object.fromEntries((sourceUpdateChanges ?? sourceUpdates).map((summary) => [`${summary.target.kind}:${summary.target.id}`, summary])),
           inboxes: Object.fromEntries(inboxes.map((inbox) => [inboxKey(inbox), inbox])),
           terminals,

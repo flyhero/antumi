@@ -20,6 +20,8 @@ import { ShortcutAction, ShortcutSettings } from '../shared/keyboard-shortcuts'
 import { ensureBackend, stopBackendForInstall } from './backend'
 import { AppBackend } from './app-backend'
 import { BackendLocation, SaveBackendServer } from '../shared/backend-location'
+import { openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend, type NoticeTarget } from './watched-backends'
+import { WatchedNotificationBridge, type WatchedBackendRef } from './watched-notifications'
 import { popupWindowOptions, RequestPopup } from './request-popup'
 import { defaultIslandMode, islandDisplay } from './popup-placement'
 import { PanelWindows, parseDockPayload, parseHandoff, parsePanelCommands, parsePanelKind } from './panel-windows'
@@ -70,6 +72,25 @@ const PRELOAD = join(__dirname, '../preload/index.js')
 
 let tray: Tray | null = null
 let appQuitting = false
+const watchedFile = join(app.getPath('userData'), 'watched-backend.json')
+// What the window's renderer asked of system notifications; the watcher of the backend left behind
+// follows the same setting.
+let notificationsWanted = true
+// A chat a notification from the backend left behind wants opened once the app is there; carried
+// over the restart in the relaunch's arguments.
+let pendingOpen: NoticeTarget | null = pendingTargetArgument(process.argv)
+let watchedBackend: WatchedBackendRef | null = null
+const watchedNotifications = new WatchedNotificationBridge({
+  text: uiText,
+  wanted: () => notificationsWanted && !appQuitting,
+  nameOf: (location) => location.kind === 'ssh' ? backend.serverName(location.host) : undefined,
+  show: (location, notice) => {
+    if (appQuitting || !notificationsWanted || !Notification.isSupported()) return
+    const notification = new Notification({ title: notice.title, body: notice.body })
+    notification.on('click', () => { void openWatchedTarget(location, notice.target) })
+    notification.show()
+  }
+})
 let mainWindowInitialized = false
 const traySupported = supportsSystemTray(process.platform)
 const isTrayActive = (): boolean => tray !== null && !tray.isDestroyed()
@@ -388,6 +409,60 @@ function revealMainWindow(target?: unknown): void {
   }
 }
 
+function samePlace(a: BackendLocation, b: BackendLocation): boolean {
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'local') return true
+  if (a.kind === 'wsl' && b.kind === 'wsl') return a.distro === b.distro
+  if (a.kind === 'ssh' && b.kind === 'ssh') return a.host === b.host
+  return false
+}
+
+// The arguments of the relaunched instance: an older target is dropped, and the one wanted now
+// carried in its place, so a click that starts the app again opens what was clicked.
+function relaunchArgs(target?: NoticeTarget): string[] {
+  const args = process.argv.slice(1)
+  const at = args.indexOf('--open-target')
+  if (at >= 0) args.splice(at, 2)
+  if (target) args.push('--open-target', openTargetArgument(target))
+  return args
+}
+
+// Switching restarts the app; what is left behind is written down first, so the next instance can
+// watch it, and a target a notification asked for rides along to be opened on the other side.
+async function switchBackend(location: BackendLocation, target?: NoticeTarget): Promise<boolean> {
+  try {
+    const current = await backend.runningLocation()
+    if (samePlace(current, location)) {
+      if (target) revealMainWindow(target)
+      return true
+    }
+    await writeWatchedBackend(watchedFile, current)
+    await backend.choose(location)
+    app.relaunch({ args: relaunchArgs(target) })
+    app.quit()
+    return true
+  } catch (error) {
+    console.error('[antumi] the backend did not switch', error)
+    return false
+  }
+}
+
+async function openWatchedTarget(location: BackendLocation, target: NoticeTarget): Promise<void> {
+  if (appQuitting) return
+  await switchBackend(location, target)
+}
+
+// The app just started: watch the backend it was on before the switch, unless it came back to it.
+function startWatchedBackend(): void {
+  void takeWatchedBackend(watchedFile).then(async (location) => {
+    if (!location || appQuitting) return
+    const current = await backend.runningLocation()
+    if (samePlace(current, location)) return
+    watchedBackend = { key: JSON.stringify(location), location, backend: backend.watch(location) }
+    watchedNotifications.sync([watchedBackend])
+  })
+}
+
 const requestPopup = new RequestPopup(() => {
   const win = new BrowserWindow(popupWindowOptions(PRELOAD))
   loadRenderer(win, 'request-popup')
@@ -701,10 +776,7 @@ ipcMain.handle('antumi:backend-access', async () => {
 ipcMain.handle('antumi:backend-location-set', async (_event, location: unknown) => {
   const parsed = BackendLocation.safeParse(location)
   if (!parsed.success) return false
-  await backend.choose(parsed.data)
-  app.relaunch()
-  app.quit()
-  return true
+  return switchBackend(parsed.data)
 })
 // Keep or forget a server in the runtime location picker; this restarts nothing.
 ipcMain.handle('antumi:backend-server-saved', async (_event, request: unknown) => {
@@ -947,6 +1019,18 @@ ipcMain.handle('antumi:notify', (_event, notice: unknown) => {
   notification.on('click', () => revealMainWindow(target))
   notification.show()
   return true
+})
+
+// Off, the bridge of the backend left behind says nothing either.
+ipcMain.on('antumi:notifications-wanted', (event, wanted: unknown) => {
+  if (event.sender === mainWindow?.webContents && typeof wanted === 'boolean') notificationsWanted = wanted
+})
+
+// The chat a notification from the backend left behind asked for, once the window can open it.
+ipcMain.handle('antumi:take-pending-open', () => {
+  const target = pendingOpen
+  pendingOpen = null
+  return target
 })
 
 // How many things wait on the user, on the dock icon (macOS) or launcher (Linux). Windows shows
@@ -1241,6 +1325,9 @@ void app.whenReady().then(async () => {
     },
     (error: unknown) => console.error('[antumi] the browser host did not start', error)
   ))
+  // The place the app switched away from is still running; its requests and finished turns are
+  // told of while this one is shown.
+  void backend.start().then(startWatchedBackend, () => {})
   // A failed check is only logged: the next tick tries again.
   setInterval(
     () => {
@@ -1269,6 +1356,9 @@ app.on('before-quit', (event) => {
   voiceService.dispose()
   updater?.stop()
   backend.stop()
+  watchedNotifications.stop()
+  watchedBackend?.backend.stop()
+  watchedBackend = null
   if (browserShuttingDown || !browserHost) return
   event.preventDefault()
   browserShuttingDown = true

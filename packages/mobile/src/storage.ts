@@ -3,6 +3,7 @@ import { File, Paths } from 'expo-file-system'
 import { base64Url, ConversationSort, MobileAccess, type ChatItem, type Conversation } from '@antumi/protocol'
 import { generateKeyPair, keyPairFromPrivate, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { z } from 'zod'
+import { SshConfig } from './ssh-config'
 
 // What the phone keeps. Its key and the computers it paired with go in the Keystore / Keychain,
 // this device only, never into a backup: a new phone pairs again. Conversations seen lately are
@@ -26,6 +27,8 @@ export const Computer = z.object({
   offlineAlerts: z.boolean().optional(),
   offlineRecovery: z.boolean().optional(),
   offlinePushRevision: z.number().int().nonnegative().optional(),
+  // A transport choice, not part of the pairing; a broken value drops only itself.
+  ssh: SshConfig.optional().catch(undefined),
   paused: z.enum(['disconnected', 'revoked']).optional()
 })
 export type Computer = z.infer<typeof Computer>

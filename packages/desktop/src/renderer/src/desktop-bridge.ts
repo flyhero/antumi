@@ -71,6 +71,8 @@ declare global {
       openWithApps?(): Promise<unknown>
       openWith?(path: string, app: string): Promise<unknown>
       notify?(notice: unknown): Promise<unknown>
+      setNotificationsWanted?(wanted: boolean): void
+      takePendingOpen?(): Promise<unknown>
       setBadge?(count: number): Promise<unknown>
       onNotificationClick?(listener: (target: unknown) => void): () => void
       requestPopup?(wanted: boolean): Promise<unknown>
@@ -296,6 +298,11 @@ export function notify(notice: Notice): void {
   void window.antumi?.notify?.(notice).catch(() => {})
 }
 
+// Main's watcher of the backend left behind follows the same switch.
+export function setNotificationsWanted(wanted: boolean): void {
+  window.antumi?.setNotificationsWanted?.(wanted)
+}
+
 export function setBadge(count: number): void {
   void window.antumi?.setBadge?.(count).catch(() => {})
 }
@@ -308,6 +315,14 @@ const Target = z.union([
   z.object({ kind: z.literal('inbox'), key: z.string() }),
   z.object({ kind: z.literal('pullRequest'), taskId: z.string() })
 ])
+
+// A notification from a backend this window was not on left what it wants opened; taken once the
+// window is on that backend and its core has answered.
+export async function takePendingOpen(): Promise<Notice['target'] | null> {
+  const found = await window.antumi?.takePendingOpen?.().catch(() => null)
+  const parsed = Target.safeParse(found)
+  return parsed.success ? parsed.data : null
+}
 
 // Main hands back the target the renderer gave it; only a well-formed one is acted on.
 export function onNotificationClick(listener: (target: Notice['target']) => void): () => void {

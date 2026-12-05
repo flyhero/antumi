@@ -10515,8 +10515,9 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .weekday-toggle { width: 32px; height: 32px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .weekday-toggle:hover { background: var(--surface-muted); }
 .weekday-toggle[aria-checked='true'] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.routine-editor-every { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-.routine-editor-every .input { height: 32px; padding: 0 8px; }
+.routine-editor-every { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.routine-editor-every .input { width: auto; height: 32px; padding: 0 8px; }
+.routine-editor-every .routine-editor-minute { width: 64px; }
 .routine-editor-note { font-size: 12px; }
 .routine-editor-mode { margin: -6px 0 0; font-size: 12px; }
 /* A routine's conversation says where it came from; it is not in the list to find again. */

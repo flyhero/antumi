@@ -6,7 +6,11 @@ import { desktopRuntimes, detectZCode, findZCode } from './zcode-cli'
 
 describe('finding ZCode', () => {
   let root: string
-  beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), 'zcode-cli-')) })
+  let macHome: string
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'zcode-cli-'))
+    macHome = root.split(path.sep).join('/')
+  })
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
   async function executable(file: string, contents = ''): Promise<string> {
@@ -17,7 +21,7 @@ describe('finding ZCode', () => {
   }
 
   it('runs the desktop app\'s script under its Electron as Node when no zcode is on PATH', async () => {
-    const [app] = desktopRuntimes('darwin', root).slice(-1)
+    const [app] = desktopRuntimes('darwin', macHome).slice(-1)
     if (!app) throw new Error('no place for the app')
     await executable(app.executable)
     await executable(app.script)
@@ -44,7 +48,7 @@ describe('finding ZCode', () => {
   })
 
   it('prefers the zcode on PATH to the desktop app', async () => {
-    const [app] = desktopRuntimes('darwin', root).slice(-1)
+    const [app] = desktopRuntimes('darwin', macHome).slice(-1)
     if (!app) throw new Error('no place for the app')
     await executable(app.executable)
     await executable(app.script)
@@ -53,7 +57,7 @@ describe('finding ZCode', () => {
   })
 
   it('finds nothing in an app without its runtime and built-in provider file', async () => {
-    const [app] = desktopRuntimes('darwin', root).slice(-1)
+    const [app] = desktopRuntimes('darwin', macHome).slice(-1)
     if (!app) throw new Error('no place for the app')
     await executable(app.executable)
     await executable(app.script)

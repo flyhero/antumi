@@ -4230,6 +4230,25 @@ div.inspector-empty > p { margin: 0 0 8px; }
   gap: 4px 8px;
 }
 
+/* A figure the service gave without a period, such as TRAE's wallet: label and value, no meter. */
+.usage-card-fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.usage-card-fact .usage-card-label {
+  color: var(--text);
+}
+
+/* A balance is printed as the service gave it, so a long one wraps in the card's fixed width. */
+.usage-card-fact .usage-card-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .usage-card-label {
   /* Wide enough for 本周 and 5h alike, so their meters start in line. */
   min-width: 32px;

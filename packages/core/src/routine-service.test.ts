@@ -98,6 +98,11 @@ describe('RoutineService', () => {
       windows: [{ kind: 'session', model: null, usedPercent, windowMinutes: 300, resetsAt: clock + HOUR }] }
   }
 
+  function walletOnly(agent: AgentKind, balance: string | null): AgentUsage {
+    return { agent, status: 'ok', plan: null, error: null, updatedAt: clock, resetCredits: null, windows: [],
+      wallet: { balance, hasCredits: true, unlimited: false }, subscription: { status: 'none', remainingPercent: null, endsAt: null } }
+  }
+
   // The first `turns` messages Claude Code gets run into the five-hour limit; later ones go through.
   function limitTurns(turns: number, resetsAt: number): void {
     const answer = daemon.reply
@@ -588,6 +593,16 @@ describe('RoutineService', () => {
     // One signed out cannot run it, ahead of one used up or not.
     usage = [signedOut('claude'), exhausted('codex', clock + HOUR), ...unavailable]
     expect(routines.pickAgent(auto)).toBe('codex')
+  })
+
+  it('never picks TRAE for an auto routine from its wallet, while naming it still works', () => {
+    const auto: Routine = { ...dailySoon().routine, target: { kind: 'new', agent: 'auto', projectPaths: [], text: 'x' } }
+    // A TRAE reading with no metered window is only a balance to show, not something to rank by.
+    usage = [exhausted('claude', clock + 2 * HOUR), walletOnly('trae', '0')]
+    expect(routines.pickAgent(auto)).toBe('codex')
+    usage = [signedOut('claude'), signedOut('codex'), walletOnly('trae', null)]
+    expect(routines.pickAgent(auto)).not.toBe('trae')
+    expect(routines.pickAgent({ ...auto, target: { ...auto.target, agent: 'trae' } })).toBe('trae')
   })
 
   it("spends quota about to go unused first for an 'auto' routine", () => {

@@ -415,7 +415,7 @@ describe('automatic source investigations', () => {
     edit(id, { chat: { turn: 'idle' } })
     await service.tick()
     const draft = service.taskDraft(id)!
-    expect(draft.task).toEqual(proposal)
+    expect(draft.task).toEqual({ ...proposal, repos: [{ path: path.normalize('/api') }] })
     expect(tasks.list()).toEqual([])
     expect(createTask).not.toHaveBeenCalled()
 

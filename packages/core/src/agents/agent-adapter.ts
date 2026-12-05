@@ -89,12 +89,16 @@ export type AccountSupport = {
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
   prepare(home: string, account?: { edition: string | null; sessions: () => readonly string[] }): Promise<void>
   identity(home: string | undefined): Promise<{ email: string | null }>
+  // One snapshot for a sign-in whose own file keeps an id that outlives a rename.
+  // The id stays in core memory. A null sign-in means the check could not tell.
+  checkIdentity?(home: string | undefined): Promise<{ email: string | null; identity: string | null; signedIn: boolean | null }>
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
   logout: readonly string[]
   // Where the agent has several sites to sign in at (its descriptor's accountSites): the variables
-  // that sign in at that one, beside env(home). For sign-in only.
-  site?(site: string): Record<string, string>
+  // that sign in at that one, beside env(home), and those to clear first so one site never inherits
+  // another's. For sign-in only.
+  site?(site: string): { env: Record<string, string>; unsetEnv: string[] }
   // Managed runtimes may authenticate over their protocol instead of a CLI subcommand.
   authCommand?(action: 'login' | 'logout', home?: string): Promise<AccountAuthCommand>
   // Synchronizes credentials after a login terminal exits successfully.

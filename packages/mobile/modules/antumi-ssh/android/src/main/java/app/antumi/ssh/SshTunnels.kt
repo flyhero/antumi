@@ -194,7 +194,7 @@ class SshTunnels(
     private companion object {
         const val CONNECT_TIMEOUT_MS = 15_000
         const val PROBE_TIMEOUT_MS = 2_000
-        const val ALIVE_MS = 15_000
+        const val ALIVE_MS = 30_000
         // Old servers may only offer ssh-rsa; it is listed last, after the modern algorithms.
         const val HOST_KEY_ALGORITHMS =
             "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256,ssh-rsa"

@@ -7,7 +7,7 @@ import { antigravityBrowserEnv } from './antigravity-browser'
 import { requireAntigravity } from './antigravity-runtime'
 import { type AntigravityBackend, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, defaultGeminiHome, agyCliCommand, ensureOAuthSettings, requireAgyCli } from './antigravity-backend'
 import { hasAnyAntigravityCredential, readAntigravityIdentity, syncAfterAntigravityLogin } from './antigravity-credentials'
-import { syncAntigravityAccountSessions } from './antigravity-native-sync'
+import { snapshotSqliteDbToTemp, syncAntigravityAccountSessions } from './antigravity-native-sync'
 
 async function prepare(home: string): Promise<void> {
   const own = defaultGeminiHome()
@@ -29,41 +29,66 @@ async function prepare(home: string): Promise<void> {
   await mkdir(path.join(home, 'antigravity-cli-acp'), { recursive: true, mode: 0o700 })
 }
 
-async function archiveCompatCompanions(cliDir: string, compatDir: string): Promise<void> {
-  const summaryFile = path.join(cliDir, 'conversation_summaries.db')
-  await mkdir(compatDir, { recursive: true, mode: 0o700 })
-  await copyFile(summaryFile, path.join(compatDir, 'conversation_summaries.db')).catch(() => {})
-  const annEntries = await readdir(path.join(cliDir, 'annotations'), { withFileTypes: true }).catch(() => [])
-  if (annEntries.length > 0) {
-    await mkdir(path.join(compatDir, 'annotations'), { recursive: true, mode: 0o700 })
-    for (const entry of annEntries) {
-      if (entry.isFile() && entry.name.endsWith('.pbtxt')) {
-        await copyFile(path.join(cliDir, 'annotations', entry.name), path.join(compatDir, 'annotations', entry.name)).catch(() => {})
+async function isDirectory(target: string): Promise<boolean> {
+  const info = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    throw error
+  })
+  return Boolean(info && info.isDirectory() && !info.isSymbolicLink())
+}
+
+async function archiveCompatCompanions(sourceDir: string, compatDir: string): Promise<void> {
+  if (!await isDirectory(sourceDir)) return
+  const summaryFile = path.join(sourceDir, 'conversation_summaries.db')
+  const hasSummary = await lstat(summaryFile).then((info) => info.isFile(), (error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false
+    throw error
+  })
+  if (hasSummary) {
+    await mkdir(compatDir, { recursive: true, mode: 0o700 })
+    const targetSummary = path.join(compatDir, 'conversation_summaries.db')
+    await rm(targetSummary, { force: true })
+    await snapshotSqliteDbToTemp(summaryFile, targetSummary)
+  }
+
+  const annDir = path.join(sourceDir, 'annotations')
+  if (await isDirectory(annDir)) {
+    const annEntries = await readdir(annDir, { withFileTypes: true })
+    const pbtxts = annEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.pbtxt'))
+    if (pbtxts.length > 0) {
+      await mkdir(path.join(compatDir, 'annotations'), { recursive: true, mode: 0o700 })
+      for (const entry of pbtxts) {
+        await copyFile(path.join(annDir, entry.name), path.join(compatDir, 'annotations', entry.name))
       }
     }
   }
-  const brainEntries = await readdir(path.join(cliDir, 'brain'), { withFileTypes: true }).catch(() => [])
-  for (const entry of brainEntries) {
-    if (!entry.isDirectory()) continue
-    const sysGen = path.join(cliDir, 'brain', entry.name, '.system_generated')
-    const targetSysGen = path.join(compatDir, 'brain', entry.name, '.system_generated')
-    await cp(sysGen, targetSysGen, { recursive: true, force: false }).catch(() => {})
+
+  const brainDir = path.join(sourceDir, 'brain')
+  if (await isDirectory(brainDir)) {
+    const brainEntries = await readdir(brainDir, { withFileTypes: true })
+    for (const entry of brainEntries) {
+      if (!entry.isDirectory()) continue
+      const sysGen = path.join(brainDir, entry.name, '.system_generated')
+      if (!await isDirectory(sysGen)) continue
+      const targetSysGen = path.join(compatDir, 'brain', entry.name, '.system_generated')
+      await mkdir(path.dirname(targetSysGen), { recursive: true, mode: 0o700 })
+      await cp(sysGen, targetSysGen, { recursive: true, force: true })
+    }
   }
 }
 
 async function beforeRemove(home: string): Promise<void> {
-  const synced = await syncAntigravityAccountSessions(home).then(
-    () => true,
-    (error: unknown) => {
-      console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
-      return false
-    }
-  )
+  const syncStatus = await syncAntigravityAccountSessions(home).catch((error: unknown) => {
+    console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
+    return { complete: false }
+  })
   const cliDir = path.join(home, 'antigravity-cli-acp')
+  const managedDir = path.join(home, 'antigravity-acp')
   const source = path.join(cliDir, 'conversations')
   const destination = path.join(defaultGeminiHome(), 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
-  if (!synced) {
-    await archiveCompatCompanions(cliDir, path.join(destination, '.compat')).catch(() => {})
+  if (!syncStatus.complete) {
+    await archiveCompatCompanions(cliDir, path.join(destination, '.compat'))
+    await archiveCompatCompanions(managedDir, path.join(destination, '.compat-managed'))
   }
   const files = (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return []

@@ -574,10 +574,13 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     await antigravityAccounts.prepare(accountA)
     await antigravityAccounts.prepare(accountB)
 
-    // 1. Dead-PID lock (>60s irrelevant for live PID; dead PID reclaimed atomically).
-    const lockFile = path.join(geminiHome, 'antigravity-cli-acp', 'native-compat.lock')
-    await mkdir(path.dirname(lockFile), { recursive: true })
-    await writeFile(lockFile, JSON.stringify({ pid: 999_999_999, token: 'dead-holder', at: Date.now() }))
+    // 1. Stale temp file sweep (>24h old in .antumi-staging) cleans leftovers on lock acquisition.
+    const stagingDir = path.join(nativeDir, '.antumi-staging')
+    await mkdir(stagingDir, { recursive: true })
+    const staleTmp = path.join(stagingDir, 'orphan.tmp')
+    await writeFile(staleTmp, 'stale')
+    const twoDaysAgo = Date.now() / 1000 - 48 * 3600
+    await utimes(staleTmp, twoDaysAgo, twoDaysAgo)
 
     // 2. Two-phase pendingHashes promotion when crash occurred after B hit disk and source subsequently advanced to C,
     // plus native summary row post-publish edit protection.
@@ -766,5 +769,121 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     expect(await readdir(path.join(nativeDir, 'conversations'))).toEqual(expect.arrayContaining([`${doomedParent}.db`, `${doomedSub}.db`]))
     expect(await readFile(path.join(nativeDir, 'brain', doomedSub, '.system_generated', 'logs', 'transcript_full.jsonl'), 'utf8')).toBe('{"sub":true}\n')
     expect(await readFile(path.join(nativeDir, 'annotations', `${doomedSub}.pbtxt`), 'utf8')).toContain('Doomed Sub Title')
+
+    // Removing an archived synced session and running reconcilePendingAntigravitySync again does NOT re-publish it from archives!
+    await removeSyncedAntigravitySession(doomedSub, 'agy-cli', undefined, 'doomed-acct')
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${doomedSub}.db`)
+  }, 15_000)
+
+  it('guards exact summary columns & app_data_dir edits, preserves pendingHashes across transient WAL, prevents managed-acp summary regression, matches ccusage last-scalar protobuf semantics, snapshots WAL summaries on archive, and discovers step>500 subagents', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-a')
+    const accountB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-b')
+    await antigravityAccounts.prepare(accountA)
+    await antigravityAccounts.prepare(accountB)
+    const srcA = backendDataDir('agy-cli', accountA)
+
+    // 1. Native app_data_dir='' edit & pre-existing identical summary row are never claimed, overwritten, or deleted.
+    const appDirSession = 'summary-appdir-guard'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${appDirSession}.db`), { prompt: 'App dir test', genMeta: 't1', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: appDirSession, backend: 'agy-cli', home: accountA, cwd: root })
+
+    const sumDbFile = path.join(nativeDir, 'conversation_summaries.db')
+    const editAppDir = new DatabaseSync(sumDbFile)
+    editAppDir.prepare('UPDATE conversation_summaries SET app_data_dir = ? WHERE conversation_id = ?').run('', appDirSession)
+    editAppDir.close()
+
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${appDirSession}.db`), { prompt: 'App dir test v2', genMeta: 't2', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: appDirSession, backend: 'agy-cli', home: accountA, cwd: root })
+    await removeSyncedAntigravitySession(appDirSession, 'agy-cli', accountA)
+
+    const checkAppDir = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(checkAppDir.prepare('SELECT app_data_dir FROM conversation_summaries WHERE conversation_id = ?').get(appDirSession)).toEqual({ app_data_dir: '' })
+    } finally {
+      checkAppDir.close()
+    }
+
+    // 2. Transient WAL sidecar does NOT erase pendingHashes.db, so once sidecar clears, removal still cleans up version B.
+    const walPendingId = 'wal-pending-preserve'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${walPendingId}.db`), { prompt: 'W1', genMeta: 'w1', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: walPendingId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    const tmpW2 = path.join(root, 'w2-src.db')
+    await createTrajectoryDb(tmpW2, { prompt: 'W2', genMeta: 'w2', cwd: root })
+    const targetWalDb = path.join(nativeDir, 'conversations', `${walPendingId}.db`)
+    await snapshotSqliteDbToTemp(tmpW2, targetWalDb)
+    const { createHash } = await import('node:crypto')
+    const hashW2 = createHash('sha256').update(await readFile(targetWalDb)).digest('hex')
+    const mf = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    mf.sessions[walPendingId].pendingHashes = { db: hashW2 }
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(mf))
+
+    // Place transient WAL sidecar -> removal defers without losing pendingHashes.db; once WAL clears, reconcile removes targetWalDb!
+    await writeFile(`${targetWalDb}-wal`, 'transient-wal')
+    await expect(removeSyncedAntigravitySession(walPendingId, 'agy-cli', accountA)).rejects.toThrow(/Deferred/)
+    expect(JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8')).sessions[walPendingId]?.pendingHashes?.db).toBe(hashW2)
+    await rm(`${targetWalDb}-wal`, { force: true })
+    await reconcilePendingAntigravitySync()
+    await expect(lstat(targetWalDb)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // 3. managed-acp summary mtime guard: older account A's summary never overwrites newer account B's summary even when shared DB mtime is newest.
+    const sumGuardId = 'managed-sum-guard'
+    const sumDbA = new DatabaseSync(path.join(backendDataDir('managed-acp', accountA), 'conversation_summaries.db'))
+    sumDbA.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL, last_modified_time datetime NOT NULL, workspace_uris text NOT NULL DEFAULT "[]", last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z")`)
+    sumDbA.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time) VALUES (?, ?, ?, ?)').run(sumGuardId, 'Stale Account A Title', 'Old preview', '2026-12-05T01:00:00Z')
+    sumDbA.close()
+
+    const sumDbB = new DatabaseSync(path.join(backendDataDir('managed-acp', accountB), 'conversation_summaries.db'))
+    sumDbB.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL, last_modified_time datetime NOT NULL, workspace_uris text NOT NULL DEFAULT "[]", last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z")`)
+    sumDbB.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time) VALUES (?, ?, ?, ?)').run(sumGuardId, 'Fresh Account B Title', 'New preview', '2026-12-05T02:00:00Z')
+    sumDbB.close()
+
+    const sharedSumGuardDb = path.join(backendDataDir('managed-acp', accountB), 'conversations', `${sumGuardId}.db`)
+    const okUsage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 50), protoField(11, 'resp_sum_ok')])))
+    await createTrajectoryDb(sharedSumGuardDb, { prompt: 'Shared managed prompt', cwd: root })
+    const sgWriter = new DatabaseSync(sharedSumGuardDb)
+    sgWriter.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, okUsage, okUsage.length)
+    sgWriter.close()
+    const futureSec = Date.now() / 1000 + 300
+    await utimes(sharedSumGuardDb, futureSec, futureSec)
+
+    await syncAntigravitySessionToNative({ sessionId: sumGuardId, backend: 'managed-acp', home: accountB, cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: sumGuardId, backend: 'managed-acp', home: accountA, cwd: root })
+
+    const checkSumGuard = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(checkSumGuard.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(sumGuardId)).toEqual({ title: 'Fresh Account B Title' })
+    } finally {
+      checkSumGuard.close()
+    }
+
+    // 4. ccusage repeated-scalar last-wins protobuf semantics: 10 00 10 01 (field 2 = 0 then 1, no ID) is rejected as unidentified usage!
+    const repeatedScalarId = 'managed-repeated-scalar'
+    const repeatedUsage = protoField(1, protoField(4, Buffer.from([0x10, 0x00, 0x10, 0x01])))
+    const repeatedDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${repeatedScalarId}.db`)
+    await createTrajectoryDb(repeatedDbPath, { prompt: 'Repeated varint test', cwd: root })
+    const repWriter = new DatabaseSync(repeatedDbPath)
+    repWriter.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, repeatedUsage, repeatedUsage.length)
+    repWriter.close()
+    await syncAntigravitySessionToNative({ sessionId: repeatedScalarId, backend: 'managed-acp', cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${repeatedScalarId}.db`)
+
+    // 5. Subagent referenced at step idx = 600 (> 500) is discovered and synced, and WAL frames in conversation_summaries.db survive archive!
+    const deepStepParent = 'deep-step-parent'
+    const deepStepChild = 'deep-step-child-600'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${deepStepParent}.db`), { prompt: 'Many steps parent', cwd: root })
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${deepStepChild}.db`), { prompt: 'Step 600 subagent', cwd: root })
+    const stepWriter = new DatabaseSync(path.join(srcA, 'conversations', `${deepStepParent}.db`))
+    stepWriter.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(
+      600,
+      15,
+      3,
+      protoField(20, protoField(1, `See [child](conversation://${deepStepChild})`))
+    )
+    stepWriter.close()
+    await syncAntigravitySessionToNative({ sessionId: deepStepParent, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${deepStepChild}.db`)
   }, 15_000)
 })

@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { access, constants, copyFile, link, mkdir, readFile, readdir, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { type FileHandle, access, constants, copyFile, link, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import * as sqlite from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { titleOf } from '../../agent-transcripts'
 import { transcriptTables } from '../../sqlite-transcripts'
-import { protoAllBytes, protoBytes, protoFields, protoNumber, protoText } from '../../transcript-protobuf'
+import { protoAllBytes, protoBytes, protoFields } from '../../transcript-protobuf'
 import { json, object, string } from '../../transcript-values'
 import {
   AGY_CLI_APP_DATA_DIR,
@@ -26,8 +26,6 @@ export const NATIVE_ANTIGRAVITY_APP_DATA_DIR = 'antigravity'
 const SAFE_SESSION_ID = /^[\w-]+$/
 const ARCHIVE_PREFIX_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-([\w-]+)\.db$/i
 const MAX_RELATED_SESSIONS = 2_048
-const MAX_DISCOVERED_IDS = 16_384
-const CORRUPT_LOCK_GRACE_MS = 5_000
 const LOCK_TIMEOUT_MS = 10_000
 const STALE_TEMP_MS = 24 * 60 * 60 * 1_000
 const ZERO_TIME = '0001-01-01 00:00:00+00:00'
@@ -50,7 +48,8 @@ const ArtifactMtimes = z.object({
   transcriptFull: z.number().optional(),
   members: z.number().optional(),
   annotation: z.number().optional(),
-  summary: z.number().optional()
+  summary: z.number().optional(),
+  companionSummary: z.number().optional()
 })
 type ArtifactMtimes = z.infer<typeof ArtifactMtimes>
 
@@ -69,7 +68,6 @@ const SyncedSession = z.object({
   artifactMtimes: ArtifactMtimes.optional(),
   summaryHash: z.string().optional(),
   pendingSummaryHash: z.string().optional(),
-  summaryOwned: z.boolean().optional(),
   removing: z.boolean().optional(),
   updatedAt: z.number()
 })
@@ -77,15 +75,11 @@ type SyncedSession = z.infer<typeof SyncedSession>
 
 const SyncManifest = z.object({
   version: z.number().int().positive(),
-  sessions: z.record(z.string(), SyncedSession)
+  sessions: z.record(z.string(), SyncedSession),
+  removedSessions: z.record(z.string(), z.number()).optional(),
+  reconciledArchives: z.record(z.string(), z.string()).optional()
 })
 type SyncManifest = z.infer<typeof SyncManifest>
-
-const LockPayload = z.object({
-  pid: z.number().int().positive(),
-  token: z.string(),
-  at: z.number()
-})
 
 const SummaryRow = z.looseObject({
   conversation_id: z.string(),
@@ -106,7 +100,7 @@ const SummaryRow = z.looseObject({
   killed: z.union([z.number(), z.boolean()]).catch(0),
   last_user_input_time: z.string().catch(ZERO_TIME),
   last_user_input_step_index: z.number().int().catch(-1),
-  app_data_dir: z.string().catch(NATIVE_ANTIGRAVITY_APP_DATA_DIR),
+  app_data_dir: z.string().catch(''),
   raw_summary: z.instanceof(Uint8Array).nullable().catch(null),
   group_id: z.string().catch('')
 })
@@ -172,20 +166,11 @@ export const nativeAntigravityDataDir = (geminiHome = defaultGeminiHome()): stri
 export const nativeSyncManifestFile = (geminiHome = defaultGeminiHome()): string =>
   path.join(geminiHome, AGY_CLI_APP_DATA_DIR, 'native-compat-manifest.json')
 
-const nativeSyncLockFile = (geminiHome = defaultGeminiHome()): string =>
-  path.join(geminiHome, AGY_CLI_APP_DATA_DIR, 'native-compat.lock')
+const nativeSyncLockDbFile = (geminiHome = defaultGeminiHome()): string =>
+  path.join(geminiHome, AGY_CLI_APP_DATA_DIR, 'native-compat-lock.db')
 
 const nativeStagingDir = (nativeDir: string): string =>
   path.join(nativeDir, '.antumi-staging')
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return error instanceof Error && 'code' in error && error.code === 'EPERM'
-  }
-}
 
 async function sweepStaleTempFilesOnce(geminiHome: string): Promise<void> {
   const homeKey = canonicalPath(geminiHome)
@@ -210,62 +195,25 @@ async function sweepStaleTempFilesOnce(geminiHome: string): Promise<void> {
   }
 }
 
-async function tryReclaimDeadLock(lockFile: string): Promise<boolean> {
-  let raw: string | null = null
-  try {
-    raw = await readFile(lockFile, 'utf8')
-  } catch {
-    return false
-  }
-  let parsedHolder: z.infer<typeof LockPayload> | null = null
-  try {
-    const parsed = LockPayload.safeParse(JSON.parse(raw))
-    if (parsed.success) parsedHolder = parsed.data
-  } catch {
-    parsedHolder = null
-  }
-  if (parsedHolder) {
-    if (isProcessAlive(parsedHolder.pid)) return false
-  } else {
-    const info = await stat(lockFile).catch(() => null)
-    if (!info || Date.now() - info.mtimeMs <= CORRUPT_LOCK_GRACE_MS) return false
-  }
-
-  const tombstone = `${lockFile}.reclaim.${randomUUID()}`
-  const moved = await rename(lockFile, tombstone).then(() => true, () => false)
-  if (!moved) return false
-  try {
-    const verifyRaw = await readFile(tombstone, 'utf8')
-    const verify = LockPayload.safeParse(JSON.parse(verifyRaw))
-    if (verify.success && isProcessAlive(verify.data.pid)) {
-      await link(tombstone, lockFile).catch(() => {})
-      return false
-    }
-    return true
-  } catch {
-    return true
-  } finally {
-    await rm(tombstone, { force: true }).catch(() => {})
-  }
-}
-
+// Kernel-level cross-process mutex via SQLite BEGIN EXCLUSIVE on a dedicated lock DB.
+// Per-process callers are already serialized by syncLocks so no second fd in the same process can close and drop POSIX fcntl locks,
+// and OS kernel automatically releases the lock on process death without path-rename ABA races or live-PID lock theft.
 async function withCrossProcessLock<T>(geminiHome: string, task: () => Promise<T>): Promise<T> {
-  const lockFile = nativeSyncLockFile(geminiHome)
-  await mkdir(path.dirname(lockFile), { recursive: true, mode: 0o700 })
-  const token = randomUUID()
+  const lockDbPath = nativeSyncLockDbFile(geminiHome)
+  await mkdir(path.dirname(lockDbPath), { recursive: true, mode: 0o700 })
   const deadline = Date.now() + LOCK_TIMEOUT_MS
+  let lockDb: sqlite.DatabaseSync | null = null
   for (let attempt = 0; ; attempt++) {
     try {
-      await writeFile(lockFile, JSON.stringify({ pid: process.pid, token, at: Date.now() }), { flag: 'wx', mode: 0o600 })
+      lockDb = openSqlite(lockDbPath, { timeoutMs: 100 })
+      lockDb.exec('BEGIN EXCLUSIVE')
       break
     } catch (error) {
-      const exists = error instanceof Error && 'code' in error && error.code === 'EEXIST'
-      if (!exists) throw error
-      if (await tryReclaimDeadLock(lockFile)) {
-        attempt = -1
-        continue
+      lockDb?.close()
+      lockDb = null
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out acquiring Antigravity native sync lock: ${error instanceof Error ? error.message : String(error)}`)
       }
-      if (Date.now() >= deadline) throw new Error('Timed out acquiring Antigravity native sync lock')
       await new Promise((resolve) => setTimeout(resolve, Math.min(100, 20 * (attempt + 1))))
     }
   }
@@ -273,15 +221,8 @@ async function withCrossProcessLock<T>(geminiHome: string, task: () => Promise<T
     await sweepStaleTempFilesOnce(geminiHome)
     return await task()
   } finally {
-    try {
-      const raw = await readFile(lockFile, 'utf8')
-      const holder = LockPayload.safeParse(JSON.parse(raw))
-      if (holder.success && holder.data.token === token) {
-        await rm(lockFile, { force: true, maxRetries: 3, retryDelay: 20 }).catch(() => {})
-      }
-    } catch {
-      // Lock was already released.
-    }
+    try { lockDb.exec('ROLLBACK') } catch { /* Closing releases kernel lock. */ }
+    lockDb.close()
   }
 }
 
@@ -298,6 +239,19 @@ async function pathExists(target: string): Promise<boolean> {
   return access(target, constants.F_OK).then(() => true, () => false)
 }
 
+type PathPresence = 'present' | 'missing' | 'error'
+
+async function checkFilePresence(target: string): Promise<{ state: PathPresence; error?: unknown }> {
+  try {
+    await stat(target)
+    return { state: 'present' }
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { state: 'missing' }
+    return { state: 'error', error }
+  }
+}
+
 type FileDigest = { state: 'ok'; hash: string } | { state: 'missing' } | { state: 'error'; error: unknown }
 
 async function readFileDigest(target: string): Promise<FileDigest> {
@@ -311,6 +265,20 @@ async function readFileDigest(target: string): Promise<FileDigest> {
       else resolve({ state: 'error', error })
     })
   })
+}
+
+// Compute SHA-256 on an already-open FileHandle without closing it, preserving POSIX fcntl advisory locks held on the same inode.
+async function readHandleDigest(handle: FileHandle): Promise<string> {
+  const hash = createHash('sha256')
+  const buffer = Buffer.allocUnsafe(64 * 1024)
+  let position = 0
+  for (;;) {
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
+    if (bytesRead <= 0) break
+    hash.update(buffer.subarray(0, bytesRead))
+    position += bytesRead
+  }
+  return hash.digest('hex')
 }
 
 async function resolveOwnerInfo(options: {
@@ -376,7 +344,7 @@ async function readManifest(geminiHome: string): Promise<SyncManifest> {
   } catch {
     // Missing or unreadable manifest starts empty; existing native files remain protected by disk checks.
   }
-  return { version: 3, sessions: {} }
+  return { version: 4, sessions: {} }
 }
 
 // Stage files live inside <nativeDir>/.antumi-staging on the exact same volume, so hard-link creation
@@ -396,13 +364,88 @@ function isOwnedHash(existing: SyncedSession | undefined, kind: ArtifactKind, cu
   return Boolean(existing && (existing.targetHashes?.[kind] === currentHash || existing.pendingHashes?.[kind] === currentHash))
 }
 
-function isOwnedSummaryHash(existing: SyncedSession | undefined, currentHash: string): boolean {
-  return Boolean(existing && (existing.summaryHash === currentHash || existing.pendingSummaryHash === currentHash))
+async function targetHasForeignWal(targetDb: string): Promise<boolean> {
+  const [wal, shm] = await Promise.all([checkFilePresence(`${targetDb}-wal`), checkFilePresence(`${targetDb}-shm`)])
+  return wal.state !== 'missing' || shm.state !== 'missing'
 }
 
-async function targetHasForeignWal(targetDb: string): Promise<boolean> {
-  const [hasWal, hasShm] = await Promise.all([pathExists(`${targetDb}-wal`), pathExists(`${targetDb}-shm`)])
-  return hasWal || hasShm
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`
+}
+
+function clearUserSchemaInTransaction(db: sqlite.DatabaseSync): void {
+  const existingObjects = db.prepare("SELECT type, name FROM main.sqlite_master WHERE name NOT LIKE 'sqlite_%'").all()
+  for (const kind of ['trigger', 'view', 'index', 'table'] as const) {
+    for (const row of existingObjects) {
+      const rec = object(row)
+      if (string(rec.type) !== kind) continue
+      const name = string(rec.name)
+      if (!name) continue
+      const upper = kind.toUpperCase()
+      db.exec(`DROP ${upper} IF EXISTS main.${quoteIdent(name)}`)
+    }
+  }
+}
+
+function cloneStagedIntoTransaction(targetConn: sqlite.DatabaseSync): void {
+  clearUserSchemaInTransaction(targetConn)
+  const stagedObjects = targetConn
+    .prepare("SELECT type, name, sql FROM staged.sqlite_master WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL")
+    .all()
+  for (const row of stagedObjects) {
+    const rec = object(row)
+    if (string(rec.type) === 'table') {
+      const sql = string(rec.sql)
+      if (sql) targetConn.exec(sql)
+    }
+  }
+  for (const row of stagedObjects) {
+    const rec = object(row)
+    if (string(rec.type) === 'table') {
+      const name = string(rec.name)
+      if (name) {
+        const quoted = quoteIdent(name)
+        targetConn.exec(`INSERT INTO main.${quoted} SELECT * FROM staged.${quoted}`)
+      }
+    }
+  }
+  for (const kind of ['view', 'index', 'trigger'] as const) {
+    for (const row of stagedObjects) {
+      const rec = object(row)
+      if (string(rec.type) === kind) {
+        const sql = string(rec.sql)
+        if (sql) targetConn.exec(sql)
+      }
+    }
+  }
+}
+
+async function computeWindowsInPlacePreviewHash(
+  currentTargetDb: string,
+  stagedDb: string | null,
+  stagingDir: string
+): Promise<string | null> {
+  const previewPath = path.join(stagingDir, `preview.${randomUUID()}.tmp`)
+  try {
+    await copyFile(currentTargetDb, previewPath)
+    const conn = openSqlite(previewPath, { timeoutMs: 2000 })
+    try {
+      if (stagedDb) conn.prepare('ATTACH DATABASE ? AS staged').run(stagedDb)
+      conn.exec('BEGIN EXCLUSIVE')
+      if (stagedDb) cloneStagedIntoTransaction(conn)
+      else clearUserSchemaInTransaction(conn)
+      conn.exec('COMMIT')
+      if (stagedDb) conn.exec('DETACH DATABASE staged')
+    } finally {
+      conn.close()
+    }
+    const digest = await readFileDigest(previewPath)
+    return digest.state === 'ok' ? digest.hash : null
+  } catch {
+    return null
+  } finally {
+    await rm(previewPath, { force: true }).catch(() => {})
+  }
 }
 
 // Consolidate live WAL frames into a standalone DELETE-mode SQLite file without checkpointing or locking the running agent.
@@ -441,93 +484,81 @@ export async function snapshotSqliteDbToTemp(
   }
 }
 
-async function withExclusiveTargetDbInterlock<T>(
-  targetDb: string,
-  onLocked: (recheck: () => Promise<FileDigest | 'foreign-wal'>) => Promise<T>,
-  onBusy: (error: unknown) => T
-): Promise<T> {
-  const recheck = async (): Promise<FileDigest | 'foreign-wal'> => {
-    if (await targetHasForeignWal(targetDb)) return 'foreign-wal'
-    return readFileDigest(targetDb)
-  }
-
-  if (process.platform !== 'win32') {
-    let lockDb: sqlite.DatabaseSync | null = null
-    try {
-      lockDb = openSqlite(targetDb, { timeoutMs: 0 })
-      lockDb.exec('BEGIN EXCLUSIVE')
-    } catch (error) {
-      lockDb?.close()
-      return onBusy(error)
-    }
-    try {
-      return await onLocked(recheck)
-    } finally {
-      try { lockDb.exec('ROLLBACK') } catch { /* Closing cleans up lock. */ }
-      lockDb.close()
-    }
-  }
-
-  // On Windows an open SQLite handle prevents rename/unlink on the path; probe exclusive SQLite lock first,
-  // then re-verify WAL absence and SHA-256 right before single-shot filesystem replacement/unlink.
-  let probeDb: sqlite.DatabaseSync | null = null
-  try {
-    probeDb = openSqlite(targetDb, { timeoutMs: 0 })
-    probeDb.exec('BEGIN EXCLUSIVE')
-    probeDb.exec('ROLLBACK')
-    probeDb.close()
-    probeDb = null
-  } catch (error) {
-    probeDb?.close()
-    return onBusy(error)
-  }
-  return onLocked(recheck)
-}
-
 async function publishPreparedArtifact(
   temporary: string,
   nextHash: string,
   target: string,
   kind: ArtifactKind,
   existing: SyncedSession | undefined
-): Promise<'published' | 'unowned'> {
+): Promise<{ status: 'published'; hash: string } | { status: 'unowned' }> {
   await mkdir(path.dirname(target), { recursive: true })
-  if (kind === 'db' && await targetHasForeignWal(target)) return 'unowned'
+  if (kind === 'db' && await targetHasForeignWal(target)) return { status: 'unowned' }
   const initialDigest = await readFileDigest(target)
   if (initialDigest.state === 'error') throw initialDigest.error
   if (initialDigest.state === 'missing') {
     const created = await placeExclusively(temporary, target)
-    if (created) return 'published'
-    if (kind === 'db' && await targetHasForeignWal(target)) return 'unowned'
+    if (created) return { status: 'published', hash: nextHash }
+    if (kind === 'db' && await targetHasForeignWal(target)) return { status: 'unowned' }
     const raced = await readFileDigest(target)
     if (raced.state === 'error') throw raced.error
-    return raced.state === 'ok' && isOwnedHash(existing, kind, raced.hash) ? 'published' : 'unowned'
+    return raced.state === 'ok' && isOwnedHash(existing, kind, raced.hash)
+      ? { status: 'published', hash: raced.hash }
+      : { status: 'unowned' }
   }
 
-  if (!isOwnedHash(existing, kind, initialDigest.hash)) return 'unowned'
-  if (initialDigest.hash === nextHash) return 'published'
+  if (!isOwnedHash(existing, kind, initialDigest.hash)) return { status: 'unowned' }
+  if (initialDigest.hash === nextHash) return { status: 'published', hash: nextHash }
 
   if (kind === 'db') {
-    return withExclusiveTargetDbInterlock(
-      target,
-      async (recheck) => {
-        const verified = await recheck()
-        if (verified === 'foreign-wal') return 'unowned'
-        if (verified.state === 'error') throw verified.error
-        if (verified.state === 'missing') {
-          return (await placeExclusively(temporary, target)) ? 'published' : 'unowned'
-        }
-        if (!isOwnedHash(existing, 'db', verified.hash)) return 'unowned'
-        if (verified.hash === nextHash) return 'published'
+    let fh: FileHandle | null = null
+    let lockDb: sqlite.DatabaseSync | null = null
+    try {
+      fh = await open(target, constants.O_RDONLY)
+      lockDb = openSqlite(target, { timeoutMs: 0 })
+      if (process.platform === 'win32') {
+        lockDb.prepare('ATTACH DATABASE ? AS staged').run(temporary)
+      }
+      lockDb.exec('BEGIN EXCLUSIVE')
+      if (await targetHasForeignWal(target)) {
+        lockDb.exec('ROLLBACK')
+        return { status: 'unowned' }
+      }
+      const [pathInfo, handleInfo] = await Promise.all([stat(target), fh.stat()])
+      if (process.platform !== 'win32' && (pathInfo.ino !== handleInfo.ino || pathInfo.dev !== handleInfo.dev)) {
+        lockDb.exec('ROLLBACK')
+        throw new Error('Target SQLite inode changed before exclusive verification')
+      }
+      const lockedHash = await readHandleDigest(fh)
+      if (!isOwnedHash(existing, 'db', lockedHash)) {
+        lockDb.exec('ROLLBACK')
+        return { status: 'unowned' }
+      }
+      if (lockedHash === nextHash) {
+        lockDb.exec('ROLLBACK')
+        return { status: 'published', hash: nextHash }
+      }
+      if (process.platform !== 'win32') {
+        // Rename atomically while BOTH lockDb (holding BEGIN EXCLUSIVE) and fh stay open so POSIX fcntl lock is never dropped early.
         await rename(temporary, target)
-        return 'published'
-      },
-      (error) => { throw error }
-    )
+        return { status: 'published', hash: nextHash }
+      }
+      // On Windows an open SQLite handle blocks path rename; update contents directly inside the held BEGIN EXCLUSIVE transaction.
+      cloneStagedIntoTransaction(lockDb)
+      lockDb.exec('COMMIT')
+      lockDb.exec('DETACH DATABASE staged')
+      const committedHash = await readHandleDigest(fh)
+      return { status: 'published', hash: committedHash }
+    } finally {
+      if (lockDb) {
+        try { lockDb.exec('ROLLBACK') } catch { /* Already committed or rolled back. */ }
+        lockDb.close()
+      }
+      await fh?.close().catch(() => {})
+    }
   }
 
   await rename(temporary, target)
-  return 'published'
+  return { status: 'published', hash: nextHash }
 }
 
 function metadataCwd(data: Uint8Array): string {
@@ -543,11 +574,37 @@ function metadataCwd(data: Uint8Array): string {
   try { return fileURLToPath(uri) } catch { return '' }
 }
 
+// Match standard protobuf3 / prost last-scalar-wins semantics used by ccusage when decoding repeated non-packed fields.
+function protoLastNumber(data: Uint8Array, fieldNumber: number): number | undefined {
+  let last: number | undefined
+  for (const entry of protoFields(data)) {
+    if (entry.field === fieldNumber && typeof entry.value === 'number' && Number.isFinite(entry.value)) {
+      last = entry.value
+    }
+  }
+  return last
+}
+
+function protoLastText(data: Uint8Array, fieldNumber: number): string {
+  let last = ''
+  for (const entry of protoFields(data)) {
+    if (entry.field === fieldNumber && entry.value instanceof Uint8Array) {
+      last = Buffer.from(entry.value).toString('utf8')
+    }
+  }
+  return last
+}
+
 function modelUsageLacksIdentity(usage: Uint8Array): boolean {
-  const tokenFields = [2, 3, 4, 5, 9, 10]
-  const hasTokens = tokenFields.some((field) => (protoNumber(usage, field) ?? 0) > 0)
+  let hasTokens = false
+  try {
+    const tokenFields = [2, 3, 4, 5, 9, 10]
+    hasTokens = tokenFields.some((field) => (protoLastNumber(usage, field) ?? 0) > 0)
+  } catch {
+    return false
+  }
   if (!hasTokens) return false
-  const hasId = [7, 11, 12].some((field) => Boolean(protoText(usage, field).trim()))
+  const hasId = [7, 11, 12].some((field) => protoLastText(usage, field).trim().length > 0)
   return !hasId
 }
 
@@ -559,10 +616,10 @@ function dbHasUnidentifiedUsage(db: sqlite.DatabaseSync, tables: ReadonlySet<str
       let chatModel: Uint8Array | null = null
       try { chatModel = protoBytes(row.data, 1) } catch { continue }
       if (!chatModel) continue
-      const primary = protoBytes(chatModel, 4)
+      const primary = protoLastBytes(chatModel, 4)
       if (primary && modelUsageLacksIdentity(primary)) return true
       for (const retry of protoAllBytes(chatModel, 17)) {
-        const retryUsage = protoBytes(retry, 2)
+        const retryUsage = protoLastBytes(retry, 2)
         if (retryUsage && modelUsageLacksIdentity(retryUsage)) return true
       }
     }
@@ -574,10 +631,10 @@ function dbHasUnidentifiedUsage(db: sqlite.DatabaseSync, tables: ReadonlySet<str
         const rows = db.prepare('SELECT metadata FROM steps WHERE metadata IS NOT NULL ORDER BY idx ASC').iterate()
         for (const row of rows) {
           if (!(row.metadata instanceof Uint8Array)) continue
-          const primary = protoBytes(row.metadata, 9)
+          const primary = protoLastBytes(row.metadata, 9)
           if (primary && modelUsageLacksIdentity(primary)) return true
           for (const retry of protoAllBytes(row.metadata, 28)) {
-            const retryUsage = protoBytes(retry, 2)
+            const retryUsage = protoLastBytes(retry, 2)
             if (retryUsage && modelUsageLacksIdentity(retryUsage)) return true
           }
         }
@@ -585,6 +642,16 @@ function dbHasUnidentifiedUsage(db: sqlite.DatabaseSync, tables: ReadonlySet<str
     } catch { /* Optional metadata column. */ }
   }
   return false
+}
+
+function protoLastBytes(data: Uint8Array, fieldNumber: number): Uint8Array | undefined {
+  let last: Uint8Array | undefined
+  for (const entry of protoFields(data)) {
+    if (entry.field === fieldNumber && entry.value instanceof Uint8Array) {
+      last = entry.value
+    }
+  }
+  return last
 }
 
 type InspectedDb = {
@@ -615,14 +682,14 @@ async function inspectDbFile(dbFile: string, metaSourceDbFile = dbFile, checkUsa
       const rows = db.prepare('SELECT step_payload FROM steps ORDER BY idx LIMIT 20').iterate()
       for (const row of rows) {
         if (!(row.step_payload instanceof Uint8Array)) continue
-        const user = protoBytes(row.step_payload, 19)
+        const user = protoLastBytes(row.step_payload, 19)
         if (!user) continue
-        const text = protoText(user, 1) || protoAllBytes(user, 3).map((item) => protoText(item, 1)).join('') || protoText(user, 2)
+        const text = protoLastText(user, 1) || protoAllBytes(user, 3).map((item) => protoLastText(item, 1)).join('') || protoLastText(user, 2)
         if (!text.trim()) continue
         firstPrompt = text.trim()
-        const metadata = protoBytes(row.step_payload, 5)
-        const stamp = metadata ? protoBytes(metadata, 1) : undefined
-        if (stamp) firstUserAtMs = (protoNumber(stamp, 1) ?? 0) * 1000 + (protoNumber(stamp, 2) ?? 0) / 1_000_000
+        const metadata = protoLastBytes(row.step_payload, 5)
+        const stamp = metadata ? protoLastBytes(metadata, 1) : undefined
+        if (stamp) firstUserAtMs = (protoLastNumber(stamp, 1) ?? 0) * 1000 + (protoLastNumber(stamp, 2) ?? 0) / 1_000_000
         break
       }
     }
@@ -650,37 +717,50 @@ async function annotationTitle(annotationFile: string): Promise<string> {
   }
 }
 
-function hashSummaryRow(row: SummaryRow): string {
-  const canonical = JSON.stringify([
-    row.conversation_id,
-    row.title,
-    row.preview,
-    row.step_count,
-    row.last_modified_time,
-    row.workspace_uris,
-    row.status,
-    row.source,
-    row.project_id,
-    row.agent_name,
-    row.parent_conversation_id,
-    row.nesting_depth,
-    row.battle_id,
-    row.winning_conversation_id,
-    Number(Boolean(row.not_fully_idle)),
-    Number(Boolean(row.killed)),
-    row.last_user_input_time || ZERO_TIME,
-    row.last_user_input_step_index,
-    row.app_data_dir || NATIVE_ANTIGRAVITY_APP_DATA_DIR,
-    row.raw_summary ? Buffer.from(row.raw_summary).toString('base64') : null,
-    row.group_id
-  ])
-  return createHash('sha256').update(canonical).digest('hex')
+function normalizeRawSqliteValue(value: unknown): unknown {
+  if (value instanceof Uint8Array) return { blob: Buffer.from(value).toString('base64') }
+  if (typeof value === 'bigint') return { bigint: value.toString() }
+  return value
 }
 
-function readSummaryRowState(
+// Hash the exact stored SQLite columns and values without fallback defaults so any native column or empty-string edit diverges.
+function hashRawSummaryDbRow(rawRow: Record<string, unknown>): string {
+  const entries = Object.keys(rawRow)
+    .sort()
+    .map((key) => [key, normalizeRawSqliteValue(rawRow[key])] as const)
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex')
+}
+
+function hashPlannedSummaryRow(row: SummaryRow): string {
+  return hashRawSummaryDbRow({
+    conversation_id: row.conversation_id,
+    title: row.title,
+    preview: row.preview,
+    step_count: row.step_count,
+    last_modified_time: row.last_modified_time,
+    workspace_uris: row.workspace_uris,
+    status: row.status,
+    source: row.source,
+    project_id: row.project_id,
+    agent_name: row.agent_name,
+    parent_conversation_id: row.parent_conversation_id,
+    nesting_depth: row.nesting_depth,
+    battle_id: row.battle_id,
+    winning_conversation_id: row.winning_conversation_id,
+    not_fully_idle: Number(Boolean(row.not_fully_idle)),
+    killed: Number(Boolean(row.killed)),
+    last_user_input_time: row.last_user_input_time || ZERO_TIME,
+    last_user_input_step_index: row.last_user_input_step_index,
+    app_data_dir: NATIVE_ANTIGRAVITY_APP_DATA_DIR,
+    raw_summary: row.raw_summary ?? null,
+    group_id: row.group_id
+  })
+}
+
+function readSummaryRawState(
   summaryDbFile: string,
   sessionId: string
-): { state: 'ok'; row: SummaryRow } | { state: 'missing' } | { state: 'error'; error: unknown } {
+): { state: 'ok'; raw: Record<string, unknown>; parsed: SummaryRow | null } | { state: 'missing' } | { state: 'error'; error: unknown } {
   let db: sqlite.DatabaseSync | null = null
   try {
     db = openSqlite(summaryDbFile, { readOnly: true, queryOnly: true, timeoutMs: 2000 })
@@ -688,7 +768,7 @@ function readSummaryRowState(
     const row = db.prepare('SELECT * FROM conversation_summaries WHERE conversation_id = ?').get(sessionId)
     if (!row) return { state: 'missing' }
     const parsed = SummaryRow.safeParse(row)
-    return parsed.success ? { state: 'ok', row: parsed.data } : { state: 'error', error: parsed.error }
+    return { state: 'ok', raw: object(row), parsed: parsed.success ? parsed.data : null }
   } catch (error) {
     const code = error instanceof Error && 'code' in error ? String(error.code) : ''
     if (code === 'ERR_SQLITE_ERROR' && String(error).includes('unable to open database file')) {
@@ -701,22 +781,23 @@ function readSummaryRowState(
 }
 
 function readSourceSummaryRow(summaryDbFile: string, sessionId: string): SummaryRow | null {
-  const result = readSummaryRowState(summaryDbFile, sessionId)
-  return result.state === 'ok' ? result.row : null
+  const result = readSummaryRawState(summaryDbFile, sessionId)
+  return result.state === 'ok' ? result.parsed : null
 }
 
 async function nativeHasUnownedSession(nativeDir: string, sessionId: string): Promise<boolean> {
-  const [hasDb, hasWal, hasShm, hasBrain, hasAnn, hasSummaryDb] = await Promise.all([
+  const [hasDb, hasWal, hasShm, hasBrain, hasAnn, summaryPresence] = await Promise.all([
     pathExists(path.join(nativeDir, 'conversations', `${sessionId}.db`)),
     pathExists(path.join(nativeDir, 'conversations', `${sessionId}.db-wal`)),
     pathExists(path.join(nativeDir, 'conversations', `${sessionId}.db-shm`)),
     pathExists(path.join(nativeDir, 'brain', sessionId)),
     pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)),
-    pathExists(path.join(nativeDir, 'conversation_summaries.db'))
+    checkFilePresence(path.join(nativeDir, 'conversation_summaries.db'))
   ])
   if (hasDb || hasWal || hasShm || hasBrain || hasAnn) return true
-  if (!hasSummaryDb) return false
-  const summaryState = readSummaryRowState(path.join(nativeDir, 'conversation_summaries.db'), sessionId)
+  if (summaryPresence.state === 'missing') return false
+  if (summaryPresence.state === 'error') return true
+  const summaryState = readSummaryRawState(path.join(nativeDir, 'conversation_summaries.db'), sessionId)
   return summaryState.state !== 'missing'
 }
 
@@ -733,8 +814,7 @@ function workspaceUrisJson(existingUris: string | undefined, fallbackCwd: string
 function upsertNativeSummary(
   nativeSummaryDbFile: string,
   row: SummaryRow,
-  nextHash: string,
-  existing: SyncedSession | undefined
+  priorOwnedHashes: ReadonlySet<string>
 ): { status: 'written'; hash: string } | { status: 'unowned' } | { status: 'failed'; error: unknown } {
   let db: sqlite.DatabaseSync | null = null
   try {
@@ -778,34 +858,30 @@ function upsertNativeSummary(
             conversation_id
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).run(...params)
-        db.exec('COMMIT')
-        return { status: 'written', hash: nextHash }
+      } else {
+        const currentStoredHash = hashRawSummaryDbRow(object(currentRaw))
+        if (!priorOwnedHashes.has(currentStoredHash)) {
+          db.exec('ROLLBACK')
+          return { status: 'unowned' }
+        }
+        db.prepare(`
+          UPDATE conversation_summaries SET
+            title = ?, preview = ?, step_count = ?, last_modified_time = ?, workspace_uris = ?,
+            status = ?, source = ?, project_id = ?, agent_name = ?, parent_conversation_id = ?, nesting_depth = ?,
+            battle_id = ?, winning_conversation_id = ?, not_fully_idle = ?, killed = ?,
+            last_user_input_time = ?, last_user_input_step_index = ?, app_data_dir = ?, raw_summary = ?, group_id = ?
+          WHERE conversation_id = ?
+        `).run(...params)
       }
 
-      const parsed = SummaryRow.safeParse(currentRaw)
-      if (!parsed.success) {
+      const storedAfter = db.prepare('SELECT * FROM conversation_summaries WHERE conversation_id = ?').get(row.conversation_id)
+      if (!storedAfter) {
         db.exec('ROLLBACK')
-        return { status: 'unowned' }
+        return { status: 'failed', error: new Error('Missing summary row after write') }
       }
-      const currentHash = hashSummaryRow(parsed.data)
-      if (!isOwnedSummaryHash(existing, currentHash)) {
-        db.exec('ROLLBACK')
-        return { status: 'unowned' }
-      }
-      if (currentHash === nextHash) {
-        db.exec('COMMIT')
-        return { status: 'written', hash: nextHash }
-      }
-      db.prepare(`
-        UPDATE conversation_summaries SET
-          title = ?, preview = ?, step_count = ?, last_modified_time = ?, workspace_uris = ?,
-          status = ?, source = ?, project_id = ?, agent_name = ?, parent_conversation_id = ?, nesting_depth = ?,
-          battle_id = ?, winning_conversation_id = ?, not_fully_idle = ?, killed = ?,
-          last_user_input_time = ?, last_user_input_step_index = ?, app_data_dir = ?, raw_summary = ?, group_id = ?
-        WHERE conversation_id = ?
-      `).run(...params)
+      const writtenHash = hashRawSummaryDbRow(object(storedAfter))
       db.exec('COMMIT')
-      return { status: 'written', hash: nextHash }
+      return { status: 'written', hash: writtenHash }
     } catch (txError) {
       try { db.exec('ROLLBACK') } catch { /* Already rolled back. */ }
       return { status: 'failed', error: txError }
@@ -820,7 +896,7 @@ function upsertNativeSummary(
 function removeOwnedSummaryRow(
   nativeSummaryDbFile: string,
   sessionId: string,
-  existing: SyncedSession
+  priorOwnedHashes: ReadonlySet<string>
 ): 'removed' | 'unowned' | 'failed' {
   let db: sqlite.DatabaseSync | null = null
   try {
@@ -833,8 +909,8 @@ function removeOwnedSummaryRow(
         db.exec('COMMIT')
         return 'removed'
       }
-      const parsed = SummaryRow.safeParse(currentRaw)
-      if (!parsed.success || !isOwnedSummaryHash(existing, hashSummaryRow(parsed.data))) {
+      const currentStoredHash = hashRawSummaryDbRow(object(currentRaw))
+      if (!priorOwnedHashes.has(currentStoredHash)) {
         db.exec('ROLLBACK')
         return 'unowned'
       }
@@ -910,13 +986,16 @@ async function discoverRelatedSessionIds(
     }
   }
 
+  // Never allow already-synced children to starve unsynced descendants out of discovery;
+  // cap only the synced queue so multi-batch runs always converge across arbitrarily wide/deep session trees.
   const enqueueBatch = (candidates: readonly string[]) => {
     const ordered = [...candidates].sort((a, b) => Number(Boolean(manifest.sessions[a])) - Number(Boolean(manifest.sessions[b])))
     for (const id of ordered) {
       if (!SAFE_SESSION_ID.test(id) || discovered.has(id) || !hasArtifactsOnDisk(id)) continue
-      if (discovered.size >= MAX_DISCOVERED_IDS) break
+      const isSynced = Boolean(manifest.sessions[id])
+      if (isSynced && syncedQueue.length >= maxRelatedSessions) continue
       discovered.add(id)
-      if (!manifest.sessions[id]) unsyncedQueue.push(id)
+      if (!isSynced) unsyncedQueue.push(id)
       else syncedQueue.push(id)
     }
   }
@@ -962,7 +1041,7 @@ async function discoverRelatedSessionIds(
         try {
           stepDb = openSqlite(dbPath, { readOnly: true, queryOnly: true, timeoutMs: 1000 })
           if (transcriptTables(stepDb).has('steps')) {
-            const rows = stepDb.prepare('SELECT step_payload FROM steps ORDER BY idx LIMIT 500').iterate()
+            const rows = stepDb.prepare('SELECT step_payload FROM steps ORDER BY idx').iterate()
             for (const row of rows) {
               if (!(row.step_payload instanceof Uint8Array)) continue
               for (const id of extractSessionIdsFromText(Buffer.from(row.step_payload).toString('utf8'))) stepCandidates.push(id)
@@ -1008,8 +1087,8 @@ async function pruneEmptyBrainDirs(nativeDir: string, sessionId: string): Promis
   }
 }
 
-// Promote any staged pendingHashes / pendingSummaryHash that reached disk before an interrupted sync,
-// so a subsequent sync with newer source content never mistakes its own published file for a foreign edit.
+// Promote staged pendingHashes / pendingSummaryHash that reached disk before an interrupted sync.
+// When WAL/SHM sidecars or transient IO errors prevent reliable reading, preserve pending hashes intact for retry.
 async function reconcilePendingSessionState(
   nativeDir: string,
   sessionId: string,
@@ -1024,8 +1103,6 @@ async function reconcilePendingSessionState(
       const pending = pendingHashes[kind]
       if (!pending) continue
       if (kind === 'db' && await targetHasForeignWal(targets.db)) {
-        delete pendingHashes.db
-        mutated = true
         continue
       }
       const digest = await readFileDigest(targets[kind])
@@ -1042,15 +1119,15 @@ async function reconcilePendingSessionState(
 
   if (existing.pendingSummaryHash) {
     const summaryDbPath = path.join(nativeDir, 'conversation_summaries.db')
-    if (!await pathExists(summaryDbPath)) {
+    const presence = await checkFilePresence(summaryDbPath)
+    if (presence.state === 'missing') {
       delete existing.pendingSummaryHash
       mutated = true
-    } else {
-      const state = readSummaryRowState(summaryDbPath, sessionId)
+    } else if (presence.state === 'present') {
+      const state = readSummaryRawState(summaryDbPath, sessionId)
       if (state.state === 'ok') {
-        if (hashSummaryRow(state.row) === existing.pendingSummaryHash) {
+        if (hashRawSummaryDbRow(state.raw) === existing.pendingSummaryHash) {
           existing.summaryHash = existing.pendingSummaryHash
-          existing.summaryOwned = true
         }
         delete existing.pendingSummaryHash
         mutated = true
@@ -1066,13 +1143,12 @@ async function reconcilePendingSessionState(
 async function removeOwnedArtifact(
   target: string,
   kind: ArtifactKind,
-  existing: SyncedSession
+  existing: SyncedSession,
+  stagingDir: string,
+  persistPendingDbHash?: (hash: string) => Promise<void>
 ): Promise<'removed' | 'unowned' | 'failed'> {
   if (kind === 'db' && await targetHasForeignWal(target)) {
-    const digest = await readFileDigest(target)
-    if (digest.state === 'missing') return 'removed'
-    if (digest.state === 'ok' && !isOwnedHash(existing, 'db', digest.hash)) return 'unowned'
-    // Never delete a DB while a WAL/SHM sidecar exists; retain removal state until sidecars settle or main DB diverges.
+    // Keep removal deferred while sidecars exist; only relinquish ownership once sidecars settle and main DB diverges.
     return 'failed'
   }
 
@@ -1082,24 +1158,83 @@ async function removeOwnedArtifact(
   if (!isOwnedHash(existing, kind, initialDigest.hash)) return 'unowned'
 
   if (kind === 'db') {
-    return withExclusiveTargetDbInterlock(
-      target,
-      async (recheck) => {
-        const verified = await recheck()
-        if (verified === 'foreign-wal') return 'failed'
-        if (verified.state === 'missing') return 'removed'
-        if (verified.state === 'error') return 'failed'
-        if (!isOwnedHash(existing, 'db', verified.hash)) return 'unowned'
-        try {
-          await unlink(target)
-          return 'removed'
-        } catch (error) {
-          const code = error instanceof Error && 'code' in error ? String(error.code) : ''
-          return code === 'ENOENT' ? 'removed' : 'failed'
+    if (process.platform !== 'win32') {
+      let fh: FileHandle | null = null
+      let lockDb: sqlite.DatabaseSync | null = null
+      try {
+        fh = await open(target, constants.O_RDONLY)
+        lockDb = openSqlite(target, { timeoutMs: 0 })
+        lockDb.exec('BEGIN EXCLUSIVE')
+        if (await targetHasForeignWal(target)) return 'failed'
+        const [pathInfo, handleInfo] = await Promise.all([stat(target), fh.stat()])
+        if (pathInfo.ino !== handleInfo.ino || pathInfo.dev !== handleInfo.dev) return 'failed'
+        const lockedHash = await readHandleDigest(fh)
+        if (!isOwnedHash(existing, 'db', lockedHash)) return 'unowned'
+        // Unlink directory entry while BOTH lockDb (BEGIN EXCLUSIVE) and fh stay open so POSIX lock covers unlink.
+        await unlink(target)
+        return 'removed'
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+        return code === 'ENOENT' ? 'removed' : 'failed'
+      } finally {
+        if (lockDb) {
+          try { lockDb.exec('ROLLBACK') } catch { /* Closing releases lock. */ }
+          lockDb.close()
         }
-      },
-      () => 'failed'
-    )
+        await fh?.close().catch(() => {})
+      }
+    }
+
+    // On Windows, first clear mirrored user tables inside BEGIN EXCLUSIVE so no mirrored rows survive,
+    // recording the deterministic cleared-DB hash before COMMIT, then unlink once verified.
+    await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+    const previewEmptyHash = await computeWindowsInPlacePreviewHash(target, null, stagingDir)
+    if (previewEmptyHash && persistPendingDbHash) {
+      await persistPendingDbHash(previewEmptyHash)
+    }
+
+    let clearedHash = ''
+    let fh: FileHandle | null = null
+    let lockDb: sqlite.DatabaseSync | null = null
+    try {
+      fh = await open(target, constants.O_RDONLY)
+      lockDb = openSqlite(target, { timeoutMs: 0 })
+      lockDb.exec('BEGIN EXCLUSIVE')
+      if (await targetHasForeignWal(target)) {
+        lockDb.exec('ROLLBACK')
+        return 'failed'
+      }
+      const lockedHash = await readHandleDigest(fh)
+      if (!isOwnedHash(existing, 'db', lockedHash) && lockedHash !== previewEmptyHash) {
+        lockDb.exec('ROLLBACK')
+        return 'unowned'
+      }
+      clearUserSchemaInTransaction(lockDb)
+      lockDb.exec('COMMIT')
+      clearedHash = await readHandleDigest(fh)
+    } catch {
+      return 'failed'
+    } finally {
+      if (lockDb) {
+        try { lockDb.exec('ROLLBACK') } catch { /* Already committed or rolled back. */ }
+        lockDb.close()
+      }
+      await fh?.close().catch(() => {})
+      await rmdir(stagingDir).catch(() => {})
+    }
+
+    if (await targetHasForeignWal(target)) return 'failed'
+    const afterClear = await readFileDigest(target)
+    if (afterClear.state === 'missing') return 'removed'
+    if (afterClear.state === 'error') return 'failed'
+    if (afterClear.hash !== clearedHash) return 'unowned'
+    try {
+      await unlink(target)
+      return 'removed'
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+      return code === 'ENOENT' ? 'removed' : 'failed'
+    }
   }
 
   try {
@@ -1123,12 +1258,25 @@ async function executeSessionRemoval(
   await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
 
   const targets = targetPathsFor(nativeDir, sessionId)
+  const stagingDir = nativeStagingDir(nativeDir)
   const targetHashes: ArtifactHashes = { ...existing.targetHashes }
   const pendingHashes: ArtifactHashes = { ...existing.pendingHashes }
   let allClean = true
 
   for (const kind of ARTIFACT_KINDS) {
-    const outcome = await removeOwnedArtifact(targets[kind], kind, existing)
+    const outcome = await removeOwnedArtifact(
+      targets[kind],
+      kind,
+      { ...existing, targetHashes, pendingHashes },
+      stagingDir,
+      kind === 'db'
+        ? async (previewHash) => {
+            pendingHashes.db = previewHash
+            manifest.sessions[sessionId] = { ...existing, targetHashes, pendingHashes, removing: true, updatedAt: Date.now() }
+            await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
+          }
+        : undefined
+    )
     if (outcome === 'failed') {
       allClean = false
     } else {
@@ -1139,24 +1287,30 @@ async function executeSessionRemoval(
   await pruneEmptyBrainDirs(nativeDir, sessionId)
 
   const summaryDbPath = path.join(nativeDir, 'conversation_summaries.db')
-  const hasSummaryOwnership = Boolean(existing.summaryHash || existing.pendingSummaryHash)
-  if (hasSummaryOwnership && await pathExists(summaryDbPath)) {
-    const summaryOutcome = removeOwnedSummaryRow(summaryDbPath, sessionId, existing)
-    if (summaryOutcome === 'failed') {
-      allClean = false
-    } else {
+  const priorSummaryHashes = new Set<string>(
+    [existing.summaryHash, existing.pendingSummaryHash].filter((value): value is string => Boolean(value))
+  )
+  if (priorSummaryHashes.size > 0) {
+    const presence = await checkFilePresence(summaryDbPath)
+    if (presence.state === 'missing') {
       delete existing.summaryHash
       delete existing.pendingSummaryHash
-      existing.summaryOwned = false
+    } else if (presence.state === 'error') {
+      allClean = false
+    } else {
+      const summaryOutcome = removeOwnedSummaryRow(summaryDbPath, sessionId, priorSummaryHashes)
+      if (summaryOutcome === 'failed') {
+        allClean = false
+      } else {
+        delete existing.summaryHash
+        delete existing.pendingSummaryHash
+      }
     }
-  } else {
-    delete existing.summaryHash
-    delete existing.pendingSummaryHash
-    existing.summaryOwned = false
   }
 
   if (allClean) {
     delete manifest.sessions[sessionId]
+    manifest.removedSessions = { ...manifest.removedSessions, [sessionId]: Date.now() }
   } else {
     manifest.sessions[sessionId] = {
       ...existing,
@@ -1175,6 +1329,11 @@ export type SyncHooks = {
   maxRelatedSessions?: number
 }
 
+type SyncOutcome = {
+  published: boolean
+  complete: boolean
+}
+
 async function syncSingleSession(options: {
   geminiHome: string
   sourceDir: string
@@ -1185,22 +1344,28 @@ async function syncSingleSession(options: {
   ownerInfo: { owner: string; legacyOwner: string; sharedManaged: boolean }
   backend: AntigravityBackend
   fallbackCwd: string
+  fromArchive?: boolean
   hooks?: SyncHooks
-}): Promise<boolean> {
-  const { geminiHome, sourceDir, sourceDbOverride, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd, hooks } = options
-  if (!SAFE_SESSION_ID.test(sessionId)) return false
+}): Promise<SyncOutcome> {
+  const { geminiHome, sourceDir, sourceDbOverride, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd, fromArchive = false, hooks } = options
+  if (!SAFE_SESSION_ID.test(sessionId)) return { published: false, complete: true }
+  if (fromArchive && manifest.removedSessions?.[sessionId]) {
+    return { published: false, complete: true }
+  }
+
   const existing = manifest.sessions[sessionId]
-  if (existing && !sameOwner(existing, ownerInfo, backend)) return false
+  if (existing && !sameOwner(existing, ownerInfo, backend)) return { published: false, complete: false }
   if (existing) {
     const promoted = await reconcilePendingSessionState(nativeDir, sessionId, existing)
     if (promoted) await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
   }
   if (existing?.removing) {
     const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing)
-    if (!cleaned) return false
+    if (!cleaned) return { published: false, complete: false }
+    if (fromArchive) return { published: false, complete: true }
   }
   const activeExisting = manifest.sessions[sessionId]
-  if (!activeExisting && await nativeHasUnownedSession(nativeDir, sessionId)) return false
+  if (!activeExisting && await nativeHasUnownedSession(nativeDir, sessionId)) return { published: false, complete: false }
 
   const srcDb = sourceDbOverride ?? path.join(sourceDir, 'conversations', `${sessionId}.db`)
   const srcTranscript = path.join(sourceDir, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl')
@@ -1237,7 +1402,7 @@ async function syncSingleSession(options: {
       ...ownedKinds.map((kind) => pathExists(targets[kind])),
       ...(activeExisting.summaryHash ? [pathExists(path.join(nativeDir, 'conversation_summaries.db'))] : [])
     ])
-    if (checks.every(Boolean)) return false
+    if (checks.every(Boolean)) return { published: false, complete: true }
   }
 
   const preInspected = rawDbFp.sig ? await inspectDbFile(srcDb, srcDb, checkManagedUsageIds) : null
@@ -1245,9 +1410,14 @@ async function syncSingleSession(options: {
   const hasValidDb = Boolean(preInspected && preInspected.stepCount > 0)
   let allowDbMirror = hasValidDb && !(checkManagedUsageIds && preInspected?.hasUnidentifiedUsage)
   const hasTranscripts = Boolean(transcriptFp.sig || transcriptFullFp.sig)
-  if (!hasValidDb && !hasTranscripts) return false
+  if (!hasValidDb && !hasTranscripts) return { published: false, complete: true }
+
+  if (!fromArchive && manifest.removedSessions?.[sessionId]) {
+    delete manifest.removedSessions[sessionId]
+  }
 
   const dbFp = hasValidDb ? rawDbFp : { sig: '', mtimeMs: 0 }
+  const stagingDir = nativeStagingDir(nativeDir)
 
   const targetHashes: ArtifactHashes = { ...activeExisting?.targetHashes }
   const pendingHashes: ArtifactHashes = { ...activeExisting?.pendingHashes }
@@ -1261,14 +1431,22 @@ async function syncSingleSession(options: {
   }
 
   let stageError: unknown = null
+  let hadUnownedTarget = false
   let retiredManagedDb = false
+
   const retireOwnedManagedDb = async () => {
     if (!activeExisting || (!targetHashes.db && !pendingHashes.db)) return
-    const removed = await removeOwnedArtifact(targets.db, 'db', {
-      ...activeExisting,
-      targetHashes,
-      pendingHashes
-    })
+    const removed = await removeOwnedArtifact(
+      targets.db,
+      'db',
+      { ...activeExisting, targetHashes, pendingHashes },
+      stagingDir,
+      async (previewHash) => {
+        pendingHashes.db = previewHash
+        manifest.sessions[sessionId] = { ...activeExisting, targetHashes, pendingHashes, updatedAt: Date.now() }
+        await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
+      }
+    )
     if (removed === 'failed') {
       stageError ??= new Error(`Deferred retiring unidentified managed-acp DB for ${sessionId}`)
     } else {
@@ -1284,21 +1462,25 @@ async function syncSingleSession(options: {
     await retireOwnedManagedDb()
   }
 
-  const stagingDir = nativeStagingDir(nativeDir)
   const tempFilesToClean: string[] = []
-  const prepared: Array<{ kind: ArtifactKind; sigKey: keyof typeof nextSigs; sig: string; mtimeMs: number; tempFile: string; hash: string }> = []
+  const prepared: Array<{ kind: ArtifactKind; sigKey: keyof typeof nextSigs; sig: string; mtimeMs: number; tempFile: string; hash: string; pendingRecordHash: string }> = []
   let snapshotInspected: InspectedDb | null = preInspected
 
   const canRefreshTarget = async (kind: ArtifactKind): Promise<boolean> => {
     const target = targets[kind]
-    if (kind === 'db' && await targetHasForeignWal(target)) return false
+    if (kind === 'db' && await targetHasForeignWal(target)) {
+      hadUnownedTarget = true
+      return false
+    }
     const digest = await readFileDigest(target)
     if (digest.state === 'missing') return true
     if (digest.state === 'error') {
       stageError ??= digest.error
       return false
     }
-    return isOwnedHash(activeExisting, kind, digest.hash)
+    const owned = isOwnedHash(activeExisting, kind, digest.hash)
+    if (!owned) hadUnownedTarget = true
+    return owned
   }
 
   const shouldStage = async (kind: ArtifactKind, fp: FileFingerprint, prevSig: string | undefined): Promise<boolean> => {
@@ -1330,7 +1512,12 @@ async function syncSingleSession(options: {
         } else {
           const digest = await readFileDigest(tempDb)
           if (digest.state !== 'ok') throw new Error(`Failed to hash staged SQLite snapshot for ${sessionId}`)
-          prepared.push({ kind: 'db', sigKey: 'dbSig', sig: dbFp.sig, mtimeMs: dbFp.mtimeMs, tempFile: tempDb, hash: digest.hash })
+          let pendingRecordHash = digest.hash
+          if (process.platform === 'win32' && await pathExists(targets.db)) {
+            const winPreview = await computeWindowsInPlacePreviewHash(targets.db, tempDb, stagingDir)
+            if (winPreview) pendingRecordHash = winPreview
+          }
+          prepared.push({ kind: 'db', sigKey: 'dbSig', sig: dbFp.sig, mtimeMs: dbFp.mtimeMs, tempFile: tempDb, hash: digest.hash, pendingRecordHash })
         }
       } catch (error) {
         await rm(tempDb, { force: true }).catch(() => {})
@@ -1355,7 +1542,7 @@ async function syncSingleSession(options: {
         else await copyFile(spec.src, tempFile)
         const digest = await readFileDigest(tempFile)
         if (digest.state !== 'ok') throw new Error(`Failed to hash staged ${spec.kind} for ${sessionId}`)
-        prepared.push({ kind: spec.kind, sigKey: spec.sigKey, sig: spec.fp.sig, mtimeMs: spec.fp.mtimeMs, tempFile, hash: digest.hash })
+        prepared.push({ kind: spec.kind, sigKey: spec.sigKey, sig: spec.fp.sig, mtimeMs: spec.fp.mtimeMs, tempFile, hash: digest.hash, pendingRecordHash: digest.hash })
       } catch (error) {
         await rm(tempFile, { force: true }).catch(() => {})
         stageError ??= error
@@ -1365,22 +1552,20 @@ async function syncSingleSession(options: {
     let summaryHash = activeExisting?.summaryHash
     let pendingSummaryHash = activeExisting?.pendingSummaryHash
     let summarySig = activeExisting?.summarySig ?? ''
-    let summaryOwned = Boolean(summaryHash)
 
     if (prepared.length > 0) {
-      for (const item of prepared) pendingHashes[item.kind] = item.hash
+      for (const item of prepared) pendingHashes[item.kind] = item.pendingRecordHash
       manifest.sessions[sessionId] = {
         owner: ownerInfo.owner,
         backend,
         ...nextSigs,
         summarySig,
-        sourceSummarySig: sourceSummaryFp.sig,
+        sourceSummarySig: activeExisting?.sourceSummarySig ?? '',
         targetHashes,
         pendingHashes,
         artifactMtimes,
         ...(summaryHash ? { summaryHash } : {}),
         ...(pendingSummaryHash ? { pendingSummaryHash } : {}),
-        ...(summaryOwned ? { summaryOwned: true } : {}),
         updatedAt: Date.now()
       }
       await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
@@ -1390,13 +1575,14 @@ async function syncSingleSession(options: {
     for (const item of prepared) {
       try {
         const outcome = await publishPreparedArtifact(item.tempFile, item.hash, targets[item.kind], item.kind, manifest.sessions[sessionId])
-        if (outcome === 'published') {
-          targetHashes[item.kind] = item.hash
+        if (outcome.status === 'published') {
+          targetHashes[item.kind] = outcome.hash
           artifactMtimes[item.kind] = Math.max(artifactMtimes[item.kind] ?? 0, item.mtimeMs)
           delete pendingHashes[item.kind]
           nextSigs[item.sigKey] = item.sig
           publishedAny = true
         } else {
+          hadUnownedTarget = true
           delete pendingHashes[item.kind]
         }
       } catch (error) {
@@ -1404,82 +1590,99 @@ async function syncSingleSession(options: {
       }
     }
 
-    const latestMtimeMs = Math.max(dbFp.mtimeMs, transcriptFp.mtimeMs, transcriptFullFp.mtimeMs, annotationFp.mtimeMs, sourceSummaryFp.mtimeMs)
+    const sourceRow = sourceSummaryFp.sig ? readSourceSummaryRow(sourceSummaryDb, sessionId) : null
+    const parsedRowMtime = sourceRow?.last_modified_time ? Date.parse(sourceRow.last_modified_time) : Number.NaN
+    const rowSummaryMtimeMs = Number.isFinite(parsedRowMtime) && parsedRowMtime > 0 ? parsedRowMtime : sourceSummaryFp.mtimeMs
+    const privateCompanionMtimeMs = Math.max(
+      transcriptFp.mtimeMs,
+      transcriptFullFp.mtimeMs,
+      annotationFp.mtimeMs,
+      sourceRow ? rowSummaryMtimeMs : 0
+    )
+    const latestMtimeMs = Math.max(dbFp.mtimeMs, privateCompanionMtimeMs)
     const combinedSummarySig = `${allowDbMirror ? dbFp.sig : 'no-db'}|${transcriptFullFp.sig}|${annotationFp.sig}|${sourceSummaryFp.sig}|${snapshotInspected?.stepCount ?? 0}`
     const prevSummaryMtime = artifactMtimes.summary ?? 0
-    const allowSummaryByMtime = prevSummaryMtime === 0 || latestMtimeMs >= prevSummaryMtime
+    const prevCompanionMtime = artifactMtimes.companionSummary ?? 0
+    const companionIsStale = ownerInfo.sharedManaged && prevCompanionMtime > 0 && privateCompanionMtimeMs < prevCompanionMtime
+    const dbUnchanged = dbFp.sig === (activeExisting?.dbSig ?? '')
+    const allowSummaryUpdate = latestMtimeMs > 0 && !(companionIsStale && dbUnchanged) && (prevSummaryMtime === 0 || latestMtimeMs >= prevSummaryMtime)
 
-    if (latestMtimeMs > 0 && allowSummaryByMtime && (publishedAny || summarySig !== combinedSummarySig)) {
+    if (allowSummaryUpdate && (publishedAny || summarySig !== combinedSummarySig)) {
       await mkdir(nativeDir, { recursive: true })
-      const sourceRow = sourceSummaryFp.sig ? readSourceSummaryRow(sourceSummaryDb, sessionId) : null
-      const annTitle = annotationFp.sig ? await annotationTitle(srcAnnotation) : ''
+      const nativeSummaryDbPath = path.join(nativeDir, 'conversation_summaries.db')
+      // Capture established summary ownership BEFORE recording this round's planned pendingSummaryHash.
+      const priorSummaryHashes = new Set<string>(
+        [summaryHash, pendingSummaryHash].filter((value): value is string => Boolean(value))
+      )
+      const existingNativeSummary = companionIsStale && priorSummaryHashes.size > 0
+        ? readSourceSummaryRow(nativeSummaryDbPath, sessionId)
+        : null
+
+      const annTitle = !companionIsStale && annotationFp.sig ? await annotationTitle(srcAnnotation) : ''
+      const effectiveSourceRow = companionIsStale ? existingNativeSummary : sourceRow
       const resolvedCwd = snapshotInspected?.cwd || fallbackCwd
-      const resolvedTitle = sourceRow?.title || annTitle || (snapshotInspected?.firstPrompt ? titleOf(snapshotInspected.firstPrompt) : '')
-      const resolvedPreview = sourceRow?.preview || (snapshotInspected?.firstPrompt ? titleOf(snapshotInspected.firstPrompt, 200) : resolvedTitle)
-      const modifiedIso = sourceRow?.last_modified_time || new Date(latestMtimeMs).toISOString()
-      const userInputIso = sourceRow?.last_user_input_time && sourceRow.last_user_input_time !== ZERO_TIME
-        ? sourceRow.last_user_input_time
+      const resolvedTitle = effectiveSourceRow?.title || annTitle || existingNativeSummary?.title || (snapshotInspected?.firstPrompt ? titleOf(snapshotInspected.firstPrompt) : '')
+      const resolvedPreview = effectiveSourceRow?.preview || existingNativeSummary?.preview || (snapshotInspected?.firstPrompt ? titleOf(snapshotInspected.firstPrompt, 200) : resolvedTitle)
+      const modifiedIso = effectiveSourceRow?.last_modified_time || new Date(latestMtimeMs).toISOString()
+      const userInputIso = effectiveSourceRow?.last_user_input_time && effectiveSourceRow.last_user_input_time !== ZERO_TIME
+        ? effectiveSourceRow.last_user_input_time
         : (snapshotInspected?.firstUserAtMs ? new Date(snapshotInspected.firstUserAtMs).toISOString() : modifiedIso)
 
       const summaryRow: SummaryRow = {
         conversation_id: sessionId,
         title: resolvedTitle,
         preview: resolvedPreview,
-        step_count: Math.max(sourceRow?.step_count ?? 0, snapshotInspected?.stepCount ?? 0),
+        step_count: Math.max(effectiveSourceRow?.step_count ?? 0, snapshotInspected?.stepCount ?? 0),
         last_modified_time: modifiedIso,
-        workspace_uris: workspaceUrisJson(sourceRow?.workspace_uris, resolvedCwd),
-        status: sourceRow?.status || 'CASCADE_RUN_STATUS_IDLE',
-        source: sourceRow?.source ?? '',
-        project_id: sourceRow?.project_id ?? '',
-        agent_name: sourceRow?.agent_name ?? '',
-        parent_conversation_id: sourceRow?.parent_conversation_id ?? '',
-        nesting_depth: sourceRow?.nesting_depth ?? 0,
-        battle_id: sourceRow?.battle_id ?? '',
-        winning_conversation_id: sourceRow?.winning_conversation_id ?? '',
+        workspace_uris: workspaceUrisJson(effectiveSourceRow?.workspace_uris ?? existingNativeSummary?.workspace_uris, resolvedCwd),
+        status: effectiveSourceRow?.status || 'CASCADE_RUN_STATUS_IDLE',
+        source: effectiveSourceRow?.source ?? '',
+        project_id: effectiveSourceRow?.project_id ?? '',
+        agent_name: effectiveSourceRow?.agent_name ?? '',
+        parent_conversation_id: effectiveSourceRow?.parent_conversation_id ?? '',
+        nesting_depth: effectiveSourceRow?.nesting_depth ?? 0,
+        battle_id: effectiveSourceRow?.battle_id ?? '',
+        winning_conversation_id: effectiveSourceRow?.winning_conversation_id ?? '',
         not_fully_idle: 0,
-        killed: sourceRow?.killed ?? 0,
+        killed: effectiveSourceRow?.killed ?? 0,
         last_user_input_time: userInputIso,
-        last_user_input_step_index: sourceRow?.last_user_input_step_index ?? -1,
+        last_user_input_step_index: effectiveSourceRow?.last_user_input_step_index ?? -1,
         app_data_dir: NATIVE_ANTIGRAVITY_APP_DATA_DIR,
-        raw_summary: sourceRow?.raw_summary ?? null,
-        group_id: sourceRow?.group_id ?? ''
+        raw_summary: effectiveSourceRow?.raw_summary ?? null,
+        group_id: effectiveSourceRow?.group_id ?? ''
       }
 
-      const nextSummaryHash = hashSummaryRow(summaryRow)
-      pendingSummaryHash = nextSummaryHash
+      const plannedHash = hashPlannedSummaryRow(summaryRow)
+      pendingSummaryHash = plannedHash
       manifest.sessions[sessionId] = {
         owner: ownerInfo.owner,
         backend,
         ...nextSigs,
         summarySig,
-        sourceSummarySig: sourceSummaryFp.sig,
+        sourceSummarySig: activeExisting?.sourceSummarySig ?? '',
         targetHashes,
         ...(Object.keys(pendingHashes).length > 0 ? { pendingHashes } : {}),
         artifactMtimes,
         ...(summaryHash ? { summaryHash } : {}),
         pendingSummaryHash,
-        ...(summaryOwned ? { summaryOwned: true } : {}),
         updatedAt: Date.now()
       }
       await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
 
-      const summaryResult = upsertNativeSummary(
-        path.join(nativeDir, 'conversation_summaries.db'),
-        summaryRow,
-        nextSummaryHash,
-        manifest.sessions[sessionId]
-      )
+      const summaryResult = upsertNativeSummary(nativeSummaryDbPath, summaryRow, priorSummaryHashes)
       if (summaryResult.status === 'written') {
         summaryHash = summaryResult.hash
         pendingSummaryHash = undefined
         summarySig = combinedSummarySig
-        summaryOwned = true
         artifactMtimes.summary = Math.max(prevSummaryMtime, latestMtimeMs)
+        if (privateCompanionMtimeMs > 0) {
+          artifactMtimes.companionSummary = Math.max(prevCompanionMtime, privateCompanionMtimeMs)
+        }
         publishedAny = true
       } else if (summaryResult.status === 'unowned') {
+        hadUnownedTarget = true
         pendingSummaryHash = undefined
         summaryHash = undefined
-        summaryOwned = false
       } else {
         stageError ??= summaryResult.error
       }
@@ -1499,20 +1702,22 @@ async function syncSingleSession(options: {
         backend,
         ...nextSigs,
         summarySig,
-        sourceSummarySig: sourceSummaryFp.sig,
+        sourceSummarySig: stageError ? (activeExisting?.sourceSummarySig ?? '') : sourceSummaryFp.sig,
         targetHashes,
         ...(Object.keys(pendingHashes).length > 0 ? { pendingHashes } : {}),
         ...(Object.keys(artifactMtimes).length > 0 ? { artifactMtimes } : {}),
         ...(summaryHash ? { summaryHash } : {}),
         ...(pendingSummaryHash ? { pendingSummaryHash } : {}),
-        ...(summaryOwned ? { summaryOwned: true } : {}),
         updatedAt: Date.now()
       }
       await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
     }
 
     if (stageError) throw stageError
-    return publishedAny || (!activeExisting && hasOwnedState)
+    return {
+      published: publishedAny || (!activeExisting && hasOwnedState),
+      complete: !hadUnownedTarget
+    }
   } finally {
     await Promise.all(tempFilesToClean.map((tempFile) => rm(tempFile, { force: true }).catch(() => {})))
     await rmdir(stagingDir).catch(() => {})
@@ -1530,13 +1735,25 @@ function parseArchivedDbSessionId(fileName: string): string | null {
 async function discoverArchivedAccountFiles(
   geminiHome: string,
   accountId: string
-): Promise<{ compatDir: string; dbBySession: Map<string, string>; sessionIds: Set<string> }> {
+): Promise<{
+  compatDir: string
+  managedCompatDir: string | null
+  dbBySession: Map<string, string>
+  agySessionIds: Set<string>
+  managedSessionIds: Set<string>
+  archiveSig: string
+}> {
   const archiveDir = path.join(geminiHome, AGY_CLI_APP_DATA_DIR, 'archived-conversations', accountId)
   const compatCandidate = path.join(archiveDir, '.compat')
   const compatDir = (await pathExists(compatCandidate)) ? compatCandidate : archiveDir
+  const managedCandidate = path.join(archiveDir, '.compat-managed')
+  const managedCompatDir = (await pathExists(managedCandidate)) ? managedCandidate : null
+
   const dbBySession = new Map<string, string>()
   const mtimeBySession = new Map<string, number>()
-  const sessionIds = new Set<string>()
+  const agySessionIds = new Set<string>()
+  const managedSessionIds = new Set<string>()
+  const sigParts: string[] = []
 
   const entries = await readdir(archiveDir, { withFileTypes: true }).catch(() => [])
   for (const entry of entries) {
@@ -1546,22 +1763,35 @@ async function discoverArchivedAccountFiles(
     const fullPath = path.join(archiveDir, entry.name)
     const info = await stat(fullPath).catch(() => null)
     const mtimeMs = info?.mtimeMs ?? 0
+    sigParts.push(`${entry.name}:${mtimeMs}:${info?.size ?? 0}`)
     const prevMtime = mtimeBySession.get(sessionId) ?? -1
     if (mtimeMs >= prevMtime) {
       dbBySession.set(sessionId, fullPath)
       mtimeBySession.set(sessionId, mtimeMs)
     }
-    sessionIds.add(sessionId)
+    agySessionIds.add(sessionId)
   }
 
-  const brainEntries = await readdir(path.join(compatDir, 'brain'), { withFileTypes: true }).catch(() => [])
-  for (const entry of brainEntries) {
+  const agyBrainEntries = await readdir(path.join(compatDir, 'brain'), { withFileTypes: true }).catch(() => [])
+  for (const entry of agyBrainEntries) {
     if (entry.isDirectory() && SAFE_SESSION_ID.test(entry.name)) {
-      sessionIds.add(entry.name)
+      agySessionIds.add(entry.name)
+      sigParts.push(`agy-brain:${entry.name}`)
     }
   }
 
-  return { compatDir, dbBySession, sessionIds }
+  if (managedCompatDir) {
+    const managedBrainEntries = await readdir(path.join(managedCompatDir, 'brain'), { withFileTypes: true }).catch(() => [])
+    for (const entry of managedBrainEntries) {
+      if (entry.isDirectory() && SAFE_SESSION_ID.test(entry.name)) {
+        managedSessionIds.add(entry.name)
+        sigParts.push(`managed-brain:${entry.name}`)
+      }
+    }
+  }
+
+  const archiveSig = createHash('sha256').update(sigParts.sort().join('|')).digest('hex')
+  return { compatDir, managedCompatDir, dbBySession, agySessionIds, managedSessionIds, archiveSig }
 }
 
 export async function syncAntigravitySessionToNative(options: {
@@ -1580,8 +1810,8 @@ export async function syncAntigravitySessionToNative(options: {
 
   if (accountRemoved && accountId && backend === 'agy-cli') {
     await withNativeSyncLock(geminiHome, async () => {
-      const { compatDir, dbBySession, sessionIds } = await discoverArchivedAccountFiles(geminiHome, accountId)
-      if (!sessionIds.has(sessionId) && !dbBySession.has(sessionId)) return
+      const { compatDir, dbBySession, agySessionIds } = await discoverArchivedAccountFiles(geminiHome, accountId)
+      if (!agySessionIds.has(sessionId) && !dbBySession.has(sessionId)) return
       const manifest = await readManifest(geminiHome)
       const ownerInfo = await resolveOwnerInfo({ backend, accountId })
       const relatedIds = await discoverRelatedSessionIds(compatDir, sessionId, manifest, dbBySession, hooks?.maxRelatedSessions)
@@ -1598,6 +1828,7 @@ export async function syncAntigravitySessionToNative(options: {
             ownerInfo,
             backend,
             fallbackCwd: id === sessionId ? cwd : '',
+            fromArchive: true,
             hooks
           })
         } catch (error) {
@@ -1641,11 +1872,78 @@ export async function syncAntigravitySessionToNative(options: {
 export async function reconcilePendingAntigravitySync(): Promise<void> {
   const geminiHome = defaultGeminiHome()
   const nativeDir = nativeAntigravityDataDir(geminiHome)
+  let firstError: unknown = null
+
+  const archiveRoot = path.join(geminiHome, AGY_CLI_APP_DATA_DIR, 'archived-conversations')
+  const accountDirs = await readdir(archiveRoot, { withFileTypes: true }).catch(() => [])
+  for (const accountEntry of accountDirs) {
+    if (!accountEntry.isDirectory() || accountEntry.name.startsWith('.')) continue
+    const accountId = accountEntry.name
+    await withNativeSyncLock(geminiHome, async () => {
+      const manifest = await readManifest(geminiHome)
+      const { compatDir, managedCompatDir, dbBySession, agySessionIds, managedSessionIds, archiveSig } =
+        await discoverArchivedAccountFiles(geminiHome, accountId)
+      if (agySessionIds.size === 0 && managedSessionIds.size === 0) return
+      if (manifest.reconciledArchives?.[accountId] === archiveSig) return
+
+      let accountHadError = false
+      if (agySessionIds.size > 0) {
+        const ownerInfo = await resolveOwnerInfo({ backend: 'agy-cli', accountId })
+        for (const sessionId of agySessionIds) {
+          try {
+            await syncSingleSession({
+              geminiHome,
+              sourceDir: compatDir,
+              sourceDbOverride: dbBySession.get(sessionId),
+              nativeDir,
+              manifest,
+              sessionId,
+              ownerInfo,
+              backend: 'agy-cli',
+              fallbackCwd: '',
+              fromArchive: true
+            })
+          } catch (error) {
+            accountHadError = true
+            firstError ??= error
+          }
+        }
+      }
+
+      if (managedCompatDir && managedSessionIds.size > 0) {
+        const managedOwnerInfo = await resolveOwnerInfo({ backend: 'managed-acp' })
+        for (const sessionId of managedSessionIds) {
+          try {
+            const sharedManagedDb = path.join(backendDataDir('managed-acp'), 'conversations', `${sessionId}.db`)
+            await syncSingleSession({
+              geminiHome,
+              sourceDir: managedCompatDir,
+              sourceDbOverride: (await pathExists(sharedManagedDb)) ? sharedManagedDb : undefined,
+              nativeDir,
+              manifest,
+              sessionId,
+              ownerInfo: managedOwnerInfo,
+              backend: 'managed-acp',
+              fallbackCwd: '',
+              fromArchive: true
+            })
+          } catch (error) {
+            accountHadError = true
+            firstError ??= error
+          }
+        }
+      }
+
+      if (!accountHadError) {
+        manifest.reconciledArchives = { ...manifest.reconciledArchives, [accountId]: archiveSig }
+        await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
+      }
+    })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
 
   await withNativeSyncLock(geminiHome, async () => {
     const manifest = await readManifest(geminiHome)
-    let firstError: unknown = null
-
     for (const [sessionId, existing] of Object.entries(manifest.sessions)) {
       if (!existing.removing) continue
       try {
@@ -1654,36 +1952,9 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
         firstError ??= error
       }
     }
-
-    const archiveRoot = path.join(geminiHome, AGY_CLI_APP_DATA_DIR, 'archived-conversations')
-    const accountDirs = await readdir(archiveRoot, { withFileTypes: true }).catch(() => [])
-    for (const accountEntry of accountDirs) {
-      if (!accountEntry.isDirectory() || accountEntry.name.startsWith('.')) continue
-      const accountId = accountEntry.name
-      const { compatDir, dbBySession, sessionIds } = await discoverArchivedAccountFiles(geminiHome, accountId)
-      if (sessionIds.size === 0) continue
-      const ownerInfo = await resolveOwnerInfo({ backend: 'agy-cli', accountId })
-      for (const sessionId of sessionIds) {
-        try {
-          await syncSingleSession({
-            geminiHome,
-            sourceDir: compatDir,
-            sourceDbOverride: dbBySession.get(sessionId),
-            nativeDir,
-            manifest,
-            sessionId,
-            ownerInfo,
-            backend: 'agy-cli',
-            fallbackCwd: ''
-          })
-        } catch (error) {
-          firstError ??= error
-        }
-      }
-    }
-
-    if (firstError) throw firstError
   })
+
+  if (firstError) throw firstError
 }
 
 export async function removeSyncedAntigravitySession(
@@ -1707,9 +1978,10 @@ export async function removeSyncedAntigravitySession(
   })
 }
 
-export async function syncAntigravityAccountSessions(home: string): Promise<void> {
+export async function syncAntigravityAccountSessions(home: string): Promise<{ complete: boolean }> {
   const geminiHome = defaultGeminiHome()
   const nativeDir = nativeAntigravityDataDir(geminiHome)
+  let complete = true
 
   await withNativeSyncLock(geminiHome, async () => {
     const manifest = await readManifest(geminiHome)
@@ -1734,12 +2006,16 @@ export async function syncAntigravityAccountSessions(home: string): Promise<void
       }
       for (const sessionId of candidateIds) {
         try {
-          await syncSingleSession({ geminiHome, sourceDir, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd: '' })
+          const outcome = await syncSingleSession({ geminiHome, sourceDir, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd: '' })
+          if (!outcome.complete) complete = false
         } catch (error) {
+          complete = false
           firstError ??= error
         }
       }
     }
     if (firstError) throw firstError
   })
+
+  return { complete }
 }

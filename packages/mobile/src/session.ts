@@ -56,6 +56,9 @@ import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
+import { closeSshTunnel, openSshTunnel, sshError, type SshTunnelInfo } from './ssh'
+import type { SshConfig } from './ssh-config'
+import { computerUrls, connectWithSsh } from './ssh-connection'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
 // reads everything again rather than catching up (docs/MOBILE.md, 断线恢复与冲突).
@@ -121,6 +124,8 @@ const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
 
 let key: NoiseKeyPair | null = null
 let connection: MobileConnection | null = null
+// The SSH tunnel behind the current link, when it came through one.
+let tunnel: SshTunnelInfo | null = null
 let handshake: AbortController | null = null
 let pairing: { computer: string; cancel: () => void } | null = null
 let cancelRetry: (() => void) | undefined
@@ -315,11 +320,6 @@ function hello(): MobileHello {
   }
 }
 
-// The hosts first, which win when near; a bridge, which reaches the computer from anywhere, after.
-function urls(computer: Pick<Computer, 'hosts' | 'port' | 'bridges'>): string[] {
-  return [...computer.hosts.map((host) => `ws://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${computer.port}/`), ...computer.bridges]
-}
-
 export function computerOf(state: State = useSession.getState()): Computer | null {
   return state.computers.find((computer) => computer.key === state.current) ?? null
 }
@@ -352,6 +352,10 @@ async function updateComputers(change: (computers: Computer[]) => Computer[]): P
   useSession.setState({ computers })
   computerWrites = computerWrites.catch(() => {}).then(() => saveComputers(computers))
   await computerWrites
+}
+
+export async function setSshConfig(computerKey: string, ssh: SshConfig | undefined): Promise<void> {
+  await updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, ssh } : each))
 }
 
 export async function boot(): Promise<void> {
@@ -729,6 +733,12 @@ function retryLater(computerKey: string): void {
   }, delay)
 }
 
+function closeTunnel(): void {
+  if (!tunnel) return
+  void closeSshTunnel(tunnel.id).catch(() => {})
+  tunnel = null
+}
+
 function detachLink(): MobileConnection | null {
   generation += 1
   clearRetry()
@@ -736,6 +746,7 @@ function detachLink(): MobileConnection | null {
   probing = null
   handshake?.abort()
   handshake = null
+  closeTunnel()
   const open = connection
   connection = null
   taskNotices.clear()
@@ -797,6 +808,21 @@ export async function connect(computerKey: string): Promise<void> {
   await connectComputer({ ...computer, paused: undefined }, true)
 }
 
+function sshNotice(error: unknown): string | null {
+  const failure = sshError(error)
+  if (!failure) return null
+  const host = failure.hostKey ? `${failure.hostKey.host}:${failure.hostKey.port}` : ''
+  switch (failure.layer) {
+    case 'host-key':
+      return failure.code === 'ERR_HOST_KEY_CHANGED' ? t('sshHostKeyChanged', { host }) : t('sshHostKeyUnknown', { host })
+    case 'connect': return t('sshErrorConnect')
+    case 'auth': return t('sshErrorAuth')
+    case 'forwarding': return t('sshErrorForwarding')
+    case 'gateway': return t('sshErrorGateway')
+    default: return t('sshErrorInternal')
+  }
+}
+
 async function connectComputer(computer: Computer, explicit: boolean): Promise<void> {
   const staticKey = key
   if (!staticKey || !mayConnect() || forgetting.has(computer.key)) return
@@ -832,13 +858,29 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
     if (switching) await showCached(computerKey, owner)
     if (reading) await reading
     if (generation !== owner) return
-    const link = await connectMobile({ urls: urls(computer), mode: 'connect', staticKey, computerKey: base64Url.decode(computerKey), hello: hello(), unsupportedItemText: t('unsupported'), signal: abort.signal, schedule: scheduleLink })
+    const result = await connectWithSsh(computer, {
+      connect: (options) => connectMobile({
+        urls: options.urls,
+        lateUrls: options.lateUrls,
+        mode: 'connect',
+        staticKey,
+        computerKey: base64Url.decode(computerKey),
+        hello: hello(),
+        unsupportedItemText: t('unsupported'),
+        signal: abort.signal,
+        schedule: scheduleLink
+      }),
+      openTunnel: (config) => openSshTunnel(config),
+      closeTunnel: (opened) => { void closeSshTunnel(opened.id).catch(() => {}) }
+    })
     if (generation !== owner) {
-      link.close()
+      result.link.close()
+      if (result.tunnel) void closeSshTunnel(result.tunnel.id).catch(() => {})
       return
     }
+    tunnel = result.tunnel
     handshake = null
-    await connected(link, computer)
+    await connected(result.link, computer)
   } catch (error) {
     if (generation !== owner) return
     handshake = null
@@ -846,6 +888,8 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
       revoked(computerKey)
       return
     }
+    const ssh = sshNotice(error)
+    if (ssh) say(ssh)
     useSession.setState({ status: 'offline' })
     markUnreachable()
     retryLater(computerKey)
@@ -1694,7 +1738,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
   screen?.addEventListener('abort', cancel, { once: true })
   try {
     const link = await connectMobile({
-      urls: urls({ hosts: code.hosts, port: code.port, bridges: code.bridges ?? [] }), mode: 'pair', staticKey: key, computerKey: base64Url.decode(code.key),
+      urls: computerUrls({ hosts: code.hosts, port: code.port, bridges: code.bridges ?? [] }), mode: 'pair', staticKey: key, computerKey: base64Url.decode(code.key),
       pairing: { id: code.pairing, psk: base64Url.decode(code.psk) }, hello: hello(),
       onPairingCode: (value) => { if (pairing === pending) onCode(value) }, unsupportedItemText: t('unsupported'),
       signal: abort.signal, schedule: scheduleLink

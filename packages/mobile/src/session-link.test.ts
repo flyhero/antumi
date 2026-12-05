@@ -2376,6 +2376,7 @@ const other = { ...computer, key: otherKey, name: 'Other' }
       './screens/DelegationsScreen': 'DelegationsScreen', './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
       './screens/PairScreen': 'PairScreen', './screens/RoutineScreen': 'RoutineScreen', './screens/SettingsScreen': 'SettingsScreen',
       './screens/NewTaskScreen': 'NewTaskScreen', './screens/TaskScreen': 'TaskScreen', './screens/TasksScreen': 'TasksScreen',
+      './screens/SshScreen': 'SshScreen', './screens/SshKeysScreen': 'SshKeysScreen',
       'expo-local-authentication': 'authenticateAsync', './status-bar': 'restoreStatusBar', './updates': 'checkDaily'
     }
     for (const [path, name] of Object.entries(mocks)) vi.doMock(path, () => ({ [name]: () => null }))

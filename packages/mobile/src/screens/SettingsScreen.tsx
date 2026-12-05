@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Alert, AppState, Linking, StyleSheet, Switch, Text, View } from 'react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
-import { BatteryCharging, Bell, Download, Fingerprint, Info, Laptop, LogOut, RefreshCw, Shield, Wifi, WifiOff } from 'lucide-react-native'
+import { BatteryCharging, Bell, Download, Fingerprint, Info, KeyRound, Laptop, LogOut, RefreshCw, Shield, Wifi, WifiOff } from 'lucide-react-native'
 import { androidNotices, backgroundService, computerNotices } from '../android-connection'
 import { apkUpdatesAvailable, openApkUpdate } from '../apk-update'
 import { ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
-import { pop, reset, useNavigation } from '../navigation'
+import { pop, push, reset, useNavigation } from '../navigation'
 import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
+import { sshAvailable } from '../ssh'
+import { sshSummary } from '../ssh-config'
 import { quotaNotices, openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
 import { radius, type, useTheme } from '../theme'
 import { checkNow, currentVersion, useUpdate } from '../updates'
@@ -184,6 +186,11 @@ export function SettingsScreen({ app }: { app: boolean }) {
           <ListRow leading={<RowIcon icon={Laptop} />} title={computer.name} subtitle={computer.hosts.join(' · ')} chevron={false} />
           <ListRow leading={<RowIcon icon={Shield} />} title={t('access')} chevron={false}
             trailing={<Text style={[type.secondary, { color: theme.textMuted }]}>{computer.access === 'operate' ? t('accessOperate') : t('accessView')}</Text>} />
+          {sshAvailable ? (
+            <ListRow leading={<RowIcon icon={KeyRound} />} title={t('sshConnection')}
+              subtitle={sshSummary(computer.ssh, (key) => t(key)) ?? t('sshNotConfigured')} subtitleLines={2}
+              onPress={() => push({ name: 'ssh', computer: computer.key })} />
+          ) : null}
           {status === 'revoked' ? null : status === 'disconnected' ? (
             <ListRow leading={<RowIcon icon={Wifi} />} title={t('reconnect')} onPress={() => void connect(computer.key)} chevron={false} />
           ) : (

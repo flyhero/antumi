@@ -16,6 +16,9 @@ export type Route =
   | { name: 'tasks' }
   | { name: 'task'; id: string }
   | { name: 'newTask' }
+  // computer: the paired computer whose SSH settings this is.
+  | { name: 'ssh'; computer: string }
+  | { name: 'sshKeys' }
   // app: opened from the computer list, so about the app alone, not the computer last connected.
   | { name: 'settings'; app?: boolean }
 

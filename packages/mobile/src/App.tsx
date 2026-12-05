@@ -24,6 +24,8 @@ import { NewConversationScreen } from './screens/NewConversationScreen'
 import { PairScreen } from './screens/PairScreen'
 import { RoutineScreen } from './screens/RoutineScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
+import { SshKeysScreen } from './screens/SshKeysScreen'
+import { SshScreen } from './screens/SshScreen'
 import { NewTaskScreen } from './screens/NewTaskScreen'
 import { TaskScreen } from './screens/TaskScreen'
 import { TasksScreen } from './screens/TasksScreen'
@@ -43,6 +45,8 @@ function CurrentScreen() {
     case 'tasks': return <TasksScreen />
     case 'task': return <TaskScreen id={route.id} />
     case 'newTask': return <NewTaskScreen />
+    case 'ssh': return <SshScreen key={route.computer} computerKey={route.computer} />
+    case 'sshKeys': return <SshKeysScreen />
     case 'settings': return <SettingsScreen app={route.app ?? false} />
   }
 }

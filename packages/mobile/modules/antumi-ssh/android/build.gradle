@@ -8,6 +8,10 @@ version = '1.0.0'
 
 android {
   namespace 'app.antumi.ssh'
+
+  defaultConfig {
+    consumerProguardFiles 'consumer-rules.pro'
+  }
 }
 
 dependencies {

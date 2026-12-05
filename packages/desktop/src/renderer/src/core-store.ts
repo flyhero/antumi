@@ -116,6 +116,8 @@ export type CoreState = {
   connectionError: string | null
   rpc: RpcConnection | null
   quotaAlert: QuotaAlert | null
+  // Latest New API provider quota alert shown in-app (agent quota stays visible in UsageBar).
+  providerQuotaAlert: QuotaAlert | null
   workFailure: WorkFailureNotice | null
   // The latest automatic run core stopped because its issue changed, or whose question on the
   // issue went unanswered, to tell the user of.
@@ -290,6 +292,7 @@ export const useCore = create<CoreState>()(() => ({
   connectionError: null,
   rpc: null,
   quotaAlert: null,
+  providerQuotaAlert: null,
   workFailure: null,
   sourceRunStopped: null,
   tasks: {},
@@ -1837,6 +1840,26 @@ export function dismissError(): void {
   useCore.setState({ error: null })
 }
 
+export function dismissProviderQuotaAlert(): void {
+  useCore.setState({ providerQuotaAlert: null })
+}
+
+export function receiveQuotaAlert(quotaAlert: QuotaAlert): void {
+  useCore.setState((s) => ({
+    quotaAlert,
+    ...(quotaAlert.target.kind === 'provider'
+      && usePreferences.getState().quotaAdvice
+      && !(s.settingsOpen && s.settingsSection === 'model-providers')
+      ? { providerQuotaAlert: quotaAlert } : {})
+  }))
+}
+
+export function providerAlertStillRelevant(alert: QuotaAlert | null, providers: readonly ModelProvider[]): QuotaAlert | null {
+  if (alert?.target.kind !== 'provider') return null
+  const id = alert.target.id
+  return providers.some((provider) => provider.id === id && provider.newApiThreshold != null) ? alert : null
+}
+
 // Runs an RPC action and turns a rejection into a visible, localized message.
 export async function perform<T>(action: (rpc: RpcConnection) => Promise<T>): Promise<T | null> {
   const { rpc } = useCore.getState()
@@ -1974,7 +1997,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             return { conversations, selectedConversationId: s.selectedConversationId === id ? other : s.selectedConversationId }
           })
         })
-        if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', (quotaAlert) => useCore.setState({ quotaAlert }))
+        if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', receiveQuotaAlert)
         if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
@@ -2021,7 +2044,10 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full) rpc.on('chatCommands.changed', ({ commands }) => useCore.setState({ chatCommands: commands }))
         if (full) rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         if (full) rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
-        if (full) rpc.on('modelProviders.changed', ({ providers }) => useCore.setState({ modelProviders: providers }))
+        if (full) rpc.on('modelProviders.changed', ({ providers }) => useCore.setState((s) => ({
+          modelProviders: providers,
+          providerQuotaAlert: providerAlertStillRelevant(s.providerQuotaAlert, providers)
+        })))
         let pluginsChanged = false
         if (full) rpc.on('plugins.changed', ({ plugins }) => { pluginsChanged = true; receivePlugins(plugins) })
         if (full) rpc.on('schedules.changed', ({ runs }) => {
@@ -2117,6 +2143,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           sources,
           pullRequests,
           modelProviders,
+          providerQuotaAlert: providerAlertStillRelevant(s.providerQuotaAlert, modelProviders),
           sourceUpdates: Object.fromEntries((sourceUpdateChanges ?? sourceUpdates).map((summary) => [`${summary.target.kind}:${summary.target.id}`, summary])),
           inboxes: Object.fromEntries(inboxes.map((inbox) => [inboxKey(inbox), inbox])),
           terminals,

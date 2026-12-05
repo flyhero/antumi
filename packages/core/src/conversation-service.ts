@@ -3618,8 +3618,14 @@ export class ConversationService {
       }
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
-    for (const stage of this.store.usageStages()) {
+    const seenSessions = new Set<string>()
+    const recentStages = this.store.usageStages().slice().reverse()
+    for (const stage of recentStages) {
       if (!stage.providerSessionId || stage.route || !adapterOf(stage.agent).syncSession) continue
+      const key = `${stage.agent}|${stage.providerSessionId}|${stage.backend ?? ''}|${stage.account ?? ''}`
+      if (seenSessions.has(key)) continue
+      seenSessions.add(key)
+      if (seenSessions.size > 500) break
       await this.syncProviderSessionAsync(stage)
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
@@ -3635,13 +3641,15 @@ export class ConversationService {
     const sync = adapterOf(stage.agent).syncSession
     if (!sync || !stage.providerSessionId || stage.route) return
     const accountId = stage.account ?? DEFAULT_ACCOUNT
-    if (accountId !== DEFAULT_ACCOUNT && (!this.accounts?.home || !this.accounts.exists(stage.agent, accountId))) return
-    const home = accountId === DEFAULT_ACCOUNT ? undefined : this.accounts?.home?.(stage.agent, accountId)
+    const accountExists = accountId === DEFAULT_ACCOUNT || Boolean(this.accounts?.home && this.accounts.exists(stage.agent, accountId))
+    const home = accountId === DEFAULT_ACCOUNT || !accountExists ? undefined : this.accounts?.home?.(stage.agent, accountId)
     const cwd = stage.workspacePath ?? this.store.get(stage.conversationId)?.workspacePath ?? ''
     await sync({
       providerSessionId: stage.providerSessionId,
       backend: stage.backend ?? agentDescriptor(stage.agent).legacyBackend ?? null,
       home,
+      accountId,
+      accountRemoved: accountId !== DEFAULT_ACCOUNT && !accountExists,
       cwd
     }).catch((error: unknown) => console.error(`[antumi-core] syncing ${stage.agent} session ${stage.providerSessionId} failed`, error))
   }

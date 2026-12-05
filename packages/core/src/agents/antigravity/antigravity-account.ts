@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readdir, mkdir, copyFile, rm, constants } from 'node:fs/promises'
+import { readdir, mkdir, copyFile, rm, lstat, rmdir, unlink, constants } from 'node:fs/promises'
 import path from 'node:path'
 import { linkShared } from '../../agent-account-home'
 import type { AccountSupport } from '../agent-adapter'
@@ -11,6 +11,12 @@ import { syncAntigravityAccountSessions } from './antigravity-native-sync'
 
 async function prepare(home: string): Promise<void> {
   const own = defaultGeminiHome()
+  if (path.resolve(home) !== path.resolve(own)) {
+    const legacyLink = path.join(home, 'antigravity')
+    if ((await lstat(legacyLink).catch(() => null))?.isSymbolicLink()) {
+      await (process.platform === 'win32' ? rmdir(legacyLink) : unlink(legacyLink)).catch(() => {})
+    }
+  }
   const names = await readdir(own).catch(() => [])
   const privateEntries = new Set(['antigravity', 'antigravity-acp', 'antigravity-cli', 'antigravity-cli-acp', 'antigravity-acp-meta.json', 'jetski-standalone-oauth-token', 'tmp'])
   const shared = names.filter(name => !privateEntries.has(name) && !name.endsWith('.lock'))
@@ -24,7 +30,9 @@ async function prepare(home: string): Promise<void> {
 }
 
 async function beforeRemove(home: string): Promise<void> {
-  await syncAntigravityAccountSessions(home).catch(() => {})
+  await syncAntigravityAccountSessions(home).catch((error: unknown) => {
+    console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
+  })
   const source = path.join(home, 'antigravity-cli-acp', 'conversations')
   const files = (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return []

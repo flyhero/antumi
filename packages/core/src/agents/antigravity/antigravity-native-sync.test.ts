@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { AttachmentStore } from '../../attachment-store'
 import { AgentAccountStore } from '../../agent-accounts'
 import { ConversationService } from '../../conversation-service'
@@ -19,10 +20,25 @@ import { antigravity } from './antigravity-adapter'
 import { backendDataDir, setAntigravityRuntimeMode } from './antigravity-backend'
 import {
   nativeAntigravityDataDir,
+  nativeSyncManifestFile,
   removeSyncedAntigravitySession,
+  snapshotSqliteDbToTemp,
   syncAntigravitySessionToNative
 } from './antigravity-native-sync'
 import { antigravityTranscripts, discoverAntigravitySessionRoots } from './antigravity-transcripts'
+
+function protoVarint(field: number, value: number): Buffer {
+  const encode = (num: number): number[] => {
+    const out: number[] = []
+    let rem = num
+    do {
+      out.push((rem & 127) | (rem > 127 ? 128 : 0))
+      rem >>>= 7
+    } while (rem > 0)
+    return out
+  }
+  return Buffer.from([...encode((field << 3) | 0), ...encode(value)])
+}
 
 function protoField(field: number, value: string | Uint8Array): Buffer {
   const body = typeof value === 'string' ? Buffer.from(value) : Buffer.from(value)
@@ -46,11 +62,11 @@ async function createTrajectoryDb(
   const db = new DatabaseSync(dbFile)
   db.exec(`
     PRAGMA journal_mode = WAL;
-    CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB);
-    CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0);
-    CREATE TABLE trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB);
+    CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL DEFAULT 0, status INTEGER NOT NULL DEFAULT 0, step_payload BLOB);
+    CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS trajectory_metadata_blob (id TEXT PRIMARY KEY, data BLOB);
   `)
-  db.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(
+  db.prepare('INSERT OR REPLACE INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(
     0,
     14,
     3,
@@ -58,10 +74,10 @@ async function createTrajectoryDb(
   )
   if (options.genMeta) {
     const buf = Buffer.from(options.genMeta)
-    db.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, buf, buf.length)
+    db.prepare('INSERT OR REPLACE INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, buf, buf.length)
   }
   if (options.cwd) {
-    db.prepare('INSERT INTO trajectory_metadata_blob (id, data) VALUES (?, ?)').run(
+    db.prepare('INSERT OR REPLACE INTO trajectory_metadata_blob (id, data) VALUES (?, ?)').run(
       'main',
       protoField(1, protoField(2, pathToFileURL(options.cwd).href))
     )
@@ -388,5 +404,159 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       store.close()
       tasks.close()
     }
+  })
+
+  it('protects native post-publish edits & WAL sidecars, converges after partial failures, supports VACUUM fallback, and unlinks legacy junctions', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    await mkdir(nativeDir, { recursive: true })
+    await writeFile(path.join(nativeDir, 'antigravity_state.pbtxt'), 'keep-native-file')
+
+    // Legacy junction <accountHome>/antigravity -> <geminiHome>/antigravity is safely unlinked without deleting target files.
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-a')
+    await mkdir(accountA, { recursive: true })
+    await symlink(nativeDir, path.join(accountA, 'antigravity'), 'junction')
+    await antigravityAccounts.prepare(accountA)
+    await expect(lstat(path.join(accountA, 'antigravity'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(path.join(nativeDir, 'antigravity_state.pbtxt'), 'utf8')).toBe('keep-native-file')
+
+    // Partial failure convergence: DB publishes while transcript fails with EPERM, then retry converges cleanly.
+    const retryId = 'partial-failure-session'
+    const srcDirA = backendDataDir('agy-cli', accountA)
+    const liveDb = await createTrajectoryDb(path.join(srcDirA, 'conversations', `${retryId}.db`), {
+      prompt: 'Test partial failure recovery',
+      genMeta: 'v1-tokens',
+      cwd: root,
+      keepOpen: true
+    })
+    // Also verify Node 22.13-22.15 VACUUM INTO fallback on a live WAL database.
+    const vacuumTmp = path.join(root, 'vacuum-fallback.db')
+    try {
+      await snapshotSqliteDbToTemp(path.join(srcDirA, 'conversations', `${retryId}.db`), vacuumTmp, { preferVacuum: true })
+      const checkVac = new DatabaseSync(vacuumTmp, { readOnly: true })
+      try {
+        expect(z.object({ c: z.number() }).parse(checkVac.prepare('SELECT COUNT(*) AS c FROM steps').get()).c).toBe(1)
+      } finally {
+        checkVac.close()
+      }
+    } finally {
+      liveDb.close()
+    }
+
+    const retryLogs = path.join(srcDirA, 'brain', retryId, '.system_generated', 'logs')
+    await mkdir(retryLogs, { recursive: true })
+    await writeFile(path.join(retryLogs, 'transcript.jsonl'), '{"step":1}\n')
+
+    await expect(syncAntigravitySessionToNative({
+      sessionId: retryId,
+      backend: 'agy-cli',
+      home: accountA,
+      cwd: root,
+      hooks: {
+        stageArtifact: async (kind, src, tmp) => {
+          if (kind === 'transcript') {
+            const err = Object.assign(new Error('locked'), { code: 'EPERM' })
+            throw err
+          }
+          if (kind === 'db') await snapshotSqliteDbToTemp(src, tmp)
+        }
+      }
+    })).rejects.toMatchObject({ code: 'EPERM' })
+
+    // DB is already published and claimed in manifest; retry without fault converges transcript too.
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${retryId}.db`)
+    await syncAntigravitySessionToNative({ sessionId: retryId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readFile(path.join(nativeDir, 'brain', retryId, '.system_generated', 'logs', 'transcript.jsonl'), 'utf8')).toBe('{"step":1}\n')
+
+    // Native post-publish modification & WAL sidecar protection: Antumi yields and never overwrites or deletes native edits/WAL.
+    const nativeTargetDb = path.join(nativeDir, 'conversations', `${retryId}.db`)
+    await writeFile(`${nativeTargetDb}-wal`, 'native-live-wal')
+    await createTrajectoryDb(path.join(srcDirA, 'conversations', `${retryId}.db`), {
+      prompt: 'Updated in Antumi',
+      genMeta: 'v2-tokens',
+      cwd: root
+    })
+    const snapshotBefore = await readFile(nativeTargetDb)
+    await syncAntigravitySessionToNative({ sessionId: retryId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readFile(nativeTargetDb)).toEqual(snapshotBefore)
+    expect(await readFile(`${nativeTargetDb}-wal`, 'utf8')).toBe('native-live-wal')
+
+    await removeSyncedAntigravitySession(retryId, 'agy-cli', accountA)
+    expect(await readFile(nativeTargetDb)).toEqual(snapshotBefore)
+    expect(await readFile(`${nativeTargetDb}-wal`, 'utf8')).toBe('native-live-wal')
+  })
+
+  it('handles managed-acp account switches, prevents ccusage double-counting on ID-less usage rows, discovers transcript subagents, and recovers archived deleted accounts', async () => {
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-a')
+    const accountB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-b')
+    await antigravityAccounts.prepare(accountA)
+    await antigravityAccounts.prepare(accountB)
+
+    // 1. managed-acp account switch on shared conversations DB continues updating native mirror when usage has response_id.
+    const sharedManagedId = 'managed-switch-001'
+    const usageWithId = protoField(1, Buffer.concat([protoField(4, Buffer.concat([protoVarint(2, 500), protoVarint(3, 120), protoField(11, 'resp_turn_1')]))]))
+    const sharedDbPath = path.join(backendDataDir('managed-acp', accountA), 'conversations', `${sharedManagedId}.db`)
+    await createTrajectoryDb(sharedDbPath, { prompt: 'Account A turn 1', cwd: root })
+    const db1 = new DatabaseSync(sharedDbPath)
+    db1.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, usageWithId, usageWithId.length)
+    db1.close()
+
+    await syncAntigravitySessionToNative({ sessionId: sharedManagedId, backend: 'managed-acp', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeAntigravityDataDir(), 'conversations'))).toContain(`${sharedManagedId}.db`)
+
+    // Account B continues same shared managed-acp session with Turn 2 (also carrying response_id).
+    const usageTurn2 = protoField(1, Buffer.concat([protoField(4, Buffer.concat([protoVarint(2, 800), protoVarint(3, 200), protoField(11, 'resp_turn_2')]))]))
+    const db2 = new DatabaseSync(sharedDbPath)
+    db2.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(2, usageTurn2, usageTurn2.length)
+    db2.close()
+    await syncAntigravitySessionToNative({ sessionId: sharedManagedId, backend: 'managed-acp', home: accountB, cwd: root })
+
+    const mirroredManaged = new DatabaseSync(path.join(nativeAntigravityDataDir(), 'conversations', `${sharedManagedId}.db`), { readOnly: true })
+    try {
+      expect(z.object({ count: z.number() }).parse(mirroredManaged.prepare('SELECT COUNT(*) AS count FROM gen_metadata').get()).count).toBe(2)
+    } finally {
+      mirroredManaged.close()
+    }
+
+    // 2. managed-acp DB with ID-less token usage skips duplicating .db so ccusage v20.0.48 reads antigravity-acp once.
+    const idlessManaged = 'managed-idless-002'
+    const idlessUsage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 300), protoVarint(3, 90)])))
+    const idlessDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${idlessManaged}.db`)
+    await createTrajectoryDb(idlessDbPath, { prompt: 'ID-less managed usage', cwd: root })
+    const dbIdless = new DatabaseSync(idlessDbPath)
+    dbIdless.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, idlessUsage, idlessUsage.length)
+    dbIdless.close()
+    await syncAntigravitySessionToNative({ sessionId: idlessManaged, backend: 'managed-acp', cwd: root })
+    expect(await readdir(path.join(nativeAntigravityDataDir(), 'conversations'))).not.toContain(`${idlessManaged}.db`)
+
+    // 3. Subagent referenced only in transcript.jsonl (before conversation_summaries.db indexes it) is synced immediately.
+    const parentTranscriptOnly = 'parent-transcript-sub'
+    const childTranscriptOnly = 'child-transcript-sub'
+    const srcAgyA = backendDataDir('agy-cli', accountA)
+    await createTrajectoryDb(path.join(srcAgyA, 'conversations', `${parentTranscriptOnly}.db`), { prompt: 'Delegate subagent', cwd: root })
+    await createTrajectoryDb(path.join(srcAgyA, 'conversations', `${childTranscriptOnly}.db`), { prompt: 'Child subagent work', cwd: root })
+    await mkdir(path.join(srcAgyA, 'brain', parentTranscriptOnly, '.system_generated', 'logs'), { recursive: true })
+    await writeFile(
+      path.join(srcAgyA, 'brain', parentTranscriptOnly, '.system_generated', 'logs', 'transcript.jsonl'),
+      JSON.stringify({ tool: 'invoke_subagent', result: { conversationId: childTranscriptOnly } }) + '\n'
+    )
+    await syncAntigravitySessionToNative({ sessionId: parentTranscriptOnly, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeAntigravityDataDir(), 'conversations'))).toContain(`${childTranscriptOnly}.db`)
+
+    // 4. Deleted account recovery from archived-conversations/<accountId> during reconcile even if sync before removal was skipped.
+    const archivedSession = 'deleted-acct-archived-001'
+    const archiveDir = path.join(geminiHome, 'antigravity-cli-acp', 'archived-conversations', 'gone-acct')
+    await createTrajectoryDb(path.join(archiveDir, `${randomUUID()}-${archivedSession}.db`), {
+      prompt: 'Archived deleted account session',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({
+      sessionId: archivedSession,
+      backend: 'agy-cli',
+      accountId: 'gone-acct',
+      accountRemoved: true,
+      cwd: root
+    })
+    expect(await readdir(path.join(nativeAntigravityDataDir(), 'conversations'))).toContain(`${archivedSession}.db`)
+    expect(JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8')).sessions[archivedSession]?.owner).toBe('agy-cli:account:gone-acct')
   })
 })

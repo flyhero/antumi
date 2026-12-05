@@ -88,10 +88,10 @@ export const antigravity: AgentAdapter = {
     : backend === 'agy-cli' ? [...Object.keys(antigravityAgyCliDialect.modes), 'bypass'] : Object.keys(antigravityDialect.modes),
   restartForModes: (backend) => backend === 'agy-cli' ? ['bypass'] : [],
   accountScopedSessions: (backend) => backend === 'agy-cli',
-  syncSession: async ({ providerSessionId, backend, home, cwd }) => {
+  syncSession: async ({ providerSessionId, backend, home, accountId, accountRemoved, cwd }) => {
     const parsed = AntigravityBackend.safeParse(backend)
     const resolved = parsed.success ? parsed.data : await activeAntigravityBackend()
-    await syncAntigravitySessionToNative({ sessionId: providerSessionId, backend: resolved, home, cwd })
+    await syncAntigravitySessionToNative({ sessionId: providerSessionId, backend: resolved, home, accountId, accountRemoved, cwd })
   },
   fallbackMode: 'ask',
   session: { preassignedId: false, folderBound: true, nativeFork: 'none' },

@@ -9,9 +9,10 @@ class AntumiSshModule : Module() {
     private val keys by lazy { SshKeyStore(box, file("ssh-keys")) }
     private val hostKeys by lazy { SshHostKeys(file("known_hosts")) }
     private val passwords by lazy { SshPasswords(box, file("ssh-passwords")) }
-    private val tunnels by lazy {
+    private val tunnelsLazy = lazy {
         SshTunnels(keys, hostKeys, passwords) { event -> sendEvent("tunnelState", event) }
     }
+    private val tunnels by tunnelsLazy
 
     private fun file(name: String): TextStore {
         val context = requireNotNull(appContext.reactContext)
@@ -103,6 +104,11 @@ class AntumiSshModule : Module() {
 
         AsyncFunction("probeGateway") { localPort: Int ->
             result { tunnels.probeGateway(localPort) }
+        }
+
+        OnDestroy {
+            // A JS reload drops the session's tunnel ids; close what the module still owns.
+            if (tunnelsLazy.isInitialized()) tunnels.closeAll()
         }
     }
 }

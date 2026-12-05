@@ -29,7 +29,7 @@ const Opened = Configs.extend({
 })
 const Initialized = z.looseObject({
   protocolVersion: z.union([z.literal(1), z.literal('1')]),
-  agentCapabilities: z.looseObject({ loadSession: z.boolean().optional(), promptCapabilities: z.looseObject({ image: z.boolean().optional() }).optional(), sessionCapabilities: z.looseObject({ resume: z.looseObject({}).optional(), additionalDirectories: z.union([z.boolean(), z.looseObject({})]).optional(), fork: z.unknown().optional() }).optional() }).optional(),
+  agentCapabilities: z.looseObject({ loadSession: z.boolean().optional(), promptCapabilities: z.looseObject({ image: z.boolean().optional() }).optional(), sessionCapabilities: z.looseObject({ resume: z.looseObject({}).optional(), additionalDirectories: z.union([z.boolean(), z.looseObject({})]).optional(), fork: z.unknown().optional(), delete: z.unknown().optional() }).optional() }).optional(),
   authMethods: z.array(z.looseObject({ id: z.string() })).optional(),
   agentInfo: z.looseObject({ version: z.string().optional() }).optional(),
   _meta: z.looseObject({ steering: z.looseObject({ supported: z.boolean().optional() }).optional() }).nullish()
@@ -203,6 +203,7 @@ export class AcpDriver implements ChatDriver {
   private images = false
   private directories = false
   private forks = false
+  private sessionDelete = false
   // How it takes a message into the running turn, once initialize said it does; null: it takes none.
   private steerBy: AcpSteer | null = null
   private steers = 0
@@ -229,6 +230,7 @@ export class AcpDriver implements ChatDriver {
   private stopping = false
   private turn: { id: string; ref: string; began: number; text: string; block: string | null; blocks: number; usage?: AccumulatedTokens; extraCostUsd?: number; interrupted?: boolean; error?: string | null; separateText?: boolean; plan?: boolean } | null = null
   private readonly settledTurns = new Map<string, { usage?: AccumulatedTokens; mainCostUsd: number | null; extraCostUsd: number | null; model: string | null }>()
+  private readonly pinnedSettledTurns = new Map<string, number>()
   private lastTurnState: ChatTurnState | null = null
   private messages: StageMessage[] = []
   private execution: { text: string; images: ChatImage[]; ref: string; references?: ChatReference[] } | null = null
@@ -964,6 +966,7 @@ export class AcpDriver implements ChatDriver {
       // Early agents said true; the protocol now names the capability with an object.
       this.directories = Boolean(init.data.agentCapabilities?.sessionCapabilities?.additionalDirectories)
       this.forks = Boolean(init.data.agentCapabilities?.sessionCapabilities?.fork)
+      this.sessionDelete = Boolean(init.data.agentCapabilities?.sessionCapabilities?.delete)
       const own = this.dialect.steer
       const version = init.data.agentInfo?.version
       const ownOk = own && (!own.since || !version || !semver.valid(version) || semver.gte(version, own.since))
@@ -1651,10 +1654,12 @@ export class AcpDriver implements ChatDriver {
     const model = this.config.find((entry) => entry.category === 'model')?.currentValue ?? null
     if (this.turn) {
       this.settledTurns.set(this.turn.ref, { usage: tokens, mainCostUsd, extraCostUsd, model })
-      while (this.settledTurns.size > 32) {
-        const oldest = this.settledTurns.keys().next().value
-        if (!oldest) break
-        this.settledTurns.delete(oldest)
+      if (this.settledTurns.size > 32) {
+        for (const key of this.settledTurns.keys()) {
+          if (this.settledTurns.size <= 32) break
+          if ((this.pinnedSettledTurns.get(key) ?? 0) > 0) continue
+          this.settledTurns.delete(key)
+        }
       }
     }
     return this.buildMetering(tokens, mainCostUsd, extraCostUsd, model)
@@ -1681,6 +1686,7 @@ export class AcpDriver implements ChatDriver {
   protected get sessionId(): string | null { return this.session }
   protected get stageOptions(): ChatStageOptions { return this.options }
   protected get supportsSessionFork(): boolean { return this.forks }
+  protected get supportsSessionDelete(): boolean { return this.sessionDelete }
   protected get isStoppingTurn(): boolean { return this.stopping }
   protected get isExited(): boolean { return this.exited }
   protected get nextTurnIndex(): number { return this.turns + 1 }
@@ -1717,6 +1723,22 @@ export class AcpDriver implements ChatDriver {
   protected isChangingOptions(): boolean { return this.changing() }
   protected hasRequestInFlight(id: string | number): boolean { return this.requests.has(keyOf(id)) }
   protected currentOption(option: ChatOption): string | null { return this.current(option) }
+  protected mainRawConfigValue(category: string): string | null {
+    return this.config.find((entry) => entry.category === category)?.currentValue ?? null
+  }
+  protected dropInternalRequest(id: string | number): void {
+    this.requests.delete(keyOf(id))
+  }
+  protected pinSettledTurn(turnRef: string | null): void {
+    if (!turnRef) return
+    this.pinnedSettledTurns.set(turnRef, (this.pinnedSettledTurns.get(turnRef) ?? 0) + 1)
+  }
+  protected unpinSettledTurn(turnRef: string | null): void {
+    if (!turnRef) return
+    const next = (this.pinnedSettledTurns.get(turnRef) ?? 0) - 1
+    if (next <= 0) this.pinnedSettledTurns.delete(turnRef)
+    else this.pinnedSettledTurns.set(turnRef, next)
+  }
   protected isLiteralSlash(text: string, references: readonly ChatReference[] | undefined, literalSlashPrompt: boolean | undefined): boolean {
     return this.literal(text, references, literalSlashPrompt)
   }

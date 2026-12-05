@@ -681,6 +681,9 @@ describe('OpenCode over ACP', () => {
     const steerFrames = driver.due()
     for (const f of steerFrames) driver.apply({ dir: 'out', at: 22, frame: f })
     expect(steerFrames).toContainEqual({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'ses_judge_abandoned' } })
+    const delAbandonedEarly = steerFrames.map((f) => Request.safeParse(f)).find((r) => r.success && r.data.method === 'session/delete')?.data
+    expect(delAbandonedEarly).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_judge_abandoned' } })
+    receive(driver, { id: delAbandonedEarly!.id, result: {} }, 22)
     const contPrompt = steerFrames.map((f) => Request.safeParse(f)).find((r) => r.success && r.data.method === 'session/prompt')?.data
     expect(contPrompt).toBeDefined()
     // Cancel notification was consumed once and does NOT reappear on subsequent due() calls.
@@ -721,9 +724,7 @@ describe('OpenCode over ACP', () => {
     const unrelated = driver.send('普通无关问题')
     driver.apply({ dir: 'out', at: 32, frame: unrelated.logged, ref: 'unrelated-turn' })
     receive(driver, { id: judgeAbandoned!.id, result: { stopReason: 'cancelled', usage: { inputTokens: 60, outputTokens: 5 } } }, 33)
-    const [delAbandoned] = due(driver)
-    expect(delAbandoned).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_judge_abandoned' } })
-    receive(driver, { id: delAbandoned!.id, result: {} }, 34)
+    expect(driver.due()).toEqual([])
     receive(driver, { id: Request.parse(unrelated.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 9, outputTokens: 2 } } }, 35)
 
     // Unrelated turn has ONLY 9/2, while original goal turn absorbed the 60/5 from its abandoned judge (180+60=240, 35+5=40)!
@@ -748,6 +749,126 @@ describe('OpenCode over ACP', () => {
     const sentQueued = driver.send('参考这张截图', [fakeImg])
     expect(JSON.stringify(sentQueued.logged)).not.toContain(Buffer.from('png-bytes').toString('base64'))
     expect(JSON.stringify(sentQueued.wire)).toContain('Address the user message below while continuing toward the goal.')
+  })
+
+  it('rejects plan-only or model-unconfirmed forks, preserves same-batch steers, enforces maxRounds on text & image steers, attributes late USD cost, and keeps /compact verbatim during active /goal', () => {
+    const driver = opened(OPTIONS, { ...INITIALIZED, _meta: { steering: { supported: true } } })
+
+    // 1. Fork offering only 'plan' (without strictly read-only 'antumi-readonly') is rejected and deleted immediately.
+    const gPlan = driver.send('/goal test strict readonly')
+    driver.apply({ dir: 'out', at: 1, frame: gPlan.logged, ref: 'r-plan' })
+    receive(driver, { id: Request.parse(gPlan.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    const [fPlan] = due(driver)
+    receive(driver, {
+      id: fPlan!.id,
+      result: {
+        sessionId: 'ses_plan_only',
+        configOptions: [
+          { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }] },
+          { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'anthropic/claude-sonnet-5-5', options: [{ value: 'anthropic/claude-sonnet-5-5', name: 'Sonnet' }] }
+        ]
+      }
+    }, 3)
+    const [delPlan] = due(driver)
+    expect(delPlan).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_plan_only' } })
+    receive(driver, { id: delPlan!.id, result: {} }, 4)
+    expect(driver.activity()).toBe('idle')
+
+    // 2. Same-batch confirmation of two text round-steers keeps the first in continue and queues the second without overwriting.
+    const gBatch = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 5, frame: gBatch.logged, ref: 'r-batch' })
+    update(driver, { sessionUpdate: 'usage_update', used: 100, size: 200000, cost: { amount: 0.1, currency: 'USD' } })
+    receive(driver, { id: Request.parse(gBatch.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 20, outputTokens: 5 } } }, 6)
+    const [fBatch] = due(driver)
+    receive(driver, { id: fBatch!.id, result: { sessionId: 'ses_batch_judge', configOptions: config(undefined, 'antumi-readonly') } }, 7)
+    const [jBatch] = due(driver)
+
+    const st1 = driver.steer('第一条插话')
+    driver.apply({ dir: 'out', at: 8, frame: st1.logged, ref: 'st-1' })
+    const st2 = driver.steer('第二条插话')
+    driver.apply({ dir: 'out', at: 8, frame: st2.logged, ref: 'st-2' })
+    // Both authenticate confirmations arrive in the SAME batch before due() is pumped!
+    receive(driver, { id: Request.parse(st1.logged).id, result: {} }, 9)
+    receive(driver, { id: Request.parse(st2.logged).id, result: {} }, 9)
+
+    const batchOut = due(driver)
+    const batchPrompt = batchOut.find((f) => f.method === 'session/prompt')
+    expect(z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(batchPrompt!.params).prompt[0]?.text).toContain('第一条插话')
+    const delBatchJudge = batchOut.find((f) => f.method === 'session/delete')
+    expect(delBatchJudge).toMatchObject({ params: { sessionId: 'ses_batch_judge' } })
+    receive(driver, { id: delBatchJudge!.id, result: {} }, 10)
+
+    // Round-boundary /compact steer sends '/compact' starting at byte 0 (NOT wrapped in continuation text!).
+    receive(driver, { id: batchPrompt!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 15, outputTokens: 5 } } }, 11)
+    const [fCompact] = due(driver)
+    receive(driver, { id: fCompact!.id, result: { sessionId: 'ses_compact_fork', configOptions: config(undefined, 'antumi-readonly') } }, 12)
+    const compactSteer = driver.steer('/compact')
+    driver.apply({ dir: 'out', at: 13, frame: compactSteer.logged, ref: 'st-compact' })
+    receive(driver, { id: Request.parse(compactSteer.logged).id, result: {} }, 14)
+    const compactFrames = due(driver)
+    const delCompactFork = compactFrames.find((f) => f.method === 'session/delete')
+    receive(driver, { id: delCompactFork!.id, result: {} }, 15)
+    const compactPrompt = compactFrames.find((f) => f.method === 'session/prompt')
+    expect(compactPrompt).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_1', prompt: [{ type: 'text', text: '/compact' }] } })
+
+    // Strict image steer during review boundary is cleanly refused without queueing.
+    receive(driver, { id: compactPrompt!.id, result: { stopReason: 'end_turn' } }, 16)
+    const [fStrict] = due(driver)
+    receive(driver, { id: fStrict!.id, result: { sessionId: 'ses_strict_img', configOptions: config(undefined, 'antumi-readonly') } }, 17)
+    const fakeImg = { id: 'att_s', width: 8, height: 8, mime: 'image/png' as const, path: '/tmp/s.png', read: () => Buffer.from('img') }
+    const strictImg = driver.steer('严格带图插话', [fakeImg])
+    driver.apply({ dir: 'out', at: 18, frame: strictImg.logged, ref: 'strict-img-ref', images: [{ id: 'att_s', width: 8, height: 8 }], strict: true })
+    receive(driver, { id: Request.parse(strictImg.logged).id, result: {} }, 19)
+    const [delStrictFork] = due(driver)
+    receive(driver, { id: delStrictFork!.id, result: {} }, 20)
+    expect(items(driver, 'notice').some((n) => n.id === 'steer-refused:strict-img-ref')).toBe(true)
+
+    // Second same-batch steer ('第二条插话') was preserved in queue! Dequeue it and check late usage_update ($0.25) on r-batch!
+    expect(driver.queuedToSend()).toMatchObject({ text: '第二条插话', ref: 'st-2' })
+    driver.apply({ dir: 'queue', at: 21, ref: 'st-2', text: null })
+
+    // Idle /compact while goal is still active also sends '/compact' verbatim at byte 0!
+    const idleCompact = driver.send('/compact')
+    expect(Request.parse(idleCompact.wire)).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_1', prompt: [{ type: 'text', text: '/compact' }] } })
+
+    // Clear goal, run unrelated turn ($0.02, 5/1), while jBatch arrives late with usage_update ($0.25) + 40/8 tokens!
+    const clr = driver.send('/goal clear')
+    driver.apply({ dir: 'out', at: 22, frame: clr.logged, ref: 'clr-batch' })
+    receive(driver, { id: Request.parse(clr.logged).id, result: {} }, 23)
+
+    const unrel = driver.send('无关消息')
+    driver.apply({ dir: 'out', at: 24, frame: unrel.logged, ref: 'unrel-cost' })
+    receive(driver, {
+      method: 'session/update',
+      params: { sessionId: 'ses_batch_judge', update: { sessionUpdate: 'usage_update', used: 200, size: 200000, cost: { amount: 0.25, currency: 'USD' } } }
+    }, 25)
+    receive(driver, { id: jBatch!.id, result: { stopReason: 'cancelled', usage: { inputTokens: 40, outputTokens: 8 } } }, 25)
+    update(driver, { sessionUpdate: 'usage_update', used: 300, size: 200000, cost: { amount: 0.12, currency: 'USD' } })
+    receive(driver, { id: Request.parse(unrel.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 5, outputTokens: 1 } } }, 26)
+
+    expect(driver.items.get('turn:unrel-cost')).toMatchObject({ usage: { input: 5, output: 1 }, metering: { reportedCostUsd: 0.02 } })
+    expect(driver.items.get('turn:r-batch')).toMatchObject({ usage: { input: 75, output: 18 }, metering: { reportedCostUsd: 0.35 } })
+
+    // 3. Max-rounds (rounds === maxRounds) boundary pauses goal on image steer and sends queued user message as plain prompt (not Round 51).
+    driver.apply({
+      dir: 'driver',
+      at: 27,
+      state: { id: 'goal:max', objective: '触顶测试', status: 'paused', rounds: 0, maxRounds: 1, stalls: 0 }
+    })
+    const gMax = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 28, frame: gMax.logged, ref: 'r-max' })
+    receive(driver, { id: Request.parse(gMax.logged).id, result: { stopReason: 'end_turn' } }, 29)
+    const [fMax] = due(driver)
+    receive(driver, { id: fMax!.id, result: { sessionId: 'ses_max_fork', configOptions: config(undefined, 'antumi-readonly') } }, 30)
+    const maxImgSteer = driver.steer('第 1 轮上限后的带图消息', [fakeImg])
+    driver.apply({ dir: 'out', at: 31, frame: maxImgSteer.logged, ref: 'max-img-ref', images: [{ id: 'att_s', width: 8, height: 8 }] })
+    receive(driver, { id: Request.parse(maxImgSteer.logged).id, result: {} }, 32)
+    const [delMaxFork] = due(driver)
+    receive(driver, { id: delMaxFork!.id, result: {} }, 33)
+    expect(driver.activity()).toBe('idle')
+    expect(driver.queuedToSend()).toMatchObject({ text: '第 1 轮上限后的带图消息', ref: 'max-img-ref' })
+    const plainAfterMax = driver.send('第 1 轮上限后的带图消息', [fakeImg])
+    expect(JSON.stringify(plainAfterMax.wire)).not.toContain('Continuing autonomous /goal execution.')
   })
 })
 

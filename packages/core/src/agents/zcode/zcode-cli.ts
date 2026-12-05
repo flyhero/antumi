@@ -45,7 +45,7 @@ export function desktopRuntimes(platform: NodeJS.Platform, home = os.homedir(), 
         executable: path.posix.join(contents, 'MacOS', 'ZCode'),
         script: path.posix.join(resources, 'glm', 'zcode.cjs'),
         builtinProviders: path.posix.join(resources, 'config', 'provider', 'zcode-builtin.json'),
-        infoPlist: path.join(contents, 'Info.plist')
+        infoPlist: path.posix.join(contents, 'Info.plist')
       }
     })
   }

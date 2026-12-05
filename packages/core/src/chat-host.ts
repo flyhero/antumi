@@ -511,6 +511,20 @@ export class ChatHost {
     const sent = this.dispatch(live, live.driver.steer(text, files, references, literalSlashPrompt), ref, images, references, true, deliveryAttempt, literalSlashPrompt)
     this.flush(live)
     await sent
+    // A successful pipe write can precede a refusal. The sender still holds the images.
+    if (images.length) await this.waitForSteer(live, ref)
+  }
+
+  private async waitForSteer(live: Live, ref: string): Promise<void> {
+    const until = Date.now() + STEER_TIMING.answerMs
+    const { items } = live.driver
+    while (true) {
+      const refused = items.get(`steer-refused:${ref}`)
+      if (refused?.kind === 'notice') throw new Rejection('chat-no-steer', refused.text)
+      if (items.get(`u:${ref}`)) return
+      if (this.lives.get(live.sessionId) !== live || Date.now() >= until) throw new Rejection('delivery-uncertain')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
   }
 
   // Whether a message sent into a turn for it alone may still change which turn is the last: the

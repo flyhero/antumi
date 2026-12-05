@@ -18,6 +18,15 @@ export function useComposerImages(initial: readonly ChatImage[] = []) {
 
 export function useImageUploads(images: ChatImage[], setImages: Dispatch<SetStateAction<ChatImage[]>>) {
   const [uploading, setUploading] = useState(0)
+  return { images, uploading, ...composerImageInput(images, setImages, uploading, setUploading) }
+}
+
+export function composerImageInput(
+  images: readonly ChatImage[],
+  setImages: (update: (current: readonly ChatImage[]) => ChatImage[]) => void,
+  uploading: number,
+  setUploading: (update: (current: number) => number) => void
+) {
   const add = async (files: File[]) => {
     if (images.length + uploading >= MAX_CHAT_IMAGES) {
       useCore.setState({ error: t('ChatImages.upToImagesPerMessage', { MAX_CHAT_IMAGES: MAX_CHAT_IMAGES }) })
@@ -60,7 +69,7 @@ export function useImageUploads(images: ChatImage[], setImages: Dispatch<SetStat
       }
     }
   }
-  return { images, uploading, add, remove, handlers }
+  return { add, remove, handlers }
 }
 
 // The ＋ at the start of the row under the input: a menu of what can go into the message; the

@@ -733,6 +733,42 @@ describe('ChatHost', () => {
     beforeEach(() => { STEER_TIMING.settleMs = 40; STEER_TIMING.answerMs = 80 })
     afterEach(() => { Object.assign(STEER_TIMING, timing) })
 
+    it.each(['accepted', 'refused', 'unknown'])('waits for a Codex image steer to be %s', async (outcome) => {
+      const stage: ChatStage = { ...STAGE, agent: 'codex' }
+      const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+      daemon.deliver = (event) => {
+        if (event.event === 'data') host.handleData(event.sessionId, event.offset, event.data)
+      }
+      const { sessionId } = await daemon.request('spawnPipe', { command: 'codex', args: [], cwd: '/work/repo', env: {} })
+      await host.open(stage, sessionId, 0, false)
+      daemon.emit(sessionId, { id: 'antumi-init', result: {} })
+      await flushMicrotasks()
+      daemon.emit(sessionId, { id: 'antumi-thread', result: { thread: { id: 'thread-1' } } })
+      await flushMicrotasks()
+      await host.send(stage.conversationId, 'first')
+      daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } })
+
+      const image = await attachments.put(pngBytes(4, 3))
+      const pending = host.steerInto(stage.conversationId, '', [image], 'screenshot')
+      const settled = vi.fn()
+      void pending.then(settled, settled)
+      await flushMicrotasks()
+      expect(settled).not.toHaveBeenCalled()
+      expect(daemon.written(sessionId).at(-1)).toMatchObject({
+        id: 'antumi-steer-1', method: 'turn/steer', params: { input: [{ type: 'localImage' }], expectedTurnId: 'turn-1' }
+      })
+      if (outcome === 'accepted') {
+        daemon.emit(sessionId, { id: 'antumi-steer-1', result: { turnId: 'turn-1' } })
+        await expect(pending).resolves.toBeUndefined()
+        expect(host.items(stage).find((item) => item.id === 'u:screenshot')).toMatchObject({ kind: 'user', text: '', images: [{ id: image.id }] })
+      } else {
+        if (outcome === 'refused') daemon.emit(sessionId, { id: 'antumi-steer-1', error: { code: -32600, message: 'no active turn to steer' } })
+        await expect(pending).rejects.toMatchObject({ reason: outcome === 'refused' ? 'chat-no-steer' : 'delivery-uncertain' })
+        expect(host.items(stage).find((item) => item.id === 'u:screenshot')).toBeUndefined()
+        expect(host.items(stage).find((item) => item.kind === 'state')).toMatchObject({ queue: [] })
+      }
+    })
+
     it('goes into the turn under way, which stays the same one', async () => {
       const { host, sessionId } = await started()
       daemon.reply = () => {}

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readdir, mkdir, copyFile, cp, rm, lstat, rmdir, unlink, constants } from 'node:fs/promises'
+import { readdir, mkdir, copyFile, cp, rename, rm, lstat, rmdir, unlink, constants } from 'node:fs/promises'
 import path from 'node:path'
 import { linkShared } from '../../agent-account-home'
 import type { AccountSupport } from '../agent-adapter'
@@ -37,7 +37,11 @@ async function isDirectory(target: string): Promise<boolean> {
   return Boolean(info && info.isDirectory() && !info.isSymbolicLink())
 }
 
-async function archiveCompatCompanions(sourceDir: string, compatDir: string): Promise<void> {
+async function archiveCompatCompanions(
+  sourceDir: string,
+  compatDir: string,
+  options: { includePrivateConversations?: boolean } = {}
+): Promise<void> {
   if (!await isDirectory(sourceDir)) return
   const summaryFile = path.join(sourceDir, 'conversation_summaries.db')
   const hasSummary = await lstat(summaryFile).then((info) => info.isFile(), (error: NodeJS.ErrnoException) => {
@@ -47,8 +51,38 @@ async function archiveCompatCompanions(sourceDir: string, compatDir: string): Pr
   if (hasSummary) {
     await mkdir(compatDir, { recursive: true, mode: 0o700 })
     const targetSummary = path.join(compatDir, 'conversation_summaries.db')
-    await rm(targetSummary, { force: true })
-    await snapshotSqliteDbToTemp(summaryFile, targetSummary)
+    const tempSummary = path.join(compatDir, `conversation_summaries.${randomUUID()}.tmp`)
+    try {
+      await snapshotSqliteDbToTemp(summaryFile, tempSummary)
+      await rename(tempSummary, targetSummary)
+    } finally {
+      await rm(tempSummary, { force: true }).catch(() => {})
+    }
+  }
+
+  // Archive private non-symlinked managed-acp conversation DBs (consolidating WAL frames) when pre-remove sync is incomplete.
+  if (options.includePrivateConversations) {
+    const convDir = path.join(sourceDir, 'conversations')
+    if (await isDirectory(convDir)) {
+      const convEntries = await readdir(convDir, { withFileTypes: true })
+      const dbs = convEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.db'))
+      if (dbs.length > 0) {
+        const targetConvDir = path.join(compatDir, 'conversations')
+        await mkdir(targetConvDir, { recursive: true, mode: 0o700 })
+        for (const entry of dbs) {
+          const srcDb = path.join(convDir, entry.name)
+          const dstDb = path.join(targetConvDir, entry.name)
+          const tempDb = path.join(targetConvDir, `${entry.name}.${randomUUID()}.tmp`)
+          try {
+            await snapshotSqliteDbToTemp(srcDb, tempDb)
+            await rename(tempDb, dstDb)
+          } catch {
+            await rm(tempDb, { force: true }).catch(() => {})
+            await copyFile(srcDb, dstDb)
+          }
+        }
+      }
+    }
   }
 
   const annDir = path.join(sourceDir, 'annotations')
@@ -88,7 +122,7 @@ async function beforeRemove(home: string): Promise<void> {
   const destination = path.join(defaultGeminiHome(), 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
   if (!syncStatus.complete) {
     await archiveCompatCompanions(cliDir, path.join(destination, '.compat'))
-    await archiveCompatCompanions(managedDir, path.join(destination, '.compat-managed'))
+    await archiveCompatCompanions(managedDir, path.join(destination, '.compat-managed'), { includePrivateConversations: true })
   }
   const files = (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return []

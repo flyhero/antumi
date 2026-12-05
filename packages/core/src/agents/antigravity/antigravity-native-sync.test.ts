@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -1084,4 +1084,164 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       checkWalTitle.close()
     }
   }, 15_000)
+
+  it('invalidates summary ownership on identical native re-insert via SQLite triggers, preserves pendingSummaryToken on read failure, compares title sources independently, rejects invalid UTF-8 usage IDs, archives private managed-acp DBs, and avoids caching failed child scans', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-a')
+    const accountB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-b')
+    await antigravityAccounts.prepare(accountA)
+    await antigravityAccounts.prepare(accountB)
+    const srcA = backendDataDir('agy-cli', accountA)
+    const sumDbFile = path.join(nativeDir, 'conversation_summaries.db')
+
+    // 1a. Native AGY deletes and re-inserts the EXACT SAME summary row -> SQLite triggers clear _antumi_summary_owners so removal preserves it!
+    const triggerGuardId = 'summary-trigger-reinsert'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${triggerGuardId}.db`), { prompt: 'Trigger guard', genMeta: 'tg1', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: triggerGuardId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    const nativeConn = new DatabaseSync(sumDbFile)
+    const savedRow = nativeConn.prepare('SELECT * FROM conversation_summaries WHERE conversation_id = ?').get(triggerGuardId)
+    expect(savedRow).toBeDefined()
+    nativeConn.prepare('DELETE FROM conversation_summaries WHERE conversation_id = ?').run(triggerGuardId)
+    const savedEntries = Object.entries(savedRow!)
+    const cols = savedEntries.map(([c]) => c)
+    const vals = savedEntries.map(([, v]) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint' || v instanceof Uint8Array ? v : null))
+    nativeConn
+      .prepare(`INSERT INTO conversation_summaries (${cols.map((c) => `"${c}"`).join(',')}) VALUES (${cols.map(() => '?').join(',')})`)
+      .run(...vals)
+    nativeConn.close()
+
+    await removeSyncedAntigravitySession(triggerGuardId, 'agy-cli', accountA)
+    const verifyTriggerRow = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifyTriggerRow.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(triggerGuardId)).toEqual({
+        title: 'Trigger guard'
+      })
+    } finally {
+      verifyTriggerRow.close()
+    }
+
+    // 1b. Unreadable conversation_summaries.db preserves original pendingSummaryToken 'P' without overwriting it with 'Q'!
+    const preserveTokId = 'preserve-pending-sum-tok'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${preserveTokId}.db`), { prompt: 'Preserve token', genMeta: 'pt1', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: preserveTokId, backend: 'agy-cli', home: accountA, cwd: root })
+    const mfTok = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    mfTok.sessions[preserveTokId].pendingSummaryToken = 'token-P'
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(mfTok))
+
+    const realSumBytes = await readFile(sumDbFile)
+    await writeFile(sumDbFile, 'not-a-sqlite-db')
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${preserveTokId}.db`), { prompt: 'Preserve token v2', genMeta: 'pt2', cwd: root })
+    await expect(syncAntigravitySessionToNative({ sessionId: preserveTokId, backend: 'agy-cli', home: accountA, cwd: root })).rejects.toThrow()
+    expect(JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8')).sessions[preserveTokId]?.pendingSummaryToken).toBe('token-P')
+    await writeFile(sumDbFile, realSumBytes)
+
+    // 2. Independent title mtime: newer transcript (t=300) does not block title upgrade (100 -> 200), and fresher annotation (250) beats stale row (100)!
+    const indepTitleId = 'managed-indep-title'
+    const sumA = new DatabaseSync(path.join(backendDataDir('managed-acp', accountA), 'conversation_summaries.db'))
+    sumA.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL, last_modified_time datetime NOT NULL, workspace_uris text NOT NULL DEFAULT "[]", last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z")`)
+    sumA.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time) VALUES (?, ?, ?, ?)').run(indepTitleId, 'Title At 100', 'P100', '2026-12-05T01:00:00Z')
+    sumA.close()
+
+    const sharedIndepDb = path.join(backendDataDir('managed-acp', accountA), 'conversations', `${indepTitleId}.db`)
+    const okUsage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 10), protoField(11, 'resp_indep_ok')])))
+    await createTrajectoryDb(sharedIndepDb, { prompt: 'Indep prompt', cwd: root })
+    const iw = new DatabaseSync(sharedIndepDb)
+    iw.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, okUsage, okUsage.length)
+    iw.close()
+    const t100 = Date.parse('2026-12-05T01:00:00Z') / 1000
+    await utimes(sharedIndepDb, t100, t100)
+
+    const logsA = path.join(backendDataDir('managed-acp', accountA), 'brain', indepTitleId, '.system_generated', 'logs')
+    await mkdir(logsA, { recursive: true })
+    const trA = path.join(logsA, 'transcript.jsonl')
+    await writeFile(trA, '{"turn":1}\n')
+    const t300 = Date.parse('2026-12-05T03:00:00Z') / 1000
+    await utimes(trA, t300, t300)
+    await syncAntigravitySessionToNative({ sessionId: indepTitleId, backend: 'managed-acp', home: accountA, cwd: root })
+
+    // Account B now updates title to t=200 (200 > 100, though < transcript 300): title MUST advance to 'Title At 200'!
+    const sumB = new DatabaseSync(path.join(backendDataDir('managed-acp', accountB), 'conversation_summaries.db'))
+    sumB.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL, last_modified_time datetime NOT NULL, workspace_uris text NOT NULL DEFAULT "[]", last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z")`)
+    sumB.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time) VALUES (?, ?, ?, ?)').run(indepTitleId, 'Title At 200', 'P200', '2026-12-05T02:00:00Z')
+    sumB.close()
+    await syncAntigravitySessionToNative({ sessionId: indepTitleId, backend: 'managed-acp', home: accountB, cwd: root })
+
+    // Next, Account A gets a fresher annotation at t=250 while its summary row is still stale at t=100: annotation 'Ann At 250' wins over 'Title At 100'!
+    const annDirA = path.join(backendDataDir('managed-acp', accountA), 'annotations')
+    await mkdir(annDirA, { recursive: true })
+    const annFileA = path.join(annDirA, `${indepTitleId}.pbtxt`)
+    await writeFile(annFileA, 'title: "Ann At 250"\n')
+    const t250 = Date.parse('2026-12-05T02:30:00Z') / 1000
+    await utimes(annFileA, t250, t250)
+    await syncAntigravitySessionToNative({ sessionId: indepTitleId, backend: 'managed-acp', home: accountA, cwd: root })
+
+    const checkIndep = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(checkIndep.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(indepTitleId)).toEqual({
+        title: 'Ann At 250'
+      })
+    } finally {
+      checkIndep.close()
+    }
+
+    // 3. Invalid UTF-8 bytes in response_id ([0xff, 0xfe]) are rejected so ccusage never double-counts!
+    const badUtf8Id = 'managed-bad-utf8-id'
+    const badUtf8Usage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 42), protoField(11, Buffer.from([0xff, 0xfe]))])))
+    const badUtf8Db = path.join(backendDataDir('managed-acp'), 'conversations', `${badUtf8Id}.db`)
+    await createTrajectoryDb(badUtf8Db, { prompt: 'Bad UTF-8 ID', cwd: root })
+    const buw = new DatabaseSync(badUtf8Db)
+    buw.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, badUtf8Usage, badUtf8Usage.length)
+    buw.close()
+    await syncAntigravitySessionToNative({ sessionId: badUtf8Id, backend: 'managed-acp', cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${badUtf8Id}.db`)
+
+    // 4. Private non-symlinked managed-acp DBs survive failed pre-remove sync via .compat-managed/conversations!
+    const privAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'priv-managed')
+    await antigravityAccounts.prepare(privAcct)
+    const privManagedConv = path.join(privAcct, 'antigravity-acp', 'conversations')
+    await (process.platform === 'win32' ? rmdir(privManagedConv) : rm(privManagedConv, { recursive: true, force: true }))
+    await mkdir(privManagedConv, { recursive: true })
+    const privSessionId = 'private-managed-001'
+    await createTrajectoryDb(path.join(privManagedConv, `${privSessionId}.db`), { prompt: 'Private managed session', cwd: root })
+
+    const savedMf2 = await readFile(nativeSyncManifestFile(), 'utf8')
+    await rm(nativeSyncManifestFile(), { force: true })
+    await mkdir(nativeSyncManifestFile(), { recursive: true })
+    await writeFile(path.join(nativeSyncManifestFile(), 'blocker'), 'x')
+    const spy2 = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await antigravityAccounts.beforeRemove?.(privAcct)
+    spy2.mockRestore()
+    await rm(privAcct, { recursive: true, force: true })
+    await rm(nativeSyncManifestFile(), { recursive: true, force: true })
+    await writeFile(nativeSyncManifestFile(), savedMf2)
+
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${privSessionId}.db`)
+
+    // 5. Transient child DB corruption does NOT cache empty childIds, and cached synced prefixes never starve deeper unsynced descendants!
+    const deepChain = ['chain-0', 'chain-1', 'chain-2', 'chain-3-leaf']
+    for (let i = 0; i < deepChain.length; i++) {
+      const nextRef = deepChain[i + 1] ? ` [next](conversation://${deepChain[i + 1]})` : ''
+      await createTrajectoryDb(path.join(srcA, 'conversations', `${deepChain[i]}.db`), {
+        prompt: `Node ${i}${nextRef}`,
+        cwd: root
+      })
+    }
+    // Temporarily corrupt chain-2.db while syncing first batch (cap = 2 -> syncs chain-0, chain-1, and scans chain-2 if reached).
+    const chain2Path = path.join(srcA, 'conversations', 'chain-2.db')
+    const chain2Bytes = await readFile(chain2Path)
+    await syncAntigravitySessionToNative({ sessionId: 'chain-0', backend: 'agy-cli', home: accountA, cwd: root, hooks: { maxRelatedSessions: 2 } })
+    await writeFile(chain2Path, 'corrupt-sqlite-bytes')
+    const chain2Stat = await lstat(chain2Path)
+    await expect(
+      syncAntigravitySessionToNative({ sessionId: 'chain-0', backend: 'agy-cli', home: accountA, cwd: root, hooks: { maxRelatedSessions: 2 } })
+    ).rejects.toThrow()
+    // Restore chain-2.db with same mtime if needed -> because failed scan was NOT cached, chain-3-leaf is discovered and synced!
+    await writeFile(chain2Path, chain2Bytes)
+    await utimes(chain2Path, chain2Stat.mtimeMs / 1000, chain2Stat.mtimeMs / 1000)
+    await syncAntigravitySessionToNative({ sessionId: 'chain-0', backend: 'agy-cli', home: accountA, cwd: root, hooks: { maxRelatedSessions: 2 } })
+    await syncAntigravitySessionToNative({ sessionId: 'chain-0', backend: 'agy-cli', home: accountA, cwd: root, hooks: { maxRelatedSessions: 2 } })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain('chain-3-leaf.db')
+  }, 20_000)
 })

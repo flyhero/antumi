@@ -29,6 +29,7 @@ import {
 
 export const OPENCODE_MODES = opencodeDialect.modes
 export const OPENCODE_GOAL_META = 'antumi/opencodeGoal'
+export const OPENCODE_REPLAY_EVIDENCE_META = 'antumi/opencodeReplayEvidence'
 
 const INTERNAL_PREFIX = 'opencode-goal-'
 const GOAL_CHECKING = '正在检查目标完成情况'
@@ -142,11 +143,13 @@ export class OpenCodeAcp extends AcpDriver {
   private preserveStallsNextReview = false
   private forkDeleteBroken = false
   private goalSeq = 0
-  private readonly cleanupForks = new Map<string, { forkSessionId: string; attempts: number; sentAt: number | null }>()
-  private readonly pendingReviewCreates = new Map<string, { sentAt: number | null }>()
-  private readonly abandonedJudges = new Map<string, { forkSessionId: string; turnRef: string | null }>()
+  private readonly cleanupForks = new Map<string, { forkSessionId: string; attempts: number; sentAt: number | null; enqueuedAt: number | null }>()
+  private readonly pendingReviewCreates = new Map<string, { sentAt: number | null; turnRef: string | null }>()
+  private readonly timedOutReviewCreates = new Set<string>()
+  private readonly abandonedJudges = new Map<string, { forkSessionId: string; turnRef: string | null; cleanupSettledAt: number | null }>()
   private readonly forkCosts = new Map<string, { turnRef: string | null; accountedUsd: number }>()
   private readonly replayedChunks: Array<{ role: 'User' | 'Assistant' | 'Tool'; key?: string; text: string; tool?: ReplayToolState }> = []
+  private persistedReplayEvidence: string | undefined = undefined
 
   constructor(stageId: string, options: ChatStageOptions) {
     super(opencodeDialect, stageId, options)
@@ -157,7 +160,7 @@ export class OpenCodeAcp extends AcpDriver {
     if (!this.goal) return undefined
     const priorEvidence = snapshotPriorGoalEvidence(
       this.items.list(),
-      this.goal.priorEvidence ?? this.formatSessionReplayEvidence()
+      this.goal.priorEvidence ?? this.sessionReplayEvidence()
     )
     const base = {
       ...this.goal,
@@ -178,6 +181,16 @@ export class OpenCodeAcp extends AcpDriver {
       }
       return
     }
+    if (record.dir === 'in') {
+      const persisted = z.looseObject({
+        id: z.union([z.literal('opencode-session'), z.literal('opencode-session-load')]),
+        _meta: z.looseObject({
+          [OPENCODE_REPLAY_EVIDENCE_META]: z.string().max(40_256).optional()
+        }).optional()
+      }).safeParse(record.frame)
+      const savedEvidence = persisted.data?._meta?.[OPENCODE_REPLAY_EVIDENCE_META]
+      if (savedEvidence) this.persistedReplayEvidence = savedEvidence
+    }
     if ('at' in record && typeof record.at === 'number' && record.dir !== 'exit') {
       this.expireUnresponsiveInternals(record.at)
     }
@@ -189,7 +202,12 @@ export class OpenCodeAcp extends AcpDriver {
       this.forkDeleteBroken = false
       this.cleanupForks.clear()
       this.pendingReviewCreates.clear()
+      for (const timedOutId of this.timedOutReviewCreates) {
+        this.dropInternalRequest(timedOutId)
+      }
+      this.timedOutReviewCreates.clear()
       this.replayedChunks.length = 0
+      this.persistedReplayEvidence = undefined
       for (const abandoned of this.abandonedJudges.values()) {
         this.unpinSettledTurn(abandoned.turnRef)
       }
@@ -206,12 +224,33 @@ export class OpenCodeAcp extends AcpDriver {
     super.apply(record)
   }
 
+  override logged(frame: unknown): unknown | null {
+    const kept = super.logged(frame)
+    if (kept === null || typeof kept !== 'object') return kept
+    const opened = z.looseObject({
+      id: z.union([z.literal('opencode-session'), z.literal('opencode-session-load')]),
+      result: z.unknown(),
+      _meta: z.record(z.string(), z.unknown()).optional()
+    }).safeParse(kept)
+    if (!opened.success || 'error' in kept) return kept
+    const replayEvidence = this.formatSessionReplayEvidence()
+    if (!replayEvidence) return kept
+    return {
+      ...kept,
+      _meta: {
+        ...opened.data._meta,
+        [OPENCODE_REPLAY_EVIDENCE_META]: replayEvidence
+      }
+    }
+  }
+
   nextWakeAt(): number | null {
     if (this.isExited) return null
     let earliest: number | null = null
     for (const entry of this.cleanupForks.values()) {
-      if (entry.sentAt !== null) {
-        const due = entry.sentAt + DELETE_TIMEOUT_MS
+      const startedAt = entry.sentAt ?? entry.enqueuedAt
+      if (startedAt !== null) {
+        const due = startedAt + DELETE_TIMEOUT_MS
         earliest = earliest === null ? due : Math.min(earliest, due)
       }
     }
@@ -269,7 +308,7 @@ export class OpenCodeAcp extends AcpDriver {
       if (!this.hasRequestInFlight(step.requestId)) {
         const evidence = formatGoalConversationEvidence(
           this.items.list(),
-          this.goal.priorEvidence ?? this.formatSessionReplayEvidence()
+          this.goal.priorEvidence ?? this.sessionReplayEvidence()
         )
         extra.push(rpc(step.requestId, 'session/prompt', { sessionId: step.forkSessionId, prompt: [{ type: 'text', text: buildGoalJudgePrompt(this.goal.objective, evidence) }] }))
       }
@@ -888,7 +927,7 @@ export class OpenCodeAcp extends AcpDriver {
   protected override onInternalRequestSent(frame: { id?: string | number; method?: string }, at: number): void {
     const id = frame.id !== undefined ? String(frame.id) : ''
     if (id.startsWith(`${INTERNAL_PREFIX}fork-`)) {
-      this.pendingReviewCreates.set(id, { sentAt: at })
+      this.pendingReviewCreates.set(id, { sentAt: at, turnRef: this.activeTurnRef() })
       return
     }
     if (id.startsWith(`${INTERNAL_PREFIX}delete-`)) {
@@ -974,10 +1013,10 @@ export class OpenCodeAcp extends AcpDriver {
       this.goal = { ...this.goal, rounds: this.goal.rounds + 1 }
     }
 
-    // Yield at the current round boundary when a queued /goal command (such as a replacement /goal <objective>)
-    // is waiting in ChatQueue so ChatHost.pump() dispatches queued items immediately instead of running more rounds of the old goal.
+    // Yield at the current round boundary when a replacing or stopping /goal command (start/pause/clear)
+    // is waiting in ChatQueue so ChatHost.pump() dispatches queued items instead of running more rounds of the old goal.
     const queuedGoal = this.inspectQueuedGoalCommands()
-    if (queuedGoal.hasAny) {
+    if (queuedGoal.hasReplacingOrStopping) {
       this.preserveStallsNextReview = false
       if (queuedGoal.firstIsReplacingOrStopping) {
         this.goal = { ...this.goal, status: 'paused', reason: '等待执行排队中的 /goal 命令' }
@@ -1012,6 +1051,7 @@ export class OpenCodeAcp extends AcpDriver {
       this.cleanupForks.delete(id)
       if (!entry) return
       if (!frame.error || isMissingSessionError(frame.error)) {
+        this.markAbandonedJudgeCleanupSettled(entry.forkSessionId, at)
         this.releaseForkCostIfIdle(entry.forkSessionId)
         return
       }
@@ -1020,6 +1060,7 @@ export class OpenCodeAcp extends AcpDriver {
         return
       }
       this.forkDeleteBroken = true
+      this.releaseAbandonedJudgesForFork(entry.forkSessionId)
       this.releaseForkCostIfIdle(entry.forkSessionId)
       this.items.notice('warning', `未能清理审查分支会话（${entry.forkSessionId}）：${frame.error.message}，后续将暂停分支自动审查`, at)
       if (this.goalStep?.phase === 'fork' && !this.hasRequestInFlight(this.goalStep.requestId) && this.hasOpenTurn()) {
@@ -1040,11 +1081,12 @@ export class OpenCodeAcp extends AcpDriver {
     const step = this.goalStep
     if (id.startsWith(`${INTERNAL_PREFIX}fork-`)) {
       this.pendingReviewCreates.delete(id)
-      // Extract sessionId independently of configOptions so malformed fork payloads are still deleted.
+      const timedOut = this.timedOutReviewCreates.delete(id)
+      // Extract sessionId independently of configOptions so malformed or late timed-out fork payloads are still deleted.
       const forkSessionId = !frame.error ? ForkSessionIdOnly.safeParse(frame.result ?? {}).data?.sessionId : undefined
-      if (!step || step.phase !== 'fork' || step.requestId !== id || !this.hasOpenTurn() || this.isStoppingTurn || !this.goal || this.goal.status !== 'active') {
+      if (timedOut || !step || step.phase !== 'fork' || step.requestId !== id || !this.hasOpenTurn() || this.isStoppingTurn || !this.goal || this.goal.status !== 'active') {
         if (forkSessionId) this.enqueueForkDelete(forkSessionId, 1, at)
-        if (step?.phase === 'fork' && step.requestId === id) {
+        if (!timedOut && step?.phase === 'fork' && step.requestId === id) {
           this.goalStep = null
           this.clearGoalActivity()
           if (this.hasOpenTurn()) {
@@ -1310,7 +1352,8 @@ export class OpenCodeAcp extends AcpDriver {
     }
     this.abandonedJudges.set(step.requestId, {
       forkSessionId: step.forkSessionId,
-      turnRef
+      turnRef,
+      cleanupSettledAt: null
     })
     if (sendCancelFrame) {
       this.queueWireFrame(`cancel:${step.forkSessionId}`, {
@@ -1346,17 +1389,16 @@ export class OpenCodeAcp extends AcpDriver {
     this.goalStep = null
   }
 
-  private inspectQueuedGoalCommands(): { hasAny: boolean; firstIsReplacingOrStopping: boolean } {
+  private inspectQueuedGoalCommands(): { hasReplacingOrStopping: boolean; firstIsReplacingOrStopping: boolean } {
     const activeEntries = this.queuedMessages().filter((entry) => !entry.held)
-    if (activeEntries.length === 0) return { hasAny: false, firstIsReplacingOrStopping: false }
-    const parseEntry = (entry: (typeof activeEntries)[number]) =>
-      parseOpenCodeGoalCommand(entry.text, this.isLiteralSlash(entry.text, entry.references, entry.literalSlashPrompt))
-    const firstCmd = parseEntry(activeEntries[0]!)
-    const hasAny = firstCmd !== null || activeEntries.slice(1).some((entry) => parseEntry(entry) !== null)
-    const firstIsReplacingOrStopping = Boolean(
-      firstCmd && (firstCmd.kind === 'start' || firstCmd.kind === 'clear' || firstCmd.kind === 'pause')
-    )
-    return { hasAny, firstIsReplacingOrStopping }
+    if (activeEntries.length === 0) return { hasReplacingOrStopping: false, firstIsReplacingOrStopping: false }
+    const isReplacingOrStopping = (entry: (typeof activeEntries)[number]): boolean => {
+      const cmd = parseOpenCodeGoalCommand(entry.text, this.isLiteralSlash(entry.text, entry.references, entry.literalSlashPrompt))
+      return Boolean(cmd && (cmd.kind === 'start' || cmd.kind === 'clear' || cmd.kind === 'pause'))
+    }
+    const firstIsReplacingOrStopping = isReplacingOrStopping(activeEntries[0]!)
+    const hasReplacingOrStopping = firstIsReplacingOrStopping || activeEntries.slice(1).some((entry) => isReplacingOrStopping(entry))
+    return { hasReplacingOrStopping, firstIsReplacingOrStopping }
   }
 
   private nextInternalId(kind: string): string {
@@ -1382,13 +1424,56 @@ export class OpenCodeAcp extends AcpDriver {
     return entries.length > 0 ? boundEvidenceEntries(entries, 40_000) : undefined
   }
 
+  private sessionReplayEvidence(): string | undefined {
+    return this.formatSessionReplayEvidence() ?? this.persistedReplayEvidence
+  }
+
+  private rememberTimedOutReviewCreate(requestId: string): void {
+    while (this.timedOutReviewCreates.size >= MAX_PENDING_CLEANUPS) {
+      const oldest = this.timedOutReviewCreates.values().next().value
+      if (!oldest) break
+      this.timedOutReviewCreates.delete(oldest)
+      this.dropInternalRequest(oldest)
+    }
+    this.timedOutReviewCreates.add(requestId)
+  }
+
+  private markAbandonedJudgeCleanupSettled(forkSessionId: string, at: number): void {
+    for (const entry of this.abandonedJudges.values()) {
+      if (entry.forkSessionId === forkSessionId && entry.cleanupSettledAt === null) {
+        entry.cleanupSettledAt = at
+      }
+    }
+  }
+
+  private releaseAbandonedJudgesForFork(forkSessionId: string): void {
+    for (const [requestId, entry] of [...this.abandonedJudges.entries()]) {
+      if (entry.forkSessionId === forkSessionId) {
+        this.abandonedJudges.delete(requestId)
+        this.unpinSettledTurn(entry.turnRef)
+        this.dropInternalRequest(requestId)
+      }
+    }
+  }
+
   private expireUnresponsiveInternals(at: number): void {
+    for (const [requestId, entry] of [...this.abandonedJudges.entries()]) {
+      if (entry.cleanupSettledAt !== null && at - entry.cleanupSettledAt >= DELETE_TIMEOUT_MS) {
+        this.abandonedJudges.delete(requestId)
+        this.unpinSettledTurn(entry.turnRef)
+        this.dropInternalRequest(requestId)
+        this.releaseForkCostIfIdle(entry.forkSessionId)
+      }
+    }
     if (this.cleanupForks.size === 0 && this.pendingReviewCreates.size === 0) return
     let timedOut = false
+    let activeForkCreateTimedOut = false
     for (const [requestId, entry] of [...this.cleanupForks.entries()]) {
-      if (entry.sentAt !== null && at - entry.sentAt >= DELETE_TIMEOUT_MS) {
+      const startedAt = entry.sentAt ?? entry.enqueuedAt
+      if (startedAt !== null && at - startedAt >= DELETE_TIMEOUT_MS) {
         this.cleanupForks.delete(requestId)
         this.dropInternalRequest(requestId)
+        this.releaseAbandonedJudgesForFork(entry.forkSessionId)
         this.releaseForkCostIfIdle(entry.forkSessionId)
         timedOut = true
       }
@@ -1396,9 +1481,16 @@ export class OpenCodeAcp extends AcpDriver {
     for (const [requestId, entry] of [...this.pendingReviewCreates.entries()]) {
       if (entry.sentAt !== null && at - entry.sentAt >= DELETE_TIMEOUT_MS) {
         this.pendingReviewCreates.delete(requestId)
-        this.dropInternalRequest(requestId)
-        if (this.goalStep?.phase === 'fork' && this.goalStep.requestId === requestId) {
+        // Keep requestId in AcpDriver.requests so a late session/new response can still extract sessionId and delete it.
+        this.rememberTimedOutReviewCreate(requestId)
+        if (
+          this.goalStep?.phase === 'fork' &&
+          this.goalStep.requestId === requestId &&
+          entry.turnRef !== null &&
+          entry.turnRef === this.activeTurnRef()
+        ) {
           this.goalStep = null
+          activeForkCreateTimedOut = true
         }
         timedOut = true
       }
@@ -1411,23 +1503,33 @@ export class OpenCodeAcp extends AcpDriver {
       level: 'warning',
       text: CLEANUP_TIMEOUT_NOTICE_TEXT
     }, at)
-    if (this.goalStep === null && this.goal?.status === 'active' && this.hasOpenTurn()) {
+    if (activeForkCreateTimedOut && this.hasOpenTurn()) {
       this.pauseAndFinishGoal('warning', '目标已暂停：创建审查分支超时无响应，可发送 /goal resume 继续', at)
-    } else if (this.goalStep?.phase === 'fork' && !this.hasRequestInFlight(this.goalStep.requestId) && this.hasOpenTurn()) {
+    } else if (
+      this.goalStep?.phase === 'fork' &&
+      !this.hasRequestInFlight(this.goalStep.requestId) &&
+      this.pendingReviewCreates.size === 0 &&
+      this.hasOpenTurn()
+    ) {
       this.pauseAndFinishGoal('warning', '目标已暂停：上一审查分支清理超时无响应，可发送 /goal resume 继续', at)
     }
   }
 
-  private enqueueForkDelete(forkSessionId: string, attempts = 1, at = 0): void {
+  private enqueueForkDelete(forkSessionId: string, attempts = 1, at: number | null = null): void {
     if (this.cleanupForks.size >= MAX_PENDING_CLEANUPS) {
       if (!this.forkDeleteBroken) {
         this.forkDeleteBroken = true
-        if (at > 0) {
+        if (at !== null && at > 0) {
           this.items.notice('warning', '待清理审查分支会话数量已达上限，后续将暂停分支自动审查', at)
         }
       }
     }
-    this.cleanupForks.set(this.nextInternalId('delete'), { forkSessionId, attempts, sentAt: null })
+    this.cleanupForks.set(this.nextInternalId('delete'), {
+      forkSessionId,
+      attempts,
+      sentAt: null,
+      enqueuedAt: at !== null && at > 0 ? at : null
+    })
   }
 
   private clearGoalActivity(): void {

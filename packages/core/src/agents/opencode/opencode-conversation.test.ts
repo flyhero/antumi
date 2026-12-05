@@ -468,3 +468,75 @@ it('actively wakes via ChatHost timer after 15s when session/delete hangs with z
     vi.useRealTimers()
   }
 })
+
+it('immediately pumps session/delete and arms 15s timer on interrupt during review judge with zero stdout (#246)', async () => {
+  const goalConfigOptions = [
+    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'anthropic/claude-sonnet-5-5', options: [{ value: 'anthropic/claude-sonnet-5-5', name: 'Claude Sonnet 5.5' }] },
+    ...configOptions
+  ]
+  const deletedSessions: string[] = []
+  let hangJudgePrompt = false
+  customWrite = (sessionId, frame) => {
+    const reply = (body: unknown) => queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, result: body }))
+    if (frame.method === 'initialize') {
+      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { additionalDirectories: {}, fork: {}, delete: {} } }, authMethods: [{ id: 'opencode-login' }] })
+      return true
+    }
+    if (frame.method === 'session/new') {
+      reply({ sessionId: `ses_${++sessions}`, configOptions: goalConfigOptions })
+      return true
+    }
+    if (frame.method === 'authenticate' || frame.method === 'session/set_config_option') {
+      if (frame.method === 'session/set_config_option') {
+        const change = z.object({ configId: z.string(), value: z.string() }).parse(frame.params)
+        reply({ configOptions: goalConfigOptions.map((opt) => opt.id === change.configId ? { ...opt, currentValue: change.value } : opt) })
+      } else {
+        reply({})
+      }
+      return true
+    }
+    if (frame.method === 'session/cancel') {
+      // Zero stdout emitted on cancel!
+      return true
+    }
+    if (frame.method === 'session/delete') {
+      const target = z.object({ sessionId: z.string() }).parse(frame.params)
+      deletedSessions.push(target.sessionId)
+      // Also never reply to session/delete so 15s timer must fire with zero stdout!
+      return true
+    }
+    if (frame.method === 'session/prompt') {
+      const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
+      if (prompt.sessionId !== 'ses_1') {
+        if (hangJudgePrompt) return true
+      }
+      queueMicrotask(() => {
+        daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: id(++messages), content: { type: 'text', text: 'round-1' } } } })
+        daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+      })
+      return true
+    }
+    return false
+  }
+
+  const created = await service.create('opencode', [])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    hangJudgePrompt = true
+    await service.send(created.id, '/goal 验证中断审查零输出立即删除')
+    await vi.advanceTimersByTimeAsync(100)
+    // Review session ses_2 judge prompt is now hanging; interrupt the active turn with zero stdout:
+    const current = service.get(created.id)
+    await service.interrupt(created.id, {
+      sessionId: current.sessionId!,
+      interruptTurnKey: current.chat!.interruptTurnKey!
+    })
+    expect(deletedSessions).toEqual(['ses_2'])
+    expect(turns(created.id)).toEqual([expect.objectContaining({ state: 'interrupted' })])
+
+    await vi.advanceTimersByTimeAsync(15_100)
+    expect(notices(created.id).some((text) => text.includes('超时无响应'))).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})

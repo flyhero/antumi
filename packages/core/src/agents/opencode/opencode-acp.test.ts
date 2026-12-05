@@ -1522,5 +1522,168 @@ describe('OpenCode over ACP', () => {
     reopenedDrv.apply({ dir: 'driver', at: 25, state: savedState })
     expect(Reflect.get(reopenedDrv, 'goal')).toMatchObject({ id: 'goal:cap', objective: '硬上限验证', status: 'paused' })
   })
+
+  it('deletes belated session/new after timeout, preserves running main prompt on old delete timeout, persists session/load evidence in ChatLog, and never strands goal on queued /goal status (Round 9)', () => {
+    const providerModels = [{ id: 'vendor/a', label: 'A', description: null, efforts: [], isDefault: true }]
+    const makeCfg = (model: string, mode: string) => [
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'A' }] },
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'Build' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] }
+    ]
+
+    // 1. Timed-out review session/new (both via timer note AND when response itself arrives at >= 15s) still deletes late sessionId!
+    const lateNewDrv = new OpenCodeAcp('stage-late', { ...OPTIONS, providerModels })
+    due(lateNewDrv)
+    receive(lateNewDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(lateNewDrv)
+    receive(lateNewDrv, { id: 'opencode-auth', result: {} })
+    due(lateNewDrv)
+    receive(lateNewDrv, { id: 'opencode-session', result: { sessionId: 'ses_ln', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const s1 = lateNewDrv.send('/goal 迟到创建清理测试')
+    lateNewDrv.apply({ dir: 'out', at: 100, frame: s1.logged, ref: 'ln-1' })
+    receive(lateNewDrv, { id: Request.parse(s1.logged).id, result: { stopReason: 'end_turn' } }, 110)
+    const [forkReq1] = due(lateNewDrv)
+    expect(forkReq1).toMatchObject({ method: 'session/new' })
+    // Subcase 1a: Timer note fires at 15,200ms -> pauses & finishes turn, then late session/new response arrives at 18,000ms:
+    lateNewDrv.apply({ dir: 'note', at: 15_200, level: 'warning', text: 'timeout' })
+    expect(lateNewDrv.activity()).toBe('idle')
+    receive(lateNewDrv, { id: forkReq1!.id, result: { sessionId: 'ses_late_1', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 18_000)
+    const [delLate1] = due(lateNewDrv)
+    expect(delLate1).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_late_1' } })
+    receive(lateNewDrv, { id: delLate1!.id, result: {} }, 18_010)
+
+    // Subcase 1b: Response frame ITSELF is the first frame arriving at >= 15_000ms:
+    const lateSameFrameDrv = new OpenCodeAcp('stage-late-same', { ...OPTIONS, providerModels })
+    due(lateSameFrameDrv)
+    receive(lateSameFrameDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(lateSameFrameDrv)
+    receive(lateSameFrameDrv, { id: 'opencode-auth', result: {} })
+    due(lateSameFrameDrv)
+    receive(lateSameFrameDrv, { id: 'opencode-session', result: { sessionId: 'ses_ln2', configOptions: makeCfg('vendor/a', 'build') } })
+    const s1b = lateSameFrameDrv.send('/goal 同帧超时创建清理')
+    lateSameFrameDrv.apply({ dir: 'out', at: 100, frame: s1b.logged, ref: 'ln-1b' })
+    receive(lateSameFrameDrv, { id: Request.parse(s1b.logged).id, result: { stopReason: 'end_turn' } }, 110)
+    const [forkReq1b] = due(lateSameFrameDrv)
+    receive(lateSameFrameDrv, { id: forkReq1b!.id, result: { sessionId: 'ses_late_same', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 15_200)
+    expect(lateSameFrameDrv.activity()).toBe('idle')
+    const [delLate1b] = due(lateSameFrameDrv)
+    expect(delLate1b).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_late_same' } })
+    receive(lateSameFrameDrv, { id: delLate1b!.id, result: {} }, 15_210)
+
+    // 2. Old session/delete timing out at 15s while Round 2 main prompt is running does NOT prematurely settle Round 2!
+    const runDrv = new OpenCodeAcp('stage-run', { ...OPTIONS, providerModels })
+    due(runDrv)
+    receive(runDrv, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(runDrv)
+    receive(runDrv, { id: 'opencode-auth', result: {} })
+    due(runDrv)
+    receive(runDrv, { id: 'opencode-session', result: { sessionId: 'ses_run', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const sRun = runDrv.send('/goal 第二轮主提示运行期旧删除超时')
+    runDrv.apply({ dir: 'out', at: 100, frame: sRun.logged, ref: 'run-1' })
+    receive(runDrv, { method: 'session/update', params: { sessionId: 'ses_run', update: { sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'edit', status: 'completed' } } }, 105)
+    receive(runDrv, { id: Request.parse(sRun.logged).id, result: { stopReason: 'end_turn' } }, 110)
+    const [runFork1] = due(runDrv)
+    receive(runDrv, { id: runFork1!.id, result: { sessionId: 'ses_rev_r1', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 120)
+    const [runJudge1] = due(runDrv)
+    receive(runDrv, { method: 'session/update', params: { sessionId: 'ses_rev_r1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"continue","reason":"还差一步","next_step":"继续修复"}' } } } }, 130)
+    receive(runDrv, { id: runJudge1!.id, result: { stopReason: 'end_turn' } }, 140)
+    // Both session/delete(ses_rev_r1) and Round 2 main session/prompt go out at t=145:
+    const postR1 = due(runDrv)
+    expect(postR1.map((f) => f.method)).toEqual(['session/delete', 'session/prompt'])
+    const r2MainPrompt = postR1.find((f) => f.method === 'session/prompt')!
+    // At t=15_500, session/delete(ses_rev_r1) times out while r2MainPrompt is STILL running!
+    runDrv.apply({ dir: 'note', at: 15_500, level: 'warning', text: 'cleanup timeout' })
+    expect(runDrv.activity()).toBe('running')
+    expect(Reflect.get(runDrv, 'goal')).toMatchObject({ status: 'active', rounds: 1 })
+    // Only when r2MainPrompt finishes at t=16_000 does the turn settle and pause cleanly at the round boundary!
+    receive(runDrv, { id: r2MainPrompt.id, result: { stopReason: 'end_turn' } }, 16_000)
+    expect(runDrv.activity()).toBe('idle')
+    expect(Reflect.get(runDrv, 'goal')).toMatchObject({ status: 'paused' })
+
+    // 3. session/load replay evidence is persisted via logged() into ChatLog without duplicating chat items on core reconnect!
+    const recordedLog: Array<Parameters<OpenCodeAcp['apply']>[0]> = []
+    const liveLoadDrv = new OpenCodeAcp('stage-load', { ...OPTIONS, resume: 'ses_resume_log', providerModels })
+    const recordOut = (frame: unknown, at: number, ref?: string) => {
+      const rec = { dir: 'out' as const, at, frame, ...(ref ? { ref } : {}) }
+      liveLoadDrv.apply(rec)
+      recordedLog.push(rec)
+    }
+    const recordIn = (frame: unknown, at: number) => {
+      liveLoadDrv.apply({ dir: 'in', at, frame })
+      const kept = liveLoadDrv.logged(frame)
+      if (kept !== null) recordedLog.push({ dir: 'in', at, frame: kept })
+    }
+    for (const f of liveLoadDrv.due()) recordOut(f, 1)
+    recordIn({ jsonrpc: '2.0', id: 'opencode-init', result: INITIALIZED }, 2)
+    for (const f of liveLoadDrv.due()) recordOut(f, 3)
+    recordIn({ jsonrpc: '2.0', id: 'opencode-auth', result: {} }, 4)
+    for (const f of liveLoadDrv.due()) recordOut(f, 5)
+    // OpenCode replays user message + tool call + diff during session/load BEFORE session/load response:
+    recordIn({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: 'ses_resume_log', update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '之前执行过的上下文请求' } } }
+    }, 6)
+    recordIn({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_resume_log',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'call-prev',
+          name: 'edit',
+          title: 'src/auth.ts',
+          status: 'completed',
+          content: [{ type: 'diff', path: '/work/src/auth.ts', oldText: 'oldAuth()', newText: 'newAuth()' }]
+        }
+      }
+    }, 7)
+    recordIn({ jsonrpc: '2.0', id: 'opencode-session', result: { sessionId: 'ses_resume_log', configOptions: makeCfg('vendor/a', 'build') } }, 8)
+
+    // Replay purely from recordedLog into a brand-new driver (simulating core reconnect):
+    const reconnectedDrv = new OpenCodeAcp('stage-load', { ...OPTIONS, resume: 'ses_resume_log', providerModels })
+    for (const entry of recordedLog) reconnectedDrv.apply(entry)
+    // Zero duplicated user/tool items in UI:
+    expect(items(reconnectedDrv, 'user')).toEqual([])
+    expect(items(reconnectedDrv, 'tool')).toEqual([])
+    // Start a goal on the reconnected driver -> judge prompt STILL sees the replayed evidence!
+    const gRecon = reconnectedDrv.send('/goal 验证重连后证据一致')
+    reconnectedDrv.apply({ dir: 'out', at: 10, frame: gRecon.logged, ref: 'rec-1' })
+    receive(reconnectedDrv, { id: Request.parse(gRecon.logged).id, result: { stopReason: 'end_turn' } }, 11)
+    const [recFork] = due(reconnectedDrv)
+    receive(reconnectedDrv, { id: recFork!.id, result: { sessionId: 'ses_rec_rev', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 12)
+    const [recJudge] = due(reconnectedDrv)
+    const recJudgeText = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(recJudge!.params).prompt[0]!.text
+    expect(recJudgeText).toContain('之前执行过的上下文请求')
+    expect(recJudgeText).toContain('newAuth()')
+
+    // 4. Queued `/goal status` does NOT prematurely stop an active goal or strand it in active-while-idle!
+    const qStatusDrv = new OpenCodeAcp('stage-qs', { ...OPTIONS, providerModels })
+    due(qStatusDrv)
+    receive(qStatusDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(qStatusDrv)
+    receive(qStatusDrv, { id: 'opencode-auth', result: {} })
+    due(qStatusDrv)
+    receive(qStatusDrv, { id: 'opencode-session', result: { sessionId: 'ses_qs', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const qsStart = qStatusDrv.send('/goal 排队状态查询不断流')
+    qStatusDrv.apply({ dir: 'out', at: 1, frame: qsStart.logged, ref: 'qs-1' })
+    // User explicitly queues `/goal status` while Round 1 is running:
+    qStatusDrv.apply({ dir: 'queue', at: 2, text: '/goal status', ref: 'qs-status-queued' })
+    receive(qStatusDrv, { id: Request.parse(qsStart.logged).id, result: { stopReason: 'end_turn' } }, 3)
+    // Active goal continues directly into review session creation rather than stranding active+idle!
+    const [qsFork] = due(qStatusDrv)
+    expect(qsFork).toMatchObject({ method: 'session/new' })
+    receive(qStatusDrv, { id: qsFork!.id, result: { sessionId: 'ses_qs_rev', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 4)
+    const [qsJudge] = due(qStatusDrv)
+    receive(qStatusDrv, { method: 'session/update', params: { sessionId: 'ses_qs_rev', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"完成"}' } } } }, 5)
+    receive(qStatusDrv, { id: qsJudge!.id, result: { stopReason: 'end_turn' } }, 6)
+    const [qsDel] = due(qStatusDrv)
+    receive(qStatusDrv, { id: qsDel!.id, result: {} }, 7)
+    expect(qStatusDrv.activity()).toBe('idle')
+    expect(qStatusDrv.queuedToSend()).toMatchObject({ text: '/goal status', ref: 'qs-status-queued' })
+  })
 })
 

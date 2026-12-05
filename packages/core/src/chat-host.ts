@@ -740,6 +740,7 @@ export class ChatHost {
       throw error
     }
     const sent = frames.map((frame) => this.write(live, frame))
+    this.pump(live)
     this.flush(live)
     await Promise.all(sent)
   }
@@ -1283,6 +1284,8 @@ export class ChatHost {
     // the cancellation frame; otherwise that clean exit could briefly look like a crash.
     this.sink.turnStalled?.(live.conversationId, live.sessionId)
     void Promise.all(frames.map((frame) => this.write(live, frame))).catch(ignore)
+    this.pump(live)
+    this.flush(live)
   }
 
   // One notice per watched turn, rewritten as it goes: waiting, then answered late or stopped.

@@ -222,6 +222,6 @@ export interface ChatDriver {
   turnSignal?(frame: unknown, dir: 'in' | 'out'): TurnSignal | null
   // Earliest wall-clock timestamp (ms) at which the driver needs a logged timeout check even when no frame arrives.
   nextWakeAt?(): number | null
-  // Pure check returning the notice to record when nextWakeAt() arrives, or null if nothing timed out.
+  // Pure check returning the notice for ChatHost to record (which triggers apply() to advance timeout state), or null.
   wakeNote?(at: number): { id?: string; level: 'info' | 'warning' | 'error'; text: string } | null
 }

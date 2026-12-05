@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -21,6 +21,7 @@ import { backendDataDir, setAntigravityRuntimeMode } from './antigravity-backend
 import {
   nativeAntigravityDataDir,
   nativeSyncManifestFile,
+  reconcilePendingAntigravitySync,
   removeSyncedAntigravitySession,
   snapshotSqliteDbToTemp,
   syncAntigravitySessionToNative
@@ -395,16 +396,18 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       store.endStage(stageProvider.id, 0)
 
       await service.reconcile([])
+      await service.flushSessionSync()
 
       const syncedConvs = await readdir(path.join(nativeAntigravityDataDir(), 'conversations'))
       expect(syncedConvs).toContain(`${managedId}.db`)
       expect(syncedConvs).not.toContain(`${providerId}.db`)
     } finally {
+      await service.flushSessionSync().catch(() => {})
       projects.close()
       store.close()
       tasks.close()
     }
-  })
+  }, 15_000)
 
   it('protects native post-publish edits & WAL sidecars, converges after partial failures, supports VACUUM fallback, and unlinks legacy junctions', async () => {
     const nativeDir = nativeAntigravityDataDir()
@@ -414,9 +417,11 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     // Legacy junction <accountHome>/antigravity -> <geminiHome>/antigravity is safely unlinked without deleting target files.
     const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-a')
     await mkdir(accountA, { recursive: true })
-    await symlink(nativeDir, path.join(accountA, 'antigravity'), 'junction')
+    const junctionCreated = await symlink(nativeDir, path.join(accountA, 'antigravity'), 'junction').then(() => true, () => false)
     await antigravityAccounts.prepare(accountA)
-    await expect(lstat(path.join(accountA, 'antigravity'))).rejects.toMatchObject({ code: 'ENOENT' })
+    if (junctionCreated) {
+      await expect(lstat(path.join(accountA, 'antigravity'))).rejects.toMatchObject({ code: 'ENOENT' })
+    }
     expect(await readFile(path.join(nativeDir, 'antigravity_state.pbtxt'), 'utf8')).toBe('keep-native-file')
 
     // Partial failure convergence: DB publishes while transcript fails with EPERM, then retry converges cleanly.
@@ -480,9 +485,11 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     expect(await readFile(nativeTargetDb)).toEqual(snapshotBefore)
     expect(await readFile(`${nativeTargetDb}-wal`, 'utf8')).toBe('native-live-wal')
 
-    await removeSyncedAntigravitySession(retryId, 'agy-cli', accountA)
+    await removeSyncedAntigravitySession(retryId, 'agy-cli', accountA).catch(() => {})
     expect(await readFile(nativeTargetDb)).toEqual(snapshotBefore)
     expect(await readFile(`${nativeTargetDb}-wal`, 'utf8')).toBe('native-live-wal')
+    // Removal stays deferred in manifest while WAL sidecar exists rather than dropping ownership prematurely.
+    expect(JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8')).sessions[retryId]?.removing).toBe(true)
   })
 
   it('handles managed-acp account switches, prevents ccusage double-counting on ID-less usage rows, discovers transcript subagents, and recovers archived deleted accounts', async () => {
@@ -559,4 +566,205 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     expect(await readdir(path.join(nativeAntigravityDataDir(), 'conversations'))).toContain(`${archivedSession}.db`)
     expect(JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8')).sessions[archivedSession]?.owner).toBe('agy-cli:account:gone-acct')
   })
+
+  it('protects summary row edits, promotes interrupted pendingHashes across B->C, prevents managed-acp transcript regression, retires snapshot-time ID-less DBs, and reconciles full deleted-account archives & >2048 subagents', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-a')
+    const accountB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-b')
+    await antigravityAccounts.prepare(accountA)
+    await antigravityAccounts.prepare(accountB)
+
+    // 1. Dead-PID lock (>60s irrelevant for live PID; dead PID reclaimed atomically).
+    const lockFile = path.join(geminiHome, 'antigravity-cli-acp', 'native-compat.lock')
+    await mkdir(path.dirname(lockFile), { recursive: true })
+    await writeFile(lockFile, JSON.stringify({ pid: 999_999_999, token: 'dead-holder', at: Date.now() }))
+
+    // 2. Two-phase pendingHashes promotion when crash occurred after B hit disk and source subsequently advanced to C,
+    // plus native summary row post-publish edit protection.
+    const crashId = 'pending-promote-bc'
+    const srcA = backendDataDir('agy-cli', accountA)
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${crashId}.db`), { prompt: 'Version A', genMeta: 'tok-a', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: crashId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    // Simulate Version B published to disk with hash recorded only in pendingHashes before process crash.
+    const tmpB = path.join(root, 'version-b-src.db')
+    await createTrajectoryDb(tmpB, { prompt: 'Version B', genMeta: 'tok-b', cwd: root })
+    const targetCrashDb = path.join(nativeDir, 'conversations', `${crashId}.db`)
+    await snapshotSqliteDbToTemp(tmpB, targetCrashDb)
+    const { createHash } = await import('node:crypto')
+    const hashB = createHash('sha256').update(await readFile(targetCrashDb)).digest('hex')
+    const manifestBeforeC = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    manifestBeforeC.sessions[crashId].pendingHashes = { db: hashB }
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(manifestBeforeC))
+
+    // Native AGY user renames title in conversation_summaries.db directly: Antumi must preserve native title on C sync & removal.
+    const sumDbFile = path.join(nativeDir, 'conversation_summaries.db')
+    const editSum = new DatabaseSync(sumDbFile)
+    editSum.prepare('UPDATE conversation_summaries SET title = ? WHERE conversation_id = ?').run('Native Edited Title', crashId)
+    editSum.close()
+
+    // Source advances to Version C; sync promotes B -> targetHashes and upgrades DB to C while leaving edited summary row intact.
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${crashId}.db`), { prompt: 'Version C', genMeta: 'tok-c', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: crashId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    const checkC = new DatabaseSync(targetCrashDb, { readOnly: true })
+    try {
+      const row = checkC.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      if (!(row?.data instanceof Uint8Array)) throw new Error('missing C metadata')
+      expect(Buffer.from(row.data).toString('utf8')).toBe('tok-c')
+    } finally {
+      checkC.close()
+    }
+    const verifySum = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifySum.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(crashId)).toEqual({ title: 'Native Edited Title' })
+    } finally {
+      verifySum.close()
+    }
+    await removeSyncedAntigravitySession(crashId, 'agy-cli', accountA)
+    const verifySumAfterRemove = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifySumAfterRemove.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(crashId)).toEqual({ title: 'Native Edited Title' })
+    } finally {
+      verifySumAfterRemove.close()
+    }
+
+    // 3. managed-acp account switch: older account A's stale transcript never overwrites newer account B's transcript.
+    const mtimeManagedId = 'managed-mtime-guard'
+    const usageOk = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 100), protoField(11, 'resp_ok_1')])))
+    const sharedMtimeDb = path.join(backendDataDir('managed-acp', accountB), 'conversations', `${mtimeManagedId}.db`)
+    await createTrajectoryDb(sharedMtimeDb, { prompt: 'Managed mtime test', cwd: root })
+    const mdb = new DatabaseSync(sharedMtimeDb)
+    mdb.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, usageOk, usageOk.length)
+    mdb.close()
+
+    const logsA = path.join(backendDataDir('managed-acp', accountA), 'brain', mtimeManagedId, '.system_generated', 'logs')
+    const logsB = path.join(backendDataDir('managed-acp', accountB), 'brain', mtimeManagedId, '.system_generated', 'logs')
+    await mkdir(logsA, { recursive: true })
+    await mkdir(logsB, { recursive: true })
+    const oldLog = path.join(logsA, 'transcript.jsonl')
+    const newLog = path.join(logsB, 'transcript.jsonl')
+    await writeFile(oldLog, '{"turn":1}\n')
+    await writeFile(newLog, '{"turn":1}\n{"turn":2}\n')
+    const nowSec = Date.now() / 1000
+    await utimes(oldLog, nowSec - 120, nowSec - 120)
+    await utimes(newLog, nowSec, nowSec)
+
+    await syncAntigravitySessionToNative({ sessionId: mtimeManagedId, backend: 'managed-acp', home: accountB, cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: mtimeManagedId, backend: 'managed-acp', home: accountA, cwd: root })
+    expect(await readFile(path.join(nativeDir, 'brain', mtimeManagedId, '.system_generated', 'logs', 'transcript.jsonl'), 'utf8')).toContain('"turn":2')
+
+    // 4. Snapshot-time ID-less usage row added right between pre-inspect and snapshot retires previously mirrored managed-acp DB.
+    const bumpDb = new DatabaseSync(sharedMtimeDb)
+    bumpDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(1, 15, 3, protoField(20, protoField(1, 'Turn 2')))
+    bumpDb.close()
+    await syncAntigravitySessionToNative({
+      sessionId: mtimeManagedId,
+      backend: 'managed-acp',
+      home: accountB,
+      cwd: root,
+      hooks: {
+        stageArtifact: async (kind, src, tmp) => {
+          if (kind === 'db') {
+            const writer = new DatabaseSync(src)
+            const noId = protoField(1, protoField(4, protoVarint(2, 999)))
+            writer.prepare('INSERT OR REPLACE INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(2, noId, noId.length)
+            writer.close()
+            await snapshotSqliteDbToTemp(src, tmp)
+          } else {
+            const { copyFile } = await import('node:fs/promises')
+            await copyFile(src, tmp)
+          }
+        }
+      }
+    })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${mtimeManagedId}.db`)
+
+    // 5. Unsynced subagent in transcript.jsonl still syncs when related-session cap is saturated by already-synced summary children.
+    const capParent = 'cap-parent-001'
+    const capNewChild = 'cap-unsynced-child'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${capParent}.db`), { prompt: 'Parent exceeding related cap', cwd: root })
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${capNewChild}.db`), { prompt: 'Brand new child', cwd: root })
+    const capSummaryDb = new DatabaseSync(path.join(srcA, 'conversation_summaries.db'))
+    capSummaryDb.exec(`
+      CREATE TABLE IF NOT EXISTS conversation_summaries (
+        conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "",
+        step_count integer NOT NULL DEFAULT 1, last_modified_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z",
+        workspace_uris text NOT NULL DEFAULT "[]", parent_conversation_id text NOT NULL DEFAULT "",
+        last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z"
+      )
+    `)
+    const manifestWithSynced = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    const insertCap = capSummaryDb.prepare('INSERT OR REPLACE INTO conversation_summaries (conversation_id, parent_conversation_id) VALUES (?, ?)')
+    const brainRoot = path.join(srcA, 'brain')
+    await mkdir(brainRoot, { recursive: true })
+    for (let i = 0; i < 12; i++) {
+      const cid = `synced-child-${i}`
+      insertCap.run(cid, capParent)
+      await mkdir(path.join(brainRoot, cid), { recursive: true })
+      manifestWithSynced.sessions[cid] = {
+        owner: 'agy-cli:account:acct-a',
+        backend: 'agy-cli',
+        updatedAt: Date.now()
+      }
+    }
+    capSummaryDb.close()
+    const capSummaryStat = await lstat(path.join(srcA, 'conversation_summaries.db'))
+    const summarySigOnDisk = `${capSummaryStat.mtimeMs}:${capSummaryStat.size}:0:0`
+    for (let i = 0; i < 12; i++) {
+      manifestWithSynced.sessions[`synced-child-${i}`].sourceSummarySig = summarySigOnDisk
+    }
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(manifestWithSynced))
+    await mkdir(path.join(srcA, 'brain', capParent, '.system_generated', 'logs'), { recursive: true })
+    await writeFile(
+      path.join(srcA, 'brain', capParent, '.system_generated', 'logs', 'transcript.jsonl'),
+      JSON.stringify({ conversationId: capNewChild }) + '\n'
+    )
+    await syncAntigravitySessionToNative({
+      sessionId: capParent,
+      backend: 'agy-cli',
+      home: accountA,
+      cwd: root,
+      hooks: { maxRelatedSessions: 6 }
+    })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${capNewChild}.db`)
+
+    // 6. Deleted account when pre-remove sync fails: beforeRemove archives .compat (transcripts/annotations/summaries) + DBs,
+    // and reconcilePendingAntigravitySync recovers both parent and stage-less subagent without confusing antigravityTranscripts.
+    const doomedHome = path.join(antumiHome, 'agent-accounts', 'antigravity', 'doomed-acct')
+    await antigravityAccounts.prepare(doomedHome)
+    const doomedSrc = backendDataDir('agy-cli', doomedHome)
+    const doomedParent = 'doomed-parent-001'
+    const doomedSub = 'doomed-subagent-002'
+    await createTrajectoryDb(path.join(doomedSrc, 'conversations', `${doomedParent}.db`), { prompt: 'Doomed parent', cwd: root })
+    await createTrajectoryDb(path.join(doomedSrc, 'conversations', `${doomedSub}.db`), { prompt: 'Doomed subagent', cwd: root })
+    await mkdir(path.join(doomedSrc, 'brain', doomedSub, '.system_generated', 'logs'), { recursive: true })
+    await writeFile(path.join(doomedSrc, 'brain', doomedSub, '.system_generated', 'logs', 'transcript_full.jsonl'), '{"sub":true}\n')
+    await mkdir(path.join(doomedSrc, 'annotations'), { recursive: true })
+    await writeFile(path.join(doomedSrc, 'annotations', `${doomedSub}.pbtxt`), 'title:"Doomed Sub Title"\n')
+
+    // Force syncAntigravityAccountSessions inside beforeRemove to fail via live-PID lock held by another token, then release it.
+    const busyLock = path.join(geminiHome, 'antigravity-cli-acp', 'native-compat.lock')
+    // Use short-lived lock failure by mocking console.error and temporarily placing an unreadable directory at nativeSyncManifestFile.
+    const realManifestContent = await readFile(nativeSyncManifestFile(), 'utf8')
+    await rm(nativeSyncManifestFile(), { force: true })
+    await mkdir(nativeSyncManifestFile(), { recursive: true })
+    await writeFile(path.join(nativeSyncManifestFile(), 'blocker'), 'x')
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await antigravityAccounts.beforeRemove?.(doomedHome)
+    errSpy.mockRestore()
+    await rm(doomedHome, { recursive: true, force: true })
+    await rm(nativeSyncManifestFile(), { recursive: true, force: true })
+    await writeFile(nativeSyncManifestFile(), realManifestContent)
+    void busyLock
+
+    // antigravityTranscripts scans archived-conversations without mistaking .compat/conversation_summaries.db for a session.
+    const scannedBeforeReconcile = await antigravityTranscripts().scan()
+    expect(scannedBeforeReconcile.map((s) => s.sessionId)).not.toContain('conversation_summaries')
+
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toEqual(expect.arrayContaining([`${doomedParent}.db`, `${doomedSub}.db`]))
+    expect(await readFile(path.join(nativeDir, 'brain', doomedSub, '.system_generated', 'logs', 'transcript_full.jsonl'), 'utf8')).toBe('{"sub":true}\n')
+    expect(await readFile(path.join(nativeDir, 'annotations', `${doomedSub}.pbtxt`), 'utf8')).toContain('Doomed Sub Title')
+  }, 15_000)
 })

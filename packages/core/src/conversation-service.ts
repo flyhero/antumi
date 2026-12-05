@@ -23,8 +23,8 @@ import type { SessionHost } from './daemon-client'
 import { ConversationStore } from './conversation-store'
 import { folderChanges, folderDiff, folderHead } from './conversation-changes'
 import { projectGroupPath, projectGroupPaths } from './git-workspaces'
-import { adapterOf, checkUnattended } from './agents'
-import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
+import { AGENT_ADAPTERS, adapterOf, checkUnattended } from './agents'
+import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace, SyncSessionOptions } from './agents/agent-adapter'
 import type { AgentMcpServer, McpServer } from './agent-command'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
@@ -310,6 +310,11 @@ export class ConversationService {
   questionWaitMs = UNATTENDED_QUESTION_WAIT_MS
 
   private sweeper: Pick<AttachmentSweeper, 'mentionedBy' | 'sweep'> | null = null
+  private sessionSyncIdle: Promise<void> = Promise.resolve()
+
+  flushSessionSync(): Promise<void> {
+    return this.sessionSyncIdle
+  }
 
   constructor(
     private readonly store: ConversationStore,
@@ -3618,16 +3623,55 @@ export class ConversationService {
       }
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
+    const pendingSessionSync = this.collectNativeSessionSync()
+    this.sessionSyncIdle = this.reconcileNativeSessions(pendingSessionSync)
+    void this.sessionSyncIdle
+  }
+
+  private collectNativeSessionSync(): Array<{ adapter: AgentAdapter; options: SyncSessionOptions }> {
     const seenSessions = new Set<string>()
+    const queued: Array<{ adapter: AgentAdapter; options: SyncSessionOptions }> = []
     const recentStages = this.store.usageStages().slice().reverse()
     for (const stage of recentStages) {
-      if (!stage.providerSessionId || stage.route || !adapterOf(stage.agent).syncSession) continue
-      const key = `${stage.agent}|${stage.providerSessionId}|${stage.backend ?? ''}|${stage.account ?? ''}`
+      const adapter = adapterOf(stage.agent)
+      if (!stage.providerSessionId || stage.route || !adapter.syncSession) continue
+      const effectiveBackend = stage.backend ?? agentDescriptor(stage.agent).legacyBackend ?? null
+      const accountKey = adapter.accountScopedSessions?.(effectiveBackend) ? (stage.account ?? '') : 'shared'
+      const key = `${stage.agent}|${stage.providerSessionId}|${effectiveBackend ?? ''}|${accountKey}`
       if (seenSessions.has(key)) continue
       seenSessions.add(key)
       if (seenSessions.size > 500) break
-      await this.syncProviderSessionAsync(stage)
+      const accountId = stage.account ?? DEFAULT_ACCOUNT
+      const accountExists = accountId === DEFAULT_ACCOUNT || Boolean(this.accounts?.home && this.accounts.exists(stage.agent, accountId))
+      const home = accountId === DEFAULT_ACCOUNT || !accountExists ? undefined : this.accounts?.home?.(stage.agent, accountId)
+      const cwd = stage.workspacePath ?? this.store.get(stage.conversationId)?.workspacePath ?? ''
+      queued.push({
+        adapter,
+        options: {
+          providerSessionId: stage.providerSessionId,
+          backend: effectiveBackend,
+          home,
+          accountId,
+          accountRemoved: accountId !== DEFAULT_ACCOUNT && !accountExists,
+          cwd
+        }
+      })
+    }
+    return queued
+  }
+
+  private async reconcileNativeSessions(queued: ReadonlyArray<{ adapter: AgentAdapter; options: SyncSessionOptions }>): Promise<void> {
+    for (const item of queued) {
+      await item.adapter.syncSession?.(item.options).catch((error: unknown) => {
+        console.error(`[antumi-core] syncing ${item.adapter.kind} session ${item.options.providerSessionId} failed`, error)
+      })
       await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    for (const adapter of Object.values(AGENT_ADAPTERS)) {
+      if (!adapter.reconcileSessions) continue
+      await adapter.reconcileSessions().catch((error: unknown) => {
+        console.error(`[antumi-core] reconciling ${adapter.kind} sessions failed`, error)
+      })
     }
   }
 

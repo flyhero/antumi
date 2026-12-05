@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readdir, mkdir, copyFile, rm, lstat, rmdir, unlink, constants } from 'node:fs/promises'
+import { readdir, mkdir, copyFile, cp, rm, lstat, rmdir, unlink, constants } from 'node:fs/promises'
 import path from 'node:path'
 import { linkShared } from '../../agent-account-home'
 import type { AccountSupport } from '../agent-adapter'
@@ -29,17 +29,47 @@ async function prepare(home: string): Promise<void> {
   await mkdir(path.join(home, 'antigravity-cli-acp'), { recursive: true, mode: 0o700 })
 }
 
+async function archiveCompatCompanions(cliDir: string, compatDir: string): Promise<void> {
+  const summaryFile = path.join(cliDir, 'conversation_summaries.db')
+  await mkdir(compatDir, { recursive: true, mode: 0o700 })
+  await copyFile(summaryFile, path.join(compatDir, 'conversation_summaries.db')).catch(() => {})
+  const annEntries = await readdir(path.join(cliDir, 'annotations'), { withFileTypes: true }).catch(() => [])
+  if (annEntries.length > 0) {
+    await mkdir(path.join(compatDir, 'annotations'), { recursive: true, mode: 0o700 })
+    for (const entry of annEntries) {
+      if (entry.isFile() && entry.name.endsWith('.pbtxt')) {
+        await copyFile(path.join(cliDir, 'annotations', entry.name), path.join(compatDir, 'annotations', entry.name)).catch(() => {})
+      }
+    }
+  }
+  const brainEntries = await readdir(path.join(cliDir, 'brain'), { withFileTypes: true }).catch(() => [])
+  for (const entry of brainEntries) {
+    if (!entry.isDirectory()) continue
+    const sysGen = path.join(cliDir, 'brain', entry.name, '.system_generated')
+    const targetSysGen = path.join(compatDir, 'brain', entry.name, '.system_generated')
+    await cp(sysGen, targetSysGen, { recursive: true, force: false }).catch(() => {})
+  }
+}
+
 async function beforeRemove(home: string): Promise<void> {
-  await syncAntigravityAccountSessions(home).catch((error: unknown) => {
-    console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
-  })
-  const source = path.join(home, 'antigravity-cli-acp', 'conversations')
+  const synced = await syncAntigravityAccountSessions(home).then(
+    () => true,
+    (error: unknown) => {
+      console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
+      return false
+    }
+  )
+  const cliDir = path.join(home, 'antigravity-cli-acp')
+  const source = path.join(cliDir, 'conversations')
+  const destination = path.join(defaultGeminiHome(), 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
+  if (!synced) {
+    await archiveCompatCompanions(cliDir, path.join(destination, '.compat')).catch(() => {})
+  }
   const files = (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return []
     throw error
   })).filter(entry => entry.isFile())
   if (!files.length) return
-  const destination = path.join(defaultGeminiHome(), 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
   await mkdir(destination, { recursive: true, mode: 0o700 })
   // A fresh prefix keeps DB/WAL/metadata together without replacing an earlier archive.
   const existing = new Set(await readdir(destination))

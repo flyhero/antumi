@@ -13,7 +13,7 @@ import { antigravityInstallation, antigravityServer, requireAntigravity } from '
 import { antigravityBrowserEnv } from './antigravity-browser'
 import { AntigravityBackend, AntigravityRuntimeMode, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, agyCliCommand, agyCliEnv, backendDataDir, detectAntigravityRuntime, ensureOAuthSettings, requireAgyCli, requireAgyCliInfo, setAntigravityRuntimeMode } from './antigravity-backend'
 import { syncForAntigravityBackendSwitch } from './antigravity-credentials'
-import { removeSyncedAntigravitySession, syncAntigravitySessionToNative } from './antigravity-native-sync'
+import { reconcilePendingAntigravitySync, removeSyncedAntigravitySession, syncAntigravitySessionToNative } from './antigravity-native-sync'
 import { Rejection } from '../../rejection'
 import { antigravityProviderCommand, prepareAntigravityProvider, antigravityProviderModels, antigravityProviderOptions, matchAntigravityProviderModel } from './antigravity-provider'
 
@@ -93,6 +93,7 @@ export const antigravity: AgentAdapter = {
     const resolved = parsed.success ? parsed.data : await activeAntigravityBackend()
     await syncAntigravitySessionToNative({ sessionId: providerSessionId, backend: resolved, home, accountId, accountRemoved, cwd })
   },
+  reconcileSessions: () => reconcilePendingAntigravitySync(),
   fallbackMode: 'ask',
   session: { preassignedId: false, folderBound: true, nativeFork: 'none' },
   // Its first start unpacks itself, and a first sign-in waits up to five minutes on the browser.

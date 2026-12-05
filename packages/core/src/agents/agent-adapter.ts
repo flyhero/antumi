@@ -145,6 +145,15 @@ type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?
 // Everything core knows of one agent beyond its descriptor: how to start it, speak to it, find it
 // and read its limits. Core asks the adapter rather than the agent's name, so an agent is added by
 // writing one and registering it (agents/index.ts).
+export type SyncSessionOptions = {
+  providerSessionId: string
+  backend?: string | null
+  home?: string
+  accountId?: string | null
+  accountRemoved?: boolean
+  cwd: string
+}
+
 export interface AgentAdapter {
   readonly maintenance?: {
     // The adapter detects its app-managed runtime and already knows its pinned version.
@@ -190,7 +199,9 @@ export interface AgentAdapter {
   // True when each account keeps isolated provider session storage so another account cannot resume its sessionId.
   accountScopedSessions?(backend?: string | null): boolean
   // Mirrors an agent's isolated session telemetry to its native default directory when external tools read from there.
-  syncSession?(session: { providerSessionId: string; backend?: string | null; home?: string; accountId?: string | null; accountRemoved?: boolean; cwd: string }): Promise<void>
+  syncSession?(session: SyncSessionOptions): Promise<void>
+  // Background convergence pass for deferred removals or archived deleted-account sessions.
+  reconcileSessions?(): Promise<void>
   // The mode a stage starts in when the chosen one is not among its modes; without one, the CLI's
   // own default stands.
   readonly fallbackMode?: ChatPermissionMode

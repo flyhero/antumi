@@ -1767,7 +1767,9 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
       key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
       access: link.welcome.access, pairedAt: Math.max(Date.now(), (replaced?.pairedAt ?? 0) + 1), lastOnlineAt: Date.now(),
       // A new pairing starts with its own choices; no other computer's notice follows it.
-      offlineAlerts: false, offlineRecovery: false
+      offlineAlerts: false, offlineRecovery: false,
+      // How to reach this computer does not change with a new pairing of the same computer.
+      ssh: replaced?.ssh
     }
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()

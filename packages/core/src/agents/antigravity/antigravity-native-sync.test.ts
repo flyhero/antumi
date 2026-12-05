@@ -886,4 +886,202 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     await syncAntigravitySessionToNative({ sessionId: deepStepParent, backend: 'agy-cli', home: accountA, cwd: root })
     expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${deepStepChild}.db`)
   }, 15_000)
+
+  it('commits transactional DB & summary tokens, isolates managed-acp title mtime from transcript mtime, guards multi-entry retry usage, caches childIds across batches, honors pre-sync removal tombstones, and snapshots WAL summaries on archive', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-a')
+    const accountB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-b')
+    await antigravityAccounts.prepare(accountA)
+    await antigravityAccounts.prepare(accountB)
+    const srcA = backendDataDir('agy-cli', accountA)
+
+    // 1. Crashed pendingSummaryToken before SQLite COMMIT never claims or deletes a native summary row lacking _antumi_summary_owners.
+    const uncommittedId = 'uncommitted-sum-token'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${uncommittedId}.db`), { prompt: 'Antumi prompt', genMeta: 'u1', cwd: root })
+    await mkdir(nativeDir, { recursive: true })
+    const sumDbFile = path.join(nativeDir, 'conversation_summaries.db')
+    const initNativeSum = new DatabaseSync(sumDbFile)
+    initNativeSum.exec(`
+      CREATE TABLE IF NOT EXISTS conversation_summaries (
+        conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "",
+        step_count integer NOT NULL DEFAULT 1, last_modified_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z",
+        workspace_uris text NOT NULL DEFAULT "[]", status text NOT NULL DEFAULT "CASCADE_RUN_STATUS_IDLE",
+        source text NOT NULL DEFAULT "", project_id text NOT NULL DEFAULT "", agent_name text NOT NULL DEFAULT "",
+        parent_conversation_id text NOT NULL DEFAULT "", nesting_depth integer NOT NULL DEFAULT 0,
+        battle_id text NOT NULL DEFAULT "", winning_conversation_id text NOT NULL DEFAULT "",
+        not_fully_idle integer NOT NULL DEFAULT 0, killed integer NOT NULL DEFAULT 0,
+        last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z",
+        last_user_input_step_index integer NOT NULL DEFAULT -1,
+        app_data_dir text NOT NULL DEFAULT "antigravity", raw_summary blob, group_id text NOT NULL DEFAULT ""
+      )
+    `)
+    initNativeSum
+      .prepare('INSERT INTO conversation_summaries (conversation_id, title, preview) VALUES (?, ?, ?)')
+      .run(uncommittedId, 'Native Preexisting Row', 'Native preview')
+    initNativeSum.close()
+
+    await mkdir(path.dirname(nativeSyncManifestFile()), { recursive: true })
+    await writeFile(
+      nativeSyncManifestFile(),
+      JSON.stringify({
+        version: 1,
+        sessions: {
+          [uncommittedId]: {
+            owner: 'agy-cli:account:acct-a',
+            backend: 'agy-cli',
+            pendingSummaryToken: 'crashed-before-sqlite-commit',
+            updatedAt: Date.now()
+          }
+        }
+      })
+    )
+    await syncAntigravitySessionToNative({ sessionId: uncommittedId, backend: 'agy-cli', home: accountA, cwd: root })
+    await removeSyncedAntigravitySession(uncommittedId, 'agy-cli', accountA)
+    const verifyUncommitted = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifyUncommitted.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(uncommittedId)).toEqual({
+        title: 'Native Preexisting Row'
+      })
+    } finally {
+      verifyUncommitted.close()
+    }
+
+    // 2. managed-acp summaryTitle mtime separation: newer transcript in Account A advances transcript without regressing Account B's newer summary title.
+    const titleSepId = 'managed-title-sep'
+    const sumA = new DatabaseSync(path.join(backendDataDir('managed-acp', accountA), 'conversation_summaries.db'))
+    sumA.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL, last_modified_time datetime NOT NULL, workspace_uris text NOT NULL DEFAULT "[]", last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z")`)
+    sumA.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time) VALUES (?, ?, ?, ?)').run(titleSepId, 'Account A Stale Title', 'Stale preview', '2026-12-05T01:00:00Z')
+    sumA.close()
+
+    const sumB = new DatabaseSync(path.join(backendDataDir('managed-acp', accountB), 'conversation_summaries.db'))
+    sumB.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL, last_modified_time datetime NOT NULL, workspace_uris text NOT NULL DEFAULT "[]", last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T00:00:00Z")`)
+    sumB.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time) VALUES (?, ?, ?, ?)').run(titleSepId, 'Account B Newer Title', 'Newer preview', '2026-12-05T02:00:00Z')
+    sumB.close()
+
+    const sharedTitleSepDb = path.join(backendDataDir('managed-acp', accountB), 'conversations', `${titleSepId}.db`)
+    const okUsage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 42), protoField(11, 'resp_title_sep')])))
+    await createTrajectoryDb(sharedTitleSepDb, { prompt: 'Shared title sep', cwd: root })
+    const tsWriter = new DatabaseSync(sharedTitleSepDb)
+    tsWriter.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, okUsage, okUsage.length)
+    tsWriter.close()
+
+    const logsA = path.join(backendDataDir('managed-acp', accountA), 'brain', titleSepId, '.system_generated', 'logs')
+    const logsB = path.join(backendDataDir('managed-acp', accountB), 'brain', titleSepId, '.system_generated', 'logs')
+    await mkdir(logsA, { recursive: true })
+    await mkdir(logsB, { recursive: true })
+    const logFileA = path.join(logsA, 'transcript.jsonl')
+    const logFileB = path.join(logsB, 'transcript.jsonl')
+    await writeFile(logFileB, '{"turn":1}\n')
+    await writeFile(logFileA, '{"turn":1}\n{"turn":2}\n')
+    const nowSec = Date.now() / 1000
+    await utimes(logFileB, nowSec - 60, nowSec - 60)
+    await utimes(logFileA, nowSec + 120, nowSec + 120)
+
+    await syncAntigravitySessionToNative({ sessionId: titleSepId, backend: 'managed-acp', home: accountB, cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: titleSepId, backend: 'managed-acp', home: accountA, cwd: root })
+    expect(await readFile(path.join(nativeDir, 'brain', titleSepId, '.system_generated', 'logs', 'transcript.jsonl'), 'utf8')).toContain('"turn":2')
+    const checkTitleSep = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(checkTitleSep.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(titleSepId)).toEqual({
+        title: 'Account B Newer Title'
+      })
+    } finally {
+      checkTitleSep.close()
+    }
+
+    // 3. Multi-entry RetryModelUsage (first nested field 2 lacks ID, second has ID) is rejected to match ccusage's retry decoder.
+    const multiRetryId = 'managed-multi-retry-noid'
+    const retryPayload = Buffer.concat([
+      protoField(2, protoVarint(2, 120)),
+      protoField(2, Buffer.concat([protoVarint(2, 120), protoField(11, 'resp_retry_ok')]))
+    ])
+    const multiRetryMeta = protoField(1, protoField(17, retryPayload))
+    const multiRetryDb = path.join(backendDataDir('managed-acp'), 'conversations', `${multiRetryId}.db`)
+    await createTrajectoryDb(multiRetryDb, { prompt: 'Multi retry test', cwd: root })
+    const mrWriter = new DatabaseSync(multiRetryDb)
+    mrWriter.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, multiRetryMeta, multiRetryMeta.length)
+    mrWriter.close()
+    await syncAntigravitySessionToNative({ sessionId: multiRetryId, backend: 'managed-acp', cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${multiRetryId}.db`)
+
+    // 4. Cross-batch root -> child -> grandchild (referenced only in child.db steps) syncs grandchild on second call via persisted childIds.
+    const batchRoot = 'batch-root-001'
+    const batchChild = 'batch-child-002'
+    const batchGrandchild = 'batch-grandchild-003'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${batchRoot}.db`), {
+      prompt: `Root spawning [child](conversation://${batchChild})`,
+      cwd: root
+    })
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${batchChild}.db`), {
+      prompt: `Child spawning [grandchild](conversation://${batchGrandchild})`,
+      cwd: root
+    })
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${batchGrandchild}.db`), {
+      prompt: 'Grandchild work',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({
+      sessionId: batchRoot,
+      backend: 'agy-cli',
+      home: accountA,
+      cwd: root,
+      hooks: { maxRelatedSessions: 2 }
+    })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${batchChild}.db`)
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${batchGrandchild}.db`)
+
+    await syncAntigravitySessionToNative({
+      sessionId: batchRoot,
+      backend: 'agy-cli',
+      home: accountA,
+      cwd: root,
+      hooks: { maxRelatedSessions: 2 }
+    })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${batchGrandchild}.db`)
+
+    // 5. Pre-sync removeSyncedAntigravitySession tombstone blocks later archive sync, and uncheckpointed WAL summary frames survive beforeRemove archive!
+    const tombAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'tomb-acct')
+    await antigravityAccounts.prepare(tombAcct)
+    const tombSrc = backendDataDir('agy-cli', tombAcct)
+    const walKeepId = 'wal-archive-keep'
+    const preTombId = 'pre-sync-tombstoned'
+    await createTrajectoryDb(path.join(tombSrc, 'conversations', `${walKeepId}.db`), { prompt: 'Fallback prompt', cwd: root })
+    await createTrajectoryDb(path.join(tombSrc, 'conversations', `${preTombId}.db`), { prompt: 'Cleaned before sync', cwd: root })
+
+    // Keep WAL summary row uncheckpointed inside -wal sidecar while beforeRemove snapshots conversation_summaries.db.
+    const tombSumPath = path.join(tombSrc, 'conversation_summaries.db')
+    const walSumWriter = new DatabaseSync(tombSumPath)
+    walSumWriter.exec('PRAGMA journal_mode = WAL')
+    walSumWriter.exec('PRAGMA wal_autocheckpoint = 0')
+    walSumWriter.exec(`CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL, last_modified_time datetime NOT NULL DEFAULT "2026-12-05T03:00:00Z", workspace_uris text NOT NULL DEFAULT "[]", last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T03:00:00Z")`)
+    walSumWriter.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview) VALUES (?, ?, ?)').run(walKeepId, 'WAL Uncheckpointed Title', 'WAL preview')
+
+    // Record removal tombstone BEFORE any sync or archive has run!
+    await removeSyncedAntigravitySession(preTombId, 'agy-cli', tombAcct, 'tomb-acct')
+
+    const savedManifest = await readFile(nativeSyncManifestFile(), 'utf8')
+    await rm(nativeSyncManifestFile(), { force: true })
+    await mkdir(nativeSyncManifestFile(), { recursive: true })
+    await writeFile(path.join(nativeSyncManifestFile(), 'blocker'), 'x')
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await antigravityAccounts.beforeRemove?.(tombAcct)
+    spy.mockRestore()
+    walSumWriter.close()
+    await rm(tombAcct, { recursive: true, force: true })
+    await rm(nativeSyncManifestFile(), { recursive: true, force: true })
+    await writeFile(nativeSyncManifestFile(), savedManifest)
+
+    await reconcilePendingAntigravitySync()
+    const nativeConvs = await readdir(path.join(nativeDir, 'conversations'))
+    expect(nativeConvs).toContain(`${walKeepId}.db`)
+    expect(nativeConvs).not.toContain(`${preTombId}.db`)
+    const checkWalTitle = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(checkWalTitle.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(walKeepId)).toEqual({
+        title: 'WAL Uncheckpointed Title'
+      })
+    } finally {
+      checkWalTitle.close()
+    }
+  }, 15_000)
 })

@@ -5,7 +5,12 @@ import { Rejection } from '../../rejection'
 import type { AcpPlacement } from '../acp/acp-driver'
 import type { RewindSession, SessionRewind } from '../agent-adapter'
 import { opencodeApi } from './opencode-cli'
-import { buildGoalKickoffPrompt, parseOpenCodeGoalCommand } from './opencode-goal'
+import {
+  buildGoalKickoffPrompt,
+  isAutonomousGoalPrompt,
+  isGoalResumePrompt,
+  parseOpenCodeGoalCommand
+} from './opencode-goal'
 
 // Its ACP takes nothing back, but its own API does, on a session no process holds: staged (the files
 // put back where asked), then committed, which drops the message and all after it. Its message ids
@@ -37,17 +42,24 @@ async function userMessages(at: RewindSession): Promise<OpenCodeUserMessage[]> {
   }
 }
 
+function isNoMessageSlashCommand(text: string): boolean {
+  return /^\/compact(?:\s|$)/i.test(text.trim())
+}
+
 // Ahead of a process's first message goes Antumi's note, which the chat leaves out.
-// Local /goal <objective> kickoff prompts are expanded on the wire while keeping the user's slash text in placement.
+// Local /goal <objective> kickoff and /goal resume prompts are expanded on the wire while keeping the user's slash text in placement.
 function said(kept: string, text: string): boolean {
   const message = text.trim()
   const held = kept.trim()
-  if (message === '') return false
+  if (message === '' || isNoMessageSlashCommand(message)) return false
   if (held === message || held.endsWith(`\n\n${message}`)) return true
   const goalCmd = parseOpenCodeGoalCommand(message, false)
   if (goalCmd?.kind === 'start') {
     const kickoff = buildGoalKickoffPrompt(goalCmd.objective)
     return held === kickoff || held.endsWith(`\n\n${kickoff}`)
+  }
+  if (goalCmd?.kind === 'resume') {
+    return isGoalResumePrompt(held)
   }
   return false
 }
@@ -57,11 +69,16 @@ function said(kept: string, text: string): boolean {
 // images alone, the only one there. Where none came before it in this stage, the whole session
 // before is open, so its words must be unique.
 export function placeMessage(users: readonly OpenCodeUserMessage[], placement: AcpPlacement): string | null {
+  if (isNoMessageSlashCommand(placement.text)) return null
   const { after, reply } = placement
   const between = users.filter((user) => (after === null || user.id > after) && (reply === null || user.id < reply))
   const matching = between.filter((user) => said(user.text, placement.text))
-  const wordless = placement.text.trim() === '' || placement.text.trimStart().startsWith('/')
-  const only = wordless && between.length === 1 ? between[0]?.id ?? null : null
+  const userOriginatedBetween = between.filter((user) => !isAutonomousGoalPrompt(user.text))
+  const wordless = placement.text.trim() === '' || (
+    placement.text.trimStart().startsWith('/') &&
+    parseOpenCodeGoalCommand(placement.text.trim(), false) === null
+  )
+  const only = wordless && userOriginatedBetween.length === 1 ? userOriginatedBetween[0]?.id ?? null : null
   if (after !== null) return matching[0]?.id ?? only
   return matching.length === 1 ? matching[0]?.id ?? null : matching.length === 0 ? only : null
 }

@@ -1867,6 +1867,97 @@ describe('OpenCode over ACP', () => {
       { text: '/goal 无文本首轮回退测试', after: null, reply: null }
     )
     expect(placedId).toBe('msg_001')
+
+    // 5. Round 11 regressions:
+    //    (a) /compact never matches autonomous goal continuation message; /goal resume matches its expanded prompt across tool-only rounds:
+    const r11Users = [
+      { id: 'msg_01', text: buildGoalKickoffPrompt('目标A') },
+      { id: 'msg_05', text: buildGoalContinuationPrompt('目标A', ['Need tests']) },
+      { id: 'msg_08', text: buildGoalContinuationPrompt('目标A', ['The user resumed the goal.']) }
+    ]
+    expect(placeMessage(r11Users, { text: '/compact', after: 'msg_02', reply: 'msg_06' })).toBeNull()
+    expect(placeMessage(r11Users, { text: '/init', after: 'msg_02', reply: 'msg_06' })).toBeNull()
+    expect(placeMessage(r11Users, { text: '/goal resume', after: 'msg_02', reply: null })).toBe('msg_08')
+
+    //    (b) usage_update notifications do NOT postpone judge's 60s timeout:
+    const usageOnlyJudge = new OpenCodeAcp('stage-usage-timeout', { ...OPTIONS, providerModels })
+    due(usageOnlyJudge)
+    receive(usageOnlyJudge, { id: 'opencode-init', result: INITIALIZED })
+    due(usageOnlyJudge)
+    receive(usageOnlyJudge, { id: 'opencode-auth', result: {} })
+    due(usageOnlyJudge)
+    receive(usageOnlyJudge, { id: 'opencode-session', result: { sessionId: 'ses_ut', configOptions: makeCfg('vendor/a', 'build') } })
+    const utStart = usageOnlyJudge.send('/goal 测试用量通知不推迟审查超时')
+    usageOnlyJudge.apply({ dir: 'out', at: 10, frame: utStart.logged, ref: 'ut-1' })
+    receive(usageOnlyJudge, { id: Request.parse(utStart.logged).id, result: { stopReason: 'end_turn' } }, 12)
+    const [utFork] = usageOnlyJudge.due().map((f) => { usageOnlyJudge.apply({ dir: 'out', at: 13, frame: f }); return Request.parse(f) })
+    receive(usageOnlyJudge, { id: utFork!.id, result: { sessionId: 'ses_ut_fork', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 14)
+    usageOnlyJudge.due().forEach((f) => usageOnlyJudge.apply({ dir: 'out', at: 14, frame: f }))
+    expect(usageOnlyJudge.nextWakeAt()).toBe(60_014)
+    receive(usageOnlyJudge, {
+      method: 'session/update',
+      params: { sessionId: 'ses_ut_fork', update: { sessionUpdate: 'usage_update', cost: { amount: 0.01, currency: 'USD' } } }
+    }, 30_000)
+    // Deadline stays anchored at 60_014 (NOT pushed to 90_000)!
+    expect(usageOnlyJudge.nextWakeAt()).toBe(60_014)
+
+    //    (c) Process exit during active judge persists unfinished fork ID & session/load metadata evidence, and reopen deletes the orphan fork + retains evidence!
+    const exitLoadDrv = new OpenCodeAcp('stage-exit-load', { ...OPTIONS, resume: 'ses_exit_load', providerModels })
+    for (const f of exitLoadDrv.due()) exitLoadDrv.apply({ dir: 'out', at: 1, frame: f })
+    receive(exitLoadDrv, { id: 'opencode-init', result: INITIALIZED }, 2)
+    for (const f of exitLoadDrv.due()) exitLoadDrv.apply({ dir: 'out', at: 3, frame: f })
+    receive(exitLoadDrv, { id: 'opencode-auth', result: {} }, 4)
+    for (const f of exitLoadDrv.due()) exitLoadDrv.apply({ dir: 'out', at: 5, frame: f })
+    const rawMetaChunk = {
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_exit_load',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'meta-only-tool',
+          name: 'custom_runner',
+          status: 'completed',
+          rawOutput: { metadata: { summary: 'HISTORICAL_METADATA_RESULT_OK', passed: 7 } }
+        }
+      }
+    }
+    // Verify compactReplayUpdateForLog preserves rawOutput.metadata custom fields too:
+    const loggedMetaChunk = exitLoadDrv.logged(rawMetaChunk)
+    exitLoadDrv.apply({ dir: 'in', at: 6, frame: loggedMetaChunk })
+    receive(exitLoadDrv, { id: 'opencode-session', result: { sessionId: 'ses_exit_load', configOptions: makeCfg('vendor/a', 'build') } }, 7)
+
+    const elStart = exitLoadDrv.send('/goal 验证重开清理孤儿分支并保留历史证据')
+    exitLoadDrv.apply({ dir: 'out', at: 8, frame: elStart.logged, ref: 'el-1' })
+    receive(exitLoadDrv, { id: Request.parse(elStart.logged).id, result: { stopReason: 'end_turn' } }, 9)
+    const [elFork] = exitLoadDrv.due().map((f) => { exitLoadDrv.apply({ dir: 'out', at: 10, frame: f }); return Request.parse(f) })
+    receive(exitLoadDrv, { id: elFork!.id, result: { sessionId: 'ses_orphan_fork_99', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 11)
+    exitLoadDrv.due().forEach((f) => exitLoadDrv.apply({ dir: 'out', at: 12, frame: f }))
+    // Process exits while ses_orphan_fork_99 is mid-judge!
+    exitLoadDrv.apply({ dir: 'exit', at: 13, code: 1, stderr: '' })
+    const savedExitState = exitLoadDrv.sessionState()
+
+    // Reopen stage on the same session: it immediately deletes ses_orphan_fork_99 AND keeps HISTORICAL_METADATA_RESULT_OK on /goal resume!
+    const reopenedDrv = new OpenCodeAcp('stage-exit-load-2', { ...OPTIONS, resume: 'ses_exit_load', providerModels })
+    reopenedDrv.apply({ dir: 'driver', at: 19, state: savedExitState })
+    for (const f of reopenedDrv.due()) reopenedDrv.apply({ dir: 'out', at: 20, frame: f })
+    receive(reopenedDrv, { id: 'opencode-init', result: INITIALIZED }, 21)
+    for (const f of reopenedDrv.due()) reopenedDrv.apply({ dir: 'out', at: 22, frame: f })
+    receive(reopenedDrv, { id: 'opencode-auth', result: {} }, 23)
+    for (const f of reopenedDrv.due()) reopenedDrv.apply({ dir: 'out', at: 24, frame: f })
+    receive(reopenedDrv, { id: 'opencode-session', result: { sessionId: 'ses_exit_load', configOptions: makeCfg('vendor/a', 'build') } }, 25)
+    const [orphanDeleteReq] = reopenedDrv.due().map((f) => { reopenedDrv.apply({ dir: 'out', at: 26, frame: f }); return Request.parse(f) })
+    expect(orphanDeleteReq).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_orphan_fork_99' } })
+    receive(reopenedDrv, { id: orphanDeleteReq!.id, result: {} }, 27)
+
+    const reResume = reopenedDrv.send('/goal resume')
+    reopenedDrv.apply({ dir: 'out', at: 28, frame: reResume.logged, ref: 'el-2' })
+    receive(reopenedDrv, { id: Request.parse(reResume.logged).id, result: { stopReason: 'end_turn' } }, 29)
+    const [reFork] = due(reopenedDrv)
+    receive(reopenedDrv, { id: reFork!.id, result: { sessionId: 'ses_re_rev', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 30)
+    const [reJudge] = due(reopenedDrv)
+    const reJudgeText = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(reJudge!.params).prompt[0]!.text
+    expect(reJudgeText).toContain('HISTORICAL_METADATA_RESULT_OK')
   })
 })
 

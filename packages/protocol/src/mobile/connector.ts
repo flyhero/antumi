@@ -21,6 +21,9 @@ export type MobileConnection = RpcClient & {
 
 export type MobileConnectOptions = {
   urls: readonly string[]
+  // Addresses that become available after the first ones, such as a tunnel being opened. They join
+  // the race as they arrive rather than waiting for the addresses above to fail.
+  lateUrls?: Promise<readonly string[]>
   mode: 'pair' | 'connect'
   staticKey: NoiseKeyPair
   // The computer's public key, from the pairing code; a gateway with another key is not it.
@@ -144,17 +147,20 @@ const OPEN = 1
 type Opened = { url: string; socket: WebSocket }
 
 // The first of the urls whose socket opens. Each has a head start before the next joins in, so a
-// near address wins at once while one that never answers holds the others up only briefly.
+// near address wins at once while one that never answers holds the others up only briefly. Late
+// addresses, such as a tunnel that is still being opened, start as soon as they are known.
 function firstOpen(urls: readonly string[], options: MobileConnectOptions): Promise<Opened | null> {
   const Impl = options.WebSocketImpl ?? WebSocket
   const timeout = options.connectTimeoutMs ?? 5000
   const schedule = options.schedule ?? defaultSchedule
   return new Promise((resolve) => {
+    const addresses = [...urls]
     const trying = new Set<WebSocket>()
     let nextAddress: (() => void) | undefined
     const timers = new Map<WebSocket, () => void>()
     let next = 0
     let done = false
+    let late = options.lateUrls !== undefined
     const finish = (winner: Opened | null) => {
       done = true
       options.signal?.removeEventListener('abort', abort)
@@ -173,13 +179,16 @@ function firstOpen(urls: readonly string[], options: MobileConnectOptions): Prom
       socket.onopen = () => socket.close()
       socket.close()
     }
-    const start = () => {
+    const start = (url?: string) => {
       if (done) return
-      nextAddress?.()
-      const url = urls[next++]
       if (url === undefined) {
-        if (trying.size === 0) finish(null)
-        return
+        nextAddress?.()
+        if (next >= addresses.length) {
+          if (!late && trying.size === 0) finish(null)
+          return
+        }
+        url = addresses[next++]!
+        nextAddress = schedule(() => start(), HEAD_START_MS)
       }
       let socket: WebSocket
       try {
@@ -203,10 +212,18 @@ function firstOpen(urls: readonly string[], options: MobileConnectOptions): Prom
         if (!done) finish({ url, socket })
       }
       socket.onerror = socket.onclose = failed
-      nextAddress = schedule(start, HEAD_START_MS)
     }
     if (options.signal?.aborted) return abort()
     options.signal?.addEventListener('abort', abort, { once: true })
+    void options.lateUrls?.then((more) => {
+      if (done) return
+      more.forEach((url) => start(url))
+      late = false
+      if (trying.size === 0 && next >= addresses.length) finish(null)
+    }, () => {
+      late = false
+      if (trying.size === 0 && next >= addresses.length) finish(null)
+    })
     start()
   })
 }

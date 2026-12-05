@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { t } from '../i18n'
 import type { ChatQuote } from '../chat-quotes'
 import { CloseIcon, QuoteIcon } from './icons'
@@ -18,8 +18,19 @@ export function QuoteCards({ quotes, onNote, onRemove, onDone }: {
   onDone: () => void
 }) {
   const [noting, setNoting] = useState<string | null>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const previousQuotes = useRef(quotes)
+  useLayoutEffect(() => {
+    const previous = previousQuotes.current
+    previousQuotes.current = quotes
+    const element = list.current
+    if (element && quotes.length > previous.length && quotes[previous.length - 1]?.id === previous.at(-1)?.id) {
+      element.scrollTop = element.scrollHeight
+    }
+  }, [quotes])
+
   return (
-    <ul className="chat-quotes" aria-label={t('ChatQuoteCards.quotedPassage')}>
+    <ul ref={list} className="chat-quotes" aria-label={t('ChatQuoteCards.quotedPassage')}>
       {quotes.map((quote) => {
         const noted = quote.note !== '' || noting === quote.id
         return (

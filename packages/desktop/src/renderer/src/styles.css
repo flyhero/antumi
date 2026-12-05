@@ -8579,6 +8579,14 @@ div.inspector-empty > p { margin: 0 0 8px; }
   list-style: none;
 }
 
+.chat-input-card > .chat-quotes {
+  max-height: min(168px, 25vh);
+  margin-top: 10px;
+  padding: 0 12px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
 .chat-quote-card {
   display: flex;
   align-items: flex-start;

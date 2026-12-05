@@ -31,6 +31,7 @@ class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
         load()
     }
 
+    @Synchronized
     fun generate(): SshKeyInfo {
         val generator = KeyPairGenerator.getInstance("Ed25519", "BC")
         val pair = generator.generateKeyPair()
@@ -38,6 +39,7 @@ class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
         return add(pem("PRIVATE KEY", pair.private.encoded), null, "ssh-ed25519", blob)
     }
 
+    @Synchronized
     fun import(content: String, passphrase: String?): SshKeyInfo {
         val bytes = content.toByteArray()
         val pair = try {
@@ -57,13 +59,16 @@ class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
         return add(bytes, secret, pair.keyTypeString ?: "ssh-ed25519", blob)
     }
 
+    @Synchronized
     fun list(): List<SshKeyInfo> = records.values.map { it.info }
 
+    @Synchronized
     fun material(id: String): SshKeyMaterial {
         val record = records[id] ?: throw SshFailure("auth", "ERR_KEY_MISSING", "That SSH key is no longer saved")
         return SshKeyMaterial(record.info.algorithm, record.info.fingerprint, record.privateContent, record.info.publicKey, record.passphrase)
     }
 
+    @Synchronized
     fun delete(id: String) {
         if (records.remove(id) != null) persist()
     }

@@ -64,7 +64,7 @@ function endpoint(endpoint: SshEndpoint, password?: string): NativeEndpoint {
     username: endpoint.username,
     auth: endpoint.auth.kind === 'key'
       ? { kind: 'key', keyId: endpoint.auth.keyId }
-      : { kind: 'password', password }
+      : password === undefined ? { kind: 'password' } : { kind: 'password', password }
   }
 }
 
@@ -72,9 +72,10 @@ function endpoint(endpoint: SshEndpoint, password?: string): NativeEndpoint {
 // when none is given.
 export async function openSshTunnel(config: SshConfig, passwords: { endpoint?: string; jump?: string } = {}): Promise<SshTunnelInfo> {
   if (!native) throw new Error('SSH is not available on this build')
+  const jump = config.jump ? endpoint(config.jump, passwords.jump) : undefined
   return unwrap(await native.openTunnel({
     endpoint: endpoint(config.endpoint, passwords.endpoint),
-    jump: config.jump ? endpoint(config.jump, passwords.jump) : undefined,
+    ...(jump ? { jump } : {}),
     remoteHost: '127.0.0.1',
     remotePort: config.gatewayPort
   }))

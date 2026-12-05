@@ -12,9 +12,12 @@ class SshHostKeys(private val store: TextStore) {
         load()
     }
 
+    @Synchronized
     fun trusted(host: String, port: Int): SshHostKeyInfo? = known[key(host, port)]
+    @Synchronized
     fun observed(host: String, port: Int): SshHostKeyInfo? = seen[key(host, port)]
 
+    @Synchronized
     fun verify(host: String, port: Int, algorithm: String, fingerprint: String) {
         val presented = SshHostKeyInfo(host, port, algorithm, fingerprint)
         val knownKey = known[key(host, port)]
@@ -33,6 +36,7 @@ class SshHostKeys(private val store: TextStore) {
         }
     }
 
+    @Synchronized
     fun trust(host: String, port: Int, fingerprint: String): SshHostKeyInfo {
         val presented = seen[key(host, port)] ?: known[key(host, port)]
             ?: throw SshFailure("internal", "ERR_HOST_KEY_MISSING", "There is no host key to trust for $host:$port")
@@ -44,6 +48,7 @@ class SshHostKeys(private val store: TextStore) {
         return presented
     }
 
+    @Synchronized
     fun forget(host: String, port: Int) {
         known.remove(key(host, port))
         seen.remove(key(host, port))

@@ -888,11 +888,13 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
       revoked(computerKey)
       return
     }
+    const failure = sshError(error)
     const ssh = sshNotice(error)
     if (ssh) say(ssh)
     useSession.setState({ status: 'offline' })
     markUnreachable()
-    retryLater(computerKey)
+    // A refused login will not fix itself; the user changes the settings, which reconnects.
+    if (failure?.layer !== 'auth') retryLater(computerKey)
   }
 }
 

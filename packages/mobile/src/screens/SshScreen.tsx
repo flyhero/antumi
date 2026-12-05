@@ -4,7 +4,7 @@ import { Check, KeyRound, Plus, Server, Waypoints } from 'lucide-react-native'
 import { Button, ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
 import { pop, push, useNavigation } from '../navigation'
-import { setSshConfig, useSession } from '../session'
+import { connect, setSshConfig, useSession } from '../session'
 import {
   closeSshTunnel, forgetSshPassword, listSshKeys, openSshTunnel, probeSshGateway,
   saveSshPassword, sshError, trustSshHostKey, type SshError, type SshKeyInfo
@@ -315,6 +315,7 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
         }
       }
       await setSshConfig(computer.key, config)
+      if (useSession.getState().current === computer.key) void connect(computer.key)
       Alert.alert(t('sshConnection'), t('sshSaved'), [{ text: t('sshDone'), onPress: () => pop() }])
     } catch (error) {
       Alert.alert(t('sshConnection'), error instanceof Error ? error.message : t('settingsSaveFailed'))

@@ -23,24 +23,28 @@ class SshTunnels(
     private data class Endpoint(val host: String, val port: Int, val username: String, val auth: Map<*, *>)
     private data class Opened(val session: Session, val jump: Session?, val localPort: Int)
 
-    private val open = ConcurrentHashMap<String, Opened>()
+    private val opened = ConcurrentHashMap<String, Opened>()
 
     fun open(config: Map<String, Any?>): Map<String, Any?> {
-        val endpoint = endpoint(config["endpoint"])
+        val target = endpoint(config["endpoint"])
         val jump = config["jump"]?.let { endpoint(it) }
         val remoteHost = config["remoteHost"] as? String ?: "127.0.0.1"
         val remotePort = (config["remotePort"] as? Number)?.toInt()
             ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The gateway port is missing")
         var jumpSession: Session? = null
         try {
-            var connectHost = endpoint.host
-            var connectPort = endpoint.port
+            var connectHost = target.host
+            var connectPort = target.port
             if (jump != null) {
                 jumpSession = connectSession(JSch(), jump, jump.host, jump.port)
-                connectPort = jumpSession.setPortForwardingL("127.0.0.1", 0, endpoint.host, endpoint.port)
+                connectPort = try {
+                    jumpSession.setPortForwardingL("127.0.0.1", 0, target.host, target.port)
+                } catch (error: JSchException) {
+                    throw SshFailure("forwarding", "ERR_SSH_FORWARDING", "The jump host did not allow port forwarding")
+                }
                 connectHost = "127.0.0.1"
             }
-            val session = connectSession(JSch(), endpoint, connectHost, connectPort)
+            val session = connectSession(JSch(), target, connectHost, connectPort)
             val localPort = try {
                 session.setPortForwardingL("127.0.0.1", 0, remoteHost, remotePort)
             } catch (error: JSchException) {
@@ -48,7 +52,7 @@ class SshTunnels(
                 throw SshFailure("forwarding", "ERR_SSH_FORWARDING", "The server did not allow port forwarding")
             }
             val id = UUID.randomUUID().toString()
-            open[id] = Opened(session, jumpSession, localPort)
+            opened[id] = Opened(session, jumpSession, localPort)
             events(mapOf("id" to id, "state" to "open"))
             return mapOf("id" to id, "localPort" to localPort)
         } catch (error: Exception) {
@@ -58,14 +62,14 @@ class SshTunnels(
     }
 
     fun close(id: String) {
-        val opened = open.remove(id) ?: return
-        runCatching { opened.session.disconnect() }
-        runCatching { opened.jump?.disconnect() }
+        val tunnel = opened.remove(id) ?: return
+        runCatching { tunnel.session.disconnect() }
+        runCatching { tunnel.jump?.disconnect() }
         events(mapOf("id" to id, "state" to "closed"))
     }
 
     fun closeAll() {
-        open.keys.toList().forEach(::close)
+        opened.keys.toList().forEach(::close)
     }
 
     fun probeGateway(localPort: Int): Boolean = try {

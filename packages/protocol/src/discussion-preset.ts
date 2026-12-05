@@ -58,6 +58,7 @@ export function discussionPresetFieldsFrom(
       ...(member.modelProvider ? { modelProvider: member.modelProvider } : {}),
       ...(member.model?.trim() ? { model: member.model.trim() } : {}),
       ...(member.effort?.trim() ? { effort: member.effort.trim() } : {}),
+      ...(member.permissionMode ? { permissionMode: member.permissionMode } : {}),
       name: member.name.trim(),
       role: member.role.trim()
     })),

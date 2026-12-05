@@ -10,7 +10,7 @@ import {
   type DiscussionFormat,
   type DiscussionPreset
 } from '@antumi/protocol'
-import { useAgentCatalog } from '../agent-models'
+import { resolveModel, useAgentCatalog } from '../agent-models'
 import { discussionPresetCopySeed } from '../configuration-copy'
 import { askConfirm } from '../confirm-dialog'
 import {
@@ -18,6 +18,7 @@ import {
   openDiscussionDraftPreset,
   useCore,
   useDiscussionFormatsSupported,
+  useDiscussionMemberModesSupported,
   useDiscussionModelProvidersSupported,
   useDiscussionRequirementsSupported
 } from '../core-store'
@@ -41,6 +42,7 @@ import { AgentsPageHeader } from './AgentsPageHeader'
 import { effortLabel } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { SupportActions } from './ContactAuthor'
+import { DiscussionMemberModePicker } from './DiscussionMemberModePicker'
 import { DiscussionMemberModelPicker } from './DiscussionMemberModelPicker'
 import { DiscussionRequirements } from './DiscussionRequirements'
 import {
@@ -133,6 +135,7 @@ function PresetMemberRow({
   onChair: () => void
 }) {
   const providers = useCore((state) => state.modelProviders)
+  const modesSupported = useDiscussionMemberModesSupported()
   const memberAgents = agents.includes(member.agent) ? agents : [member.agent, ...agents]
   const provider = providersSupported ? providerFor(providers, member.modelProvider, member.agent) : null
   const catalog = useAgentCatalog(member.agent, true, provider, providersSupported ? member.modelProvider : undefined)
@@ -165,62 +168,79 @@ function PresetMemberRow({
           </button>
         </span>
       </span>
-      <ChatPicker
-        label="Agent"
-        value={member.agent}
-        placeholder="Agent"
-        disabled={busy}
-        options={memberAgents.map((agent) => ({
-          value: agent,
-          label: agentLabel(agent),
-          icon: <AgentIcon agent={agent} />,
-          ...(!agents.includes(agent) ? { description: t('AgentPicker.notInstalled') } : {})
-        }))}
-        onChange={(value) => {
-          const agent = memberAgents.find((each) => each === value)
-          if (agent) onChange({ ...member, agent, modelProvider: undefined, model: undefined, effort: undefined })
-        }}
-      />
-      {providersSupported && (
-        <span className="discussion-draft-provider">
-          <ProviderPicker
+      <div className="discussion-draft-config">
+        <ChatPicker
+          label="Agent"
+          value={member.agent}
+          placeholder="Agent"
+          disabled={busy}
+          options={memberAgents.map((agent) => ({
+            value: agent,
+            label: agentLabel(agent),
+            icon: <AgentIcon agent={agent} />,
+            ...(!agents.includes(agent) ? { description: t('AgentPicker.notInstalled') } : {})
+          }))}
+          onChange={(value) => {
+            const agent = memberAgents.find((each) => each === value)
+            if (agent) onChange({ ...member, agent, modelProvider: undefined, model: undefined, effort: undefined })
+          }}
+        />
+        {providersSupported && (
+          <span className="discussion-draft-provider">
+            <ProviderPicker
+              agent={member.agent}
+              value={member.modelProvider ?? null}
+              disabled={busy}
+              onChange={(modelProvider) =>
+                onChange({ ...member, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })
+              }
+            />
+          </span>
+        )}
+        <DiscussionMemberModelPicker
+          member={member}
+          catalog={catalog}
+          provider={provider}
+          providersSupported={providersSupported}
+          disabled={busy}
+          onChange={onChange}
+        />
+        {modesSupported && (
+          <DiscussionMemberModePicker
             agent={member.agent}
-            value={member.modelProvider ?? null}
+            model={resolveModel(catalog, { model: member.model, effort: member.effort }).model}
+            onProvider={Boolean(provider)}
+            loading={catalog === undefined}
+            value={member.permissionMode}
             disabled={busy}
-            onChange={(modelProvider) =>
-              onChange({ ...member, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })
-            }
+            onChange={(permissionMode) => onChange({ ...member, permissionMode })}
           />
-        </span>
-      )}
-      <DiscussionMemberModelPicker
-        member={member}
-        catalog={catalog}
-        provider={provider}
-        providersSupported={providersSupported}
-        disabled={busy}
-        onChange={onChange}
-      />
-      <input
-        className="discussion-draft-name"
-        aria-label={t('DiscussionDraft.memberSNameUsedToMentionThem', { value1: index + 1 })}
-        value={shownName}
-        maxLength={60}
-        disabled={busy}
-        onChange={(event) => onChange({ ...member, name: event.target.value })}
-        onBlur={() => {
-          if (member.name !== null && !member.name.trim()) onChange({ ...member, name: null })
-        }}
-      />
-      <input
-        className="discussion-draft-role"
-        aria-label={t('DiscussionDraft.memberSPositionOrPerspective', { value1: index + 1 })}
-        placeholder={t('DiscussionDraft.optionalEG', { value1: t('DiscussionDraft.critic') })}
-        value={member.role}
-        maxLength={2000}
-        disabled={busy}
-        onChange={(event) => onChange({ ...member, role: event.target.value })}
-      />
+        )}
+      </div>
+      <div className="discussion-draft-voice">
+        <label className="discussion-draft-name">
+          <span aria-hidden="true">@</span>
+          <input
+            aria-label={t('DiscussionDraft.memberSNameUsedToMentionThem', { value1: index + 1 })}
+            value={shownName}
+            maxLength={60}
+            disabled={busy}
+            onChange={(event) => onChange({ ...member, name: event.target.value })}
+            onBlur={() => {
+              if (member.name !== null && !member.name.trim()) onChange({ ...member, name: null })
+            }}
+          />
+        </label>
+        <input
+          className="discussion-draft-role"
+          aria-label={t('DiscussionDraft.memberSPositionOrPerspective', { value1: index + 1 })}
+          placeholder={t('DiscussionDraft.optionalEG', { value1: t('DiscussionDraft.critic') })}
+          value={member.role}
+          maxLength={2000}
+          disabled={busy}
+          onChange={(event) => onChange({ ...member, role: event.target.value })}
+        />
+      </div>
       <label
         className="discussion-draft-chair"
         data-tooltip={
@@ -313,7 +333,7 @@ export function PresetEditor({
   const names = members.map((member) => (member.name ?? defaultMemberName(member.agent, member.model ?? null)).trim())
 
   const updateMember = (index: number, next: DiscussionMemberDraft) => {
-    setMembers(members.map((each, at) => (at === index ? next : each)))
+    setMembers((current) => current.map((each, at) => (at === index ? next : each)))
     setError(null)
     setServerError(false)
   }
@@ -390,6 +410,7 @@ export function PresetEditor({
         ...(providersSupported && member.modelProvider ? { modelProvider: member.modelProvider } : {}),
         ...(member.model ? { model: member.model } : {}),
         ...(member.effort ? { effort: member.effort } : {}),
+        ...(member.permissionMode ? { permissionMode: member.permissionMode } : {}),
         name: names[index] ?? defaultMemberName(member.agent, member.model ?? null),
         role: member.role.trim()
       })),
@@ -476,16 +497,6 @@ export function PresetEditor({
         <h3>{t('DiscussionPresets.membersSection')} <span className="muted">{members.length}</span></h3>
         <p className="muted squad-block-hint">{t('DiscussionPresets.membersHint')}</p>
         <ul className="discussion-draft-members discussion-preset-members" aria-label={t('DiscussionDraft.members')}>
-          <li className="discussion-draft-member discussion-preset-member discussion-draft-member-head" data-provider={providersSupported || undefined} aria-hidden="true">
-            <span />
-            <span>Agent</span>
-            {providersSupported && <span>{t('ProviderPicker.provider')}</span>}
-            <span>{t('AgentModelPicker.model')}</span>
-            <span>{t('DiscussionDraft.nameForMentions')}</span>
-            <span>{t('DiscussionDraft.positionOrPerspective')}</span>
-            <span />
-            <span />
-          </li>
           {members.map((member, index) => (
             <PresetMemberRow
               key={member.key}

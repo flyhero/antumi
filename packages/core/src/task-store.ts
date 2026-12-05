@@ -587,8 +587,10 @@ export const MIGRATIONS = [
    ALTER TABLE routines ADD COLUMN conversation_id TEXT;
    ALTER TABLE scheduled_runs ADD COLUMN result TEXT;
    CREATE INDEX scheduled_runs_routine_chat ON scheduled_runs(conversation_id) WHERE routine_id IS NOT NULL;`,
+  // The mode a group chat member was made with; null for members made before (discussion-member-modes).
+  `ALTER TABLE discussion_members ADD COLUMN permission_mode TEXT;`,
   // Reusable named group chat configurations (#257).
-  `CREATE TABLE discussion_presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);`
+  `CREATE TABLE IF NOT EXISTS discussion_presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);`
 ]
 
 
@@ -751,6 +753,10 @@ export class TaskStore {
         this.db.exec('PRAGMA user_version = 51')
       })
       version = 51
+    }
+    // Early preset builds used version 107 for presets before member modes shipped.
+    if (version === 107 && !this.db.prepare("SELECT 1 FROM pragma_table_info('discussion_members') WHERE name = 'permission_mode'").get()) {
+      version = 106
     }
     MIGRATIONS.slice(version).forEach((sql, offset) => {
       this.transaction(() => {

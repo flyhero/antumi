@@ -81,6 +81,7 @@ export type DiscussionMemberDraft = {
   modelProvider?: string
   model?: string
   effort?: string
+  permissionMode?: DiscussionMemberFields['permissionMode']
   name: string | null
   role: string
 }
@@ -108,6 +109,7 @@ export function discussionPresetDraftSettings(
       ...(member.modelProvider ? { modelProvider: member.modelProvider } : {}),
       ...(member.model ? { model: member.model } : {}),
       ...(member.effort ? { effort: member.effort } : {}),
+      ...(member.permissionMode ? { permissionMode: member.permissionMode } : {}),
       name: member.name,
       role: member.role
     })),

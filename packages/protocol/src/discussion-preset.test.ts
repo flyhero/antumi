@@ -10,6 +10,7 @@ const memberA: DiscussionMember = {
   modelProvider: 'custom-anthropic',
   model: 'claude-sonnet-4-5',
   effort: 'high',
+  permissionMode: 'readOnly',
   name: 'Architecture',
   role: 'Check interfaces and coupling',
   status: 'idle',
@@ -104,7 +105,7 @@ describe('discussion presets protocol', () => {
       description: 'Saved from review',
       members: [
         { agent: 'codex', name: 'Security', role: 'Audit auth and persistence' },
-        { agent: 'claude', modelProvider: 'custom-anthropic', model: 'claude-sonnet-4-5', effort: 'high', name: 'Architecture', role: 'Check interfaces and coupling' }
+        { agent: 'claude', modelProvider: 'custom-anthropic', model: 'claude-sonnet-4-5', effort: 'high', permissionMode: 'readOnly', name: 'Architecture', role: 'Check interfaces and coupling' }
       ],
       chair: 1,
       format: 'review',

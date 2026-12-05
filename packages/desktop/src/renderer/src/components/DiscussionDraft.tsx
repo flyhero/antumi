@@ -1,9 +1,9 @@
 import { useDiscussionAttachments } from './DiscussionAttachments'
 import { localized, t, tr } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
-import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_ROUNDS, MIN_DISCUSSION_MEMBERS, type AgentKind, type Discussion, type DiscussionFormat, type DiscussionPreset } from '@antumi/protocol'
-import { useAgentCatalog } from '../agent-models'
-import { closeConversationDraft, openDiscussionPresets, selectDiscussion, useCore, useDiscussionFormatsSupported, useDiscussionModelProvidersSupported, useDiscussionPresetsSupported, useDiscussionRequirementsSupported, type DraftCarry } from '../core-store'
+import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_ROUNDS, MIN_DISCUSSION_MEMBERS, type AgentKind, type ChatPermissionMode, type Discussion, type DiscussionFormat, type DiscussionPreset } from '@antumi/protocol'
+import { resolveModel, useAgentCatalog } from '../agent-models'
+import { closeConversationDraft, openDiscussionPresets, selectDiscussion, useCore, useDiscussionFormatsSupported, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionPresetsSupported, useDiscussionRequirementsSupported, type DraftCarry } from '../core-store'
 import { composerDraft } from '../composer-drafts'
 import { createDiscussion, defaultMemberName, discussionPresetDraftSettings, loadDiscussionPosts } from '../discussions'
 import { useInstalledAgents } from '../installed-agents'
@@ -23,19 +23,22 @@ import { useFormatSuggestion } from '../discussion-format-suggestion'
 import { debateStances } from '../discussion-requirements'
 import { providerFor } from '../model-provider-choice'
 import { ProviderPicker } from './ProviderPicker'
+import { DiscussionMemberModePicker } from './DiscussionMemberModePicker'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 
-// A member as picked: name is null while it follows the agent and model.
-type Draft = { key: string; agent: AgentKind; modelProvider?: string; model?: string; effort?: string; name: string | null; role: string }
+// A member as picked: name is null while it follows the agent and model; permissionMode is unset
+// until its picker settles on the agent's initial mode.
+type Draft = { key: string; agent: AgentKind; modelProvider?: string; model?: string; effort?: string; permissionMode?: ChatPermissionMode; name: string | null; role: string }
 
 const ROLE_HINTS = localized(() => ([t('DiscussionDraft.supporter'), t('DiscussionDraft.opponent'), t('DiscussionDraft.focusOnSecurityAndRisk'), t('DiscussionDraft.focusOnPerformanceAndCost'), t('DiscussionDraft.critic')]))
 
-function MemberRow({ member, index, agents, providersSupported, chair, author, busy, removable, onChange, onRemove, onChair }: {
+function MemberRow({ member, index, agents, providersSupported, modesSupported, chair, author, busy, removable, onChange, onRemove, onChair }: {
   member: Draft
   index: number
   agents: readonly AgentKind[]
   providersSupported: boolean
+  modesSupported: boolean
   chair: boolean
   // A review's chair is its author, and the others review.
   author: boolean
@@ -48,61 +51,80 @@ function MemberRow({ member, index, agents, providersSupported, chair, author, b
   const providers = useCore((state) => state.modelProviders)
   const provider = providersSupported ? providerFor(providers, member.modelProvider, member.agent) : null
   const catalog = useAgentCatalog(member.agent, true, provider, providersSupported ? member.modelProvider : undefined)
+  const { model } = resolveModel(catalog, { model: member.model, effort: member.effort })
   const shownName = member.name ?? defaultMemberName(member.agent, member.model ?? null)
   return (
-    <li className="discussion-draft-member" data-provider={providersSupported || undefined}>
+    <li className="discussion-draft-member">
       <span className="discussion-draft-index">{String.fromCharCode(65 + index)}</span>
-      <ChatPicker
-        label="Agent"
-        value={member.agent}
-        placeholder="Agent"
-        disabled={busy}
-        options={agents.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }))}
-        onChange={(value) => {
-          const agent = agents.find((each) => each === value)
-          if (agent) onChange({ ...member, agent, modelProvider: undefined, model: undefined, effort: undefined })
-        }}
-      />
-      {providersSupported && (
-        <span className="discussion-draft-provider">
-          <ProviderPicker
+      <div className="discussion-draft-config">
+        <ChatPicker
+          label="Agent"
+          value={member.agent}
+          placeholder="Agent"
+          disabled={busy}
+          options={agents.map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }))}
+          onChange={(value) => {
+            const agent = agents.find((each) => each === value)
+            if (agent) onChange({ ...member, agent, modelProvider: undefined, model: undefined, effort: undefined })
+          }}
+        />
+        {providersSupported && (
+          <span className="discussion-draft-provider">
+            <ProviderPicker
+              agent={member.agent}
+              value={member.modelProvider ?? null}
+              disabled={busy}
+              onChange={(modelProvider) => onChange({ ...member, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })}
+            />
+          </span>
+        )}
+        <DiscussionMemberModelPicker
+          member={member}
+          catalog={catalog}
+          provider={provider}
+          providersSupported={providersSupported}
+          disabled={busy}
+          onChange={onChange}
+        />
+        {modesSupported && (
+          <DiscussionMemberModePicker
             agent={member.agent}
-            value={member.modelProvider ?? null}
+            model={model}
+            onProvider={Boolean(provider)}
+            loading={catalog === undefined}
+            value={member.permissionMode}
             disabled={busy}
-            onChange={(modelProvider) => onChange({ ...member, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })}
+            onChange={(permissionMode) => onChange({ ...member, permissionMode })}
           />
-        </span>
-      )}
-      <DiscussionMemberModelPicker
-        member={member}
-        catalog={catalog}
-        provider={provider}
-        providersSupported={providersSupported}
-        disabled={busy}
-        onChange={onChange}
-      />
-      <input
-        className="discussion-draft-name"
-        aria-label={t('DiscussionDraft.memberSNameUsedToMentionThem', { value1: index + 1 })}
-        value={shownName}
-        maxLength={60}
-        disabled={busy}
-        onChange={(event) => onChange({ ...member, name: event.target.value })}
-        onBlur={() => { if (member.name !== null && !member.name.trim()) onChange({ ...member, name: null }) }}
-      />
-      <input
-        className="discussion-draft-role"
-        aria-label={t('DiscussionDraft.memberSPositionOrPerspective', { value1: index + 1 })}
-        placeholder={t('DiscussionDraft.optionalEG', { value1: ROLE_HINTS[index % ROLE_HINTS.length] })}
-        value={member.role}
-        maxLength={2000}
-        disabled={busy}
-        onChange={(event) => onChange({ ...member, role: event.target.value })}
-      />
+        )}
+      </div>
       <label className="discussion-draft-chair" data-tooltip={author ? t('DiscussionDraft.theAuthorWritesTheDraft') : t('DiscussionDraft.theChairSummarizesWhenTheDiscussionEnds')}>{tr(author ? 'DiscussionDraft.author' : 'DiscussionDraft.chair', { value1: <input type="radio" name="discussion-chair" checked={chair} disabled={busy} onChange={onChair} /> })}</label>
       <button type="button" className="icon-button" aria-label={t('DiscussionDraft.removeMember', { value1: index + 1 })} data-tooltip={t('ChatQuoteCards.remove')} disabled={busy || !removable} onClick={onRemove}>
         <CloseIcon />
       </button>
+      <div className="discussion-draft-voice">
+        {/* The name is what @ picks the member by: the @ says so where no head row does. */}
+        <label className="discussion-draft-name" data-tooltip={t('DiscussionDraft.nameForMentions')}>
+          <span aria-hidden="true">@</span>
+          <input
+            aria-label={t('DiscussionDraft.memberSNameUsedToMentionThem', { value1: index + 1 })}
+            value={shownName}
+            maxLength={60}
+            disabled={busy}
+            onChange={(event) => onChange({ ...member, name: event.target.value })}
+            onBlur={() => { if (member.name !== null && !member.name.trim()) onChange({ ...member, name: null }) }}
+          />
+        </label>
+        <input
+          className="discussion-draft-role"
+          aria-label={t('DiscussionDraft.memberSPositionOrPerspective', { value1: index + 1 })}
+          placeholder={t('DiscussionDraft.optionalEG', { value1: ROLE_HINTS[index % ROLE_HINTS.length] })}
+          value={member.role}
+          maxLength={2000}
+          disabled={busy}
+          onChange={(event) => onChange({ ...member, role: event.target.value })}
+        />
+      </div>
     </li>
   )
 }
@@ -133,6 +155,7 @@ function settingsFrom(from: Discussion): Settings {
       key: crypto.randomUUID(), agent: member.agent,
       modelProvider: member.modelProvider ?? undefined,
       model: member.model ?? undefined, effort: member.effort ?? undefined,
+      permissionMode: member.permissionMode ?? undefined,
       name: member.name, role: member.role
     })),
     chair: Math.max(0, from.members.findIndex((member) => member.id === from.chairId)),
@@ -196,6 +219,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   const providersSupported = useDiscussionModelProvidersSupported()
   const presetsSupported = useDiscussionPresetsSupported()
   const savedPresets = useCore((s) => s.discussionPresets)
+  const modesSupported = useDiscussionMemberModesSupported()
   // From one agent's draft: what was written, its projects, and its agent as the first member.
   const [carry] = useState(() => useCore.getState().conversationDraftCarry)
   const requested = useCore((s) => s.conversationDraftProjects)
@@ -274,7 +298,8 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   const canStart = !busy && !voice.active && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
     && (topic.trim() !== '' || attachments.hasAttachments) && members.length >= MIN_DISCUSSION_MEMBERS && !clash && names.every(Boolean)
 
-  const update = (index: number, next: Draft) => setMembers(members.map((each, at) => (at === index ? next : each)))
+  // Rows settle their modes in the same commit, so each change applies to the latest list.
+  const update = (index: number, next: Draft) => setMembers((current) => current.map((each, at) => (at === index ? next : each)))
   const add = () => setMembers([...members, { key: crypto.randomUUID(), agent: installed[members.length % Math.max(installed.length, 1)] ?? 'claude', name: null, role: '' }])
   const remove = (index: number) => {
     setMembers(members.filter((_, at) => at !== index))
@@ -299,6 +324,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
         ...(providersSupported && member.modelProvider ? { modelProvider: member.modelProvider } : {}),
         ...(member.model ? { model: member.model } : {}),
         ...(member.effort ? { effort: member.effort } : {}),
+        ...(modesSupported && member.permissionMode ? { permissionMode: member.permissionMode } : {}),
         name: names[index] ?? agentLabel(member.agent),
         role: member.role.trim()
       })),
@@ -388,17 +414,6 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               )}
               <div className="discussion-draft-field">
                 <ul className="discussion-draft-members" aria-label={t('DiscussionDraft.members')}>
-                  {/* What each column of a member is: the name most of all, as it is what @ picks it by. */}
-                  <li className="discussion-draft-member discussion-draft-member-head" data-provider={providersSupported || undefined} aria-hidden="true">
-                    <span />
-                    <span>Agent</span>
-                    {providersSupported && <span>{t('ProviderPicker.provider')}</span>}
-                    <span>{t('AgentModelPicker.model')}</span>
-                    <span>{t('DiscussionDraft.nameForMentions')}</span>
-                    <span>{t('DiscussionDraft.positionOrPerspective')}</span>
-                    <span />
-                    <span />
-                  </li>
                   {members.map((member, index) => (
                     <MemberRow
                       key={member.key}
@@ -406,6 +421,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
                       index={index}
                       agents={installed}
                       providersSupported={providersSupported}
+                      modesSupported={modesSupported}
                       chair={chair === index}
                       author={reviewing}
                       busy={busy}
@@ -419,6 +435,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
                 {members.length < MAX_DISCUSSION_MEMBERS && (
                   <button type="button" className="link-button discussion-draft-add" disabled={busy} onClick={add}>{t('DiscussionDraft.addMember')}</button>
                 )}
+                <p className="chat-draft-hint muted">{t('DiscussionDraft.profilesComingSoon')}</p>
                 {clash && <p className="discussion-draft-error">{tr('DiscussionDraft.twoMembersAreNamedRenameOneSoThey', { clash: clash })}</p>}
               </div>
               <div className="discussion-draft-settings" data-open={optionsOpen || undefined}>

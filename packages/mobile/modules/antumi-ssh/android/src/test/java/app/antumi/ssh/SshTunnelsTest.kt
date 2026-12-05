@@ -6,6 +6,7 @@ import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.Executors
 import org.apache.sshd.server.SshServer
+import org.apache.sshd.server.forward.AcceptAllForwardingFilter
 import org.apache.sshd.server.auth.password.PasswordAuthenticator
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
 import org.junit.After
@@ -70,7 +71,7 @@ class SshTunnelsTest {
     @Test
     fun refusesAChangedHostKey() {
         val server = startServer()
-        hostKeys.verify("127.0.0.1", server.port, "ssh-ed25519", "SHA256:old")
+        failure { hostKeys.verify("127.0.0.1", server.port, "ssh-ed25519", "SHA256:old") }
         hostKeys.trust("127.0.0.1", server.port, "SHA256:old")
         val failure = failure { tunnels.open(config(server.port)) }
         assertEquals("host-key", failure.layer)
@@ -86,7 +87,6 @@ class SshTunnelsTest {
         assertTrue(tunnels.probeGateway(opened["localPort"] as Int))
 
         val closed = closedPort()
-        trust(failure { tunnels.open(config(server.port, remotePort = closed)) })
         val noGateway = tunnels.open(config(server.port, remotePort = closed))
         assertFalse(tunnels.probeGateway(noGateway["localPort"] as Int))
     }
@@ -149,6 +149,7 @@ class SshTunnelsTest {
         server.port = 0
         server.keyPairProvider = SimpleGeneratorHostKeyProvider(Files.createTempFile("antumi-hostkey-", ".key"))
         server.passwordAuthenticator = PasswordAuthenticator { user, pass, _ -> user == "phone" && pass == password }
+        server.forwardingFilter = AcceptAllForwardingFilter.INSTANCE
         server.start()
         servers += server
         return server

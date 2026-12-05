@@ -10,7 +10,7 @@ class SshHostKeysTest {
     fun remembersAndForgetsATrustedHostKey() {
         val store = MemoryStore()
         val keys = SshHostKeys(store)
-        keys.verify("login01", 22, "ssh-ed25519", "SHA256:abc")
+        assertEquals("ERR_HOST_KEY_UNKNOWN", failure { keys.verify("login01", 22, "ssh-ed25519", "SHA256:abc") }.code)
         assertEquals("SHA256:abc", keys.observed("login01", 22)?.fingerprint)
         assertNull(keys.trusted("login01", 22))
         keys.trust("login01", 22, "SHA256:abc")
@@ -23,7 +23,7 @@ class SshHostKeysTest {
     @Test
     fun refusesAChangedKeyUntilTheNewFingerprintIsTrusted() {
         val keys = SshHostKeys(MemoryStore())
-        keys.verify("login01", 22, "ssh-ed25519", "SHA256:old")
+        failure { keys.verify("login01", 22, "ssh-ed25519", "SHA256:old") }
         keys.trust("login01", 22, "SHA256:old")
         try {
             keys.verify("login01", 22, "ssh-ed25519", "SHA256:new")
@@ -37,10 +37,17 @@ class SshHostKeysTest {
         keys.verify("login01", 22, "ssh-ed25519", "SHA256:new")
     }
 
+    private fun failure(block: () -> Unit): SshFailure = try {
+        block()
+        throw AssertionError("expected a failure")
+    } catch (failure: SshFailure) {
+        failure
+    }
+
     @Test
     fun doesNotTrustAFingerprintTheHostNeverPresented() {
         val keys = SshHostKeys(MemoryStore())
-        keys.verify("login01", 22, "ssh-ed25519", "SHA256:abc")
+        failure { keys.verify("login01", 22, "ssh-ed25519", "SHA256:abc") }
         try {
             keys.trust("login01", 22, "SHA256:other")
             throw AssertionError("expected a failure")

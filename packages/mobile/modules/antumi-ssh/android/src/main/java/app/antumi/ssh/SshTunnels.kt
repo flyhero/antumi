@@ -4,7 +4,6 @@ import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
-import com.jcraft.jsch.KeyPair
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
 import java.net.InetSocketAddress
@@ -103,18 +102,7 @@ class SshTunnels(
                 val keyId = endpoint.auth["keyId"] as? String
                     ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The key to use is missing")
                 val material = keys.material(keyId)
-                val pair = try {
-                    KeyPair.load(jsch, material.privateContent, material.publicKey.toByteArray())
-                } catch (error: JSchException) {
-                    throw SshFailure("auth", "ERR_KEY_FORMAT", "The saved key could not be read")
-                }
-                if (pair.isEncrypted()) {
-                    val passphrase = material.passphrase
-                    if (passphrase == null || !pair.decrypt(passphrase)) {
-                        throw SshFailure("auth", "ERR_KEY_PASSPHRASE", "The saved key needs its passphrase")
-                    }
-                }
-                jsch.addIdentity(pair, null)
+                jsch.addIdentity("antumi-ssh", material.privateContent, material.publicKey.toByteArray(), material.passphrase)
                 session.setConfig("PreferredAuthentications", "publickey")
             }
             "password" -> {

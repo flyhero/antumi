@@ -56,9 +56,10 @@ import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
-import { closeSshTunnel, openSshTunnel, sshError, type SshTunnelInfo } from './ssh'
+import { closeSshTunnel, openSshTunnel, runSshHelper, sshError, type SshTunnelInfo } from './ssh'
 import type { SshConfig } from './ssh-config'
-import { computerUrls, connectWithSsh } from './ssh-connection'
+import { computerUrls, connectWithSsh, tunnelUrl } from './ssh-connection'
+import { helperEvents, helperFailure, pairingUri, SshPairingError } from './ssh-pairing'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
 // reads everything again rather than catching up (docs/MOBILE.md, 断线恢复与冲突).
@@ -817,6 +818,20 @@ export async function connect(computerKey: string): Promise<void> {
 }
 
 function sshNotice(error: unknown): string | null {
+  if (error instanceof SshPairingError) {
+    switch (error.code) {
+      case 'ERR_BACKEND_MISSING': return t('sshHelperMissing')
+      case 'ERR_BACKEND_START': return t('sshHelperStartFailed')
+      case 'ERR_NO_NODE': return t('sshHelperNoNode')
+      case 'ERR_GATEWAY': return t('sshHelperGateway')
+      case 'ERR_PAIRING_TIMEOUT': return t('sshPairTimeout')
+      case 'ERR_PAIRING_GONE': return t('sshPairGone')
+      case 'ERR_PAIRING_LINK': return t('sshPairBadLink')
+      case 'ERR_HELPER': return t('sshHelperMissing')
+      case 'ERR_CANCELLED': return null
+      default: return t('sshErrorInternal')
+    }
+  }
   const failure = sshError(error)
   if (!failure) return null
   const host = failure.hostKey ? `${failure.hostKey.host}:${failure.hostKey.port}` : ''
@@ -1799,6 +1814,90 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     unwatch()
     screen?.removeEventListener('abort', cancel)
     if (pairing === pending) pairing = null
+  }
+}
+
+// Add a computer by SSH: the server helper starts an installed backend, opens a pairing, and
+// confirms it from a detached process while the phone finishes the Noise handshake on the tunnel.
+export type SshPairStep = 'opening' | 'helper' | 'pairing'
+
+export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view', onStep?: (step: SshPairStep) => void): Promise<void> {
+  const staticKey = key
+  if (!staticKey) throw new SshPairingError('ERR_NO_KEY', 'This phone has no key yet')
+  const owner = generation
+  const abort = new AbortController()
+  handshake = abort
+  let sshTunnel: SshTunnelInfo | null = null
+  let kept = false
+  try {
+    onStep?.('opening')
+    sshTunnel = await openSshTunnel(config)
+    if (generation !== owner) throw new SshPairingError('ERR_CANCELLED', 'connection cancelled')
+    onStep?.('helper')
+    const result = await runSshHelper(sshTunnel.id, 'pair', access, 90_000)
+    const events = helperEvents(result.stdout)
+    const uri = pairingUri(events)
+    if (!uri) {
+      const problem = helperFailure(events)
+      if (problem) throw new SshPairingError(problem.code, problem.message)
+      throw new SshPairingError('ERR_HELPER', result.stderr.trim() || 'The phone helper did not return a pairing link')
+    }
+    const code = decodePairingCode(uri)
+    if (!code) throw new SshPairingError('ERR_PAIRING_LINK', 'The pairing link from the server is not valid')
+    onStep?.('pairing')
+    const link = await connectMobile({
+      urls: [tunnelUrl(sshTunnel.localPort)],
+      mode: 'pair',
+      staticKey,
+      computerKey: base64Url.decode(code.key),
+      pairing: { id: code.pairing, psk: base64Url.decode(code.psk) },
+      hello: hello(),
+      unsupportedItemText: t('unsupported'),
+      signal: abort.signal,
+      schedule: scheduleLink
+    })
+    if (generation !== owner) {
+      link.close()
+      throw new SshPairingError('ERR_CANCELLED', 'connection cancelled')
+    }
+    handshake = null
+    clearConversationNotices()
+    const previous = computerOf()
+    if (previous && previous.key !== code.key) {
+      const pairing = offlinePairing(previous)
+      computerNotices.clear(pairing)
+      offline.suspend(pairing)
+    }
+    const replaced = useSession.getState().computers.find((each) => each.key === code.key)
+    if (replaced) discardOfflineNotice(replaced)
+    clearOfflineTimer()
+    closeLink()
+    stopBackground()
+    clearImages()
+    // closeLink above closes the old tunnel; only now does the new one become the current one.
+    tunnel = sshTunnel
+    kept = true
+    const computer: Computer = {
+      key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
+      access: link.welcome.access, pairedAt: Math.max(Date.now(), (replaced?.pairedAt ?? 0) + 1), lastOnlineAt: Date.now(),
+      offlineAlerts: false, offlineRecovery: false,
+      // Core's pairing link names the port its gateway actually listens on.
+      ssh: { ...config, gatewayPort: code.port }
+    }
+    void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
+    watched.clear()
+    opened.length = 0
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
+    startBackgroundConnection()
+    if (mayConnect()) void connected(link, computer)
+    else {
+      link.close()
+      useSession.setState({ status: 'offline' })
+    }
+  } catch (error) {
+    if (sshTunnel && !kept) void closeSshTunnel(sshTunnel.id).catch(() => {})
+    handshake = null
+    throw error
   }
 }
 

@@ -1,5 +1,5 @@
 import { StyleSheet, Text, View } from 'react-native'
-import { Laptop, Plus, QrCode, Settings } from 'lucide-react-native'
+import { Laptop, Plus, QrCode, Settings, Terminal } from 'lucide-react-native'
 import { QuotaCards, useNow } from '../components/quota'
 import { UpdateBanner } from '../components/update-banner'
 import { Button, EmptyState, IconButton, ListGroup, ListRow, Screen, SectionLabel } from '../components/ui'
@@ -35,7 +35,12 @@ export function ComputersScreen() {
           image={require('../../assets/icon.png')}
           title={t('connectTitle')}
           body={t('noComputers')}
-          action={<Button label={t('scanToPair')} kind="primary" icon={QrCode} onPress={() => push({ name: 'pair' })} style={styles.cta} />}
+          action={(
+            <View style={styles.actions}>
+              <Button label={t('scanToPair')} kind="primary" icon={QrCode} onPress={() => push({ name: 'pair' })} style={styles.cta} />
+              <Button label={t('addViaSsh')} icon={Terminal} onPress={() => push({ name: 'sshPair' })} style={styles.cta} />
+            </View>
+          )}
         />
       </Screen>
     )
@@ -65,6 +70,9 @@ export function ComputersScreen() {
           )
         })}
       </ListGroup>
+      <ListGroup>
+        <ListRow leading={<Terminal size={18} color={theme.text} strokeWidth={1.9} />} title={t('addViaSsh')} subtitle={t('addViaSshHint')} onPress={() => push({ name: 'sshPair' })} />
+      </ListGroup>
       {connected && (providers.length > 0 || usage?.some((each) => each.status !== 'signed-out' && each.windows.length > 0)) ? (
         <View style={styles.quota}>
           <SectionLabel title={computers.length > 1 ? t('quotaOn', { name: connected.name }) : t('quota')} />
@@ -78,5 +86,6 @@ export function ComputersScreen() {
 const styles = StyleSheet.create({
   icon: { width: 40, height: 40, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   cta: { marginTop: 8, alignSelf: 'stretch' },
+  actions: { alignSelf: 'stretch', gap: 2 },
   quota: { gap: space.sm }
 })

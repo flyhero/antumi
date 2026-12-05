@@ -118,6 +118,40 @@ describe('connectWithSsh', () => {
     expect(closeTunnel).toHaveBeenCalledWith({ id: 't', localPort: 4567 })
   })
 
+  it('starts the backend and retries once when the gateway is down', async () => {
+    const tunnel: SshTunnel = { id: 't', localPort: 4567 }
+    const startBackend = vi.fn(async () => {})
+    let attempts = 0
+    const connect = vi.fn(async ({ urls }: { urls: readonly string[] }) => {
+      attempts += 1
+      if (attempts === 1) throw new Error('gateway not listening')
+      return link(urls[0]!)
+    })
+    const result = await connectWithSsh({ ...base, ssh: config }, {
+      connect, openTunnel: async () => tunnel, closeTunnel: vi.fn(), startBackend
+    })
+    expect(startBackend).toHaveBeenCalledWith(tunnel)
+    expect(result.link.url).toBe(tunnelUrl(4567))
+    expect(result.tunnel).toEqual(tunnel)
+    expect(connect).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts the backend in SSH-only mode too', async () => {
+    const tunnel: SshTunnel = { id: 't', localPort: 4567 }
+    const startBackend = vi.fn(async () => {})
+    let attempts = 0
+    const connect = vi.fn(async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('gateway not listening')
+      return link(tunnelUrl(4567))
+    })
+    const result = await connectWithSsh({ ...base, ssh: { ...config, mode: 'ssh' } }, {
+      connect, openTunnel: async () => tunnel, closeTunnel: vi.fn(), startBackend
+    })
+    expect(startBackend).toHaveBeenCalledWith(tunnel)
+    expect(result.tunnel).toEqual(tunnel)
+  })
+
   it('reports the tunnel failure when every address failed', async () => {
     const failure = new Error('auth failed')
     await expect(connectWithSsh({ ...base, ssh: config }, {

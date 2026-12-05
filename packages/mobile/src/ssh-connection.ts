@@ -8,6 +8,8 @@ export type SshConnectionDeps = {
   connect: (options: ConnectOptions) => Promise<MobileConnection>
   openTunnel: (config: SshConfig) => Promise<SshTunnel>
   closeTunnel: (tunnel: SshTunnel) => void
+  // Start an installed backend when the tunnel is up but its gateway is not listening.
+  startBackend?: (tunnel: SshTunnel) => Promise<void>
 }
 
 // The hosts first, which win when near; a bridge, which reaches the computer from anywhere, after.
@@ -38,15 +40,32 @@ export async function connectWithSsh(computer: Computer, deps: SshConnectionDeps
     try {
       return { link: await deps.connect({ urls }), tunnel: held.current }
     } catch (error) {
-      if (held.current) deps.closeTunnel(held.current)
-      throw error
+      const tunnel = held.current
+      if (!tunnel) throw error
+      try {
+        if (deps.startBackend) await deps.startBackend(tunnel)
+        return { link: await deps.connect({ urls: [tunnelUrl(tunnel.localPort)] }), tunnel }
+      } catch (retryError) {
+        deps.closeTunnel(tunnel)
+        throw retryError
+      }
     }
   }
   let link: MobileConnection
   try {
     link = await deps.connect({ urls: computerUrls(computer), lateUrls: opening })
   } catch (error) {
-    if (held.current) deps.closeTunnel(held.current)
+    const tunnel = held.current
+    if (tunnel && deps.startBackend) {
+      try {
+        await deps.startBackend(tunnel)
+        return { link: await deps.connect({ urls: [tunnelUrl(tunnel.localPort)] }), tunnel }
+      } catch (retryError) {
+        deps.closeTunnel(tunnel)
+        throw retryError
+      }
+    }
+    if (tunnel) deps.closeTunnel(tunnel)
     // A tunnel still opening when every address failed must not outlive the attempt.
     else void opening.then(() => {
       if (held.current) deps.closeTunnel(held.current)

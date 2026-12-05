@@ -78,6 +78,10 @@ vi.mock('./android-connection', () => ({
   networkChanges: network
 }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
+const sshNative = vi.hoisted(() => ({
+  openSshTunnel: vi.fn(), runSshHelper: vi.fn(), closeSshTunnel: vi.fn(async () => {}), sshError: vi.fn(() => null)
+}))
+vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
   DEFAULT_CONVERSATION_LIST: { view: 'status', sort: 'recent', folded: [] },
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
@@ -122,6 +126,9 @@ beforeEach(async () => {
   vi.resetModules()
   vi.clearAllMocks()
   transport.mockReset()
+  sshNative.openSshTunnel.mockReset()
+  sshNative.runSshHelper.mockReset()
+  sshNative.closeSshTunnel.mockReset()
   pushNative.distributor.mockReset()
   pushNative.registration.mockReset()
   pushNative.failurePayloadVersion.mockReset()
@@ -723,6 +730,31 @@ describe('task actions from the Android session', () => {
       await session.disconnect()
     }
   })
+})
+
+it('adds a computer over SSH and pairs through the tunnel', async () => {
+  await session.boot()
+  const pairing = encodePairingCode({
+    v: MOBILE_PROTOCOL_VERSION, name: 'Server', key: computer.key, pairing: 'pair', psk: computer.key,
+    port: 8000, hosts: []
+  })
+  sshNative.openSshTunnel.mockResolvedValue({ id: 't1', localPort: 4599 })
+  sshNative.runSshHelper.mockResolvedValue({ stdout: `${JSON.stringify({ event: 'pairing', id: 'pair', uri: pairing })}\n`, stderr: '', code: 0 })
+  const phone = link()
+  transport.mockResolvedValueOnce(phone.connection)
+
+  const config = {
+    enabled: true, mode: 'auto' as const, gatewayPort: 7820,
+    endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'key' as const, keyId: 'k1' } }
+  }
+  await session.pairOverSsh(config, 'operate')
+
+  expect(sshNative.openSshTunnel).toHaveBeenCalledWith(config)
+  expect(sshNative.runSshHelper).toHaveBeenCalledWith('t1', 'pair', 'operate', 90_000)
+  expect(transport).toHaveBeenCalledWith(expect.objectContaining({
+    urls: ['ws://127.0.0.1:4599/'], mode: 'pair', pairing: { id: 'pair', psk: base64Url.decode(computer.key) }
+  }))
+  expect(session.useSession.getState().computers.find((each) => each.key === computer.key)?.ssh?.endpoint.host).toBe('srv')
 })
 
 describe('phone link ownership', () => {
@@ -2376,7 +2408,7 @@ const other = { ...computer, key: otherKey, name: 'Other' }
       './screens/DelegationsScreen': 'DelegationsScreen', './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
       './screens/PairScreen': 'PairScreen', './screens/RoutineScreen': 'RoutineScreen', './screens/SettingsScreen': 'SettingsScreen',
       './screens/NewTaskScreen': 'NewTaskScreen', './screens/TaskScreen': 'TaskScreen', './screens/TasksScreen': 'TasksScreen',
-      './screens/SshScreen': 'SshScreen', './screens/SshKeysScreen': 'SshKeysScreen',
+      './screens/SshScreen': 'SshScreen', './screens/SshPairScreen': 'SshPairScreen', './screens/SshKeysScreen': 'SshKeysScreen',
       'expo-local-authentication': 'authenticateAsync', './status-bar': 'restoreStatusBar', './updates': 'checkDaily'
     }
     for (const [path, name] of Object.entries(mocks)) vi.doMock(path, () => ({ [name]: () => null }))

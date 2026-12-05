@@ -12,21 +12,21 @@ import {
 import { validateSshConfig, type SshAuth, type SshConfig, type SshEndpoint } from '../ssh-config'
 import { radius, space, type, useTheme } from '../theme'
 
-type AuthDraft = {
+export type AuthDraft = {
   kind: 'key' | 'password'
   keyId: string
   password: string
   save: boolean
 }
 
-type EndpointDraft = {
+export type EndpointDraft = {
   host: string
   port: string
   username: string
   auth: AuthDraft
 }
 
-type Draft = {
+export type Draft = {
   enabled: boolean
   mode: 'auto' | 'ssh'
   endpoint: EndpointDraft
@@ -35,7 +35,7 @@ type Draft = {
   gatewayPort: string
 }
 
-function endpointDraft(endpoint: SshEndpoint | undefined, fallbackKeyId: string): EndpointDraft {
+export function endpointDraft(endpoint: SshEndpoint | undefined, fallbackKeyId: string): EndpointDraft {
   return {
     host: endpoint?.host ?? '',
     port: String(endpoint?.port ?? 22),
@@ -46,7 +46,7 @@ function endpointDraft(endpoint: SshEndpoint | undefined, fallbackKeyId: string)
   }
 }
 
-function draftFrom(config: SshConfig | undefined, gatewayPort: number, keys: SshKeyInfo[]): Draft {
+export function draftFrom(config: SshConfig | undefined, gatewayPort: number, keys: SshKeyInfo[]): Draft {
   const fallback = keys[0]?.id ?? ''
   return {
     enabled: config?.enabled ?? true,
@@ -58,7 +58,7 @@ function draftFrom(config: SshConfig | undefined, gatewayPort: number, keys: Ssh
   }
 }
 
-type Built = { config: SshConfig } | { error: 'required' | 'port' }
+export type Built = { config: SshConfig } | { error: 'required' | 'port' }
 
 function endpointValue(draft: EndpointDraft): SshEndpoint | 'required' | 'port' {
   const host = draft.host.trim()
@@ -73,7 +73,7 @@ function endpointValue(draft: EndpointDraft): SshEndpoint | 'required' | 'port' 
   return { host, port, username, auth }
 }
 
-function build(draft: Draft): Built {
+export function build(draft: Draft): Built {
   const gatewayPort = Number(draft.gatewayPort)
   if (!Number.isInteger(gatewayPort) || gatewayPort < 1 || gatewayPort > 65535) return { error: 'port' }
   const endpoint = endpointValue(draft.endpoint)
@@ -91,7 +91,7 @@ function build(draft: Draft): Built {
   return config ? { config } : { error: 'required' }
 }
 
-function buildMessage(error: 'required' | 'port'): string {
+export function buildMessage(error: 'required' | 'port'): string {
   return error === 'port' ? t('sshInvalidPort') : t('sshRequired')
 }
 
@@ -102,7 +102,7 @@ function passwords(draft: Draft) {
   }
 }
 
-function sshMessage(failure: SshError | null): string {
+export function sshMessage(failure: SshError | null): string {
   switch (failure?.layer) {
     case 'connect': return t('sshErrorConnect')
     case 'auth': return t('sshErrorAuth')
@@ -113,7 +113,7 @@ function sshMessage(failure: SshError | null): string {
   }
 }
 
-function confirmHostKey(failure: SshError): Promise<boolean> {
+export function confirmHostKey(failure: SshError): Promise<boolean> {
   return new Promise((resolve) => {
     const hostKey = failure.hostKey
     if (!hostKey) return resolve(false)
@@ -127,7 +127,7 @@ function confirmHostKey(failure: SshError): Promise<boolean> {
   })
 }
 
-function Field({ label, value, onChangeText, keyboardType, secureTextEntry, placeholder }: {
+export function Field({ label, value, onChangeText, keyboardType, secureTextEntry, placeholder }: {
   label: string
   value: string
   onChangeText: (text: string) => void
@@ -154,7 +154,7 @@ function Field({ label, value, onChangeText, keyboardType, secureTextEntry, plac
   )
 }
 
-function AuthEditor({ value, onChange, keys, open, onToggle, onManage }: {
+export function AuthEditor({ value, onChange, keys, open, onToggle, onManage }: {
   value: AuthDraft
   onChange: (auth: AuthDraft) => void
   keys: SshKeyInfo[]
@@ -201,7 +201,7 @@ function AuthEditor({ value, onChange, keys, open, onToggle, onManage }: {
   )
 }
 
-function EndpointForm({ value, onChange, keys, picking, onPick, onManage }: {
+export function EndpointForm({ value, onChange, keys, picking, onPick, onManage }: {
   value: EndpointDraft
   onChange: (endpoint: EndpointDraft) => void
   keys: SshKeyInfo[]

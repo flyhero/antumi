@@ -5,7 +5,7 @@ import { linkShared } from '../../agent-account-home'
 import type { AccountSupport } from '../agent-adapter'
 import { antigravityBrowserEnv } from './antigravity-browser'
 import { requireAntigravity } from './antigravity-runtime'
-import { type AntigravityBackend, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, defaultGeminiHome, agyCliCommand, ensureOAuthSettings, requireAgyCli } from './antigravity-backend'
+import { type AntigravityBackend, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, defaultGeminiHome, agyCliCommand, ensureOAuthSettings, requireAgyCli, writePrivateJsonAtomic } from './antigravity-backend'
 import { hasAnyAntigravityCredential, readAntigravityIdentity, syncAfterAntigravityLogin } from './antigravity-credentials'
 import { snapshotSqliteDbToTemp, syncAntigravityAccountSessions } from './antigravity-native-sync'
 
@@ -119,6 +119,8 @@ async function beforeRemove(home: string): Promise<void> {
   const source = path.join(cliDir, 'conversations')
   const destination = path.join(defaultGeminiHome(), 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
   if (!syncStatus.complete) {
+    await mkdir(destination, { recursive: true, mode: 0o700 })
+    await writePrivateJsonAtomic(path.join(destination, '.account-meta.json'), { home: path.resolve(home) })
     await archiveCompatCompanions(cliDir, path.join(destination, '.compat'))
     await archiveCompatCompanions(managedDir, path.join(destination, '.compat-managed'), { includePrivateConversations: true })
   }
@@ -128,6 +130,7 @@ async function beforeRemove(home: string): Promise<void> {
   })).filter(entry => entry.isFile())
   if (!files.length) return
   await mkdir(destination, { recursive: true, mode: 0o700 })
+  await writePrivateJsonAtomic(path.join(destination, '.account-meta.json'), { home: path.resolve(home) })
   // A fresh prefix keeps DB/WAL/metadata together without replacing an earlier archive.
   const existing = new Set(await readdir(destination))
   const prefix = files.some(entry => existing.has(entry.name)) ? randomUUID() + '-' : ''

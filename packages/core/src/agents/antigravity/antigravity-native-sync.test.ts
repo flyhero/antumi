@@ -55,17 +55,8 @@ function protoField(field: number, value: string | Uint8Array): Buffer {
   return Buffer.concat([Buffer.from([...varint((field << 3) | 2), ...varint(body.length)]), body])
 }
 
-function expectClearedEmptyMirrorDb(dbPath: string): void {
-  const db = new DatabaseSync(dbPath, { readOnly: true })
-  try {
-    const names = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
-      .all()
-      .map((row) => String(Reflect.get(Object(row), 'name') ?? ''))
-    expect(names).toEqual(['_antumi_mirror_meta'])
-  } finally {
-    db.close()
-  }
+async function expectMirrorDbRemoved(dbPath: string): Promise<void> {
+  await expect(lstat(dbPath)).rejects.toMatchObject({ code: 'ENOENT' })
 }
 
 async function createTrajectoryDb(
@@ -323,7 +314,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     await expect(readFile(path.join(nativeDir, 'conversations', `${probeId}.db`))).rejects.toMatchObject({ code: 'ENOENT' })
 
     await antigravity.driverQuick?.cleanup(sharedId, { backend: 'agy-cli', home: accountA })
-    expectClearedEmptyMirrorDb(path.join(nativeDir, 'conversations', `${sharedId}.db`))
+    await expectMirrorDbRemoved(path.join(nativeDir, 'conversations', `${sharedId}.db`))
   })
 
   it('preserves compatibility data across account switch, logout, account removal, and ConversationService reconcile while excluding third-party providers', async () => {
@@ -537,7 +528,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       mirroredManaged.close()
     }
 
-    // 2. managed-acp DB with ID-less token usage skips duplicating .db so ccusage v20.0.48 reads antigravity-acp once.
+    // 2. managed-acp DB with unlinked ID-less gen_metadata usage mirrors the session DB for Cockpit while stripping only the non-deduplicable usage field so ccusage never double-counts.
     const idlessManaged = 'managed-idless-002'
     const idlessUsage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 300), protoVarint(3, 90)])))
     const idlessDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${idlessManaged}.db`)
@@ -546,7 +537,17 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     dbIdless.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, idlessUsage, idlessUsage.length)
     dbIdless.close()
     await syncAntigravitySessionToNative({ sessionId: idlessManaged, backend: 'managed-acp', cwd: root })
-    expect(await readdir(path.join(nativeAntigravityDataDir(), 'conversations'))).not.toContain(`${idlessManaged}.db`)
+    const mirroredIdlessDb = path.join(nativeAntigravityDataDir(), 'conversations', `${idlessManaged}.db`)
+    expect(await readdir(path.join(nativeAntigravityDataDir(), 'conversations'))).toContain(`${idlessManaged}.db`)
+    const checkIdless = new DatabaseSync(mirroredIdlessDb, { readOnly: true })
+    try {
+      const genRow = checkIdless.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(genRow?.data).toBeInstanceOf(Uint8Array)
+      // Unlinked ID-less field 4 inside ChatModel was stripped in mirror while steps remain intact!
+      expect((genRow?.data instanceof Uint8Array ? genRow.data.length : -1)).toBeLessThan(idlessUsage.length)
+    } finally {
+      checkIdless.close()
+    }
 
     // 3. Subagent referenced only in transcript.jsonl (before conversation_summaries.db indexes it) is synced immediately.
     const parentTranscriptOnly = 'parent-transcript-sub'
@@ -670,7 +671,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     await syncAntigravitySessionToNative({ sessionId: mtimeManagedId, backend: 'managed-acp', home: accountA, cwd: root })
     expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${mtimeManagedId}.db`)
 
-    // 4. Snapshot-time ID-less usage row added right between pre-inspect and snapshot retires previously mirrored managed-acp DB in-place without unlinking.
+    // 4. Snapshot-time unlinked ID-less usage row added right between pre-inspect and snapshot keeps Turn 1's identifiable usage in the mirror while stripping only Turn 2's non-deduplicable usage!
     const bumpDb = new DatabaseSync(sharedMtimeDb)
     bumpDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(1, 15, 3, protoField(20, protoField(1, 'Turn 2')))
     bumpDb.close()
@@ -691,7 +692,15 @@ describe('Antigravity native data directory compatibility (#219)', () => {
         }
       }
     })
-    expectClearedEmptyMirrorDb(path.join(nativeDir, 'conversations', `${mtimeManagedId}.db`))
+    const verifyPreservedTurn1 = new DatabaseSync(path.join(nativeDir, 'conversations', `${mtimeManagedId}.db`), { readOnly: true })
+    try {
+      const r1 = verifyPreservedTurn1.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      const r2 = verifyPreservedTurn1.prepare('SELECT data FROM gen_metadata WHERE idx = 2').get()
+      expect(r1?.data instanceof Uint8Array && Buffer.from(r1.data).includes(Buffer.from('resp_ok_1'))).toBe(true)
+      expect(r2?.data instanceof Uint8Array ? r2.data.length : -1).toBe(2) // Empty ChatModel wrapper; unlinked ID-less field 4 stripped
+    } finally {
+      verifyPreservedTurn1.close()
+    }
 
     // 5. Unsynced subagent in transcript.jsonl still syncs when related-session cap is saturated by already-synced summary children.
     const capParent = 'cap-parent-001'
@@ -786,10 +795,10 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       doomedSumDb.close()
     }
 
-    // Removing an archived synced session clears user tables in-place and reconcilePendingAntigravitySync does NOT re-publish it from archives!
+    // Removing an archived synced session removes the mirror .db from conversations/ and reconcilePendingAntigravitySync does NOT re-publish it from archives!
     await removeSyncedAntigravitySession(doomedSub, 'agy-cli', undefined, 'doomed-acct')
     await reconcilePendingAntigravitySync()
-    expectClearedEmptyMirrorDb(path.join(nativeDir, 'conversations', `${doomedSub}.db`))
+    await expectMirrorDbRemoved(path.join(nativeDir, 'conversations', `${doomedSub}.db`))
   }, 15_000)
 
   it('guards exact summary columns & app_data_dir edits, preserves pendingHashes across transient WAL, prevents managed-acp summary regression, matches ccusage last-scalar protobuf semantics, snapshots WAL summaries on archive, and discovers step>500 subagents', async () => {
@@ -842,7 +851,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     expect(JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8')).sessions[walPendingId]?.pendingHashes?.db).toBe(hashW2)
     await rm(`${targetWalDb}-wal`, { force: true })
     await reconcilePendingAntigravitySync()
-    expectClearedEmptyMirrorDb(targetWalDb)
+    await expectMirrorDbRemoved(targetWalDb)
 
     // 3. managed-acp summary mtime guard: older account A's summary never overwrites newer account B's summary even when shared DB mtime is newest.
     const sumGuardId = 'managed-sum-guard'
@@ -875,7 +884,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       checkSumGuard.close()
     }
 
-    // 4. ccusage repeated-scalar last-wins protobuf semantics: 10 00 10 01 (field 2 = 0 then 1, no ID) is rejected as unidentified usage!
+    // 4. ccusage repeated-scalar last-wins protobuf semantics: 10 00 10 01 (field 2 = 0 then 1, no ID) strips only the unlinked ID-less usage field in mirror!
     const repeatedScalarId = 'managed-repeated-scalar'
     const repeatedUsage = protoField(1, protoField(4, Buffer.from([0x10, 0x00, 0x10, 0x01])))
     const repeatedDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${repeatedScalarId}.db`)
@@ -884,7 +893,13 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     repWriter.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, repeatedUsage, repeatedUsage.length)
     repWriter.close()
     await syncAntigravitySessionToNative({ sessionId: repeatedScalarId, backend: 'managed-acp', cwd: root })
-    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${repeatedScalarId}.db`)
+    const mirroredRep = new DatabaseSync(path.join(nativeDir, 'conversations', `${repeatedScalarId}.db`), { readOnly: true })
+    try {
+      const row = mirroredRep.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array ? row.data.length : -1).toBeLessThan(repeatedUsage.length)
+    } finally {
+      mirroredRep.close()
+    }
 
     // 5. Subagent referenced at step idx = 600 (> 500) is discovered and synced, and WAL frames in conversation_summaries.db survive archive!
     const deepStepParent = 'deep-step-parent'
@@ -1004,20 +1019,28 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       checkTitleSep.close()
     }
 
-    // 3. Multi-entry RetryModelUsage (first nested field 2 lacks ID, second has ID) is rejected to match ccusage's retry decoder.
+    // 3. Multi-entry RetryModelUsage (first nested field 2 lacks ID, second has ID) is stripped in mirror while keeping primary usage intact!
     const multiRetryId = 'managed-multi-retry-noid'
     const retryPayload = Buffer.concat([
       protoField(2, protoVarint(2, 120)),
       protoField(2, Buffer.concat([protoVarint(2, 120), protoField(11, 'resp_retry_ok')]))
     ])
-    const multiRetryMeta = protoField(1, protoField(17, retryPayload))
+    const primaryOk = protoField(4, Buffer.concat([protoVarint(2, 450), protoField(11, 'resp_primary_ok')]))
+    const multiRetryMeta = protoField(1, Buffer.concat([primaryOk, protoField(17, retryPayload)]))
     const multiRetryDb = path.join(backendDataDir('managed-acp'), 'conversations', `${multiRetryId}.db`)
     await createTrajectoryDb(multiRetryDb, { prompt: 'Multi retry test', cwd: root })
     const mrWriter = new DatabaseSync(multiRetryDb)
     mrWriter.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, multiRetryMeta, multiRetryMeta.length)
     mrWriter.close()
     await syncAntigravitySessionToNative({ sessionId: multiRetryId, backend: 'managed-acp', cwd: root })
-    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${multiRetryId}.db`)
+    const checkMr = new DatabaseSync(path.join(nativeDir, 'conversations', `${multiRetryId}.db`), { readOnly: true })
+    try {
+      const row = checkMr.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array && Buffer.from(row.data).includes(Buffer.from('resp_primary_ok'))).toBe(true)
+      expect(row?.data instanceof Uint8Array && Buffer.from(row.data).includes(Buffer.from('resp_retry_ok'))).toBe(false)
+    } finally {
+      checkMr.close()
+    }
 
     // 4. Cross-batch root -> child -> grandchild (referenced only in child.db steps) syncs grandchild on second call via persisted childIds.
     const batchRoot = 'batch-root-001'
@@ -1202,7 +1225,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       checkIndep.close()
     }
 
-    // 3. Invalid UTF-8 bytes in response_id ([0xff, 0xfe]) are rejected so ccusage never double-counts!
+    // 3. Invalid UTF-8 bytes in response_id ([0xff, 0xfe]) on unlinked usage are stripped in mirror while keeping the session DB!
     const badUtf8Id = 'managed-bad-utf8-id'
     const badUtf8Usage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 42), protoField(11, Buffer.from([0xff, 0xfe]))])))
     const badUtf8Db = path.join(backendDataDir('managed-acp'), 'conversations', `${badUtf8Id}.db`)
@@ -1211,7 +1234,13 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     buw.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, badUtf8Usage, badUtf8Usage.length)
     buw.close()
     await syncAntigravitySessionToNative({ sessionId: badUtf8Id, backend: 'managed-acp', cwd: root })
-    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${badUtf8Id}.db`)
+    const checkBadUtf8 = new DatabaseSync(path.join(nativeDir, 'conversations', `${badUtf8Id}.db`), { readOnly: true })
+    try {
+      const row = checkBadUtf8.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array ? row.data.length : -1).toBeLessThan(badUtf8Usage.length)
+    } finally {
+      checkBadUtf8.close()
+    }
 
     // 4. Private non-symlinked managed-acp DBs survive failed pre-remove sync via .compat-managed/conversations!
     const privAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'priv-managed')
@@ -1398,15 +1427,270 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       verifyNoWalSummary.close()
     }
 
-    // 6. Usage ID containing only U+0085 (trimmed to empty by Rust str::trim() in ccusage) is rejected as unidentified!
+    // 6. Usage ID containing only U+0085 (trimmed to empty by Rust str::trim()) is stripped when unlinked, while U+FEFF BOM ID is preserved like Rust!
     const nelUsageId = 'managed-nel-whitespace-id'
     const nelUsage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 55), protoField(11, '\u0085\u0085')])))
+    const bomUsage = protoField(1, protoField(4, Buffer.concat([protoVarint(2, 77), protoField(11, '\uFEFF')])))
     const nelDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${nelUsageId}.db`)
     await createTrajectoryDb(nelDbPath, { prompt: 'NEL whitespace ID', cwd: root })
     const nw = new DatabaseSync(nelDbPath)
     nw.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, nelUsage, nelUsage.length)
+    nw.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(2, bomUsage, bomUsage.length)
     nw.close()
     await syncAntigravitySessionToNative({ sessionId: nelUsageId, backend: 'managed-acp', cwd: root })
-    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${nelUsageId}.db`)
+    const checkNelBom = new DatabaseSync(path.join(nativeDir, 'conversations', `${nelUsageId}.db`), { readOnly: true })
+    try {
+      const r1 = checkNelBom.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      const r2 = checkNelBom.prepare('SELECT data FROM gen_metadata WHERE idx = 2').get()
+      expect(r1?.data instanceof Uint8Array ? r1.data.length : -1).toBeLessThan(nelUsage.length)
+      expect(r2?.data instanceof Uint8Array ? Buffer.from(r2.data) : Buffer.alloc(0)).toEqual(bomUsage)
+    } finally {
+      checkNelBom.close()
+    }
   }, 20_000)
+
+  it('isolates legacy owners across archived/shared/private accounts, prevents native race split-brain on both DB and summary, invalidates all summary owners when triggers are recreated, preserves structured summary fields on title updates, and parses object-map swarm members', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    const sumDbFile = path.join(nativeDir, 'conversation_summaries.db')
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'acct-r8-a')
+    await antigravityAccounts.prepare(accountA)
+    const srcA = backendDataDir('agy-cli', accountA)
+
+    // 1. Legacy owner isolation:
+    //    (a) Archived deleted account 'del-intruder' cannot overwrite default account's legacy '<geminiHome>|agy-cli' mirror!
+    const defaultLegacyId = 'default-legacy-owned-001'
+    await createTrajectoryDb(path.join(backendDataDir('agy-cli'), 'conversations', `${defaultLegacyId}.db`), {
+      prompt: 'Default account session',
+      genMeta: 'default-acct-v1',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({ sessionId: defaultLegacyId, backend: 'agy-cli', cwd: root })
+    const mfLegacy = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    const canonGemini = process.platform === 'win32' ? path.resolve(geminiHome).toLowerCase() : path.resolve(geminiHome)
+    mfLegacy.sessions[defaultLegacyId].owner = `${canonGemini}|agy-cli`
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(mfLegacy))
+
+    const intruderArchive = path.join(geminiHome, 'antigravity-cli-acp', 'archived-conversations', 'del-intruder')
+    await createTrajectoryDb(path.join(intruderArchive, `${defaultLegacyId}.db`), {
+      prompt: 'Intruder archived collision',
+      genMeta: 'intruder-v2',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({
+      sessionId: defaultLegacyId,
+      backend: 'agy-cli',
+      accountId: 'del-intruder',
+      accountRemoved: true,
+      cwd: root
+    })
+    await reconcilePendingAntigravitySync()
+    const checkDefaultKept = new DatabaseSync(path.join(nativeDir, 'conversations', `${defaultLegacyId}.db`), { readOnly: true })
+    try {
+      const row = checkDefaultKept.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array ? Buffer.from(row.data).toString('utf8') : '').toBe('default-acct-v1')
+    } finally {
+      checkDefaultKept.close()
+    }
+
+    //    (b) Shared managed-acp cannot overwrite a private managed-acp legacy '<privHome>|managed-acp' mirror!
+    const privLegacyAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'priv-legacy-acct')
+    await antigravityAccounts.prepare(privLegacyAcct)
+    const privLegacyConv = path.join(privLegacyAcct, 'antigravity-acp', 'conversations')
+    await (process.platform === 'win32' ? rmdir(privLegacyConv) : rm(privLegacyConv, { recursive: true, force: true }))
+    await mkdir(privLegacyConv, { recursive: true })
+    const privLegacyId = 'priv-legacy-no-shared-steal'
+    await createTrajectoryDb(path.join(privLegacyConv, `${privLegacyId}.db`), {
+      prompt: 'Private legacy managed',
+      genMeta: 'priv-legacy-v1',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({ sessionId: privLegacyId, backend: 'managed-acp', home: privLegacyAcct, accountId: 'priv-legacy-acct', cwd: root })
+    const mfPrivLegacy = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    const canonPriv = process.platform === 'win32' ? path.resolve(privLegacyAcct).toLowerCase() : path.resolve(privLegacyAcct)
+    mfPrivLegacy.sessions[privLegacyId].owner = `${canonPriv}|managed-acp`
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(mfPrivLegacy))
+
+    await createTrajectoryDb(path.join(backendDataDir('managed-acp'), 'conversations', `${privLegacyId}.db`), {
+      prompt: 'Shared collision attempt',
+      genMeta: 'shared-steal-v2',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({ sessionId: privLegacyId, backend: 'managed-acp', cwd: root })
+    const checkPrivNotStolen = new DatabaseSync(path.join(nativeDir, 'conversations', `${privLegacyId}.db`), { readOnly: true })
+    try {
+      const row = checkPrivNotStolen.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array ? Buffer.from(row.data).toString('utf8') : '').toBe('priv-legacy-v1')
+    } finally {
+      checkPrivNotStolen.close()
+    }
+
+    // 2. Bidirectional native race split-brain prevention:
+    //    (a) Native creates conversations/<id>.db during staging -> Antumi MUST NOT insert summary row!
+    const raceDbFirstId = 'race-native-db-first'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${raceDbFirstId}.db`), { prompt: 'Antumi race A', genMeta: 'a-race', cwd: root })
+    await syncAntigravitySessionToNative({
+      sessionId: raceDbFirstId,
+      backend: 'agy-cli',
+      home: accountA,
+      cwd: root,
+      hooks: {
+        stageArtifact: async (kind, src, tmp) => {
+          if (kind === 'db') {
+            await snapshotSqliteDbToTemp(src, tmp)
+            await createTrajectoryDb(path.join(nativeDir, 'conversations', `${raceDbFirstId}.db`), {
+              prompt: 'Native won DB race',
+              genMeta: 'native-won-db',
+              cwd: root
+            })
+          }
+        }
+      }
+    })
+    const checkNoSplitSum = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(checkNoSplitSum.prepare('SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ?').get(raceDbFirstId)).toBeUndefined()
+    } finally {
+      checkNoSplitSum.close()
+    }
+
+    //    (b) During initial publish, if native AGY inserts conversation_summaries right after Antumi's DB publish,
+    //        Antumi immediately retracts the newly published conversations/<id>.db so native owns cleanly without split-brain!
+    const raceSumFirstId = 'race-native-sum-retract-db'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${raceSumFirstId}.db`), { prompt: 'Antumi v1', genMeta: 'a-v1', cwd: root })
+    await syncAntigravitySessionToNative({
+      sessionId: raceSumFirstId,
+      backend: 'agy-cli',
+      home: accountA,
+      cwd: root,
+      hooks: {
+        beforeSummaryPublish: async (id) => {
+          if (id !== raceSumFirstId) return
+          const nativeRaceSum = new DatabaseSync(sumDbFile)
+          nativeRaceSum.prepare(
+            'INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time, workspace_uris, last_user_input_time) VALUES (?, ?, ?, ?, ?, ?)'
+          ).run(raceSumFirstId, 'Native Won Summary Race', 'Native preview', '2026-12-05T03:00:00Z', '[]', '2026-12-05T03:00:00Z')
+          nativeRaceSum.close()
+        }
+      }
+    })
+    await expectMirrorDbRemoved(path.join(nativeDir, 'conversations', `${raceSumFirstId}.db`))
+    const verifyNativeWonSum = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifyNativeWonSum.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(raceSumFirstId)).toEqual({
+        title: 'Native Won Summary Race'
+      })
+    } finally {
+      verifyNativeWonSum.close()
+    }
+
+    // 3. Rebuilding missing summary triggers wipes ALL unprotected _antumi_summary_owners rows in the same transaction!
+    const migS1 = 'trigger-mig-s1'
+    const migS2 = 'trigger-mig-s2'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${migS1}.db`), { prompt: 'S1 initial', genMeta: 's1', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: migS1, backend: 'agy-cli', home: accountA, cwd: root })
+
+    // Simulate native migration recreating conversation_summaries (dropping triggers) while _antumi_summary_owners keeps triggers_armed=1 for S1:
+    const migConn = new DatabaseSync(sumDbFile)
+    migConn.exec('DROP TRIGGER IF EXISTS _antumi_summary_owners_ai; DROP TRIGGER IF EXISTS _antumi_summary_owners_au; DROP TRIGGER IF EXISTS _antumi_summary_owners_ad;')
+    migConn.close()
+
+    // Syncing S2 recreates triggers AND invalidates S1's unprotected _antumi_summary_owners row in the same transaction:
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${migS2}.db`), { prompt: 'S2 rearm', genMeta: 's2', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: migS2, backend: 'agy-cli', home: accountA, cwd: root })
+
+    // Now attempting to remove S1 preserves S1's summary row as unowned!
+    await removeSyncedAntigravitySession(migS1, 'agy-cli', accountA)
+    const verifyMigS1 = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifyMigS1.prepare('SELECT title FROM conversation_summaries WHERE conversation_id = ?').get(migS1)).toEqual({
+        title: 'S1 initial'
+      })
+    } finally {
+      verifyMigS1.close()
+    }
+
+    // 4. Updating annotation title (newer mtime than summary row) updates ONLY title while preserving structured summary fields!
+    //    Also verifies object-map swarm members.json discovery!
+    const structId = 'struct-summary-keep-001'
+    const swarmWorkerObjId = 'swarm-obj-worker-002'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${structId}.db`), { prompt: 'Struct prompt', genMeta: 'st1', cwd: root })
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${swarmWorkerObjId}.db`), { prompt: 'Object-map swarm worker', genMeta: 'sw1', cwd: root })
+    await mkdir(path.join(srcA, 'brain', structId, '.system_generated', 'swarm'), { recursive: true })
+    await writeFile(
+      path.join(srcA, 'brain', structId, '.system_generated', 'swarm', 'members.json'),
+      JSON.stringify({
+        members: {
+          'worker-alpha': { role: 'worker', agent_name: 'coder', conversation_id: swarmWorkerObjId }
+        }
+      })
+    )
+
+    const srcSumStruct = new DatabaseSync(path.join(srcA, 'conversation_summaries.db'))
+    srcSumStruct.exec(`
+      CREATE TABLE IF NOT EXISTS conversation_summaries (
+        conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "",
+        step_count integer NOT NULL DEFAULT 1, last_modified_time datetime NOT NULL,
+        workspace_uris text NOT NULL DEFAULT "[]", status text NOT NULL DEFAULT "CASCADE_RUN_STATUS_IDLE",
+        source text NOT NULL DEFAULT "", project_id text NOT NULL DEFAULT "", agent_name text NOT NULL DEFAULT "",
+        parent_conversation_id text NOT NULL DEFAULT "", nesting_depth integer NOT NULL DEFAULT 0,
+        last_user_input_time datetime NOT NULL, group_id text NOT NULL DEFAULT ""
+      )
+    `)
+    srcSumStruct.prepare(`
+      INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time, workspace_uris,
+        source, project_id, agent_name, parent_conversation_id, nesting_depth, last_user_input_time, group_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      structId,
+      'Original Row Title',
+      'Structured preview preserved',
+      5,
+      '2026-12-05T01:00:00Z',
+      JSON.stringify([pathToFileURL(root).href]),
+      'cli',
+      'proj-42',
+      'lead-architect',
+      'parent-conv-99',
+      2,
+      '2026-12-05T00:59:00Z',
+      'grp-7'
+    )
+    srcSumStruct.close()
+
+    // Write newer annotation already ahead of row mtime on FIRST publish, then update annotation again on SECOND publish:
+    await mkdir(path.join(srcA, 'annotations'), { recursive: true })
+    const structAnn = path.join(srcA, 'annotations', `${structId}.pbtxt`)
+    await writeFile(structAnn, 'title: "Annotation Title V1"\n')
+    const annT1 = Date.parse('2026-12-05T04:00:00Z') / 1000
+    await utimes(structAnn, annT1, annT1)
+    await syncAntigravitySessionToNative({ sessionId: structId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    await writeFile(structAnn, 'title: "Annotation Title V2"\n')
+    const annT2 = Date.parse('2026-12-05T05:00:00Z') / 1000
+    await utimes(structAnn, annT2, annT2)
+    await syncAntigravitySessionToNative({ sessionId: structId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${swarmWorkerObjId}.db`)
+    const checkStruct = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(
+        checkStruct.prepare(`
+          SELECT title, preview, source, project_id, agent_name, parent_conversation_id, nesting_depth, group_id
+          FROM conversation_summaries WHERE conversation_id = ?
+        `).get(structId)
+      ).toEqual({
+        title: 'Annotation Title V2',
+        preview: 'Structured preview preserved',
+        source: 'cli',
+        project_id: 'proj-42',
+        agent_name: 'lead-architect',
+        parent_conversation_id: 'parent-conv-99',
+        nesting_depth: 2,
+        group_id: 'grp-7'
+      })
+    } finally {
+      checkStruct.close()
+    }
+  }, 25_000)
 })

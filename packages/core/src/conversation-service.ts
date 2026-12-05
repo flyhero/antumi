@@ -3636,12 +3636,13 @@ export class ConversationService {
       const adapter = adapterOf(stage.agent)
       if (!stage.providerSessionId || stage.route || !adapter.syncSession) continue
       const effectiveBackend = stage.backend ?? agentDescriptor(stage.agent).legacyBackend ?? null
-      const accountKey = adapter.accountScopedSessions?.(effectiveBackend) ? (stage.account ?? '') : 'shared'
-      const key = `${stage.agent}|${stage.providerSessionId}|${effectiveBackend ?? ''}|${accountKey}`
+      const accountId = stage.account ?? DEFAULT_ACCOUNT
+      // Deduplicate per account rather than collapsing non-accountScoped backends to 'shared',
+      // so private managed-acp accounts and shared managed-acp accounts never shadow each other.
+      const key = `${stage.agent}|${stage.providerSessionId}|${effectiveBackend ?? ''}|${accountId}`
       if (seenSessions.has(key)) continue
       seenSessions.add(key)
-      if (seenSessions.size > 500) break
-      const accountId = stage.account ?? DEFAULT_ACCOUNT
+      if (seenSessions.size > 4_096) break
       const accountExists = accountId === DEFAULT_ACCOUNT || Boolean(this.accounts?.home && this.accounts.exists(stage.agent, accountId))
       const home = accountId === DEFAULT_ACCOUNT || !accountExists ? undefined : this.accounts?.home?.(stage.agent, accountId)
       const cwd = stage.workspacePath ?? this.store.get(stage.conversationId)?.workspacePath ?? ''

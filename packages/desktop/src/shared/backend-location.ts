@@ -22,6 +22,8 @@ export type BackendLocation = z.infer<typeof BackendLocation>
 // last used with, so switching back to it needs no new prompt.
 export const SavedSshServer = z.object({
   host: z.string().min(1).max(255).regex(SSH_DESTINATION),
+  // What the user calls it in the picker, in place of the ssh destination.
+  name: z.string().trim().max(60).optional(),
   allowSharedStorage: z.boolean().optional()
 })
 export type SavedSshServer = z.infer<typeof SavedSshServer>
@@ -29,6 +31,7 @@ export type SavedSshServer = z.infer<typeof SavedSshServer>
 // The renderer asking main to keep or forget a server; saving does not change the running backend.
 export const SaveBackendServer = z.object({
   host: z.string().min(1).max(255).regex(SSH_DESTINATION),
+  name: z.string().trim().max(60).optional(),
   allowSharedStorage: z.boolean().optional(),
   saved: z.boolean()
 })

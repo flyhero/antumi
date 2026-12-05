@@ -1301,7 +1301,10 @@ export class AcpDriver implements ChatDriver {
       return
     }
     // session/load can replay the entire provider history before its response.
-    if (!this.turn) return
+    if (!this.turn) {
+      if (!this.setup) this.onSessionReplayUpdate(update)
+      return
+    }
     const parent = this.dialect.subagentOf?.(update)
     if (parent) {
       const subagent = this.inlineSubagents.get(parent) ?? { card: `tool:${parent}`, text: '', said: '', calls: new Set<string>() }
@@ -1800,6 +1803,7 @@ export class AcpDriver implements ChatDriver {
   protected onSteerAccepted(_text: string, _literal: boolean, _at: number, _ref: string, _meta?: Record<string, unknown>, _turnRef?: string | null): void {}
   protected resolveSteerOutcome(_entry: { turnRef: string | null; meta?: Record<string, unknown> }, _result: unknown, _at: number): string | null | undefined { return undefined }
   protected onForeignSessionUpdate(_sessionId: string, _update: z.infer<typeof Update>, _at: number): void {}
+  protected onSessionReplayUpdate(_update: z.infer<typeof Update>): void {}
   protected onToolCall(_at: number): void {}
   protected onTurnPromptSettled(_frame: Frame, _outcome: { state: ChatTurnState; error: string | null }, _at: number): boolean { return false }
   protected onTurnPromptEnding(_state: ChatTurnState, _error: string | null, _at: number): void {}

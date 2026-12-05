@@ -17,7 +17,7 @@ import { opencodeApi } from './opencode-cli'
 
 vi.mock('./opencode-cli', async (original) => ({ ...await original<object>(), requireOpenCode: vi.fn(async () => '/fake/opencode'), opencodeCatalog: vi.fn(async () => null), opencodeApi: vi.fn() }))
 const Frame = z.looseObject({ id: z.union([z.number(), z.string()]).optional(), method: z.string().optional(), params: z.unknown().optional() })
-const configOptions = [{ id: 'mode', name: 'Session Mode', category: 'mode', type: 'select', currentValue: 'build', options: [{ value: 'build', name: 'Build' }, { value: 'antumi-auto', name: 'antumi-auto' }, { value: 'plan', name: 'Plan' }, { value: 'antumi-readonly', name: 'antumi-readonly' }] }]
+const configOptions = [{ id: 'mode', name: 'Session Mode', category: 'mode', type: 'select', currentValue: 'build', options: [{ value: 'build', name: 'Build' }, { value: 'antumi-auto', name: 'antumi-auto' }, { value: 'plan', name: 'Plan' }, { value: 'antumi-readonly', name: 'antumi-readonly' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] }]
 let root: string
 let tasks: TaskStore
 let store: ConversationStore
@@ -326,6 +326,10 @@ it('executes /goal end-to-end on a third-party model provider and keeps in-place
 })
 
 it('preserves paused /goal state across process exit when reopening the same OpenCode session (#246)', async () => {
+  const goalConfigOptions = [
+    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'anthropic/claude-sonnet-5-5', options: [{ value: 'anthropic/claude-sonnet-5-5', name: 'Claude Sonnet 5.5' }] },
+    ...configOptions
+  ]
   let judgeDone = false
   customWrite = (sessionId, frame) => {
     const reply = (body: unknown) => queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, result: body }))
@@ -334,16 +338,16 @@ it('preserves paused /goal state across process exit when reopening the same Ope
       return true
     }
     if (frame.method === 'session/new' || frame.method === 'session/fork') {
-      reply({ sessionId: `ses_${++sessions}`, configOptions })
+      reply({ sessionId: `ses_${++sessions}`, configOptions: goalConfigOptions })
       return true
     }
     if (frame.method === 'session/load' || frame.method === 'session/delete' || frame.method === 'authenticate') {
-      reply(frame.method === 'session/load' ? { configOptions } : {})
+      reply(frame.method === 'session/load' ? { configOptions: goalConfigOptions } : {})
       return true
     }
     if (frame.method === 'session/set_config_option') {
       const change = z.object({ configId: z.string(), value: z.string() }).parse(frame.params)
-      reply({ configOptions: configOptions.map((opt) => opt.id === change.configId ? { ...opt, currentValue: change.value } : opt) })
+      reply({ configOptions: goalConfigOptions.map((opt) => opt.id === change.configId ? { ...opt, currentValue: change.value } : opt) })
       return true
     }
     if (frame.method === 'session/prompt') {

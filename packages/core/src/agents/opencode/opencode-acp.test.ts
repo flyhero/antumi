@@ -344,8 +344,13 @@ describe('OpenCode over ACP', () => {
     expect(items(tracked, 'state').at(-1)?.activity).toBe('正在检查目标完成情况')
 
     const [fork1] = due(tracked)
-    expect(fork1).toMatchObject({ method: 'session/fork', params: { cwd: '/work/repo', sessionId: 'ses_1', mcpServers: [] } })
-    // Simulate fork defaulting to another model and build mode: driver syncs third-party model + antumi-readonly before judging.
+    expect(fork1).toEqual({
+      jsonrpc: '2.0',
+      id: fork1!.id,
+      method: 'session/new',
+      params: { cwd: '/work/repo', mcpServers: [] }
+    })
+    // Simulate review session defaulting to another model and build mode: driver syncs third-party model + antumi-goal-review before judging.
     receive(tracked, { id: fork1!.id, result: { sessionId: 'ses_judge_1', configOptions: providerConfig('antumi-gateway/deepseek-chat', 'build') } }, 12)
 
     const [cfgModel] = due(tracked)
@@ -361,6 +366,10 @@ describe('OpenCode over ACP', () => {
 
     const [judge1] = due(tracked)
     expect(judge1).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_judge_1' } })
+    const judge1Text = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(judge1!.params).prompt[0]?.text ?? ''
+    expect(judge1Text).toContain('<untrusted_conversation_evidence>')
+    expect(judge1Text).toContain('Updated LoginButton.tsx.')
+    expect(judge1Text).toContain('LoginButton.tsx')
     receive(tracked, {
       method: 'session/update',
       params: {
@@ -1086,6 +1095,246 @@ describe('OpenCode over ACP', () => {
     receive(activeIdle, { id: Request.parse(overMaxSend.logged).id, result: { stopReason: 'end_turn' } }, 6)
     expect(activeIdle.due()).toEqual([])
     expect(activeIdle.sessionState()).toMatchObject({ status: 'paused', reason: '已达到最大轮数上限（1 轮）' })
+  })
+
+  it('isolates review permissions via session/new, serializes delete before retry, enforces pending-config & allowlist checks, defers mid-turn /goal start steers, and keeps active goal on status RPC error', () => {
+    const providerModels = [
+      { id: 'vendor/a', label: 'Vendor A', description: null, efforts: [], isDefault: true },
+      { id: 'vendor/b', label: 'Vendor B', description: null, efforts: [], isDefault: false }
+    ]
+    const makeCfg = (model: string, mode: string) => [
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'build' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] },
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'A' }, { value: 'vendor/b', name: 'B' }, { value: 'other/unauthorized', name: 'Unauthorized' }] }
+    ]
+
+    // 1. Loaded session replay history feeds <untrusted_conversation_evidence> into session/new review session,
+    // and tool_call on review session aborts & deletes it immediately.
+    const resumed = new OpenCodeAcp('stage', { ...OPTIONS, resume: 'ses_resumed', providerModels })
+    due(resumed)
+    receive(resumed, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(resumed)
+    receive(resumed, { id: 'opencode-auth', result: {} })
+    due(resumed)
+    receive(resumed, { method: 'session/update', params: { sessionId: 'ses_resumed', update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '先前需求' } } } })
+    receive(resumed, { method: 'session/update', params: { sessionId: 'ses_resumed', update: { sessionUpdate: 'tool_call', toolCallId: 'hist_1', name: 'shell', title: 'pnpm lint', status: 'completed', rawOutput: '0 errors' } } })
+    receive(resumed, { id: 'opencode-session', result: { configOptions: makeCfg('vendor/a', 'build') } })
+
+    const startRes = resumed.send('/goal 完成改造')
+    resumed.apply({ dir: 'out', at: 1, frame: startRes.logged, ref: 'r7-1' })
+    receive(resumed, { id: Request.parse(startRes.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    const [revNew1] = due(resumed)
+    // Review session uses session/new without additionalDirectories so no parent session permissions are inherited.
+    expect(revNew1).toEqual({
+      jsonrpc: '2.0',
+      id: revNew1!.id,
+      method: 'session/new',
+      params: { cwd: '/work/repo', mcpServers: [] }
+    })
+    receive(resumed, { id: revNew1!.id, result: { sessionId: 'ses_rev_tc', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 3)
+    const [judgeTc] = due(resumed)
+    const judgeTcPrompt = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(judgeTc!.params).prompt[0]?.text ?? ''
+    expect(judgeTcPrompt).toContain('先前需求')
+    expect(judgeTcPrompt).toContain('0 errors')
+
+    // Unexpected tool_call on review session immediately cancels + deletes review session and pauses goal.
+    receive(resumed, {
+      method: 'session/update',
+      params: { sessionId: 'ses_rev_tc', update: { sessionUpdate: 'tool_call', toolCallId: 'rogue_1', name: 'shell', title: 'rm -rf' } }
+    }, 4)
+    const tcCleanup = resumed.due()
+    for (const f of tcCleanup) resumed.apply({ dir: 'out', at: 4, frame: f })
+    expect(tcCleanup).toContainEqual({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'ses_rev_tc' } })
+    const delTc = tcCleanup.map((f) => Request.safeParse(f)).find((r) => r.success && r.data.method === 'session/delete')?.data
+    expect(delTc).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_rev_tc' } })
+    receive(resumed, { id: delTc!.id, result: {} }, 5)
+    receive(resumed, { id: judgeTc!.id, result: { stopReason: 'cancelled' } }, 5)
+    expect(resumed.activity()).toBe('idle')
+    expect(items(resumed, 'notice').at(-1)?.text).toContain('尝试调用工具已被拦截')
+
+    // 2. Unparseable judge attempt 1 waits for session/delete confirmation BEFORE creating attempt 2:
+    //    - when delete succeeds, attempt 2 opens;
+    //    - when delete fails (-32601) or times out, NO second review session is ever opened!
+    const retryOk = resumed.send('/goal resume')
+    resumed.apply({ dir: 'out', at: 6, frame: retryOk.logged, ref: 'r7-retry-ok' })
+    receive(resumed, { id: Request.parse(retryOk.logged).id, result: { stopReason: 'end_turn' } }, 7)
+    const [revAttempt1] = due(resumed)
+    receive(resumed, { id: revAttempt1!.id, result: { sessionId: 'ses_rev_a1', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 8)
+    const [judgeA1] = due(resumed)
+    receive(resumed, {
+      method: 'session/update',
+      params: { sessionId: 'ses_rev_a1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'not valid json at all' } } }
+    }, 9)
+    receive(resumed, { id: judgeA1!.id, result: { stopReason: 'end_turn' } }, 10)
+    // ONLY session/delete is emitted first — attempt 2's session/new is held until delete completes!
+    const onlyDelFirst = due(resumed)
+    expect(onlyDelFirst.map((f) => f.method)).toEqual(['session/delete'])
+    expect(onlyDelFirst[0]).toMatchObject({ params: { sessionId: 'ses_rev_a1' } })
+    receive(resumed, { id: onlyDelFirst[0]!.id, result: {} }, 11)
+    // Now that session/delete succeeded, attempt 2's session/new is emitted!
+    const [revAttempt2] = due(resumed)
+    expect(revAttempt2).toMatchObject({ method: 'session/new', params: { cwd: '/work/repo', mcpServers: [] } })
+    receive(resumed, { id: revAttempt2!.id, result: { sessionId: 'ses_rev_a2', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 12)
+    const [judgeA2] = due(resumed)
+    receive(resumed, {
+      method: 'session/update',
+      params: { sessionId: 'ses_rev_a2', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"blocked","reason":"需用户确认"}' } } }
+    }, 13)
+    receive(resumed, { id: judgeA2!.id, result: { stopReason: 'end_turn' } }, 14)
+    const [delA2] = due(resumed)
+    receive(resumed, { id: delA2!.id, result: {} }, 15)
+
+    // Now verify delete returning -32601 on attempt 1 aborts attempt 2 BEFORE creating any second session!
+    const failDrv = new OpenCodeAcp('stage', { ...OPTIONS, providerModels })
+    due(failDrv)
+    receive(failDrv, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(failDrv)
+    receive(failDrv, { id: 'opencode-auth', result: {} })
+    due(failDrv)
+    receive(failDrv, { id: 'opencode-session', result: { sessionId: 'ses_m', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const sFailDel = failDrv.send('/goal 测试删除熔断')
+    failDrv.apply({ dir: 'out', at: 20, frame: sFailDel.logged, ref: 'fd-1' })
+    receive(failDrv, { id: Request.parse(sFailDel.logged).id, result: { stopReason: 'end_turn' } }, 21)
+    const [fdNew1] = due(failDrv)
+    receive(failDrv, { id: fdNew1!.id, result: { sessionId: 'ses_fd_1', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 22)
+    const [fdJudge1] = due(failDrv)
+    receive(failDrv, { method: 'session/update', params: { sessionId: 'ses_fd_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'unparseable' } } } }, 23)
+    receive(failDrv, { id: fdJudge1!.id, result: { stopReason: 'end_turn' } }, 24)
+    const fdPending = due(failDrv)
+    expect(fdPending.map((f) => f.method)).toEqual(['session/delete'])
+    receive(failDrv, { id: fdPending[0]!.id, error: { code: -32601, message: 'Method not found' } }, 25)
+    // Second session/new is NEVER emitted and turn settles immediately!
+    expect(failDrv.due()).toEqual([])
+    expect(failDrv.activity()).toBe('idle')
+
+    // Verify unresponsive delete timeout (>= 15_000ms) also trips circuit breaker without creating a second session!
+    const timeoutDrv = new OpenCodeAcp('stage', { ...OPTIONS, providerModels })
+    due(timeoutDrv)
+    receive(timeoutDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(timeoutDrv)
+    receive(timeoutDrv, { id: 'opencode-auth', result: {} })
+    due(timeoutDrv)
+    receive(timeoutDrv, { id: 'opencode-session', result: { sessionId: 'ses_t', configOptions: makeCfg('vendor/a', 'build') } })
+    const sTimeout = timeoutDrv.send('/goal 测试删除无响应超时')
+    timeoutDrv.apply({ dir: 'out', at: 100, frame: sTimeout.logged, ref: 'to-1' })
+    receive(timeoutDrv, { id: Request.parse(sTimeout.logged).id, result: { stopReason: 'end_turn' } }, 110)
+    const [toNew1] = due(timeoutDrv)
+    receive(timeoutDrv, { id: toNew1!.id, result: { sessionId: 'ses_to_1', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 120)
+    const [toJudge1] = due(timeoutDrv)
+    receive(timeoutDrv, { method: 'session/update', params: { sessionId: 'ses_to_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'bad output' } } } }, 130)
+    receive(timeoutDrv, { id: toJudge1!.id, result: { stopReason: 'end_turn' } }, 140)
+    const [toDel] = due(timeoutDrv)
+    expect(toDel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_to_1' } })
+    // 16 seconds pass with NO response to session/delete; silence note arrives:
+    timeoutDrv.apply({ dir: 'note', at: 16_200, level: 'warning', text: 'silence check' })
+    expect(timeoutDrv.due()).toEqual([])
+    expect(timeoutDrv.activity()).toBe('idle')
+    expect(items(timeoutDrv, 'notice').some((n) => n.text.includes('超时无响应'))).toBe(true)
+
+    // 3. Pending config_option_update checks: missing category OR unauthorized model during pendingModelChange aborts immediately;
+    //    and review session missing model category entirely is rejected!
+    const cfgDrv = new OpenCodeAcp('stage', { ...OPTIONS, providerModels })
+    due(cfgDrv)
+    receive(cfgDrv, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(cfgDrv)
+    receive(cfgDrv, { id: 'opencode-auth', result: {} })
+    due(cfgDrv)
+    receive(cfgDrv, { id: 'opencode-session', result: { sessionId: 'ses_c', configOptions: makeCfg('vendor/a', 'build') } })
+
+    // 3a. During pendingModelChange (switching vendor/b -> vendor/a), config_option_update with unauthorized model aborts!
+    const c1 = cfgDrv.send('/goal pending config allowlist check')
+    cfgDrv.apply({ dir: 'out', at: 1, frame: c1.logged, ref: 'c-1' })
+    receive(cfgDrv, { id: Request.parse(c1.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    const [cNew1] = due(cfgDrv)
+    receive(cfgDrv, { id: cNew1!.id, result: { sessionId: 'ses_c_unauth', configOptions: makeCfg('vendor/b', 'build') } }, 3)
+    const [cSetModel1] = due(cfgDrv)
+    expect(cSetModel1).toMatchObject({ method: 'session/set_config_option', params: { configId: 'model', value: 'vendor/a' } })
+    // While model switch is still pending, foreign update reports 'other/unauthorized':
+    receive(cfgDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_c_unauth', update: { sessionUpdate: 'config_option_update', configOptions: makeCfg('other/unauthorized', 'build') } }
+    }, 3)
+    const [cDel1] = due(cfgDrv)
+    expect(cDel1).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_c_unauth' } })
+    receive(cfgDrv, { id: cDel1!.id, result: {} }, 4)
+    expect(cfgDrv.activity()).toBe('idle')
+
+    // 3b. During pendingModeChange, config_option_update omitting mode category aborts!
+    const c2 = cfgDrv.send('/goal resume')
+    cfgDrv.apply({ dir: 'out', at: 5, frame: c2.logged, ref: 'c-2' })
+    receive(cfgDrv, { id: Request.parse(c2.logged).id, result: { stopReason: 'end_turn' } }, 6)
+    const [cNew2] = due(cfgDrv)
+    receive(cfgDrv, { id: cNew2!.id, result: { sessionId: 'ses_c_nomode', configOptions: makeCfg('vendor/a', 'build') } }, 7)
+    due(cfgDrv) // emits set_config_option for mode
+    receive(cfgDrv, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_c_nomode',
+        update: {
+          sessionUpdate: 'config_option_update',
+          configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'vendor/a', options: [{ value: 'vendor/a', name: 'A' }] }]
+        }
+      }
+    }, 7)
+    const [cDel2] = due(cfgDrv)
+    expect(cDel2).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_c_nomode' } })
+    receive(cfgDrv, { id: cDel2!.id, result: {} }, 8)
+    expect(cfgDrv.activity()).toBe('idle')
+
+    // 3c. Review session opening without model category when main session has no model option is rejected!
+    const noModelInitDrv = new OpenCodeAcp('stage', OPTIONS)
+    due(noModelInitDrv)
+    receive(noModelInitDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(noModelInitDrv)
+    receive(noModelInitDrv, { id: 'opencode-auth', result: {} })
+    due(noModelInitDrv)
+    receive(noModelInitDrv, {
+      id: 'opencode-session',
+      result: {
+        sessionId: 'ses_nomodel',
+        configOptions: [{ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'build', options: [{ value: 'build', name: 'Build' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] }]
+      }
+    })
+    const nmStart = noModelInitDrv.send('/goal missing model category')
+    noModelInitDrv.apply({ dir: 'out', at: 1, frame: nmStart.logged, ref: 'nm-1' })
+    receive(noModelInitDrv, { id: Request.parse(nmStart.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    const [nmNew] = due(noModelInitDrv)
+    receive(noModelInitDrv, {
+      id: nmNew!.id,
+      result: {
+        sessionId: 'ses_nm_rev',
+        configOptions: [{ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'antumi-goal-review', options: [{ value: 'antumi-goal-review', name: 'antumi-goal-review' }] }]
+      }
+    }, 3)
+    const [nmDel] = due(noModelInitDrv)
+    expect(nmDel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_nm_rev' } })
+    receive(noModelInitDrv, { id: nmDel!.id, result: {} }, 4)
+    expect(noModelInitDrv.activity()).toBe('idle')
+
+    // 4. Mid-turn `/goal <objective>` steer while main prompt is running (`goalStep === null`) defers to next turn boundary
+    //    instead of leaking raw `/goal` to _session/steering!
+    const midTurnPrompt = cfgDrv.send('先执行普通检查')
+    cfgDrv.apply({ dir: 'out', at: 10, frame: midTurnPrompt.logged, ref: 'mt-plain' })
+    const midGoalSteer = cfgDrv.steer('/goal 接管并完成全部重构')
+    expect(Request.parse(midGoalSteer.wire)).toMatchObject({ method: 'authenticate' })
+    cfgDrv.apply({ dir: 'out', at: 11, frame: midGoalSteer.logged, ref: 'mt-goal-steer' })
+    receive(cfgDrv, { id: Request.parse(midGoalSteer.logged).id, result: {} }, 11)
+    expect(cfgDrv.queuedToSend()).toBeNull()
+    receive(cfgDrv, { id: Request.parse(midTurnPrompt.logged).id, result: { stopReason: 'end_turn' } }, 12)
+    expect(cfgDrv.queuedToSend()).toMatchObject({ text: '/goal 接管并完成全部重构', ref: 'mt-goal-steer' })
+    const launchedQueuedGoal = cfgDrv.send('/goal 接管并完成全部重构')
+    expect(JSON.stringify(launchedQueuedGoal.wire)).toContain('<untrusted_objective>\\n接管并完成全部重构\\n</untrusted_objective>')
+    cfgDrv.apply({ dir: 'queue', at: 12, ref: 'mt-goal-steer', text: null })
+
+    // 5. JSON-RPC error on idle `/goal status` (`pendingControl`) fails only the query and preserves active goal!
+    Reflect.set(cfgDrv, 'goal', { id: 'goal:keep', objective: '保持活跃状态', status: 'active', rounds: 1, maxRounds: 50, stalls: 0 })
+    const statusErrCmd = cfgDrv.send('/goal status')
+    cfgDrv.apply({ dir: 'out', at: 13, frame: statusErrCmd.logged, ref: 'st-err' })
+    receive(cfgDrv, { id: Request.parse(statusErrCmd.logged).id, error: { code: -32603, message: 'temporary rpc failure' } }, 14)
+    expect(items(cfgDrv, 'turn').at(-1)).toMatchObject({ state: 'failed', error: 'temporary rpc failure' })
+    expect(Reflect.get(cfgDrv, 'goal')).toMatchObject({ id: 'goal:keep', objective: '保持活跃状态', status: 'active', rounds: 1 })
+    const contAfterErr = cfgDrv.send('继续下一步')
+    expect(JSON.stringify(contAfterErr.wire)).toContain('Continue working toward the active goal.')
   })
 })
 

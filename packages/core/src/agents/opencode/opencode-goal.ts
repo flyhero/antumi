@@ -161,7 +161,7 @@ export function parseOpenCodeGoalCommand(text: string, literal: boolean): OpenCo
 }
 
 // Mirrors OpenCode's GoalPlugin kickoff prompt so the session pursues the objective with verifiable evidence.
-export function buildGoalKickoffPrompt(objective: string): string {
+export function buildGoalKickoffPrompt(objective: string, turnId?: string): string {
   return [
     'A goal is now active for this session. Work toward it across turns until it is met.',
     '',
@@ -170,6 +170,7 @@ export function buildGoalKickoffPrompt(objective: string): string {
     '<untrusted_objective>',
     escapeObjective(objective),
     '</untrusted_objective>',
+    ...(turnId ? ['', `Goal turn: ${turnId}`] : []),
     '',
     'Start now. Treat the objective as your directive and do not stop to ask what to do next.',
     '',
@@ -195,6 +196,13 @@ const GOAL_CONTINUATION_FOOTER = [
 
 export const GOAL_RESUME_FEEDBACK = 'The user resumed the goal.'
 
+export function buildGoalResumePrompt(objective: string, turnId?: string): string {
+  return buildGoalContinuationPrompt(objective, [
+    GOAL_RESUME_FEEDBACK,
+    turnId ? `Resume turn: ${turnId}` : undefined
+  ])
+}
+
 export function buildGoalContinuationPrompt(objective: string, feedback: readonly (string | undefined)[]): string {
   return [
     GOAL_CONTINUATION_HEADER,
@@ -216,10 +224,13 @@ function stripLeadingSystemNote(text: string): string {
 
 export function isGoalResumePrompt(text: string): boolean {
   const body = stripLeadingSystemNote(text)
-  return (
-    body.startsWith(`${GOAL_CONTINUATION_HEADER}\n`) &&
-    body.endsWith(`</untrusted_objective>\n\n${GOAL_RESUME_FEEDBACK}\n\n${GOAL_CONTINUATION_FOOTER}`)
-  )
+  if (!body.startsWith(`${GOAL_CONTINUATION_HEADER}\n`) || !body.endsWith(`\n\n${GOAL_CONTINUATION_FOOTER}`)) {
+    return false
+  }
+  const objEnd = body.indexOf('\n</untrusted_objective>\n\n')
+  if (objEnd === -1) return false
+  const feedbackBlock = body.slice(objEnd + '\n</untrusted_objective>\n\n'.length, body.length - `\n\n${GOAL_CONTINUATION_FOOTER}`.length)
+  return feedbackBlock === GOAL_RESUME_FEEDBACK || /^The user resumed the goal\.\nResume turn: \S+$/.test(feedbackBlock)
 }
 
 export function isAutonomousGoalPrompt(text: string): boolean {
@@ -263,9 +274,11 @@ function tryDecodeVerdict(candidate: string): OpenCodeGoalVerdict | null {
   try {
     const parsed = RawVerdict.safeParse(JSON.parse(candidate))
     if (!parsed.success || parsed.data.verdict === 'wait') return null
+    const reason = parsed.data.reason.trim()
+    if (!reason) return null
     return {
       verdict: parsed.data.verdict,
-      reason: parsed.data.reason.trim(),
+      reason,
       ...(parsed.data.next_step?.trim() ? { nextStep: parsed.data.next_step.trim() } : {})
     }
   } catch {

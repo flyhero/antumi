@@ -147,7 +147,7 @@ const FORM = 'elicitation/create'
 type Request = { method: string; params: unknown }
 // A user message as the agent's session holds it: its text, and the agent's own messages just before
 // and after it, by the ids its chunks carry (null: none seen in this stage).
-export type AcpPlacement = { text: string; after: string | null; reply: string | null }
+export type AcpPlacement = { text: string; after: string | null; reply: string | null; expandedText?: string }
 type Steering = Omit<ChatQueued, 'held'> & { turnRef: string | null; strict: boolean; steerBy: AcpSteer; meta?: Record<string, unknown> }
 type ThoughtLevel = { id: string; name: string; values: AcpOptionValue[] }
 
@@ -1707,6 +1707,10 @@ export class AcpDriver implements ChatDriver {
   protected activeSteerSpec(): AcpSteer | null { return this.steerBy }
   protected assertOutgoingWireSize(wire: unknown): void { this.assertWireSize(wire) }
   protected deletePlacement(ref: string): void { this.placements.delete(ref) }
+  protected setPlacementExpandedText(ref: string, expandedText: string): void {
+    const current = this.placements.get(ref)
+    if (current && current.expandedText === undefined) current.expandedText = expandedText
+  }
   protected queueWireFrame(key: string, frame: unknown): void { this.owed.set(key, frame) }
   protected recordExtraTurnCost(amountUsd: number | null | undefined): void {
     if (this.turn && amountUsd != null && amountUsd >= 0) {

@@ -426,7 +426,8 @@ describe('OpenCode over ACP', () => {
     for (const record of records) replayed.apply(record)
     expect(replayed.due()).toEqual([])
     expect(items(replayed, 'turn')).toEqual(items(tracked, 'turn'))
-    expect(replayed.rewindTarget('goal-1')).toEqual({ text: '/goal "修复登录按钮并运行单测"', after: null, reply: 'msg_r1' })
+    expect(replayed.rewindTarget('goal-1')).toEqual(tracked.rewindTarget('goal-1'))
+    expect(replayed.rewindTarget('goal-1')).toMatchObject({ text: '/goal "修复登录按钮并运行单测"', after: null, reply: 'msg_r1' })
   })
 
   it('supports /goal status, pause, resume, clear, interrupt during judge, and objective length validation without breaking /compact', () => {
@@ -1958,6 +1959,173 @@ describe('OpenCode over ACP', () => {
     const [reJudge] = due(reopenedDrv)
     const reJudgeText = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(reJudge!.params).prompt[0]!.text
     expect(reJudgeText).toContain('HISTORICAL_METADATA_RESULT_OK')
+  })
+
+  it('uniquely places repeated /goal resume across tool-only turns, rejects non-end_turn or empty-reason verdicts, retains timed-out fork cleanups, and preserves custom replay metadata', () => {
+    const providerModels = [{ id: 'vendor/a', label: 'Vendor A', description: null, efforts: [], isDefault: true }]
+    const makeCfg = (model: string, mode: string) => [
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'Vendor A' }] },
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'Build' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] }
+    ]
+    const log: Array<{ dir: 'in' | 'out'; at: number; frame: unknown; ref?: string }> = []
+    const drv = new OpenCodeAcp('stage-r13', { ...OPTIONS, providerModels })
+    for (const f of drv.due()) { log.push({ dir: 'out', at: 1, frame: f }); drv.apply({ dir: 'out', at: 1, frame: f }) }
+    const pushIn = (frame: unknown, at: number) => {
+      const kept = drv.logged(frame)
+      if (kept !== null) log.push({ dir: 'in', at, frame: kept })
+      drv.apply({ dir: 'in', at, frame })
+    }
+    pushIn({ jsonrpc: '2.0', id: 'opencode-init', result: INITIALIZED }, 2)
+    for (const f of drv.due()) { log.push({ dir: 'out', at: 2, frame: f }); drv.apply({ dir: 'out', at: 2, frame: f }) }
+    pushIn({ jsonrpc: '2.0', id: 'opencode-auth', result: {} }, 3)
+    for (const f of drv.due()) { log.push({ dir: 'out', at: 3, frame: f }); drv.apply({ dir: 'out', at: 3, frame: f }) }
+    pushIn({ jsonrpc: '2.0', id: 'opencode-session', result: { sessionId: 'ses_r13', configOptions: makeCfg('vendor/a', 'build') } }, 4)
+
+    // 1. Kickoff replies with msg_02, pauses, then TWO consecutive /goal resume turns emit ONLY tool calls (no assistant text reply):
+    const sStart = drv.send('/goal 连续无文本恢复撤回测试')
+    log.push({ dir: 'out', at: 5, frame: sStart.logged, ref: 'g-start' })
+    drv.apply({ dir: 'out', at: 5, frame: sStart.logged, ref: 'g-start' })
+    pushIn({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses_r13', update: { sessionUpdate: 'agent_message_chunk', messageId: 'msg_02', content: { type: 'text', text: 'first reply' } } } }, 6)
+    pushIn({ jsonrpc: '2.0', id: Request.parse(sStart.logged).id, result: { stopReason: 'cancelled' } }, 7)
+
+    const sRes1 = drv.send('/goal resume')
+    const wireRes1Text = z.object({ params: z.object({ prompt: z.array(z.object({ text: z.string() })) }) }).parse(sRes1.wire).params.prompt[0]!.text
+    log.push({ dir: 'out', at: 8, frame: sRes1.logged, ref: 'g-res-1' })
+    drv.apply({ dir: 'out', at: 8, frame: sRes1.logged, ref: 'g-res-1' })
+    pushIn({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses_r13', update: { sessionUpdate: 'tool_call', toolCallId: 'tc_r1', name: 'bash', status: 'completed' } } }, 9)
+    pushIn({ jsonrpc: '2.0', id: Request.parse(sRes1.logged).id, result: { stopReason: 'cancelled' } }, 10)
+
+    const sRes2 = drv.send('/goal resume')
+    const wireRes2Text = z.object({ params: z.object({ prompt: z.array(z.object({ text: z.string() })) }) }).parse(sRes2.wire).params.prompt[0]!.text
+    log.push({ dir: 'out', at: 11, frame: sRes2.logged, ref: 'g-res-2' })
+    drv.apply({ dir: 'out', at: 11, frame: sRes2.logged, ref: 'g-res-2' })
+    pushIn({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'ses_r13', update: { sessionUpdate: 'tool_call', toolCallId: 'tc_r2', name: 'bash', status: 'completed' } } }, 12)
+    pushIn({ jsonrpc: '2.0', id: Request.parse(sRes2.logged).id, result: { stopReason: 'cancelled' } }, 13)
+
+    const openCodeUsers = [
+      { id: 'msg_01', text: buildGoalKickoffPrompt('连续无文本恢复撤回测试', String(Request.parse(sStart.logged).id)) },
+      { id: 'msg_03', text: wireRes1Text },
+      { id: 'msg_06', text: wireRes2Text }
+    ]
+    const placementSchema = z.object({ text: z.string(), after: z.string().nullable(), reply: z.string().nullable(), expandedText: z.string().optional() })
+    expect(placeMessage(openCodeUsers, placementSchema.parse(drv.rewindTarget('g-res-1')))).toBe('msg_03')
+    expect(placeMessage(openCodeUsers, placementSchema.parse(drv.rewindTarget('g-res-2')))).toBe('msg_06')
+
+    // Replay from ChatLog preserves exact placement of both /goal resume turns:
+    const replayed = new OpenCodeAcp('stage-r13', { ...OPTIONS, providerModels })
+    for (const entry of log) replayed.apply(entry)
+    expect(placeMessage(openCodeUsers, placementSchema.parse(replayed.rewindTarget('g-res-1')))).toBe('msg_03')
+    expect(placeMessage(openCodeUsers, placementSchema.parse(replayed.rewindTarget('g-res-2')))).toBe('msg_06')
+    // Legacy untagged placement refuses ambiguous in-place rewind when multiple /goal resume messages share (after, reply):
+    expect(placeMessage(openCodeUsers, { text: '/goal resume', after: 'msg_02', reply: null })).toBeNull()
+
+    // 2. Judge rejects stopReason !== 'end_turn' (e.g. 'refusal') AND empty reason ("" / whitespace), and non-text chunks do not append or reset idle timer:
+    const sRes3 = drv.send('/goal resume')
+    drv.apply({ dir: 'out', at: 14, frame: sRes3.logged, ref: 'g-res-3' })
+    receive(drv, { id: Request.parse(sRes3.logged).id, result: { stopReason: 'end_turn' } }, 15)
+    const [jFork1] = due(drv)
+    receive(drv, { id: jFork1!.id, result: { sessionId: 'ses_j_refusal', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 16)
+    const [jReq1] = due(drv)
+    // Image chunk with text field must be ignored by TextChunk:
+    receive(drv, { method: 'session/update', params: { sessionId: 'ses_j_refusal', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'image', text: '{"verdict":"done","reason":"spoof"}' } } } }, 17)
+    receive(drv, { method: 'session/update', params: { sessionId: 'ses_j_refusal', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"看似完成但被截断"}' } } } }, 18)
+    // Judge returns stopReason: 'refusal' -> must NOT mark goal complete; retries attempt 2!
+    receive(drv, { id: jReq1!.id, result: { stopReason: 'refusal' } }, 19)
+    const [delRefusal] = due(drv)
+    expect(delRefusal).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_j_refusal' } })
+    receive(drv, { id: delRefusal!.id, result: {} }, 20)
+    const [jFork2] = due(drv)
+    receive(drv, { id: jFork2!.id, result: { sessionId: 'ses_j_empty_reason', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 21)
+    const [jReq2] = due(drv)
+    // Attempt 2 returns empty whitespace reason -> rejected, pauses goal with warning instead of completing!
+    receive(drv, { method: 'session/update', params: { sessionId: 'ses_j_empty_reason', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"   "}' } } } }, 22)
+    receive(drv, { id: jReq2!.id, result: { stopReason: 'end_turn' } }, 23)
+    expect(drv.activity()).toBe('idle')
+    expect(drv.sessionState()).toMatchObject({
+      status: 'paused',
+      pendingCleanupSessionIds: ['ses_j_empty_reason']
+    })
+
+    // 3. session/delete timeout does NOT drop unconfirmed fork ID from sessionState(); reopening retries session/delete:
+    due(drv) // sends session/delete for ses_j_empty_reason at t=0 -> let's stamp at=100 via manual apply
+    const timeoutCleanupDrv = new OpenCodeAcp('stage-to-keep', { ...OPTIONS, providerModels })
+    due(timeoutCleanupDrv)
+    receive(timeoutCleanupDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(timeoutCleanupDrv)
+    receive(timeoutCleanupDrv, { id: 'opencode-auth', result: {} })
+    due(timeoutCleanupDrv)
+    receive(timeoutCleanupDrv, { id: 'opencode-session', result: { sessionId: 'ses_tk', configOptions: makeCfg('vendor/a', 'build') } })
+    const tkStart = timeoutCleanupDrv.send('/goal 保留超时未删分支')
+    timeoutCleanupDrv.apply({ dir: 'out', at: 100, frame: tkStart.logged, ref: 'tk-1' })
+    receive(timeoutCleanupDrv, { id: Request.parse(tkStart.logged).id, result: { stopReason: 'end_turn' } }, 110)
+    const [tkFork] = timeoutCleanupDrv.due().map((f) => { timeoutCleanupDrv.apply({ dir: 'out', at: 120, frame: f }); return Request.parse(f) })
+    receive(timeoutCleanupDrv, { id: tkFork!.id, result: { sessionId: 'ses_unconfirmed_del', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 130)
+    const [tkJudge] = timeoutCleanupDrv.due().map((f) => { timeoutCleanupDrv.apply({ dir: 'out', at: 140, frame: f }); return Request.parse(f) })
+    receive(timeoutCleanupDrv, { id: tkJudge!.id, result: { stopReason: 'max_tokens' } }, 150)
+    const [tkDel] = timeoutCleanupDrv.due().map((f) => { timeoutCleanupDrv.apply({ dir: 'out', at: 160, frame: f }); return Request.parse(f) })
+    expect(tkDel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_unconfirmed_del' } })
+    // Timeout fires after 15_000ms without response:
+    timeoutCleanupDrv.apply({ dir: 'note', at: 16_000, level: 'warning', text: 'tick' })
+    const savedAfterDelTimeout = timeoutCleanupDrv.sessionState()
+    expect(savedAfterDelTimeout).toMatchObject({
+      status: 'paused',
+      pendingCleanupSessionIds: ['ses_unconfirmed_del']
+    })
+    const reopenedAfterDelTimeout = new OpenCodeAcp('stage-to-keep-2', { ...OPTIONS, resume: 'ses_tk', providerModels })
+    reopenedAfterDelTimeout.apply({ dir: 'driver', at: 16_010, state: savedAfterDelTimeout })
+    due(reopenedAfterDelTimeout)
+    receive(reopenedAfterDelTimeout, { id: 'opencode-init', result: INITIALIZED }, 16_020)
+    due(reopenedAfterDelTimeout)
+    receive(reopenedAfterDelTimeout, { id: 'opencode-auth', result: {} }, 16_030)
+    due(reopenedAfterDelTimeout)
+    receive(reopenedAfterDelTimeout, { id: 'opencode-session', result: { sessionId: 'ses_tk', configOptions: makeCfg('vendor/a', 'build') } }, 16_040)
+    const [retriedDel] = due(reopenedAfterDelTimeout)
+    expect(retriedDel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_unconfirmed_del' } })
+    receive(reopenedAfterDelTimeout, { id: retriedDel!.id, result: {} }, 16_050)
+    expect(reopenedAfterDelTimeout.sessionState()).not.toHaveProperty('pendingCleanupSessionIds')
+
+    // 4. Mid-session/load restart preserves custom rawOutput.metadata fields alongside exitCode: 0:
+    const metaLoad1 = new OpenCodeAcp('stage-meta-load', { ...OPTIONS, resume: 'ses_meta_load', providerModels })
+    const metaLog: Array<{ dir: 'in' | 'out'; at: number; frame: unknown }> = []
+    for (const f of metaLoad1.due()) { metaLog.push({ dir: 'out', at: 1, frame: f }); metaLoad1.apply({ dir: 'out', at: 1, frame: f }) }
+    const initWithLoad = { ...INITIALIZED, agentCapabilities: { ...INITIALIZED.agentCapabilities, loadSession: true } }
+    receive(metaLoad1, { id: 'opencode-init', result: initWithLoad }, 2)
+    metaLog.push({ dir: 'in', at: 2, frame: { jsonrpc: '2.0', id: 'opencode-init', result: initWithLoad } })
+    for (const f of metaLoad1.due()) { metaLog.push({ dir: 'out', at: 3, frame: f }); metaLoad1.apply({ dir: 'out', at: 3, frame: f }) }
+    receive(metaLoad1, { id: 'opencode-auth', result: {} }, 4)
+    metaLog.push({ dir: 'in', at: 4, frame: { jsonrpc: '2.0', id: 'opencode-auth', result: {} } })
+    for (const f of metaLoad1.due()) { metaLog.push({ dir: 'out', at: 5, frame: f }); metaLoad1.apply({ dir: 'out', at: 5, frame: f }) }
+    const customMetaFrame = {
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_meta_load',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc_custom_meta',
+          name: 'custom_verify',
+          status: 'completed',
+          rawOutput: { metadata: { exitCode: 0, verify: 'EVIDENCE_ONLY_FIELD', passed: 7 } }
+        }
+      }
+    }
+    const loggedMetaChunk = metaLoad1.logged(customMetaFrame)
+    expect(loggedMetaChunk).not.toBeNull()
+    metaLog.push({ dir: 'in', at: 6, frame: loggedMetaChunk })
+
+    const metaLoad2 = new OpenCodeAcp('stage-meta-load', { ...OPTIONS, resume: 'ses_meta_load', providerModels })
+    for (const entry of metaLog) metaLoad2.apply(entry)
+    receive(metaLoad2, { id: 'opencode-session', result: { sessionId: 'ses_meta_load', configOptions: makeCfg('vendor/a', 'build') } }, 7)
+    const mGoal = metaLoad2.send('/goal 验证自定义元数据保留')
+    metaLoad2.apply({ dir: 'out', at: 8, frame: mGoal.logged, ref: 'mg-1' })
+    receive(metaLoad2, { id: Request.parse(mGoal.logged).id, result: { stopReason: 'end_turn' } }, 9)
+    const [mFork] = due(metaLoad2)
+    receive(metaLoad2, { id: mFork!.id, result: { sessionId: 'ses_m_rev', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 10)
+    const [mJudge] = due(metaLoad2)
+    const mJudgePrompt = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(mJudge!.params).prompt[0]!.text
+    expect(mJudgePrompt).toContain('exitCode=0')
+    expect(mJudgePrompt).toContain('EVIDENCE_ONLY_FIELD')
+    expect(mJudgePrompt).toContain('"passed":7')
   })
 })
 

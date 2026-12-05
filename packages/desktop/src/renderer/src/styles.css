@@ -11457,12 +11457,14 @@ button.squad-member-main { cursor: pointer; }
 .todo-item { display: flex; align-items: flex-start; gap: 8px; padding: 4px 12px; font-size: 13px; }
 .todo-item:hover { background: var(--fill); }
 .todo-item-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.todo-locate-button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.todo-item:not([data-done]) .todo-locate-button:hover { text-decoration: underline; text-decoration-color: var(--text-3); text-underline-offset: 2px; }
+.todo-locate-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
 .todo-item[data-done] .todo-item-text { color: var(--text-3); text-decoration: line-through; text-decoration-color: var(--text-3); }
 .todo-item .title-editor, .todo-group-title .title-editor { flex: 1; min-width: 0; margin: -2px 0; font-size: 13px; }
 .todo-owner { flex-shrink: 0; padding: 0 6px; border-radius: var(--radius-xs); background: var(--fill-2); font-size: 12px; line-height: 20px; color: var(--text-muted); }
 .todo-group input[type='checkbox'] { width: 14px; height: 14px; margin: 3px 0 0; flex-shrink: 0; accent-color: var(--accent); cursor: pointer; }
 .todo-side { position: relative; flex-shrink: 0; display: flex; justify-content: flex-end; min-width: 70px; min-height: 20px; }
-.todo-group-head .todo-side { min-width: 46px; }
 .todo-actions { position: absolute; top: 0; right: 0; display: flex; gap: 2px; visibility: hidden; }
 .todo-item:is(:hover, :focus-within) .todo-actions, .todo-group-head:is(:hover, :focus-within) .todo-actions { visibility: visible; }
 .todo-item:is(:hover, :focus-within) .todo-owner, .todo-group-head:is(:hover, :focus-within) .todo-group-count { visibility: hidden; }

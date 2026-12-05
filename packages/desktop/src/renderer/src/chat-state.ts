@@ -288,6 +288,26 @@ export function foldsOfTools(blocks: readonly ChatBlock[]): Map<string, string> 
   return new Map(blocks.flatMap((block) => block.kind === 'fold' ? block.blocks.flatMap(toolsOf).map((tool) => [itemKey(tool), block.key] as const) : []))
 }
 
+// Every disclosure (turn fold, multi-tool run) hiding a call, outer first, so revealing it opens
+// every layer before scrolling to [data-tool-key].
+export function disclosuresOfTools(blocks: readonly ChatBlock[]): Map<string, string[]> {
+  const map = new Map<string, string[]>()
+  const visit = (list: readonly ChatBlock[], outer: readonly string[]) => {
+    for (const block of list) {
+      if (block.kind === 'fold') {
+        visit(block.blocks, [...outer, block.key])
+      } else if (block.kind === 'tools' && block.tools.length > 1 && block.tools[0]) {
+        const keys = [...outer, `run:${itemKey(block.tools[0])}`]
+        for (const tool of block.tools) map.set(itemKey(tool), keys)
+      } else if (outer.length > 0) {
+        for (const tool of toolsOf(block)) map.set(itemKey(tool), [...outer])
+      }
+    }
+  }
+  visit(blocks, [])
+  return map
+}
+
 function toolsOf(block: ChatBlock): ToolItem[] {
   if (block.kind === 'tools' || block.kind === 'browser' || block.kind === 'edits' || block.kind === 'agents' || block.kind === 'previews') return block.tools
   if (block.kind === 'fold') return block.blocks.flatMap(toolsOf)

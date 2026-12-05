@@ -11044,6 +11044,10 @@ export const MESSAGES = {
     "zh": "每行一项",
     "en": "One item per line"
   },
+  "TodoPanel.locateInChat": {
+    "zh": "定位到聊天位置",
+    "en": "Locate in chat"
+  },
   "TranslateButton.translatedBy": {
     "zh": "由 {value1} 翻译",
     "en": "Translated by {value1}"

@@ -26,7 +26,8 @@ import {
   parseOpenCodeGoalCommand,
   sameGoalReason,
   snapshotPriorGoalEvidence,
-  type OpenCodeGoalState
+  type OpenCodeGoalState,
+  type ToolSupplementalEvidence
 } from './opencode-goal'
 
 export const OPENCODE_MODES = opencodeDialect.modes
@@ -38,6 +39,7 @@ const INTERNAL_PREFIX = 'opencode-goal-'
 const GOAL_CHECKING = '正在检查目标完成情况'
 const MAX_PENDING_CLEANUPS = 32
 const MAX_REPLAY_EVIDENCE_ITEMS = 128
+const MAX_LIVE_TOOL_SUPPLEMENTAL = 256
 const DELETE_TIMEOUT_MS = 15_000
 const REVIEW_JUDGE_TIMEOUT_MS = 60_000
 const REVIEW_JUDGE_MAX_DURATION_MS = 180_000
@@ -118,9 +120,12 @@ type GoalStep =
       attempt: 1 | 2
       requiredMode: string
       requiredModel: string
+      requiredEffort: string | null
       initialMode: string
       initialModel: string
-      pendingConfigs: Array<{ requestId: string; configId: string; category: 'mode' | 'model'; value: string; sentAt: number | null }>
+      initialEffort: string | null
+      effortEvaluated: boolean
+      pendingConfigs: Array<{ requestId: string; configId: string; category: 'mode' | 'model' | 'thought_level'; value: string; sentAt: number | null }>
     }
   | {
       phase: 'judge'
@@ -129,6 +134,7 @@ type GoalStep =
       attempt: 1 | 2
       requiredMode: string
       requiredModel: string
+      requiredEffort: string | null
       text: string
       sentAt: number | null
       lastActivityAt: number | null
@@ -175,6 +181,7 @@ export class OpenCodeAcp extends AcpDriver {
   private readonly activeCreatedForkIds = new Set<string>()
   private readonly deferredStartupCleanups = new Set<string>()
   private readonly replayedChunks: Array<{ role: 'User' | 'Assistant' | 'Tool'; key?: string; text: string; tool?: ReplayToolState }> = []
+  private readonly liveToolSupplemental = new Map<string, ToolSupplementalEvidence>()
   private persistedReplayEvidence: string | undefined = undefined
 
   constructor(stageId: string, options: ChatStageOptions) {
@@ -183,6 +190,22 @@ export class OpenCodeAcp extends AcpDriver {
 
   private get isForkDeleteBlocked(): boolean {
     return this.forkDeleteUnsupported || this.failedDeleteForkIds.size > 0
+  }
+
+  private get isForkDeleteUnrecoverableOrUnretried(): boolean {
+    if (this.forkDeleteUnsupported) return true
+    if (this.failedDeleteForkIds.size === 0) return false
+    for (const failedId of this.failedDeleteForkIds) {
+      let retrying = false
+      for (const entry of this.cleanupForks.values()) {
+        if (entry.forkSessionId === failedId) {
+          retrying = true
+          break
+        }
+      }
+      if (!retrying) return true
+    }
+    return false
   }
 
   private extractCleanupIdsFromState(state: unknown): string[] {
@@ -216,7 +239,8 @@ export class OpenCodeAcp extends AcpDriver {
     }
     const priorEvidence = snapshotPriorGoalEvidence(
       this.items.list(),
-      this.mergeReplayWithPriorEvidence(this.goal.priorEvidence, this.sessionReplayEvidence())
+      this.mergeReplayWithPriorEvidence(this.goal.priorEvidence, this.sessionReplayEvidence()),
+      this.liveToolSupplemental
     )
     const { pendingCleanupSessionIds: _prevCleanups, ...goalWithoutCleanups } = this.goal
     const base: OpenCodeGoalState = {
@@ -272,6 +296,27 @@ export class OpenCodeAcp extends AcpDriver {
       }).safeParse(record.frame)
       const savedEvidence = persisted.data?._meta?.[OPENCODE_REPLAY_EVIDENCE_META]
       if (savedEvidence) this.persistedReplayEvidence = savedEvidence
+      if (this.isSessionSetup) {
+        const liveToolUpdate = z.looseObject({
+          method: z.literal('session/update'),
+          params: z.looseObject({
+            sessionId: z.string().optional(),
+            update: z.looseObject({
+              sessionUpdate: z.string(),
+              toolCallId: z.string().optional(),
+              rawOutput: z.unknown().optional()
+            })
+          })
+        }).safeParse(record.frame)
+        if (
+          liveToolUpdate.success &&
+          (!liveToolUpdate.data.params.sessionId || !this.sessionId || liveToolUpdate.data.params.sessionId === this.sessionId) &&
+          (liveToolUpdate.data.params.update.sessionUpdate === 'tool_call' || liveToolUpdate.data.params.update.sessionUpdate === 'tool_call_update') &&
+          liveToolUpdate.data.params.update.toolCallId
+        ) {
+          this.recordLiveToolSupplemental(liveToolUpdate.data.params.update.toolCallId, liveToolUpdate.data.params.update.rawOutput)
+        }
+      }
     }
     if ('at' in record && typeof record.at === 'number' && record.dir !== 'exit') {
       this.expireUnresponsiveInternals(record.at)
@@ -281,7 +326,8 @@ export class OpenCodeAcp extends AcpDriver {
       const exitPriorEvidence = this.goal
         ? snapshotPriorGoalEvidence(
             this.items.list(),
-            this.mergeReplayWithPriorEvidence(this.goal.priorEvidence, this.sessionReplayEvidence())
+            this.mergeReplayWithPriorEvidence(this.goal.priorEvidence, this.sessionReplayEvidence()),
+            this.liveToolSupplemental
           )
         : undefined
       const unfinishedForks = this.collectUnfinishedForkSessionIds()
@@ -308,6 +354,7 @@ export class OpenCodeAcp extends AcpDriver {
       }
       this.timedOutDeletes.clear()
       this.replayedChunks.length = 0
+      this.liveToolSupplemental.clear()
       this.persistedReplayEvidence = undefined
       for (const abandoned of this.abandonedJudges.values()) {
         this.unpinSettledTurn(abandoned.turnRef)
@@ -498,7 +545,9 @@ export class OpenCodeAcp extends AcpDriver {
       if (!this.hasRequestInFlight(step.requestId)) {
         const evidence = formatGoalConversationEvidence(
           this.items.list(),
-          this.mergeReplayWithPriorEvidence(this.goal.priorEvidence, this.sessionReplayEvidence())
+          this.mergeReplayWithPriorEvidence(this.goal.priorEvidence, this.sessionReplayEvidence()),
+          undefined,
+          this.liveToolSupplemental
         )
         extra.push(rpc(step.requestId, 'session/prompt', { sessionId: step.forkSessionId, prompt: [{ type: 'text', text: buildGoalJudgePrompt(this.goal.objective, evidence) }] }))
       }
@@ -603,8 +652,11 @@ export class OpenCodeAcp extends AcpDriver {
   override steer(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing {
     const literal = this.isLiteralSlash(text, references, literalSlashPrompt)
     const command = parseOpenCodeGoalCommand(text, literal)
+    const nativeSlash = isNativeOpenCodeSlashCommand(text, literal)
     const localControl = command?.kind === 'pause' || command?.kind === 'clear' || command?.kind === 'status'
-    const deferredGoalCommand = command?.kind === 'resume' || command?.kind === 'too-long' || (command?.kind === 'start' && this.goalStep === null)
+    // OpenCode's _session/steering bypasses slash-command/compaction dispatch during an active work turn,
+    // so defer native slash commands to the turn boundary alongside deferred /goal commands.
+    const deferredGoalCommand = command?.kind === 'resume' || command?.kind === 'too-long' || ((command?.kind === 'start' || nativeSlash) && this.goalStep === null)
     const roundBoundary = !localControl && !deferredGoalCommand && this.goalStep !== null
     if (!localControl && !deferredGoalCommand && !roundBoundary) {
       return super.steer(text, images, references, literalSlashPrompt)
@@ -670,7 +722,11 @@ export class OpenCodeAcp extends AcpDriver {
       return '这一轮刚好结束了'
     }
     if (meta.kind === 'defer-command-steer') {
-      return '当前回合结束后执行该 /goal 命令'
+      const steerText = entry.text ?? ''
+      const steerLiteral = this.isLiteralSlash(steerText, entry.references, entry.literalSlashPrompt)
+      return isNativeOpenCodeSlashCommand(steerText, steerLiteral)
+        ? '当前回合结束后执行该斜杠命令'
+        : '当前回合结束后执行该 /goal 命令'
     }
 
     if (meta.kind === 'round-steer' || meta.kind === 'defer-image-steer') {
@@ -965,6 +1021,7 @@ export class OpenCodeAcp extends AcpDriver {
         }
         const pendingModeChange = step.phase === 'configure-fork' && step.pendingConfigs.some((cfg) => cfg.category === 'mode')
         const pendingModelChange = step.phase === 'configure-fork' && step.pendingConfigs.some((cfg) => cfg.category === 'model')
+        const pendingThoughtChange = step.phase === 'configure-fork' && (!step.effortEvaluated || step.pendingConfigs.some((cfg) => cfg.category === 'thought_level'))
         if (drift.data.sessionUpdate === 'current_mode_update') {
           const currentMode = drift.data.currentModeId
           const modeAllowed = Boolean(currentMode) && (
@@ -980,6 +1037,7 @@ export class OpenCodeAcp extends AcpDriver {
           const opts = drift.data.configOptions
           const modeOpt = opts?.find((entry) => entry.category === 'mode')
           const modelOpt = opts?.find((entry) => entry.category === 'model')
+          const thoughtOpt = opts?.find((entry) => entry.category === 'thought_level')
           const modeCatalogOk = Boolean(
             modeOpt &&
             (modeOpt.currentValue === step.requiredMode || valuesOf(modeOpt).some((opt) => opt.value === step.requiredMode))
@@ -999,7 +1057,16 @@ export class OpenCodeAcp extends AcpDriver {
             (modelOpt.currentValue === step.requiredModel ||
               (step.phase === 'configure-fork' && pendingModelChange && modelOpt.currentValue === step.initialModel))
           )
-          if (!opts || !modeCatalogOk || !modelCatalogOk || !modeValueOk || !modelValueOk) {
+          const thoughtCatalogOk = step.requiredEffort === null || pendingThoughtChange || Boolean(
+            thoughtOpt &&
+            (thoughtOpt.currentValue === step.requiredEffort || valuesOf(thoughtOpt).some((opt) => opt.value === step.requiredEffort))
+          )
+          const thoughtValueOk = step.requiredEffort === null || (
+            pendingThoughtChange
+              ? (!thoughtOpt || thoughtOpt.currentValue === step.requiredEffort || (step.phase === 'configure-fork' && thoughtOpt.currentValue === step.initialEffort))
+              : Boolean(thoughtOpt && thoughtOpt.currentValue === step.requiredEffort)
+          )
+          if (!opts || !modeCatalogOk || !modelCatalogOk || !modeValueOk || !modelValueOk || !thoughtCatalogOk || !thoughtValueOk) {
             this.retireActiveReviewFork(at)
             this.pauseAndFinishGoal('warning', '目标已暂停：审查分支配置发生意外变更，可发送 /goal resume 继续', at)
             return
@@ -1185,7 +1252,7 @@ export class OpenCodeAcp extends AcpDriver {
     this.pendingControl = null
     this.currentPromptIsNativeSlash = false
     this.preserveStallsNextReview = false
-    if (this.goal?.status === 'active') {
+    if (this.goal?.status === 'active' && (state !== 'completed' || error !== null)) {
       this.goal = {
         ...this.goal,
         status: 'paused',
@@ -1252,8 +1319,14 @@ export class OpenCodeAcp extends AcpDriver {
       this.clearGoalActivity()
       return false
     }
+    if (queuedGoal.hasQueuedNativeSlash) {
+      // Yield at the turn boundary while keeping the goal active so ChatHost.pump() dispatches
+      // queued slash commands (/compact, /init, custom commands) via session/prompt before resuming review.
+      this.clearGoalActivity()
+      return false
+    }
 
-    if (!this.supportsSessionDelete || this.isForkDeleteBlocked || this.timedOutReviewCreates.size > 0) {
+    if (!this.supportsSessionDelete || this.isForkDeleteUnrecoverableOrUnretried || this.timedOutReviewCreates.size > 0) {
       this.preserveStallsNextReview = false
       const reason = (!this.supportsSessionDelete || this.forkDeleteUnsupported)
         ? '当前 OpenCode 环境不支持清理审查分支会话'
@@ -1298,6 +1371,7 @@ export class OpenCodeAcp extends AcpDriver {
         for (const [timedReqId, timedFid] of [...this.timedOutDeletes.entries()]) {
           if (timedFid === forkSessionId) {
             this.timedOutDeletes.delete(timedReqId)
+            this.dropInternalRequest(timedReqId)
           }
         }
         if (this.goal?.pendingCleanupSessionIds) {
@@ -1398,9 +1472,25 @@ export class OpenCodeAcp extends AcpDriver {
 
       this.registerForkCostTracker(forkSessionId)
 
-      const pendingConfigs: Array<{ requestId: string; configId: string; category: 'mode' | 'model'; value: string; sentAt: number | null }> = []
+      const wantedEffort = this.currentOption('effort') ?? this.mainRawConfigValue('thought_level')
+      const forkThought = configs.find((entry) => entry.category === 'thought_level')
+      const pendingConfigs: Array<{ requestId: string; configId: string; category: 'mode' | 'model' | 'thought_level'; value: string; sentAt: number | null }> = []
+      let effortEvaluated = true
       if (forkModel.currentValue !== wantedModel) {
         pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: forkModel.id, category: 'model', value: wantedModel, sentAt: null })
+        effortEvaluated = wantedEffort === null
+      } else if (wantedEffort !== null) {
+        if (forkThought?.currentValue !== wantedEffort) {
+          const catalogThought = this.modelThoughtLevel(wantedModel)
+          const thoughtConfigId = forkThought?.id ?? catalogThought?.id
+          const allowedEfforts = forkThought ? valuesOf(forkThought) : (catalogThought?.values ?? [])
+          if (!thoughtConfigId || !allowedEfforts.some((opt) => opt.value === wantedEffort)) {
+            this.enqueueForkDelete(forkSessionId, 1, at)
+            this.pauseAndFinishGoal('warning', '目标已暂停：审查分支不支持当前所选推理档位，可发送 /goal resume 继续', at)
+            return
+          }
+          pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: thoughtConfigId, category: 'thought_level', value: wantedEffort, sentAt: null })
+        }
       }
       if (forkMode.currentValue !== OPENCODE_GOAL_REVIEW_AGENT) {
         pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: forkMode.id, category: 'mode', value: OPENCODE_GOAL_REVIEW_AGENT, sentAt: null })
@@ -1413,8 +1503,11 @@ export class OpenCodeAcp extends AcpDriver {
           attempt: step.attempt,
           requiredMode: OPENCODE_GOAL_REVIEW_AGENT,
           requiredModel: wantedModel,
+          requiredEffort: wantedEffort,
           initialMode: forkMode.currentValue,
           initialModel: forkModel.currentValue,
+          initialEffort: forkThought?.currentValue ?? null,
+          effortEvaluated,
           pendingConfigs
         }
       } else {
@@ -1425,6 +1518,7 @@ export class OpenCodeAcp extends AcpDriver {
           attempt: step.attempt,
           requiredMode: OPENCODE_GOAL_REVIEW_AGENT,
           requiredModel: wantedModel,
+          requiredEffort: wantedEffort,
           text: '',
           sentAt: null,
           lastActivityAt: null
@@ -1450,18 +1544,47 @@ export class OpenCodeAcp extends AcpDriver {
       const stepConfirmed = Boolean(returnedMatch && returnedMatch.currentValue === expected.value)
       const modeOpt = returnedConfigs?.find((entry) => entry.category === 'mode')
       const modelOpt = returnedConfigs?.find((entry) => entry.category === 'model')
+      const returnedThought = returnedConfigs?.find((entry) => entry.category === 'thought_level')
       const modeStillPending = step.pendingConfigs.some((cfg) => cfg.category === 'mode')
       const modeValid = Boolean(
         modeOpt &&
         (modeOpt.currentValue === step.requiredMode || (modeStillPending && modeOpt.currentValue === step.initialMode))
       )
-      // pendingConfigs queues model before mode (FIFO), so once any response arrives model must already equal requiredModel.
+      // pendingConfigs queues model before thought_level and mode (FIFO), so once any response arrives model must already equal requiredModel.
       const modelValid = Boolean(
         modelOpt &&
         modelOpt.currentValue === step.requiredModel &&
         this.isModelAllowedByProvider(modelOpt.currentValue)
       )
-      if (frame.error || !stepConfirmed || !modeValid || !modelValid) {
+      if (!frame.error && stepConfirmed && modeValid && modelValid && expected.category === 'model' && step.requiredEffort !== null && !step.effortEvaluated) {
+        step.effortEvaluated = true
+        step.initialEffort = returnedThought?.currentValue ?? null
+        if (returnedThought?.currentValue !== step.requiredEffort) {
+          const catalogThought = this.modelThoughtLevel(step.requiredModel)
+          const thoughtConfigId = returnedThought?.id ?? catalogThought?.id
+          const allowedEfforts = returnedThought ? valuesOf(returnedThought) : (catalogThought?.values ?? [])
+          if (!thoughtConfigId || !allowedEfforts.some((opt) => opt.value === step.requiredEffort)) {
+            this.dropPendingConfigRequests(step)
+            this.enqueueForkDelete(step.forkSessionId, 1, at)
+            this.pauseAndFinishGoal('warning', '目标已暂停：审查分支不支持当前所选推理档位，可发送 /goal resume 继续', at)
+            return
+          }
+          step.pendingConfigs.unshift({
+            requestId: this.nextInternalId('cfg'),
+            configId: thoughtConfigId,
+            category: 'thought_level',
+            value: step.requiredEffort,
+            sentAt: null
+          })
+        }
+      }
+      const thoughtStillPending = !step.effortEvaluated || step.pendingConfigs.some((cfg) => cfg.category === 'thought_level')
+      const thoughtValid = step.requiredEffort === null || (
+        thoughtStillPending
+          ? (!returnedThought || returnedThought.currentValue === step.requiredEffort || returnedThought.currentValue === step.initialEffort)
+          : Boolean(returnedThought && returnedThought.currentValue === step.requiredEffort)
+      )
+      if (frame.error || !stepConfirmed || !modeValid || !modelValid || !thoughtValid) {
         this.dropPendingConfigRequests(step)
         this.enqueueForkDelete(step.forkSessionId, 1, at)
         this.pauseAndFinishGoal('warning', `目标已暂停：无法配置审查分支（${frame.error?.message ?? '配置未生效'}），可发送 /goal resume 继续`, at)
@@ -1475,6 +1598,7 @@ export class OpenCodeAcp extends AcpDriver {
           attempt: step.attempt,
           requiredMode: step.requiredMode,
           requiredModel: step.requiredModel,
+          requiredEffort: step.requiredEffort,
           text: '',
           sentAt: null,
           lastActivityAt: null
@@ -1518,7 +1642,7 @@ export class OpenCodeAcp extends AcpDriver {
       }
 
       if (stop !== 'end_turn') {
-        if (step.attempt === 1 && this.supportsSessionDelete && !this.isForkDeleteBlocked && this.timedOutReviewCreates.size === 0) {
+        if (step.attempt === 1 && this.supportsSessionDelete && !this.isForkDeleteUnrecoverableOrUnretried && this.timedOutReviewCreates.size === 0) {
           this.goalStep = { phase: 'fork', requestId: this.nextInternalId('fork'), attempt: 2 }
           return
         }
@@ -1529,7 +1653,7 @@ export class OpenCodeAcp extends AcpDriver {
 
       const verdict = parseGoalVerdict(step.text)
       if (!verdict) {
-        if (step.attempt === 1 && this.supportsSessionDelete && !this.isForkDeleteBlocked && this.timedOutReviewCreates.size === 0) {
+        if (step.attempt === 1 && this.supportsSessionDelete && !this.isForkDeleteUnrecoverableOrUnretried && this.timedOutReviewCreates.size === 0) {
           this.goalStep = { phase: 'fork', requestId: this.nextInternalId('fork'), attempt: 2 }
           return
         }
@@ -1677,16 +1801,52 @@ export class OpenCodeAcp extends AcpDriver {
     this.goalStep = null
   }
 
-  private inspectQueuedGoalCommands(): { hasReplacingOrStopping: boolean; firstIsReplacingOrStopping: boolean } {
+  private inspectQueuedGoalCommands(): { hasReplacingOrStopping: boolean; firstIsReplacingOrStopping: boolean; hasQueuedNativeSlash: boolean } {
     const activeEntries = this.queuedMessages().filter((entry) => !entry.held)
-    if (activeEntries.length === 0) return { hasReplacingOrStopping: false, firstIsReplacingOrStopping: false }
+    if (activeEntries.length === 0) return { hasReplacingOrStopping: false, firstIsReplacingOrStopping: false, hasQueuedNativeSlash: false }
     const isReplacingOrStopping = (entry: (typeof activeEntries)[number]): boolean => {
       const cmd = parseOpenCodeGoalCommand(entry.text, this.isLiteralSlash(entry.text, entry.references, entry.literalSlashPrompt))
       return Boolean(cmd && (cmd.kind === 'start' || cmd.kind === 'clear' || cmd.kind === 'pause'))
     }
     const firstIsReplacingOrStopping = isReplacingOrStopping(activeEntries[0]!)
     const hasReplacingOrStopping = firstIsReplacingOrStopping || activeEntries.slice(1).some((entry) => isReplacingOrStopping(entry))
-    return { hasReplacingOrStopping, firstIsReplacingOrStopping }
+    const hasQueuedNativeSlash = activeEntries.some((entry) =>
+      isNativeOpenCodeSlashCommand(entry.text, this.isLiteralSlash(entry.text, entry.references, entry.literalSlashPrompt))
+    )
+    return { hasReplacingOrStopping, firstIsReplacingOrStopping, hasQueuedNativeSlash }
+  }
+
+  private recordLiveToolSupplemental(toolCallId: string, rawOutput: unknown): void {
+    const itemKey = `tool:${toolCallId}`
+    const prev = this.liveToolSupplemental.get(itemKey)
+    if (rawOutput === undefined) return
+    const rawMeta = z.looseObject({
+      exitCode: z.number().int().nullish(),
+      error: z.string().optional(),
+      output: z.string().optional(),
+      metadata: z.looseObject({
+        exitCode: z.number().int().nullish(),
+        output: z.string().optional()
+      }).optional()
+    }).safeParse(rawOutput).data
+    const primaryOut = typeof rawOutput === 'string'
+      ? rawOutput.trim()
+      : (rawMeta?.output?.trim() || rawMeta?.metadata?.output?.trim() || rawMeta?.error?.trim() || '')
+    const extraRaw = this.extractExtraRawOutputFields(rawOutput)
+    const rawText = primaryOut ? clipMiddle(primaryOut, 8_000) : prev?.rawText
+    const extraMeta = extraRaw ? clipMiddle(extraRaw, 4_000) : prev?.extraMeta
+    if (!rawText && !extraMeta) return
+    if (!this.liveToolSupplemental.has(itemKey)) {
+      while (this.liveToolSupplemental.size >= MAX_LIVE_TOOL_SUPPLEMENTAL) {
+        const oldest = this.liveToolSupplemental.keys().next().value
+        if (!oldest) break
+        this.liveToolSupplemental.delete(oldest)
+      }
+    }
+    this.liveToolSupplemental.set(itemKey, {
+      ...(rawText ? { rawText } : {}),
+      ...(extraMeta ? { extraMeta } : {})
+    })
   }
 
   private nextInternalId(kind: string): string {

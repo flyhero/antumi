@@ -2211,13 +2211,21 @@ describe('OpenCode over ACP', () => {
     expect(bmPrompt).toContain('STDOUT_TEXT_PRESENT')
     expect(bmPrompt).toContain('COEXIST_META_FIELD')
 
-    //    (c) After session/delete timeout (with zero late response), /goal resume immediately re-emits session/delete and restores review once answered:
+    //    (c) After session/delete timeout (with zero late response), /goal resume immediately re-emits session/delete and restores review even when end_turn arrives BEFORE session/delete answers:
     const tkRes = timeoutCleanupDrv.send('/goal resume')
     timeoutCleanupDrv.apply({ dir: 'out', at: 16_600, frame: tkRes.logged, ref: 'tk-2' })
-    const [tkRetriedDel] = due(timeoutCleanupDrv)
+    const [tkRetriedDel] = timeoutCleanupDrv.due().map((f) => {
+      timeoutCleanupDrv.apply({ dir: 'out', at: 16_610, frame: f })
+      return Request.parse(f)
+    })
     expect(tkRetriedDel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_unconfirmed_del' } })
-    receive(timeoutCleanupDrv, { id: tkRetriedDel!.id, result: {} }, 16_650)
-    receive(timeoutCleanupDrv, { id: Request.parse(tkRes.logged).id, result: { stopReason: 'end_turn' } }, 16_700)
+    // Work round finishes BEFORE session/delete responds — must wait for delete instead of pausing goal:
+    receive(timeoutCleanupDrv, { id: Request.parse(tkRes.logged).id, result: { stopReason: 'end_turn' } }, 16_650)
+    expect(due(timeoutCleanupDrv)).toEqual([])
+    expect(timeoutCleanupDrv.sessionState()).toMatchObject({ status: 'paused', objective: '保留超时未删分支' })
+    expect(timeoutCleanupDrv.items.list().some((item) => item.kind === 'turn' && item.id === 'turn:tk-2')).toBe(false)
+    // Once session/delete answers, review session creation immediately proceeds in the same turn:
+    receive(timeoutCleanupDrv, { id: tkRetriedDel!.id, result: {} }, 16_700)
     const [tkRecoveredFork] = due(timeoutCleanupDrv)
     expect(tkRecoveredFork).toMatchObject({ method: 'session/new' })
 
@@ -2231,15 +2239,141 @@ describe('OpenCode over ACP', () => {
       orphanCleanupSessionIds: expect.arrayContaining(['ses_post_cut_priority'])
     })
 
-    //    (e) parseGoalVerdict rejects parallel, nested, and duplicate-key conflicting verdicts:
+    //    (e) parseGoalVerdict rejects parallel, array-wrapped, object-wrapped, and any duplicate-key verdicts:
     expect(parseGoalVerdict('{"verdict":"done","reason":"ok"}\n{"verdict":"continue","reason":"   "}')).toBeNull()
     expect(parseGoalVerdict('{"verdict":"done","reason":"ok"}\n{\n  "verdict": "continue",\n  "reason": ""\n}')).toBeNull()
     expect(parseGoalVerdict('{"verdict":"done","reason":"ok","nested":{"verdict":"blocked","reason":"wait"}}')).toBeNull()
+    expect(parseGoalVerdict('[{"verdict":"done","reason":"ok"}]')).toBeNull()
+    expect(parseGoalVerdict('{"wrapper":{"verdict":"done","reason":"ok"}}')).toBeNull()
     expect(parseGoalVerdict('{"verdict":"blocked","reason":"ok","verdict":"done"}')).toBeNull()
-    expect(parseGoalVerdict('Note {step 1}:\n{\n  "verdict": "done",\n  "reason": "single clean verdict"\n}')).toEqual({
+    expect(parseGoalVerdict('{"verdict":"done","reason":"","reason":"ok"}')).toBeNull()
+    expect(parseGoalVerdict('Note {step 1} [1]:\n{\n  "verdict": "done",\n  "reason": "single clean [2] verdict"\n}')).toEqual({
       verdict: 'done',
-      reason: 'single clean verdict'
+      reason: 'single clean [2] verdict'
     })
+
+    //    (f) Live tool call with both content and rawOutput.metadata includes metadata in current-round judge evidence,
+    //        review session syncs non-default thought_level variant, and in-turn /compact steer defers to round boundary:
+    const variantCfgs = (modelVal: string, modeVal: string, variantVal: string) => [
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        type: 'select',
+        currentValue: modelVal,
+        options: [
+          { value: 'vendor/a', name: 'Vendor A' },
+          { value: 'vendor/b', name: 'Vendor B' }
+        ]
+      },
+      {
+        id: 'thought_level',
+        name: 'Variant',
+        category: 'thought_level',
+        type: 'select',
+        currentValue: variantVal,
+        options: [
+          { value: 'low', name: 'Low' },
+          { value: 'custom-deep', name: 'Custom Deep' }
+        ]
+      },
+      {
+        id: 'mode',
+        name: 'Mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: modeVal,
+        options: [
+          { value: 'build', name: 'Build' },
+          { value: 'antumi-goal-review', name: 'Goal Review' }
+        ]
+      }
+    ]
+    const liveVarDrv = new OpenCodeAcp('stage-live-var', {
+      ...OPTIONS,
+      providerModels: [
+        { id: 'vendor/a', label: 'Vendor A', description: null, efforts: ['low', 'custom-deep'], isDefault: true },
+        { id: 'vendor/b', label: 'Vendor B', description: null, efforts: ['low', 'custom-deep'], isDefault: false }
+      ]
+    })
+    const [lvInit] = due(liveVarDrv)
+    receive(liveVarDrv, {
+      id: lvInit!.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'opencode', version: '2.4.4' },
+        agentCapabilities: { sessionCapabilities: { fork: {}, delete: {} } },
+        _meta: { steering: { supported: true } },
+        authMethods: [{ id: 'opencode-login' }]
+      }
+    }, 2)
+    const [lvAuth] = due(liveVarDrv)
+    receive(liveVarDrv, { id: lvAuth!.id, result: {} }, 4)
+    const [lvOpen] = due(liveVarDrv)
+    receive(liveVarDrv, { id: lvOpen!.id, result: { sessionId: 'ses_lv_main', configOptions: variantCfgs('vendor/b', 'build', 'custom-deep') } }, 6)
+
+    const lvStart = liveVarDrv.send('/goal 验证实时工具元数据、variant 同步与工作轮次斜杠插话')
+    liveVarDrv.apply({ dir: 'out', at: 7, frame: lvStart.logged, ref: 'lv-1' })
+
+    // Steer /compact while main work round is running (goalStep === null) -> deferred via authenticate, NOT _session/steering:
+    const lvCompactSteer = liveVarDrv.steer('/compact')
+    expect(Request.parse(lvCompactSteer.wire)).toMatchObject({ method: 'authenticate' })
+    liveVarDrv.apply({ dir: 'out', at: 8, frame: lvCompactSteer.logged, ref: 'lv-compact' })
+    receive(liveVarDrv, { id: Request.parse(lvCompactSteer.wire).id, result: {} }, 9)
+
+    // Emit live tool call carrying BOTH content text and structured rawOutput.metadata:
+    receive(liveVarDrv, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_lv_main',
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'tc_live_meta',
+          name: 'bash',
+          title: 'pnpm test',
+          status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: '测试已结束' } }],
+          rawOutput: { exitCode: 0, metadata: { passed: 42, failed: 0, suite: 'LIVE_STRUCTURED_META' } }
+        }
+      }
+    }, 10)
+
+    // Work round ends: yields at boundary for queued /compact while keeping goal active!
+    receive(liveVarDrv, { id: Request.parse(lvStart.logged).id, result: { stopReason: 'end_turn' } }, 11)
+    expect(due(liveVarDrv)).toEqual([])
+    const queuedCompact = liveVarDrv.queuedToSend()
+    expect(queuedCompact).toMatchObject({ ref: 'lv-compact', text: '/compact' })
+    const lvCompactSend = liveVarDrv.send(queuedCompact!.text)
+    expect(Request.parse(lvCompactSend.wire)).toMatchObject({ method: 'session/prompt', params: { prompt: [{ type: 'text', text: '/compact' }] } })
+    liveVarDrv.apply({ dir: 'out', at: 12, frame: lvCompactSend.logged, ref: queuedCompact!.ref })
+    receive(liveVarDrv, { id: Request.parse(lvCompactSend.logged).id, result: { stopReason: 'end_turn' } }, 13)
+
+    // After /compact completes, review session opens with default model 'vendor/a' and default variant 'low':
+    const [lvFork] = due(liveVarDrv)
+    expect(lvFork).toMatchObject({ method: 'session/new' })
+    receive(liveVarDrv, { id: lvFork!.id, result: { sessionId: 'ses_lv_rev', configOptions: variantCfgs('vendor/a', 'build', 'low') } }, 15)
+
+    // 1st config sets model -> 'vendor/b' (which starts at variant 'low'):
+    const [lvCfgModel] = due(liveVarDrv)
+    expect(lvCfgModel).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_lv_rev', configId: 'model', value: 'vendor/b' } })
+    receive(liveVarDrv, { id: lvCfgModel!.id, result: { configOptions: variantCfgs('vendor/b', 'build', 'low') } }, 17)
+
+    // 2nd config sets thought_level -> 'custom-deep':
+    const [lvCfgVariant] = due(liveVarDrv)
+    expect(lvCfgVariant).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_lv_rev', configId: 'thought_level', value: 'custom-deep' } })
+    receive(liveVarDrv, { id: lvCfgVariant!.id, result: { configOptions: variantCfgs('vendor/b', 'build', 'custom-deep') } }, 19)
+
+    // 3rd config sets mode -> 'antumi-goal-review':
+    const [lvCfgMode] = due(liveVarDrv)
+    expect(lvCfgMode).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_lv_rev', configId: 'mode', value: 'antumi-goal-review' } })
+    receive(liveVarDrv, { id: lvCfgMode!.id, result: { configOptions: variantCfgs('vendor/b', 'antumi-goal-review', 'custom-deep') } }, 21)
+
+    // Judge prompt includes BOTH content text ('测试已结束') AND live structured metadata ('LIVE_STRUCTURED_META'):
+    const [lvJudge] = due(liveVarDrv)
+    expect(lvJudge).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_lv_rev' } })
+    const lvJudgeText = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(lvJudge!.params).prompt[0]!.text
+    expect(lvJudgeText).toContain('测试已结束')
+    expect(lvJudgeText).toContain('LIVE_STRUCTURED_META')
   })
 })
 

@@ -244,20 +244,24 @@ it('executes /goal end-to-end on a third-party model provider and keeps in-place
     anthropic: null,
     openai: { chatUrl: 'https://api.thirdparty.example/v1', responsesUrl: null },
     agents: ['opencode'],
-    models: [{ id: 'deepseek-v3', label: 'DeepSeek V3', contextWindow: 128000, maxOutput: 16384, efforts: [], images: false }],
+    models: [{ id: 'deepseek-v3', label: 'DeepSeek V3', contextWindow: 128000, maxOutput: 16384, efforts: ['low', 'high'], images: false }],
     defaultModel: 'deepseek-v3',
     smallModel: 'deepseek-v3',
     apiKey: 'sk-third-party-test'
   })
   service.setModelProviders(providers)
 
-  const providerConfigOptions = [
+  const makeProviderConfigOptions = (variant = 'low') => [
     { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: `antumi-${savedProvider.id}/deepseek-v3`, options: [{ value: `antumi-${savedProvider.id}/deepseek-v3`, name: 'DeepSeek V3' }] },
+    { id: 'thought_level', name: 'Variant', category: 'thought_level', type: 'select', currentValue: variant, options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }] },
     ...configOptions
   ]
 
   let judgeRound = 0
   const deletedSessions: string[] = []
+  const sessionVariants = new Map<string, string>()
+  const sessionModes = new Map<string, string>()
+  const judgeObservedVariants: string[] = []
   customWrite = (sessionId, frame) => {
     const reply = (body: unknown) => queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, result: body }))
     if (frame.method === 'initialize') {
@@ -265,16 +269,27 @@ it('executes /goal end-to-end on a third-party model provider and keeps in-place
       return true
     }
     if (frame.method === 'session/new' || frame.method === 'session/fork') {
-      reply({ sessionId: `ses_${++sessions}`, configOptions: providerConfigOptions })
+      const openedSid = `ses_${++sessions}`
+      sessionVariants.set(openedSid, 'low')
+      sessionModes.set(openedSid, 'build')
+      reply({ sessionId: openedSid, configOptions: makeProviderConfigOptions('low') })
       return true
     }
     if (frame.method === 'session/load') {
-      reply({ configOptions: providerConfigOptions })
+      reply({ configOptions: makeProviderConfigOptions(sessionVariants.get('ses_1') ?? 'high') })
       return true
     }
     if (frame.method === 'session/set_config_option') {
-      const change = z.object({ configId: z.string(), value: z.string() }).parse(frame.params)
-      reply({ configOptions: providerConfigOptions.map((opt) => opt.id === change.configId ? { ...opt, currentValue: change.value } : opt) })
+      const change = z.object({ sessionId: z.string(), configId: z.string(), value: z.string() }).parse(frame.params)
+      if (change.configId === 'thought_level') sessionVariants.set(change.sessionId, change.value)
+      if (change.configId === 'mode') sessionModes.set(change.sessionId, change.value)
+      const currentVariant = sessionVariants.get(change.sessionId) ?? 'low'
+      const currentMode = sessionModes.get(change.sessionId) ?? 'build'
+      reply({
+        configOptions: makeProviderConfigOptions(currentVariant).map((opt) =>
+          opt.id === 'mode' ? { ...opt, currentValue: currentMode } : opt.id === change.configId ? { ...opt, currentValue: change.value } : opt
+        )
+      })
       return true
     }
     if (frame.method === 'session/delete') {
@@ -286,6 +301,7 @@ it('executes /goal end-to-end on a third-party model provider and keeps in-place
       const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
       const text = prompt.prompt.map((part) => part.text).join('')
       if (prompt.sessionId !== 'ses_1') {
+        judgeObservedVariants.push(sessionVariants.get(prompt.sessionId) ?? 'unknown')
         judgeRound++
         const verdict = judgeRound === 1
           ? '{"verdict":"continue","reason":"请补充单测验证","next_step":"运行测试"}'
@@ -308,7 +324,7 @@ it('executes /goal end-to-end on a third-party model provider and keeps in-place
     return false
   }
 
-  const created = await service.create('opencode', [], false, { modelProvider: savedProvider.id })
+  const created = await service.create('opencode', [], false, { modelProvider: savedProvider.id, effort: 'high' })
   await service.send(created.id, '/goal 完成第三方服务接口改造并运行测试')
   for (let tick = 0; tick < 20; tick++) await settle()
 
@@ -317,6 +333,7 @@ it('executes /goal end-to-end on a third-party model provider and keeps in-place
   expect(service.chatPage(created.id).items.flatMap((item) => (item.kind === 'assistant' ? [item.text] : []))).toEqual(['round-1-done', 'round-2-done'])
   expect(notices(created.id)).toContain('目标已达成：改造与测试均已完成')
   expect(deletedSessions).toEqual(['ses_2', 'ses_3'])
+  expect(judgeObservedVariants).toEqual(['high', 'high'])
   // Kickoff went out expanded rather than as raw /goal, so opencode acp never short-circuits on prompt.command.
   expect(kept.get('ses_1')?.[0]?.text).toContain('<untrusted_objective>\n完成第三方服务接口改造并运行测试\n</untrusted_objective>')
 

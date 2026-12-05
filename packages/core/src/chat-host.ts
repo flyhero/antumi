@@ -516,6 +516,7 @@ export class ChatHost {
     const outgoing = busy && steer ? live.driver.steer(text, files, references, literalSlashPrompt)
       : live.driver.send(text, files, references, literalSlashPrompt)
     const sent = this.dispatch(live, outgoing, ref, images, references, false, deliveryAttempt, literalSlashPrompt)
+    this.pumpDue(live)
     this.flush(live)
     await sent
   }
@@ -534,6 +535,7 @@ export class ChatHost {
     const files = this.files(images)
     if (!inTurn(live.driver) || !live.driver.canSteer()) throw new Rejection('chat-no-steer', '这一轮已经结束或现在不能插话，消息没有发送')
     const sent = this.dispatch(live, live.driver.steer(text, files, references, literalSlashPrompt), ref, images, references, true, deliveryAttempt, literalSlashPrompt)
+    this.pumpDue(live)
     this.flush(live)
     await sent
     // A successful pipe write can precede a refusal. The sender still holds the images.
@@ -626,6 +628,7 @@ export class ChatHost {
         const message = inTurn(live.driver) ? live.driver.steer(entry.text, files, entry.references, entry.literalSlashPrompt)
           : live.driver.send(entry.text, files, entry.references, entry.literalSlashPrompt)
         const sent = this.dispatch(live, message, entry.ref, entry.images, entry.references, false, entry.deliveryAttempt, entry.literalSlashPrompt)
+        this.pumpDue(live)
         this.flush(live)
         await sent
       }
@@ -914,9 +917,7 @@ export class ChatHost {
     if (end !== null) this.sink.offset(live.stageId, end)
   }
 
-  // Sends what the driver says is owed (the handshake, say), and a queued message the agent can
-  // now take. Each goes into the log before it goes out, so none is sent twice.
-  private pump(live: Live): void {
+  private pumpDue(live: Live): void {
     if (this.lives.get(live.sessionId) !== live) return
     for (const frame of live.driver.due()) {
       try {
@@ -926,6 +927,13 @@ export class ChatHost {
       }
     }
     this.scheduleDriverWake(live)
+  }
+
+  // Sends what the driver says is owed (the handshake, say), and a queued message the agent can
+  // now take. Each goes into the log before it goes out, so none is sent twice.
+  private pump(live: Live): void {
+    if (this.lives.get(live.sessionId) !== live) return
+    this.pumpDue(live)
     if (this.sink.maySendQueued?.(live.sessionId) === false) return
     const queued = live.driver.queuedToSend()
     if (!queued) return
@@ -938,6 +946,7 @@ export class ChatHost {
         return
       }
       void this.dispatch(live, live.driver.send(queued.text, this.files(queued.images), queued.references, queued.literalSlashPrompt), queued.ref, queued.images, queued.references, false, queued.deliveryAttempt, queued.literalSlashPrompt).catch(ignore)
+      this.pumpDue(live)
     } catch (error) {
       // Keep the message and its attachments for an explicit retry, including offline sends.
       this.holdQueued(live, queued, queue)

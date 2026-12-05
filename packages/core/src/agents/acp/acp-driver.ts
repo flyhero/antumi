@@ -1745,6 +1745,9 @@ export class AcpDriver implements ChatDriver {
   protected mainRawConfigValue(category: string): string | null {
     return this.config.find((entry) => entry.category === category)?.currentValue ?? null
   }
+  protected modelThoughtLevel(modelId: string): ThoughtLevel | undefined {
+    return this.thoughts.get(modelId)
+  }
   protected dropInternalRequest(id: string | number): void {
     this.requests.delete(keyOf(id))
   }

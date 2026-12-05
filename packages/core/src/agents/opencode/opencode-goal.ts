@@ -71,7 +71,12 @@ export function clipMiddle(text: string, maxChars: number): string {
   return combined.length <= maxChars ? combined : combined.slice(0, maxChars)
 }
 
-function formatChatItemEvidence(item: ChatItem): string | null {
+export type ToolSupplementalEvidence = {
+  rawText?: string
+  extraMeta?: string
+}
+
+function formatChatItemEvidence(item: ChatItem, toolSupplemental?: ReadonlyMap<string, ToolSupplementalEvidence>): string | null {
   if (item.kind === 'user') {
     if (item.delivery === 'undelivered') return null
     const text = item.text.trim()
@@ -86,7 +91,15 @@ function formatChatItemEvidence(item: ChatItem): string | null {
     const header = `[Tool: ${item.name} | title: ${item.title} | status: ${item.status}${exit}]`
     const parts = [header]
     if (item.input?.trim()) parts.push(`Input: ${clipMiddle(item.input.trim(), MAX_ITEM_FIELD_CHARS)}`)
-    if (item.output?.trim()) parts.push(`Output:\n${clipMiddle(item.output.trim(), MAX_ITEM_FIELD_CHARS)}`)
+    const outText = item.output?.trim() ?? ''
+    if (outText) parts.push(`Output:\n${clipMiddle(outText, MAX_ITEM_FIELD_CHARS)}`)
+    const supp = toolSupplemental?.get(item.id)
+    if (supp?.rawText && !outText.includes(supp.rawText)) {
+      parts.push(`Raw output:\n${clipMiddle(supp.rawText, MAX_ITEM_FIELD_CHARS)}`)
+    }
+    if (supp?.extraMeta && !outText.includes(supp.extraMeta)) {
+      parts.push(`Metadata: ${clipMiddle(supp.extraMeta, 4_000)}`)
+    }
     for (const diff of item.diffs) {
       parts.push(`Diff (${diff.change} ${diff.path}):\n${clipMiddle(diff.patch.trim(), MAX_ITEM_FIELD_CHARS)}`)
     }
@@ -128,18 +141,27 @@ export function boundEvidenceEntries(entries: readonly string[], maxChars = MAX_
   return joined.length <= maxChars ? joined : clipMiddle(joined, maxChars)
 }
 
-export function formatGoalConversationEvidence(items: readonly ChatItem[], priorEvidence?: string, maxChars = MAX_TOTAL_EVIDENCE_CHARS): string {
+export function formatGoalConversationEvidence(
+  items: readonly ChatItem[],
+  priorEvidence?: string,
+  maxChars = MAX_TOTAL_EVIDENCE_CHARS,
+  toolSupplemental?: ReadonlyMap<string, ToolSupplementalEvidence>
+): string {
   const entries: string[] = []
   if (priorEvidence?.trim()) entries.push(priorEvidence.trim())
   for (const item of items) {
-    const formatted = formatChatItemEvidence(item)
+    const formatted = formatChatItemEvidence(item, toolSupplemental)
     if (formatted) entries.push(formatted)
   }
   return boundEvidenceEntries(entries, maxChars)
 }
 
-export function snapshotPriorGoalEvidence(items: readonly ChatItem[], priorEvidence?: string): string | undefined {
-  const text = formatGoalConversationEvidence(items, priorEvidence, MAX_PRIOR_EVIDENCE_CHARS)
+export function snapshotPriorGoalEvidence(
+  items: readonly ChatItem[],
+  priorEvidence?: string,
+  toolSupplemental?: ReadonlyMap<string, ToolSupplementalEvidence>
+): string | undefined {
+  const text = formatGoalConversationEvidence(items, priorEvidence, MAX_PRIOR_EVIDENCE_CHARS, toolSupplemental)
   return text === '(no recorded tool results or messages)' ? undefined : text
 }
 
@@ -282,15 +304,11 @@ function tryDecodeVerdictValue(parsedJson: unknown): OpenCodeGoalVerdict | null 
   }
 }
 
-const HasVerdictField = z.looseObject({
-  verdict: z.unknown()
-})
-
-function findBalancedJsonObjectEnd(text: string, openBraceIndex: number): number {
-  let depth = 0
+function findBalancedJsonContainerEnd(text: string, openIndex: number): number {
+  const stack: Array<'{' | '['> = []
   let inString = false
   let escaped = false
-  for (let i = openBraceIndex; i < text.length; i++) {
+  for (let i = openIndex; i < text.length; i++) {
     const ch = text[i]
     if (inString) {
       if (escaped) {
@@ -304,54 +322,102 @@ function findBalancedJsonObjectEnd(text: string, openBraceIndex: number): number
     }
     if (ch === '"') {
       inString = true
-    } else if (ch === '{') {
-      depth++
-    } else if (ch === '}') {
-      depth--
-      if (depth === 0) return i
+    } else if (ch === '{' || ch === '[') {
+      stack.push(ch)
+    } else if (ch === '}' || ch === ']') {
+      const top = stack.pop()
+      if ((ch === '}' && top !== '{') || (ch === ']' && top !== '[')) return -1
+      if (stack.length === 0) return i
     }
   }
   return -1
 }
 
-function countVerdictKeysInRawJsonObject(slice: string): number {
-  let count = 0
+function hasDuplicateKeysInRawJson(slice: string): boolean {
+  const scopes: Array<{ kind: 'object'; keys: Set<string>; expectingKey: boolean } | { kind: 'array' }> = []
   let i = 0
   while (i < slice.length) {
-    if (slice[i] !== '"') {
+    const ch = slice[i]!
+    if (/\s/.test(ch)) {
       i++
       continue
     }
-    const strStart = i
-    i++
-    let escaped = false
-    while (i < slice.length) {
-      const ch = slice[i]
-      if (escaped) {
-        escaped = false
-      } else if (ch === '\\') {
-        escaped = true
-      } else if (ch === '"') {
-        break
-      }
+    if (ch === '{') {
+      scopes.push({ kind: 'object', keys: new Set(), expectingKey: true })
       i++
+      continue
     }
-    if (i >= slice.length) break
-    const strEnd = i
-    i++
-    let k = i
-    while (k < slice.length && /\s/.test(slice[k]!)) k++
-    if (slice[k] === ':') {
-      try {
-        if (JSON.parse(slice.slice(strStart, strEnd + 1)) === 'verdict') {
-          count++
+    if (ch === '[') {
+      scopes.push({ kind: 'array' })
+      i++
+      continue
+    }
+    if (ch === '}' || ch === ']') {
+      scopes.pop()
+      const parent = scopes.at(-1)
+      if (parent?.kind === 'object') parent.expectingKey = false
+      i++
+      continue
+    }
+    if (ch === ',') {
+      const top = scopes.at(-1)
+      if (top?.kind === 'object') top.expectingKey = true
+      i++
+      continue
+    }
+    if (ch === ':') {
+      const top = scopes.at(-1)
+      if (top?.kind === 'object') top.expectingKey = false
+      i++
+      continue
+    }
+    if (ch === '"') {
+      const strStart = i
+      i++
+      let escaped = false
+      while (i < slice.length) {
+        const sc = slice[i]!
+        if (escaped) {
+          escaped = false
+        } else if (sc === '\\') {
+          escaped = true
+        } else if (sc === '"') {
+          break
         }
-      } catch {
-        // Invalid JSON string escapes are caught by outer JSON.parse.
+        i++
       }
+      if (i >= slice.length) return true
+      const strEnd = i
+      i++
+      const top = scopes.at(-1)
+      if (top?.kind === 'object' && top.expectingKey) {
+        try {
+          const decodedKey = String(JSON.parse(slice.slice(strStart, strEnd + 1)))
+          if (top.keys.has(decodedKey)) return true
+          top.keys.add(decodedKey)
+        } catch {
+          return true
+        }
+      }
+      continue
     }
+    i++
   }
-  return count
+  return false
+}
+
+function countVerdictObjectsInValue(value: unknown): number {
+  if (typeof value !== 'object' || value === null) return 0
+  if (Array.isArray(value)) {
+    let total = 0
+    for (const item of value) total += countVerdictObjectsInValue(item)
+    return total
+  }
+  let total = Object.hasOwn(value, 'verdict') ? 1 : 0
+  for (const child of Object.values(value)) {
+    total += countVerdictObjectsInValue(child)
+  }
+  return total
 }
 
 export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
@@ -359,8 +425,9 @@ export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
   let verdictCandidateCount = 0
   let decodedSingle: OpenCodeGoalVerdict | null = null
   for (let i = 0; i < text.length; i++) {
-    if (text[i] !== '{') continue
-    const end = findBalancedJsonObjectEnd(text, i)
+    const ch = text[i]
+    if (ch !== '{' && ch !== '[') continue
+    const end = findBalancedJsonContainerEnd(text, i)
     if (end === -1) continue
     const slice = text.slice(i, end + 1)
     let parsedJson: unknown
@@ -369,17 +436,25 @@ export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
     } catch {
       continue
     }
-    if (typeof parsedJson !== 'object' || parsedJson === null || Array.isArray(parsedJson)) {
+    const verdictObjects = countVerdictObjectsInValue(parsedJson)
+    if (verdictObjects === 0) {
+      i = end
       continue
     }
-    const verdictKeyCount = countVerdictKeysInRawJsonObject(slice)
-    if (verdictKeyCount > 1) return null
-    if (verdictKeyCount === 1 || HasVerdictField.safeParse(parsedJson).success) {
-      verdictCandidateCount++
-      if (verdictCandidateCount > 1) return null
-      decodedSingle = tryDecodeVerdictValue(parsedJson)
-      i = end
+    if (
+      Array.isArray(parsedJson) ||
+      typeof parsedJson !== 'object' ||
+      parsedJson === null ||
+      verdictObjects !== 1 ||
+      !Object.hasOwn(parsedJson, 'verdict') ||
+      hasDuplicateKeysInRawJson(slice)
+    ) {
+      return null
     }
+    verdictCandidateCount++
+    if (verdictCandidateCount > 1) return null
+    decodedSingle = tryDecodeVerdictValue(parsedJson)
+    i = end
   }
   return verdictCandidateCount === 1 ? decodedSingle : null
 }

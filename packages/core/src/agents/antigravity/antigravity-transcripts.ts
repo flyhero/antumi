@@ -140,6 +140,8 @@ function originOf(directory: string): { backend: 'managed-acp' | 'agy-cli' | nul
   return { backend: null, account: null, archived: false }
 }
 
+const ARCHIVED_PREFIXED_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+
 export function antigravityTranscripts(roots: () => string | readonly string[] | Promise<string | readonly string[]> = () => discoverAntigravitySessionRoots()): TranscriptSource {
   const warnings: string[] = []
   return {
@@ -160,12 +162,15 @@ export function antigravityTranscripts(roots: () => string | readonly string[] |
             const first = transcript.messages.find((message) => message.role === 'user')
             if (!first || !cwd) continue
             const sessionId = path.basename(file.file, '.db')
+            const ownedProviderId = origin.archived
+              ? (ARCHIVED_PREFIXED_UUID_RE.exec(sessionId)?.[1] ?? sessionId)
+              : undefined
             if ((summaries.get(sessionId)?.modifiedAt ?? -Infinity) >= modifiedAt) continue
             summaries.set(sessionId, { sessionId, cwd, title: titleOf(first.text), named: false,
               firstPrompt: titleOf(first.text, 200), startedAt: first.at, modifiedAt, file: file.file,
               ...(origin.backend ? { backend: origin.backend } : {}),
               ...(origin.account ? { account: origin.account } : {}),
-              ...(origin.archived ? { nativeSessionId: null } : {}) })
+              ...(origin.archived ? { nativeSessionId: null, ownedProviderId } : {}) })
           } catch { warnings.push(`无法读取 Antigravity ACP 会话：${file.file}`) }
         }
       }

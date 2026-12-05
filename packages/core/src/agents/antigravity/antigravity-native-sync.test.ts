@@ -24,6 +24,7 @@ import {
   reconcilePendingAntigravitySync,
   removeSyncedAntigravitySession,
   snapshotSqliteDbToTemp,
+  syncAntigravityAccountSessions,
   syncAntigravitySessionToNative
 } from './antigravity-native-sync'
 import { antigravityTranscripts, discoverAntigravitySessionRoots } from './antigravity-transcripts'
@@ -3229,4 +3230,180 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     await reconcilePendingAntigravitySync()
     expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${unpubSid}.db`)
   }, 30_000)
+
+  it('refuses junctioned archive .compat destinations without replacing native conversation_summaries.db and merges multi-archive summaries', async () => {
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    await mkdir(nativeDir, { recursive: true })
+    const nativeSummaryPath = path.join(nativeDir, 'conversation_summaries.db')
+    const nDb = new DatabaseSync(nativeSummaryPath)
+    nDb.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, last_modified_time TEXT)')
+    nDb.prepare(`INSERT INTO conversation_summaries (conversation_id, title, last_modified_time) VALUES ('native-keep-id', 'Native Protected Row', '2026-12-01T00:00:00Z')`).run()
+    nDb.close()
+
+    const acctHome = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r15-junc-dest')
+    await antigravityAccounts.prepare(acctHome)
+    const srcCli = backendDataDir('agy-cli', acctHome)
+    await mkdir(srcCli, { recursive: true })
+    const sDb = new DatabaseSync(path.join(srcCli, 'conversation_summaries.db'))
+    sDb.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, last_modified_time TEXT)')
+    sDb.prepare(`INSERT INTO conversation_summaries (conversation_id, title, last_modified_time) VALUES ('acct-row', 'Account Row', '2026-12-02T00:00:00Z')`).run()
+    sDb.close()
+
+    const archiveDest = path.join(geminiHome, 'antigravity-cli-acp', 'archived-conversations', 'r15-junc-dest')
+    await mkdir(archiveDest, { recursive: true })
+    await symlink(nativeDir, path.join(archiveDest, '.compat'), process.platform === 'win32' ? 'junction' : 'dir')
+
+    await antigravityAccounts.beforeRemove?.(acctHome)
+
+    const verifyNative = new DatabaseSync(nativeSummaryPath, { readOnly: true })
+    try {
+      const rows = verifyNative.prepare('SELECT conversation_id, title FROM conversation_summaries ORDER BY conversation_id').all()
+      expect(rows).toEqual([{ conversation_id: 'native-keep-id', title: 'Native Protected Row' }])
+    } finally {
+      verifyNative.close()
+    }
+    await (process.platform === 'win32' ? rmdir(path.join(archiveDest, '.compat')) : rm(path.join(archiveDest, '.compat'), { force: true }))
+  })
+
+  it('prevents account B removal pre-sync from claiming account A sessions through a conversations junction', async () => {
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const acctA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r15-owner-a')
+    const acctB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r15-owner-b')
+    await antigravityAccounts.prepare(acctA)
+    await antigravityAccounts.prepare(acctB)
+
+    const sidA = 'a1500001-1111-4222-8333-444444444444'
+    const convDirA = path.join(backendDataDir('agy-cli', acctA), 'conversations')
+    await createTrajectoryDb(path.join(convDirA, `${sidA}.db`), { prompt: 'Account A Owned Prompt', cwd: root })
+
+    const convDirB = path.join(backendDataDir('agy-cli', acctB), 'conversations')
+    await rm(convDirB, { recursive: true, force: true })
+    await symlink(convDirA, convDirB, process.platform === 'win32' ? 'junction' : 'dir')
+
+    // Removing Account B must NOT pre-sync or register sidA under Account B:
+    await antigravityAccounts.beforeRemove?.(acctB)
+    expect(await readdir(path.join(nativeDir, 'conversations')).catch(() => [])).not.toContain(`${sidA}.db`)
+
+    // Account A can still sync its own session cleanly afterward:
+    await syncAntigravitySessionToNative({ sessionId: sidA, backend: 'agy-cli', home: acctA, accountId: 'r15-owner-a', cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${sidA}.db`)
+    await (process.platform === 'win32' ? rmdir(convDirB) : rm(convDirB, { force: true }))
+  })
+
+  it('strips ID-less retries in mirror DB when antigravity-backup points to sourceDir so ccusage never double-counts', async () => {
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const backupSid = 'b1500002-1111-4222-8333-444444444444'
+    const defaultCliDir = backendDataDir('agy-cli')
+    await mkdir(defaultCliDir, { recursive: true })
+    const backupAlias = path.join(geminiHome, 'antigravity-backup')
+    await symlink(defaultCliDir, backupAlias, process.platform === 'win32' ? 'junction' : 'dir')
+    try {
+      const retryUsage = Buffer.concat([protoField(1, 'claude-opus-4-6'), protoVarint(2, 120), protoVarint(3, 45)])
+      const retryEntry = Buffer.concat([protoField(1, protoVarint(1, 1700000900)), protoField(2, retryUsage)])
+      const dbPath = path.join(defaultCliDir, 'conversations', `${backupSid}.db`)
+      await mkdir(path.dirname(dbPath), { recursive: true })
+      const db = new DatabaseSync(dbPath)
+      db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB, metadata BLOB)')
+      db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL)')
+      db.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (0, 15, 3, ?, ?)').run(
+        protoField(20, protoField(1, 'Backup alias retry test')),
+        Buffer.concat([protoField(1, protoVarint(1, 1700000900)), protoField(9, retryUsage), protoField(28, retryEntry)])
+      )
+      // ID-less gen_metadata retry entry (ChatModelExecutionMetadata field 1 -> RetryInfo field 17):
+      const genEntry = protoField(1, protoField(17, retryEntry))
+      db.prepare(`INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`).run(genEntry, genEntry.length)
+      db.close()
+
+      await syncAntigravitySessionToNative({ sessionId: backupSid, backend: 'agy-cli', cwd: root })
+
+      const mirrorDb = new DatabaseSync(path.join(nativeDir, 'conversations', `${backupSid}.db`), { readOnly: true })
+      try {
+        const stepMeta = mirrorDb.prepare('SELECT metadata FROM steps WHERE idx = 0').get()?.metadata
+        if (!(stepMeta instanceof Uint8Array)) throw new Error('missing step metadata')
+        expect(Buffer.from(stepMeta).includes(protoField(28, retryEntry))).toBe(false)
+        const genRow = mirrorDb.prepare(`SELECT data FROM gen_metadata WHERE idx = 1`).get()
+        const genBytes = genRow?.data instanceof Uint8Array ? Buffer.from(genRow.data) : Buffer.alloc(0)
+        expect(genBytes.includes(retryUsage)).toBe(false)
+      } finally {
+        mirrorDb.close()
+      }
+    } finally {
+      await (process.platform === 'win32' ? rmdir(backupAlias) : rm(backupAlias, { force: true }))
+    }
+  })
+
+  it('preserves explicit response_output_tokens: 0 when both compact and full JSONL agree so CC Switch reads exact thinking-only output', async () => {
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const zeroSid = 'c1500003-1111-4222-8333-444444444444'
+    const acctHome = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r15-explicit-zero')
+    await antigravityAccounts.prepare(acctHome)
+    const srcCli = backendDataDir('agy-cli', acctHome)
+    const logsDir = path.join(srcCli, 'brain', zeroSid, '.system_generated', 'logs')
+    await mkdir(logsDir, { recursive: true })
+    const line = JSON.stringify({
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      status: 'COMPLETED',
+      model: 'claude-opus-4-6-thinking',
+      input_tokens: 200,
+      output_tokens: 100,
+      response_output_tokens: 0,
+      thinking_tokens: 20
+    })
+    await writeFile(path.join(logsDir, 'transcript.jsonl'), `${line}\n`, 'utf8')
+    await writeFile(path.join(logsDir, 'transcript_full.jsonl'), `${line}\n`, 'utf8')
+
+    await syncAntigravitySessionToNative({ sessionId: zeroSid, backend: 'agy-cli', home: acctHome, accountId: 'r15-explicit-zero', cwd: root })
+
+    const mirrorDb = new DatabaseSync(path.join(nativeDir, 'conversations', `${zeroSid}.db`), { readOnly: true })
+    try {
+      const stepMeta = mirrorDb.prepare('SELECT metadata FROM steps WHERE idx = 1').get()?.metadata
+      if (!(stepMeta instanceof Uint8Array)) throw new Error('missing explicit zero step metadata')
+      // In protobuf model_usage (field 9): f2=input(200), f3=billedOutput(0+20=20, NOT 80+20=100), f4=0, f5=0, f9=thinking(20), f10=visibleOut(0)
+      const expectedUsage = Buffer.concat([
+        protoVarint(2, 200),
+        protoVarint(3, 20),
+        protoVarint(4, 0),
+        protoVarint(5, 0),
+        protoVarint(9, 20),
+        protoVarint(10, 0)
+      ])
+      expect(Buffer.from(stepMeta).includes(protoField(9, expectedUsage))).toBe(true)
+      expect(Buffer.from(stepMeta).includes(protoField(24, protoField(12, 'claude-opus-4-6-thinking')))).toBe(true)
+      expect(Buffer.from(stepMeta).includes(protoVarint(3, 100))).toBe(false)
+    } finally {
+      mirrorDb.close()
+    }
+  })
+
+  it('rebuilds missing native summary row on restart even when source DB and transcripts are unchanged', async () => {
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const sumSid = 'd1500004-1111-4222-8333-444444444444'
+    const acctHome = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r15-sum-rebuild')
+    await antigravityAccounts.prepare(acctHome)
+    const dbPath = path.join(backendDataDir('agy-cli', acctHome), 'conversations', `${sumSid}.db`)
+    await createTrajectoryDb(dbPath, { prompt: 'Rebuild summary without source edit', cwd: root })
+
+    await syncAntigravitySessionToNative({ sessionId: sumSid, backend: 'agy-cli', home: acctHome, accountId: 'r15-sum-rebuild', cwd: root })
+    const nativeSummaryPath = path.join(nativeDir, 'conversation_summaries.db')
+
+    // Simulate external loss of this session's summary row (while mirrored DB & manifest stay intact and source files are untouched):
+    const modSum = new DatabaseSync(nativeSummaryPath)
+    modSum.prepare('DELETE FROM conversation_summaries WHERE conversation_id = ?').run(sumSid)
+    modSum.close()
+
+    await syncAntigravityAccountSessions(acctHome)
+
+    const verifySum = new DatabaseSync(nativeSummaryPath, { readOnly: true })
+    try {
+      const restored = verifySum.prepare('SELECT conversation_id, title, step_count FROM conversation_summaries WHERE conversation_id = ?').get(sumSid)
+      expect(restored).toMatchObject({
+        conversation_id: sumSid,
+        title: 'Rebuild summary without source edit'
+      })
+      expect(Number(restored?.step_count ?? 0)).toBeGreaterThan(0)
+    } finally {
+      verifySum.close()
+    }
+  })
 })

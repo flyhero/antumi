@@ -367,4 +367,31 @@ describe('SessionImports', () => {
     expect(events.filter((event) => event.type === 'importedItems').at(-1)).toMatchObject({ replaceStage: stage.id })
   })
 
+  it('excludes archived sessions already owned by an Antumi conversation while keeping unowned archived sessions on handoff', async () => {
+    const owned = await service.create('antigravity', [project], false, { deferStart: true })
+    const localStage = store.startStage(owned.id, 'antigravity', 'sess-1', 0)
+    store.setProviderSession(localStage.id, SESSION)
+    store.endStage(localStage.id, 0)
+
+    const unownedId = '9a7c1f9e-6a7d-4d0e-9f43-2a51c3e1b999'
+    const prefixedOwnedFileId = `11111111-2222-3333-4444-555555555555-${SESSION}`
+    transcripts.set(unownedId, turn('u1', 100, 'External archived session', 'Done.'))
+    const agyOrigin = {
+      agent: 'antigravity' as const,
+      transcripts: {
+        scan: async () => [
+          summary(prefixedOwnedFileId, { nativeSessionId: null, ownedProviderId: SESSION }),
+          summary(unownedId, { nativeSessionId: null, ownedProviderId: unownedId })
+        ],
+        read: async (file: string) => transcripts.get(file)!
+      }
+    }
+    const agyImports = new SessionImports(store, service, path.join(root, 'home'), [agyOrigin], [], undefined, () => now)
+    const listed = await agyImports.list()
+    expect(listed.map((s) => s.sessionId)).toEqual([unownedId])
+    expect(listed[0]?.continuation).toBe('handoff')
+    const [importedUnowned] = await agyImports.import([{ agent: 'antigravity', sessionId: unownedId }])
+    expect(service.stages(importedUnowned!.id).at(-1)?.providerSessionId).toBeNull()
+  })
+
 })

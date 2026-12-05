@@ -236,7 +236,7 @@ export class SessionImports {
     const seen = new Set<string>()
     return scanned.flat().filter((summary) => {
       if (imported.has(`${summary.agent}:${summary.sessionId}`)) return true
-      const provider = nativeId(summary)
+      const provider = summary.ownedProviderId ?? nativeId(summary)
       return !(provider !== null && owned.has(`${summary.agent}:${provider}`)) && !inside(this.antumiHome, summary.cwd) && !this.scratch.some((dir) => inside(dir, summary.cwd))
     }).sort((a, b) => b.modifiedAt - a.modifiedAt).filter((summary) => {
       const key = `${summary.agent}:${summary.sessionId}`

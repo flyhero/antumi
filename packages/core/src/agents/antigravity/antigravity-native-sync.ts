@@ -803,6 +803,104 @@ export async function snapshotSqliteDbToTemp(
   }
 }
 
+export function mergeArchivedSummarySqlite(srcSnapshotDb: string, dstArchiveDb: string): void {
+  const db = openSqlite(dstArchiveDb, { timeoutMs: 2000 })
+  try {
+    db.prepare('ATTACH DATABASE ? AS incoming').run(srcSnapshotDb)
+    try {
+      const incomingTable = db
+        .prepare(`SELECT sql FROM incoming.sqlite_master WHERE type = 'table' AND name = 'conversation_summaries'`)
+        .get()
+      const createSql = string(object(incomingTable).sql)
+      if (!createSql) return
+
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const mainHasTable = Boolean(
+          db.prepare(`SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = 'conversation_summaries'`).get()
+        )
+        if (!mainHasTable) {
+          db.exec(createSql)
+          db.exec('INSERT INTO main.conversation_summaries SELECT * FROM incoming.conversation_summaries')
+          db.exec('COMMIT')
+          return
+        }
+
+        const mainCols = new Map<string, string>()
+        for (const row of db.prepare(`PRAGMA main.table_info(conversation_summaries)`).all()) {
+          const rec = object(row)
+          const name = string(rec.name)
+          if (name) mainCols.set(name, string(rec.type) || 'TEXT')
+        }
+        const incomingCols: Array<{ name: string; type: string }> = []
+        for (const row of db.prepare(`PRAGMA incoming.table_info(conversation_summaries)`).all()) {
+          const rec = object(row)
+          const name = string(rec.name)
+          if (name) incomingCols.push({ name, type: string(rec.type) || 'TEXT' })
+        }
+        for (const col of incomingCols) {
+          if (!mainCols.has(col.name)) {
+            db.exec(`ALTER TABLE main.conversation_summaries ADD COLUMN ${quoteIdent(col.name)} ${col.type}`)
+            mainCols.set(col.name, col.type)
+          }
+        }
+
+        const sharedCols = incomingCols.map((c) => c.name).filter((name) => mainCols.has(name))
+        const keyCol = sharedCols.includes('conversation_id')
+          ? 'conversation_id'
+          : (sharedCols.includes('cascade_id') ? 'cascade_id' : null)
+        if (!keyCol || sharedCols.length === 0) {
+          db.exec('ROLLBACK')
+          return
+        }
+
+        const hasModTime = sharedCols.includes('last_modified_time')
+        const existingModTimes = new Map<string, string>()
+        const selectExistingSql = hasModTime
+          ? `SELECT ${quoteIdent(keyCol)} AS k, last_modified_time AS m FROM main.conversation_summaries`
+          : `SELECT ${quoteIdent(keyCol)} AS k FROM main.conversation_summaries`
+        for (const row of db.prepare(selectExistingSql).all()) {
+          const rec = object(row)
+          const k = string(rec.k)
+          if (k) existingModTimes.set(k, string(rec.m))
+        }
+
+        const quotedCols = sharedCols.map(quoteIdent).join(', ')
+        const placeholders = sharedCols.map(() => '?').join(', ')
+        const deleteStmt = db.prepare(`DELETE FROM main.conversation_summaries WHERE ${quoteIdent(keyCol)} = ?`)
+        const insertStmt = db.prepare(`INSERT INTO main.conversation_summaries (${quotedCols}) VALUES (${placeholders})`)
+        for (const row of db.prepare(`SELECT ${quotedCols} FROM incoming.conversation_summaries`).all()) {
+          const rec = object(row)
+          const k = string(rec[keyCol])
+          if (!k) continue
+          if (existingModTimes.has(k) && hasModTime) {
+            const prevMod = existingModTimes.get(k) ?? ''
+            const nextMod = string(rec.last_modified_time)
+            if (prevMod && nextMod && nextMod < prevMod) continue
+          }
+          deleteStmt.run(k)
+          const values = sharedCols.map((col) => {
+            const v = rec[col]
+            if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint' || v instanceof Uint8Array) {
+              return v
+            }
+            return v === undefined ? null : String(v)
+          })
+          insertStmt.run(...values)
+        }
+        db.exec('COMMIT')
+      } catch (txErr) {
+        try { db.exec('ROLLBACK') } catch { /* Already rolled back. */ }
+        throw txErr
+      }
+    } finally {
+      try { db.exec('DETACH DATABASE incoming') } catch { /* Ignore detach error. */ }
+    }
+  } finally {
+    db.close()
+  }
+}
+
 function stampStagedSqliteTemp(tempDb: string, writeToken: string): void {
   const conn = openSqlite(tempDb, { timeoutMs: 2000 })
   try {
@@ -1561,11 +1659,13 @@ function mergeTranscriptRecordPair(
   applyPairGroup(['cache_read_tokens'])
   applyPairGroup(['cache_write_tokens', 'cache_creation_tokens'])
 
-  const hasRespOut =
+  const compHasRespOut =
     (compRec.response_output_tokens !== undefined && compRec.response_output_tokens !== null) ||
+    (compUsage?.response_output_tokens !== undefined && compUsage.response_output_tokens !== null)
+  const fullHasRespOut =
     (fullRec.response_output_tokens !== undefined && fullRec.response_output_tokens !== null) ||
-    (compUsage?.response_output_tokens !== undefined && compUsage.response_output_tokens !== null) ||
     (fullUsage?.response_output_tokens !== undefined && fullUsage.response_output_tokens !== null)
+  const hasRespOut = compHasRespOut || fullHasRespOut
   if (hasRespOut) {
     const bestRespOut = Math.max(
       nonNegInt(compRec.response_output_tokens),
@@ -1573,9 +1673,13 @@ function mergeTranscriptRecordPair(
       nonNegInt(fullRec.response_output_tokens),
       nonNegInt(fullUsage?.response_output_tokens)
     )
+    const compOut = Math.max(nonNegInt(compRec.output_tokens), nonNegInt(compUsage?.output_tokens))
+    const fullOut = Math.max(nonNegInt(fullRec.output_tokens), nonNegInt(fullUsage?.output_tokens))
     const bestOut = nonNegInt(merged.output_tokens)
     const bestThink = Math.max(nonNegInt(merged.thinking_tokens), nonNegInt(merged.reasoning_tokens))
-    if (bestRespOut === 0 && bestOut > bestThink) {
+    const compSuppliedBestOutWithoutResp = compOut === bestOut && !compHasRespOut
+    const fullSuppliedBestOutWithoutResp = fullOut === bestOut && !fullHasRespOut
+    if (bestRespOut === 0 && bestOut > bestThink && (compSuppliedBestOutWithoutResp || fullSuppliedBestOutWithoutResp)) {
       delete merged.response_output_tokens
       if (mergedUsage) delete mergedUsage.response_output_tokens
     } else {
@@ -3059,6 +3163,7 @@ async function isSourceScannedByCcusage(geminiHome: string, sourceDir: string): 
   const ccusageSiblingRoots = [
     path.join(geminiHome, 'antigravity-cli'),
     path.join(geminiHome, 'antigravity-ide'),
+    path.join(geminiHome, 'antigravity-backup'),
     path.join(geminiHome, 'antigravity-acp'),
     path.join(userHomeDir, '.config', 'antigravity'),
     ...(process.env.XDG_CONFIG_HOME ? [path.join(process.env.XDG_CONFIG_HOME, 'antigravity')] : [])
@@ -4129,10 +4234,24 @@ async function canRefreshTargetDb(
   return { ok: digest.state === 'ok' && isOwnedHash(existing, 'db', digest.hash) }
 }
 
+async function isStrictOwnedPath(rootReal: string, target: string, expectDir = false): Promise<boolean> {
+  const info = await lstat(target).catch(() => null)
+  if (!info || info.isSymbolicLink()) return false
+  if (expectDir && !info.isDirectory()) return false
+  const resolved = await realpath(target).catch(() => null)
+  if (!resolved) return false
+  const rootCanon = canonicalPath(rootReal)
+  const childCanon = canonicalPath(resolved)
+  if (rootCanon === childCanon) return false
+  const rel = path.relative(rootCanon, childCanon)
+  return Boolean(rel && !rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
 async function syncSingleSession(options: {
   geminiHome: string
   sourceDir: string
   sourceDbOverride?: string
+  requiredOwnerRootReal?: string
   nativeDir: string
   manifest: SyncManifest
   sessionId: string
@@ -4144,7 +4263,7 @@ async function syncSingleSession(options: {
   scanEntry?: { scanSig: string; childIds: string[] }
   hooks?: SyncHooks
 }): Promise<SyncOutcome> {
-  const { geminiHome, sourceDir, sourceDbOverride, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd, fromArchive = false, preserveTombstones = false, scanEntry, hooks } = options
+  const { geminiHome, sourceDir, sourceDbOverride, requiredOwnerRootReal, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd, fromArchive = false, preserveTombstones = false, scanEntry, hooks } = options
   if (!SAFE_SESSION_ID.test(sessionId)) return { published: false, complete: true }
   if ((fromArchive || preserveTombstones) && isRemovedSessionActive(manifest, sessionId, ownerInfo)) {
     return { published: false, complete: true }
@@ -4185,13 +4304,21 @@ async function syncSingleSession(options: {
   const sanSuffix = sanitizeSharedUsage ? '|san' : ''
   const targetDb = targetDbPathFor(nativeDir, sessionId)
   const nativeSummaryDbPath = path.join(nativeDir, 'conversation_summaries.db')
+  const guardSourceFile = async <T>(filePath: string, enforceOwnerRoot: boolean, readFn: (p: string) => Promise<T>, emptyValue: T): Promise<T> => {
+    if (enforceOwnerRoot && requiredOwnerRootReal) {
+      if (!await isStrictOwnedPath(requiredOwnerRootReal, filePath, false)) return emptyValue
+    }
+    return readFn(filePath)
+  }
+  const enforceDbOwnerRoot = Boolean(requiredOwnerRootReal && !sourceDbOverride && (backend === 'agy-cli' || !ownerInfo.sharedManaged))
+  const emptyFp = { sig: '', mtimeMs: 0 }
   const [rawDbFp, curTranscriptFp, curTranscriptFullFp, membersFp, annotationFp, sourceSummaryFp] = await Promise.all([
-    dbFingerprint(srcDb),
-    fileFingerprint(srcTranscript),
-    fileFingerprint(srcTranscriptFull),
-    fileFingerprint(srcMembers),
-    fileFingerprint(srcAnnotation),
-    dbFingerprint(sourceSummaryDb)
+    guardSourceFile(srcDb, enforceDbOwnerRoot, dbFingerprint, emptyFp),
+    guardSourceFile(srcTranscript, Boolean(requiredOwnerRootReal), fileFingerprint, emptyFp),
+    guardSourceFile(srcTranscriptFull, Boolean(requiredOwnerRootReal), fileFingerprint, emptyFp),
+    guardSourceFile(srcMembers, Boolean(requiredOwnerRootReal), fileFingerprint, emptyFp),
+    guardSourceFile(srcAnnotation, Boolean(requiredOwnerRootReal), fileFingerprint, emptyFp),
+    guardSourceFile(sourceSummaryDb, Boolean(requiredOwnerRootReal), dbFingerprint, emptyFp)
   ])
 
   let effTranscriptSourceDir = (curTranscriptFp.sig || curTranscriptFullFp.sig) ? sourceDir : activeExisting?.transcriptSourceDir
@@ -4231,6 +4358,33 @@ async function syncSingleSession(options: {
     : (hasAnyTranscriptSig ? `synth:${transcriptFp.sig}:${transcriptFullFp.sig}` : '')
   const fastExpectedDbSig = baseExpectedDbSig ? `${baseExpectedDbSig}${sanSuffix}` : ''
 
+  let summaryMissing = false
+  let summaryFastOk = true
+  if (activeExisting && (activeExisting.summaryToken || (isEstablished && activeExisting.summarySig))) {
+    const sumPresence = await checkFilePresence(nativeSummaryDbPath)
+    if (sumPresence.state === 'missing') {
+      summaryMissing = true
+      summaryFastOk = false
+    } else if (sumPresence.state !== 'present') {
+      summaryFastOk = false
+    } else {
+      const sumState = readSummaryRawState(nativeSummaryDbPath, sessionId)
+      if (sumState.state === 'missing') {
+        summaryMissing = true
+        summaryFastOk = false
+      } else if (activeExisting.summaryToken) {
+        summaryFastOk = Boolean(
+          sumState.state === 'ok' &&
+          sumState.owner &&
+          sumState.owner.writeToken === activeExisting.summaryToken &&
+          sumState.owner.rowHash === hashRawSummaryDbRow(sumState.raw)
+        )
+      } else {
+        summaryFastOk = sumState.state === 'ok'
+      }
+    }
+  }
+
   if (
     activeExisting &&
     isEstablished &&
@@ -4246,22 +4400,7 @@ async function syncSingleSession(options: {
     sourceSummaryFp.sig === activeExisting.sourceSummarySig
   ) {
     const dbOk = !(activeExisting.dbToken || activeExisting.targetHashes?.db) || await pathExists(targetDb)
-    let summaryOk = true
-    if (activeExisting.summaryToken) {
-      const sumPresence = await checkFilePresence(nativeSummaryDbPath)
-      if (sumPresence.state !== 'present') {
-        summaryOk = false
-      } else {
-        const sumState = readSummaryRawState(nativeSummaryDbPath, sessionId)
-        summaryOk = Boolean(
-          sumState.state === 'ok' &&
-          sumState.owner &&
-          sumState.owner.writeToken === activeExisting.summaryToken &&
-          sumState.owner.rowHash === hashRawSummaryDbRow(sumState.raw)
-        )
-      }
-    }
-    if (dbOk && summaryOk) {
+    if (dbOk && summaryFastOk) {
       let metaMutated = false
       if (scanEntry && activeExisting.childrenScanSig !== scanEntry.scanSig) {
         activeExisting.childrenScanSig = scanEntry.scanSig
@@ -4709,6 +4848,16 @@ async function syncSingleSession(options: {
       : (annTitle ? annMtimeMs : rowMtimeMs)
     const hasTitleSource = Boolean(sourceRow || annTitle)
 
+    if (!snapshotInspected && !hadUnownedTarget) {
+      if (await pathExists(targetDb)) {
+        const insp = await inspectDbFile(targetDb, hasValidDb ? srcDb : targetDb)
+        if (insp.state === 'ok') snapshotInspected = insp.value
+      } else if (hasValidDb) {
+        const insp = await inspectDbFile(srcDb, srcDb)
+        if (insp.state === 'ok') snapshotInspected = insp.value
+      }
+    }
+
     const latestMtimeMs = Math.max(dbFp.mtimeMs, transcriptFp.mtimeMs, transcriptFullFp.mtimeMs, candidateTitleMtimeMs)
     const combinedSummarySig = `${hasValidDb ? dbFp.sig : 'no-db'}|${transcriptFullFp.sig}|${annotationFp.sig}|${sourceSummaryFp.sig}|${snapshotInspected?.stepCount ?? 0}`
     const prevSummaryMtime = artifactMtimes.summary ?? 0
@@ -4728,7 +4877,7 @@ async function syncSingleSession(options: {
     } else if (activeExisting?.pendingSummaryToken) {
       // Never overwrite an unresolved pendingSummaryToken when recovery could not inspect conversation_summaries.db.
       stageError ??= new Error(`Deferred summary sync for ${sessionId} while prior pendingSummaryToken remains unresolved`)
-    } else if ((titleAdvanced || rowAdvanced || activityAdvanced) && (publishedAny || summarySig !== combinedSummarySig)) {
+    } else if ((summaryMissing || titleAdvanced || rowAdvanced || activityAdvanced) && (summaryMissing || publishedAny || summarySig !== combinedSummarySig)) {
       await mkdir(nativeDir, { recursive: true })
       const priorSummaryTokens = new Set<string>(
         [summaryToken, pendingSummaryToken].filter((value): value is string => Boolean(value))
@@ -5049,8 +5198,8 @@ async function discoverArchivedAccountFiles(
     const managedConvEntries = await readDirIfPresent(path.join(managedCompatDir, 'conversations'))
     for (const entry of managedConvEntries) {
       if (!entry.isFile() || !entry.name.endsWith('.db')) continue
-      const rawId = entry.name.slice(0, -3)
-      if (!SAFE_SESSION_ID.test(rawId)) continue
+      const rawId = parseArchivedDbSessionId(entry.name)
+      if (!rawId) continue
       managedDbBySession.set(rawId, path.join(managedCompatDir, 'conversations', entry.name))
       managedSessionIds.add(rawId)
     }
@@ -5210,6 +5359,21 @@ export async function syncAntigravitySessionToNative(options: {
   const sourceDir = backendDataDir(backend, home)
   if (canonicalPath(sourceDir) === canonicalPath(nativeDir)) return
 
+  let requiredOwnerRootReal: string | undefined
+  if (home) {
+    const [homeStat, gemReal] = await Promise.all([
+      lstat(home).catch(() => null),
+      realpath(geminiHome).catch(() => path.resolve(geminiHome))
+    ])
+    if (!homeStat || !homeStat.isDirectory() || homeStat.isSymbolicLink()) return
+    const homeReal = await realpath(home).catch(() => null)
+    if (!homeReal) return
+    if (canonicalPath(homeReal) !== canonicalPath(gemReal)) {
+      if (!await isStrictOwnedPath(homeReal, sourceDir, true)) return
+      requiredOwnerRootReal = homeReal
+    }
+  }
+
   await withNativeSyncLock(geminiHome, async () => {
     const manifest = await readManifest(geminiHome)
     const ownerInfo = await resolveOwnerInfo({ backend, home, accountId })
@@ -5221,6 +5385,7 @@ export async function syncAntigravitySessionToNative(options: {
         await syncSingleSession({
           geminiHome,
           sourceDir,
+          requiredOwnerRootReal,
           nativeDir,
           manifest,
           sessionId: id,
@@ -5463,6 +5628,15 @@ export async function removeSyncedAntigravitySession(
 export async function syncAntigravityAccountSessions(home: string): Promise<{ complete: boolean }> {
   const geminiHome = defaultGeminiHome()
   const nativeDir = nativeAntigravityDataDir(geminiHome)
+  const homeStat = await lstat(home).catch(() => null)
+  if (!homeStat || !homeStat.isDirectory() || homeStat.isSymbolicLink()) return { complete: true }
+  const [homeReal, gemReal] = await Promise.all([
+    realpath(home).catch(() => null),
+    realpath(geminiHome).catch(() => path.resolve(geminiHome))
+  ])
+  if (!homeReal) return { complete: true }
+  const isSeparateAccountHome = canonicalPath(homeReal) !== canonicalPath(gemReal)
+  const requiredOwnerRootReal = isSeparateAccountHome ? homeReal : undefined
   let complete = true
 
   await withNativeSyncLock(geminiHome, async () => {
@@ -5471,21 +5645,32 @@ export async function syncAntigravityAccountSessions(home: string): Promise<{ co
     for (const backend of ['agy-cli', 'managed-acp'] as const) {
       const sourceDir = backendDataDir(backend, home)
       if (canonicalPath(sourceDir) === canonicalPath(nativeDir)) continue
+      if (isSeparateAccountHome && !await isStrictOwnedPath(homeReal, sourceDir, true)) continue
       const ownerInfo = await resolveOwnerInfo({ backend, home })
       const candidateIds = new Set<string>()
       try {
         if (backend === 'agy-cli' || !ownerInfo.sharedManaged) {
-          const entries = await readDirIfPresent(path.join(sourceDir, 'conversations'))
-          for (const entry of entries) {
-            if (entry.isFile() && entry.name.endsWith('.db')) {
-              const id = entry.name.slice(0, -3)
-              if (SAFE_SESSION_ID.test(id)) candidateIds.add(id)
+          const convDir = path.join(sourceDir, 'conversations')
+          if (!isSeparateAccountHome || await isStrictOwnedPath(homeReal, convDir, true)) {
+            const entries = await readDirIfPresent(convDir)
+            for (const entry of entries) {
+              if (entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.db')) {
+                const id = entry.name.slice(0, -3)
+                if (SAFE_SESSION_ID.test(id)) candidateIds.add(id)
+              }
             }
           }
         }
-        const brainEntries = await readDirIfPresent(path.join(sourceDir, 'brain'))
-        for (const entry of brainEntries) {
-          if (entry.isDirectory() && SAFE_SESSION_ID.test(entry.name)) candidateIds.add(entry.name)
+        const brainRoot = path.join(sourceDir, 'brain')
+        if (!isSeparateAccountHome || await isStrictOwnedPath(homeReal, brainRoot, true)) {
+          const brainEntries = await readDirIfPresent(brainRoot)
+          for (const entry of brainEntries) {
+            if (entry.isDirectory() && !entry.isSymbolicLink() && SAFE_SESSION_ID.test(entry.name)) {
+              if (!isSeparateAccountHome || await isStrictOwnedPath(homeReal, path.join(brainRoot, entry.name), true)) {
+                candidateIds.add(entry.name)
+              }
+            }
+          }
         }
       } catch (error) {
         complete = false
@@ -5497,6 +5682,7 @@ export async function syncAntigravityAccountSessions(home: string): Promise<{ co
           const outcome = await syncSingleSession({
             geminiHome,
             sourceDir,
+            requiredOwnerRootReal,
             nativeDir,
             manifest,
             sessionId,

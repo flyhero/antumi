@@ -21,6 +21,8 @@ export type TranscriptSummary = {
   file: string
   // undefined keeps the historical id-as-resume-id contract; null requires a handoff.
   nativeSessionId?: string | null
+  // Retains original provider session identity for ownership deduplication when nativeSessionId is null (e.g. archived accounts).
+  ownedProviderId?: string | null
   backend?: string | null
   account?: string | null
   source?: 'cli' | 'desktop'

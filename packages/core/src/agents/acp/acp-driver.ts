@@ -228,6 +228,7 @@ export class AcpDriver implements ChatDriver {
   private noted = false
   private stopping = false
   private turn: { id: string; ref: string; began: number; text: string; block: string | null; blocks: number; usage?: AccumulatedTokens; extraCostUsd?: number; interrupted?: boolean; error?: string | null; separateText?: boolean; plan?: boolean } | null = null
+  private readonly settledTurns = new Map<string, { usage?: AccumulatedTokens; mainCostUsd: number | null; extraCostUsd: number | null; model: string | null }>()
   private lastTurnState: ChatTurnState | null = null
   private messages: StageMessage[] = []
   private execution: { text: string; images: ChatImage[]; ref: string; references?: ChatReference[] } | null = null
@@ -707,9 +708,13 @@ export class AcpDriver implements ChatDriver {
       else if (frame.method === this.dialect.models?.method) this.modelsSent = true
       else if (OPENING.has(frame.method)) this.sessionSent = true
       else if (frame.method === 'session/cancel') {
-        this.stopping = true
-        this.execution = null
-        this.owed.delete(READ_ONLY_CANCEL)
+        const cancelSession = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
+        if (cancelSession) this.owed.delete(`cancel:${cancelSession}`)
+        if (!cancelSession || !this.session || cancelSession === this.session) {
+          this.stopping = true
+          this.execution = null
+          this.owed.delete(READ_ONLY_CANCEL)
+        }
         this.onCancelSent(frame, at)
       }
       else if (['session/set_config_option', 'session/set_model'].includes(frame.method) && frame.id !== undefined && !String(frame.id).startsWith(this.id('initial-'))) this.clearDeferredInitial()
@@ -811,7 +816,7 @@ export class AcpDriver implements ChatDriver {
     this.items.put({ id: `u:${message.ref}`, kind: 'user', text: message.text, images: message.images, steer: true }, at)
     this.messages.push({ role: 'user', text: messageText(message.text, message.images), eventKey: `chat:${message.ref}:user`, complete: false })
     this.place(message.ref, message.text)
-    this.onSteerAccepted(message.text, this.literal(message.text, message.references, message.literalSlashPrompt), at, message.ref, message.meta)
+    this.onSteerAccepted(message.text, this.literal(message.text, message.references, message.literalSlashPrompt), at, message.ref, message.meta, message.turnRef)
   }
 
   // A message sent again under its ref (a retry) keeps where it first went: taking it back from
@@ -873,7 +878,7 @@ export class AcpDriver implements ChatDriver {
         return
       }
       if (entry.steerBy.mode === 'takeover' && this.turn && entry.turnRef === this.turn.ref) this.recordTakeoverSegment(frame.result)
-      const customOutcome = this.resolveSteerOutcome(entry, frame.result)
+      const customOutcome = this.resolveSteerOutcome(entry, frame.result, at)
       this.steered(id, customOutcome !== undefined ? customOutcome : entry.steerBy.outcome(frame.result), at)
       return
     }
@@ -1619,11 +1624,13 @@ export class AcpDriver implements ChatDriver {
     return TurnTokens.safeParse(z.looseObject({ usage: z.unknown() }).safeParse(result).data?.usage).data
   }
 
-  private reportedMetering(result: unknown): Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> {
-    const tokens = mergeTurnTokens(this.turn?.usage, this.responseTokens(result))
+  private buildMetering(
+    tokens: AccumulatedTokens | undefined,
+    mainCostUsd: number | null,
+    extraCostUsd: number | null,
+    model: string | null
+  ): Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> {
     // To the micro-dollar: a difference of two totals leaves float dust (0.15000000000000002).
-    const mainCostUsd = this.turnCostReported && this.sessionCost !== null && this.turnCost !== null ? Math.max(0, this.sessionCost - this.turnCost) : null
-    const extraCostUsd = this.turn?.extraCostUsd ?? null
     const rawCostUsd = mainCostUsd !== null || extraCostUsd !== null ? (mainCostUsd ?? 0) + (extraCostUsd ?? 0) : null
     const costUsd = rawCostUsd !== null ? Math.max(0, Math.round(rawCostUsd * 1e6) / 1e6) : null
     if (!tokens) return costUsd ? { metering: { models: [], calls: null, callsEstimated: false, reportedCostUsd: costUsd } } : {}
@@ -1631,11 +1638,26 @@ export class AcpDriver implements ChatDriver {
     const cacheWrite = tokens.cachedWriteTokens ?? null
     const input = tokens.inputTokens + (this.dialect.inputIncludesCache ? 0 : (cacheRead ?? 0) + (cacheWrite ?? 0))
     const output = tokens.outputTokens + (tokens.thoughtTokens ?? 0)
-    const model = this.config.find((entry) => entry.category === 'model')?.currentValue ?? null
     return {
       usage: { input, output },
       metering: { models: [{ model, input, output, cacheRead, cacheWrite, cacheWrite1h: null, costUsd }], calls: null, callsEstimated: false, reportedCostUsd: costUsd }
     }
+  }
+
+  private reportedMetering(result: unknown): Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> {
+    const tokens = mergeTurnTokens(this.turn?.usage, this.responseTokens(result))
+    const mainCostUsd = this.turnCostReported && this.sessionCost !== null && this.turnCost !== null ? Math.max(0, this.sessionCost - this.turnCost) : null
+    const extraCostUsd = this.turn?.extraCostUsd ?? null
+    const model = this.config.find((entry) => entry.category === 'model')?.currentValue ?? null
+    if (this.turn) {
+      this.settledTurns.set(this.turn.ref, { usage: tokens, mainCostUsd, extraCostUsd, model })
+      while (this.settledTurns.size > 32) {
+        const oldest = this.settledTurns.keys().next().value
+        if (!oldest) break
+        this.settledTurns.delete(oldest)
+      }
+    }
+    return this.buildMetering(tokens, mainCostUsd, extraCostUsd, model)
   }
 
   private finish(state: ChatTurnState, error: string | null, at: number, used: Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> = {}): void {
@@ -1672,6 +1694,24 @@ export class AcpDriver implements ChatDriver {
     if (this.turn && amountUsd != null && amountUsd >= 0) {
       this.turn.extraCostUsd = (this.turn.extraCostUsd ?? 0) + amountUsd
     }
+  }
+  protected attributeTurnUsage(turnRef: string | null, result: unknown, extraCostUsd: number | null | undefined, at: number): void {
+    if (!turnRef) return
+    if (this.turn?.ref === turnRef) {
+      this.recordSegmentTokens(result)
+      this.recordExtraTurnCost(extraCostUsd)
+      return
+    }
+    const settled = this.settledTurns.get(turnRef)
+    const item = this.items.get(`turn:${turnRef}`)
+    if (!settled || item?.kind !== 'turn') return
+    settled.usage = mergeTurnTokens(settled.usage, this.responseTokens(result))
+    if (extraCostUsd != null && extraCostUsd >= 0) {
+      settled.extraCostUsd = (settled.extraCostUsd ?? 0) + extraCostUsd
+    }
+    const built = this.buildMetering(settled.usage, settled.mainCostUsd, settled.extraCostUsd, settled.model)
+    const metered = built.metering && this.options.providerModels ? { ...built, metering: withoutCost(built.metering) } : built
+    this.items.put({ ...item, ...metered }, at)
   }
   protected hasOpenTurn(): boolean { return this.turn !== null }
   protected isChangingOptions(): boolean { return this.changing() }
@@ -1730,8 +1770,8 @@ export class AcpDriver implements ChatDriver {
   protected onInternalRequestSent(_frame: Frame, _at: number): void {}
   protected onInternalResponse(_frame: Frame, _request: Request, _at: number): void {}
   protected onUserPromptSent(_text: string, _ref: string, _literal: boolean, _at: number, _meta?: Record<string, unknown>): void {}
-  protected onSteerAccepted(_text: string, _literal: boolean, _at: number, _ref: string, _meta?: Record<string, unknown>): void {}
-  protected resolveSteerOutcome(_entry: { meta?: Record<string, unknown> }, _result: unknown): string | null | undefined { return undefined }
+  protected onSteerAccepted(_text: string, _literal: boolean, _at: number, _ref: string, _meta?: Record<string, unknown>, _turnRef?: string | null): void {}
+  protected resolveSteerOutcome(_entry: { turnRef: string | null; meta?: Record<string, unknown> }, _result: unknown, _at: number): string | null | undefined { return undefined }
   protected onForeignSessionUpdate(_sessionId: string, _update: z.infer<typeof Update>, _at: number): void {}
   protected onToolCall(_at: number): void {}
   protected onTurnPromptSettled(_frame: Frame, _outcome: { state: ChatTurnState; error: string | null }, _at: number): boolean { return false }

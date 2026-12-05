@@ -28,18 +28,20 @@ export const OPENCODE_GOAL_META = 'antumi/opencodeGoal'
 
 const INTERNAL_PREFIX = 'opencode-goal-'
 const GOAL_CHECKING = '正在检查目标完成情况'
+const MAX_PENDING_DELETES = 32
 
 const GoalMeta = z.object({
-  kind: z.enum(['start', 'resume', 'control', 'round-steer']),
-  steerId: z.string().optional()
+  kind: z.enum(['start', 'resume', 'control', 'round-steer', 'defer-image-steer', 'continue-user'])
 })
 
-const ForkOpened = z.looseObject({
-  sessionId: z.string().optional(),
-  configOptions: AcpConfigs.optional()
+const ForkSessionIdOnly = z.looseObject({
+  sessionId: z.string().min(1)
+})
+const ForkConfigsOnly = z.looseObject({
+  configOptions: AcpConfigs
 })
 const ConfigResponse = z.looseObject({
-  configOptions: AcpConfigs.optional()
+  configOptions: AcpConfigs
 })
 const TextChunk = z.looseObject({
   sessionUpdate: z.literal('agent_message_chunk'),
@@ -53,18 +55,18 @@ const PromptResponseShape = z.looseObject({
   stopReason: z.string().optional()
 })
 
-type ImageBlock = { type: 'image'; mimeType: string; data: string }
-
 type GoalStep =
   | { phase: 'fork'; requestId: string; attempt: 1 | 2 }
   | {
       phase: 'configure-fork'
       forkSessionId: string
       attempt: 1 | 2
+      requiredMode: string
+      requiredModel: string | null
       pendingConfigs: Array<{ requestId: string; configId: string; value: string }>
     }
   | { phase: 'judge'; requestId: string; forkSessionId: string; attempt: 1 | 2; text: string; costUsd: number | null }
-  | { phase: 'continue'; requestId: string; prompt: Array<{ type: 'text'; text: string } | ImageBlock> }
+  | { phase: 'continue'; requestId: string; prompt: Array<{ type: 'text'; text: string }> }
 
 type ControlOutcome = { state: ChatTurnState; reply: string | null; error: string | null }
 
@@ -86,11 +88,11 @@ export class OpenCodeAcp extends AcpDriver {
   private goal: OpenCodeGoalState | null = null
   private goalStep: GoalStep | null = null
   private pendingControl: ControlOutcome | null = null
+  private controlCancellingJudge = false
   private roundUsedTools = false
   private goalSeq = 0
   private readonly cleanupForks = new Map<string, { forkSessionId: string; attempts: number }>()
-  private readonly abandonedJudges = new Map<string, { forkSessionId: string; costUsd: number | null }>()
-  private readonly pendingSteerImages = new Map<string, ImageBlock[]>()
+  private readonly abandonedJudges = new Map<string, { forkSessionId: string; turnRef: string | null; costUsd: number | null }>()
 
   constructor(stageId: string, options: ChatStageOptions) {
     super(opencodeDialect, stageId, options)
@@ -116,9 +118,9 @@ export class OpenCodeAcp extends AcpDriver {
     if (record.dir === 'exit') {
       this.goalStep = null
       this.pendingControl = null
+      this.controlCancellingJudge = false
       this.cleanupForks.clear()
       this.abandonedJudges.clear()
-      this.pendingSteerImages.clear()
       if (this.goal?.status === 'active') {
         this.goal = { ...this.goal, status: 'paused', reason: '进程已退出' }
       }
@@ -166,7 +168,27 @@ export class OpenCodeAcp extends AcpDriver {
   override send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing {
     const literal = this.isLiteralSlash(text, references, literalSlashPrompt)
     const command = parseOpenCodeGoalCommand(text, literal)
-    if (!command) return super.send(text, images, references, literalSlashPrompt)
+    if (!command) {
+      if (this.goal?.status === 'active' && this.ready() && this.sessionId && !this.hasOpenTurn() && !this.isChangingOptions()) {
+        if (images.length && !this.supportsImageInput()) throw new Rejection('chat-images-unsupported', '此 OpenCode CLI 不支持图片输入')
+        const promptId = this.promptRequestId()
+        const header = buildGoalContinuationPrompt(this.goal.objective, ['Address the user message below while continuing toward the goal.'])
+        const wire = this.composeExpandedPromptWire(promptId, `${header}\n\n${text}`, images)
+        const logged = rpc(promptId, 'session/prompt', {
+          sessionId: this.sessionId,
+          prompt: [
+            { type: 'text', text },
+            ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: '' }))
+          ],
+          _meta: {
+            ...(literal ? { [ACP_LITERAL_PROMPT]: true } : {}),
+            [OPENCODE_GOAL_META]: { kind: 'continue-user' }
+          }
+        })
+        return { wire, logged }
+      }
+      return super.send(text, images, references, literalSlashPrompt)
+    }
 
     if (!this.ready() || !this.sessionId) throw new Rejection('chat-starting', 'OpenCode 尚未就绪')
     if (this.hasOpenTurn()) throw new Rejection('chat-busy', 'OpenCode 正在处理上一条消息')
@@ -217,20 +239,20 @@ export class OpenCodeAcp extends AcpDriver {
     if (images.length && !this.supportsImageInput()) throw new Rejection('chat-images-unsupported', '此 OpenCode CLI 不支持图片输入')
 
     const id = this.steerRequestId()
-    const imageBlocks: ImageBlock[] = images.map((image) => ({
-      type: 'image',
-      mimeType: image.mime,
-      data: Buffer.from(image.read()).toString('base64')
-    }))
-    if (roundBoundary) {
+    if (roundBoundary && images.length === 0) {
       this.assertOutgoingWireSize(rpc(id, 'session/prompt', {
         sessionId: this.sessionId,
-        prompt: [{ type: 'text', text }, ...imageBlocks]
+        prompt: [{ type: 'text', text }]
       }))
-      if (imageBlocks.length > 0) this.pendingSteerImages.set(id, imageBlocks)
+    } else if (roundBoundary && images.length > 0) {
+      this.assertOutgoingWireSize(this.composeExpandedPromptWire(id, text, images))
     }
 
-    const goalMeta = localControl ? { kind: 'control' as const } : { kind: 'round-steer' as const, steerId: id }
+    const goalMeta = localControl
+      ? { kind: 'control' as const }
+      : images.length > 0
+        ? { kind: 'defer-image-steer' as const }
+        : { kind: 'round-steer' as const }
     const metadata = {
       ...spec.meta,
       ...(literal ? { [ACP_LITERAL_PROMPT]: true } : {}),
@@ -251,14 +273,33 @@ export class OpenCodeAcp extends AcpDriver {
     return super.interrupt()
   }
 
-  protected override resolveSteerOutcome(entry: { meta?: Record<string, unknown> }): string | null | undefined {
+  protected override resolveSteerOutcome(
+    entry: { turnRef: string | null; meta?: Record<string, unknown> },
+    _result: unknown,
+    at: number
+  ): string | null | undefined {
     const meta = GoalMeta.safeParse(entry.meta?.[OPENCODE_GOAL_META]).data
-    return meta?.kind === 'control' || meta?.kind === 'round-steer' ? null : undefined
+    if (!meta) return undefined
+    if (!this.hasOpenTurn() || !entry.turnRef || entry.turnRef !== this.activeTurnRef()) {
+      return '这一轮刚好结束了'
+    }
+    if (meta.kind === 'defer-image-steer') {
+      // Hand image-bearing steers through ChatQueue + AttachmentStore so image bytes never enter ChatLog.
+      this.retireActiveReviewFork()
+      this.clearGoalActivity()
+      this.finishOpenTurn('completed', null, at)
+      return '带图片的消息将在本轮检查后发送'
+    }
+    if (meta.kind === 'round-steer' && this.goalStep === null) {
+      return '正在执行下一轮'
+    }
+    return meta.kind === 'control' || meta.kind === 'round-steer' ? null : undefined
   }
 
   protected override onCancelSent(frame: { params?: unknown }, at: number): void {
     const cancelledSession = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
     if (cancelledSession && this.sessionId && cancelledSession !== this.sessionId) return
+    this.controlCancellingJudge = false
     if (this.goal?.status === 'active') {
       this.goal = { ...this.goal, status: 'paused', reason: '用户已停止执行' }
     }
@@ -291,11 +332,24 @@ export class OpenCodeAcp extends AcpDriver {
   protected override onUserPromptSent(text: string, ref: string, literal: boolean, _at: number, promptMeta?: Record<string, unknown>): void {
     const meta = GoalMeta.safeParse(promptMeta?.[OPENCODE_GOAL_META]).data
     if (!meta) return
+    if (meta.kind === 'continue-user') {
+      this.goalStep = null
+      this.pendingControl = null
+      this.controlCancellingJudge = false
+      this.roundUsedTools = false
+      if (this.goal?.status === 'active') {
+        this.markStartNoted()
+        this.setStageActivity(`正在执行目标（第 ${this.goal.rounds + 1}/${this.goal.maxRounds} 轮）`)
+      }
+      return
+    }
+
     const command = parseOpenCodeGoalCommand(text, literal)
     if (!command) return
 
     this.goalStep = null
     this.pendingControl = null
+    this.controlCancellingJudge = false
 
     if (meta.kind === 'start' && command.kind === 'start') {
       this.markStartNoted()
@@ -370,9 +424,17 @@ export class OpenCodeAcp extends AcpDriver {
     this.pendingControl = { state: 'completed', reply: describeGoalState(this.goal), error: null }
   }
 
-  protected override onSteerAccepted(text: string, literal: boolean, at: number, ref: string, steerMeta?: Record<string, unknown>): void {
+  protected override onSteerAccepted(
+    text: string,
+    literal: boolean,
+    at: number,
+    ref: string,
+    steerMeta?: Record<string, unknown>,
+    turnRef?: string | null
+  ): void {
     const meta = GoalMeta.safeParse(steerMeta?.[OPENCODE_GOAL_META]).data
     if (meta?.kind === 'control') this.deletePlacement(ref)
+    if (!this.hasOpenTurn() || !turnRef || turnRef !== this.activeTurnRef()) return
 
     const command = parseOpenCodeGoalCommand(text, literal)
     if (command?.kind === 'pause' || command?.kind === 'clear') {
@@ -386,10 +448,8 @@ export class OpenCodeAcp extends AcpDriver {
       return
     }
 
-    if (meta?.kind === 'round-steer') {
+    if (meta?.kind === 'round-steer' && this.goalStep !== null) {
       this.retireActiveReviewFork()
-      const imageBlocks = meta.steerId ? (this.pendingSteerImages.get(meta.steerId) ?? []) : []
-      if (meta.steerId) this.pendingSteerImages.delete(meta.steerId)
       let promptText = text
       if (command?.kind === 'start') {
         this.goal = {
@@ -402,11 +462,18 @@ export class OpenCodeAcp extends AcpDriver {
         }
         promptText = buildGoalKickoffPrompt(command.objective)
       } else if (this.goal?.status === 'active') {
+        if (this.goal.rounds >= this.goal.maxRounds) {
+          this.goal = { ...this.goal, status: 'paused', reason: `已达到最大轮数上限（${this.goal.maxRounds} 轮）` }
+          this.clearGoalActivity()
+          this.items.notice('warning', `目标已暂停：已达到最大轮数上限（${this.goal.maxRounds} 轮），可发送 /goal resume 继续执行`, at)
+          this.finishOpenTurn('completed', null, at)
+          return
+        }
         const header = buildGoalContinuationPrompt(this.goal.objective, ['Address the user message below while continuing toward the goal.'])
         promptText = `${header}\n\n${text}`
       }
       this.roundUsedTools = false
-      this.goalStep = { phase: 'continue', requestId: this.nextInternalId('continue'), prompt: [{ type: 'text', text: promptText }, ...imageBlocks] }
+      this.goalStep = { phase: 'continue', requestId: this.nextInternalId('continue'), prompt: [{ type: 'text', text: promptText }] }
       if (this.goal?.status === 'active') {
         this.setStageActivity(`正在执行目标（第 ${this.goal.rounds + 1}/${this.goal.maxRounds} 轮）`)
       }
@@ -446,6 +513,7 @@ export class OpenCodeAcp extends AcpDriver {
     }
     this.goalStep = null
     this.pendingControl = null
+    this.controlCancellingJudge = false
     if (this.goal?.status === 'active') {
       this.goal = {
         ...this.goal,
@@ -494,12 +562,8 @@ export class OpenCodeAcp extends AcpDriver {
       return false
     }
 
-    if (this.goal.rounds >= this.goal.maxRounds) {
-      this.goal = { ...this.goal, status: 'paused', reason: `已达到最大轮数上限（${this.goal.maxRounds} 轮）` }
-      this.clearGoalActivity()
-      this.items.notice('warning', `目标已暂停：已达到最大轮数上限（${this.goal.maxRounds} 轮），可发送 /goal resume 继续执行`, at)
-      return false
-    }
+    // Count each completed main-session execution segment so round progress and round-steer limits share one basis.
+    this.goal = { ...this.goal, rounds: this.goal.rounds + 1 }
 
     if (!this.supportsSessionFork) {
       this.goal = { ...this.goal, status: 'paused', reason: '当前 OpenCode 环境不支持分支会话审查' }
@@ -524,10 +588,7 @@ export class OpenCodeAcp extends AcpDriver {
       const entry = this.cleanupForks.get(id)
       this.cleanupForks.delete(id)
       if (entry && frame.error && !isMissingSessionError(frame.error.message) && entry.attempts < 2) {
-        this.cleanupForks.set(this.nextInternalId('delete'), {
-          forkSessionId: entry.forkSessionId,
-          attempts: entry.attempts + 1
-        })
+        this.enqueueForkDelete(entry.forkSessionId, entry.attempts + 1)
       }
       return
     }
@@ -535,16 +596,15 @@ export class OpenCodeAcp extends AcpDriver {
     const abandoned = this.abandonedJudges.get(id)
     if (abandoned) {
       this.abandonedJudges.delete(id)
-      this.recordSegmentTokens(frame.result)
-      this.recordExtraTurnCost(abandoned.costUsd)
+      this.attributeTurnUsage(abandoned.turnRef, frame.result, abandoned.costUsd, at)
       this.enqueueForkDelete(abandoned.forkSessionId)
       return
     }
 
     const step = this.goalStep
     if (id.startsWith(`${INTERNAL_PREFIX}fork-`)) {
-      const opened = !frame.error ? ForkOpened.safeParse(frame.result ?? {}) : null
-      const forkSessionId = opened?.success ? opened.data.sessionId : undefined
+      // Extract sessionId independently of configOptions so malformed fork payloads are still deleted.
+      const forkSessionId = !frame.error ? ForkSessionIdOnly.safeParse(frame.result ?? {}).data?.sessionId : undefined
       if (!step || step.phase !== 'fork' || step.requestId !== id || !this.hasOpenTurn() || this.isStoppingTurn || !this.goal || this.goal.status !== 'active') {
         if (forkSessionId) this.enqueueForkDelete(forkSessionId)
         if (step?.phase === 'fork' && step.requestId === id) {
@@ -561,7 +621,8 @@ export class OpenCodeAcp extends AcpDriver {
         return
       }
 
-      const configs = opened?.data?.configOptions ?? []
+      const parsedConfigs = ForkConfigsOnly.safeParse(frame.result ?? {})
+      const configs = parsedConfigs.success ? parsedConfigs.data.configOptions : []
       const forkMode = configs.find((entry) => entry.category === 'mode')
       const safeMode = forkMode ? [OPENCODE_READ_ONLY_AGENT, 'plan'].find((candidate) => valuesOf(forkMode).some((opt) => opt.value === candidate)) : undefined
       if (!forkMode || !safeMode) {
@@ -588,7 +649,14 @@ export class OpenCodeAcp extends AcpDriver {
       }
 
       if (pendingConfigs.length > 0) {
-        this.goalStep = { phase: 'configure-fork', forkSessionId, attempt: step.attempt, pendingConfigs }
+        this.goalStep = {
+          phase: 'configure-fork',
+          forkSessionId,
+          attempt: step.attempt,
+          requiredMode: safeMode,
+          requiredModel: wantedModel,
+          pendingConfigs
+        }
       } else {
         this.goalStep = { phase: 'judge', requestId: this.nextInternalId('judge'), forkSessionId, attempt: step.attempt, text: '', costUsd: null }
       }
@@ -608,7 +676,13 @@ export class OpenCodeAcp extends AcpDriver {
       }
       const returnedConfigs = !frame.error ? ConfigResponse.safeParse(frame.result).data?.configOptions : undefined
       const returnedMatch = returnedConfigs?.find((entry) => entry.id === expected.configId)
-      if (frame.error || (returnedMatch && returnedMatch.currentValue !== expected.value)) {
+      const stepConfirmed = Boolean(returnedMatch && returnedMatch.currentValue === expected.value)
+      const finalConfirmed = step.pendingConfigs.length > 0 || Boolean(
+        returnedConfigs &&
+        returnedConfigs.find((entry) => entry.category === 'mode')?.currentValue === step.requiredMode &&
+        (!step.requiredModel || returnedConfigs.find((entry) => entry.category === 'model')?.currentValue === step.requiredModel)
+      )
+      if (frame.error || !stepConfirmed || !finalConfirmed) {
         this.enqueueForkDelete(step.forkSessionId)
         this.pauseAndFinishGoal('warning', `目标已暂停：无法配置审查分支（${frame.error?.message ?? '配置未生效'}），可发送 /goal resume 继续`, at)
         return
@@ -626,12 +700,14 @@ export class OpenCodeAcp extends AcpDriver {
 
       const stop = PromptResponseShape.safeParse(frame.result).data?.stopReason
       if (stop === 'cancelled' || this.isStoppingTurn) {
+        const intentionalControl = this.controlCancellingJudge && !this.isStoppingTurn
+        this.controlCancellingJudge = false
         if (this.goal?.status === 'active') {
           this.goal = { ...this.goal, status: 'paused', reason: '用户已停止执行' }
         }
         this.goalStep = null
         this.clearGoalActivity()
-        this.finishOpenTurn('interrupted', null, at)
+        this.finishOpenTurn(intentionalControl ? 'completed' : 'interrupted', null, at)
         return
       }
 
@@ -690,9 +766,8 @@ export class OpenCodeAcp extends AcpDriver {
         return
       }
 
-      const rounds = this.goal.rounds + 1
-      if (rounds >= this.goal.maxRounds) {
-        this.goal = { ...this.goal, status: 'paused', rounds, stalls, reason: `已达到最大轮数上限（${this.goal.maxRounds} 轮）`, lastJudgeReason: verdict.reason }
+      if (this.goal.rounds >= this.goal.maxRounds) {
+        this.goal = { ...this.goal, status: 'paused', stalls, reason: `已达到最大轮数上限（${this.goal.maxRounds} 轮）`, lastJudgeReason: verdict.reason }
         this.goalStep = null
         this.clearGoalActivity()
         this.items.notice('warning', `目标已暂停：已达到最大轮数上限（${this.goal.maxRounds} 轮），可发送 /goal resume 继续执行`, at)
@@ -700,14 +775,14 @@ export class OpenCodeAcp extends AcpDriver {
         return
       }
 
-      this.goal = { ...this.goal, rounds, stalls, reason: verdict.reason, lastJudgeReason: verdict.reason }
+      this.goal = { ...this.goal, stalls, reason: verdict.reason, lastJudgeReason: verdict.reason }
       this.roundUsedTools = false
       const promptText = buildGoalContinuationPrompt(this.goal.objective, [
         verdict.reason,
         verdict.nextStep ? `Next step: ${verdict.nextStep}` : undefined
       ])
       this.goalStep = { phase: 'continue', requestId: this.nextInternalId('continue'), prompt: [{ type: 'text', text: promptText }] }
-      this.setStageActivity(`正在执行目标（第 ${rounds + 1}/${this.goal.maxRounds} 轮）`)
+      this.setStageActivity(`正在执行目标（第 ${this.goal.rounds + 1}/${this.goal.maxRounds} 轮）`)
     }
   }
 
@@ -715,6 +790,7 @@ export class OpenCodeAcp extends AcpDriver {
     const step = this.goalStep
     if (!step) return
     if (step.phase === 'judge' && this.hasRequestInFlight(step.requestId)) {
+      this.controlCancellingJudge = true
       this.queueWireFrame(`cancel:${step.forkSessionId}`, {
         jsonrpc: '2.0',
         method: 'session/cancel',
@@ -733,7 +809,11 @@ export class OpenCodeAcp extends AcpDriver {
     const step = this.goalStep
     if (!step) return
     if (step.phase === 'judge' && this.hasRequestInFlight(step.requestId)) {
-      this.abandonedJudges.set(step.requestId, { forkSessionId: step.forkSessionId, costUsd: step.costUsd })
+      this.abandonedJudges.set(step.requestId, {
+        forkSessionId: step.forkSessionId,
+        turnRef: this.activeTurnRef(),
+        costUsd: step.costUsd
+      })
       this.queueWireFrame(`cancel:${step.forkSessionId}`, {
         jsonrpc: '2.0',
         method: 'session/cancel',
@@ -749,8 +829,13 @@ export class OpenCodeAcp extends AcpDriver {
     return `${INTERNAL_PREFIX}${kind}-${++this.goalSeq}`
   }
 
-  private enqueueForkDelete(forkSessionId: string): void {
-    this.cleanupForks.set(this.nextInternalId('delete'), { forkSessionId, attempts: 1 })
+  private enqueueForkDelete(forkSessionId: string, attempts = 1): void {
+    while (this.cleanupForks.size >= MAX_PENDING_DELETES) {
+      const oldest = this.cleanupForks.keys().next().value
+      if (!oldest) break
+      this.cleanupForks.delete(oldest)
+    }
+    this.cleanupForks.set(this.nextInternalId('delete'), { forkSessionId, attempts })
   }
 
   private clearGoalActivity(): void {

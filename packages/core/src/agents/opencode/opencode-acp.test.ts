@@ -603,5 +603,151 @@ describe('OpenCode over ACP', () => {
     expect(cont).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_1' } })
     expect(z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(cont!.params).prompt[0]?.text).toMatch(/\n\n不要修改 README\.md$/)
   })
+
+  it('requires explicit fork config confirmation, isolates foreign cancels, binds late steers & judge usage to their turn, and deletes malformed orphan forks', () => {
+    const providerModels = [
+      { id: 'vendor/a', label: 'Vendor A', description: null, efforts: [], isDefault: true },
+      { id: 'vendor/b', label: 'Vendor B', description: null, efforts: [], isDefault: false }
+    ]
+    const makeCfg = (model: string, mode: string) => [
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'build' }, { value: 'antumi-readonly', name: 'antumi-readonly' }] },
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'Vendor A' }, { value: 'vendor/b', name: 'Vendor B' }] }
+    ]
+    const driver = new OpenCodeAcp('stage', { ...OPTIONS, providerModels })
+    due(driver)
+    receive(driver, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(driver)
+    receive(driver, { id: 'opencode-auth', result: {} })
+    due(driver)
+    receive(driver, { id: 'opencode-session', result: { sessionId: 'ses_1', configOptions: makeCfg('vendor/a', 'build') } })
+
+    // 1a. session/set_config_option returning {} (missing configOptions confirmation) deletes fork and pauses goal without judging.
+    const s1 = driver.send('/goal verify strict fork config')
+    driver.apply({ dir: 'out', at: 1, frame: s1.logged, ref: 't-cfg1' })
+    receive(driver, { id: Request.parse(s1.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    const [forkA] = due(driver)
+    receive(driver, { id: forkA!.id, result: { sessionId: 'ses_empty_cfg', configOptions: makeCfg('vendor/a', 'build') } }, 3)
+    const [setModeA] = due(driver)
+    expect(setModeA).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_empty_cfg', configId: 'mode', value: 'antumi-readonly' } })
+    receive(driver, { id: setModeA!.id, result: {} }, 4)
+    const afterEmptyCfg = due(driver)
+    expect(afterEmptyCfg).toEqual([expect.objectContaining({ method: 'session/delete', params: { sessionId: 'ses_empty_cfg' } })])
+    receive(driver, { id: afterEmptyCfg[0]!.id, result: {} }, 5)
+    expect(driver.activity()).toBe('idle')
+
+    // 1b. Multi-step fork config where mode confirmation silently reverts model back to vendor/b deletes fork and pauses goal.
+    const s2 = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 6, frame: s2.logged, ref: 't-cfg2' })
+    receive(driver, { id: Request.parse(s2.logged).id, result: { stopReason: 'end_turn' } }, 7)
+    const [forkB] = due(driver)
+    receive(driver, { id: forkB!.id, result: { sessionId: 'ses_revert_cfg', configOptions: makeCfg('vendor/b', 'build') } }, 8)
+    const [setModelB] = due(driver)
+    expect(setModelB).toMatchObject({ method: 'session/set_config_option', params: { configId: 'model', value: 'vendor/a' } })
+    receive(driver, { id: setModelB!.id, result: { configOptions: makeCfg('vendor/a', 'build') } }, 9)
+    const [setModeB] = due(driver)
+    expect(setModeB).toMatchObject({ method: 'session/set_config_option', params: { configId: 'mode', value: 'antumi-readonly' } })
+    receive(driver, { id: setModeB!.id, result: { configOptions: makeCfg('vendor/b', 'antumi-readonly') } }, 10)
+    const afterRevertCfg = due(driver)
+    expect(afterRevertCfg).toEqual([expect.objectContaining({ method: 'session/delete', params: { sessionId: 'ses_revert_cfg' } })])
+    receive(driver, { id: afterRevertCfg[0]!.id, result: {} }, 11)
+    expect(driver.activity()).toBe('idle')
+
+    // 2. Orphan fork returning malformed configOptions ({ sessionId: 'orphan', configOptions: {} }) is still deleted.
+    const s3 = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 12, frame: s3.logged, ref: 't-orphan' })
+    receive(driver, { id: Request.parse(s3.logged).id, result: { stopReason: 'end_turn' } }, 13)
+    const [forkOrphan] = due(driver)
+    driver.interrupt().forEach((frame) => driver.apply({ dir: 'out', at: 14, frame }))
+    receive(driver, { id: forkOrphan!.id, result: { sessionId: 'ses_malformed_orphan', configOptions: {} } }, 15)
+    const [delOrphan] = due(driver)
+    expect(delOrphan).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_malformed_orphan' } })
+    receive(driver, { id: delOrphan!.id, result: {} }, 16)
+
+    // 3. Steer while judge is in-flight cancels ONLY the fork (not marking main turn interrupted or repeating cancel),
+    // and late abandoned judge tokens/cost arriving during a later unrelated message stay on the goal turn!
+    const s4 = driver.send('/goal build auth')
+    driver.apply({ dir: 'out', at: 17, frame: s4.logged, ref: 't-goal-live' })
+    receive(driver, { id: Request.parse(s4.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 20 } } }, 18)
+    const [forkLive] = due(driver)
+    receive(driver, { id: forkLive!.id, result: { sessionId: 'ses_judge_abandoned', configOptions: makeCfg('vendor/a', 'antumi-readonly') } }, 19)
+    const [judgeAbandoned] = due(driver)
+    expect(judgeAbandoned).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_judge_abandoned' } })
+
+    // Steer while judgeAbandoned is in flight!
+    const midJudgeSteer = driver.steer('补充边界校验')
+    driver.apply({ dir: 'out', at: 20, frame: midJudgeSteer.logged, ref: 'mid-judge-steer' })
+    receive(driver, { id: Request.parse(midJudgeSteer.logged).id, result: {} }, 21)
+
+    const steerFrames = driver.due()
+    for (const f of steerFrames) driver.apply({ dir: 'out', at: 22, frame: f })
+    expect(steerFrames).toContainEqual({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'ses_judge_abandoned' } })
+    const contPrompt = steerFrames.map((f) => Request.safeParse(f)).find((r) => r.success && r.data.method === 'session/prompt')?.data
+    expect(contPrompt).toBeDefined()
+    // Cancel notification was consumed once and does NOT reappear on subsequent due() calls.
+    expect(driver.due()).toEqual([])
+
+    // Main session finishes Round 2, new judge says "done" BEFORE judgeAbandoned's cancel response arrives!
+    receive(driver, { id: contPrompt!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 50, outputTokens: 10 } } }, 23)
+    const [forkDone] = due(driver)
+    receive(driver, { id: forkDone!.id, result: { sessionId: 'ses_judge_done2', configOptions: makeCfg('vendor/a', 'antumi-readonly') } }, 24)
+    const [judgeDone2] = due(driver)
+    receive(driver, {
+      method: 'session/update',
+      params: { sessionId: 'ses_judge_done2', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"完成"}' } } }
+    }, 25)
+    // Also send a late steer whose authenticate response will arrive AFTER judgeDone2 finishes the turn!
+    const lateSteer = driver.steer('迟到的补充')
+    driver.apply({ dir: 'out', at: 26, frame: lateSteer.logged, ref: 'late-steer-ref' })
+    receive(driver, { id: judgeDone2!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 30, outputTokens: 5 } } }, 27)
+    const [delDone2] = due(driver)
+    receive(driver, { id: delDone2!.id, result: {} }, 28)
+
+    // Main goal turn completed cleanly (NOT marked interrupted by ses_judge_abandoned's foreign cancel!).
+    expect(driver.activity()).toBe('idle')
+    expect(driver.items.get('turn:t-goal-live')).toMatchObject({ state: 'completed', usage: { input: 180, output: 35 } })
+
+    // Late steer authenticate response arrives now while driver is idle -> queued for next turn, NO detached prompt emitted!
+    receive(driver, { id: Request.parse(lateSteer.logged).id, result: {} }, 29)
+    expect(driver.due()).toEqual([])
+    expect(driver.queuedToSend()).toMatchObject({ text: '迟到的补充', ref: 'late-steer-ref' })
+    driver.apply({ dir: 'queue', at: 29, ref: 'late-steer-ref', text: null })
+
+    // Clear goal, then send unrelated normal message (9 in / 2 out) while judgeAbandoned (60 in / 5 out) arrives late!
+    const clearCmd = driver.send('/goal clear')
+    driver.apply({ dir: 'out', at: 30, frame: clearCmd.logged, ref: 'clear-after' })
+    receive(driver, { id: Request.parse(clearCmd.logged).id, result: {} }, 31)
+    expect(items(driver, 'assistant').at(-1)?.text).toContain('已清除目标')
+
+    const unrelated = driver.send('普通无关问题')
+    driver.apply({ dir: 'out', at: 32, frame: unrelated.logged, ref: 'unrelated-turn' })
+    receive(driver, { id: judgeAbandoned!.id, result: { stopReason: 'cancelled', usage: { inputTokens: 60, outputTokens: 5 } } }, 33)
+    const [delAbandoned] = due(driver)
+    expect(delAbandoned).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_judge_abandoned' } })
+    receive(driver, { id: delAbandoned!.id, result: {} }, 34)
+    receive(driver, { id: Request.parse(unrelated.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 9, outputTokens: 2 } } }, 35)
+
+    // Unrelated turn has ONLY 9/2, while original goal turn absorbed the 60/5 from its abandoned judge (180+60=240, 35+5=40)!
+    expect(driver.items.get('turn:unrelated-turn')).toMatchObject({ state: 'completed', usage: { input: 9, output: 2 } })
+    expect(driver.items.get('turn:t-goal-live')).toMatchObject({ state: 'completed', usage: { input: 240, output: 40 } })
+
+    // 4. Image steer during review round boundary hands off through ChatQueue without base64 in due(), and continues goal on send().
+    const s5 = driver.send('/goal 视觉改版')
+    driver.apply({ dir: 'out', at: 36, frame: s5.logged, ref: 't-img-goal' })
+    receive(driver, { id: Request.parse(s5.logged).id, result: { stopReason: 'end_turn' } }, 37)
+    const [forkImg] = due(driver)
+    receive(driver, { id: forkImg!.id, result: { sessionId: 'ses_img_fork', configOptions: makeCfg('vendor/a', 'antumi-readonly') } }, 38)
+    const fakeImg = { id: 'att_1', width: 10, height: 10, mime: 'image/png' as const, path: '/tmp/att_1.png', read: () => Buffer.from('png-bytes') }
+    const imgSteer = driver.steer('参考这张截图', [fakeImg])
+    driver.apply({ dir: 'out', at: 39, frame: imgSteer.logged, ref: 'img-steer-ref', images: [{ id: 'att_1', width: 10, height: 10 }] })
+    receive(driver, { id: Request.parse(imgSteer.logged).id, result: {} }, 40)
+    const [delImgFork] = due(driver)
+    expect(delImgFork).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_img_fork' } })
+    receive(driver, { id: delImgFork!.id, result: {} }, 41)
+    expect(driver.activity()).toBe('idle')
+    expect(driver.queuedToSend()).toMatchObject({ text: '参考这张截图', ref: 'img-steer-ref', images: [{ id: 'att_1', width: 10, height: 10 }] })
+    const sentQueued = driver.send('参考这张截图', [fakeImg])
+    expect(JSON.stringify(sentQueued.logged)).not.toContain(Buffer.from('png-bytes').toString('base64'))
+    expect(JSON.stringify(sentQueued.wire)).toContain('Address the user message below while continuing toward the goal.')
+  })
 })
 

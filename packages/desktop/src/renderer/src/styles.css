@@ -10515,8 +10515,9 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .weekday-toggle { width: 32px; height: 32px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .weekday-toggle:hover { background: var(--surface-muted); }
 .weekday-toggle[aria-checked='true'] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.routine-editor-every { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-.routine-editor-every .input { height: 32px; padding: 0 8px; }
+.routine-editor-every { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.routine-editor-every .input { width: auto; height: 32px; padding: 0 8px; }
+.routine-editor-every .routine-editor-minute { width: 64px; }
 .routine-editor-note { font-size: 12px; }
 .routine-editor-mode { margin: -6px 0 0; font-size: 12px; }
 /* A routine's conversation says where it came from; it is not in the list to find again. */
@@ -12086,6 +12087,80 @@ button.squad-member-main { cursor: pointer; }
 .contact-author-actions > span { flex: 1 1 160px; font-size: 12px; }
 .error-toast { pointer-events: auto; }
 .error-toast .toast-message { flex: 1 1 auto; }
+
+.provider-quota-alert {
+  --provider-alert-color: var(--warning);
+  --provider-alert-text: var(--warning-text);
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 340px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--provider-alert-color) 14%, transparent);
+  color: var(--provider-alert-text);
+  animation: provider-quota-in 0.18s ease-out;
+}
+.provider-quota-alert[data-level='exhausted'] {
+  --provider-alert-color: var(--danger);
+  --provider-alert-text: var(--danger);
+}
+.provider-quota-alert[data-level='restored'] {
+  --provider-alert-color: var(--status-done);
+  --provider-alert-text: var(--status-done);
+}
+.provider-quota-alert:has(.provider-quota-alert-open:hover) {
+  background: color-mix(in srgb, var(--provider-alert-color) 20%, transparent);
+}
+.provider-quota-alert-open,
+.provider-quota-alert-dismiss {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.provider-quota-alert-open {
+  gap: 4px;
+  min-width: 0;
+  padding: 0 4px 0 8px;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+.provider-quota-alert-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--provider-alert-color);
+}
+.provider-quota-alert-icon svg { width: 14px; height: 14px; }
+.provider-quota-alert-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.provider-quota-alert-text strong { font-weight: 600; }
+.provider-quota-alert-dismiss {
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  padding: 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  opacity: 0.72;
+}
+.provider-quota-alert-dismiss:hover { opacity: 1; background: color-mix(in srgb, var(--provider-alert-color) 16%, transparent); }
+.provider-quota-alert-dismiss svg { width: 12px; height: 12px; }
+.provider-quota-alert-open:focus-visible,
+.provider-quota-alert-dismiss:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+@keyframes provider-quota-in {
+  from { opacity: 0; transform: translateY(2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .provider-quota-alert { animation: none; }
+}
 
 /* One wallpaper stage per window; region shells never repaint the wallpaper. */
 :root[data-backdrop]:not([data-window='request-popup'], [data-window='desktop-pet']) .app {

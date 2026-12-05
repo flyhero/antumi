@@ -117,6 +117,9 @@ export type CoreState = {
   connectionError: string | null
   rpc: RpcConnection | null
   quotaAlert: QuotaAlert | null
+  // New API provider quota alerts not yet seen in-app, one per provider and window, newest last
+  // (agent quota stays visible in UsageBar). Core tells of each change once, so none may be dropped.
+  providerQuotaAlerts: QuotaAlert[]
   workFailure: WorkFailureNotice | null
   // The latest automatic run core stopped because its issue changed, or whose question on the
   // issue went unanswered, to tell the user of.
@@ -296,6 +299,7 @@ export const useCore = create<CoreState>()(() => ({
   connectionError: null,
   rpc: null,
   quotaAlert: null,
+  providerQuotaAlerts: [],
   workFailure: null,
   sourceRunStopped: null,
   tasks: {},
@@ -1868,6 +1872,35 @@ export function dismissError(): void {
   useCore.setState({ error: null })
 }
 
+export function dismissProviderQuotaAlert(id: string): void {
+  useCore.setState((s) => ({ providerQuotaAlerts: s.providerQuotaAlerts.filter((alert) => alert.id !== id) }))
+}
+
+export function clearProviderQuotaAlerts(): void {
+  if (useCore.getState().providerQuotaAlerts.length > 0) useCore.setState({ providerQuotaAlerts: [] })
+}
+
+const sameProviderWindow = (a: QuotaAlert, b: QuotaAlert) =>
+  a.target.kind === 'provider' && b.target.kind === 'provider' && a.target.id === b.target.id && a.window === b.window
+
+// A restored alert replaces only the warning it ends: another provider's, or the other window's,
+// stays until seen.
+export function receiveQuotaAlert(quotaAlert: QuotaAlert): void {
+  useCore.setState((s) => ({
+    quotaAlert,
+    ...(quotaAlert.target.kind === 'provider'
+      && usePreferences.getState().quotaAdvice
+      && !(s.settingsOpen && s.settingsSection === 'model-providers')
+      ? { providerQuotaAlerts: [...s.providerQuotaAlerts.filter((alert) => !sameProviderWindow(alert, quotaAlert)), quotaAlert] } : {})
+  }))
+}
+
+export function providerAlertsStillRelevant(alerts: QuotaAlert[], providers: readonly ModelProvider[]): QuotaAlert[] {
+  const kept = alerts.filter(({ target }) =>
+    target.kind === 'provider' && providers.some((provider) => provider.id === target.id && provider.newApiThreshold != null))
+  return kept.length === alerts.length ? alerts : kept
+}
+
 // Runs an RPC action and turns a rejection into a visible, localized message.
 export async function perform<T>(action: (rpc: RpcConnection) => Promise<T>): Promise<T | null> {
   const { rpc } = useCore.getState()
@@ -2006,7 +2039,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             return { conversations, selectedConversationId: s.selectedConversationId === id ? other : s.selectedConversationId }
           })
         })
-        if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', (quotaAlert) => useCore.setState({ quotaAlert }))
+        if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', receiveQuotaAlert)
         if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
@@ -2053,7 +2086,10 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full) rpc.on('chatCommands.changed', ({ commands }) => useCore.setState({ chatCommands: commands }))
         if (full) rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         if (full) rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
-        if (full) rpc.on('modelProviders.changed', ({ providers }) => useCore.setState({ modelProviders: providers }))
+        if (full) rpc.on('modelProviders.changed', ({ providers }) => useCore.setState((s) => ({
+          modelProviders: providers,
+          providerQuotaAlerts: providerAlertsStillRelevant(s.providerQuotaAlerts, providers)
+        })))
         let pluginsChanged = false
         if (full) rpc.on('plugins.changed', ({ plugins }) => { pluginsChanged = true; receivePlugins(plugins) })
         if (full) rpc.on('schedules.changed', ({ runs }) => {
@@ -2159,6 +2195,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           sources,
           pullRequests,
           modelProviders,
+          providerQuotaAlerts: providerAlertsStillRelevant(s.providerQuotaAlerts, modelProviders),
           sourceUpdates: Object.fromEntries((sourceUpdateChanges ?? sourceUpdates).map((summary) => [`${summary.target.kind}:${summary.target.id}`, summary])),
           inboxes: Object.fromEntries(inboxes.map((inbox) => [inboxKey(inbox), inbox])),
           terminals,

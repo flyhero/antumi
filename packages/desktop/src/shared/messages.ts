@@ -3256,6 +3256,14 @@ export const MESSAGES = {
     "zh": "推理强度",
     "en": "Reasoning effort"
   },
+  "ChatPicker.searchModels": {
+    "zh": "搜索模型",
+    "en": "Search models"
+  },
+  "ChatPicker.noMatchingModels": {
+    "zh": "没有匹配的模型",
+    "en": "No matching models"
+  },
   "ChatPlan.scheduleApproval": {
     "zh": "预约批准",
     "en": "Schedule approval"

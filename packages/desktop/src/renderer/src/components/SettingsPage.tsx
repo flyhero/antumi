@@ -196,6 +196,7 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
       ? [{ value: picked, label: catalog ? t('SettingsPage.unavailableUsingAutomatic', { picked: picked, cheapestLabel: cheapestLabel }) : picked }]
       : [])
   ]
+  const pickerOptions = provider ? options.filter((option) => option.value !== '') : options
   return (
     <span className="quick-model">
       <AgentIcon agent={agent} />
@@ -207,7 +208,8 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
         placeholder={t('SettingsPage.automatic_1569')}
         placement="below"
         align="end"
-        options={provider ? options.filter((option) => option.value !== '') : options}
+        options={pickerOptions}
+        search={pickerOptions.length > 1 ? { label: t('ChatPicker.searchModels'), empty: t('ChatPicker.noMatchingModels') } : undefined}
         disabled={Boolean(providerId && !provider)}
         onChange={(value) => {
           if (provider) {

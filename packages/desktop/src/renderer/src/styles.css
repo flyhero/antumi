@@ -8970,12 +8970,23 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 .chat-picker-suffix { color: var(--text-muted); }
 .chat-picker[data-tone] .chat-picker-suffix { color: inherit; opacity: 0.8; }
-/* Keep the model list in its own scroller so the effort footer stays still and the scrollbar ends above it. */
+/* Keep the model list in its own scroller so the search header and effort footer stay still. */
 .menu:has(> .chat-picker-scroll) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
   padding: 0;
+}
+.chat-picker-header {
+  flex-shrink: 0;
+  padding: 4px 4px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.chat-picker-header .menu-search {
+  margin: 4px 0 0;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
 }
 .chat-picker-scroll {
   flex: 1 1 auto;
@@ -8983,6 +8994,15 @@ div.inspector-empty > p { margin: 0 0 8px; }
   overflow-y: auto;
   overflow-x: hidden;
   padding: 4px;
+}
+.menu:has(> .chat-picker-scroll) > .menu-separator {
+  flex-shrink: 0;
+  margin: 0;
+}
+.menu:has(> .chat-picker-scroll) > .menu-item {
+  flex: none;
+  width: calc(100% - 8px);
+  margin: 4px;
 }
 /* The model's efforts, one row of chips below the scrollable model list. */
 .chat-picker-efforts {

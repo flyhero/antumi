@@ -127,6 +127,8 @@ let connection: MobileConnection | null = null
 // The SSH tunnel behind the current link, when it came through one.
 let tunnel: SshTunnelInfo | null = null
 let handshake: AbortController | null = null
+// A password the user chose not to save lives only in this process, for connections now.
+const sshPasswords = new Map<string, { endpoint?: string; jump?: string }>()
 let pairing: { computer: string; cancel: () => void } | null = null
 let cancelRetry: (() => void) | undefined
 let cancelProbe: (() => void) | undefined
@@ -356,6 +358,12 @@ async function updateComputers(change: (computers: Computer[]) => Computer[]): P
 
 export async function setSshConfig(computerKey: string, ssh: SshConfig | undefined): Promise<void> {
   await updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, ssh } : each))
+}
+
+// Passwords the user did not save, kept only while the app runs.
+export function setSshPasswords(computerKey: string, passwords: { endpoint?: string; jump?: string }): void {
+  if (!passwords.endpoint && !passwords.jump) sshPasswords.delete(computerKey)
+  else sshPasswords.set(computerKey, passwords)
 }
 
 export async function boot(): Promise<void> {
@@ -870,7 +878,7 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
         signal: abort.signal,
         schedule: scheduleLink
       }),
-      openTunnel: (config) => openSshTunnel(config),
+      openTunnel: (config) => openSshTunnel(config, sshPasswords.get(computer.key)),
       closeTunnel: (opened) => { void closeSshTunnel(opened.id).catch(() => {}) }
     })
     if (generation !== owner) {
@@ -1825,6 +1833,7 @@ export async function forget(computerKey: string): Promise<void> {
       clearImages()
       useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
     }
+    sshPasswords.delete(computerKey)
     const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
     try {
       forgetPush(computerKey)

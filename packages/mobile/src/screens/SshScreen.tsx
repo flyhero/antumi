@@ -4,7 +4,7 @@ import { Check, KeyRound, Plus, Server, Waypoints } from 'lucide-react-native'
 import { Button, ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
 import { pop, push, useNavigation } from '../navigation'
-import { connect, setSshConfig, useSession } from '../session'
+import { connect, setSshConfig, setSshPasswords, useSession } from '../session'
 import {
   closeSshTunnel, forgetSshPassword, listSshKeys, openSshTunnel, probeSshGateway,
   saveSshPassword, sshError, trustSshHostKey, type SshError, type SshKeyInfo
@@ -194,6 +194,7 @@ function AuthEditor({ value, onChange, keys, open, onToggle, onManage }: {
           <ListRow title={t('sshSavePassword')} chevron={false}
             trailing={<Switch value={value.save} onValueChange={(save) => onChange({ ...value, save })}
               trackColor={{ true: theme.accent, false: theme.sunken }} thumbColor="#FFFFFF" />} />
+          {!value.save ? <Text style={[type.caption, styles.hint, { color: theme.textMuted }]}>{t('sshPasswordNotSaved')}</Text> : null}
         </>
       )}
     </View>
@@ -316,6 +317,10 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
         }
       }
       await setSshConfig(computer.key, config)
+      setSshPasswords(computer.key, {
+        endpoint: draft.endpoint.auth.kind === 'password' ? draft.endpoint.auth.password : undefined,
+        jump: draft.jumpEnabled && draft.jump.auth.kind === 'password' ? draft.jump.auth.password : undefined
+      })
       if (useSession.getState().current === computer.key) void connect(computer.key)
       Alert.alert(t('sshConnection'), t('sshSaved'), [{ text: t('sshDone'), onPress: () => pop() }])
     } catch (error) {
@@ -382,6 +387,7 @@ const styles = StyleSheet.create({
   grow: { flex: 1 },
   portField: { width: 96 },
   groupLabel: { marginTop: space.xs },
+  hint: { paddingHorizontal: space.md, paddingBottom: space.xs },
   auth: { gap: 2 },
   modes: { flexDirection: 'row', gap: space.sm, paddingVertical: space.xs },
   mode: { flex: 1 }

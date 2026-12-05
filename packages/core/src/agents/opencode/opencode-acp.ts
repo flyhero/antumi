@@ -217,6 +217,7 @@ export class OpenCodeAcp extends AcpDriver {
             ? { ...restored.data, status: 'paused', reason: restored.data.reason ?? '会话已重开' }
             : restored.data
         }
+        this.drainDeferredStartupCleanups('at' in record && typeof record.at === 'number' ? record.at : null)
       }
       return
     }
@@ -289,20 +290,24 @@ export class OpenCodeAcp extends AcpDriver {
       this.clearGoalActivity()
     }
     super.apply(record)
-    if (record.dir !== 'exit' && this.ready() && !this.isExited && this.deferredStartupCleanups.size > 0) {
-      const eventAt = 'at' in record && typeof record.at === 'number' ? record.at : null
-      if (!this.supportsSessionDelete || this.forkDeleteBroken) {
-        this.deferredStartupCleanups.clear()
-        if (this.goal?.pendingCleanupSessionIds) {
-          const { pendingCleanupSessionIds: _dropped, ...restGoal } = this.goal
-          this.goal = restGoal
-        }
-      } else {
-        for (const forkId of [...this.deferredStartupCleanups]) {
-          this.deferredStartupCleanups.delete(forkId)
-          this.enqueueForkDelete(forkId, 1, eventAt)
-        }
+    if (record.dir !== 'exit') {
+      this.drainDeferredStartupCleanups('at' in record && typeof record.at === 'number' ? record.at : null)
+    }
+  }
+
+  private drainDeferredStartupCleanups(eventAt: number | null): void {
+    if (!this.ready() || this.isExited || this.deferredStartupCleanups.size === 0) return
+    if (!this.supportsSessionDelete || this.forkDeleteBroken) {
+      this.deferredStartupCleanups.clear()
+      if (this.goal?.pendingCleanupSessionIds) {
+        const { pendingCleanupSessionIds: _dropped, ...restGoal } = this.goal
+        this.goal = restGoal
       }
+      return
+    }
+    for (const forkId of [...this.deferredStartupCleanups]) {
+      this.deferredStartupCleanups.delete(forkId)
+      this.enqueueForkDelete(forkId, 1, eventAt)
     }
   }
 
@@ -1235,6 +1240,7 @@ export class OpenCodeAcp extends AcpDriver {
         return
       }
       this.forkDeleteBroken = true
+      this.activeCreatedForkIds.delete(entry.forkSessionId)
       this.releaseAbandonedJudgesForFork(entry.forkSessionId)
       this.releaseForkCostIfIdle(entry.forkSessionId)
       this.items.notice('warning', `未能清理审查分支会话（${entry.forkSessionId}）：${frame.error.message}，后续将暂停分支自动审查`, at)
@@ -1260,6 +1266,11 @@ export class OpenCodeAcp extends AcpDriver {
       // Extract sessionId independently of configOptions so malformed or late timed-out fork payloads are still deleted.
       const forkSessionId = !frame.error ? ForkSessionIdOnly.safeParse(frame.result ?? {}).data?.sessionId : undefined
       if (forkSessionId) {
+        while (this.activeCreatedForkIds.size >= MAX_PENDING_CLEANUPS) {
+          const oldest = this.activeCreatedForkIds.values().next().value
+          if (!oldest) break
+          this.activeCreatedForkIds.delete(oldest)
+        }
         this.activeCreatedForkIds.add(forkSessionId)
       }
       if (timedOut || !step || step.phase !== 'fork' || step.requestId !== id || !this.hasOpenTurn() || this.isStoppingTurn || !this.goal || this.goal.status !== 'active') {
@@ -1790,6 +1801,7 @@ export class OpenCodeAcp extends AcpDriver {
       const startedAt = entry.sentAt ?? entry.enqueuedAt
       if (startedAt !== null && at - startedAt >= DELETE_TIMEOUT_MS) {
         this.cleanupForks.delete(requestId)
+        this.activeCreatedForkIds.delete(entry.forkSessionId)
         this.dropInternalRequest(requestId)
         this.releaseAbandonedJudgesForFork(entry.forkSessionId)
         this.releaseForkCostIfIdle(entry.forkSessionId)

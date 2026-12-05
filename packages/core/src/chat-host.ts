@@ -473,7 +473,11 @@ export class ChatHost {
       }
       if (priorDriver.providerSessionId() === attached.options.resume && !attached.log.read().records.some((record) => record.dir === 'driver')) {
         const sessionState = priorDriver.sessionState?.()
-        if (sessionState !== undefined) this.record(attached, { dir: 'driver', at: this.now(), state: sessionState })
+        if (sessionState !== undefined) {
+          this.record(attached, { dir: 'driver', at: this.now(), state: sessionState })
+          this.pump(attached)
+          this.flush(attached)
+        }
       }
     }
     // A stage that lost its session, or whose agent crashed, leaves its queue unsent; held, it waits for the user.

@@ -1699,11 +1699,9 @@ export class AcpDriver implements ChatDriver {
 
   protected get sessionId(): string | null { return this.session }
   protected get stageOptions(): ChatStageOptions { return this.options }
-  protected get supportsSessionFork(): boolean { return this.forks }
   protected get supportsSessionDelete(): boolean { return this.sessionDelete }
   protected get isStoppingTurn(): boolean { return this.stopping }
   protected get isExited(): boolean { return this.exited }
-  protected get nextTurnIndex(): number { return this.turns + 1 }
   protected promptRequestId(): string { return this.id(`prompt-${this.turns + 1}`) }
   protected steerRequestId(): string { return this.id(`steer-${this.steers + 1}`) }
   protected activeSteerSpec(): AcpSteer | null { return this.steerBy }

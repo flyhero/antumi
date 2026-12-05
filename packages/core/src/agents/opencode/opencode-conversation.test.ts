@@ -331,6 +331,8 @@ it('preserves paused /goal state across process exit when reopening the same Ope
     ...configOptions
   ]
   let judgeDone = false
+  let crashMidJudge = true
+  const deletedForkIds: string[] = []
   customWrite = (sessionId, frame) => {
     const reply = (body: unknown) => queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, result: body }))
     if (frame.method === 'initialize') {
@@ -342,6 +344,9 @@ it('preserves paused /goal state across process exit when reopening the same Ope
       return true
     }
     if (frame.method === 'session/load' || frame.method === 'session/delete' || frame.method === 'authenticate') {
+      if (frame.method === 'session/delete') {
+        deletedForkIds.push(z.object({ sessionId: z.string() }).parse(frame.params).sessionId)
+      }
       reply(frame.method === 'session/load' ? { configOptions: goalConfigOptions } : {})
       return true
     }
@@ -353,6 +358,11 @@ it('preserves paused /goal state across process exit when reopening the same Ope
     if (frame.method === 'session/prompt') {
       const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
       if (prompt.sessionId !== 'ses_1') {
+        if (crashMidJudge) {
+          crashMidJudge = false
+          queueMicrotask(() => daemon.exit(sessionId, 1))
+          return true
+        }
         const verdict = judgeDone
           ? '{"verdict":"done","reason":"跨阶段恢复已完成"}'
           : '{"verdict":"blocked","reason":"等待用户确认"}'
@@ -376,17 +386,20 @@ it('preserves paused /goal state across process exit when reopening the same Ope
   const created = await service.create('opencode', [])
   await service.send(created.id, '/goal 跨进程恢复测试')
   for (let tick = 0; tick < 15; tick++) await settle()
-  expect(notices(created.id)).toContain('目标已暂停：等待用户确认')
-
-  // Stop the OpenCode process so the next message opens a new stage resuming ses_1.
-  await service.stop(created.id)
+  // Process crashed mid-judge while ses_2 was open!
   expect(service.get(created.id).sessionId).toBeNull()
+  expect(deletedForkIds).toEqual([])
 
   judgeDone = true
   await service.continue(created.id)
+  for (let tick = 0; tick < 10; tick++) await settle()
+  // Reopening via service.continue() + restoreQueue() IMMEDIATELY deletes orphan ses_2 before any user message is sent!
+  expect(deletedForkIds).toEqual(['ses_2'])
+
   await service.send(created.id, '/goal resume')
   for (let tick = 0; tick < 20; tick++) await settle()
   expect(notices(created.id)).toContain('目标已达成：跨阶段恢复已完成')
+  expect(deletedForkIds).toEqual(['ses_2', 'ses_3'])
 })
 
 it('actively wakes via ChatHost timer after 15s when session/delete hangs with zero stdout frames (#246)', async () => {

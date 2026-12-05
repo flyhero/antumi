@@ -135,7 +135,7 @@ describe('command selection before the first message', () => {
     )
     expect(opencodeCommands[0]).toMatchObject({ name: 'compact', argumentHint: null })
     expect(commandSelection(opencodeCommands[0]!, false)).toEqual({ text: '/compact', send: true })
-    expect(opencodeCommands[1]).toMatchObject({ name: 'goal', argumentHint: '<目标> | pause | resume | clear', requiresArgument: true })
+    expect(opencodeCommands[1]).toMatchObject({ name: 'goal', argumentHint: '<目标> | status | pause | resume | clear', requiresArgument: true })
     expect(commandSelection(opencodeCommands[1]!, false)).toEqual({ text: '/goal ', send: false })
     expect(isAgentCommand('/goal fix the build and run tests', opencodeCommands)).toBe(true)
   })

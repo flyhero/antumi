@@ -4,7 +4,7 @@ export const MAX_GOAL_OBJECTIVE = 4_000
 export const MAX_GOAL_ROUNDS = 50
 export const MAX_GOAL_STALLS = 3
 
-export const GOAL_USAGE = '用法：/goal <目标> | pause | resume | clear'
+export const GOAL_USAGE = '用法：/goal <目标> | status | pause | resume | clear'
 
 export const OpenCodeGoalStateSchema = z.object({
   id: z.string(),
@@ -59,6 +59,7 @@ export function parseOpenCodeGoalCommand(text: string, literal: boolean): OpenCo
   const arg = unquoteObjective((match[2] ?? '').trim())
   if (arg === '') return { kind: 'status' }
   const control = arg.toLowerCase()
+  if (control === 'status') return { kind: 'status' }
   if (control === 'pause') return { kind: 'pause' }
   if (control === 'resume') return { kind: 'resume' }
   if (control === 'clear') return { kind: 'clear' }

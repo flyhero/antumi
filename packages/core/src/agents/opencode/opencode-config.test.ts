@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { opencodeConfig, OPENCODE_AUTO_AGENT, OPENCODE_BYPASS_AGENT, OPENCODE_READ_ONLY_AGENT } from './opencode-config'
+import { opencodeConfig, OPENCODE_AUTO_AGENT, OPENCODE_BYPASS_AGENT, OPENCODE_GOAL_REVIEW_AGENT, OPENCODE_READ_ONLY_AGENT } from './opencode-config'
 
 const agents = (launch: Parameters<typeof opencodeConfig>[0]) => JSON.parse(opencodeConfig(launch)).agents
 
@@ -11,6 +11,10 @@ describe('OpenCode config Antumi adds', () => {
       { action: 'shell', resource: '*', effect: 'ask' },
       { action: 'external_directory', resource: '*', effect: 'ask' }
     ] }))
+    expect(agents({})[OPENCODE_GOAL_REVIEW_AGENT]).toEqual(expect.objectContaining({
+      mode: 'primary',
+      permissions: [{ action: '*', resource: '*', effect: 'deny' }]
+    }))
   })
 
   it('lets every agent of its own read a reference project and none edit it, last so nothing overrides that', () => {

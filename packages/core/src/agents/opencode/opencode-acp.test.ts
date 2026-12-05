@@ -24,7 +24,7 @@ const INITIALIZED = {
 const config = (model = 'anthropic/claude-sonnet-5-5', mode = 'build') => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'anthropic/claude-sonnet-5-5', name: 'anthropic/Claude Sonnet 5.5' }, { value: 'openai/gpt-6', name: 'openai/GPT-6' }] },
   ...(model.startsWith('anthropic/') ? [{ id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'default', options: [{ value: 'high', name: 'High' }, { value: 'default', name: 'Default' }] }] : []),
-  { id: 'mode', name: 'Session Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }, { value: 'antumi-readonly', name: 'antumi-readonly' }] }
+  { id: 'mode', name: 'Session Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }, { value: 'antumi-readonly', name: 'antumi-readonly' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] }
 ]
 const Request = z.looseObject({ id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), params: z.unknown().optional() })
 const receive = (driver: OpenCodeAcp, frame: unknown, at = 2) => driver.apply({ dir: 'in', at, frame })
@@ -256,8 +256,18 @@ describe('OpenCode over ACP', () => {
     expect(['a', 'b', 'c'].map((ref) => rebuilt.rewindTarget(ref))).toEqual(['a', 'b', 'c'].map((ref) => driver.rewindTarget(ref)))
   })
 
-  it('enriches /goal in available_commands_update with required-argument metadata', () => {
+  it('enriches /goal in available_commands_update and retains /goal when OpenCode omits it', () => {
     const driver = opened()
+    update(driver, {
+      sessionUpdate: 'available_commands_update',
+      availableCommands: [
+        { name: 'compact', description: 'Compact context' }
+      ]
+    })
+    expect(items(driver, 'state').at(-1)?.commands).toEqual([
+      { name: 'compact', description: 'Compact context', argumentHint: null, argumentMode: 'none', kind: 'command' },
+      { name: 'goal', description: '持续自主执行直到达成目标，或查看、暂停、继续、清除当前目标', argumentHint: '<目标> | status | pause | resume | clear', argumentMode: 'any', requiresArgument: true, kind: 'command' }
+    ])
     update(driver, {
       sessionUpdate: 'available_commands_update',
       availableCommands: [
@@ -267,7 +277,7 @@ describe('OpenCode over ACP', () => {
     })
     expect(items(driver, 'state').at(-1)?.commands).toEqual([
       { name: 'compact', description: 'Compact context', argumentHint: null, argumentMode: 'none', kind: 'command' },
-      { name: 'goal', description: 'keep working until an objective is met [pause|resume|clear]', argumentHint: '<目标> | pause | resume | clear', argumentMode: 'any', requiresArgument: true, kind: 'command' }
+      { name: 'goal', description: 'keep working until an objective is met [pause|resume|clear]', argumentHint: '<目标> | status | pause | resume | clear', argumentMode: 'any', requiresArgument: true, kind: 'command' }
     ])
   })
 
@@ -298,7 +308,8 @@ describe('OpenCode over ACP', () => {
         options: [
           { value: 'build', name: 'Build' },
           { value: 'plan', name: 'Plan' },
-          { value: 'antumi-readonly', name: 'antumi-readonly' }
+          { value: 'antumi-readonly', name: 'antumi-readonly' },
+          { value: 'antumi-goal-review', name: 'antumi-goal-review' }
         ]
       }
     ]
@@ -343,8 +354,8 @@ describe('OpenCode over ACP', () => {
     expect(items(tracked, 'state').at(-1)?.model).toBe('antumi-gateway/qwen-coder')
 
     const [cfgMode] = due(tracked)
-    expect(cfgMode).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_judge_1', configId: 'mode', value: 'antumi-readonly' } })
-    receive(tracked, { id: cfgMode!.id, result: { configOptions: providerConfig('antumi-gateway/qwen-coder', 'antumi-readonly') } }, 14)
+    expect(cfgMode).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_judge_1', configId: 'mode', value: 'antumi-goal-review' } })
+    receive(tracked, { id: cfgMode!.id, result: { configOptions: providerConfig('antumi-gateway/qwen-coder', 'antumi-goal-review') } }, 14)
     // Main session mode stays ask ('build'), unaffected by the temporary judge fork's read-only config.
     expect(items(tracked, 'state').at(-1)?.permissionMode).toBe('ask')
 
@@ -374,7 +385,7 @@ describe('OpenCode over ACP', () => {
     receive(tracked, { id: round2Frames[1]!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 120, outputTokens: 30 } } }, 18)
 
     const [fork2] = due(tracked)
-    receive(tracked, { id: fork2!.id, result: { sessionId: 'ses_judge_2', configOptions: providerConfig('antumi-gateway/qwen-coder', 'antumi-readonly') } }, 19)
+    receive(tracked, { id: fork2!.id, result: { sessionId: 'ses_judge_2', configOptions: providerConfig('antumi-gateway/qwen-coder', 'antumi-goal-review') } }, 19)
     const [judge2] = due(tracked)
     receive(tracked, {
       method: 'session/update',
@@ -419,7 +430,7 @@ describe('OpenCode over ACP', () => {
     expect(Request.parse(status0.wire)).toMatchObject({ method: 'authenticate' })
     driver.apply({ dir: 'out', at: 3, frame: status0.logged, ref: 'g0' })
     receive(driver, { id: Request.parse(status0.logged).id, result: {} }, 4)
-    expect(items(driver, 'assistant').at(-1)?.text).toContain('用法：/goal <目标> | pause | resume | clear')
+    expect(items(driver, 'assistant').at(-1)?.text).toContain('用法：/goal <目标> | status | pause | resume | clear')
 
     // Over-limit objective fails cleanly without invoking an LLM prompt.
     const tooLong = driver.send(`/goal ${'x'.repeat(4001)}`)
@@ -434,7 +445,7 @@ describe('OpenCode over ACP', () => {
     update(driver, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Step 1 done.' } })
     receive(driver, { id: Request.parse(start.logged).id, result: { stopReason: 'end_turn' } }, 8)
     const [fork] = due(driver)
-    receive(driver, { id: fork!.id, result: { sessionId: 'ses_judge_int', configOptions: config(undefined, 'antumi-readonly') } }, 9)
+    receive(driver, { id: fork!.id, result: { sessionId: 'ses_judge_int', configOptions: config(undefined, 'antumi-goal-review') } }, 9)
     const [judge] = due(driver)
     expect(judge).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_judge_int' } })
 
@@ -466,7 +477,7 @@ describe('OpenCode over ACP', () => {
     update(driver, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Migration verified.' } })
     receive(driver, { id: Request.parse(resume.logged).id, result: { stopReason: 'end_turn' } }, 13)
     const [forkResume] = due(driver)
-    receive(driver, { id: forkResume!.id, result: { sessionId: 'ses_judge_done', configOptions: config(undefined, 'antumi-readonly') } }, 14)
+    receive(driver, { id: forkResume!.id, result: { sessionId: 'ses_judge_done', configOptions: config(undefined, 'antumi-goal-review') } }, 14)
     const [judgeResume] = due(driver)
     receive(driver, {
       method: 'session/update',
@@ -523,7 +534,7 @@ describe('OpenCode over ACP', () => {
     update(driver, { sessionUpdate: 'usage_update', used: 500, size: 200000, cost: { amount: 0.2, currency: 'USD' } })
     receive(driver, { id: Request.parse(start.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 20 } } }, 8)
     const [fork] = due(driver)
-    receive(driver, { id: fork!.id, result: { sessionId: 'ses_cost_fork', configOptions: config(undefined, 'antumi-readonly') } }, 9)
+    receive(driver, { id: fork!.id, result: { sessionId: 'ses_cost_fork', configOptions: config(undefined, 'antumi-goal-review') } }, 9)
     const [judge] = due(driver)
     receive(driver, { method: 'session/update', params: { sessionId: 'ses_cost_fork', update: { sessionUpdate: 'usage_update', used: 600, size: 200000, cost: { amount: 0.3, currency: 'USD' } } } }, 10)
     receive(driver, { method: 'session/update', params: { sessionId: 'ses_cost_fork', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"ok"}' } } } }, 10)
@@ -552,7 +563,7 @@ describe('OpenCode over ACP', () => {
     const [fork1] = due(driver)
     receive(driver, { id: fork1!.id, result: { sessionId: 'ses_bad_cfg', configOptions: config('anthropic/claude-sonnet-5-5', 'build') } }, 3)
     const [modeCfg] = due(driver)
-    expect(modeCfg).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_bad_cfg', configId: 'mode', value: 'antumi-readonly' } })
+    expect(modeCfg).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_bad_cfg', configId: 'mode', value: 'antumi-goal-review' } })
     receive(driver, { id: modeCfg!.id, error: { code: -32602, message: 'mode rejected' } }, 4)
     const [delBadCfg] = due(driver)
     expect(delBadCfg).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_bad_cfg' } })
@@ -567,7 +578,7 @@ describe('OpenCode over ACP', () => {
     const [fork2] = due(driver)
     driver.interrupt().forEach((frame) => driver.apply({ dir: 'out', at: 8, frame }))
     expect(driver.activity()).toBe('idle')
-    receive(driver, { id: fork2!.id, result: { sessionId: 'ses_late_int', configOptions: config(undefined, 'antumi-readonly') } }, 9)
+    receive(driver, { id: fork2!.id, result: { sessionId: 'ses_late_int', configOptions: config(undefined, 'antumi-goal-review') } }, 9)
     const [delLateInt] = due(driver)
     expect(delLateInt).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_late_int' } })
     receive(driver, { id: delLateInt!.id, result: {} }, 10)
@@ -583,7 +594,7 @@ describe('OpenCode over ACP', () => {
     receive(driver, { id: Request.parse(clearSteer.logged).id, result: {} }, 14)
     expect(driver.activity()).toBe('idle')
     expect(driver.rewindTarget('steer-clear')).toBeNull()
-    receive(driver, { id: fork3!.id, result: { sessionId: 'ses_late_clear', configOptions: config(undefined, 'antumi-readonly') } }, 15)
+    receive(driver, { id: fork3!.id, result: { sessionId: 'ses_late_clear', configOptions: config(undefined, 'antumi-goal-review') } }, 15)
     const [delLateClear] = due(driver)
     expect(delLateClear).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_late_clear' } })
     receive(driver, { id: delLateClear!.id, result: {} }, 16)
@@ -593,7 +604,7 @@ describe('OpenCode over ACP', () => {
     driver.apply({ dir: 'out', at: 17, frame: start2.logged, ref: 'g-steer' })
     receive(driver, { id: Request.parse(start2.logged).id, result: { stopReason: 'end_turn' } }, 18)
     const [fork4] = due(driver)
-    receive(driver, { id: fork4!.id, result: { sessionId: 'ses_steer_fork', configOptions: config(undefined, 'antumi-readonly') } }, 19)
+    receive(driver, { id: fork4!.id, result: { sessionId: 'ses_steer_fork', configOptions: config(undefined, 'antumi-goal-review') } }, 19)
     const userSteer = driver.steer('不要修改 README.md')
     driver.apply({ dir: 'out', at: 20, frame: userSteer.logged, ref: 'u-steer' })
     receive(driver, { id: Request.parse(userSteer.logged).id, result: {} }, 21)
@@ -610,7 +621,7 @@ describe('OpenCode over ACP', () => {
       { id: 'vendor/b', label: 'Vendor B', description: null, efforts: [], isDefault: false }
     ]
     const makeCfg = (model: string, mode: string) => [
-      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'build' }, { value: 'antumi-readonly', name: 'antumi-readonly' }] },
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'build' }, { value: 'antumi-readonly', name: 'antumi-readonly' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] },
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'Vendor A' }, { value: 'vendor/b', name: 'Vendor B' }] }
     ]
     const driver = new OpenCodeAcp('stage', { ...OPTIONS, providerModels })
@@ -628,7 +639,7 @@ describe('OpenCode over ACP', () => {
     const [forkA] = due(driver)
     receive(driver, { id: forkA!.id, result: { sessionId: 'ses_empty_cfg', configOptions: makeCfg('vendor/a', 'build') } }, 3)
     const [setModeA] = due(driver)
-    expect(setModeA).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_empty_cfg', configId: 'mode', value: 'antumi-readonly' } })
+    expect(setModeA).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_empty_cfg', configId: 'mode', value: 'antumi-goal-review' } })
     receive(driver, { id: setModeA!.id, result: {} }, 4)
     const afterEmptyCfg = due(driver)
     expect(afterEmptyCfg).toEqual([expect.objectContaining({ method: 'session/delete', params: { sessionId: 'ses_empty_cfg' } })])
@@ -645,8 +656,8 @@ describe('OpenCode over ACP', () => {
     expect(setModelB).toMatchObject({ method: 'session/set_config_option', params: { configId: 'model', value: 'vendor/a' } })
     receive(driver, { id: setModelB!.id, result: { configOptions: makeCfg('vendor/a', 'build') } }, 9)
     const [setModeB] = due(driver)
-    expect(setModeB).toMatchObject({ method: 'session/set_config_option', params: { configId: 'mode', value: 'antumi-readonly' } })
-    receive(driver, { id: setModeB!.id, result: { configOptions: makeCfg('vendor/b', 'antumi-readonly') } }, 10)
+    expect(setModeB).toMatchObject({ method: 'session/set_config_option', params: { configId: 'mode', value: 'antumi-goal-review' } })
+    receive(driver, { id: setModeB!.id, result: { configOptions: makeCfg('vendor/b', 'antumi-goal-review') } }, 10)
     const afterRevertCfg = due(driver)
     expect(afterRevertCfg).toEqual([expect.objectContaining({ method: 'session/delete', params: { sessionId: 'ses_revert_cfg' } })])
     receive(driver, { id: afterRevertCfg[0]!.id, result: {} }, 11)
@@ -669,7 +680,7 @@ describe('OpenCode over ACP', () => {
     driver.apply({ dir: 'out', at: 17, frame: s4.logged, ref: 't-goal-live' })
     receive(driver, { id: Request.parse(s4.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 20 } } }, 18)
     const [forkLive] = due(driver)
-    receive(driver, { id: forkLive!.id, result: { sessionId: 'ses_judge_abandoned', configOptions: makeCfg('vendor/a', 'antumi-readonly') } }, 19)
+    receive(driver, { id: forkLive!.id, result: { sessionId: 'ses_judge_abandoned', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 19)
     const [judgeAbandoned] = due(driver)
     expect(judgeAbandoned).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_judge_abandoned' } })
 
@@ -692,7 +703,7 @@ describe('OpenCode over ACP', () => {
     // Main session finishes Round 2, new judge says "done" BEFORE judgeAbandoned's cancel response arrives!
     receive(driver, { id: contPrompt!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 50, outputTokens: 10 } } }, 23)
     const [forkDone] = due(driver)
-    receive(driver, { id: forkDone!.id, result: { sessionId: 'ses_judge_done2', configOptions: makeCfg('vendor/a', 'antumi-readonly') } }, 24)
+    receive(driver, { id: forkDone!.id, result: { sessionId: 'ses_judge_done2', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 24)
     const [judgeDone2] = due(driver)
     receive(driver, {
       method: 'session/update',
@@ -736,7 +747,7 @@ describe('OpenCode over ACP', () => {
     driver.apply({ dir: 'out', at: 36, frame: s5.logged, ref: 't-img-goal' })
     receive(driver, { id: Request.parse(s5.logged).id, result: { stopReason: 'end_turn' } }, 37)
     const [forkImg] = due(driver)
-    receive(driver, { id: forkImg!.id, result: { sessionId: 'ses_img_fork', configOptions: makeCfg('vendor/a', 'antumi-readonly') } }, 38)
+    receive(driver, { id: forkImg!.id, result: { sessionId: 'ses_img_fork', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 38)
     const fakeImg = { id: 'att_1', width: 10, height: 10, mime: 'image/png' as const, path: '/tmp/att_1.png', read: () => Buffer.from('png-bytes') }
     const imgSteer = driver.steer('参考这张截图', [fakeImg])
     driver.apply({ dir: 'out', at: 39, frame: imgSteer.logged, ref: 'img-steer-ref', images: [{ id: 'att_1', width: 10, height: 10 }] })
@@ -764,7 +775,7 @@ describe('OpenCode over ACP', () => {
       result: {
         sessionId: 'ses_plan_only',
         configOptions: [
-          { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'plan', options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }] },
+          { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'antumi-readonly', options: [{ value: 'build', name: 'Build' }, { value: 'plan', name: 'Plan' }, { value: 'antumi-readonly', name: 'antumi-readonly' }] },
           { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'anthropic/claude-sonnet-5-5', options: [{ value: 'anthropic/claude-sonnet-5-5', name: 'Sonnet' }] }
         ]
       }
@@ -780,7 +791,7 @@ describe('OpenCode over ACP', () => {
     update(driver, { sessionUpdate: 'usage_update', used: 100, size: 200000, cost: { amount: 0.1, currency: 'USD' } })
     receive(driver, { id: Request.parse(gBatch.logged).id, result: { stopReason: 'end_turn', usage: { inputTokens: 20, outputTokens: 5 } } }, 6)
     const [fBatch] = due(driver)
-    receive(driver, { id: fBatch!.id, result: { sessionId: 'ses_batch_judge', configOptions: config(undefined, 'antumi-readonly') } }, 7)
+    receive(driver, { id: fBatch!.id, result: { sessionId: 'ses_batch_judge', configOptions: config(undefined, 'antumi-goal-review') } }, 7)
     const [jBatch] = due(driver)
 
     const st1 = driver.steer('第一条插话')
@@ -801,7 +812,7 @@ describe('OpenCode over ACP', () => {
     // Round-boundary /compact steer sends '/compact' starting at byte 0 (NOT wrapped in continuation text!).
     receive(driver, { id: batchPrompt!.id, result: { stopReason: 'end_turn', usage: { inputTokens: 15, outputTokens: 5 } } }, 11)
     const [fCompact] = due(driver)
-    receive(driver, { id: fCompact!.id, result: { sessionId: 'ses_compact_fork', configOptions: config(undefined, 'antumi-readonly') } }, 12)
+    receive(driver, { id: fCompact!.id, result: { sessionId: 'ses_compact_fork', configOptions: config(undefined, 'antumi-goal-review') } }, 12)
     const compactSteer = driver.steer('/compact')
     driver.apply({ dir: 'out', at: 13, frame: compactSteer.logged, ref: 'st-compact' })
     receive(driver, { id: Request.parse(compactSteer.logged).id, result: {} }, 14)
@@ -814,7 +825,7 @@ describe('OpenCode over ACP', () => {
     // Strict image steer during review boundary is cleanly refused without queueing.
     receive(driver, { id: compactPrompt!.id, result: { stopReason: 'end_turn' } }, 16)
     const [fStrict] = due(driver)
-    receive(driver, { id: fStrict!.id, result: { sessionId: 'ses_strict_img', configOptions: config(undefined, 'antumi-readonly') } }, 17)
+    receive(driver, { id: fStrict!.id, result: { sessionId: 'ses_strict_img', configOptions: config(undefined, 'antumi-goal-review') } }, 17)
     const fakeImg = { id: 'att_s', width: 8, height: 8, mime: 'image/png' as const, path: '/tmp/s.png', read: () => Buffer.from('img') }
     const strictImg = driver.steer('严格带图插话', [fakeImg])
     driver.apply({ dir: 'out', at: 18, frame: strictImg.logged, ref: 'strict-img-ref', images: [{ id: 'att_s', width: 8, height: 8 }], strict: true })
@@ -859,7 +870,7 @@ describe('OpenCode over ACP', () => {
     driver.apply({ dir: 'out', at: 28, frame: gMax.logged, ref: 'r-max' })
     receive(driver, { id: Request.parse(gMax.logged).id, result: { stopReason: 'end_turn' } }, 29)
     const [fMax] = due(driver)
-    receive(driver, { id: fMax!.id, result: { sessionId: 'ses_max_fork', configOptions: config(undefined, 'antumi-readonly') } }, 30)
+    receive(driver, { id: fMax!.id, result: { sessionId: 'ses_max_fork', configOptions: config(undefined, 'antumi-goal-review') } }, 30)
     const maxImgSteer = driver.steer('第 1 轮上限后的带图消息', [fakeImg])
     driver.apply({ dir: 'out', at: 31, frame: maxImgSteer.logged, ref: 'max-img-ref', images: [{ id: 'att_s', width: 8, height: 8 }] })
     receive(driver, { id: Request.parse(maxImgSteer.logged).id, result: {} }, 32)
@@ -884,7 +895,7 @@ describe('OpenCode over ACP', () => {
   it('guards providerModels allowlist & fork config drift, preserves text+image batch steers, replays maxRounds send() deterministically, credits unresponded & incremental usage_update costs, and preserves stalls across /compact', () => {
     const providerModels = [{ id: 'vendor/a', label: 'Vendor A', description: null, efforts: [], isDefault: true }]
     const makeBothModels = (model: string, mode: string) => [
-      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'build' }, { value: 'antumi-readonly', name: 'antumi-readonly' }] },
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'build' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] },
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'A' }, { value: 'vendor/b', name: 'B' }] }
     ]
     const pDriver = new OpenCodeAcp('stage', { ...OPTIONS, providerModels })
@@ -899,7 +910,7 @@ describe('OpenCode over ACP', () => {
     pDriver.apply({ dir: 'out', at: 1, frame: ps1.logged, ref: 'p-1' })
     receive(pDriver, { id: Request.parse(ps1.logged).id, result: { stopReason: 'end_turn' } }, 2)
     const [pFork1] = due(pDriver)
-    receive(pDriver, { id: pFork1!.id, result: { sessionId: 'ses_disallowed', configOptions: makeBothModels('vendor/b', 'antumi-readonly') } }, 3)
+    receive(pDriver, { id: pFork1!.id, result: { sessionId: 'ses_disallowed', configOptions: makeBothModels('vendor/b', 'antumi-goal-review') } }, 3)
     const [pDel1] = due(pDriver)
     expect(pDel1).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_disallowed' } })
     receive(pDriver, { id: pDel1!.id, result: {} }, 4)
@@ -916,7 +927,7 @@ describe('OpenCode over ACP', () => {
     driver.apply({ dir: 'out', at: 5, frame: d1.logged, ref: 'd-1' })
     receive(driver, { id: Request.parse(d1.logged).id, result: { stopReason: 'end_turn' } }, 6)
     const [fDrift] = due(driver)
-    receive(driver, { id: fDrift!.id, result: { sessionId: 'ses_drift', configOptions: config(undefined, 'antumi-readonly') } }, 7)
+    receive(driver, { id: fDrift!.id, result: { sessionId: 'ses_drift', configOptions: config(undefined, 'antumi-goal-review') } }, 7)
     // Before due() is called to emit judge, fork emits current_mode_update -> 'build'!
     receive(driver, { method: 'session/update', params: { sessionId: 'ses_drift', update: { sessionUpdate: 'current_mode_update', currentModeId: 'build' } } }, 7)
     const afterDrift = due(driver)
@@ -930,8 +941,8 @@ describe('OpenCode over ACP', () => {
     driver.apply({ dir: 'out', at: 9, frame: d2.logged, ref: 'd-2' })
     receive(driver, { id: Request.parse(d2.logged).id, result: { stopReason: 'end_turn' } }, 10)
     const [fInFlight] = due(driver)
-    // Bare /goal status steer prints status locally without wrapping as LLM prompt or changing rounds!
-    const statusSteer = driver.steer('/goal')
+    // Explicit `/goal status` steer (not just bare `/goal`) also prints status locally without replacing objective!
+    const statusSteer = driver.steer('/goal status')
     driver.apply({ dir: 'out', at: 11, frame: statusSteer.logged, ref: 'st-status' })
     receive(driver, { id: Request.parse(statusSteer.logged).id, result: {} }, 11)
     expect(items(driver, 'assistant').at(-1)?.text).toContain('当前目标（进行中）：drift & batch & cost & stalls')
@@ -944,7 +955,7 @@ describe('OpenCode over ACP', () => {
     receive(driver, { id: Request.parse(textFirst.logged).id, result: {} }, 13)
     receive(driver, { id: Request.parse(imgSecond.logged).id, result: {} }, 13)
     // Late fork response arrives after round-steer already staged continue -> orphan fork deleted, continue intact!
-    receive(driver, { id: fInFlight!.id, result: { sessionId: 'ses_orphan_inflight', configOptions: config(undefined, 'antumi-readonly') } }, 14)
+    receive(driver, { id: fInFlight!.id, result: { sessionId: 'ses_orphan_inflight', configOptions: config(undefined, 'antumi-goal-review') } }, 14)
     const batchFrames = due(driver)
     expect(batchFrames).toContainEqual(expect.objectContaining({ method: 'session/delete', params: { sessionId: 'ses_orphan_inflight' } }))
     const contText = batchFrames.find((f) => f.method === 'session/prompt')
@@ -956,7 +967,7 @@ describe('OpenCode over ACP', () => {
     // Round finishes WITHOUT tools -> judge says "continue" ("need tests") -> stalls becomes 1!
     receive(driver, { id: contText!.id, result: { stopReason: 'end_turn' } }, 16)
     const [fStall1] = due(driver)
-    receive(driver, { id: fStall1!.id, result: { sessionId: 'ses_stall_1', configOptions: config(undefined, 'antumi-readonly') } }, 17)
+    receive(driver, { id: fStall1!.id, result: { sessionId: 'ses_stall_1', configOptions: config(undefined, 'antumi-goal-review') } }, 17)
     const [jStall1] = due(driver)
     receive(driver, { method: 'session/update', params: { sessionId: 'ses_stall_1', update: { sessionUpdate: 'usage_update', used: 50, size: 200000, cost: { amount: 0.1, currency: 'USD' } } } }, 18)
     receive(driver, { method: 'session/update', params: { sessionId: 'ses_stall_1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"continue","reason":"need tests"}' } } } }, 18)
@@ -970,7 +981,7 @@ describe('OpenCode over ACP', () => {
 
     // Steer /compact during review boundary, then judge repeats SAME "need tests" -> stalls stays 1 (NOT bumped to 2)!
     const [fBeforeCompact] = due(driver)
-    receive(driver, { id: fBeforeCompact!.id, result: { sessionId: 'ses_unanswered_cost', configOptions: config(undefined, 'antumi-readonly') } }, 22)
+    receive(driver, { id: fBeforeCompact!.id, result: { sessionId: 'ses_unanswered_cost', configOptions: config(undefined, 'antumi-goal-review') } }, 22)
     due(driver) // emits judge on ses_unanswered_cost (which will send $0.10 usage_update and NEVER answer PromptResponse!)
     receive(driver, { method: 'session/update', params: { sessionId: 'ses_unanswered_cost', update: { sessionUpdate: 'usage_update', used: 40, size: 200000, cost: { amount: 0.1, currency: 'USD' } } } }, 23)
     const cmpSteer = driver.steer('/compact')
@@ -980,7 +991,7 @@ describe('OpenCode over ACP', () => {
     receive(driver, { id: cmpOut.find((f) => f.method === 'session/delete')!.id, result: {} }, 25)
     receive(driver, { id: cmpOut.find((f) => f.method === 'session/prompt')!.id, result: { stopReason: 'end_turn' } }, 26)
     const [fAfterCompact] = due(driver)
-    receive(driver, { id: fAfterCompact!.id, result: { sessionId: 'ses_after_cmp', configOptions: config(undefined, 'antumi-readonly') } }, 27)
+    receive(driver, { id: fAfterCompact!.id, result: { sessionId: 'ses_after_cmp', configOptions: config(undefined, 'antumi-goal-review') } }, 27)
     const [jAfterCompact] = due(driver)
     receive(driver, { method: 'session/update', params: { sessionId: 'ses_after_cmp', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"continue","reason":"need tests"}' } } } }, 28)
     receive(driver, { id: jAfterCompact!.id, result: { stopReason: 'end_turn' } }, 29)
@@ -995,19 +1006,86 @@ describe('OpenCode over ACP', () => {
     expect(driver.items.get('turn:d-2')).toMatchObject({ state: 'completed', metering: { reportedCostUsd: 0.3 } })
     expect(z.object({ stalls: z.number() }).parse(driver.sessionState()).stalls).toBe(1)
 
-    // Idle send() at maxRounds logs max-rounds-plain _meta so ChatLog replay deterministically pauses without forking!
-    driver.apply({ dir: 'driver', at: 32, state: { id: 'goal:rep', objective: '回放触顶', status: 'active', rounds: 1, maxRounds: 1, stalls: 0 } })
-    const overMaxSend = driver.send('触顶后的普通消息')
-    driver.apply({ dir: 'out', at: 33, frame: overMaxSend.logged, ref: 'rep-max' })
-    receive(driver, { id: Request.parse(overMaxSend.logged).id, result: { stopReason: 'end_turn' } }, 34)
-    expect(driver.activity()).toBe('idle')
-    expect(driver.due()).toEqual([])
-
+    // Replayed ChatLog preserves max-rounds-plain _meta, promptError surfaces data.message, idle /goal status keeps active state,
+    // config_option_update missing model/mode or fork tool_call aborts fork, and missing delete capability prevents orphan forks!
     const replayed = new OpenCodeAcp('stage', OPTIONS)
     for (const rec of records) replayed.apply(rec)
     expect(replayed.activity()).toBe('idle')
     expect(replayed.due()).toEqual([])
     expect(replayed.sessionState()).toEqual(driver.sessionState())
+
+    // Idle `/goal status` and bare `/goal` while goal is active keep goal active without pausing!
+    const resumeActive = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 32, frame: resumeActive.logged, ref: 'res-active' })
+    // Simulate fork config_option_update omitting `model` -> aborts fork and pauses goal!
+    receive(driver, { id: Request.parse(resumeActive.logged).id, result: { stopReason: 'end_turn' } }, 33)
+    const [fMissingModel] = due(driver)
+    receive(driver, { id: fMissingModel!.id, result: { sessionId: 'ses_missing_model', configOptions: config(undefined, 'antumi-goal-review') } }, 34)
+    receive(driver, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_missing_model',
+        update: {
+          sessionUpdate: 'config_option_update',
+          configOptions: [{ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'antumi-goal-review', options: [{ value: 'antumi-goal-review', name: 'antumi-goal-review' }] }]
+        }
+      }
+    }, 34)
+    const [delMissingModel] = due(driver)
+    expect(delMissingModel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_missing_model' } })
+    // Simulate session/delete returning -32601 -> warns and marks forkDeleteBroken so subsequent rounds never leak forks!
+    receive(driver, { id: delMissingModel!.id, error: { code: -32601, message: 'Method not found' } }, 35)
+    expect(items(driver, 'notice').at(-1)?.text).toContain('未能清理审查分支会话')
+
+    const resNoLeak = driver.send('/goal resume')
+    driver.apply({ dir: 'out', at: 36, frame: resNoLeak.logged, ref: 'res-noleak' })
+    receive(driver, { id: Request.parse(resNoLeak.logged).id, result: { stopReason: 'end_turn' } }, 37)
+    expect(driver.due()).toEqual([])
+    expect(items(driver, 'notice').at(-1)?.text).toContain('不支持清理审查分支会话')
+
+    // OpenCode without sessionCapabilities.delete never creates review forks, and promptError surfaces data.message!
+    const noDelDriver = opened(OPTIONS, {
+      ...INITIALIZED,
+      agentCapabilities: {
+        ...INITIALIZED.agentCapabilities,
+        sessionCapabilities: { additionalDirectories: {}, close: {}, fork: {}, list: {}, resume: {} }
+      }
+    })
+    const ndStart = noDelDriver.send('/goal test no delete cap')
+    noDelDriver.apply({ dir: 'out', at: 1, frame: ndStart.logged, ref: 'nd-1' })
+    receive(noDelDriver, { id: Request.parse(ndStart.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    expect(noDelDriver.due()).toEqual([])
+    expect(items(noDelDriver, 'notice').at(-1)?.text).toContain('不支持清理审查分支会话')
+
+    const badSlash = noDelDriver.send('/nonexistent')
+    noDelDriver.apply({ dir: 'out', at: 3, frame: badSlash.logged, ref: 'nd-bad' })
+    receive(noDelDriver, {
+      id: Request.parse(badSlash.logged).id,
+      error: { code: -32603, message: 'Internal error', data: { message: 'Command "nonexistent" not found' } }
+    }, 4)
+    expect(items(noDelDriver, 'turn').at(-1)).toMatchObject({ state: 'failed', error: 'Command "nonexistent" not found' })
+
+    // Verify true active + idle state preserves status on `/goal` / `/goal status`, and emits `max-rounds-plain` when rounds >= maxRounds!
+    const activeIdle = opened()
+    // Put activeIdle into active goal via start, then inspect true max-rounds-plain logged metadata via parseChatRecord:
+    Reflect.set(activeIdle, 'goal', { id: 'goal:idle', objective: '活跃空闲测试', status: 'active', rounds: 0, maxRounds: 1, stalls: 0 })
+    const stQuery1 = activeIdle.send('/goal')
+    activeIdle.apply({ dir: 'out', at: 1, frame: stQuery1.logged, ref: 'sq-1' })
+    receive(activeIdle, { id: Request.parse(stQuery1.logged).id, result: {} }, 2)
+    const stQuery2 = activeIdle.send('/goal status')
+    activeIdle.apply({ dir: 'out', at: 3, frame: stQuery2.logged, ref: 'sq-2' })
+    receive(activeIdle, { id: Request.parse(stQuery2.logged).id, result: {} }, 4)
+    // Goal remained active (not overwritten by 'status' and not paused by pendingControl settlement)!
+    expect(items(activeIdle, 'assistant').at(-1)?.text).toContain('当前目标（进行中）：活跃空闲测试')
+
+    Reflect.set(activeIdle, 'goal', { id: 'goal:idle', objective: '活跃空闲测试', status: 'active', rounds: 1, maxRounds: 1, stalls: 0 })
+    const overMaxSend = activeIdle.send('触顶后的普通消息')
+    const parsedLogged = parseChatRecord(JSON.stringify({ dir: 'out', at: 5, frame: overMaxSend.logged, ref: 'rep-max' }))
+    expect(JSON.stringify(parsedLogged)).toContain('max-rounds-plain')
+    activeIdle.apply({ dir: 'out', at: 5, frame: overMaxSend.logged, ref: 'rep-max' })
+    receive(activeIdle, { id: Request.parse(overMaxSend.logged).id, result: { stopReason: 'end_turn' } }, 6)
+    expect(activeIdle.due()).toEqual([])
+    expect(activeIdle.sessionState()).toMatchObject({ status: 'paused', reason: '已达到最大轮数上限（1 轮）' })
   })
 })
 

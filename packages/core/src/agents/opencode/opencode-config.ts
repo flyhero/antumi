@@ -16,6 +16,8 @@ export const OPENCODE_READ_ONLY_AGENT = 'antumi-readonly'
 export const OPENCODE_AUTO_AGENT = 'antumi-auto'
 // bypass: nothing is asked, whatever the user's own rules say.
 export const OPENCODE_BYPASS_AGENT = 'antumi-bypass'
+// goal-review: denies every tool (built-in and MCP alike) so /goal review forks inspect history without side effects.
+export const OPENCODE_GOAL_REVIEW_AGENT = 'antumi-goal-review'
 
 const rule = (action: string, effect: 'allow' | 'ask' | 'deny', resource = '*') => ({ action, resource, effect })
 
@@ -97,6 +99,11 @@ export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass
         description: 'Read-only: reads files and answers; edits nothing (Antumi)',
         mode: 'primary',
         permissions: [rule('edit', 'deny'), rule('shell', 'ask'), rule('external_directory', 'ask'), ...readable]
+      },
+      [OPENCODE_GOAL_REVIEW_AGENT]: {
+        description: 'Goal reviewer: judges goal completion from conversation history without calling any tools (Antumi)',
+        mode: 'primary',
+        permissions: [rule('*', 'deny')]
       },
       [OPENCODE_AUTO_AGENT]: {
         description: 'Automatic: edits and runs commands in the project; never reaches outside it (Antumi)',

@@ -20,6 +20,8 @@ export const opencodeDialect: AcpDialect = {
   authMethod: 'opencode-login',
   ownMcpOnCommand: true,
   commands: OPENCODE_CHAT_COMMANDS,
+  driverCommands: [OPENCODE_CHAT_COMMANDS.goal],
+  promptError: (detail) => detail,
   // It names an MCP tool <server>_<tool>; Antumi knows its own as antumi.<tool>, as Codex and
   // Cursor name them. Its built-in tools are left to their kind; any other keeps its own name,
   // which says more than the kind `other`.

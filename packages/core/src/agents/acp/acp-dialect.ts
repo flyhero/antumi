@@ -100,6 +100,8 @@ export interface AcpDialect {
   startNote?(options: ChatStageOptions): string | null
   // Argument metadata for slash commands whose ACP available_commands_update leaves out hints or rules.
   readonly commands?: Readonly<Record<string, Partial<Pick<ChatCommand, 'argumentHint' | 'argumentMode' | 'requiresArgument'>>>>
+  // Driver-handled slash commands kept in state.commands even when available_commands_update omits them.
+  readonly driverCommands?: readonly ChatCommand[]
   // The bridge can leave slash syntax in an ordinary prompt unexpanded.
   readonly literalSlashPrompt?: boolean
   // Antumi's own MCP server reaches the agent on its command rather than in session/new: the agent

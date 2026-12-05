@@ -1274,18 +1274,22 @@ export class AcpDriver implements ChatDriver {
     if (update.sessionUpdate === 'available_commands_update') {
       // The extension's mode command is Antumi's to send: picked by hand, the mode would change behind the chat's back.
       const own = (name: string) => CHAT_PERMISSION_MODES.some((mode) => { const value = this.dialect.modes[mode]; return value !== undefined && Boolean(this.dialect.modeCommand?.(value).startsWith(`/${name} `)) })
+      const listed = (update.availableCommands ?? []).filter((command) => !own(command.name)).map((command) => {
+        const meta = this.dialect.commands?.[command.name]
+        return {
+          name: command.name,
+          description: command.description,
+          argumentHint: command.input?.hint ?? meta?.argumentHint ?? null,
+          ...(meta?.argumentMode ? { argumentMode: meta.argumentMode } : {}),
+          ...(meta?.requiresArgument !== undefined ? { requiresArgument: meta.requiresArgument } : {}),
+          kind: command.kind === 'skill' ? 'skill' as const : 'command' as const
+        }
+      })
+      const driverExtras = (this.dialect.driverCommands ?? [])
+        .filter((extra) => !listed.some((entry) => entry.name === extra.name))
+        .map((extra) => ({ kind: 'command' as const, ...extra }))
       this.state.set({
-        commands: (update.availableCommands ?? []).filter((command) => !own(command.name)).map((command) => {
-          const meta = this.dialect.commands?.[command.name]
-          return {
-            name: command.name,
-            description: command.description,
-            argumentHint: command.input?.hint ?? meta?.argumentHint ?? null,
-            ...(meta?.argumentMode ? { argumentMode: meta.argumentMode } : {}),
-            ...(meta?.requiresArgument !== undefined ? { requiresArgument: meta.requiresArgument } : {}),
-            kind: command.kind === 'skill' ? 'skill' : 'command'
-          }
-        })
+        commands: [...listed, ...driverExtras]
       }); return
     }
     // Compactions past are replayed too, before the session is set up.

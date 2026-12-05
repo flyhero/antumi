@@ -5,7 +5,7 @@ import type { ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions } from '
 import { ACP_LITERAL_PROMPT } from '../acp/acp-dialect'
 import { AcpConfigs, valuesOf } from '../acp/acp-schema'
 import { AcpDriver } from '../acp/acp-driver'
-import { OPENCODE_READ_ONLY_AGENT } from './opencode-config'
+import { OPENCODE_GOAL_REVIEW_AGENT } from './opencode-config'
 import { opencodeDialect } from './opencode-dialect'
 import {
   GOAL_USAGE,
@@ -106,7 +106,7 @@ function isContextOverflowError(message: string): boolean {
 
 function isMissingSessionError(error: { code: number; message: string }): boolean {
   if (error.code === JSONRPC_METHOD_NOT_FOUND) return false
-  return /(?:session|fork).*not\s*found|unknown\s*session|does\s*not\s*exist/i.test(error.message)
+  return /(?:session|fork)[\s\S]*(?:not\s*found|does\s*not\s*exist)|unknown\s*session/i.test(error.message)
 }
 
 function isNativeOpenCodeSlashCommand(text: string, literal: boolean): boolean {
@@ -120,6 +120,7 @@ export class OpenCodeAcp extends AcpDriver {
   private roundUsedTools = false
   private currentPromptIsNativeSlash = false
   private preserveStallsNextReview = false
+  private forkDeleteBroken = false
   private goalSeq = 0
   private readonly cleanupForks = new Map<string, { forkSessionId: string; attempts: number }>()
   private readonly abandonedJudges = new Map<string, { forkSessionId: string; turnRef: string | null }>()
@@ -129,6 +130,7 @@ export class OpenCodeAcp extends AcpDriver {
     super(opencodeDialect, stageId, options)
   }
 
+  // Implements ChatDriver.sessionState so core persists goal state across stage restarts.
   sessionState(): unknown {
     if (!this.goal) return undefined
     return this.goal.status === 'active'
@@ -151,6 +153,7 @@ export class OpenCodeAcp extends AcpDriver {
       this.pendingControl = null
       this.currentPromptIsNativeSlash = false
       this.preserveStallsNextReview = false
+      this.forkDeleteBroken = false
       this.cleanupForks.clear()
       for (const abandoned of this.abandonedJudges.values()) {
         this.unpinSettledTurn(abandoned.turnRef)
@@ -298,6 +301,7 @@ export class OpenCodeAcp extends AcpDriver {
       return super.steer(text, images, references, literalSlashPrompt)
     }
 
+    // In-turn local /goal control rides on ACP steering; pre-2.3 OpenCode without steering requires stopping the turn first.
     const spec = this.activeSteerSpec()
     if (!spec) throw new Rejection('chat-no-steer', 'OpenCode ACP 不支持向正在执行的回合追加消息')
     if (!this.canSteer() || !this.sessionId) throw new Rejection('chat-no-steer', '没有可以追加消息的回合')
@@ -623,16 +627,36 @@ export class OpenCodeAcp extends AcpDriver {
     if ((step?.phase === 'configure-fork' || step?.phase === 'judge') && step.forkSessionId === sessionId) {
       const drift = ForeignConfigDriftUpdate.safeParse(update)
       if (drift.success) {
+        if (drift.data.sessionUpdate === 'tool_call') {
+          this.retireActiveReviewFork()
+          this.pauseAndFinishGoal('warning', '目标已暂停：审查分支尝试调用工具已被拦截，可发送 /goal resume 继续', at)
+          return
+        }
         const pendingModeChange = step.phase === 'configure-fork' && step.pendingConfigs.some((cfg) => cfg.configId === 'mode')
         const pendingModelChange = step.phase === 'configure-fork' && step.pendingConfigs.some((cfg) => cfg.configId === 'model')
-        const updatedMode = drift.data.currentModeId ?? drift.data.configOptions?.find((entry) => entry.category === 'mode')?.currentValue
-        const updatedModel = drift.data.configOptions?.find((entry) => entry.category === 'model')?.currentValue
-        const modeDrifted = updatedMode !== undefined && !pendingModeChange && updatedMode !== step.requiredMode
-        const modelDrifted = updatedModel !== undefined && !pendingModelChange && updatedModel !== step.requiredModel
-        if (modeDrifted || modelDrifted) {
-          this.retireActiveReviewFork()
-          this.pauseAndFinishGoal('warning', '目标已暂停：审查分支配置发生意外变更，可发送 /goal resume 继续', at)
-          return
+        if (drift.data.sessionUpdate === 'current_mode_update') {
+          if (!pendingModeChange && (!drift.data.currentModeId || drift.data.currentModeId !== step.requiredMode)) {
+            this.retireActiveReviewFork()
+            this.pauseAndFinishGoal('warning', '目标已暂停：审查分支配置发生意外变更，可发送 /goal resume 继续', at)
+            return
+          }
+        } else if (drift.data.sessionUpdate === 'config_option_update') {
+          const opts = drift.data.configOptions
+          const updatedMode = opts?.find((entry) => entry.category === 'mode')?.currentValue
+          const updatedModel = opts?.find((entry) => entry.category === 'model')?.currentValue
+          const modeDrifted = !pendingModeChange && (!opts || !updatedMode || updatedMode !== step.requiredMode)
+          const modelDrifted = step.requiredModel !== null && !pendingModelChange && (!opts || !updatedModel || updatedModel !== step.requiredModel)
+          const providerDisallowed = Boolean(
+            !pendingModelChange &&
+            updatedModel &&
+            this.stageOptions.providerModels &&
+            !this.stageOptions.providerModels.some((entry) => entry.id === updatedModel)
+          )
+          if (modeDrifted || modelDrifted || providerDisallowed) {
+            this.retireActiveReviewFork()
+            this.pauseAndFinishGoal('warning', '目标已暂停：审查分支配置发生意外变更，可发送 /goal resume 继续', at)
+            return
+          }
         }
       }
     }
@@ -683,11 +707,8 @@ export class OpenCodeAcp extends AcpDriver {
       const control = this.pendingControl
       this.pendingControl = null
       if (control.reply) this.appendAssistantText(control.reply, at)
-      if (control.state !== outcome.state || control.error !== outcome.error) {
-        this.finishOpenTurn(control.state, control.error, at)
-        return true
-      }
-      return false
+      this.finishOpenTurn(control.state, control.error, at)
+      return true
     }
 
     const wasNativeSlash = this.currentPromptIsNativeSlash
@@ -723,11 +744,14 @@ export class OpenCodeAcp extends AcpDriver {
       this.goal = { ...this.goal, rounds: this.goal.rounds + 1 }
     }
 
-    if (!this.supportsSessionFork) {
+    if (!this.supportsSessionFork || !this.supportsSessionDelete || this.forkDeleteBroken) {
       this.preserveStallsNextReview = false
-      this.goal = { ...this.goal, status: 'paused', reason: '当前 OpenCode 环境不支持分支会话审查' }
+      const reason = !this.supportsSessionFork
+        ? '当前 OpenCode 环境不支持分支会话审查'
+        : '当前 OpenCode 环境不支持清理审查分支会话'
+      this.goal = { ...this.goal, status: 'paused', reason }
       this.clearGoalActivity()
-      this.items.notice('info', '当前 OpenCode 版本不支持分支会话审查，已完成本轮执行并暂停目标；可发送 /goal resume 继续下一轮', at)
+      this.items.notice('info', `${reason}，已完成本轮执行并暂停目标；可发送 /goal resume 继续下一轮`, at)
       return false
     }
 
@@ -746,15 +770,18 @@ export class OpenCodeAcp extends AcpDriver {
     if (id.startsWith(`${INTERNAL_PREFIX}delete-`)) {
       const entry = this.cleanupForks.get(id)
       this.cleanupForks.delete(id)
-      if (
-        entry &&
-        frame.error &&
-        frame.error.code !== JSONRPC_METHOD_NOT_FOUND &&
-        !isMissingSessionError(frame.error) &&
-        entry.attempts < 2
-      ) {
-        this.enqueueForkDelete(entry.forkSessionId, entry.attempts + 1)
+      if (!entry) return
+      if (!frame.error || isMissingSessionError(frame.error)) {
+        this.releaseForkCostIfIdle(entry.forkSessionId)
+        return
       }
+      if (frame.error.code !== JSONRPC_METHOD_NOT_FOUND && entry.attempts < 2) {
+        this.enqueueForkDelete(entry.forkSessionId, entry.attempts + 1)
+        return
+      }
+      this.forkDeleteBroken = true
+      this.releaseForkCostIfIdle(entry.forkSessionId)
+      this.items.notice('warning', `未能清理审查分支会话（${entry.forkSessionId}）：${frame.error.message}，后续将暂停分支自动审查`, at)
       return
     }
 
@@ -763,6 +790,7 @@ export class OpenCodeAcp extends AcpDriver {
       this.abandonedJudges.delete(id)
       this.attributeTurnUsage(abandoned.turnRef, frame.result, null, at)
       this.unpinSettledTurn(abandoned.turnRef)
+      this.releaseForkCostIfIdle(abandoned.forkSessionId)
       return
     }
 
@@ -788,12 +816,15 @@ export class OpenCodeAcp extends AcpDriver {
 
       const parsedConfigs = ForkConfigsOnly.safeParse(frame.result ?? {})
       const configs = parsedConfigs.success ? parsedConfigs.data.configOptions : []
-      // Require Antumi's dedicated strictly read-only agent (plan mode in OpenCode allows writing plan files).
+      // Require Antumi's dedicated no-tools goal reviewer agent so neither built-in nor MCP tools can execute in review forks.
       const forkMode = configs.find((entry) => entry.category === 'mode')
-      const supportsReadOnly = Boolean(forkMode && (forkMode.currentValue === OPENCODE_READ_ONLY_AGENT || valuesOf(forkMode).some((opt) => opt.value === OPENCODE_READ_ONLY_AGENT)))
-      if (!forkMode || !supportsReadOnly) {
+      const supportsGoalReview = Boolean(
+        forkMode &&
+        (forkMode.currentValue === OPENCODE_GOAL_REVIEW_AGENT || valuesOf(forkMode).some((opt) => opt.value === OPENCODE_GOAL_REVIEW_AGENT))
+      )
+      if (!forkMode || !supportsGoalReview) {
         this.enqueueForkDelete(forkSessionId)
-        this.pauseAndFinishGoal('warning', '目标已暂停：无法将审查分支切换为严格只读模式，可发送 /goal resume 继续', at)
+        this.pauseAndFinishGoal('warning', '目标已暂停：无法将审查分支切换为无工具只读审查模式，可发送 /goal resume 继续', at)
         return
       }
 
@@ -826,8 +857,8 @@ export class OpenCodeAcp extends AcpDriver {
       if (wantedModel && forkModel && forkModel.currentValue !== wantedModel) {
         pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: forkModel.id, value: wantedModel })
       }
-      if (forkMode.currentValue !== OPENCODE_READ_ONLY_AGENT) {
-        pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: forkMode.id, value: OPENCODE_READ_ONLY_AGENT })
+      if (forkMode.currentValue !== OPENCODE_GOAL_REVIEW_AGENT) {
+        pendingConfigs.push({ requestId: this.nextInternalId('cfg'), configId: forkMode.id, value: OPENCODE_GOAL_REVIEW_AGENT })
       }
 
       if (pendingConfigs.length > 0) {
@@ -835,7 +866,7 @@ export class OpenCodeAcp extends AcpDriver {
           phase: 'configure-fork',
           forkSessionId,
           attempt: step.attempt,
-          requiredMode: OPENCODE_READ_ONLY_AGENT,
+          requiredMode: OPENCODE_GOAL_REVIEW_AGENT,
           requiredModel: wantedModel,
           pendingConfigs
         }
@@ -845,7 +876,7 @@ export class OpenCodeAcp extends AcpDriver {
           requestId: this.nextInternalId('judge'),
           forkSessionId,
           attempt: step.attempt,
-          requiredMode: OPENCODE_READ_ONLY_AGENT,
+          requiredMode: OPENCODE_GOAL_REVIEW_AGENT,
           requiredModel: wantedModel,
           text: ''
         }
@@ -929,7 +960,7 @@ export class OpenCodeAcp extends AcpDriver {
 
       const verdict = parseGoalVerdict(step.text)
       if (!verdict) {
-        if (step.attempt === 1) {
+        if (step.attempt === 1 && this.supportsSessionFork && this.supportsSessionDelete && !this.forkDeleteBroken) {
           this.goalStep = { phase: 'fork', requestId: this.nextInternalId('fork'), attempt: 2 }
           return
         }
@@ -1002,6 +1033,19 @@ export class OpenCodeAcp extends AcpDriver {
       this.unpinSettledTurn(evicted?.turnRef ?? null)
     }
     this.forkCosts.set(forkSessionId, { turnRef, accountedUsd: 0 })
+  }
+
+  private releaseForkCostIfIdle(forkSessionId: string): void {
+    const tracked = this.forkCosts.get(forkSessionId)
+    if (!tracked) return
+    for (const entry of this.cleanupForks.values()) {
+      if (entry.forkSessionId === forkSessionId) return
+    }
+    for (const entry of this.abandonedJudges.values()) {
+      if (entry.forkSessionId === forkSessionId) return
+    }
+    this.forkCosts.delete(forkSessionId)
+    this.unpinSettledTurn(tracked.turnRef)
   }
 
   private abandonActiveJudge(step: Extract<GoalStep, { phase: 'judge' }>, sendCancelFrame: boolean): void {

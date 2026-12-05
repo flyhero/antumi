@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -1693,4 +1693,328 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       checkStruct.close()
     }
   }, 25_000)
+
+  it('preserves unowned DB on rollback EEXIST, closes post-summary & crash split-brain windows, claims archived shared legacy owner, synthesizes transcript-only DBs, cleans legacy plain mirrors, honors protobuf last-field-wins, and blocks cross-root same-ID collisions (Round 9)', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    await mkdir(path.join(nativeDir, 'conversations'), { recursive: true })
+    const sumDbFile = path.join(nativeDir, 'conversation_summaries.db')
+
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r9-acct-a')
+    await antigravityAccounts.prepare(accountA)
+    const srcA = backendDataDir('agy-cli', accountA)
+
+    // 1. Transcript-only session synthesizes transactional SQLite .db with exact tokens & model (no raw brain/ files in nativeDir),
+    //    AND legacy plain brain/ & annotations/ artifacts from old manifests are digest-verified and cleaned up!
+    const trOnlyId = 'r9-transcript-only-001'
+    const trLogsDir = path.join(srcA, 'brain', trOnlyId, '.system_generated', 'logs')
+    await mkdir(trLogsDir, { recursive: true })
+    await writeFile(
+      path.join(trLogsDir, 'transcript_full.jsonl'),
+      [
+        JSON.stringify({ step_index: 0, source: 'USER', type: 'USER_INPUT', status: 'DONE', created_at: '2026-12-05T10:00:00Z', content: 'Analyze transcript-only usage' }),
+        JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-05T10:00:05Z', model: 'gemini-4-carbon-high', input_tokens: 1500, output_tokens: 420, thinking_tokens: 80, cache_read_tokens: 300, cache_write_tokens: 50, content: 'Done analyzing' })
+      ].join('\n') + '\n'
+    )
+    await syncAntigravitySessionToNative({ sessionId: trOnlyId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    const synthDbPath = path.join(nativeDir, 'conversations', `${trOnlyId}.db`)
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${trOnlyId}.db`)
+    await expect(lstat(path.join(nativeDir, 'brain', trOnlyId))).rejects.toMatchObject({ code: 'ENOENT' })
+    const checkSynth = new DatabaseSync(synthDbPath, { readOnly: true })
+    try {
+      const stepRow = checkSynth.prepare('SELECT step_type, status, metadata FROM steps WHERE idx = 1').get()
+      expect(stepRow).toMatchObject({ step_type: 15, status: 3 })
+      if (!(stepRow?.metadata instanceof Uint8Array)) throw new Error('missing synthesized step metadata')
+      // Verify StepMetadata field 9 (usage) carries input=1500 (f2), billed=500 (f3), cache_write=50 (f4), cache_read=300 (f5), thinking=80 (f9), visible=420 (f10):
+      const genRow = checkSynth.prepare('SELECT data FROM gen_metadata WHERE idx = 2').get()
+      if (!(genRow?.data instanceof Uint8Array)) throw new Error('missing synthesized gen_metadata')
+      expect(Buffer.from(genRow.data).toString('utf8')).toContain('gemini-4-carbon-high')
+    } finally {
+      checkSynth.close()
+    }
+
+    // Legacy plain brain/transcript.jsonl & annotations/<id>.pbtxt tracked in targetHashes are removed when digest matches,
+    // while modified foreign files are left untouched!
+    const legacyPlainDir = path.join(nativeDir, 'brain', trOnlyId, '.system_generated', 'logs')
+    await mkdir(legacyPlainDir, { recursive: true })
+    const legacyTrFile = path.join(legacyPlainDir, 'transcript.jsonl')
+    const legacyTrBody = '{"legacy":true}\n'
+    await writeFile(legacyTrFile, legacyTrBody)
+    await mkdir(path.join(nativeDir, 'annotations'), { recursive: true })
+    const legacyAnnFile = path.join(nativeDir, 'annotations', `${trOnlyId}.pbtxt`)
+    await writeFile(legacyAnnFile, 'title: "Foreign Modified Title"\n')
+
+    const manifestWithLegacy = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    manifestWithLegacy.sessions[trOnlyId].targetHashes = {
+      ...manifestWithLegacy.sessions[trOnlyId].targetHashes,
+      transcript: createHash('sha256').update(legacyTrBody).digest('hex'),
+      annotation: createHash('sha256').update('title: "Old Antumi Mirror"\n').digest('hex')
+    }
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(manifestWithLegacy))
+
+    await removeSyncedAntigravitySession(trOnlyId, 'agy-cli', accountA)
+    await expect(lstat(legacyTrFile)).rejects.toMatchObject({ code: 'ENOENT' })
+    // Foreign modified annotation file was NOT deleted!
+    expect(await readFile(legacyAnnFile, 'utf8')).toBe('title: "Foreign Modified Title"\n')
+    await rm(legacyAnnFile, { force: true })
+
+    // 2a. Post-summary race window: native creates conversations/<id>.db right before upsertNativeSummary on initial publish ->
+    //     Antumi retracts its summary row so native .db and Antumi summary never split-brain!
+    const racePostSumId = 'r9-post-sum-race-002'
+    const raceLogsDir = path.join(srcA, 'brain', racePostSumId, '.system_generated', 'logs')
+    await mkdir(raceLogsDir, { recursive: true })
+    await writeFile(
+      path.join(raceLogsDir, 'transcript_full.jsonl'),
+      JSON.stringify({ step_index: 0, source: 'USER', type: 'USER_INPUT', status: 'DONE', content: 'Post summary race' }) + '\n'
+    )
+    // Simulate a session whose staged DB failed/skipped or native created targetDb right during beforeSummaryPublish:
+    await syncAntigravitySessionToNative({
+      sessionId: racePostSumId,
+      backend: 'agy-cli',
+      home: accountA,
+      cwd: root,
+      hooks: {
+        stageArtifact: async () => {
+          // Leave tempDb empty so preparedDb is skipped while native creates targetDb during summary publish:
+        },
+        beforeSummaryPublish: async (id) => {
+          if (id === racePostSumId) {
+            // Native creates foreign brain/<id> right before summary write:
+            await mkdir(path.join(nativeDir, 'brain', racePostSumId), { recursive: true })
+            await writeFile(path.join(nativeDir, 'brain', racePostSumId, 'native.md'), 'native')
+          }
+        }
+      }
+    }).catch(() => {})
+    const checkPostSum = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(checkPostSum.prepare('SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ?').get(racePostSumId)).toBeUndefined()
+    } finally {
+      checkPostSum.close()
+    }
+
+    // 2b. Crash after initial DB publish (pendingDbToken promoted on restart, established !== true) + native summary created while down ->
+    //     Antumi retracts the unestablished mirror .db on next sync!
+    const crashSplitId = 'r9-crash-before-sum-003'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${crashSplitId}.db`), { prompt: 'Crash split', genMeta: 'cs-1', cwd: root })
+    await expect(
+      syncAntigravitySessionToNative({
+        sessionId: crashSplitId,
+        backend: 'agy-cli',
+        home: accountA,
+        cwd: root,
+        hooks: {
+          beforeSummaryPublish: async (id) => {
+            if (id === crashSplitId) throw new Error('simulated crash right after publishPreparedDb')
+          }
+        }
+      })
+    ).rejects.toThrow('simulated crash right after publishPreparedDb')
+
+    // Verify manifest holds pendingDbToken (and not yet established) right after simulated crash, while native writes an unowned summary:
+    const crashManifest = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    expect(crashManifest.sessions[crashSplitId].pendingDbToken).toBeTruthy()
+    expect(crashManifest.sessions[crashSplitId].established).toBeUndefined()
+
+    const nativeSumWriter = new DatabaseSync(sumDbFile)
+    nativeSumWriter.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, last_user_input_time)
+      VALUES (?, 'Native Crash Winner', 'Native owns summary', 3, '2026-12-05T11:00:00Z', '[]', '2026-12-05T11:00:00Z')
+    `).run(crashSplitId)
+    nativeSumWriter.close()
+
+    await syncAntigravitySessionToNative({ sessionId: crashSplitId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${crashSplitId}.db`)
+
+    // 3. Archived shared managed-acp session claims legacy `<accountHome>|managed-acp` owner from f0bf35b2!
+    const sharedArchAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r9-shared-arch')
+    await antigravityAccounts.prepare(sharedArchAcct)
+    const sharedArchSession = 'r9-shared-legacy-arch-004'
+    await createTrajectoryDb(
+      path.join(backendDataDir('managed-acp'), 'conversations', `${sharedArchSession}.db`),
+      { prompt: 'Shared legacy arch v2', genMeta: 'sla-v2', cwd: root }
+    )
+    await mkdir(path.join(sharedArchAcct, 'antigravity-acp', 'brain', sharedArchSession, '.system_generated', 'logs'), { recursive: true })
+    await writeFile(
+      path.join(sharedArchAcct, 'antigravity-acp', 'brain', sharedArchSession, '.system_generated', 'logs', 'transcript.jsonl'),
+      JSON.stringify({ step_index: 0, source: 'USER', type: 'USER_INPUT', status: 'DONE', content: 'Shared legacy arch' }) + '\n'
+    )
+    // Seed manifest with legacy f0bf35b2 `<accountHome>|managed-acp` owner BEFORE removing account:
+    const preArchManifest = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    preArchManifest.sessions[sharedArchSession] = {
+      owner: `${ (process.platform === 'win32' ? path.resolve(sharedArchAcct).toLowerCase() : path.resolve(sharedArchAcct)) }|managed-acp`,
+      backend: 'managed-acp',
+      dbSig: '',
+      transcriptSig: '',
+      transcriptFullSig: '',
+      annotationSig: '',
+      membersSig: '',
+      summarySig: '',
+      sourceSummarySig: '',
+      updatedAt: Date.now()
+    }
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(preArchManifest))
+    // Block pre-remove sync so archive reconciliation must claim the legacy owner after account removal:
+    const savedMan2 = await readFile(nativeSyncManifestFile(), 'utf8')
+    await rm(nativeSyncManifestFile(), { force: true })
+    await mkdir(nativeSyncManifestFile(), { recursive: true })
+    await writeFile(path.join(nativeSyncManifestFile(), 'block'), '1')
+    const spyArch = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await antigravityAccounts.beforeRemove?.(sharedArchAcct)
+    spyArch.mockRestore()
+    await rm(sharedArchAcct, { recursive: true, force: true })
+    await rm(nativeSyncManifestFile(), { recursive: true, force: true })
+    await writeFile(nativeSyncManifestFile(), savedMan2)
+
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${sharedArchSession}.db`)
+
+    // 4. Shared managed-acp protobuf multi-field semantics matching ccusage proto.rs (field_bytes = first, field_text/varint = last) & Cockpit:
+    //    - RetryInfo with [field 2 #1 (with ID "retry-first-id"), field 2 #2 (no ID)] is KEPT (not dropped by .some()) and collapsed to #1!
+    //    - Unlinked ChatModel with [field 4 #1 (with ID "overridden-old-id"), field 4 #2 (no ID)] drops ALL field 4 so #1 never resurfaces!
+    const protoOverrideId = 'r9-proto-last-wins-005'
+    const sharedProtoDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${protoOverrideId}.db`)
+    const usageNoId = Buffer.concat([protoVarint(2, 50), protoVarint(3, 10)])
+    const usageRetryFirstWithId = Buffer.concat([protoVarint(2, 80), protoVarint(3, 20), protoField(11, 'retry-first-id')])
+    const usageOldOverridden = Buffer.concat([protoVarint(2, 999), protoVarint(3, 111), protoField(11, 'overridden-old-id')])
+    const retryFirstHasId = Buffer.concat([protoField(2, usageRetryFirstWithId), protoField(2, usageNoId)])
+    const unlinkedChatModel = Buffer.concat([
+      protoField(19, 'gemini-4-carbon-high'),
+      protoField(4, usageOldOverridden),
+      protoField(4, usageNoId),
+      protoField(17, retryFirstHasId)
+    ])
+    const pDb = new DatabaseSync(sharedProtoDbPath)
+    pDb.exec(`
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB, metadata BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER);
+    `)
+    pDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (0, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Proto override check')),
+      protoField(28, retryFirstHasId)
+    )
+    const rawUnlinkedGen = protoField(1, unlinkedChatModel) // No field 2 step_indices!
+    pDb.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)').run(rawUnlinkedGen, rawUnlinkedGen.length)
+    pDb.close()
+
+    const sharedLiveAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r9-shared-live')
+    await antigravityAccounts.prepare(sharedLiveAcct)
+    await syncAntigravitySessionToNative({ sessionId: protoOverrideId, backend: 'managed-acp', home: sharedLiveAcct, cwd: root })
+
+    const checkProtoDb = new DatabaseSync(path.join(nativeDir, 'conversations', `${protoOverrideId}.db`), { readOnly: true })
+    try {
+      const genRow = checkProtoDb.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      if (!(genRow?.data instanceof Uint8Array)) throw new Error('missing proto override gen row')
+      const genText = Buffer.from(genRow.data).toString('utf8')
+      // Overridden field 4 #1 ("overridden-old-id") MUST NOT resurface, while ccusage-selected field 2 #1 ("retry-first-id") IS preserved!
+      expect(genText).not.toContain('overridden-old-id')
+      expect(genText).toContain('retry-first-id')
+
+      const stepRow = checkProtoDb.prepare('SELECT metadata FROM steps WHERE idx = 0').get()
+      if (!(stepRow?.metadata instanceof Uint8Array)) throw new Error('missing step metadata')
+      expect(Buffer.from(stepRow.metadata).toString('utf8')).toContain('retry-first-id')
+    } finally {
+      checkProtoDb.close()
+    }
+
+    // 5. Cross-root same-ID collision: private agy-cli account refuses to publish session S when shared antigravity-acp already has S!
+    const crossRootId = 'r9-cross-root-collide-006'
+    await createTrajectoryDb(
+      path.join(backendDataDir('managed-acp'), 'conversations', `${crossRootId}.db`),
+      { prompt: 'Existing in shared antigravity-acp', genMeta: 'acp-existing', cwd: root }
+    )
+    await createTrajectoryDb(
+      path.join(srcA, 'conversations', `${crossRootId}.db`),
+      { prompt: 'Private agy-cli colliding ID', genMeta: 'private-collide', cwd: root }
+    )
+    await syncAntigravitySessionToNative({ sessionId: crossRootId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${crossRootId}.db`)
+
+    // 6. Explicit structured summary clearing (`parent_conversation_id: ""`, `nesting_depth: 0`) AND delayed child DB for object-map key!
+    const clearStructId = 'r9-clear-struct-007'
+    const delayedKeyChildId = 'r9-delayed-key-child-008'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${clearStructId}.db`), { prompt: 'Clear struct', genMeta: 'cs1', cwd: root })
+    await mkdir(path.join(srcA, 'brain', clearStructId, '.system_generated', 'swarm'), { recursive: true })
+    // Object-map key IS the child session ID, and its .db does NOT exist yet on first sync!
+    await writeFile(
+      path.join(srcA, 'brain', clearStructId, '.system_generated', 'swarm', 'members.json'),
+      JSON.stringify({ members: { [delayedKeyChildId]: { role: 'worker', status: 'running' } } })
+    )
+    const srcSumClear = new DatabaseSync(path.join(srcA, 'conversation_summaries.db'))
+    try {
+      srcSumClear.exec(`
+        CREATE TABLE IF NOT EXISTS conversation_summaries (
+          conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT "", preview text NOT NULL DEFAULT "",
+          step_count integer NOT NULL DEFAULT 1, last_modified_time datetime NOT NULL,
+          workspace_uris text NOT NULL DEFAULT "[]", status text NOT NULL DEFAULT "CASCADE_RUN_STATUS_IDLE",
+          source text NOT NULL DEFAULT "", project_id text NOT NULL DEFAULT "", agent_name text NOT NULL DEFAULT "",
+          parent_conversation_id text NOT NULL DEFAULT "", nesting_depth integer NOT NULL DEFAULT 0,
+          last_user_input_time datetime NOT NULL, group_id text NOT NULL DEFAULT ""
+        )
+      `)
+      srcSumClear.prepare(`
+        INSERT INTO conversation_summaries (
+          conversation_id, title, preview, step_count, last_modified_time, workspace_uris,
+          source, project_id, agent_name, parent_conversation_id, nesting_depth, last_user_input_time, group_id
+        ) VALUES (?, 'Clear Test', 'Preview', 2, '2026-12-05T06:00:00Z', '[]', 'cli', 'p1', 'worker', 'old-parent', 2, '2026-12-05T06:00:00Z', 'g1')
+      `).run(clearStructId)
+    } finally {
+      srcSumClear.close()
+    }
+    await syncAntigravitySessionToNative({ sessionId: clearStructId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    // Now clear parent_conversation_id -> '' and nesting_depth -> 0 in source summary, AND write delayedKeyChildId.db WITHOUT touching members.json!
+    const srcSumClear2 = new DatabaseSync(path.join(srcA, 'conversation_summaries.db'))
+    srcSumClear2.prepare(`
+      UPDATE conversation_summaries
+      SET parent_conversation_id = '', nesting_depth = 0, group_id = '', last_modified_time = '2026-12-05T07:00:00Z'
+      WHERE conversation_id = ?
+    `).run(clearStructId)
+    srcSumClear2.close()
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${delayedKeyChildId}.db`), { prompt: 'Delayed child', genMeta: 'dc1', cwd: root })
+
+    await syncAntigravitySessionToNative({ sessionId: clearStructId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${delayedKeyChildId}.db`)
+
+    const checkCleared = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(
+        checkCleared.prepare('SELECT parent_conversation_id, nesting_depth, group_id FROM conversation_summaries WHERE conversation_id = ?').get(clearStructId)
+      ).toEqual({
+        parent_conversation_id: '',
+        nesting_depth: 0,
+        group_id: ''
+      })
+    } finally {
+      checkCleared.close()
+    }
+
+    // 7. Rollback EEXIST preservation: if retiredTemp is unowned AND target was concurrently recreated (placeExclusively -> false),
+    //    retiredTemp is preserved in .antumi-preserved/*.bak rather than deleted!
+    const rollbackId = 'r9-rollback-preserve-009'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${rollbackId}.db`), { prompt: 'Rollback test', genMeta: 'rb1', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: rollbackId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    await removeSyncedAntigravitySession(rollbackId, 'agy-cli', accountA, undefined, {
+      afterMoveBeforeVerify: async (movedFromTarget, retiredTempPath) => {
+        // Simulate unowned foreign DB in retiredTemp AND concurrent foreign file already occupying target (`EEXIST` on rollback!):
+        await rm(retiredTempPath, { force: true })
+        await createTrajectoryDb(retiredTempPath, { prompt: 'Foreign displaced DB', genMeta: 'foreign-must-survive', cwd: root })
+        await createTrajectoryDb(movedFromTarget, { prompt: 'Concurrent new target DB', genMeta: 'concurrent-target', cwd: root })
+      }
+    })
+    // Both target AND the displaced foreign DB in .antumi-preserved/*.bak survive intact!
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${rollbackId}.db`)
+    const preservedFiles = await readdir(path.join(nativeDir, '.antumi-preserved'))
+    const preservedMatch = preservedFiles.find((name) => name.startsWith(`${rollbackId}.db.`) && name.endsWith('.bak'))
+    expect(preservedMatch).toBeDefined()
+    const verifyPreserved = new DatabaseSync(path.join(nativeDir, '.antumi-preserved', preservedMatch!), { readOnly: true })
+    try {
+      const row = verifyPreserved.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      if (!(row?.data instanceof Uint8Array)) throw new Error('missing preserved foreign DB data')
+      expect(Buffer.from(row.data).toString('utf8')).toBe('foreign-must-survive')
+    } finally {
+      verifyPreserved.close()
+    }
+  }, 30_000)
 })

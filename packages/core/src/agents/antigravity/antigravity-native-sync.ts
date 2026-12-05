@@ -77,6 +77,7 @@ const SyncedSession = z.object({
   artifactMtimes: ArtifactMtimes.optional(),
   summaryToken: z.string().optional(),
   pendingSummaryToken: z.string().optional(),
+  established: z.boolean().optional(),
   removing: z.boolean().optional(),
   updatedAt: z.number()
 })
@@ -396,6 +397,8 @@ async function resolveOwnerInfo(options: {
         alternateOwners: [
           ...new Set([
             `${canonicalPath(defaultGeminiHome())}|managed-acp`,
+            ...legacyHomes.map((h) => `${canonicalPath(h)}|managed-acp`),
+            ...legacyHomes.map((h) => `${canonicalPath(effectiveGeminiHome(h))}|managed-acp`),
             ...(home ? [`${canonicalPath(effectiveGeminiHome(home))}|managed-acp`] : [])
           ])
         ],
@@ -429,11 +432,29 @@ function privateManagedArchiveOwner(accountId: string, archivedHome?: string): O
     alternateOwners: [
       ...new Set([
         ...homes.map((h) => `${canonicalPath(h)}|managed-acp`),
+        ...homes.map((h) => `${canonicalPath(effectiveGeminiHome(h))}|managed-acp`),
         ...homes.map((h) => `managed-acp:${canonicalPath(path.join(backendDataDir('managed-acp', h), 'conversations'))}`),
         `managed-acp:archived:${accountId}`
       ])
     ],
     sharedManaged: false
+  }
+}
+
+async function sharedManagedArchiveOwner(accountId: string, archivedHome?: string): Promise<OwnerInfo> {
+  const defaultConv = path.join(backendDataDir('managed-acp'), 'conversations')
+  const resolvedDefault = await realpath(defaultConv).catch(() => defaultConv)
+  const homes = [...new Set([expectedAccountHome(accountId), ...(archivedHome ? [archivedHome] : [])])]
+  return {
+    owner: `managed-acp:${canonicalPath(resolvedDefault)}`,
+    alternateOwners: [
+      ...new Set([
+        `${canonicalPath(defaultGeminiHome())}|managed-acp`,
+        ...homes.map((h) => `${canonicalPath(h)}|managed-acp`),
+        ...homes.map((h) => `${canonicalPath(effectiveGeminiHome(h))}|managed-acp`)
+      ])
+    ],
+    sharedManaged: true
   }
 }
 
@@ -850,6 +871,15 @@ function protoLastText(data: Uint8Array, fieldNumber: number): string {
   return last
 }
 
+function protoFirstBytes(data: Uint8Array, fieldNumber: number): Uint8Array | undefined {
+  for (const entry of safeProtoFields(data)) {
+    if (entry.field === fieldNumber && entry.value instanceof Uint8Array) {
+      return entry.value
+    }
+  }
+  return undefined
+}
+
 function protoLastBytes(data: Uint8Array, fieldNumber: number): Uint8Array | undefined {
   let last: Uint8Array | undefined
   for (const entry of safeProtoFields(data)) {
@@ -890,8 +920,13 @@ function modelUsageLacksIdentity(usage: Uint8Array): boolean {
   return !hasId
 }
 
+// In ccusage (rust/adapters/antigravity/src/parser/proto.rs:145, 269-277), parse_retry_info calls field_bytes(&fields, 2)
+// which uses fields.iter().find_map(...) (selecting the FIRST field 2, unlike field_varint/field_text which use .rev()).
+// Neither Cockpit nor CC Switch reads RetryInfo (field 17 / field 28). Thus a RetryInfo is non-deduplicable in ccusage
+// iff its first field 2 lacks identity; when kept, we collapse any trailing field 2 entries to that first one.
 function retryInfoLacksIdentity(retryBytes: Uint8Array): boolean {
-  return safeProtoAllBytes(retryBytes, 2).some(modelUsageLacksIdentity)
+  const ccusageSelected = protoFirstBytes(retryBytes, 2)
+  return ccusageSelected ? modelUsageLacksIdentity(ccusageSelected) : false
 }
 
 function readProtoVarintAt(buf: Uint8Array, start: number): { value: bigint; next: number } | null {
@@ -907,24 +942,48 @@ function readProtoVarintAt(buf: Uint8Array, start: number): { value: bigint; nex
   return null
 }
 
-function encodeProtoVarint(num: number): Uint8Array {
+function encodeProtoVarint(num: number | bigint): Uint8Array {
   const bytes: number[] = []
-  let rem = Math.max(0, Math.trunc(num))
-  while (rem > 0x7f) {
-    bytes.push((rem & 0x7f) | 0x80)
-    rem = Math.floor(rem / 128)
+  let rem = typeof num === 'bigint' ? (num > 0n ? num : 0n) : BigInt(Math.max(0, Math.trunc(num)))
+  while (rem > 0x7fn) {
+    bytes.push(Number(rem & 0x7fn) | 0x80)
+    rem >>= 7n
   }
-  bytes.push(rem & 0x7f)
+  bytes.push(Number(rem & 0x7fn))
   return Uint8Array.from(bytes)
 }
 
+function encodeProtoVarintField(fieldNumber: number, value: number | bigint): Uint8Array {
+  const tag = encodeProtoVarint(BigInt(fieldNumber) * 8n)
+  const val = encodeProtoVarint(value)
+  const out = new Uint8Array(tag.length + val.length)
+  out.set(tag, 0)
+  out.set(val, tag.length)
+  return out
+}
+
 function encodeProtoBytesField(fieldNumber: number, payload: Uint8Array): Uint8Array {
-  const tag = encodeProtoVarint(fieldNumber * 8 + 2)
+  const tag = encodeProtoVarint(BigInt(fieldNumber) * 8n + 2n)
   const len = encodeProtoVarint(payload.length)
   const out = new Uint8Array(tag.length + len.length + payload.length)
   out.set(tag, 0)
   out.set(len, tag.length)
   out.set(payload, tag.length + len.length)
+  return out
+}
+
+function encodeProtoStringField(fieldNumber: number, text: string): Uint8Array {
+  return encodeProtoBytesField(fieldNumber, Buffer.from(text, 'utf8'))
+}
+
+function concatProtoBytes(parts: readonly Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, part) => sum + part.length, 0)
+  const out = new Uint8Array(total)
+  let pos = 0
+  for (const part of parts) {
+    out.set(part, pos)
+    pos += part.length
+  }
   return out
 }
 
@@ -1019,38 +1078,79 @@ function genMetadataHasStepIndices(buf: Uint8Array): boolean {
   return false
 }
 
+function normalizeKeptRetryField(fieldNumber: number, retryBytes: Uint8Array): Uint8Array | 'keep' {
+  const allUsages = safeProtoAllBytes(retryBytes, 2)
+  if (allUsages.length <= 1) return 'keep'
+  let seen = 0
+  const collapsed = filterProtoWireFields(retryBytes, (f, wt) => {
+    if (f === 2 && wt === 2) {
+      seen++
+      return seen === 1 ? 'keep' : 'drop'
+    }
+    return 'keep'
+  })
+  return collapsed?.changed ? encodeProtoBytesField(fieldNumber, collapsed.bytes) : 'keep'
+}
+
 // In shared managed-acp mode, ccusage scans both antigravity-acp and antigravity while Cockpit scans only antigravity.
 // Primary step usages and step-linked/ID-bearing generation usages always deduplicate across roots in ccusage;
 // strip only non-deduplicable retry submessages (and unlinked ID-less gen_metadata primary usage ignored by Cockpit) in the staged copy.
+// Proto group wire types (3/4) are deprecated in proto3; filterProtoWireFields conservatively returns null on them.
 function sanitizeSharedManagedStagedDb(tempDb: string): void {
   const conn = openSqlite(tempDb, { timeoutMs: 2000 })
   try {
     conn.exec('BEGIN EXCLUSIVE')
     const tables = transcriptTables(conn)
     if (tables.has('gen_metadata')) {
-      const rows = conn.prepare('SELECT rowid AS rid, data FROM gen_metadata WHERE data IS NOT NULL ORDER BY rowid ASC').all()
-      const updateGen = conn.prepare('UPDATE gen_metadata SET data = ?, size = ? WHERE rowid = ?')
-      for (const row of rows) {
-        const rec = object(row)
-        const rid = rec.rid
-        if (!(rec.data instanceof Uint8Array) || (typeof rid !== 'number' && typeof rid !== 'bigint')) continue
-        const hasStepIndices = genMetadataHasStepIndices(rec.data)
-        const rewritten = filterProtoWireFields(rec.data, (fieldNum, wireType, _raw, payload) => {
-          if (fieldNum !== 1 || wireType !== 2 || !payload) return 'keep'
-          const filteredChat = filterProtoWireFields(payload, (cf, cwt, _craw, cp) => {
-            if (cf === 17 && cwt === 2 && cp && retryInfoLacksIdentity(cp)) return 'drop'
-            if (cf === 4 && cwt === 2 && cp && !hasStepIndices && modelUsageLacksIdentity(cp)) return 'drop'
-            return 'keep'
+      const genCols = conn.prepare('PRAGMA table_info(gen_metadata)').all()
+      const hasDataCol = genCols.some((col) => string(object(col).name) === 'data')
+      const hasSizeCol = genCols.some((col) => string(object(col).name) === 'size')
+      if (hasDataCol) {
+        const rows = conn.prepare('SELECT rowid AS rid, data FROM gen_metadata WHERE data IS NOT NULL ORDER BY rowid ASC').all()
+        const updateGen = hasSizeCol
+          ? conn.prepare('UPDATE gen_metadata SET data = ?, size = ? WHERE rowid = ?')
+          : conn.prepare('UPDATE gen_metadata SET data = ? WHERE rowid = ?')
+        for (const row of rows) {
+          const rec = object(row)
+          const rid = rec.rid
+          if (!(rec.data instanceof Uint8Array) || (typeof rid !== 'number' && typeof rid !== 'bigint')) continue
+          const hasStepIndices = genMetadataHasStepIndices(rec.data)
+          const rewritten = filterProtoWireFields(rec.data, (fieldNum, wireType, _raw, payload) => {
+            if (fieldNum !== 1 || wireType !== 2 || !payload) return 'keep'
+            const allPrimary = safeProtoAllBytes(payload, 4)
+            // In ccusage (proto.rs:25, 269-277) field_bytes selects allPrimary[0], while standard protobuf/Cockpit selects allPrimary.at(-1).
+            // When !hasStepIndices, Cockpit ignores gen_metadata completely; drop ALL field 4 occurrences whenever either selected entry lacks ID
+            // so no overridden or secondary field 4 can ever resurface or diverge across roots.
+            const firstPrimary = allPrimary[0]
+            const lastPrimary = allPrimary.at(-1)
+            const dropPrimary = !hasStepIndices && Boolean(
+              (firstPrimary && modelUsageLacksIdentity(firstPrimary)) ||
+              (lastPrimary && modelUsageLacksIdentity(lastPrimary))
+            )
+            let seenPrimary = 0
+            const filteredChat = filterProtoWireFields(payload, (cf, cwt, _craw, cp) => {
+              if (cf === 17 && cwt === 2 && cp) {
+                return retryInfoLacksIdentity(cp) ? 'drop' : normalizeKeptRetryField(17, cp)
+              }
+              if (cf === 4 && cwt === 2) {
+                if (dropPrimary) return 'drop'
+                if (!hasStepIndices && allPrimary.length > 1) {
+                  seenPrimary++
+                  return seenPrimary === 1 ? 'keep' : 'drop'
+                }
+              }
+              return 'keep'
+            })
+            if (!filteredChat) {
+              const unsafe = safeProtoAllBytes(payload, 17).some(retryInfoLacksIdentity) || dropPrimary
+              return unsafe ? 'drop' : 'keep'
+            }
+            return filteredChat.changed ? encodeProtoBytesField(1, filteredChat.bytes) : 'keep'
           })
-          if (!filteredChat) {
-            const unsafe = safeProtoAllBytes(payload, 17).some(retryInfoLacksIdentity) ||
-              (!hasStepIndices && safeProtoAllBytes(payload, 4).some(modelUsageLacksIdentity))
-            return unsafe ? 'drop' : 'keep'
+          if (rewritten?.changed) {
+            if (hasSizeCol) updateGen.run(rewritten.bytes, rewritten.bytes.length, rid)
+            else updateGen.run(rewritten.bytes, rid)
           }
-          return filteredChat.changed ? encodeProtoBytesField(1, filteredChat.bytes) : 'keep'
-        })
-        if (rewritten?.changed) {
-          updateGen.run(rewritten.bytes, rewritten.bytes.length, rid)
         }
       }
     }
@@ -1064,7 +1164,9 @@ function sanitizeSharedManagedStagedDb(tempDb: string): void {
           const rid = rec.rid
           if (!(rec.metadata instanceof Uint8Array) || (typeof rid !== 'number' && typeof rid !== 'bigint')) continue
           const filteredStep = filterProtoWireFields(rec.metadata, (sf, swt, _sraw, sp) => {
-            if (sf === 28 && swt === 2 && sp && retryInfoLacksIdentity(sp)) return 'drop'
+            if (sf === 28 && swt === 2 && sp) {
+              return retryInfoLacksIdentity(sp) ? 'drop' : normalizeKeptRetryField(28, sp)
+            }
             return 'keep'
           })
           if (!filteredStep) {
@@ -1080,6 +1182,174 @@ function sanitizeSharedManagedStagedDb(tempDb: string): void {
     conn.exec('COMMIT')
   } finally {
     conn.close()
+  }
+}
+
+function nonNegInt(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.trunc(value)
+  if (typeof value === 'string') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed) && parsed > 0) return Math.trunc(parsed)
+  }
+  return 0
+}
+
+function encodeTimestampProtoMs(tsMs: number): Uint8Array {
+  const safeMs = Number.isFinite(tsMs) && tsMs > 0 ? Math.trunc(tsMs) : 1_000
+  const secs = Math.max(1, Math.floor(safeMs / 1_000))
+  const nanos = Math.max(0, (safeMs % 1_000) * 1_000_000)
+  return nanos > 0
+    ? concatProtoBytes([encodeProtoVarintField(1, secs), encodeProtoVarintField(2, nanos)])
+    : encodeProtoVarintField(1, secs)
+}
+
+// Synthesize a standalone SQLite trajectory DB from transcript JSONL when a session has logs but no valid .db,
+// so Cockpit, CC Switch (native_models), and ccusage all read exact usage via transactional SQLite without writing raw brain/ files.
+async function synthesizeDbFromTranscripts(
+  sessionId: string,
+  transcriptFile: string,
+  transcriptFullFile: string,
+  tempDb: string,
+  fallbackMtimeMs: number
+): Promise<boolean> {
+  const stepRecords = new Map<number, Record<string, unknown>>()
+  let syntheticSeq = 0
+  for (const file of [transcriptFile, transcriptFullFile]) {
+    let raw = ''
+    try {
+      raw = await readFile(file, 'utf8')
+    } catch (error) {
+      const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+      if (code === 'ENOENT' || code === 'ENOTDIR') continue
+      throw error
+    }
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(trimmed)
+      } catch {
+        continue
+      }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue
+      const rec = object(parsed)
+      const rawIdx = rec.step_index
+      const idx = typeof rawIdx === 'number' && Number.isInteger(rawIdx) && rawIdx >= 0
+        ? rawIdx
+        : syntheticSeq++
+      stepRecords.set(idx, rec)
+    }
+  }
+  if (stepRecords.size === 0) return false
+
+  await mkdir(path.dirname(tempDb), { recursive: true })
+  const conn = openSqlite(tempDb, { timeoutMs: 2000 })
+  try {
+    conn.exec('PRAGMA journal_mode = DELETE')
+    conn.exec(`
+      CREATE TABLE steps (
+        idx INTEGER PRIMARY KEY,
+        step_type INTEGER NOT NULL,
+        status INTEGER NOT NULL,
+        step_payload BLOB,
+        metadata BLOB
+      );
+      CREATE TABLE gen_metadata (
+        idx INTEGER PRIMARY KEY,
+        data BLOB,
+        size INTEGER NOT NULL
+      );
+    `)
+    conn.exec('BEGIN IMMEDIATE')
+    const insertStep = conn.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (?, ?, ?, ?, ?)')
+    const insertGen = conn.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)')
+
+    const ordered = [...stepRecords.entries()].sort((a, b) => a[0] - b[0])
+    let inserted = 0
+    for (const [idx, rec] of ordered) {
+      const statusText = string(rec.status).toUpperCase()
+      const sourceText = string(rec.source).toUpperCase()
+      const typeText = string(rec.type).toUpperCase()
+      const rawTs = string(rec.created_at) || string(rec.timestamp)
+      const parsedTs = rawTs ? Date.parse(rawTs) : Number.NaN
+      const tsMs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : (fallbackMtimeMs > 0 ? fallbackMtimeMs : Date.now())
+      const tsProto = encodeTimestampProtoMs(tsMs)
+
+      const usageObj = typeof rec.usage === 'object' && rec.usage !== null ? object(rec.usage) : null
+      const inputTokens = nonNegInt(rec.input_tokens ?? usageObj?.input_tokens)
+      const visibleOutputTokens = nonNegInt(rec.output_tokens ?? usageObj?.output_tokens)
+      const thinkingTokens = nonNegInt(rec.thinking_tokens ?? rec.reasoning_tokens ?? usageObj?.thinking_tokens ?? usageObj?.reasoning_tokens)
+      const cacheReadTokens = nonNegInt(rec.cache_read_tokens ?? usageObj?.cache_read_tokens)
+      const cacheWriteTokens = nonNegInt(rec.cache_write_tokens ?? rec.cache_creation_tokens ?? usageObj?.cache_write_tokens ?? usageObj?.cache_creation_tokens)
+      const hasTokens = (inputTokens + visibleOutputTokens + thinkingTokens + cacheReadTokens + cacheWriteTokens) > 0
+      const contentText = string(rec.content) || string(rec.text)
+
+      if (sourceText === 'USER' || typeText === 'USER_INPUT' || typeText === 'USER_MESSAGE') {
+        const payload = concatProtoBytes([
+          encodeProtoBytesField(5, encodeProtoBytesField(1, tsProto)),
+          encodeProtoBytesField(19, encodeProtoStringField(1, contentText))
+        ])
+        insertStep.run(idx, 14, 3, payload, encodeProtoBytesField(1, tsProto))
+        inserted++
+        continue
+      }
+
+      const isCompletedModelStep = statusText !== 'RUNNING' && statusText !== 'PENDING' && (typeText === 'PLANNER_RESPONSE' || hasTokens)
+      if (isCompletedModelStep) {
+        const genIdx = idx + 1
+        const modelName = (string(rec.model) || string(rec.response_model) || string(rec.friendly_model)).trim()
+        const metaParts: Uint8Array[] = [encodeProtoBytesField(1, tsProto)]
+        if (hasTokens) {
+          const billedOutput = visibleOutputTokens + thinkingTokens
+          const msgId = string(rec.message_id).trim()
+          const respId = string(rec.response_id).trim()
+          const usageParts: Uint8Array[] = [
+            encodeProtoVarintField(2, inputTokens),
+            encodeProtoVarintField(3, billedOutput),
+            encodeProtoVarintField(4, cacheWriteTokens),
+            encodeProtoVarintField(5, cacheReadTokens),
+            encodeProtoVarintField(9, thinkingTokens),
+            encodeProtoVarintField(10, visibleOutputTokens),
+            ...(msgId ? [encodeProtoStringField(7, msgId)] : []),
+            ...(respId ? [encodeProtoStringField(11, respId)] : [])
+          ]
+          metaParts.push(encodeProtoBytesField(9, concatProtoBytes(usageParts)))
+        }
+        if (modelName) {
+          const genRef = concatProtoBytes([
+            encodeProtoVarintField(3, genIdx),
+            encodeProtoStringField(4, sessionId)
+          ])
+          metaParts.push(encodeProtoBytesField(20, genRef))
+          const chatModel = concatProtoBytes([
+            encodeProtoStringField(19, modelName),
+            encodeProtoStringField(21, modelName)
+          ])
+          const genBlob = concatProtoBytes([
+            encodeProtoBytesField(1, chatModel),
+            encodeProtoVarintField(2, idx)
+          ])
+          insertGen.run(genIdx, genBlob, genBlob.length)
+        }
+        const payload = contentText ? encodeProtoBytesField(20, encodeProtoStringField(1, contentText)) : Buffer.alloc(0)
+        insertStep.run(idx, 15, 3, payload, concatProtoBytes(metaParts))
+        inserted++
+        continue
+      }
+
+      insertStep.run(idx, 1, statusText === 'RUNNING' ? 2 : 3, Buffer.alloc(0), encodeProtoBytesField(1, tsProto))
+      inserted++
+    }
+    conn.exec('COMMIT')
+    return inserted > 0
+  } catch (error) {
+    try { conn.exec('ROLLBACK') } catch { /* Closed right below. */ }
+    conn.close()
+    await rm(tempDb, { force: true }).catch(() => {})
+    throw error
+  } finally {
+    try { conn.close() } catch { /* Already closed. */ }
   }
 }
 
@@ -1259,21 +1529,57 @@ async function readOwnedNativeSummaryRow(
   return { state: 'unowned' }
 }
 
+// Sibling Antigravity directories under geminiHome scanned by Cockpit, CC Switch, or ccusage.
+// Non-shared accounts must never mirror a sessionId that already exists in another scanned native root (including shared antigravity-acp).
+async function foreignSiblingRootHasSession(
+  geminiHome: string,
+  sourceDir: string | undefined,
+  sessionId: string,
+  ownerInfo: OwnerInfo
+): Promise<boolean> {
+  const siblingNames = [
+    'antigravity-cli',
+    'antigravity-ide',
+    'antigravity-backup',
+    ...(!ownerInfo.sharedManaged ? ['antigravity-acp'] : [])
+  ]
+  const sourceCanon = sourceDir ? canonicalPath(sourceDir) : ''
+  const checks = siblingNames.map(async (dirName) => {
+    const root = path.join(geminiHome, dirName)
+    if (sourceCanon && canonicalPath(root) === sourceCanon) return false
+    const dbPath = path.join(root, 'conversations', `${sessionId}.db`)
+    const [hasDb, hasWal, hasShm, hasBrain, hasAnn] = await Promise.all([
+      pathExists(dbPath),
+      pathExists(`${dbPath}-wal`),
+      pathExists(`${dbPath}-shm`),
+      pathExists(path.join(root, 'brain', sessionId)),
+      pathExists(path.join(root, 'annotations', `${sessionId}.pbtxt`))
+    ])
+    return hasDb || hasWal || hasShm || hasBrain || hasAnn
+  })
+  const results = await Promise.all(checks)
+  return results.some(Boolean)
+}
+
 async function checkNativeCompanionConflict(
+  geminiHome: string,
+  sourceDir: string | undefined,
   nativeDir: string,
   sessionId: string,
+  ownerInfo: OwnerInfo,
   ownedSummaryTokens: ReadonlySet<string>
 ): Promise<{ conflict: boolean; error?: unknown }> {
   const dbPath = path.join(nativeDir, 'conversations', `${sessionId}.db`)
   const summaryDbFile = path.join(nativeDir, 'conversation_summaries.db')
-  const [hasWal, hasShm, hasBrain, hasAnn, summaryCheck] = await Promise.all([
+  const [hasWal, hasShm, hasBrain, hasAnn, hasSiblingConflict, summaryCheck] = await Promise.all([
     pathExists(`${dbPath}-wal`),
     pathExists(`${dbPath}-shm`),
     pathExists(path.join(nativeDir, 'brain', sessionId)),
     pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)),
+    foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo),
     readOwnedNativeSummaryRow(summaryDbFile, sessionId, ownedSummaryTokens)
   ])
-  if (hasWal || hasShm || hasBrain || hasAnn) return { conflict: true }
+  if (hasWal || hasShm || hasBrain || hasAnn || hasSiblingConflict) return { conflict: true }
   if (summaryCheck.state === 'error') return { conflict: false, error: summaryCheck.error }
   if (summaryCheck.state === 'unowned') return { conflict: true }
   return { conflict: false }
@@ -1294,17 +1600,25 @@ function isClearedOwnedMirrorDb(dbFile: string, retiredToken: string | undefined
   }
 }
 
-async function nativeHasUnownedSession(nativeDir: string, sessionId: string, retiredToken?: string): Promise<boolean> {
+async function nativeHasUnownedSession(
+  geminiHome: string,
+  sourceDir: string | undefined,
+  nativeDir: string,
+  sessionId: string,
+  ownerInfo: OwnerInfo,
+  retiredToken?: string
+): Promise<boolean> {
   const dbPath = path.join(nativeDir, 'conversations', `${sessionId}.db`)
-  const [hasDb, hasWal, hasShm, hasBrain, hasAnn, summaryPresence] = await Promise.all([
+  const [hasDb, hasWal, hasShm, hasBrain, hasAnn, hasSiblingConflict, summaryPresence] = await Promise.all([
     pathExists(dbPath),
     pathExists(`${dbPath}-wal`),
     pathExists(`${dbPath}-shm`),
     pathExists(path.join(nativeDir, 'brain', sessionId)),
     pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)),
+    foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo),
     checkFilePresence(path.join(nativeDir, 'conversation_summaries.db'))
   ])
-  if (hasWal || hasShm || hasBrain || hasAnn) return true
+  if (hasWal || hasShm || hasBrain || hasAnn || hasSiblingConflict) return true
   if (hasDb && !isClearedOwnedMirrorDb(dbPath, retiredToken)) return true
   if (summaryPresence.state === 'missing') return false
   if (summaryPresence.state === 'error') return true
@@ -1619,10 +1933,11 @@ async function discoverRelatedSessionIds(
                   ? Object.entries(object(rawMembers)).map(([key, value]) => ({ key, value }))
                   : []
             for (const entry of entries) {
+              if (typeof entry.value !== 'object' || entry.value === null || Array.isArray(entry.value)) continue
               const record = object(entry.value)
               const id = string(record.conversationId) || string(record.conversation_id) || string(record.sessionId) || string(record.id)
               if (id && id !== current && SAFE_SESSION_ID.test(id)) directChildren.add(id)
-              if (entry.key && entry.key !== current && SAFE_SESSION_ID.test(entry.key) && hasArtifactsOnDisk(entry.key)) {
+              if (entry.key && entry.key !== current && SAFE_SESSION_ID.test(entry.key)) {
                 directChildren.add(entry.key)
               }
             }
@@ -1787,15 +2102,149 @@ async function reconcilePendingSessionState(
   return mutated
 }
 
+// Never delete a moved file whose ownership check failed when rollback to originalTarget hits EEXIST:
+// preserve it in a non-swept .bak conflict directory so zero foreign data can ever be lost.
+async function preserveUnownedRetiredFile(nativeDir: string, originalTarget: string, retiredTemp: string): Promise<void> {
+  const preservedDir = path.join(nativeDir, '.antumi-preserved')
+  await mkdir(preservedDir, { recursive: true, mode: 0o700 }).catch(() => {})
+  const preservedPath = path.join(preservedDir, `${path.basename(originalTarget)}.${randomUUID()}.bak`)
+  try {
+    await rename(retiredTemp, preservedPath)
+    return
+  } catch {
+    const fallbackBak = retiredTemp.replace(/\.tmp$/, '.bak')
+    if (fallbackBak !== retiredTemp) {
+      await rename(retiredTemp, fallbackBak).catch(() => {})
+    }
+  }
+}
+
+function legacyPlainArtifactPath(nativeDir: string, sessionId: string, kind: Exclude<ArtifactKind, 'db'>): string {
+  switch (kind) {
+    case 'transcript':
+      return path.join(nativeDir, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl')
+    case 'transcriptFull':
+      return path.join(nativeDir, 'brain', sessionId, '.system_generated', 'logs', 'transcript_full.jsonl')
+    case 'members':
+      return path.join(nativeDir, 'brain', sessionId, '.system_generated', 'swarm', 'members.json')
+    case 'annotation':
+      return path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)
+  }
+}
+
+async function pruneEmptyLegacyDirs(nativeDir: string, sessionId: string, kind: Exclude<ArtifactKind, 'db'>): Promise<void> {
+  const dirs = kind === 'annotation'
+    ? [path.join(nativeDir, 'annotations')]
+    : [
+        path.join(nativeDir, 'brain', sessionId, '.system_generated', kind === 'members' ? 'swarm' : 'logs'),
+        path.join(nativeDir, 'brain', sessionId, '.system_generated'),
+        path.join(nativeDir, 'brain', sessionId),
+        path.join(nativeDir, 'brain')
+      ]
+  for (const dir of dirs) {
+    await rmdir(dir).catch(() => {})
+  }
+}
+
+async function removeLegacyOwnedPlainFile(
+  nativeDir: string,
+  sessionId: string,
+  kind: Exclude<ArtifactKind, 'db'>,
+  existing: SyncedSession
+): Promise<'removed' | 'missing' | 'unowned' | 'failed'> {
+  const target = legacyPlainArtifactPath(nativeDir, sessionId, kind)
+  let preInfo: Awaited<ReturnType<typeof lstat>>
+  try {
+    preInfo = await lstat(target)
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'failed'
+  }
+  if (!preInfo.isFile()) return 'unowned'
+  const preDigest = await readFileDigest(target)
+  if (preDigest.state === 'missing') return 'missing'
+  if (preDigest.state === 'error') return 'failed'
+  if (!isOwnedHash(existing, kind, preDigest.hash)) return 'unowned'
+
+  const stagingDir = nativeStagingDir(nativeDir)
+  await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+  const retiredTemp = path.join(stagingDir, `${sessionId}.${kind}.${randomUUID()}.retired.tmp`)
+  let moved = false
+  try {
+    await rename(target, retiredTemp)
+    moved = true
+    const postDigest = await readFileDigest(retiredTemp)
+    if (postDigest.state === 'ok' && isOwnedHash(existing, kind, postDigest.hash)) {
+      await rm(retiredTemp, { force: true }).catch(() => {})
+      moved = false
+      await pruneEmptyLegacyDirs(nativeDir, sessionId, kind)
+      return 'removed'
+    }
+    const restored = await placeExclusively(retiredTemp, target).catch(() => false)
+    if (restored) {
+      await rm(retiredTemp, { force: true }).catch(() => {})
+      await pruneEmptyLegacyDirs(nativeDir, sessionId, kind)
+    } else {
+      await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
+    }
+    moved = false
+    return 'unowned'
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+    return code === 'ENOENT' ? 'missing' : 'failed'
+  } finally {
+    if (moved) {
+      await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
+    }
+    await rmdir(stagingDir).catch(() => {})
+  }
+}
+
+async function cleanupLegacyOwnedPlainArtifacts(
+  nativeDir: string,
+  sessionId: string,
+  existing: SyncedSession
+): Promise<{ mutated: boolean; allClean: boolean }> {
+  let mutated = false
+  let allClean = true
+  for (const kind of ['transcript', 'transcriptFull', 'members', 'annotation'] as const) {
+    const hasHash = Boolean(existing.targetHashes?.[kind] || existing.pendingHashes?.[kind])
+    if (!hasHash) continue
+    const outcome = await removeLegacyOwnedPlainFile(nativeDir, sessionId, kind, existing)
+    if (outcome === 'failed') {
+      allClean = false
+      continue
+    }
+    if (existing.targetHashes?.[kind] !== undefined) {
+      delete existing.targetHashes[kind]
+      mutated = true
+    }
+    if (existing.pendingHashes?.[kind] !== undefined) {
+      delete existing.pendingHashes[kind]
+      mutated = true
+    }
+  }
+  if (existing.targetHashes && Object.keys(existing.targetHashes).length === 0) {
+    delete existing.targetHashes
+    mutated = true
+  }
+  if (existing.pendingHashes && Object.keys(existing.pendingHashes).length === 0) {
+    delete existing.pendingHashes
+    mutated = true
+  }
+  return { mutated, allClean }
+}
+
 // Verify ownership and move target out of conversations/ without mutating it in place:
 // - On POSIX, rename() executes while lockDb holds BEGIN EXCLUSIVE and an inode-pinned fd stays open;
-// - On Windows, an open r+ handle blocks external MoveFileExW replacements across lockDb.close() + rename(),
-//   followed by post-move ownership verification and non-clobbering link() rollback if any external write occurred.
+// - On Windows, libuv's open() sets FILE_SHARE_DELETE, so safety relies on non-destructive move + post-move cryptographic
+//   _antumi_mirror_meta / digest verification and non-deleting .bak conflict preservation when rollback hits EEXIST.
 async function removeOwnedMirrorDb(
   nativeDir: string,
   target: string,
   priorDbTokens: ReadonlySet<string>,
-  existing: SyncedSession
+  existing: SyncedSession,
+  afterMoveBeforeVerify?: (target: string, retiredTemp: string) => Promise<void>
 ): Promise<{ status: 'removed' } | { status: 'missing' } | { status: 'unowned' } | { status: 'failed' }> {
   if (await targetHasForeignWal(target)) return { status: 'failed' }
   const presence = await checkFilePresence(target)
@@ -1842,9 +2291,33 @@ async function removeOwnedMirrorDb(
     if (process.platform !== 'win32') {
       await rename(target, retiredTemp)
       moved = true
+      await afterMoveBeforeVerify?.(target, retiredTemp)
       const statMoved = await lstat(retiredTemp)
-      if (statMoved.dev !== statOpen.dev || statMoved.ino !== statOpen.ino) {
-        await placeExclusively(retiredTemp, target)
+      let posixOwned = statMoved.dev === statOpen.dev && statMoved.ino === statOpen.ino
+      if (posixOwned && afterMoveBeforeVerify) {
+        let verifyPosix: sqlite.DatabaseSync | null = null
+        try {
+          verifyPosix = openSqlite(retiredTemp, { readOnly: true, queryOnly: true, timeoutMs: 1000 })
+          posixOwned = isOwnedMirrorDbInTransaction(verifyPosix, priorDbTokens)
+        } catch {
+          posixOwned = false
+        } finally {
+          verifyPosix?.close()
+        }
+      }
+      if (!posixOwned) {
+        lockDb.exec('ROLLBACK')
+        lockDb.close()
+        lockDb = null
+        await fh.close()
+        fh = null
+        const restored = await placeExclusively(retiredTemp, target).catch(() => false)
+        if (restored) {
+          await rm(retiredTemp, { force: true }).catch(() => {})
+        } else {
+          await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
+        }
+        moved = false
         return { status: 'unowned' }
       }
       lockDb.exec('ROLLBACK')
@@ -1857,8 +2330,8 @@ async function removeOwnedMirrorDb(
       return { status: 'removed' }
     }
 
-    // Windows: close lockDb while keeping fh ('r+') open so external MoveFileExW replacements stay blocked (EPERM),
-    // and any external SQLite handle causes rename() to fail immediately with EBUSY without moving target.
+    // Windows: libuv's open() sets FILE_SHARE_DELETE, so safety relies on non-destructive move + post-move cryptographic
+    // _antumi_mirror_meta / digest verification and non-deleting .bak conflict preservation when rollback hits EEXIST.
     lockDb.exec('ROLLBACK')
     lockDb.close()
     lockDb = null
@@ -1866,6 +2339,7 @@ async function removeOwnedMirrorDb(
     moved = true
     await fh.close()
     fh = null
+    await afterMoveBeforeVerify?.(target, retiredTemp)
 
     let stillOwned = !(await targetHasForeignWal(retiredTemp))
     if (stillOwned) {
@@ -1885,8 +2359,12 @@ async function removeOwnedMirrorDb(
       }
     }
     if (!stillOwned) {
-      await placeExclusively(retiredTemp, target)
-      await rm(retiredTemp, { force: true }).catch(() => {})
+      const restored = await placeExclusively(retiredTemp, target).catch(() => false)
+      if (restored) {
+        await rm(retiredTemp, { force: true }).catch(() => {})
+      } else {
+        await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
+      }
       moved = false
       return { status: 'unowned' }
     }
@@ -1905,7 +2383,7 @@ async function removeOwnedMirrorDb(
       await fh.close().catch(() => {})
     }
     if (moved) {
-      await rm(retiredTemp, { force: true }).catch(() => {})
+      await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
     }
     await rmdir(stagingDir).catch(() => {})
   }
@@ -1916,7 +2394,8 @@ async function executeSessionRemoval(
   nativeDir: string,
   manifest: SyncManifest,
   sessionId: string,
-  existing: SyncedSession
+  existing: SyncedSession,
+  afterMoveBeforeVerify?: (target: string, retiredTemp: string) => Promise<void>
 ): Promise<boolean> {
   await reconcilePendingSessionState(nativeDir, sessionId, existing)
   existing.removing = true
@@ -1940,7 +2419,8 @@ async function executeSessionRemoval(
       nativeDir,
       targetDb,
       priorDbTokens,
-      { ...existing, targetHashes, pendingHashes }
+      { ...existing, targetHashes, pendingHashes },
+      afterMoveBeforeVerify
     )
     if (dbOutcome.status === 'failed') {
       allClean = false
@@ -1955,9 +2435,19 @@ async function executeSessionRemoval(
     }
   }
 
-  for (const kind of ['transcript', 'transcriptFull', 'members', 'annotation'] as const) {
-    delete targetHashes[kind]
-    delete pendingHashes[kind]
+  const legacySnapshot: SyncedSession = { ...existing, targetHashes, pendingHashes }
+  const legacyPlainCleanup = await cleanupLegacyOwnedPlainArtifacts(nativeDir, sessionId, legacySnapshot)
+  if (!legacyPlainCleanup.allClean) {
+    allClean = false
+    for (const kind of ['transcript', 'transcriptFull', 'members', 'annotation'] as const) {
+      if (legacySnapshot.targetHashes?.[kind] === undefined) delete targetHashes[kind]
+      if (legacySnapshot.pendingHashes?.[kind] === undefined) delete pendingHashes[kind]
+    }
+  } else {
+    for (const kind of ['transcript', 'transcriptFull', 'members', 'annotation'] as const) {
+      delete targetHashes[kind]
+      delete pendingHashes[kind]
+    }
   }
 
   const summaryDbPath = path.join(nativeDir, 'conversation_summaries.db')
@@ -2069,7 +2559,8 @@ async function syncSingleSession(options: {
   if (existing && !sameOwner(existing, ownerInfo)) return { published: false, complete: false }
   if (existing) {
     const promoted = await reconcilePendingSessionState(nativeDir, sessionId, existing)
-    if (promoted) await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
+    const legacyPlain = await cleanupLegacyOwnedPlainArtifacts(nativeDir, sessionId, existing)
+    if (promoted || legacyPlain.mutated) await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
   }
   if (existing?.removing) {
     const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing)
@@ -2078,7 +2569,10 @@ async function syncSingleSession(options: {
   }
   const activeExisting = manifest.sessions[sessionId]
   const retiredToken = manifest.retiredDbTokens?.[sessionId]
-  if (!activeExisting && await nativeHasUnownedSession(nativeDir, sessionId, retiredToken)) {
+  if (!activeExisting && await nativeHasUnownedSession(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, retiredToken)) {
+    return { published: false, complete: false }
+  }
+  if (activeExisting && await foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo)) {
     return { published: false, complete: false }
   }
 
@@ -2101,8 +2595,15 @@ async function syncSingleSession(options: {
     dbFingerprint(sourceSummaryDb)
   ])
 
+  const isEstablished = Boolean(
+    activeExisting &&
+    (activeExisting.established ||
+      (activeExisting.summarySig && (activeExisting.dbToken || activeExisting.targetHashes?.db || activeExisting.summaryToken)))
+  )
+
   if (
     activeExisting &&
+    isEstablished &&
     !activeExisting.removing &&
     !activeExisting.pendingHashes &&
     !activeExisting.pendingDbToken &&
@@ -2154,7 +2655,10 @@ async function syncSingleSession(options: {
     delete manifest.removedSessions[sessionId]
   }
 
-  const dbFp = hasValidDb ? rawDbFp : { sig: '', mtimeMs: 0 }
+  const synthTranscriptMtimeMs = Math.max(transcriptFp.mtimeMs, transcriptFullFp.mtimeMs)
+  const dbFp = hasValidDb
+    ? rawDbFp
+    : (hasTranscripts ? { sig: `synth:${transcriptFp.sig}:${transcriptFullFp.sig}`, mtimeMs: synthTranscriptMtimeMs } : { sig: '', mtimeMs: 0 })
   const stagingDir = nativeStagingDir(nativeDir)
 
   const targetHashes: ArtifactHashes = { ...activeExisting?.targetHashes }
@@ -2179,10 +2683,6 @@ async function syncSingleSession(options: {
   let stageError: unknown = preInspectResult.state === 'error' ? preInspectResult.error : null
   let hadUnownedTarget = false
   let retractFailed = false
-  const hadPriorOwnedDb = Boolean(
-    activeExisting &&
-    (activeExisting.dbToken || activeExisting.pendingDbToken || activeExisting.targetHashes?.db || activeExisting.pendingHashes?.db)
-  )
   const hadPriorOwnedSummary = Boolean(
     activeExisting && (activeExisting.summaryToken || activeExisting.pendingSummaryToken)
   )
@@ -2195,8 +2695,8 @@ async function syncSingleSession(options: {
 
   const extraRetiredTokens = retiredToken ? new Set<string>([retiredToken]) : undefined
 
-  const retractNewlyPublishedDb = async () => {
-    if (hadPriorOwnedDb || !dbToken) return
+  const retractUnestablishedMirrorDb = async () => {
+    if (isEstablished || !dbToken) return
     const priorTokens = new Set<string>(
       [dbToken, retiredToken].filter((value): value is string => Boolean(value))
     )
@@ -2230,14 +2730,17 @@ async function syncSingleSession(options: {
   const initialSummaryTokens = new Set<string>(
     [summaryToken, pendingSummaryToken].filter((value): value is string => Boolean(value))
   )
-  // Before publishing a DB for the first time, ensure native AGY has not created companion artifacts or an unowned summary row.
-  const preCompanion = !hadPriorOwnedDb
-    ? await checkNativeCompanionConflict(nativeDir, sessionId, initialSummaryTokens)
+  // Until initial publish is established on both sides, ensure native AGY has not created companion artifacts or an unowned summary row.
+  const preCompanion = !isEstablished
+    ? await checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, initialSummaryTokens)
     : { conflict: false as const }
   if (preCompanion.error) {
     stageError ??= preCompanion.error
   } else if (preCompanion.conflict) {
     hadUnownedTarget = true
+    if (!isEstablished && dbToken) {
+      await retractUnestablishedMirrorDb()
+    }
   }
 
   const tempFilesToClean: string[] = []
@@ -2247,7 +2750,8 @@ async function syncSingleSession(options: {
   const shouldStageDb = async (): Promise<boolean> => {
     if (!dbFp.sig || hadUnownedTarget || preCompanion.error) return false
     const prevMtime = artifactMtimes.db ?? 0
-    if (prevMtime > 0 && dbFp.mtimeMs < prevMtime) return false
+    const upgradingFromSynth = Boolean(activeExisting?.dbSig.startsWith('synth:') && !dbFp.sig.startsWith('synth:'))
+    if (!upgradingFromSynth && prevMtime > 0 && dbFp.mtimeMs < prevMtime) return false
     const exists = await pathExists(targetDb)
     if (activeExisting?.dbSig === dbFp.sig && exists) return false
     const refreshCheck = await canRefreshTargetDb(targetDb, activeExisting, extraRetiredTokens)
@@ -2257,43 +2761,51 @@ async function syncSingleSession(options: {
   }
 
   try {
-    if (!hasUnresolvedPendingDb && hasValidDb && await shouldStageDb()) {
+    if (!hasUnresolvedPendingDb && (hasValidDb || hasTranscripts) && await shouldStageDb()) {
       await mkdir(stagingDir, { recursive: true, mode: 0o700 })
       const tempDb = path.join(stagingDir, `${sessionId}.db.${randomUUID()}.tmp`)
       tempFilesToClean.push(tempDb, `${tempDb}-wal`, `${tempDb}-shm`)
       try {
-        if (hooks?.stageArtifact) await hooks.stageArtifact('db', srcDb, tempDb)
-        else await snapshotSqliteDbToTemp(srcDb, tempDb)
-        if (sanitizeSharedUsage) {
-          sanitizeSharedManagedStagedDb(tempDb)
+        let stagedHasData = true
+        if (hasValidDb) {
+          if (hooks?.stageArtifact) await hooks.stageArtifact('db', srcDb, tempDb)
+          else await snapshotSqliteDbToTemp(srcDb, tempDb)
+        } else {
+          stagedHasData = await synthesizeDbFromTranscripts(sessionId, srcTranscript, srcTranscriptFull, tempDb, synthTranscriptMtimeMs)
         }
-        const snapResult = await inspectDbFile(tempDb, srcDb)
-        if (snapResult.state !== 'ok' || snapResult.value.stepCount <= 0) {
-          throw snapResult.state === 'error'
-            ? snapResult.error
-            : new Error(`Staged SQLite snapshot for ${sessionId} failed consistency verification`)
+        if (stagedHasData) {
+          if (sanitizeSharedUsage) {
+            sanitizeSharedManagedStagedDb(tempDb)
+          }
+          const snapResult = await inspectDbFile(tempDb, hasValidDb ? srcDb : tempDb)
+          if (snapResult.state !== 'ok' || snapResult.value.stepCount <= 0) {
+            throw snapResult.state === 'error'
+              ? snapResult.error
+              : new Error(`Staged SQLite snapshot for ${sessionId} failed consistency verification`)
+          }
+          snapshotInspected = snapResult.value
+          const priorTokens = new Set<string>(
+            [dbToken, pendingDbToken, retiredToken].filter((value): value is string => Boolean(value))
+          )
+          const plannedToken = randomUUID()
+          stampStagedSqliteTemp(tempDb, plannedToken)
+          preparedDb = { sig: dbFp.sig, mtimeMs: dbFp.mtimeMs, tempFile: tempDb, plannedToken, priorTokens }
         }
-        snapshotInspected = snapResult.value
-        const priorTokens = new Set<string>(
-          [dbToken, pendingDbToken, retiredToken].filter((value): value is string => Boolean(value))
-        )
-        const plannedToken = randomUUID()
-        stampStagedSqliteTemp(tempDb, plannedToken)
-        preparedDb = { sig: dbFp.sig, mtimeMs: dbFp.mtimeMs, tempFile: tempDb, plannedToken, priorTokens }
       } catch (error) {
         await rm(tempDb, { force: true }).catch(() => {})
         stageError ??= error
       }
     }
 
-    if (preparedDb && !hadPriorOwnedDb) {
-      const prePubCompanion = await checkNativeCompanionConflict(nativeDir, sessionId, initialSummaryTokens)
+    if (preparedDb && !isEstablished) {
+      const prePubCompanion = await checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, initialSummaryTokens)
       if (prePubCompanion.error) {
         stageError ??= prePubCompanion.error
         preparedDb = null
       } else if (prePubCompanion.conflict) {
         hadUnownedTarget = true
         preparedDb = null
+        if (dbToken) await retractUnestablishedMirrorDb()
       }
     }
 
@@ -2356,25 +2868,31 @@ async function syncSingleSession(options: {
     const postDbSummaryTokens = new Set<string>(
       [summaryToken, pendingSummaryToken].filter((value): value is string => Boolean(value))
     )
-    if (!hadUnownedTarget && !hadPriorOwnedSummary) {
-      const [hasForeignBrain, hasForeignAnn] = await Promise.all([
+    if (!hadUnownedTarget && (!hadPriorOwnedSummary || !isEstablished)) {
+      const [hasForeignBrain, hasForeignAnn, hasSiblingConflict] = await Promise.all([
         pathExists(path.join(nativeDir, 'brain', sessionId)),
-        pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`))
+        pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)),
+        foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo)
       ])
-      if (hasForeignBrain || hasForeignAnn || (!dbToken && !targetHashes.db && await pathExists(targetDb) && !isClearedOwnedMirrorDb(targetDb, retiredToken))) {
+      if (
+        hasForeignBrain ||
+        hasForeignAnn ||
+        hasSiblingConflict ||
+        (!dbToken && !targetHashes.db && await pathExists(targetDb) && !isClearedOwnedMirrorDb(targetDb, retiredToken))
+      ) {
         hadUnownedTarget = true
-        if (!hadPriorOwnedDb && publishedDbThisRun) {
-          await retractNewlyPublishedDb()
+        if (!isEstablished && dbToken) {
+          await retractUnestablishedMirrorDb()
           publishedAny = false
         }
-      } else if (!hadPriorOwnedDb) {
-        const postDbCompanion = await checkNativeCompanionConflict(nativeDir, sessionId, postDbSummaryTokens)
+      } else if (!isEstablished) {
+        const postDbCompanion = await checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, postDbSummaryTokens)
         if (postDbCompanion.error) {
           stageError ??= postDbCompanion.error
         } else if (postDbCompanion.conflict) {
           hadUnownedTarget = true
-          if (publishedDbThisRun) {
-            await retractNewlyPublishedDb()
+          if (dbToken) {
+            await retractUnestablishedMirrorDb()
             publishedAny = false
           }
         }
@@ -2436,8 +2954,8 @@ async function syncSingleSession(options: {
         hadUnownedTarget = true
         summaryToken = undefined
         pendingSummaryToken = undefined
-        if (!hadPriorOwnedDb && publishedDbThisRun) {
-          await retractNewlyPublishedDb()
+        if (!isEstablished && dbToken) {
+          await retractUnestablishedMirrorDb()
           publishedAny = false
         }
       } else {
@@ -2478,23 +2996,23 @@ async function syncSingleSession(options: {
               : existingOwnedSummary?.workspace_uris,
             resolvedCwd
           ),
-          status: freshSourceRow?.status || existingOwnedSummary?.status || 'CASCADE_RUN_STATUS_IDLE',
-          source: freshSourceRow?.source || existingOwnedSummary?.source || '',
-          project_id: freshSourceRow?.project_id || existingOwnedSummary?.project_id || '',
-          agent_name: freshSourceRow?.agent_name || existingOwnedSummary?.agent_name || '',
-          parent_conversation_id: freshSourceRow?.parent_conversation_id || existingOwnedSummary?.parent_conversation_id || '',
-          nesting_depth: freshSourceRow ? (freshSourceRow.nesting_depth || existingOwnedSummary?.nesting_depth || 0) : (existingOwnedSummary?.nesting_depth ?? 0),
-          battle_id: freshSourceRow?.battle_id || existingOwnedSummary?.battle_id || '',
-          winning_conversation_id: freshSourceRow?.winning_conversation_id || existingOwnedSummary?.winning_conversation_id || '',
+          status: freshSourceRow ? (freshSourceRow.status || 'CASCADE_RUN_STATUS_IDLE') : (existingOwnedSummary?.status || 'CASCADE_RUN_STATUS_IDLE'),
+          source: freshSourceRow ? freshSourceRow.source : (existingOwnedSummary?.source ?? ''),
+          project_id: freshSourceRow ? freshSourceRow.project_id : (existingOwnedSummary?.project_id ?? ''),
+          agent_name: freshSourceRow ? freshSourceRow.agent_name : (existingOwnedSummary?.agent_name ?? ''),
+          parent_conversation_id: freshSourceRow ? freshSourceRow.parent_conversation_id : (existingOwnedSummary?.parent_conversation_id ?? ''),
+          nesting_depth: freshSourceRow ? freshSourceRow.nesting_depth : (existingOwnedSummary?.nesting_depth ?? 0),
+          battle_id: freshSourceRow ? freshSourceRow.battle_id : (existingOwnedSummary?.battle_id ?? ''),
+          winning_conversation_id: freshSourceRow ? freshSourceRow.winning_conversation_id : (existingOwnedSummary?.winning_conversation_id ?? ''),
           not_fully_idle: 0,
           killed: freshSourceRow ? Number(Boolean(freshSourceRow.killed)) : Number(Boolean(existingOwnedSummary?.killed)),
           last_user_input_time: userInputIso,
-          last_user_input_step_index: freshSourceRow && freshSourceRow.last_user_input_step_index >= 0
+          last_user_input_step_index: freshSourceRow
             ? freshSourceRow.last_user_input_step_index
             : (existingOwnedSummary?.last_user_input_step_index ?? -1),
           app_data_dir: NATIVE_ANTIGRAVITY_APP_DATA_DIR,
-          raw_summary: freshSourceRow?.raw_summary ?? existingOwnedSummary?.raw_summary ?? null,
-          group_id: freshSourceRow?.group_id || existingOwnedSummary?.group_id || ''
+          raw_summary: freshSourceRow ? freshSourceRow.raw_summary : (existingOwnedSummary?.raw_summary ?? null),
+          group_id: freshSourceRow ? freshSourceRow.group_id : (existingOwnedSummary?.group_id ?? '')
         }
 
         const plannedSummaryToken = randomUUID()
@@ -2522,24 +3040,57 @@ async function syncSingleSession(options: {
         if (summaryResult.status === 'written') {
           summaryToken = summaryResult.token
           pendingSummaryToken = undefined
-          if (!sourceSummaryFailed) {
-            summarySig = combinedSummarySig
-            recordedSourceSummarySig = sourceSummaryFp.sig
+          let postSummaryConflict = false
+          if (!isEstablished) {
+            const [hasWalAfter, hasBrainAfter, hasAnnAfter, hasSiblingAfter, hasForeignDbAfter] = await Promise.all([
+              targetHasForeignWal(targetDb),
+              pathExists(path.join(nativeDir, 'brain', sessionId)),
+              pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)),
+              foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo).then(
+                (v) => v,
+                () => true
+              ),
+              (!dbToken && !targetHashes.db)
+                ? pathExists(targetDb).then((exists) => exists && !isClearedOwnedMirrorDb(targetDb, retiredToken))
+                : Promise.resolve(false)
+            ])
+            if (hasWalAfter || hasBrainAfter || hasAnnAfter || hasSiblingAfter || hasForeignDbAfter) {
+              postSummaryConflict = true
+            }
           }
-          artifactMtimes.summary = Math.max(prevSummaryMtime, latestMtimeMs)
-          if (titleAllowed && candidateTitleMtimeMs > 0) {
-            artifactMtimes.summaryTitle = Math.max(prevTitleSourceMtime, candidateTitleMtimeMs)
+          if (postSummaryConflict) {
+            hadUnownedTarget = true
+            const retractedSummary = removeOwnedSummaryRow(nativeSummaryDbPath, sessionId, new Set([summaryResult.token]))
+            if (retractedSummary === 'failed') {
+              retractFailed = true
+              stageError ??= new Error(`Deferred retracting mirrored summary for ${sessionId} after native session conflict`)
+            } else {
+              summaryToken = undefined
+            }
+            if (dbToken) {
+              await retractUnestablishedMirrorDb()
+            }
+            publishedAny = false
+          } else {
+            if (!sourceSummaryFailed) {
+              summarySig = combinedSummarySig
+              recordedSourceSummarySig = sourceSummaryFp.sig
+            }
+            artifactMtimes.summary = Math.max(prevSummaryMtime, latestMtimeMs)
+            if (titleAllowed && candidateTitleMtimeMs > 0) {
+              artifactMtimes.summaryTitle = Math.max(prevTitleSourceMtime, candidateTitleMtimeMs)
+            }
+            if (rowFieldsFresh && rowMtimeMs > 0) {
+              artifactMtimes.summaryRow = Math.max(prevRowSourceMtime, rowMtimeMs)
+            }
+            publishedAny = true
           }
-          if (rowFieldsFresh && rowMtimeMs > 0) {
-            artifactMtimes.summaryRow = Math.max(prevRowSourceMtime, rowMtimeMs)
-          }
-          publishedAny = true
         } else if (summaryResult.status === 'unowned') {
           hadUnownedTarget = true
           pendingSummaryToken = undefined
           summaryToken = undefined
-          if (!hadPriorOwnedDb && publishedDbThisRun) {
-            await retractNewlyPublishedDb()
+          if (!isEstablished && dbToken) {
+            await retractUnestablishedMirrorDb()
             publishedAny = false
           }
         } else {
@@ -2568,6 +3119,13 @@ async function syncSingleSession(options: {
         pendingSummaryToken
       )
       if (hasOwnedState) {
+        const nextEstablished = isEstablished || Boolean(
+          !hadUnownedTarget &&
+          !stageError &&
+          !retractFailed &&
+          (dbToken || targetHashes.db) &&
+          summaryToken
+        )
         manifest.sessions[sessionId] = {
           owner: ownerInfo.owner,
           backend,
@@ -2583,6 +3141,7 @@ async function syncSingleSession(options: {
           ...(Object.keys(artifactMtimes).length > 0 ? { artifactMtimes } : {}),
           ...(summaryToken ? { summaryToken } : {}),
           ...(pendingSummaryToken ? { pendingSummaryToken } : {}),
+          ...(nextEstablished ? { established: true } : {}),
           ...(retractFailed ? { removing: true } : {}),
           updatedAt: Date.now()
         }
@@ -2789,7 +3348,7 @@ export async function syncAntigravitySessionToNative(options: {
         }
         if (firstError) throw firstError
       } else if (managedCompatDir && (managedSessionIds.has(sessionId) || managedDbBySession.has(sessionId))) {
-        const sharedManagedOwnerInfo = await resolveOwnerInfo({ backend: 'managed-acp' })
+        const sharedManagedOwnerInfo = await sharedManagedArchiveOwner(accountId, archivedHome)
         const privateManagedOwnerInfo = privateManagedArchiveOwner(accountId, archivedHome)
         const scanCache: DiscoveredScanCache = new Map()
         const relatedIds = await discoverRelatedSessionIds(managedCompatDir, sessionId, manifest, scanCache, managedDbBySession, hooks?.maxRelatedSessions)
@@ -2905,7 +3464,7 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
         }
 
         if (managedCompatDir && managedSessionIds.size > 0) {
-          const sharedManagedOwnerInfo = await resolveOwnerInfo({ backend: 'managed-acp' })
+          const sharedManagedOwnerInfo = await sharedManagedArchiveOwner(accountId, archivedHome)
           const privateManagedOwnerInfo = privateManagedArchiveOwner(accountId, archivedHome)
           for (const sessionId of managedSessionIds) {
             try {
@@ -2965,7 +3524,8 @@ export async function removeSyncedAntigravitySession(
   sessionId: string,
   backend: AntigravityBackend,
   home?: string,
-  accountId?: string | null
+  accountId?: string | null,
+  hooks?: { afterMoveBeforeVerify?: (target: string, retiredTemp: string) => Promise<void> }
 ): Promise<void> {
   if (!SAFE_SESSION_ID.test(sessionId)) return
   const geminiHome = defaultGeminiHome()
@@ -2973,18 +3533,19 @@ export async function removeSyncedAntigravitySession(
 
   await withNativeSyncLock(geminiHome, async () => {
     const manifest = await readManifest(geminiHome)
+    const ownerInfo = await resolveOwnerInfo({ backend, home, accountId })
     const existing = manifest.sessions[sessionId]
     if (!existing) {
       // Record tombstone even before an archive sync runs so explicitly cleaned sessions are never published later from archives.
-      if (!await nativeHasUnownedSession(nativeDir, sessionId, manifest.retiredDbTokens?.[sessionId])) {
+      const sourceDir = home ? backendDataDir(backend, home) : undefined
+      if (!await nativeHasUnownedSession(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, manifest.retiredDbTokens?.[sessionId])) {
         manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [sessionId]: Date.now() })
         await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
       }
       return
     }
-    const ownerInfo = await resolveOwnerInfo({ backend, home, accountId })
     if (!sameOwner(existing, ownerInfo)) return
-    const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing)
+    const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, hooks?.afterMoveBeforeVerify)
     if (!cleaned) throw new Error(`Deferred native cleanup for Antigravity session ${sessionId}`)
   })
 }

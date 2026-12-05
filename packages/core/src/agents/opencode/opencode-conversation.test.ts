@@ -520,7 +520,7 @@ it('immediately pumps session/delete and arms 15s timer on interrupt during revi
     }
     if (frame.method === 'session/prompt') {
       const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
-      if (prompt.sessionId !== 'ses_1') {
+      if (prompt.sessionId !== 'ses_1' && prompt.sessionId !== 'ses_2') {
         if (hangJudgePrompt) return true
       }
       queueMicrotask(() => {
@@ -533,23 +533,109 @@ it('immediately pumps session/delete and arms 15s timer on interrupt during revi
   }
 
   const created = await service.create('opencode', [])
+  const offlineConv = await service.create('opencode', [])
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   try {
     hangJudgePrompt = true
     await service.send(created.id, '/goal 验证中断审查零输出立即删除')
     await vi.advanceTimersByTimeAsync(100)
-    // Review session ses_2 judge prompt is now hanging; interrupt the active turn with zero stdout:
+    // Review session ses_3 judge prompt is now hanging; interrupt the active turn with zero stdout:
     const current = service.get(created.id)
     await service.interrupt(created.id, {
       sessionId: current.sessionId!,
       interruptTurnKey: current.chat!.interruptTurnKey!
     })
-    expect(deletedSessions).toEqual(['ses_2'])
+    expect(deletedSessions).toEqual(['ses_3'])
     expect(turns(created.id)).toEqual([expect.objectContaining({ state: 'interrupted' })])
 
     await vi.advanceTimersByTimeAsync(15_100)
     expect(notices(created.id).some((text) => text.includes('超时无响应'))).toBe(true)
+
+    // Verify timer callback never throws unhandled rejection/exception if daemon disconnects right before timeout fires:
+    await service.send(offlineConv.id, '/goal 验证断线时定时器不抛未捕获异常')
+    await vi.advanceTimersByTimeAsync(100)
+    const prevAssert = daemon.assertConnected
+    daemon.assertConnected = () => { throw new Error('daemon-unavailable') }
+    try {
+      await vi.advanceTimersByTimeAsync(185_000)
+      expect(turns(offlineConv.id)).toEqual([expect.objectContaining({ state: 'completed' })])
+    } finally {
+      daemon.assertConnected = prevAssert
+    }
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('retains post-cutAt orphan review fork cleanups when editing an earlier message in place (#246)', async () => {
+  const goalConfigOptions = [
+    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'anthropic/claude-sonnet-5-5', options: [{ value: 'anthropic/claude-sonnet-5-5', name: 'Claude Sonnet 5.5' }] },
+    ...configOptions
+  ]
+  const deletedSessions: string[] = []
+  let failDeleteFirstStage = true
+  customWrite = (sessionId, frame) => {
+    const reply = (body: unknown) => queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, result: body }))
+    if (frame.method === 'initialize') {
+      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { additionalDirectories: {}, fork: {}, delete: {} } }, authMethods: [{ id: 'opencode-login' }] })
+      return true
+    }
+    if (frame.method === 'session/new' || frame.method === 'session/load') {
+      const sid = frame.method === 'session/load' ? z.object({ sessionId: z.string() }).parse(frame.params).sessionId : `ses_${++sessions}`
+      reply({ sessionId: sid, configOptions: goalConfigOptions })
+      return true
+    }
+    if (frame.method === 'authenticate' || frame.method === 'session/set_config_option') {
+      if (frame.method === 'session/set_config_option') {
+        const change = z.object({ configId: z.string(), value: z.string() }).parse(frame.params)
+        reply({ configOptions: goalConfigOptions.map((opt) => opt.id === change.configId ? { ...opt, currentValue: change.value } : opt) })
+      } else {
+        reply({})
+      }
+      return true
+    }
+    if (frame.method === 'session/delete') {
+      const target = z.object({ sessionId: z.string() }).parse(frame.params)
+      if (failDeleteFirstStage) {
+        queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, error: { code: -32000, message: 'busy' } }))
+      } else {
+        deletedSessions.push(target.sessionId)
+        reply({})
+      }
+      return true
+    }
+    if (frame.method === 'session/prompt') {
+      const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
+      if (prompt.sessionId === 'ses_1') {
+        const nextMsgId = id(++messages)
+        const list = kept.get('ses_1') ?? []
+        list.push({ id: nextMsgId, text: prompt.prompt[0]!.text })
+        kept.set('ses_1', list)
+        queueMicrotask(() => {
+          daemon.emit(sessionId, { method: 'session/update', params: { sessionId: 'ses_1', update: { sessionUpdate: 'agent_message_chunk', messageId: id(++messages), content: { type: 'text', text: 'ok' } } } })
+          daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+        })
+        return true
+      }
+      queueMicrotask(() => {
+        daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"blocked","reason":"wait"}' } } } })
+        daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+      })
+      return true
+    }
+    return false
+  }
+
+  const created = await service.create('opencode', [])
+  await service.send(created.id, '初始普通消息')
+  for (let tick = 0; tick < 10; tick++) await settle()
+  await service.send(created.id, '/goal 截断点之后创建审查会话')
+  for (let tick = 0; tick < 20; tick++) await settle()
+
+  // Edit the FIRST message ('初始普通消息') in place -> cutAt is BEFORE the /goal message & ses_2 creation!
+  failDeleteFirstStage = false
+  const firstUserItem = userItem(created.id, '初始普通消息')
+  await service.rewind(created.id, firstUserItem.stageId, firstUserItem.id, '修改后的首条消息')
+  for (let tick = 0; tick < 20; tick++) await settle()
+  expect(deletedSessions).toContain('ses_2')
 })

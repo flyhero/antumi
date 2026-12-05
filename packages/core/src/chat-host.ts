@@ -464,15 +464,20 @@ export class ChatHost {
     const records = source.read().records
     const attached = this.liveOf(conversationId)
     if (attached?.attached && attached.agent === previous.agent && attached.options.resume && !attached.options.fork) {
-      let priorDriver: ChatDriver
-      if (previous.cutAt == null) {
-        priorDriver = this.driverOf(previous)
-      } else {
+      const fullDriver = this.driverOf(previous)
+      let priorDriver: ChatDriver = fullDriver
+      if (previous.cutAt != null) {
         priorDriver = createDriver(previous)
         records.filter((record) => record.at < previous.cutAt!).forEach((record) => priorDriver.apply(record))
       }
-      if (priorDriver.providerSessionId() === attached.options.resume && !attached.log.read().records.some((record) => record.dir === 'driver')) {
-        const sessionState = priorDriver.sessionState?.()
+      const providerId = priorDriver.providerSessionId() ?? fullDriver.providerSessionId()
+      if (providerId === attached.options.resume && !attached.log.read().records.some((record) => record.dir === 'driver')) {
+        const cutState = priorDriver.sessionState?.()
+        const sessionState = previous.cutAt == null
+          ? cutState
+          : (attached.driver.mergeCutSessionState
+              ? attached.driver.mergeCutSessionState(cutState, fullDriver.sessionState?.())
+              : cutState)
         if (sessionState !== undefined) {
           this.record(attached, { dir: 'driver', at: this.now(), state: sessionState })
           this.pump(attached)
@@ -914,7 +919,11 @@ export class ChatHost {
   private pump(live: Live): void {
     if (this.lives.get(live.sessionId) !== live) return
     for (const frame of live.driver.due()) {
-      void this.write(live, frame).catch(ignore)
+      try {
+        void this.write(live, frame).catch(ignore)
+      } catch {
+        break
+      }
     }
     this.scheduleDriverWake(live)
     if (this.sink.maySendQueued?.(live.sessionId) === false) return
@@ -1163,14 +1172,18 @@ export class ChatHost {
       live.driverWake = null
       if (this.lives.get(live.sessionId) !== live) return
       const at = Math.max(dueAt, this.now())
-      const note = live.driver.wakeNote?.(at) ?? null
-      if (note) {
-        this.record(live, { dir: 'note', at, ...note })
-        this.pump(live)
+      try {
+        const note = live.driver.wakeNote?.(at) ?? null
+        if (note) {
+          this.record(live, { dir: 'note', at, ...note })
+          this.pump(live)
+          this.flush(live)
+        } else {
+          live.driver.wakeHousekeeping?.(at)
+          this.scheduleDriverWake(live)
+        }
+      } catch {
         this.flush(live)
-      } else {
-        live.driver.wakeHousekeeping?.(at)
-        this.scheduleDriverWake(live)
       }
     }, delay)
     timer.unref()

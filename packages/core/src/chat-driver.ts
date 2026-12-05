@@ -168,6 +168,8 @@ export interface ChatDriver {
   providerSessionId(): string | null
   // Session-scoped driver state to carry into the next stage when resuming the same providerSessionId.
   sessionState?(): unknown
+  // Preserves cleanup-only state (such as uncleaned review sessions) from the full stage when cutAt rewinds earlier state.
+  mergeCutSessionState?(cutState: unknown, fullState: unknown): unknown
   // Frames for the user's actions; each throws a Rejection when the stage cannot take it now.
   send(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing
   // A message into the running turn, for an agent that takes one (canSteer); a Rejection otherwise.

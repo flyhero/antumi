@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { antumiToolName, ChatItem, CONTEXT_COMPACTED } from '@antumi/protocol'
 import type { ChatStageOptions } from '../../chat-driver'
 import { OpenCodeAcp } from './opencode-acp'
-import { buildGoalContinuationPrompt, buildGoalKickoffPrompt } from './opencode-goal'
+import { buildGoalContinuationPrompt, buildGoalKickoffPrompt, parseGoalVerdict } from './opencode-goal'
 import { placeMessage } from './opencode-rewind'
 import { parseChatRecord } from '../../chat-log'
 
@@ -1780,7 +1780,7 @@ describe('OpenCode over ACP', () => {
     receive(recCreateDrv, { id: rcFork1!.id, result: { sessionId: 'ses_rc_late', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 18_000)
     const [rcDelLate] = recCreateDrv.due().map((f) => { recCreateDrv.apply({ dir: 'out', at: 18_001, frame: f }); return Request.parse(f) })
     receive(recCreateDrv, { id: rcDelLate!.id, result: {} }, 18_010)
-    expect(Reflect.get(recCreateDrv, 'forkDeleteBroken')).toBe(false)
+    expect(Reflect.get(recCreateDrv, 'isForkDeleteBlocked')).toBe(false)
 
     // Now `/goal resume` runs AND automatically enters review (NOT permanently disabled)!
     const rcResume = recCreateDrv.send('/goal resume')
@@ -2003,7 +2003,7 @@ describe('OpenCode over ACP', () => {
     pushIn({ jsonrpc: '2.0', id: Request.parse(sRes2.logged).id, result: { stopReason: 'cancelled' } }, 13)
 
     const openCodeUsers = [
-      { id: 'msg_01', text: buildGoalKickoffPrompt('连续无文本恢复撤回测试', String(Request.parse(sStart.logged).id)) },
+      { id: 'msg_01', text: buildGoalKickoffPrompt('连续无文本恢复撤回测试', `stage-r13:${String(Request.parse(sStart.logged).id)}`) },
       { id: 'msg_03', text: wireRes1Text },
       { id: 'msg_06', text: wireRes2Text }
     ]
@@ -2126,6 +2126,98 @@ describe('OpenCode over ACP', () => {
     expect(mJudgePrompt).toContain('exitCode=0')
     expect(mJudgePrompt).toContain('EVIDENCE_ONLY_FIELD')
     expect(mJudgePrompt).toContain('"passed":7')
+
+    // 5. Round 14 regressions:
+    //    (a) Cross-stage /goal resume never matches an earlier stage's opencode-prompt-1 even when the new stage prompt fails before saving:
+    const stageA = new OpenCodeAcp('stage-alpha', { ...OPTIONS, providerModels })
+    due(stageA)
+    receive(stageA, { id: 'opencode-init', result: INITIALIZED })
+    due(stageA)
+    receive(stageA, { id: 'opencode-auth', result: {} })
+    due(stageA)
+    receive(stageA, { id: 'opencode-session', result: { sessionId: 'ses_cross_stage', configOptions: makeCfg('vendor/a', 'build') } })
+    const saStart = stageA.send('/goal 跨阶段唯一定位')
+    stageA.apply({ dir: 'out', at: 1, frame: saStart.logged, ref: 'sa-0' })
+    receive(stageA, { id: Request.parse(saStart.logged).id, result: { stopReason: 'cancelled' } }, 2)
+    const saRes1 = stageA.send('/goal resume')
+    const saRes1Wire = z.object({ params: z.object({ prompt: z.array(z.object({ text: z.string() })) }) }).parse(saRes1.wire).params.prompt[0]!.text
+    stageA.apply({ dir: 'out', at: 3, frame: saRes1.logged, ref: 'sa-1' })
+    receive(stageA, { id: Request.parse(saRes1.logged).id, result: { stopReason: 'cancelled' } }, 4)
+    const savedCross = stageA.sessionState()
+
+    const stageB = new OpenCodeAcp('stage-beta', { ...OPTIONS, resume: 'ses_cross_stage', providerModels })
+    stageB.apply({ dir: 'driver', at: 5, state: savedCross })
+    due(stageB)
+    receive(stageB, { id: 'opencode-init', result: INITIALIZED }, 6)
+    due(stageB)
+    receive(stageB, { id: 'opencode-auth', result: {} }, 7)
+    due(stageB)
+    receive(stageB, { id: 'opencode-session', result: { sessionId: 'ses_cross_stage', configOptions: makeCfg('vendor/a', 'build') } }, 8)
+    const sbRes1 = stageB.send('/goal resume') // Also opencode-prompt-1 in stage-beta, but tagged stage-beta:opencode-prompt-1!
+    stageB.apply({ dir: 'out', at: 9, frame: sbRes1.logged, ref: 'sb-1' })
+    // OpenCode only saved stageA's msg_01 (stageB's prompt failed before saving):
+    expect(placeMessage([{ id: 'msg_01', text: saRes1Wire }], placementSchema.parse(stageB.rewindTarget('sb-1')))).toBeNull()
+
+    //    (b) Tool replay with BOTH content text AND custom rawOutput.metadata preserves BOTH in judge evidence:
+    const bothMetaDrv = new OpenCodeAcp('stage-both-meta', { ...OPTIONS, resume: 'ses_both_meta', providerModels })
+    const bothLog: Array<{ dir: 'in' | 'out'; at: number; frame: unknown }> = []
+    for (const f of bothMetaDrv.due()) { bothLog.push({ dir: 'out', at: 1, frame: f }); bothMetaDrv.apply({ dir: 'out', at: 1, frame: f }) }
+    receive(bothMetaDrv, { id: 'opencode-init', result: initWithLoad }, 2)
+    bothLog.push({ dir: 'in', at: 2, frame: { jsonrpc: '2.0', id: 'opencode-init', result: initWithLoad } })
+    for (const f of bothMetaDrv.due()) { bothLog.push({ dir: 'out', at: 3, frame: f }); bothMetaDrv.apply({ dir: 'out', at: 3, frame: f }) }
+    receive(bothMetaDrv, { id: 'opencode-auth', result: {} }, 4)
+    bothLog.push({ dir: 'in', at: 4, frame: { jsonrpc: '2.0', id: 'opencode-auth', result: {} } })
+    for (const f of bothMetaDrv.due()) { bothLog.push({ dir: 'out', at: 5, frame: f }); bothMetaDrv.apply({ dir: 'out', at: 5, frame: f }) }
+    const bothChunk = bothMetaDrv.logged({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_both_meta',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc_both',
+          name: 'bash',
+          status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: 'STDOUT_TEXT_PRESENT' } }],
+          rawOutput: { metadata: { exitCode: 0, verify: 'COEXIST_META_FIELD', count: 9 } }
+        }
+      }
+    })
+    bothLog.push({ dir: 'in', at: 6, frame: bothChunk })
+    const bothMetaRestarted = new OpenCodeAcp('stage-both-meta', { ...OPTIONS, resume: 'ses_both_meta', providerModels })
+    for (const entry of bothLog) bothMetaRestarted.apply(entry)
+    receive(bothMetaRestarted, { id: 'opencode-session', result: { sessionId: 'ses_both_meta', configOptions: makeCfg('vendor/a', 'build') } }, 7)
+    const bmGoal = bothMetaRestarted.send('/goal 验证文本与元数据共存')
+    bothMetaRestarted.apply({ dir: 'out', at: 8, frame: bmGoal.logged, ref: 'bm-1' })
+    receive(bothMetaRestarted, { id: Request.parse(bmGoal.logged).id, result: { stopReason: 'end_turn' } }, 9)
+    const [bmFork] = due(bothMetaRestarted)
+    receive(bothMetaRestarted, { id: bmFork!.id, result: { sessionId: 'ses_bm_rev', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 10)
+    const [bmJudge] = due(bothMetaRestarted)
+    const bmPrompt = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(bmJudge!.params).prompt[0]!.text
+    expect(bmPrompt).toContain('STDOUT_TEXT_PRESENT')
+    expect(bmPrompt).toContain('COEXIST_META_FIELD')
+
+    //    (c) Late session/delete success after timeout clears blocked state so /goal resume automatically reviews again in the same process:
+    receive(timeoutCleanupDrv, { id: tkDel!.id, result: {} }, 16_500)
+    const tkRes = timeoutCleanupDrv.send('/goal resume')
+    timeoutCleanupDrv.apply({ dir: 'out', at: 16_600, frame: tkRes.logged, ref: 'tk-2' })
+    receive(timeoutCleanupDrv, { id: Request.parse(tkRes.logged).id, result: { stopReason: 'end_turn' } }, 16_700)
+    const [tkRecoveredFork] = due(timeoutCleanupDrv)
+    expect(tkRecoveredFork).toMatchObject({ method: 'session/new' })
+
+    //    (d) mergeCutSessionState preserves uncleaned review fork IDs created after cutAt:
+    expect(drv.mergeCutSessionState(undefined, { status: 'paused', id: 'g', objective: 'o', rounds: 1, maxRounds: 20, stalls: 0, pendingCleanupSessionIds: ['ses_post_cut'] })).toEqual({
+      orphanCleanupSessionIds: ['ses_post_cut']
+    })
+
+    //    (e) parseGoalVerdict rejects outputs containing multiple verdict JSON candidates (single-line or multi-line, including valid done followed by empty-reason continue):
+    expect(parseGoalVerdict('{"verdict":"done","reason":"ok"}\n{"verdict":"continue","reason":"   "}')).toBeNull()
+    expect(parseGoalVerdict('{"verdict":"done","reason":"ok"}\n{\n  "verdict": "continue",\n  "reason": ""\n}')).toBeNull()
+    expect(parseGoalVerdict('{"verdict":"done","reason":"ok"}\n{"verdict":"continue","reason":"not yet"}')).toBeNull()
+    expect(parseGoalVerdict('Note {step 1}:\n{\n  "verdict": "done",\n  "reason": "single clean verdict"\n}')).toEqual({
+      verdict: 'done',
+      reason: 'single clean verdict'
+    })
   })
 })
 

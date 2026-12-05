@@ -162,7 +162,8 @@ export class OpenCodeAcp extends AcpDriver {
   private roundUsedTools = false
   private currentPromptIsNativeSlash = false
   private preserveStallsNextReview = false
-  private forkDeleteBroken = false
+  private forkDeleteUnsupported = false
+  private readonly failedDeleteForkIds = new Set<string>()
   private goalSeq = 0
   private readonly cleanupForks = new Map<string, { forkSessionId: string; attempts: number; sentAt: number | null; enqueuedAt: number | null }>()
   private readonly pendingReviewCreates = new Map<string, { sentAt: number | null; turnRef: string | null }>()
@@ -177,6 +178,33 @@ export class OpenCodeAcp extends AcpDriver {
 
   constructor(stageId: string, options: ChatStageOptions) {
     super(opencodeDialect, stageId, options)
+  }
+
+  private get isForkDeleteBlocked(): boolean {
+    return this.forkDeleteUnsupported || this.failedDeleteForkIds.size > 0
+  }
+
+  private extractCleanupIdsFromState(state: unknown): string[] {
+    const parsed = OpenCodeDriverStateSchema.safeParse(state)
+    if (!parsed.success) return []
+    return 'orphanCleanupSessionIds' in parsed.data
+      ? parsed.data.orphanCleanupSessionIds
+      : (parsed.data.pendingCleanupSessionIds ?? [])
+  }
+
+  mergeCutSessionState(cutState: unknown, fullState: unknown): unknown {
+    const fullCleanups = this.extractCleanupIdsFromState(fullState)
+    if (fullCleanups.length === 0) return cutState
+    const cutParsed = OpenCodeDriverStateSchema.safeParse(cutState)
+    if (!cutParsed.success) {
+      return { orphanCleanupSessionIds: fullCleanups.slice(0, MAX_PENDING_CLEANUPS) }
+    }
+    if ('orphanCleanupSessionIds' in cutParsed.data) {
+      const merged = [...new Set([...cutParsed.data.orphanCleanupSessionIds, ...fullCleanups])].slice(0, MAX_PENDING_CLEANUPS)
+      return { orphanCleanupSessionIds: merged }
+    }
+    const merged = [...new Set([...(cutParsed.data.pendingCleanupSessionIds ?? []), ...fullCleanups])].slice(0, MAX_PENDING_CLEANUPS)
+    return { ...cutParsed.data, pendingCleanupSessionIds: merged }
   }
 
   // Implements ChatDriver.sessionState so core persists goal state and any uncleaned review fork IDs across stage restarts.
@@ -266,7 +294,8 @@ export class OpenCodeAcp extends AcpDriver {
       this.pendingControl = null
       this.currentPromptIsNativeSlash = false
       this.preserveStallsNextReview = false
-      this.forkDeleteBroken = false
+      this.forkDeleteUnsupported = false
+      this.failedDeleteForkIds.clear()
       this.cleanupForks.clear()
       this.pendingReviewCreates.clear()
       for (const timedOutId of this.timedOutReviewCreates) {
@@ -306,7 +335,7 @@ export class OpenCodeAcp extends AcpDriver {
 
   private drainDeferredStartupCleanups(eventAt: number | null): void {
     if (!this.ready() || this.isExited || this.deferredStartupCleanups.size === 0) return
-    if (!this.supportsSessionDelete || this.forkDeleteBroken) {
+    if (!this.supportsSessionDelete || this.isForkDeleteBlocked) {
       // Keep unconfirmed fork IDs in activeCreatedForkIds so sessionState() retains them for a later reopened process.
       this.deferredStartupCleanups.clear()
       return
@@ -455,7 +484,7 @@ export class OpenCodeAcp extends AcpDriver {
         this.pendingReviewCreates.size === 0 &&
         this.timedOutReviewCreates.size === 0 &&
         this.cleanupForks.size === 0 &&
-        !this.forkDeleteBroken
+        !this.isForkDeleteBlocked
       ) {
         extra.push(rpc(step.requestId, 'session/new', { cwd: this.stageOptions.cwd, mcpServers: [] }))
       }
@@ -511,9 +540,10 @@ export class OpenCodeAcp extends AcpDriver {
         }
         if (images.length && !this.supportsImageInput()) throw new Rejection('chat-images-unsupported', '此 OpenCode CLI 不支持图片输入')
         const promptId = this.promptRequestId()
+        const turnTag = `${this.currentStageId}:${promptId}`
         const header = buildGoalContinuationPrompt(this.goal.objective, [
           'Address the user message below while continuing toward the goal.',
-          `Turn ref: ${promptId}`
+          `Turn ref: ${turnTag}`
         ])
         const wire = this.composeExpandedPromptWire(promptId, `${header}\n\n${text}`, images)
         const logged = rpc(promptId, 'session/prompt', {
@@ -524,7 +554,7 @@ export class OpenCodeAcp extends AcpDriver {
           ],
           _meta: {
             ...(literal ? { [ACP_LITERAL_PROMPT]: true } : {}),
-            [OPENCODE_GOAL_META]: { kind: 'continue-user', requestId: promptId }
+            [OPENCODE_GOAL_META]: { kind: 'continue-user', requestId: turnTag }
           }
         })
         return { wire, logged }
@@ -538,21 +568,22 @@ export class OpenCodeAcp extends AcpDriver {
     if (images.length && !this.supportsImageInput()) throw new Rejection('chat-images-unsupported', '此 OpenCode CLI 不支持图片输入')
 
     const promptId = this.promptRequestId()
+    const turnTag = `${this.currentStageId}:${promptId}`
     if (command.kind === 'start') {
-      const wire = this.composeExpandedPromptWire(promptId, buildGoalKickoffPrompt(command.objective, promptId), images)
+      const wire = this.composeExpandedPromptWire(promptId, buildGoalKickoffPrompt(command.objective, turnTag), images)
       const logged = rpc(promptId, 'session/prompt', {
         sessionId: this.sessionId,
         prompt: [{ type: 'text', text }],
-        _meta: { [OPENCODE_GOAL_META]: { kind: 'start', requestId: promptId } }
+        _meta: { [OPENCODE_GOAL_META]: { kind: 'start', requestId: turnTag } }
       })
       return { wire, logged }
     }
     if (command.kind === 'resume' && this.goal?.status === 'paused') {
-      const wire = this.composeExpandedPromptWire(promptId, buildGoalResumePrompt(this.goal.objective, promptId), images)
+      const wire = this.composeExpandedPromptWire(promptId, buildGoalResumePrompt(this.goal.objective, turnTag), images)
       const logged = rpc(promptId, 'session/prompt', {
         sessionId: this.sessionId,
         prompt: [{ type: 'text', text }],
-        _meta: { [OPENCODE_GOAL_META]: { kind: 'resume', requestId: promptId } }
+        _meta: { [OPENCODE_GOAL_META]: { kind: 'resume', requestId: turnTag } }
       })
       return { wire, logged }
     }
@@ -585,10 +616,11 @@ export class OpenCodeAcp extends AcpDriver {
     if (images.length && !this.supportsImageInput()) throw new Rejection('chat-images-unsupported', '此 OpenCode CLI 不支持图片输入')
 
     const id = this.steerRequestId()
+    const steerTag = `${this.currentStageId}:${id}`
     const expandedCandidate = command?.kind === 'start'
-      ? buildGoalKickoffPrompt(command.objective, id)
+      ? buildGoalKickoffPrompt(command.objective, steerTag)
       : (!isNativeOpenCodeSlashCommand(text, literal) && this.goal?.status === 'active')
-        ? `${buildGoalContinuationPrompt(this.goal.objective, ['Address the user message below while continuing toward the goal.', `Turn ref: ${id}`])}\n\n${text}`
+        ? `${buildGoalContinuationPrompt(this.goal.objective, ['Address the user message below while continuing toward the goal.', `Turn ref: ${steerTag}`])}\n\n${text}`
         : text
     if ((roundBoundary || command?.kind === 'start') && images.length === 0) {
       this.assertOutgoingWireSize(rpc(id, 'session/prompt', {
@@ -605,7 +637,7 @@ export class OpenCodeAcp extends AcpDriver {
         ? { kind: 'defer-command-steer' as const }
         : images.length > 0
           ? { kind: 'defer-image-steer' as const }
-          : { kind: 'round-steer' as const, requestId: id }
+          : { kind: 'round-steer' as const, requestId: steerTag }
     const metadata = {
       ...spec.meta,
       ...(literal ? { [ACP_LITERAL_PROMPT]: true } : {}),
@@ -760,6 +792,7 @@ export class OpenCodeAcp extends AcpDriver {
     this.preserveStallsNextReview = false
 
     if (meta.kind === 'start' && command.kind === 'start') {
+      this.retryTransientFailedDeletes(at)
       this.setPlacementExpandedText(ref, buildGoalKickoffPrompt(command.objective, meta.requestId))
       this.markStartNoted()
       this.goal = {
@@ -776,6 +809,7 @@ export class OpenCodeAcp extends AcpDriver {
     }
 
     if (meta.kind === 'resume' && command.kind === 'resume' && this.goal?.status === 'paused') {
+      this.retryTransientFailedDeletes(at)
       this.setPlacementExpandedText(ref, buildGoalResumePrompt(this.goal.objective, meta.requestId))
       this.markStartNoted()
       this.goal = {
@@ -785,7 +819,8 @@ export class OpenCodeAcp extends AcpDriver {
         rounds: 0,
         maxRounds: this.goal.maxRounds,
         stalls: 0,
-        ...(this.goal.priorEvidence ? { priorEvidence: this.goal.priorEvidence } : {})
+        ...(this.goal.priorEvidence ? { priorEvidence: this.goal.priorEvidence } : {}),
+        ...(this.goal.pendingCleanupSessionIds?.length ? { pendingCleanupSessionIds: this.goal.pendingCleanupSessionIds } : {})
       }
       this.roundUsedTools = false
       this.setStageActivity(`正在执行目标（第 1/${this.goal.maxRounds} 轮）`)
@@ -1073,24 +1108,25 @@ export class OpenCodeAcp extends AcpDriver {
       }).safeParse(u.rawOutput).data
       const exitCode = rawMeta?.exitCode ?? rawMeta?.metadata?.exitCode ?? prevTool?.exitCode ?? null
       const extraRaw = this.extractExtraRawOutputFields(u.rawOutput)
-      let fallbackRawOut = ''
+      let combinedOut = ''
       if (typeof u.rawOutput === 'string') {
-        fallbackRawOut = u.rawOutput.trim()
+        const rawTrimmed = u.rawOutput.trim()
+        combinedOut = textFromContent || rawTrimmed
       } else {
         const primaryOut = rawMeta?.output?.trim() || rawMeta?.metadata?.output?.trim() || rawMeta?.error?.trim() || ''
-        if (primaryOut && extraRaw) {
-          fallbackRawOut = `${primaryOut}\nMetadata: ${extraRaw}`
-        } else if (primaryOut) {
-          fallbackRawOut = primaryOut
+        const baseOut = textFromContent || primaryOut
+        if (baseOut && extraRaw && !baseOut.includes(extraRaw)) {
+          combinedOut = `${baseOut}\nMetadata: ${extraRaw}`
+        } else if (baseOut) {
+          combinedOut = baseOut
         } else if (extraRaw) {
-          fallbackRawOut = extraRaw
+          combinedOut = extraRaw
         } else if (u.rawOutput !== undefined && exitCode == null) {
           const serialized = JSON.stringify(u.rawOutput)
-          if (serialized && serialized !== '{}' && serialized !== '{"metadata":{}}') fallbackRawOut = serialized
+          if (serialized && serialized !== '{}' && serialized !== '{"metadata":{}}') combinedOut = serialized
         }
       }
-      const nextOutput = textFromContent || fallbackRawOut
-      const output = nextOutput ? clipMiddle(nextOutput, 12_000) : (prevTool?.output ?? '')
+      const output = combinedOut ? clipMiddle(combinedOut, 12_000) : (prevTool?.output ?? '')
       const diffs = diffsFromContent.length > 0 ? diffsFromContent : (prevTool?.diffs ?? [])
 
       const toolState: ReplayToolState = { name, title, status: normalizedStatus, exitCode, input, output, diffs }
@@ -1221,11 +1257,13 @@ export class OpenCodeAcp extends AcpDriver {
       return false
     }
 
-    if (!this.supportsSessionDelete || this.forkDeleteBroken || this.timedOutReviewCreates.size > 0) {
+    if (!this.supportsSessionDelete || this.isForkDeleteBlocked || this.timedOutReviewCreates.size > 0) {
       this.preserveStallsNextReview = false
-      const reason = (!this.supportsSessionDelete || this.forkDeleteBroken)
+      const reason = (!this.supportsSessionDelete || this.forkDeleteUnsupported)
         ? '当前 OpenCode 环境不支持清理审查分支会话'
-        : '上一审查分支创建尚未响应，等待清理后恢复自动审查'
+        : this.failedDeleteForkIds.size > 0
+          ? '上一审查分支清理尚未完成，等待清理后恢复自动审查'
+          : '上一审查分支创建尚未响应，等待清理后恢复自动审查'
       this.goal = { ...this.goal, status: 'paused', reason }
       this.clearGoalActivity()
       this.items.notice('info', `${reason}，已完成本轮执行并暂停目标；可发送 /goal resume 继续下一轮`, at)
@@ -1253,6 +1291,7 @@ export class OpenCodeAcp extends AcpDriver {
       if (!forkSessionId) return
       if (!frame.error || isMissingSessionError(frame.error)) {
         this.activeCreatedForkIds.delete(forkSessionId)
+        this.failedDeleteForkIds.delete(forkSessionId)
         this.deferredStartupCleanups.delete(forkSessionId)
         if (this.goal?.pendingCleanupSessionIds) {
           const remaining = this.goal.pendingCleanupSessionIds.filter((fid) => fid !== forkSessionId)
@@ -1268,7 +1307,11 @@ export class OpenCodeAcp extends AcpDriver {
         this.enqueueForkDelete(entry.forkSessionId, entry.attempts + 1, at)
         return
       }
-      this.forkDeleteBroken = true
+      if (frame.error.code === JSONRPC_METHOD_NOT_FOUND) {
+        this.forkDeleteUnsupported = true
+      } else {
+        this.markFailedDeleteForkId(entry.forkSessionId)
+      }
       // Retain forkSessionId in activeCreatedForkIds so sessionState() retries deletion on a later reopened process.
       this.releaseAbandonedJudgesForFork(entry.forkSessionId)
       this.releaseForkCostIfIdle(entry.forkSessionId)
@@ -1468,7 +1511,7 @@ export class OpenCodeAcp extends AcpDriver {
       }
 
       if (stop !== 'end_turn') {
-        if (step.attempt === 1 && this.supportsSessionDelete && !this.forkDeleteBroken && this.timedOutReviewCreates.size === 0) {
+        if (step.attempt === 1 && this.supportsSessionDelete && !this.isForkDeleteBlocked && this.timedOutReviewCreates.size === 0) {
           this.goalStep = { phase: 'fork', requestId: this.nextInternalId('fork'), attempt: 2 }
           return
         }
@@ -1479,7 +1522,7 @@ export class OpenCodeAcp extends AcpDriver {
 
       const verdict = parseGoalVerdict(step.text)
       if (!verdict) {
-        if (step.attempt === 1 && this.supportsSessionDelete && !this.forkDeleteBroken && this.timedOutReviewCreates.size === 0) {
+        if (step.attempt === 1 && this.supportsSessionDelete && !this.isForkDeleteBlocked && this.timedOutReviewCreates.size === 0) {
           this.goalStep = { phase: 'fork', requestId: this.nextInternalId('fork'), attempt: 2 }
           return
         }
@@ -1664,6 +1707,26 @@ export class OpenCodeAcp extends AcpDriver {
 
   private sessionReplayEvidence(): string | undefined {
     return this.formatSessionReplayEvidence() ?? this.persistedReplayEvidence
+  }
+
+  private markFailedDeleteForkId(forkSessionId: string): void {
+    if (!forkSessionId || this.failedDeleteForkIds.has(forkSessionId)) return
+    while (this.failedDeleteForkIds.size >= MAX_PENDING_CLEANUPS) {
+      const oldest = this.failedDeleteForkIds.values().next().value
+      if (!oldest) break
+      this.failedDeleteForkIds.delete(oldest)
+    }
+    this.failedDeleteForkIds.add(forkSessionId)
+  }
+
+  private retryTransientFailedDeletes(at: number): void {
+    if (!this.supportsSessionDelete || this.forkDeleteUnsupported || this.failedDeleteForkIds.size === 0) return
+    const inFlightTimedOut = new Set(this.timedOutDeletes.values())
+    for (const forkId of [...this.failedDeleteForkIds]) {
+      if (inFlightTimedOut.has(forkId)) continue
+      this.failedDeleteForkIds.delete(forkId)
+      this.enqueueForkDelete(forkId, 1, at)
+    }
   }
 
   private trackCreatedForkId(forkSessionId: string): void {
@@ -1894,6 +1957,7 @@ export class OpenCodeAcp extends AcpDriver {
       if (startedAt !== null && at - startedAt >= DELETE_TIMEOUT_MS) {
         this.cleanupForks.delete(requestId)
         // Retain forkSessionId in activeCreatedForkIds and keep requestId tracked so late responses or stage reopens still clean up.
+        this.markFailedDeleteForkId(entry.forkSessionId)
         this.rememberTimedOutDelete(requestId, entry.forkSessionId)
         this.releaseAbandonedJudgesForFork(entry.forkSessionId)
         this.releaseForkCostIfIdle(entry.forkSessionId)
@@ -1918,9 +1982,6 @@ export class OpenCodeAcp extends AcpDriver {
       }
     }
     if (!deleteTimedOut && !createTimedOut) return
-    if (deleteTimedOut) {
-      this.forkDeleteBroken = true
-    }
     this.items.put({
       id: CLEANUP_TIMEOUT_NOTICE_ID,
       kind: 'notice',
@@ -1947,8 +2008,8 @@ export class OpenCodeAcp extends AcpDriver {
       if (existing.forkSessionId === forkSessionId) return
     }
     if (this.cleanupForks.size >= MAX_PENDING_CLEANUPS) {
-      if (!this.forkDeleteBroken) {
-        this.forkDeleteBroken = true
+      if (!this.forkDeleteUnsupported) {
+        this.forkDeleteUnsupported = true
         if (at !== null && at > 0) {
           this.items.notice('warning', '待清理审查分支会话数量已达上限，后续将暂停分支自动审查', at)
         }

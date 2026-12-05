@@ -270,37 +270,72 @@ export function buildGoalJudgePrompt(objective: string, evidence = ''): string {
   ].join('\n')
 }
 
-function tryDecodeVerdict(candidate: string): OpenCodeGoalVerdict | null {
-  try {
-    const parsed = RawVerdict.safeParse(JSON.parse(candidate))
-    if (!parsed.success || parsed.data.verdict === 'wait') return null
-    const reason = parsed.data.reason.trim()
-    if (!reason) return null
-    return {
-      verdict: parsed.data.verdict,
-      reason,
-      ...(parsed.data.next_step?.trim() ? { nextStep: parsed.data.next_step.trim() } : {})
-    }
-  } catch {
-    return null
+function tryDecodeVerdictValue(parsedJson: unknown): OpenCodeGoalVerdict | null {
+  const parsed = RawVerdict.safeParse(parsedJson)
+  if (!parsed.success || parsed.data.verdict === 'wait') return null
+  const reason = parsed.data.reason.trim()
+  if (!reason) return null
+  return {
+    verdict: parsed.data.verdict,
+    reason,
+    ...(parsed.data.next_step?.trim() ? { nextStep: parsed.data.next_step.trim() } : {})
   }
 }
 
-export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
-  for (let index = lines.length - 1; index >= 0; index--) {
-    const line = lines[index] ?? ''
-    const start = line.indexOf('{')
-    const end = line.lastIndexOf('}')
-    if (start !== -1 && end >= start) {
-      const verdict = tryDecodeVerdict(line.slice(start, end + 1))
-      if (verdict) return verdict
+const HasVerdictField = z.looseObject({
+  verdict: z.unknown()
+})
+
+function findBalancedJsonObjectEnd(text: string, openBraceIndex: number): number {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = openBraceIndex; i < text.length; i++) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{') {
+      depth++
+    } else if (ch === '}') {
+      depth--
+      if (depth === 0) return i
     }
   }
-  const first = text.indexOf('{')
-  const last = text.lastIndexOf('}')
-  if (first === -1 || last < first) return null
-  return tryDecodeVerdict(text.slice(first, last + 1))
+  return -1
+}
+
+export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
+  if (!text.includes('"verdict"')) return null
+  let verdictCandidateCount = 0
+  let decodedSingle: OpenCodeGoalVerdict | null = null
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== '{') continue
+    const end = findBalancedJsonObjectEnd(text, i)
+    if (end === -1) continue
+    let parsedJson: unknown
+    try {
+      parsedJson = JSON.parse(text.slice(i, end + 1))
+    } catch {
+      continue
+    }
+    if (HasVerdictField.safeParse(parsedJson).success) {
+      verdictCandidateCount++
+      if (verdictCandidateCount > 1) return null
+      decodedSingle = tryDecodeVerdictValue(parsedJson)
+      i = end
+    }
+  }
+  return verdictCandidateCount === 1 ? decodedSingle : null
 }
 
 export function sameGoalReason(previous: string | undefined, next: string): boolean {

@@ -1697,6 +1697,7 @@ export class AcpDriver implements ChatDriver {
     this.turn = null
   }
 
+  protected get currentStageId(): string { return this.stageId }
   protected get sessionId(): string | null { return this.session }
   protected get stageOptions(): ChatStageOptions { return this.options }
   protected get supportsSessionDelete(): boolean { return this.sessionDelete }

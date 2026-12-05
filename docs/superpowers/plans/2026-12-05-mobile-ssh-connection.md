@@ -4,11 +4,13 @@
 
 **Goal:** Let the Android app reach an already-running Antumi backend over SSH by opening a local port forward to the gateway, while the existing Noise pairing and permission model stays unchanged.
 
-**Architecture:** A new Expo native module (`antumi-ssh`, Kotlin + Apache MINA SSHD) owns SSH sessions, key storage, host-key pinning and the local port forward. The JS session layer races the tunnel's `ws://127.0.0.1:<port>` URL with the existing direct addresses (auto), or uses only the tunnel (`ssh` mode). No core, protocol wire or gateway changes.
+**Architecture:** A new Expo native module (`antumi-ssh`, Kotlin + JSch) owns SSH sessions, key storage, host-key pinning and the local port forward. The JS session layer races the tunnel's `ws://127.0.0.1:<port>` URL with the existing direct addresses (auto), or uses only the tunnel (`ssh` mode). No core, protocol wire or gateway changes.
 
-**Tech Stack:** React Native/Expo 58, TypeScript, Kotlin, Apache MINA SSHD 2.15.0, Bouncy Castle 1.80, JUnit/Robolectric, Vitest.
+**Tech Stack:** React Native/Expo 58, TypeScript, Kotlin, JSch 0.2.25, Bouncy Castle 1.80, JUnit, Vitest. Apache MINA SSHD 2.15.0 is a test-only SSH server.
 
 **Spec:** `docs/superpowers/specs/2026-12-05-mobile-ssh-connection-design.md`
+
+> **Implementation note (2026-12-05):** The native transport was implemented with JSch instead of MINA SSHD: MINA's default transport needs NIO2 (Android API 26+), while this app targets older Android. The actual Kotlin lives in `packages/mobile/modules/antumi-ssh`; where the Task 5–7 sketches below show MINA calls, read them as the equivalent JSch calls. The password APIs also gained `savePassword`/`forgetPassword`, because a saved password must be stored before a connection is opened.
 
 ## Global Constraints
 

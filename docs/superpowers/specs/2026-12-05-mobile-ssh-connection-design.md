@@ -35,7 +35,7 @@
 
 ```text
 手机 App
-  └─ 原生 SSH 会话（antumi-ssh 模块，Kotlin + Apache MINA SSHD）
+  └─ 原生 SSH 会话（antumi-ssh 模块，Kotlin + JSch，Bouncy Castle 提供 Ed25519）
        ├─ 可选一级跳板机：SSH 到跳板，再 direct-tcpip 到目标 22
        ├─ 目标机 SSH 认证：公钥或密码
        └─ 本地端口转发 127.0.0.1:<随机端口>
@@ -59,7 +59,8 @@ type SshEndpoint = {
   port: number // 默认 22
   username: string
   // password 只在「不保存」时由 JS 一次性传入；保存的密码由原生模块持有，JS 不保留值。
-  auth: { kind: 'key'; keyId: string } | { kind: 'password'; password?: string }
+  // 保存的密码由原生模块持有；这里只记录是否保存。
+  auth: { kind: 'key'; keyId: string } | { kind: 'password'; save: boolean }
 }
 
 type SshConfig = {
@@ -104,16 +105,16 @@ type SshConfig = {
 
 ### 6.1 依赖与实现
 
-- Apache MINA SSHD（`sshd-core`，Apache 2.0）：客户端会话、公钥/密码认证、本地端口转发、direct-tcpip 通道。
-- Bouncy Castle：解析 OpenSSH/PEM 私钥、Ed25519/RSA/ECDSA。
+- JSch（`com.github.mwiede:jsch`，BSD-3-Clause）：客户端会话、公钥/密码认证、本地端口转发。用 JSch 而不是 Apache MINA SSHD，是因为 MINA 的默认传输依赖 NIO2（Android API 26+），而本 App 的最低版本更低；JSch 只用普通 Socket，已在 Android 上广泛使用。
+- Bouncy Castle：Ed25519 密钥生成和签名（JSch 在 Java 15 以下自动使用 BC 实现）。JSch 负责解析 OpenSSH/PEM 私钥，包括带口令的导入。
 - SLF4J 绑定到 no-op，避免把日志打到 Android logcat；所有错误转成结构化错误码。
-- R8/ProGuard 保留 MINA、Bouncy Castle 和模块入口需要的类；APK 体积增量在发布前测量。
+- R8/ProGuard 保留 JSch、Bouncy Castle 和模块入口需要的类；APK 体积增量在发布前测量。
 
 ### 6.2 跳板机
 
 1. 建立到跳板机的 SSH 会话并认证。
 2. 在跳板会话上打开 `direct-tcpip` 通道到目标机 `host:22`。
-3. 把通道的输入/输出包装成 `Socket` 适配器，用它在上面建立目标机 SSH 会话。
+3. 在跳板会话上开一个本地端口转发到目标机 `host:22`，再连到 `127.0.0.1:<跳板本地端口>` 建立目标机会话。
 4. 目标机会话上再开本地端口转发到 `127.0.0.1:<gatewayPort>`。
 5. 跳板机和目标机各自校验主机密钥；任一段认证失败都按对应层报错。
 
@@ -130,6 +131,9 @@ openTunnel(config: {
 }): Promise<{ id: string; localPort: number }>
 closeTunnel(id: string): Promise<void>
 trustHostKey(host: string, port: number, fingerprint: string): Promise<void>
+// 保存的密码由原生模块加密持有，JS 只传一次明文；forget 由删除配置或关闭保存时调用。
+savePassword(host: string, port: number, username: string, password: string): Promise<void>
+forgetPassword(host: string, port: number, username: string): Promise<void>
 forgetHostKey(host: string, port: number): Promise<void>
 probeGateway(localPort: number): Promise<boolean>
 
@@ -138,7 +142,7 @@ importKey(content: string, passphrase?: string): Promise<{ id: string; publicKey
 listKeys(): Promise<{ id: string; algorithm: string; fingerprint: string; publicKey: string }[]>
 deleteKey(id: string): Promise<void>
 
-// 事件：tunnelState({ id, state: 'opening' | 'open' | 'closed' | 'error', error?: SshError })
+// 事件：tunnelState({ id, state: 'open' | 'closed' })
 type SshError = {
   layer: 'connect' | 'auth' | 'host-key' | 'forwarding' | 'gateway' | 'internal'
   code: string
@@ -159,7 +163,7 @@ type SshError = {
 - 私有文件放在 App 私有目录；用 Android Keystore 里的 AES-GCM 密钥加密（一个模块级密钥，Keystore 保护）。
 - 保存的密码同样加密存储；用户不勾选保存时只在本次连接的内存里。
 - App 的系统备份排除 SSH 私钥、密码和 known_hosts 文件。
-- 已知主机指纹存 App 私有的 `known_hosts.json`，键为 `host:port`，值为算法 + SHA256 指纹。
+- 已知主机指纹存 App 私有的 `known_hosts`，每行一台主机，记录 `host`、`port`、算法、SHA256 指纹和是否已信任。
 
 ## 7. 配置与界面
 
@@ -238,7 +242,7 @@ type SshError = {
 - 指纹计算（SHA256，OpenSSH 格式）。
 - 主机密钥 TOFU 与变化。
 - 本地转发开关、多连接、端口分配。
-- JVM 测试用 MINA SSHD 起目标/跳板服务器，验证直连与嵌套跳板、端口转发、错误码。
+- JVM 测试用 Apache MINA SSHD 起目标/跳板**服务器**（仅测试依赖），验证直连与一级跳板、端口转发、错误码；生产客户端仍是 JSch。
 - Android instrumentation（如环境允许）：模块初始化、密钥生成/导入、隧道生命周期。
 
 ### 9.3 真机与真服务器
@@ -264,11 +268,11 @@ type SshError = {
 - 新增依赖 `expo-document-picker` 和本地原生模块，需要 `expo prebuild` 重新生成原生工程并重建 APK；不能用 Expo Go。
 - 不改 `PROTOCOL_VERSION`、`DAEMON_PROTOCOL_VERSION` 或 `MOBILE_PROTOCOL_VERSION`；旧版手机/桌面不受影响。
 - `docs/MOBILE.md` 增加「SSH 连接」一节；`CHANGELOG.md` 增加一条用户可见的改进。
-- 安装包体积增量在发布前记录；如果超过可接受范围，再评估 MINA 的裁剪或换更小的 SSH 库。
+- 安装包体积增量在发布前记录；如果超过可接受范围，再评估裁剪 Bouncy Castle 或换更小的 SSH 库。
 
 ## 11. 风险与开放问题
 
-- MINA SSHD 在 Android/Expo 模块中的兼容性和体积需要先做技术验证；跳板机的嵌套会话是主要实现风险。
+- JSch 在 Android 上的兼容性已在选型时核对（不用 NIO2）；仍需真机验证密钥导入、跳板机和 APK 体积。跳板机用两级本地转发实现，是主要实现风险。
 - 服务器可能禁止 TCP 转发（`AllowTcpForwarding no`）；第一版报明确错误，不做 SSH exec 兜底。
 - 老服务器可能只支持 `ssh-rsa`；客户端按服务器支持的主机密钥/公钥算法协商，必要时放宽但记录风险。
 - 网关端口改动后手机不会自动发现；第一版要求用户同步修改「网关端口」，或重新配对。

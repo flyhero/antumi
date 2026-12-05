@@ -47,6 +47,10 @@ export async function connectWithSsh(computer: Computer, deps: SshConnectionDeps
     link = await deps.connect({ urls: computerUrls(computer), lateUrls: opening })
   } catch (error) {
     if (held.current) deps.closeTunnel(held.current)
+    // A tunnel still opening when every address failed must not outlive the attempt.
+    else void opening.then(() => {
+      if (held.current) deps.closeTunnel(held.current)
+    }, () => {})
     throw tunnelError ?? error
   }
   if (held.current && link.url !== tunnelUrl(held.current.localPort)) {

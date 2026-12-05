@@ -104,6 +104,20 @@ describe('connectWithSsh', () => {
     expect(closeTunnel).toHaveBeenCalledWith(tunnel)
   })
 
+  it('closes a tunnel that opens after every address failed', async () => {
+    const pending = deferred<SshTunnel>()
+    const closeTunnel = vi.fn()
+    await expect(connectWithSsh({ ...base, ssh: config }, {
+      connect: async () => { throw new Error('cannot reach') },
+      openTunnel: () => pending.promise,
+      closeTunnel
+    })).rejects.toThrow('cannot reach')
+    pending.resolve({ id: 't', localPort: 4567 })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(closeTunnel).toHaveBeenCalledWith({ id: 't', localPort: 4567 })
+  })
+
   it('reports the tunnel failure when every address failed', async () => {
     const failure = new Error('auth failed')
     await expect(connectWithSsh({ ...base, ssh: config }, {

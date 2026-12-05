@@ -383,8 +383,12 @@ async function secure({ url, socket }: Opened, options: MobileConnectOptions): P
 // refusal or a wrong computer stops at once; an address whose handshake fails gives way to the rest.
 export async function connectMobile(options: MobileConnectOptions): Promise<MobileConnection> {
   let left = [...options.urls]
+  if (left.length === 0 && !options.lateUrls) throw new MobileConnectError('no address to try', 'unreachable')
+  let first = true
   let last: unknown = new MobileConnectError('no address to try', 'unreachable')
-  while (left.length > 0) {
+  // The first pass runs even with no direct address, so a tunnel that is still opening can be tried.
+  while (left.length > 0 || first) {
+    first = false
     const opened = await firstOpen(left, options)
     if (options.signal?.aborted) {
       opened?.socket.close()

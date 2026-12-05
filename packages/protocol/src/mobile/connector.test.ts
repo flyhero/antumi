@@ -399,6 +399,25 @@ describe('connectMobile late addresses', () => {
     }
   })
 
+  it('opens a late address when there is no direct address', async () => {
+    const computer = generateKeyPair()
+    const WebSocketImpl = makeWebSocketImpl(computer, { onWelcome: (link) => link.send(WELCOME) })
+    const connection = await connectMobile({
+      urls: [],
+      lateUrls: Promise.resolve(['ws://late']),
+      mode: 'connect',
+      staticKey: generateKeyPair(),
+      computerKey: computer.publicKey,
+      hello,
+      WebSocketImpl
+    })
+    try {
+      expect(connection.url).toBe('ws://late')
+    } finally {
+      connection.close()
+    }
+  })
+
   it('fails when the direct and late addresses all fail', async () => {
     const computer = generateKeyPair()
     const WebSocketImpl = makeWebSocketImpl(computer, {

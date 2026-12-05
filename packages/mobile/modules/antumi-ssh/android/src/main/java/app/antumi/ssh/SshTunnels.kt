@@ -1,5 +1,6 @@
 package app.antumi.ssh
 
+import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
@@ -8,6 +9,7 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.io.ByteArrayOutputStream
 import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -21,7 +23,7 @@ class SshTunnels(
     private val events: (Map<String, Any?>) -> Unit
 ) {
     private data class Endpoint(val host: String, val port: Int, val username: String, val auth: Map<*, *>)
-    private data class Opened(val session: Session, val jump: Session?, val localPort: Int)
+    private data class Opened(val session: Session, val jump: Session?, val localPort: Int, val lock: Any = Any())
 
     private val opened = ConcurrentHashMap<String, Opened>()
 
@@ -71,6 +73,45 @@ class SshTunnels(
 
     fun closeAll() {
         opened.keys.toList().forEach(::close)
+    }
+
+    fun runHelper(id: String, command: String, access: String?, timeoutMs: Int): Map<String, Any?> {
+        val tunnel = opened[id] ?: throw SshFailure("internal", "ERR_TUNNEL_GONE", "The SSH tunnel is closed")
+        val commandLine = when (command) {
+            "status" -> "$HELPER status"
+            "start" -> "$HELPER start"
+            "pair" -> when (access) {
+                "operate", "view" -> "$HELPER pair --access $access"
+                else -> throw SshFailure("internal", "ERR_HELPER_COMMAND", "The phone permission is missing")
+            }
+            else -> throw SshFailure("internal", "ERR_HELPER_COMMAND", "Unknown phone helper command")
+        }
+        return synchronized(tunnel.lock) { exec(tunnel.session, commandLine, timeoutMs) }
+    }
+
+    private fun exec(session: Session, command: String, timeoutMs: Int): Map<String, Any?> {
+        val channel = session.openChannel("exec") as ChannelExec
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        try {
+            channel.setCommand(command)
+            channel.setInputStream(null)
+            channel.setOutputStream(out)
+            channel.setErrStream(err)
+            channel.connect(timeoutMs)
+            val until = System.currentTimeMillis() + timeoutMs
+            while (!channel.isClosed && System.currentTimeMillis() < until) Thread.sleep(50)
+            if (!channel.isClosed) throw SshFailure("internal", "ERR_HELPER_TIMEOUT", "The phone helper did not finish in time")
+            return mapOf(
+                "stdout" to out.toString("UTF-8"),
+                "stderr" to err.toString("UTF-8"),
+                "code" to channel.exitStatus
+            )
+        } catch (error: JSchException) {
+            throw SshFailure("internal", "ERR_HELPER", error.message ?: "The phone helper could not run")
+        } finally {
+            channel.disconnect()
+        }
     }
 
     // Local forwarding accepts before the remote channel opens, so connect alone proves nothing.
@@ -195,6 +236,7 @@ class SshTunnels(
         const val CONNECT_TIMEOUT_MS = 15_000
         const val PROBE_TIMEOUT_MS = 2_000
         const val ALIVE_MS = 30_000
+        const val HELPER = "\"\$HOME/.antumi/bin/antumi-phone\""
         // Old servers may only offer ssh-rsa; it is listed last, after the modern algorithms.
         const val HOST_KEY_ALGORITHMS =
             "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256,ssh-rsa"

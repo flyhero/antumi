@@ -7,6 +7,7 @@ export type SshHostKey = { host: string; port: number; algorithm: string; finger
 export type SshErrorLayer = 'connect' | 'auth' | 'host-key' | 'forwarding' | 'gateway' | 'internal'
 export type SshError = { layer: SshErrorLayer; code: string; message: string; hostKey?: SshHostKey }
 export type SshTunnelInfo = { id: string; localPort: number }
+export type SshHelperResult = { stdout: string; stderr: string; code: number }
 
 type NativeResult<T> = { ok: true; value: T } | { ok: false; error: SshError }
 type NativeEndpoint = {
@@ -36,6 +37,7 @@ declare class AntumiSshModule extends NativeModule<Events> {
   trustHostKey(host: string, port: number, fingerprint: string): Promise<NativeResult<null>>
   forgetHostKey(host: string, port: number): Promise<NativeResult<null>>
   probeGateway(localPort: number): Promise<NativeResult<boolean>>
+  runHelper(id: string, command: string, access: string | null, timeoutMs: number): Promise<NativeResult<SshHelperResult>>
 }
 
 const native = Platform.OS === 'android' ? requireOptionalNativeModule<AntumiSshModule>('AntumiSsh') : null
@@ -87,6 +89,17 @@ export async function closeSshTunnel(id: string): Promise<void> {
 
 export async function probeSshGateway(localPort: number): Promise<boolean> {
   return native ? unwrap(await native.probeGateway(localPort)) : false
+}
+
+// Only the helper's fixed commands; the phone never asks the server for a shell.
+export async function runSshHelper(
+  tunnelId: string,
+  command: 'status' | 'start' | 'pair',
+  access?: 'operate' | 'view',
+  timeoutMs = 90_000
+): Promise<SshHelperResult> {
+  if (!native) throw new Error('SSH is not available on this build')
+  return unwrap(await native.runHelper(tunnelId, command, access ?? null, timeoutMs))
 }
 
 export async function trustSshHostKey(key: SshHostKey): Promise<void> {

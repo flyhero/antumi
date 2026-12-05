@@ -1,11 +1,18 @@
 package app.antumi.ssh
 
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.util.concurrent.Executors
+import org.apache.sshd.server.Environment
+import org.apache.sshd.server.ExitCallback
 import org.apache.sshd.server.SshServer
+import org.apache.sshd.server.channel.ChannelSession
+import org.apache.sshd.server.command.Command
+import org.apache.sshd.server.command.CommandFactory
 import org.apache.sshd.server.forward.AcceptAllForwardingFilter
 import org.apache.sshd.server.auth.password.PasswordAuthenticator
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
@@ -92,6 +99,30 @@ class SshTunnelsTest {
     }
 
     @Test
+    fun runsThePhoneHelperOverTheTunnel() {
+        val commands = mutableListOf<String>()
+        val server = startServer(commands = commands)
+        trust(failure { tunnels.open(config(server.port)) })
+        val opened = tunnels.open(config(server.port))
+        val id = opened["id"] as String
+
+        val status = tunnels.runHelper(id, "status", null, 5000)
+        assertEquals(0, status["code"])
+        assertTrue((status["stdout"] as String).contains("\"event\":\"status\""))
+
+        tunnels.runHelper(id, "pair", "view", 5000)
+        assertTrue(commands.first().contains("antumi-phone"))
+        assertTrue(commands.last().contains("pair --access view"))
+
+        try {
+            tunnels.runHelper(id, "shell", null, 5000)
+            throw AssertionError("expected a failure")
+        } catch (failure: SshFailure) {
+            assertEquals("ERR_HELPER_COMMAND", failure.code)
+        }
+    }
+
+    @Test
     fun reachesTheTargetThroughOneJumpHost() {
         val jump = startServer()
         val target = startServer()
@@ -143,16 +174,38 @@ class SshTunnelsTest {
         failure
     }
 
-    private fun startServer(password: String = "secret"): SshServer {
+    private fun startServer(password: String = "secret", commands: MutableList<String>? = null): SshServer {
         val server = SshServer.setUpDefaultServer()
         server.host = "127.0.0.1"
         server.port = 0
         server.keyPairProvider = SimpleGeneratorHostKeyProvider(Files.createTempFile("antumi-hostkey-", ".key"))
         server.passwordAuthenticator = PasswordAuthenticator { user, pass, _ -> user == "phone" && pass == password }
         server.forwardingFilter = AcceptAllForwardingFilter.INSTANCE
+        if (commands != null) server.commandFactory = helperCommands(commands)
         server.start()
         servers += server
         return server
+    }
+
+    private fun helperCommands(commands: MutableList<String>) = CommandFactory { _, command ->
+        commands += command
+        object : Command {
+            private var out: OutputStream? = null
+            private var callback: ExitCallback? = null
+
+            override fun setInputStream(input: InputStream?) {}
+            override fun setOutputStream(output: OutputStream) { out = output }
+            override fun setErrorStream(err: OutputStream) {}
+            override fun setExitCallback(callback: ExitCallback) { this.callback = callback }
+
+            override fun start(channel: ChannelSession, env: Environment?) {
+                out?.write("{\"event\":\"status\",\"running\":true}\n".toByteArray())
+                out?.flush()
+                callback?.onExit(0)
+            }
+
+            override fun destroy(channel: ChannelSession?) {}
+        }
     }
 
     private fun closedPort(): Int =

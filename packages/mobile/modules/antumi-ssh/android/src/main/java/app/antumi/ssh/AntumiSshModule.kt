@@ -106,6 +106,10 @@ class AntumiSshModule : Module() {
             result { tunnels.probeGateway(localPort) }
         }
 
+        AsyncFunction("runHelper") { id: String, command: String, access: String?, timeoutMs: Int ->
+            result { tunnels.runHelper(id, command, access, timeoutMs) }
+        }
+
         OnDestroy {
             // A JS reload drops the session's tunnel ids; close what the module still owns.
             if (tunnelsLazy.isInitialized()) tunnels.closeAll()

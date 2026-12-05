@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { access, constants, link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, stat } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import * as sqlite from 'node:sqlite'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -7,7 +8,7 @@ import { antumiHome } from '@antumi/protocol/node'
 import { z } from 'zod'
 import { titleOf } from '../../agent-transcripts'
 import { transcriptTables } from '../../sqlite-transcripts'
-import { protoAllBytes, protoFields } from '../../transcript-protobuf'
+import { protoFields } from '../../transcript-protobuf'
 import { json, object, string } from '../../transcript-values'
 import {
   AGY_CLI_APP_DATA_DIR,
@@ -248,6 +249,9 @@ const nativeSyncLockDbFile = (geminiHome = defaultGeminiHome()): string =>
 
 const nativeStagingDir = (nativeDir: string): string =>
   path.join(nativeDir, '.antumi-staging')
+
+const nativePreservedDir = (nativeDir: string): string =>
+  path.join(nativeDir, '.antumi-preserved')
 
 async function sweepStaleTempFilesOnce(geminiHome: string): Promise<void> {
   const homeKey = canonicalPath(geminiHome)
@@ -834,60 +838,109 @@ function metadataCwd(data: Uint8Array): string {
   try { return fileURLToPath(uri) } catch { return '' }
 }
 
-function safeProtoFields(data: Uint8Array): ReturnType<typeof protoFields> {
-  try {
-    return protoFields(data)
-  } catch {
-    return []
+function readProtoVarintAt(buf: Uint8Array, start: number): { value: bigint; next: number } | null {
+  let result = 0n
+  for (let i = 0; i < 10; i++) {
+    const idx = start + i
+    if (idx >= buf.length) return null
+    const byte = buf[idx]!
+    if (i === 9 && byte > 0x01) return null
+    result |= BigInt(byte & 0x7f) << BigInt(i * 7)
+    if ((byte & 0x80) === 0) return { value: result, next: idx + 1 }
   }
+  return null
 }
 
-function safeProtoAllBytes(data: Uint8Array, fieldNumber: number): Uint8Array[] {
-  try {
-    return protoAllBytes(data, fieldNumber)
-  } catch {
-    return []
-  }
-}
+type ExactProtoField =
+  | { field: number; wireType: 0; varint: bigint }
+  | { field: number; wireType: 1 | 5 }
+  | { field: number; wireType: 2; bytes: Uint8Array }
 
-// Match standard protobuf3 / prost last-scalar-wins semantics used by ccusage when decoding repeated non-packed fields.
-function protoLastNumber(data: Uint8Array, fieldNumber: number): number | undefined {
-  let last: number | undefined
-  for (const entry of safeProtoFields(data)) {
-    if (entry.field === fieldNumber && typeof entry.value === 'number' && Number.isFinite(entry.value)) {
-      last = entry.value
+// Parse protobuf wire fields preserving exact wireType (0 = varint, 1 = fixed64, 2 = length-delimited, 5 = fixed32),
+// matching prost and ccusage's decode_fields (rust/adapters/antigravity/src/parser/proto.rs) so fixed32/fixed64 fields
+// never alias length-delimited submessages or strings.
+function parseExactProtoFields(buf: Uint8Array): ExactProtoField[] {
+  const out: ExactProtoField[] = []
+  let offset = 0
+  while (offset < buf.length) {
+    const tag = readProtoVarintAt(buf, offset)
+    if (!tag) break
+    const wireType = Number(tag.value & 7n)
+    const fieldBig = tag.value >> 3n
+    if (fieldBig <= 0n || fieldBig > 0xffff_ffffn) break
+    const field = Number(fieldBig)
+    if (wireType === 0) {
+      const val = readProtoVarintAt(buf, tag.next)
+      if (!val) break
+      out.push({ field, wireType: 0, varint: val.value })
+      offset = val.next
+    } else if (wireType === 1) {
+      if (tag.next + 8 > buf.length) break
+      out.push({ field, wireType: 1 })
+      offset = tag.next + 8
+    } else if (wireType === 2) {
+      const len = readProtoVarintAt(buf, tag.next)
+      if (!len || len.value > BigInt(buf.length - len.next)) break
+      const end = len.next + Number(len.value)
+      out.push({ field, wireType: 2, bytes: buf.subarray(len.next, end) })
+      offset = end
+    } else if (wireType === 5) {
+      if (tag.next + 4 > buf.length) break
+      out.push({ field, wireType: 5 })
+      offset = tag.next + 4
+    } else {
+      break
     }
   }
-  return last
+  return out
 }
 
-function protoLastText(data: Uint8Array, fieldNumber: number): string {
-  let last = ''
-  for (const entry of safeProtoFields(data)) {
-    if (entry.field === fieldNumber && entry.value instanceof Uint8Array) {
-      last = Buffer.from(entry.value).toString('utf8')
-    }
+function protoWireAllBytes(data: Uint8Array, fieldNumber: number): Uint8Array[] {
+  const out: Uint8Array[] = []
+  for (const entry of parseExactProtoFields(data)) {
+    if (entry.wireType === 2 && entry.field === fieldNumber) out.push(entry.bytes)
   }
-  return last
+  return out
 }
 
-function protoFirstBytes(data: Uint8Array, fieldNumber: number): Uint8Array | undefined {
-  for (const entry of safeProtoFields(data)) {
-    if (entry.field === fieldNumber && entry.value instanceof Uint8Array) {
-      return entry.value
-    }
+function protoWireFirstBytes(data: Uint8Array, fieldNumber: number): Uint8Array | undefined {
+  for (const entry of parseExactProtoFields(data)) {
+    if (entry.wireType === 2 && entry.field === fieldNumber) return entry.bytes
   }
   return undefined
 }
 
-function protoLastBytes(data: Uint8Array, fieldNumber: number): Uint8Array | undefined {
+function protoWireLastBytes(data: Uint8Array, fieldNumber: number): Uint8Array | undefined {
   let last: Uint8Array | undefined
-  for (const entry of safeProtoFields(data)) {
-    if (entry.field === fieldNumber && entry.value instanceof Uint8Array) {
-      last = entry.value
-    }
+  for (const entry of parseExactProtoFields(data)) {
+    if (entry.wireType === 2 && entry.field === fieldNumber) last = entry.bytes
   }
   return last
+}
+
+function protoWireLastVarint(data: Uint8Array, fieldNumber: number): bigint | undefined {
+  let last: bigint | undefined
+  for (const entry of parseExactProtoFields(data)) {
+    if (entry.wireType === 0 && entry.field === fieldNumber) last = entry.varint
+  }
+  return last
+}
+
+function protoLastNumber(data: Uint8Array, fieldNumber: number): number | undefined {
+  const val = protoWireLastVarint(data, fieldNumber)
+  if (val === undefined || val > 0x7fff_ffff_ffff_ffffn) return undefined
+  const num = Number(val)
+  return Number.isFinite(num) ? num : undefined
+}
+
+function protoPositiveTokenVarint(data: Uint8Array, fieldNumber: number): boolean {
+  const val = protoWireLastVarint(data, fieldNumber)
+  return val !== undefined && val > 0n && val <= 0x7fff_ffff_ffff_ffffn
+}
+
+function protoLastText(data: Uint8Array, fieldNumber: number): string {
+  const last = protoWireLastBytes(data, fieldNumber)
+  return last ? Buffer.from(last).toString('utf8') : ''
 }
 
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -895,10 +948,10 @@ const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 // ccusage decodes protobuf strings strictly via std::str::from_utf8 (preserving U+FEFF BOM) and drops invalid UTF-8 sequences.
 function protoLastStrictUtf8Text(data: Uint8Array, fieldNumber: number): string {
   let last = ''
-  for (const entry of safeProtoFields(data)) {
-    if (entry.field === fieldNumber && entry.value instanceof Uint8Array) {
+  for (const entry of parseExactProtoFields(data)) {
+    if (entry.wireType === 2 && entry.field === fieldNumber) {
       try {
-        last = STRICT_UTF8.decode(entry.value)
+        last = STRICT_UTF8.decode(entry.bytes)
       } catch {
         last = ''
       }
@@ -912,34 +965,23 @@ function trimRustWhitespace(value: string): string {
   return value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
 }
 
+function modelUsageHasPositiveTokens(usage: Uint8Array): boolean {
+  return [2, 3, 4, 5, 9, 10].some((field) => protoPositiveTokenVarint(usage, field))
+}
+
 function modelUsageLacksIdentity(usage: Uint8Array): boolean {
-  const tokenFields = [2, 3, 4, 5, 9, 10]
-  const hasTokens = tokenFields.some((field) => (protoLastNumber(usage, field) ?? 0) > 0)
-  if (!hasTokens) return false
+  if (!modelUsageHasPositiveTokens(usage)) return false
   const hasId = [7, 11, 12].some((field) => trimRustWhitespace(protoLastStrictUtf8Text(usage, field)).length > 0)
   return !hasId
 }
 
 // In ccusage (rust/adapters/antigravity/src/parser/proto.rs:145, 269-277), parse_retry_info calls field_bytes(&fields, 2)
-// which uses fields.iter().find_map(...) (selecting the FIRST field 2, unlike field_varint/field_text which use .rev()).
+// which uses fields.iter().find_map(...) (selecting the FIRST wireType=2 field 2, unlike field_varint/field_text which use .rev()).
 // Neither Cockpit nor CC Switch reads RetryInfo (field 17 / field 28). Thus a RetryInfo is non-deduplicable in ccusage
-// iff its first field 2 lacks identity; when kept, we collapse any trailing field 2 entries to that first one.
+// iff its first wireType=2 field 2 lacks identity; when kept, we collapse any trailing wireType=2 field 2 entries to that first one.
 function retryInfoLacksIdentity(retryBytes: Uint8Array): boolean {
-  const ccusageSelected = protoFirstBytes(retryBytes, 2)
+  const ccusageSelected = protoWireFirstBytes(retryBytes, 2)
   return ccusageSelected ? modelUsageLacksIdentity(ccusageSelected) : false
-}
-
-function readProtoVarintAt(buf: Uint8Array, start: number): { value: bigint; next: number } | null {
-  let result = 0n
-  for (let i = 0; i < 10; i++) {
-    const idx = start + i
-    if (idx >= buf.length) return null
-    const byte = buf[idx]!
-    if (i === 9 && byte > 0x01) return null
-    result |= BigInt(byte & 0x7f) << BigInt(i * 7)
-    if ((byte & 0x80) === 0) return { value: result, next: idx + 1 }
-  }
-  return null
 }
 
 function encodeProtoVarint(num: number | bigint): Uint8Array {
@@ -1045,6 +1087,46 @@ function filterProtoWireFields(
   return { bytes: merged, changed: true }
 }
 
+function extractGenMetadataStepIndices(buf: Uint8Array): number[] {
+  const indices: number[] = []
+  let offset = 0
+  const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
+  while (offset < buf.length) {
+    const tag = readProtoVarintAt(buf, offset)
+    if (!tag) return indices
+    const wireType = Number(tag.value & 7n)
+    const fieldBig = tag.value >> 3n
+    if (wireType === 0) {
+      const val = readProtoVarintAt(buf, tag.next)
+      if (!val) return indices
+      if (fieldBig === 2n && val.value <= maxSafe) indices.push(Number(val.value))
+      offset = val.next
+    } else if (wireType === 1) {
+      offset = tag.next + 8
+    } else if (wireType === 2) {
+      const len = readProtoVarintAt(buf, tag.next)
+      if (!len || len.value > BigInt(buf.length - len.next)) return indices
+      const end = len.next + Number(len.value)
+      if (fieldBig === 2n && len.value > 0n) {
+        const sub = buf.subarray(len.next, end)
+        let subPos = 0
+        while (subPos < sub.length) {
+          const packed = readProtoVarintAt(sub, subPos)
+          if (!packed) break
+          if (packed.value <= maxSafe) indices.push(Number(packed.value))
+          subPos = packed.next
+        }
+      }
+      offset = end
+    } else if (wireType === 5) {
+      offset = tag.next + 4
+    } else {
+      return indices
+    }
+  }
+  return indices
+}
+
 function genMetadataHasStepIndices(buf: Uint8Array): boolean {
   let offset = 0
   const i64Max = 0x7fff_ffff_ffff_ffffn
@@ -1079,7 +1161,7 @@ function genMetadataHasStepIndices(buf: Uint8Array): boolean {
 }
 
 function normalizeKeptRetryField(fieldNumber: number, retryBytes: Uint8Array): Uint8Array | 'keep' {
-  const allUsages = safeProtoAllBytes(retryBytes, 2)
+  const allUsages = protoWireAllBytes(retryBytes, 2)
   if (allUsages.length <= 1) return 'keep'
   let seen = 0
   const collapsed = filterProtoWireFields(retryBytes, (f, wt) => {
@@ -1117,7 +1199,7 @@ function sanitizeSharedManagedStagedDb(tempDb: string): void {
           const hasStepIndices = genMetadataHasStepIndices(rec.data)
           const rewritten = filterProtoWireFields(rec.data, (fieldNum, wireType, _raw, payload) => {
             if (fieldNum !== 1 || wireType !== 2 || !payload) return 'keep'
-            const allPrimary = safeProtoAllBytes(payload, 4)
+            const allPrimary = protoWireAllBytes(payload, 4)
             // In ccusage (proto.rs:25, 269-277) field_bytes selects allPrimary[0], while standard protobuf/Cockpit selects allPrimary.at(-1).
             // When !hasStepIndices, Cockpit ignores gen_metadata completely; drop ALL field 4 occurrences whenever either selected entry lacks ID
             // so no overridden or secondary field 4 can ever resurface or diverge across roots.
@@ -1142,7 +1224,7 @@ function sanitizeSharedManagedStagedDb(tempDb: string): void {
               return 'keep'
             })
             if (!filteredChat) {
-              const unsafe = safeProtoAllBytes(payload, 17).some(retryInfoLacksIdentity) || dropPrimary
+              const unsafe = protoWireAllBytes(payload, 17).some(retryInfoLacksIdentity) || dropPrimary
               return unsafe ? 'drop' : 'keep'
             }
             return filteredChat.changed ? encodeProtoBytesField(1, filteredChat.bytes) : 'keep'
@@ -1170,7 +1252,7 @@ function sanitizeSharedManagedStagedDb(tempDb: string): void {
             return 'keep'
           })
           if (!filteredStep) {
-            if (safeProtoAllBytes(rec.metadata, 28).some(retryInfoLacksIdentity)) {
+            if (protoWireAllBytes(rec.metadata, 28).some(retryInfoLacksIdentity)) {
               updateStep.run(null, rid)
             }
           } else if (filteredStep.changed) {
@@ -1203,17 +1285,31 @@ function encodeTimestampProtoMs(tsMs: number): Uint8Array {
     : encodeProtoVarintField(1, secs)
 }
 
-// Synthesize a standalone SQLite trajectory DB from transcript JSONL when a session has logs but no valid .db,
-// so Cockpit, CC Switch (native_models), and ccusage all read exact usage via transactional SQLite without writing raw brain/ files.
-async function synthesizeDbFromTranscripts(
-  sessionId: string,
+type ParsedTranscriptStep = {
+  isUser: boolean
+  isCompletedModel: boolean
+  isRunning: boolean
+  tsProto: Uint8Array
+  contentText: string
+  modelName: string
+  hasTokens: boolean
+  inputTokens: number
+  visibleOutputTokens: number
+  thinkingTokens: number
+  billedOutput: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  msgId: string
+  respId: string
+}
+
+async function readTranscriptStepRecords(
   transcriptFile: string,
-  transcriptFullFile: string,
-  tempDb: string,
-  fallbackMtimeMs: number
-): Promise<boolean> {
-  const stepRecords = new Map<number, Record<string, unknown>>()
-  let syntheticSeq = 0
+  transcriptFullFile: string
+): Promise<Map<number, Record<string, unknown>>> {
+  const indexed = new Map<number, Record<string, unknown>>()
+  const unindexed = new Map<number, Record<string, unknown>>()
+  let maxIndexed = -1
   for (const file of [transcriptFile, transcriptFullFile]) {
     let raw = ''
     try {
@@ -1223,6 +1319,7 @@ async function synthesizeDbFromTranscripts(
       if (code === 'ENOENT' || code === 'ENOTDIR') continue
       throw error
     }
+    let fileUnindexedSeq = 0
     for (const line of raw.split('\n')) {
       const trimmed = line.trim()
       if (!trimmed) continue
@@ -1235,12 +1332,111 @@ async function synthesizeDbFromTranscripts(
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue
       const rec = object(parsed)
       const rawIdx = rec.step_index
-      const idx = typeof rawIdx === 'number' && Number.isInteger(rawIdx) && rawIdx >= 0
-        ? rawIdx
-        : syntheticSeq++
-      stepRecords.set(idx, rec)
+      if (typeof rawIdx === 'number' && Number.isInteger(rawIdx) && rawIdx >= 0) {
+        indexed.set(rawIdx, rec)
+        if (rawIdx > maxIndexed) maxIndexed = rawIdx
+      } else {
+        unindexed.set(fileUnindexedSeq++, rec)
+      }
     }
   }
+  const merged = new Map<number, Record<string, unknown>>(indexed)
+  let nextSyntheticIdx = maxIndexed + 1
+  for (const [, rec] of [...unindexed.entries()].sort((a, b) => a[0] - b[0])) {
+    merged.set(nextSyntheticIdx++, rec)
+  }
+  return merged
+}
+
+// Match AGY transcript JSONL semantics verified in Cockpit (scanner.rs:1050-1062) and CC Switch (session_usage_agy.rs:335-346):
+// raw output_tokens includes thinking_tokens whenever rawOut >= thinkingTokens unless response_output_tokens is explicitly given.
+function parseTranscriptStepRecord(rec: Record<string, unknown>, fallbackMtimeMs: number): ParsedTranscriptStep {
+  const statusText = string(rec.status).toUpperCase()
+  const sourceText = string(rec.source).toUpperCase()
+  const typeText = string(rec.type).toUpperCase()
+  const rawTs = string(rec.created_at) || string(rec.timestamp)
+  const parsedTs = rawTs ? Date.parse(rawTs) : Number.NaN
+  const tsMs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : (fallbackMtimeMs > 0 ? fallbackMtimeMs : Date.now())
+  const tsProto = encodeTimestampProtoMs(tsMs)
+
+  const usageObj = typeof rec.usage === 'object' && rec.usage !== null && !Array.isArray(rec.usage) ? object(rec.usage) : null
+  const inputTokens = nonNegInt(rec.input_tokens ?? usageObj?.input_tokens)
+  const rawOut = nonNegInt(rec.output_tokens ?? usageObj?.output_tokens)
+  const thinkingTokens = nonNegInt(
+    rec.thinking_tokens ?? rec.reasoning_tokens ?? usageObj?.thinking_tokens ?? usageObj?.reasoning_tokens
+  )
+  const explicitResponseOut = rec.response_output_tokens ?? usageObj?.response_output_tokens
+  const visibleOutputTokens = explicitResponseOut !== undefined && explicitResponseOut !== null
+    ? nonNegInt(explicitResponseOut)
+    : (thinkingTokens > 0 && rawOut >= thinkingTokens ? rawOut - thinkingTokens : rawOut)
+  const billedOutput = visibleOutputTokens + thinkingTokens
+  const cacheReadTokens = nonNegInt(rec.cache_read_tokens ?? usageObj?.cache_read_tokens)
+  const cacheWriteTokens = nonNegInt(
+    rec.cache_write_tokens ?? rec.cache_creation_tokens ?? usageObj?.cache_write_tokens ?? usageObj?.cache_creation_tokens
+  )
+  const hasTokens = (inputTokens + billedOutput + cacheReadTokens + cacheWriteTokens) > 0
+  const contentText = string(rec.content) || string(rec.text)
+  const modelName = (string(rec.model) || string(rec.response_model) || string(rec.friendly_model)).trim()
+  const msgId = string(rec.message_id ?? usageObj?.message_id).trim()
+  const respId = string(rec.response_id ?? usageObj?.response_id).trim()
+  const isUser = sourceText === 'USER' || typeText === 'USER_INPUT' || typeText === 'USER_MESSAGE'
+  const isRunning = statusText === 'RUNNING' || statusText === 'PENDING'
+  const isCompletedModel = !isUser && !isRunning && (typeText === 'PLANNER_RESPONSE' || hasTokens)
+
+  return {
+    isUser,
+    isCompletedModel,
+    isRunning,
+    tsProto,
+    contentText,
+    modelName,
+    hasTokens,
+    inputTokens,
+    visibleOutputTokens,
+    thinkingTokens,
+    billedOutput,
+    cacheReadTokens,
+    cacheWriteTokens,
+    msgId,
+    respId
+  }
+}
+
+function buildStepUsageField(step: ParsedTranscriptStep): Uint8Array {
+  const usageParts: Uint8Array[] = [
+    encodeProtoVarintField(2, step.inputTokens),
+    encodeProtoVarintField(3, step.billedOutput),
+    encodeProtoVarintField(4, step.cacheWriteTokens),
+    encodeProtoVarintField(5, step.cacheReadTokens),
+    encodeProtoVarintField(9, step.thinkingTokens),
+    encodeProtoVarintField(10, step.visibleOutputTokens),
+    ...(step.msgId ? [encodeProtoStringField(7, step.msgId)] : []),
+    ...(step.respId ? [encodeProtoStringField(11, step.respId)] : [])
+  ]
+  return encodeProtoBytesField(9, concatProtoBytes(usageParts))
+}
+
+function buildGenMetadataModelBlob(modelName: string, stepIdx: number): Uint8Array {
+  const chatModel = concatProtoBytes([
+    encodeProtoStringField(19, modelName),
+    encodeProtoStringField(21, modelName)
+  ])
+  return concatProtoBytes([
+    encodeProtoBytesField(1, chatModel),
+    encodeProtoVarintField(2, stepIdx)
+  ])
+}
+
+// Synthesize a standalone SQLite trajectory DB from transcript JSONL when a session has logs but no valid .db,
+// so Cockpit, CC Switch (native_models), and ccusage all read exact usage and per-step ModelInfo via transactional SQLite.
+async function synthesizeDbFromTranscripts(
+  sessionId: string,
+  transcriptFile: string,
+  transcriptFullFile: string,
+  tempDb: string,
+  fallbackMtimeMs: number
+): Promise<boolean> {
+  const stepRecords = await readTranscriptStepRecords(transcriptFile, transcriptFullFile)
   if (stepRecords.size === 0) return false
 
   await mkdir(path.dirname(tempDb), { recursive: true })
@@ -1267,78 +1463,44 @@ async function synthesizeDbFromTranscripts(
 
     const ordered = [...stepRecords.entries()].sort((a, b) => a[0] - b[0])
     let inserted = 0
+    let nextGenIdx = 1
     for (const [idx, rec] of ordered) {
-      const statusText = string(rec.status).toUpperCase()
-      const sourceText = string(rec.source).toUpperCase()
-      const typeText = string(rec.type).toUpperCase()
-      const rawTs = string(rec.created_at) || string(rec.timestamp)
-      const parsedTs = rawTs ? Date.parse(rawTs) : Number.NaN
-      const tsMs = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : (fallbackMtimeMs > 0 ? fallbackMtimeMs : Date.now())
-      const tsProto = encodeTimestampProtoMs(tsMs)
-
-      const usageObj = typeof rec.usage === 'object' && rec.usage !== null ? object(rec.usage) : null
-      const inputTokens = nonNegInt(rec.input_tokens ?? usageObj?.input_tokens)
-      const visibleOutputTokens = nonNegInt(rec.output_tokens ?? usageObj?.output_tokens)
-      const thinkingTokens = nonNegInt(rec.thinking_tokens ?? rec.reasoning_tokens ?? usageObj?.thinking_tokens ?? usageObj?.reasoning_tokens)
-      const cacheReadTokens = nonNegInt(rec.cache_read_tokens ?? usageObj?.cache_read_tokens)
-      const cacheWriteTokens = nonNegInt(rec.cache_write_tokens ?? rec.cache_creation_tokens ?? usageObj?.cache_write_tokens ?? usageObj?.cache_creation_tokens)
-      const hasTokens = (inputTokens + visibleOutputTokens + thinkingTokens + cacheReadTokens + cacheWriteTokens) > 0
-      const contentText = string(rec.content) || string(rec.text)
-
-      if (sourceText === 'USER' || typeText === 'USER_INPUT' || typeText === 'USER_MESSAGE') {
+      const step = parseTranscriptStepRecord(rec, fallbackMtimeMs)
+      if (step.isUser) {
         const payload = concatProtoBytes([
-          encodeProtoBytesField(5, encodeProtoBytesField(1, tsProto)),
-          encodeProtoBytesField(19, encodeProtoStringField(1, contentText))
+          encodeProtoBytesField(5, encodeProtoBytesField(1, step.tsProto)),
+          encodeProtoBytesField(19, encodeProtoStringField(1, step.contentText))
         ])
-        insertStep.run(idx, 14, 3, payload, encodeProtoBytesField(1, tsProto))
+        insertStep.run(idx, 14, 3, payload, encodeProtoBytesField(1, step.tsProto))
         inserted++
         continue
       }
 
-      const isCompletedModelStep = statusText !== 'RUNNING' && statusText !== 'PENDING' && (typeText === 'PLANNER_RESPONSE' || hasTokens)
-      if (isCompletedModelStep) {
-        const genIdx = idx + 1
-        const modelName = (string(rec.model) || string(rec.response_model) || string(rec.friendly_model)).trim()
-        const metaParts: Uint8Array[] = [encodeProtoBytesField(1, tsProto)]
-        if (hasTokens) {
-          const billedOutput = visibleOutputTokens + thinkingTokens
-          const msgId = string(rec.message_id).trim()
-          const respId = string(rec.response_id).trim()
-          const usageParts: Uint8Array[] = [
-            encodeProtoVarintField(2, inputTokens),
-            encodeProtoVarintField(3, billedOutput),
-            encodeProtoVarintField(4, cacheWriteTokens),
-            encodeProtoVarintField(5, cacheReadTokens),
-            encodeProtoVarintField(9, thinkingTokens),
-            encodeProtoVarintField(10, visibleOutputTokens),
-            ...(msgId ? [encodeProtoStringField(7, msgId)] : []),
-            ...(respId ? [encodeProtoStringField(11, respId)] : [])
-          ]
-          metaParts.push(encodeProtoBytesField(9, concatProtoBytes(usageParts)))
+      if (step.isCompletedModel) {
+        const metaParts: Uint8Array[] = [encodeProtoBytesField(1, step.tsProto)]
+        if (step.hasTokens) {
+          metaParts.push(buildStepUsageField(step))
         }
-        if (modelName) {
+        if (step.modelName) {
+          // Field 24 (ModelInfo.model on field 12) supplies per-step model to ccusage; field 20 + gen_metadata supplies Cockpit & CC Switch.
+          metaParts.push(encodeProtoBytesField(24, encodeProtoStringField(12, step.modelName)))
+          const genIdx = Math.max(nextGenIdx, idx + 1)
+          nextGenIdx = genIdx + 1
           const genRef = concatProtoBytes([
             encodeProtoVarintField(3, genIdx),
             encodeProtoStringField(4, sessionId)
           ])
           metaParts.push(encodeProtoBytesField(20, genRef))
-          const chatModel = concatProtoBytes([
-            encodeProtoStringField(19, modelName),
-            encodeProtoStringField(21, modelName)
-          ])
-          const genBlob = concatProtoBytes([
-            encodeProtoBytesField(1, chatModel),
-            encodeProtoVarintField(2, idx)
-          ])
+          const genBlob = buildGenMetadataModelBlob(step.modelName, idx)
           insertGen.run(genIdx, genBlob, genBlob.length)
         }
-        const payload = contentText ? encodeProtoBytesField(20, encodeProtoStringField(1, contentText)) : Buffer.alloc(0)
+        const payload = step.contentText ? encodeProtoBytesField(20, encodeProtoStringField(1, step.contentText)) : Buffer.alloc(0)
         insertStep.run(idx, 15, 3, payload, concatProtoBytes(metaParts))
         inserted++
         continue
       }
 
-      insertStep.run(idx, 1, statusText === 'RUNNING' ? 2 : 3, Buffer.alloc(0), encodeProtoBytesField(1, tsProto))
+      insertStep.run(idx, 1, step.isRunning ? 2 : 3, Buffer.alloc(0), encodeProtoBytesField(1, step.tsProto))
       inserted++
     }
     conn.exec('COMMIT')
@@ -1350,6 +1512,167 @@ async function synthesizeDbFromTranscripts(
     throw error
   } finally {
     try { conn.close() } catch { /* Already closed. */ }
+  }
+}
+
+// Backfill exact per-step token usage and model attribution from transcript JSONL into a staged .db copy
+// when the source .db lacks usage on completed model steps (e.g. user-only or metadata-light trajectory DBs),
+// without touching or duplicating any step whose usage is already recorded in steps.metadata or gen_metadata.
+async function enrichStagedDbFromTranscripts(
+  sessionId: string,
+  transcriptFile: string,
+  transcriptFullFile: string,
+  tempDb: string,
+  fallbackMtimeMs: number
+): Promise<void> {
+  const stepRecords = await readTranscriptStepRecords(transcriptFile, transcriptFullFile)
+  if (stepRecords.size === 0) return
+
+  const parsedEntries: Array<[number, ParsedTranscriptStep]> = []
+  let hasAnyModelTokens = false
+  for (const [idx, rec] of [...stepRecords.entries()].sort((a, b) => a[0] - b[0])) {
+    const parsed = parseTranscriptStepRecord(rec, fallbackMtimeMs)
+    if (parsed.isCompletedModel && parsed.hasTokens) hasAnyModelTokens = true
+    parsedEntries.push([idx, parsed])
+  }
+  if (!hasAnyModelTokens) return
+  if (!(await pathExists(tempDb))) return
+
+  const conn = openSqlite(tempDb, { timeoutMs: 2000 })
+  try {
+    const tables = transcriptTables(conn)
+    if (!tables.has('steps')) return
+    const stepColNames = new Set(conn.prepare('PRAGMA table_info(steps)').all().map((col) => string(object(col).name)))
+    if (!['idx', 'step_type', 'status', 'step_payload'].every((col) => stepColNames.has(col))) return
+    const hadMetadataCol = stepColNames.has('metadata')
+
+    const existingSteps = new Map<number, Uint8Array | null>()
+    const stepsWithDbUsage = new Set<number>()
+    const existingUsageIds = new Set<string>()
+    let hasUnlinkedAnonGenUsage = false
+
+    const collectUsageIds = (usage: Uint8Array): boolean => {
+      let found = false
+      for (const f of [7, 11, 12] as const) {
+        const id = trimRustWhitespace(protoLastStrictUtf8Text(usage, f))
+        if (id) {
+          existingUsageIds.add(id)
+          found = true
+        }
+      }
+      return found
+    }
+
+    const stepQuery = hadMetadataCol ? 'SELECT idx, metadata FROM steps' : 'SELECT idx FROM steps'
+    for (const row of conn.prepare(stepQuery).all()) {
+      const rec = object(row)
+      const idx = typeof rec.idx === 'number' ? rec.idx : (typeof rec.idx === 'bigint' ? Number(rec.idx) : -1)
+      if (!Number.isInteger(idx) || idx < 0) continue
+      const meta = rec.metadata instanceof Uint8Array ? rec.metadata : null
+      existingSteps.set(idx, meta)
+      if (meta) {
+        // ccusage selects FIRST field 9 via field_bytes while prost selects LAST field 9; check both.
+        const uFirst = protoWireFirstBytes(meta, 9)
+        const uLast = protoWireLastBytes(meta, 9)
+        const hasPos = Boolean((uFirst && modelUsageHasPositiveTokens(uFirst)) || (uLast && modelUsageHasPositiveTokens(uLast)))
+        if (hasPos) {
+          stepsWithDbUsage.add(idx)
+          if (uFirst) collectUsageIds(uFirst)
+          if (uLast) collectUsageIds(uLast)
+        }
+      }
+    }
+
+    let nextGenIdx = 1
+    let genHasIdxData = false
+    let genHasSize = false
+    if (tables.has('gen_metadata')) {
+      const genCols = new Set(conn.prepare('PRAGMA table_info(gen_metadata)').all().map((col) => string(object(col).name)))
+      genHasIdxData = genCols.has('idx') && genCols.has('data')
+      genHasSize = genCols.has('size')
+      if (genHasIdxData) {
+        for (const row of conn.prepare('SELECT idx, data FROM gen_metadata').all()) {
+          const rec = object(row)
+          const gIdx = typeof rec.idx === 'number' ? rec.idx : (typeof rec.idx === 'bigint' ? Number(rec.idx) : 0)
+          if (Number.isInteger(gIdx) && gIdx >= nextGenIdx) nextGenIdx = gIdx + 1
+          if (!(rec.data instanceof Uint8Array)) continue
+          const linkedIndices = extractGenMetadataStepIndices(rec.data)
+          const chatModels = protoWireAllBytes(rec.data, 1)
+          for (const cm of chatModels) {
+            for (const u of protoWireAllBytes(cm, 4)) {
+              if (!modelUsageHasPositiveTokens(u)) continue
+              const hadId = collectUsageIds(u)
+              if (linkedIndices.length > 0) {
+                for (const sIdx of linkedIndices) stepsWithDbUsage.add(sIdx)
+              } else if (!hadId) {
+                hasUnlinkedAnonGenUsage = true
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const missingModelEntries = parsedEntries.filter(([idx, step]) => {
+      if (!step.isCompletedModel || !step.hasTokens) return false
+      if (stepsWithDbUsage.has(idx)) return false
+      if ((step.msgId && existingUsageIds.has(step.msgId)) || (step.respId && existingUsageIds.has(step.respId))) return false
+      if (hasUnlinkedAnonGenUsage && !step.msgId && !step.respId) return false
+      return true
+    })
+    if (missingModelEntries.length === 0) return
+
+    conn.exec('BEGIN IMMEDIATE')
+    if (!hadMetadataCol) {
+      conn.exec('ALTER TABLE steps ADD COLUMN metadata BLOB')
+    }
+    if (!tables.has('gen_metadata')) {
+      conn.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL)')
+      genHasIdxData = true
+      genHasSize = true
+    }
+    const updateStepMeta = conn.prepare('UPDATE steps SET metadata = ? WHERE idx = ?')
+    const insertStep = conn.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (?, ?, ?, ?, ?)')
+    const insertGen = genHasIdxData
+      ? (genHasSize
+          ? conn.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)')
+          : conn.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)'))
+      : null
+
+    for (const [idx, step] of missingModelEntries) {
+      const prevMeta = existingSteps.get(idx) ?? null
+      const baseParts: Uint8Array[] = prevMeta && prevMeta.length > 0
+        ? [prevMeta]
+        : [encodeProtoBytesField(1, step.tsProto)]
+      baseParts.push(buildStepUsageField(step))
+      if (step.modelName) {
+        if (!prevMeta || !protoWireFirstBytes(prevMeta, 24)) {
+          baseParts.push(encodeProtoBytesField(24, encodeProtoStringField(12, step.modelName)))
+        }
+        if (insertGen && (!prevMeta || !protoWireFirstBytes(prevMeta, 20))) {
+          const genIdx = Math.max(nextGenIdx, idx + 1)
+          nextGenIdx = genIdx + 1
+          const genRef = concatProtoBytes([
+            encodeProtoVarintField(3, genIdx),
+            encodeProtoStringField(4, sessionId)
+          ])
+          baseParts.push(encodeProtoBytesField(20, genRef))
+          const genBlob = buildGenMetadataModelBlob(step.modelName, idx)
+          if (genHasSize) insertGen.run(genIdx, genBlob, genBlob.length)
+          else insertGen.run(genIdx, genBlob)
+        }
+      }
+      const mergedMeta = concatProtoBytes(baseParts)
+      if (existingSteps.has(idx)) {
+        updateStepMeta.run(mergedMeta, idx)
+      } else {
+        const payload = step.contentText ? encodeProtoBytesField(20, encodeProtoStringField(1, step.contentText)) : Buffer.alloc(0)
+        insertStep.run(idx, 15, 3, payload, mergedMeta)
+      }
+    }
+    conn.exec('COMMIT')
+  } finally {
+    conn.close()
   }
 }
 
@@ -1388,13 +1711,13 @@ async function inspectDbFile(dbFile: string, metaSourceDbFile = dbFile): Promise
       const rows = db.prepare('SELECT step_payload FROM steps ORDER BY idx LIMIT 20').iterate()
       for (const row of rows) {
         if (!(row.step_payload instanceof Uint8Array)) continue
-        const user = protoLastBytes(row.step_payload, 19)
+        const user = protoWireLastBytes(row.step_payload, 19)
         if (!user) continue
-        const text = protoLastText(user, 1) || safeProtoAllBytes(user, 3).map((item) => protoLastText(item, 1)).join('') || protoLastText(user, 2)
+        const text = protoLastText(user, 1) || protoWireAllBytes(user, 3).map((item) => protoLastText(item, 1)).join('') || protoLastText(user, 2)
         if (!text.trim()) continue
         firstPrompt = text.trim()
-        const metadata = protoLastBytes(row.step_payload, 5)
-        const stamp = metadata ? protoLastBytes(metadata, 1) : undefined
+        const metadata = protoWireLastBytes(row.step_payload, 5)
+        const stamp = metadata ? protoWireLastBytes(metadata, 1) : undefined
         if (stamp) firstUserAtMs = (protoLastNumber(stamp, 1) ?? 0) * 1000 + (protoLastNumber(stamp, 2) ?? 0) / 1_000_000
         break
       }
@@ -1489,21 +1812,25 @@ function readSummaryRawState(
 }
 
 type SourceSummaryRead =
-  | { state: 'ok'; row: SummaryRow | null }
+  | { state: 'ok'; row: SummaryRow | null; presentCols: ReadonlySet<string> }
   | { state: 'error'; error: unknown }
 
 async function readSourceSummaryRow(summaryDbFile: string, sessionId: string): Promise<SourceSummaryRead> {
   const presence = await checkFilePresence(summaryDbFile)
-  if (presence.state === 'missing') return { state: 'ok', row: null }
+  if (presence.state === 'missing') return { state: 'ok', row: null, presentCols: new Set() }
   if (presence.state === 'error') return { state: 'error', error: presence.error }
   let db: sqlite.DatabaseSync | null = null
   try {
     db = openSqlite(summaryDbFile, { readOnly: true, queryOnly: true, timeoutMs: 2000 })
-    if (!transcriptTables(db).has('conversation_summaries')) return { state: 'ok', row: null }
+    if (!transcriptTables(db).has('conversation_summaries')) return { state: 'ok', row: null, presentCols: new Set() }
     const row = db.prepare('SELECT * FROM conversation_summaries WHERE conversation_id = ?').get(sessionId)
-    if (!row) return { state: 'ok', row: null }
+    if (!row) return { state: 'ok', row: null, presentCols: new Set() }
+    const rawObj = object(row)
+    const presentCols = new Set(
+      Object.keys(rawObj).filter((key) => key === 'raw_summary' || (rawObj[key] !== null && rawObj[key] !== undefined))
+    )
     const parsed = SummaryRow.safeParse(row)
-    return { state: 'ok', row: parsed.success ? parsed.data : null }
+    return { state: 'ok', row: parsed.success ? parsed.data : null, presentCols }
   } catch (error) {
     return { state: 'error', error }
   } finally {
@@ -1529,24 +1856,32 @@ async function readOwnedNativeSummaryRow(
   return { state: 'unowned' }
 }
 
-// Sibling Antigravity directories under geminiHome scanned by Cockpit, CC Switch, or ccusage.
-// Non-shared accounts must never mirror a sessionId that already exists in another scanned native root (including shared antigravity-acp).
+// Sibling Antigravity directories scanned by Cockpit, CC Switch, or ccusage (including ~/.config/antigravity in ccusage paths.rs).
+// Non-shared accounts must never mirror or retain a sessionId that exists in another scanned native root.
 async function foreignSiblingRootHasSession(
   geminiHome: string,
   sourceDir: string | undefined,
   sessionId: string,
   ownerInfo: OwnerInfo
 ): Promise<boolean> {
-  const siblingNames = [
-    'antigravity-cli',
-    'antigravity-ide',
-    'antigravity-backup',
-    ...(!ownerInfo.sharedManaged ? ['antigravity-acp'] : [])
+  const userHomeDir = process.env.GEMINI_HOME ? path.dirname(path.resolve(geminiHome)) : os.homedir()
+  const candidateRoots = [
+    path.join(geminiHome, 'antigravity-cli'),
+    path.join(geminiHome, 'antigravity-ide'),
+    path.join(geminiHome, 'antigravity-backup'),
+    ...(!ownerInfo.sharedManaged ? [path.join(geminiHome, 'antigravity-acp')] : []),
+    path.join(userHomeDir, '.config', 'antigravity')
   ]
+  const nativeCanon = canonicalPath(nativeAntigravityDataDir(geminiHome))
   const sourceCanon = sourceDir ? canonicalPath(sourceDir) : ''
-  const checks = siblingNames.map(async (dirName) => {
-    const root = path.join(geminiHome, dirName)
-    if (sourceCanon && canonicalPath(root) === sourceCanon) return false
+  const seenRoots = new Set<string>()
+  const roots = candidateRoots.filter((root) => {
+    const canon = canonicalPath(root)
+    if (canon === nativeCanon || (sourceCanon && canon === sourceCanon) || seenRoots.has(canon)) return false
+    seenRoots.add(canon)
+    return true
+  })
+  const checks = roots.map(async (root) => {
     const dbPath = path.join(root, 'conversations', `${sessionId}.db`)
     const [hasDb, hasWal, hasShm, hasBrain, hasAnn] = await Promise.all([
       pathExists(dbPath),
@@ -2042,21 +2377,6 @@ async function reconcilePendingSessionState(
     }
   }
 
-  if (existing.pendingHashes) {
-    let cleanedLegacyPending = false
-    const pendingCopy: ArtifactHashes = { ...existing.pendingHashes }
-    for (const kind of ['transcript', 'transcriptFull', 'members', 'annotation'] as const) {
-      if (pendingCopy[kind] !== undefined) {
-        delete pendingCopy[kind]
-        cleanedLegacyPending = true
-      }
-    }
-    if (cleanedLegacyPending) {
-      existing.pendingHashes = Object.keys(pendingCopy).length > 0 ? pendingCopy : undefined
-      mutated = true
-    }
-  }
-
   if (existing.pendingHashes?.db) {
     if (!await targetHasForeignWal(targetDb)) {
       const digest = await readFileDigest(targetDb)
@@ -2102,23 +2422,6 @@ async function reconcilePendingSessionState(
   return mutated
 }
 
-// Never delete a moved file whose ownership check failed when rollback to originalTarget hits EEXIST:
-// preserve it in a non-swept .bak conflict directory so zero foreign data can ever be lost.
-async function preserveUnownedRetiredFile(nativeDir: string, originalTarget: string, retiredTemp: string): Promise<void> {
-  const preservedDir = path.join(nativeDir, '.antumi-preserved')
-  await mkdir(preservedDir, { recursive: true, mode: 0o700 }).catch(() => {})
-  const preservedPath = path.join(preservedDir, `${path.basename(originalTarget)}.${randomUUID()}.bak`)
-  try {
-    await rename(retiredTemp, preservedPath)
-    return
-  } catch {
-    const fallbackBak = retiredTemp.replace(/\.tmp$/, '.bak')
-    if (fallbackBak !== retiredTemp) {
-      await rename(retiredTemp, fallbackBak).catch(() => {})
-    }
-  }
-}
-
 function legacyPlainArtifactPath(nativeDir: string, sessionId: string, kind: Exclude<ArtifactKind, 'db'>): string {
   switch (kind) {
     case 'transcript':
@@ -2146,6 +2449,8 @@ async function pruneEmptyLegacyDirs(nativeDir: string, sessionId: string, kind: 
   }
 }
 
+// Move candidate files directly into non-swept .antumi-preserved/*.retired.bak (never .tmp) so a crash or rollback EEXIST
+// can never expose an unverified old-mtime file to sweepStaleTempFilesOnce.
 async function removeLegacyOwnedPlainFile(
   nativeDir: string,
   sessionId: string,
@@ -2166,37 +2471,36 @@ async function removeLegacyOwnedPlainFile(
   if (preDigest.state === 'error') return 'failed'
   if (!isOwnedHash(existing, kind, preDigest.hash)) return 'unowned'
 
-  const stagingDir = nativeStagingDir(nativeDir)
-  await mkdir(stagingDir, { recursive: true, mode: 0o700 })
-  const retiredTemp = path.join(stagingDir, `${sessionId}.${kind}.${randomUUID()}.retired.tmp`)
+  const preservedDir = nativePreservedDir(nativeDir)
+  await mkdir(preservedDir, { recursive: true, mode: 0o700 })
+  const retiredBak = path.join(preservedDir, `${sessionId}.${kind}.${randomUUID()}.retired.bak`)
   let moved = false
   try {
-    await rename(target, retiredTemp)
+    await rename(target, retiredBak)
     moved = true
-    const postDigest = await readFileDigest(retiredTemp)
+    const postDigest = await readFileDigest(retiredBak)
     if (postDigest.state === 'ok' && isOwnedHash(existing, kind, postDigest.hash)) {
-      await rm(retiredTemp, { force: true }).catch(() => {})
+      await rm(retiredBak, { force: true }).catch(() => {})
       moved = false
+      await rmdir(preservedDir).catch(() => {})
       await pruneEmptyLegacyDirs(nativeDir, sessionId, kind)
       return 'removed'
     }
-    const restored = await placeExclusively(retiredTemp, target).catch(() => false)
+    const restored = await placeExclusively(retiredBak, target).catch(() => false)
     if (restored) {
-      await rm(retiredTemp, { force: true }).catch(() => {})
+      await rm(retiredBak, { force: true }).catch(() => {})
+      moved = false
+      await rmdir(preservedDir).catch(() => {})
       await pruneEmptyLegacyDirs(nativeDir, sessionId, kind)
-    } else {
-      await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
     }
-    moved = false
     return 'unowned'
   } catch (error) {
     const code = error instanceof Error && 'code' in error ? String(error.code) : ''
     return code === 'ENOENT' ? 'missing' : 'failed'
   } finally {
-    if (moved) {
-      await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
+    if (!moved) {
+      await rmdir(preservedDir).catch(() => {})
     }
-    await rmdir(stagingDir).catch(() => {})
   }
 }
 
@@ -2235,10 +2539,10 @@ async function cleanupLegacyOwnedPlainArtifacts(
   return { mutated, allClean }
 }
 
-// Verify ownership and move target out of conversations/ without mutating it in place:
+// Verify ownership and move target directly into non-swept .antumi-preserved/*.retired.bak (never .tmp):
 // - On POSIX, rename() executes while lockDb holds BEGIN EXCLUSIVE and an inode-pinned fd stays open;
-// - On Windows, libuv's open() sets FILE_SHARE_DELETE, so safety relies on non-destructive move + post-move cryptographic
-//   _antumi_mirror_meta / digest verification and non-deleting .bak conflict preservation when rollback hits EEXIST.
+// - On Windows, libuv's open() sets FILE_SHARE_DELETE, so safety relies on non-destructive move to .antumi-preserved/*.retired.bak
+//   + post-move cryptographic _antumi_mirror_meta / digest verification and in-place preservation when rollback hits EEXIST.
 async function removeOwnedMirrorDb(
   nativeDir: string,
   target: string,
@@ -2256,9 +2560,9 @@ async function removeOwnedMirrorDb(
   if (!preCheck.ok) return { status: 'unowned' }
 
   const preLegacy = await capturePreOpenLegacyOwnership(target, existing)
-  const stagingDir = nativeStagingDir(nativeDir)
-  await mkdir(stagingDir, { recursive: true, mode: 0o700 })
-  const retiredTemp = path.join(stagingDir, `${path.basename(target)}.${randomUUID()}.retired.tmp`)
+  const preservedDir = nativePreservedDir(nativeDir)
+  await mkdir(preservedDir, { recursive: true, mode: 0o700 })
+  const retiredBak = path.join(preservedDir, `${path.basename(target)}.${randomUUID()}.retired.bak`)
 
   let fh: Awaited<ReturnType<typeof open>> | null = null
   let lockDb: sqlite.DatabaseSync | null = null
@@ -2289,15 +2593,15 @@ async function removeOwnedMirrorDb(
     }
 
     if (process.platform !== 'win32') {
-      await rename(target, retiredTemp)
+      await rename(target, retiredBak)
       moved = true
-      await afterMoveBeforeVerify?.(target, retiredTemp)
-      const statMoved = await lstat(retiredTemp)
+      await afterMoveBeforeVerify?.(target, retiredBak)
+      const statMoved = await lstat(retiredBak)
       let posixOwned = statMoved.dev === statOpen.dev && statMoved.ino === statOpen.ino
       if (posixOwned && afterMoveBeforeVerify) {
         let verifyPosix: sqlite.DatabaseSync | null = null
         try {
-          verifyPosix = openSqlite(retiredTemp, { readOnly: true, queryOnly: true, timeoutMs: 1000 })
+          verifyPosix = openSqlite(retiredBak, { readOnly: true, queryOnly: true, timeoutMs: 1000 })
           posixOwned = isOwnedMirrorDbInTransaction(verifyPosix, priorDbTokens)
         } catch {
           posixOwned = false
@@ -2311,13 +2615,12 @@ async function removeOwnedMirrorDb(
         lockDb = null
         await fh.close()
         fh = null
-        const restored = await placeExclusively(retiredTemp, target).catch(() => false)
+        const restored = await placeExclusively(retiredBak, target).catch(() => false)
         if (restored) {
-          await rm(retiredTemp, { force: true }).catch(() => {})
-        } else {
-          await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
+          await rm(retiredBak, { force: true }).catch(() => {})
+          moved = false
+          await rmdir(preservedDir).catch(() => {})
         }
-        moved = false
         return { status: 'unowned' }
       }
       lockDb.exec('ROLLBACK')
@@ -2325,28 +2628,27 @@ async function removeOwnedMirrorDb(
       lockDb = null
       await fh.close()
       fh = null
-      await rm(retiredTemp, { force: true }).catch(() => {})
+      await rm(retiredBak, { force: true }).catch(() => {})
       moved = false
+      await rmdir(preservedDir).catch(() => {})
       return { status: 'removed' }
     }
 
-    // Windows: libuv's open() sets FILE_SHARE_DELETE, so safety relies on non-destructive move + post-move cryptographic
-    // _antumi_mirror_meta / digest verification and non-deleting .bak conflict preservation when rollback hits EEXIST.
     lockDb.exec('ROLLBACK')
     lockDb.close()
     lockDb = null
-    await rename(target, retiredTemp)
+    await rename(target, retiredBak)
     moved = true
     await fh.close()
     fh = null
-    await afterMoveBeforeVerify?.(target, retiredTemp)
+    await afterMoveBeforeVerify?.(target, retiredBak)
 
-    let stillOwned = !(await targetHasForeignWal(retiredTemp))
+    let stillOwned = !(await targetHasForeignWal(retiredBak))
     if (stillOwned) {
       if (tokenOwned) {
         let verifyDb: sqlite.DatabaseSync | null = null
         try {
-          verifyDb = openSqlite(retiredTemp, { readOnly: true, queryOnly: true, timeoutMs: 1000 })
+          verifyDb = openSqlite(retiredBak, { readOnly: true, queryOnly: true, timeoutMs: 1000 })
           stillOwned = isOwnedMirrorDbInTransaction(verifyDb, priorDbTokens)
         } catch {
           stillOwned = false
@@ -2354,22 +2656,22 @@ async function removeOwnedMirrorDb(
           verifyDb?.close()
         }
       } else {
-        const digest = await readFileDigest(retiredTemp)
+        const digest = await readFileDigest(retiredBak)
         stillOwned = digest.state === 'ok' && isOwnedHash(existing, 'db', digest.hash)
       }
     }
     if (!stillOwned) {
-      const restored = await placeExclusively(retiredTemp, target).catch(() => false)
+      const restored = await placeExclusively(retiredBak, target).catch(() => false)
       if (restored) {
-        await rm(retiredTemp, { force: true }).catch(() => {})
-      } else {
-        await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
+        await rm(retiredBak, { force: true }).catch(() => {})
+        moved = false
+        await rmdir(preservedDir).catch(() => {})
       }
-      moved = false
       return { status: 'unowned' }
     }
-    await rm(retiredTemp, { force: true }).catch(() => {})
+    await rm(retiredBak, { force: true }).catch(() => {})
     moved = false
+    await rmdir(preservedDir).catch(() => {})
     return { status: 'removed' }
   } catch (error) {
     const code = error instanceof Error && 'code' in error ? String(error.code) : ''
@@ -2382,10 +2684,9 @@ async function removeOwnedMirrorDb(
     if (fh) {
       await fh.close().catch(() => {})
     }
-    if (moved) {
-      await preserveUnownedRetiredFile(nativeDir, target, retiredTemp)
+    if (!moved) {
+      await rmdir(preservedDir).catch(() => {})
     }
-    await rmdir(stagingDir).catch(() => {})
   }
 }
 
@@ -2395,7 +2696,8 @@ async function executeSessionRemoval(
   manifest: SyncManifest,
   sessionId: string,
   existing: SyncedSession,
-  afterMoveBeforeVerify?: (target: string, retiredTemp: string) => Promise<void>
+  afterMoveBeforeVerify?: (target: string, retiredTemp: string) => Promise<void>,
+  options: { recordTombstone?: boolean } = {}
 ): Promise<boolean> {
   await reconcilePendingSessionState(nativeDir, sessionId, existing)
   existing.removing = true
@@ -2476,7 +2778,9 @@ async function executeSessionRemoval(
 
   if (allClean) {
     delete manifest.sessions[sessionId]
-    manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [sessionId]: Date.now() })
+    if (options.recordTombstone !== false) {
+      manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [sessionId]: Date.now() })
+    }
     manifest.retiredDbTokens = pruneRetiredDbTokens(manifest.retiredDbTokens, manifest.removedSessions)
   } else {
     manifest.sessions[sessionId] = {
@@ -2496,6 +2800,7 @@ async function executeSessionRemoval(
 export type SyncHooks = {
   stageArtifact?: (kind: ArtifactKind, source: string, temporary: string) => Promise<void>
   beforeSummaryPublish?: (sessionId: string) => Promise<void>
+  afterSummaryPublish?: (sessionId: string) => Promise<void>
   maxRelatedSessions?: number
 }
 
@@ -2563,9 +2868,9 @@ async function syncSingleSession(options: {
     if (promoted || legacyPlain.mutated) await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
   }
   if (existing?.removing) {
-    const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing)
+    const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, undefined, { recordTombstone: false })
     if (!cleaned) return { published: false, complete: false }
-    if (fromArchive) return { published: false, complete: true }
+    if (fromArchive && isRemovedSessionActive(manifest, sessionId)) return { published: false, complete: true }
   }
   const activeExisting = manifest.sessions[sessionId]
   const retiredToken = manifest.retiredDbTokens?.[sessionId]
@@ -2573,6 +2878,7 @@ async function syncSingleSession(options: {
     return { published: false, complete: false }
   }
   if (activeExisting && await foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo)) {
+    await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, activeExisting, undefined, { recordTombstone: false })
     return { published: false, complete: false }
   }
 
@@ -2598,8 +2904,13 @@ async function syncSingleSession(options: {
   const isEstablished = Boolean(
     activeExisting &&
     (activeExisting.established ||
-      (activeExisting.summarySig && (activeExisting.dbToken || activeExisting.targetHashes?.db || activeExisting.summaryToken)))
+      (activeExisting.summarySig && (activeExisting.dbToken || activeExisting.targetHashes?.db)))
   )
+
+  const hasAnyTranscriptSig = Boolean(transcriptFp.sig || transcriptFullFp.sig)
+  const fastExpectedDbSig = rawDbFp.sig
+    ? (hasAnyTranscriptSig ? `${rawDbFp.sig}|tr:${transcriptFp.sig}:${transcriptFullFp.sig}` : rawDbFp.sig)
+    : (hasAnyTranscriptSig ? `synth:${transcriptFp.sig}:${transcriptFullFp.sig}` : '')
 
   if (
     activeExisting &&
@@ -2608,7 +2919,7 @@ async function syncSingleSession(options: {
     !activeExisting.pendingHashes &&
     !activeExisting.pendingDbToken &&
     !activeExisting.pendingSummaryToken &&
-    rawDbFp.sig === activeExisting.dbSig &&
+    (activeExisting.dbSig === fastExpectedDbSig || activeExisting.dbSig === rawDbFp.sig) &&
     transcriptFp.sig === activeExisting.transcriptSig &&
     transcriptFullFp.sig === activeExisting.transcriptFullSig &&
     membersFp.sig === activeExisting.membersSig &&
@@ -2657,7 +2968,9 @@ async function syncSingleSession(options: {
 
   const synthTranscriptMtimeMs = Math.max(transcriptFp.mtimeMs, transcriptFullFp.mtimeMs)
   const dbFp = hasValidDb
-    ? rawDbFp
+    ? (hasTranscripts
+        ? { sig: `${rawDbFp.sig}|tr:${transcriptFp.sig}:${transcriptFullFp.sig}`, mtimeMs: Math.max(rawDbFp.mtimeMs, synthTranscriptMtimeMs) }
+        : rawDbFp)
     : (hasTranscripts ? { sig: `synth:${transcriptFp.sig}:${transcriptFullFp.sig}`, mtimeMs: synthTranscriptMtimeMs } : { sig: '', mtimeMs: 0 })
   const stagingDir = nativeStagingDir(nativeDir)
 
@@ -2696,7 +3009,7 @@ async function syncSingleSession(options: {
   const extraRetiredTokens = retiredToken ? new Set<string>([retiredToken]) : undefined
 
   const retractUnestablishedMirrorDb = async () => {
-    if (isEstablished || !dbToken) return
+    if (isEstablished || (!dbToken && !targetHashes.db)) return
     const priorTokens = new Set<string>(
       [dbToken, retiredToken].filter((value): value is string => Boolean(value))
     )
@@ -2707,7 +3020,7 @@ async function syncSingleSession(options: {
       summarySig,
       sourceSummarySig: recordedSourceSummarySig,
       targetHashes,
-      dbToken,
+      ...(dbToken ? { dbToken } : {}),
       updatedAt: Date.now()
     }
     const removed = await removeOwnedMirrorDb(nativeDir, targetDb, priorTokens, sessionSnapshot)
@@ -2727,19 +3040,99 @@ async function syncSingleSession(options: {
     }
   }
 
+  const retractUnestablishedSummary = async () => {
+    if (isEstablished || !summaryToken) return
+    const sumPresence = await checkFilePresence(nativeSummaryDbPath)
+    if (sumPresence.state === 'missing') {
+      summaryToken = undefined
+      summarySig = ''
+      delete artifactMtimes.summary
+      delete artifactMtimes.summaryTitle
+      delete artifactMtimes.summaryRow
+      return
+    }
+    if (sumPresence.state === 'error') {
+      retractFailed = true
+      stageError ??= sumPresence.error
+      return
+    }
+    const removedSum = removeOwnedSummaryRow(nativeSummaryDbPath, sessionId, new Set([summaryToken]))
+    if (removedSum === 'failed') {
+      retractFailed = true
+      stageError ??= new Error(`Deferred retracting mirrored summary for ${sessionId} after native session conflict`)
+    } else {
+      summaryToken = undefined
+      summarySig = ''
+      delete artifactMtimes.summary
+      delete artifactMtimes.summaryTitle
+      delete artifactMtimes.summaryRow
+    }
+  }
+
+  const retractUnestablishedArtifacts = async () => {
+    await retractUnestablishedMirrorDb()
+    await retractUnestablishedSummary()
+  }
+
+  // Re-verify live on-disk targetDb ownership when !isEstablished so a concurrent native replacement of targetDb
+  // (without WAL/brain sidecars) after publishPreparedDb or before establishment is immediately caught without touching native's DB.
+  const verifyUnestablishedTargetDbState = async (): Promise<{ state: 'ok' | 'conflict' } | { state: 'error'; error: unknown }> => {
+    if (dbToken || targetHashes.db) {
+      const presence = await checkFilePresence(targetDb)
+      if (presence.state === 'error') return { state: 'error', error: presence.error }
+      if (presence.state === 'missing') {
+        dbToken = undefined
+        delete targetHashes.db
+        delete artifactMtimes.db
+        nextSigs.dbSig = ''
+        return { state: 'conflict' }
+      }
+      const liveOwnedSnapshot: SyncedSession = {
+        owner: ownerInfo.owner,
+        backend,
+        ...nextSigs,
+        summarySig,
+        sourceSummarySig: recordedSourceSummarySig,
+        targetHashes,
+        ...(dbToken ? { dbToken } : {}),
+        updatedAt: Date.now()
+      }
+      const liveCheck = await canRefreshTargetDb(targetDb, liveOwnedSnapshot, extraRetiredTokens)
+      if (liveCheck.error) return { state: 'error', error: liveCheck.error }
+      if (!liveCheck.ok) {
+        dbToken = undefined
+        delete targetHashes.db
+        delete artifactMtimes.db
+        nextSigs.dbSig = ''
+        return { state: 'conflict' }
+      }
+      return { state: 'ok' }
+    }
+    if (await targetHasForeignWal(targetDb)) return { state: 'conflict' }
+    const presence = await checkFilePresence(targetDb)
+    if (presence.state === 'error') return { state: 'error', error: presence.error }
+    if (presence.state === 'present' && !isClearedOwnedMirrorDb(targetDb, retiredToken)) {
+      return { state: 'conflict' }
+    }
+    return { state: 'ok' }
+  }
+
   const initialSummaryTokens = new Set<string>(
     [summaryToken, pendingSummaryToken].filter((value): value is string => Boolean(value))
   )
-  // Until initial publish is established on both sides, ensure native AGY has not created companion artifacts or an unowned summary row.
+  // Until initial publish is established on both sides, ensure native AGY has not created companion artifacts, an unowned summary row, or an unowned targetDb.
   const preCompanion = !isEstablished
     ? await checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, initialSummaryTokens)
     : { conflict: false as const }
-  if (preCompanion.error) {
-    stageError ??= preCompanion.error
-  } else if (preCompanion.conflict) {
+  const preTargetState = !isEstablished && !preCompanion.error && !preCompanion.conflict && !hasUnresolvedPendingDb
+    ? await verifyUnestablishedTargetDbState()
+    : { state: 'ok' as const }
+  if (preCompanion.error || preTargetState.state === 'error') {
+    stageError ??= preCompanion.error ?? (preTargetState.state === 'error' ? preTargetState.error : undefined)
+  } else if (preCompanion.conflict || preTargetState.state === 'conflict') {
     hadUnownedTarget = true
-    if (!isEstablished && dbToken) {
-      await retractUnestablishedMirrorDb()
+    if (!isEstablished) {
+      await retractUnestablishedArtifacts()
     }
   }
 
@@ -2748,7 +3141,7 @@ async function syncSingleSession(options: {
   let snapshotInspected: InspectedDb | null = preInspected
 
   const shouldStageDb = async (): Promise<boolean> => {
-    if (!dbFp.sig || hadUnownedTarget || preCompanion.error) return false
+    if (!dbFp.sig || hadUnownedTarget || preCompanion.error || preTargetState.state === 'error') return false
     const prevMtime = artifactMtimes.db ?? 0
     const upgradingFromSynth = Boolean(activeExisting?.dbSig.startsWith('synth:') && !dbFp.sig.startsWith('synth:'))
     if (!upgradingFromSynth && prevMtime > 0 && dbFp.mtimeMs < prevMtime) return false
@@ -2756,7 +3149,12 @@ async function syncSingleSession(options: {
     if (activeExisting?.dbSig === dbFp.sig && exists) return false
     const refreshCheck = await canRefreshTargetDb(targetDb, activeExisting, extraRetiredTokens)
     if (refreshCheck.error) stageError ??= refreshCheck.error
-    else if (!refreshCheck.ok) hadUnownedTarget = true
+    else if (!refreshCheck.ok) {
+      hadUnownedTarget = true
+      if (!isEstablished) {
+        await retractUnestablishedArtifacts()
+      }
+    }
     return refreshCheck.ok
   }
 
@@ -2770,6 +3168,9 @@ async function syncSingleSession(options: {
         if (hasValidDb) {
           if (hooks?.stageArtifact) await hooks.stageArtifact('db', srcDb, tempDb)
           else await snapshotSqliteDbToTemp(srcDb, tempDb)
+          if (hasTranscripts) {
+            await enrichStagedDbFromTranscripts(sessionId, srcTranscript, srcTranscriptFull, tempDb, synthTranscriptMtimeMs)
+          }
         } else {
           stagedHasData = await synthesizeDbFromTranscripts(sessionId, srcTranscript, srcTranscriptFull, tempDb, synthTranscriptMtimeMs)
         }
@@ -2798,14 +3199,17 @@ async function syncSingleSession(options: {
     }
 
     if (preparedDb && !isEstablished) {
-      const prePubCompanion = await checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, initialSummaryTokens)
-      if (prePubCompanion.error) {
-        stageError ??= prePubCompanion.error
+      const [prePubCompanion, prePubTarget] = await Promise.all([
+        checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, initialSummaryTokens),
+        verifyUnestablishedTargetDbState()
+      ])
+      if (prePubCompanion.error || prePubTarget.state === 'error') {
+        stageError ??= prePubCompanion.error ?? (prePubTarget.state === 'error' ? prePubTarget.error : undefined)
         preparedDb = null
-      } else if (prePubCompanion.conflict) {
+      } else if (prePubCompanion.conflict || prePubTarget.state === 'conflict') {
         hadUnownedTarget = true
         preparedDb = null
-        if (dbToken) await retractUnestablishedMirrorDb()
+        await retractUnestablishedArtifacts()
       }
     }
 
@@ -2832,7 +3236,6 @@ async function syncSingleSession(options: {
     }
 
     let publishedAny = false
-    let publishedDbThisRun = false
     if (preparedDb) {
       try {
         const outcome = await publishPreparedDb(
@@ -2853,10 +3256,12 @@ async function syncSingleSession(options: {
           artifactMtimes.db = Math.max(artifactMtimes.db ?? 0, preparedDb.mtimeMs)
           nextSigs.dbSig = preparedDb.sig
           publishedAny = true
-          publishedDbThisRun = true
         } else {
           hadUnownedTarget = true
           pendingDbToken = undefined
+          if (!isEstablished) {
+            await retractUnestablishedSummary()
+          }
         }
       } catch (error) {
         stageError ??= error
@@ -2869,43 +3274,45 @@ async function syncSingleSession(options: {
       [summaryToken, pendingSummaryToken].filter((value): value is string => Boolean(value))
     )
     if (!hadUnownedTarget && (!hadPriorOwnedSummary || !isEstablished)) {
-      const [hasForeignBrain, hasForeignAnn, hasSiblingConflict] = await Promise.all([
-        pathExists(path.join(nativeDir, 'brain', sessionId)),
-        pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)),
-        foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo)
-      ])
-      if (
-        hasForeignBrain ||
-        hasForeignAnn ||
-        hasSiblingConflict ||
-        (!dbToken && !targetHashes.db && await pathExists(targetDb) && !isClearedOwnedMirrorDb(targetDb, retiredToken))
-      ) {
-        hadUnownedTarget = true
-        if (!isEstablished && dbToken) {
-          await retractUnestablishedMirrorDb()
+      if (!isEstablished) {
+        const [postDbCompanion, postDbTarget] = await Promise.all([
+          checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, postDbSummaryTokens),
+          hasUnresolvedPendingDb ? Promise.resolve({ state: 'ok' as const }) : verifyUnestablishedTargetDbState()
+        ])
+        if (postDbCompanion.error || postDbTarget.state === 'error') {
+          stageError ??= postDbCompanion.error ?? (postDbTarget.state === 'error' ? postDbTarget.error : undefined)
+        } else if (postDbCompanion.conflict || postDbTarget.state === 'conflict') {
+          hadUnownedTarget = true
+          await retractUnestablishedArtifacts()
           publishedAny = false
         }
-      } else if (!isEstablished) {
-        const postDbCompanion = await checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, postDbSummaryTokens)
-        if (postDbCompanion.error) {
-          stageError ??= postDbCompanion.error
-        } else if (postDbCompanion.conflict) {
+      } else {
+        const [hasForeignBrain, hasForeignAnn, hasSiblingConflict] = await Promise.all([
+          pathExists(path.join(nativeDir, 'brain', sessionId)),
+          pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)),
+          foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo)
+        ])
+        if (
+          hasForeignBrain ||
+          hasForeignAnn ||
+          hasSiblingConflict ||
+          (!dbToken && !targetHashes.db && await pathExists(targetDb) && !isClearedOwnedMirrorDb(targetDb, retiredToken))
+        ) {
           hadUnownedTarget = true
-          if (dbToken) {
-            await retractUnestablishedMirrorDb()
-            publishedAny = false
-          }
         }
       }
     }
 
-    const sourceSummaryRead = sourceSummaryFp.sig ? await readSourceSummaryRow(sourceSummaryDb, sessionId) : { state: 'ok' as const, row: null }
+    const sourceSummaryRead = sourceSummaryFp.sig
+      ? await readSourceSummaryRow(sourceSummaryDb, sessionId)
+      : { state: 'ok' as const, row: null, presentCols: new Set<string>() }
     let sourceSummaryFailed = false
     if (sourceSummaryRead.state === 'error') {
       stageError ??= sourceSummaryRead.error
       sourceSummaryFailed = true
     }
     const sourceRow = sourceSummaryRead.state === 'ok' ? sourceSummaryRead.row : null
+    const sourcePresentCols = sourceSummaryRead.state === 'ok' ? sourceSummaryRead.presentCols : new Set<string>()
     const parsedRowMtime = sourceRow?.last_modified_time ? Date.parse(sourceRow.last_modified_time) : Number.NaN
     const rowMtimeMs = sourceRow ? (Number.isFinite(parsedRowMtime) && parsedRowMtime > 0 ? parsedRowMtime : sourceSummaryFp.mtimeMs) : 0
     const annTitle = annotationFp.sig ? await annotationTitle(srcAnnotation) : ''
@@ -2984,6 +3391,7 @@ async function syncSingleSession(options: {
             ? existingOwnedSummary.last_user_input_time
             : (snapshotInspected?.firstUserAtMs ? new Date(snapshotInspected.firstUserAtMs).toISOString() : modifiedIso)
 
+        const hasSourceCol = (col: string): boolean => Boolean(freshSourceRow && sourcePresentCols.has(col))
         const summaryRow: SummaryRow = {
           conversation_id: sessionId,
           title: resolvedTitle,
@@ -2996,23 +3404,23 @@ async function syncSingleSession(options: {
               : existingOwnedSummary?.workspace_uris,
             resolvedCwd
           ),
-          status: freshSourceRow ? (freshSourceRow.status || 'CASCADE_RUN_STATUS_IDLE') : (existingOwnedSummary?.status || 'CASCADE_RUN_STATUS_IDLE'),
-          source: freshSourceRow ? freshSourceRow.source : (existingOwnedSummary?.source ?? ''),
-          project_id: freshSourceRow ? freshSourceRow.project_id : (existingOwnedSummary?.project_id ?? ''),
-          agent_name: freshSourceRow ? freshSourceRow.agent_name : (existingOwnedSummary?.agent_name ?? ''),
-          parent_conversation_id: freshSourceRow ? freshSourceRow.parent_conversation_id : (existingOwnedSummary?.parent_conversation_id ?? ''),
-          nesting_depth: freshSourceRow ? freshSourceRow.nesting_depth : (existingOwnedSummary?.nesting_depth ?? 0),
-          battle_id: freshSourceRow ? freshSourceRow.battle_id : (existingOwnedSummary?.battle_id ?? ''),
-          winning_conversation_id: freshSourceRow ? freshSourceRow.winning_conversation_id : (existingOwnedSummary?.winning_conversation_id ?? ''),
+          status: hasSourceCol('status') ? (freshSourceRow!.status || 'CASCADE_RUN_STATUS_IDLE') : (existingOwnedSummary?.status || 'CASCADE_RUN_STATUS_IDLE'),
+          source: hasSourceCol('source') ? freshSourceRow!.source : (existingOwnedSummary?.source ?? ''),
+          project_id: hasSourceCol('project_id') ? freshSourceRow!.project_id : (existingOwnedSummary?.project_id ?? ''),
+          agent_name: hasSourceCol('agent_name') ? freshSourceRow!.agent_name : (existingOwnedSummary?.agent_name ?? ''),
+          parent_conversation_id: hasSourceCol('parent_conversation_id') ? freshSourceRow!.parent_conversation_id : (existingOwnedSummary?.parent_conversation_id ?? ''),
+          nesting_depth: hasSourceCol('nesting_depth') ? freshSourceRow!.nesting_depth : (existingOwnedSummary?.nesting_depth ?? 0),
+          battle_id: hasSourceCol('battle_id') ? freshSourceRow!.battle_id : (existingOwnedSummary?.battle_id ?? ''),
+          winning_conversation_id: hasSourceCol('winning_conversation_id') ? freshSourceRow!.winning_conversation_id : (existingOwnedSummary?.winning_conversation_id ?? ''),
           not_fully_idle: 0,
-          killed: freshSourceRow ? Number(Boolean(freshSourceRow.killed)) : Number(Boolean(existingOwnedSummary?.killed)),
+          killed: hasSourceCol('killed') ? Number(Boolean(freshSourceRow!.killed)) : Number(Boolean(existingOwnedSummary?.killed)),
           last_user_input_time: userInputIso,
-          last_user_input_step_index: freshSourceRow
-            ? freshSourceRow.last_user_input_step_index
+          last_user_input_step_index: hasSourceCol('last_user_input_step_index')
+            ? freshSourceRow!.last_user_input_step_index
             : (existingOwnedSummary?.last_user_input_step_index ?? -1),
           app_data_dir: NATIVE_ANTIGRAVITY_APP_DATA_DIR,
-          raw_summary: freshSourceRow ? freshSourceRow.raw_summary : (existingOwnedSummary?.raw_summary ?? null),
-          group_id: freshSourceRow ? freshSourceRow.group_id : (existingOwnedSummary?.group_id ?? '')
+          raw_summary: hasSourceCol('raw_summary') ? freshSourceRow!.raw_summary : (existingOwnedSummary?.raw_summary ?? null),
+          group_id: hasSourceCol('group_id') ? freshSourceRow!.group_id : (existingOwnedSummary?.group_id ?? '')
         }
 
         const plannedSummaryToken = randomUUID()
@@ -3040,36 +3448,25 @@ async function syncSingleSession(options: {
         if (summaryResult.status === 'written') {
           summaryToken = summaryResult.token
           pendingSummaryToken = undefined
+          await hooks?.afterSummaryPublish?.(sessionId)
           let postSummaryConflict = false
           if (!isEstablished) {
-            const [hasWalAfter, hasBrainAfter, hasAnnAfter, hasSiblingAfter, hasForeignDbAfter] = await Promise.all([
-              targetHasForeignWal(targetDb),
-              pathExists(path.join(nativeDir, 'brain', sessionId)),
-              pathExists(path.join(nativeDir, 'annotations', `${sessionId}.pbtxt`)),
-              foreignSiblingRootHasSession(geminiHome, sourceDir, sessionId, ownerInfo).then(
+            const [postSumCompanion, postSumTarget] = await Promise.all([
+              checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, new Set([summaryResult.token])).then(
                 (v) => v,
-                () => true
+                (err: unknown) => ({ conflict: false, error: err })
               ),
-              (!dbToken && !targetHashes.db)
-                ? pathExists(targetDb).then((exists) => exists && !isClearedOwnedMirrorDb(targetDb, retiredToken))
-                : Promise.resolve(false)
+              hasUnresolvedPendingDb ? Promise.resolve({ state: 'ok' as const }) : verifyUnestablishedTargetDbState()
             ])
-            if (hasWalAfter || hasBrainAfter || hasAnnAfter || hasSiblingAfter || hasForeignDbAfter) {
+            if (postSumCompanion.error || postSumTarget.state === 'error') {
+              stageError ??= postSumCompanion.error ?? (postSumTarget.state === 'error' ? postSumTarget.error : undefined)
+            } else if (postSumCompanion.conflict || postSumTarget.state === 'conflict') {
               postSummaryConflict = true
             }
           }
           if (postSummaryConflict) {
             hadUnownedTarget = true
-            const retractedSummary = removeOwnedSummaryRow(nativeSummaryDbPath, sessionId, new Set([summaryResult.token]))
-            if (retractedSummary === 'failed') {
-              retractFailed = true
-              stageError ??= new Error(`Deferred retracting mirrored summary for ${sessionId} after native session conflict`)
-            } else {
-              summaryToken = undefined
-            }
-            if (dbToken) {
-              await retractUnestablishedMirrorDb()
-            }
+            await retractUnestablishedArtifacts()
             publishedAny = false
           } else {
             if (!sourceSummaryFailed) {
@@ -3510,7 +3907,7 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
     for (const [sessionId, existing] of Object.entries(manifest.sessions)) {
       if (!existing.removing) continue
       try {
-        await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing)
+        await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, undefined, { recordTombstone: false })
       } catch (error) {
         firstError ??= error
       }
@@ -3545,6 +3942,7 @@ export async function removeSyncedAntigravitySession(
       return
     }
     if (!sameOwner(existing, ownerInfo)) return
+    manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [sessionId]: Date.now() })
     const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, hooks?.afterMoveBeforeVerify)
     if (!cleaned) throw new Error(`Deferred native cleanup for Antigravity session ${sessionId}`)
   })

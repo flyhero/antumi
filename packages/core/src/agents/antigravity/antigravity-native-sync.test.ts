@@ -2017,4 +2017,348 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       verifyPreserved.close()
     }
   }, 30_000)
+
+  it('re-verifies live targetDb ownership & retracts unestablished summaries, avoids swept .tmp on retirement, checks ~/.config/antigravity & retracts late cross-root collisions, encodes exact JSONL visible/thinking tokens + StepMetadata field 24 + DB transcript backfill, and enforces wire-type-exact protobuf scanning (Round 10)', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    await mkdir(path.join(nativeDir, 'conversations'), { recursive: true })
+    const sumDbFile = path.join(nativeDir, 'conversation_summaries.db')
+
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r10-acct-a')
+    await antigravityAccounts.prepare(accountA)
+    const srcA = backendDataDir('agy-cli', accountA)
+
+    // 1a. Native AGY atomically replaces conversations/<id>.db (without -wal or brain/<id>) right during summary publish ->
+    //     Antumi leaves native's .db untouched, retracts Antumi's summary row, and removes its manifest entry!
+    const liveReplaceId = 'r10-native-replace-db-001'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${liveReplaceId}.db`), {
+      prompt: 'Antumi initial candidate',
+      genMeta: 'antumi-v1',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({
+      sessionId: liveReplaceId,
+      backend: 'agy-cli',
+      home: accountA,
+      cwd: root,
+      hooks: {
+        afterSummaryPublish: async (id) => {
+          if (id !== liveReplaceId) return
+          const targetDb = path.join(nativeDir, 'conversations', `${liveReplaceId}.db`)
+          await rm(targetDb, { force: true })
+          await createTrajectoryDb(targetDb, {
+            prompt: 'Native atomic replacement',
+            genMeta: 'native-winner-keep-me',
+            cwd: root
+          })
+        }
+      }
+    })
+    // Native's replacement .db is untouched, Antumi's summary row is retracted, and manifest has no established split-brain!
+    const verifyNativeDbKept = new DatabaseSync(path.join(nativeDir, 'conversations', `${liveReplaceId}.db`), { readOnly: true })
+    try {
+      const row = verifyNativeDbKept.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array ? Buffer.from(row.data).toString('utf8') : '').toBe('native-winner-keep-me')
+    } finally {
+      verifyNativeDbKept.close()
+    }
+    const verifySumRetracted = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifySumRetracted.prepare('SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ?').get(liveReplaceId)).toBeUndefined()
+    } finally {
+      verifySumRetracted.close()
+    }
+    expect(JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8')).sessions[liveReplaceId]).toBeUndefined()
+
+    // 1b. Summary-only partial run (DB staging threw -> summaryToken written, established unset) followed by native creating targetDb ->
+    //     next sync retracts the unestablished summaryToken row and preserves native's targetDb!
+    const sumOnlyPartialId = 'r10-partial-sum-retract-002'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${sumOnlyPartialId}.db`), {
+      prompt: 'Partial summary run',
+      genMeta: 'ps-v1',
+      cwd: root
+    })
+    await expect(
+      syncAntigravitySessionToNative({
+        sessionId: sumOnlyPartialId,
+        backend: 'agy-cli',
+        home: accountA,
+        cwd: root,
+        hooks: {
+          stageArtifact: async () => {
+            throw new Error('simulated stage DB failure on run 1')
+          }
+        }
+      })
+    ).rejects.toThrow('simulated stage DB failure on run 1')
+
+    const partialMf = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    expect(partialMf.sessions[sumOnlyPartialId]?.summaryToken).toBeTruthy()
+    expect(partialMf.sessions[sumOnlyPartialId]?.established).toBeUndefined()
+
+    await createTrajectoryDb(path.join(nativeDir, 'conversations', `${sumOnlyPartialId}.db`), {
+      prompt: 'Native created DB before run 2',
+      genMeta: 'native-run2-db',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({ sessionId: sumOnlyPartialId, backend: 'agy-cli', home: accountA, cwd: root })
+    const verifyPartialSumGone = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifyPartialSumGone.prepare('SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ?').get(sumOnlyPartialId)).toBeUndefined()
+    } finally {
+      verifyPartialSumGone.close()
+    }
+    expect(JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8')).sessions[sumOnlyPartialId]).toBeUndefined()
+
+    // 2. Retired files move directly to non-swept .antumi-preserved/*.retired.bak (surviving 48h-old mtime across sweepStaleTempFilesOnce),
+    //    AND legacy pendingHashes.transcript is digest-verified and cleaned up!
+    const preservedDir = path.join(nativeDir, '.antumi-preserved')
+    await mkdir(preservedDir, { recursive: true })
+    const oldBakPath = path.join(preservedDir, 'old-foreign.db.1234.retired.bak')
+    await writeFile(oldBakPath, 'precious-foreign-backup')
+    const fortyEightHoursAgoSec = (Date.now() - 48 * 3600 * 1000) / 1000
+    await utimes(oldBakPath, fortyEightHoursAgoSec, fortyEightHoursAgoSec)
+
+    const sweepHome = path.join(root, 'fresh-sweep-gemini-home')
+    const prevGeminiEnv = process.env.GEMINI_HOME
+    process.env.GEMINI_HOME = sweepHome
+    try {
+      const freshPreserved = path.join(sweepHome, 'antigravity', '.antumi-preserved')
+      await mkdir(freshPreserved, { recursive: true })
+      const freshOldBak = path.join(freshPreserved, 'old-foreign.db.5678.retired.bak')
+      await writeFile(freshOldBak, 'must-never-be-swept')
+      await utimes(freshOldBak, fortyEightHoursAgoSec, fortyEightHoursAgoSec)
+      const freshStaging = path.join(sweepHome, 'antigravity', '.antumi-staging')
+      await mkdir(freshStaging, { recursive: true })
+      const staleTmp = path.join(freshStaging, 'abandoned.db.tmp')
+      await writeFile(staleTmp, 'stale-temp')
+      await utimes(staleTmp, fortyEightHoursAgoSec, fortyEightHoursAgoSec)
+
+      await reconcilePendingAntigravitySync()
+      expect(await readFile(freshOldBak, 'utf8')).toBe('must-never-be-swept')
+      await expect(lstat(staleTmp)).rejects.toMatchObject({ code: 'ENOENT' })
+    } finally {
+      process.env.GEMINI_HOME = prevGeminiEnv
+    }
+
+    const legacyPendId = 'r10-legacy-pending-plain-003'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${legacyPendId}.db`), { prompt: 'Legacy pending plain', genMeta: 'lpp', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: legacyPendId, backend: 'agy-cli', home: accountA, cwd: root })
+    const pendPlainFile = path.join(nativeDir, 'brain', legacyPendId, '.system_generated', 'logs', 'transcript.jsonl')
+    await mkdir(path.dirname(pendPlainFile), { recursive: true })
+    const pendPlainBody = '{"pendingLegacy":1}\n'
+    await writeFile(pendPlainFile, pendPlainBody)
+    const mfPendPlain = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
+    mfPendPlain.sessions[legacyPendId].pendingHashes = {
+      transcript: createHash('sha256').update(pendPlainBody).digest('hex')
+    }
+    await writeFile(nativeSyncManifestFile(), JSON.stringify(mfPendPlain))
+    await syncAntigravitySessionToNative({ sessionId: legacyPendId, backend: 'agy-cli', home: accountA, cwd: root })
+    await expect(lstat(pendPlainFile)).rejects.toMatchObject({ code: 'ENOENT' })
+
+    // 3. ~/.config/antigravity sibling collision guard AND late cross-root collision retraction of already-mirrored session!
+    const configCollideId = 'r10-config-root-collide-004'
+    const dotConfigRoot = path.join(path.dirname(path.resolve(geminiHome)), '.config', 'antigravity')
+    await createTrajectoryDb(path.join(dotConfigRoot, 'conversations', `${configCollideId}.db`), {
+      prompt: 'Existing in ~/.config/antigravity',
+      genMeta: 'dot-config-agy',
+      cwd: root
+    })
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${configCollideId}.db`), {
+      prompt: 'Colliding Antumi session',
+      genMeta: 'antumi-collide',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({ sessionId: configCollideId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${configCollideId}.db`)
+
+    // Late cross-root collision: session synced at t=1, then foreign session appears in antigravity-cli at t=2 -> Antumi retracts mirror!
+    const lateCrossId = 'r10-late-cross-retract-005'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${lateCrossId}.db`), {
+      prompt: 'Synced at t=1',
+      genMeta: 't1-antumi',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({ sessionId: lateCrossId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${lateCrossId}.db`)
+
+    const foreignCliDb = path.join(geminiHome, 'antigravity-cli', 'conversations', `${lateCrossId}.db`)
+    await createTrajectoryDb(foreignCliDb, { prompt: 'Foreign CLI appeared at t=2', genMeta: 't2-foreign', cwd: root })
+    await syncAntigravitySessionToNative({ sessionId: lateCrossId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${lateCrossId}.db`)
+    const verifyLateSumGone = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifyLateSumGone.prepare('SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ?').get(lateCrossId)).toBeUndefined()
+    } finally {
+      verifyLateSumGone.close()
+    }
+    // Because conflict retraction does NOT record a permanent user-deletion tombstone, removing the foreign collision allows re-sync!
+    await rm(foreignCliDb, { force: true })
+    await syncAntigravitySessionToNative({ sessionId: lateCrossId, backend: 'agy-cli', home: accountA, cwd: root })
+    expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${lateCrossId}.db`)
+
+    // 4a. Exact JSONL output_tokens (420) / thinking_tokens (80) -> visible (tag 10) = 340, billed (tag 3) = 420,
+    //     StepMetadata field 24 ModelInfo on multi-model steps, AND unindexed JSONL lines deduplicated across transcript & transcript_full!
+    const exactJsonlId = 'r10-exact-jsonl-math-006'
+    const exactLogsDir = path.join(srcA, 'brain', exactJsonlId, '.system_generated', 'logs')
+    await mkdir(exactLogsDir, { recursive: true })
+    await writeFile(
+      path.join(exactLogsDir, 'transcript.jsonl'),
+      JSON.stringify({ source: 'USER', type: 'USER_INPUT', status: 'DONE', content: 'Unindexed compact prompt' }) + '\n'
+    )
+    await writeFile(
+      path.join(exactLogsDir, 'transcript_full.jsonl'),
+      [
+        JSON.stringify({ source: 'USER', type: 'USER_INPUT', status: 'DONE', content: 'Unindexed full prompt' }),
+        JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-carbon-high', input_tokens: 1500, output_tokens: 420, thinking_tokens: 80, cache_read_tokens: 300, cache_write_tokens: 50, content: 'Step 1' }),
+        JSON.stringify({ step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'claude-opus-4-6', input_tokens: 800, output_tokens: 250, thinking_tokens: 50, content: 'Step 2' })
+      ].join('\n') + '\n'
+    )
+    await syncAntigravitySessionToNative({ sessionId: exactJsonlId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    const checkExactDb = new DatabaseSync(path.join(nativeDir, 'conversations', `${exactJsonlId}.db`), { readOnly: true })
+    try {
+      const allSteps = checkExactDb.prepare('SELECT idx, step_type, metadata FROM steps ORDER BY idx ASC').all()
+      // Unindexed line in transcript.jsonl and transcript_full.jsonl merged into 1 user step + 2 indexed model steps = 3 steps total (not 4)!
+      expect(allSteps).toHaveLength(3)
+      const s1Meta = checkExactDb.prepare('SELECT metadata FROM steps WHERE idx = ?').get(1)?.metadata
+      const s2Meta = checkExactDb.prepare('SELECT metadata FROM steps WHERE idx = ?').get(2)?.metadata
+      if (!(s1Meta instanceof Uint8Array) || !(s2Meta instanceof Uint8Array)) throw new Error('missing synthesized metadata')
+
+      // Verify tag 9 usage on step 1 has tag 2 = 1500, tag 3 (billed) = 420, tag 9 (thinking) = 80, tag 10 (visible) = 340:
+      const expectedUsageS1 = Buffer.concat([
+        protoVarint(2, 1500),
+        protoVarint(3, 420),
+        protoVarint(4, 50),
+        protoVarint(5, 300),
+        protoVarint(9, 80),
+        protoVarint(10, 340)
+      ])
+      expect(Buffer.from(s1Meta).includes(protoField(9, expectedUsageS1))).toBe(true)
+      // Verify StepMetadata field 24 (ModelInfo field 12) carries per-step model for ccusage on BOTH steps:
+      expect(Buffer.from(s1Meta).includes(protoField(24, protoField(12, 'gemini-4-carbon-high')))).toBe(true)
+      expect(Buffer.from(s2Meta).includes(protoField(24, protoField(12, 'claude-opus-4-6')))).toBe(true)
+    } finally {
+      checkExactDb.close()
+    }
+
+    // 4b. Source .db with only a USER step (idx = 0) backfills missing completed PLANNER_RESPONSE usage from transcript_full.jsonl!
+    const enrichDbId = 'r10-user-only-db-enrich-007'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${enrichDbId}.db`), {
+      prompt: 'User-only DB prompt',
+      cwd: root
+    })
+    const enrichLogsDir = path.join(srcA, 'brain', enrichDbId, '.system_generated', 'logs')
+    await mkdir(enrichLogsDir, { recursive: true })
+    const enrichLogFile = path.join(enrichLogsDir, 'transcript_full.jsonl')
+    await writeFile(
+      enrichLogFile,
+      [
+        JSON.stringify({ step_index: 0, source: 'USER', type: 'USER_INPUT', status: 'DONE', content: 'User-only DB prompt' }),
+        JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-carbon-high', input_tokens: 900, output_tokens: 300, thinking_tokens: 60, content: 'Backfilled reply' })
+      ].join('\n') + '\n'
+    )
+    await syncAntigravitySessionToNative({ sessionId: enrichDbId, backend: 'agy-cli', home: accountA, cwd: root })
+    const checkEnriched = new DatabaseSync(path.join(nativeDir, 'conversations', `${enrichDbId}.db`), { readOnly: true })
+    try {
+      const backfilled = checkEnriched.prepare('SELECT step_type, status, metadata FROM steps WHERE idx = 1').get()
+      expect(backfilled).toMatchObject({ step_type: 15, status: 3 })
+      if (!(backfilled?.metadata instanceof Uint8Array)) throw new Error('missing backfilled step metadata')
+      expect(Buffer.from(backfilled.metadata).includes(protoField(24, protoField(12, 'gemini-4-carbon-high')))).toBe(true)
+      const expectedEnrichUsage = Buffer.concat([
+        protoVarint(2, 900),
+        protoVarint(3, 300),
+        protoVarint(4, 0),
+        protoVarint(5, 0),
+        protoVarint(9, 60),
+        protoVarint(10, 240)
+      ])
+      expect(Buffer.from(backfilled.metadata).includes(protoField(9, expectedEnrichUsage))).toBe(true)
+    } finally {
+      checkEnriched.close()
+    }
+
+    // 5. Wire-type-exact protobuf scanning: fixed32 (wireType=5) on field 2 inside RetryInfo is NOT confused with wireType=2 ModelUsage,
+    //    AND minimal source summary schema updates title without wiping existing project_id / parent_conversation_id / group_id!
+    const wireExactId = 'r10-wire-exact-fixed32-008'
+    const fixed32Field2 = Buffer.from([(2 << 3) | 5, 0xaa, 0xbb, 0xcc, 0xdd])
+    const idlessUsage = Buffer.concat([protoVarint(2, 75), protoVarint(3, 25)])
+    const retryWithFixed32Prefix = Buffer.concat([fixed32Field2, protoField(2, idlessUsage)])
+    const wireDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${wireExactId}.db`)
+    const wDb = new DatabaseSync(wireDbPath)
+    wDb.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB, metadata BLOB)')
+    wDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (0, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Wire exact check')),
+      Buffer.concat([protoField(1, protoVarint(1, 1700000000)), protoField(28, retryWithFixed32Prefix)])
+    )
+    wDb.close()
+    const wireAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r10-wire-acct')
+    await antigravityAccounts.prepare(wireAcct)
+    await syncAntigravitySessionToNative({ sessionId: wireExactId, backend: 'managed-acp', home: wireAcct, cwd: root })
+    const checkWireDb = new DatabaseSync(path.join(nativeDir, 'conversations', `${wireExactId}.db`), { readOnly: true })
+    try {
+      const row = checkWireDb.prepare('SELECT metadata FROM steps WHERE idx = 0').get()
+      if (!(row?.metadata instanceof Uint8Array)) throw new Error('missing wire exact metadata')
+      // ID-less RetryInfo after fixed32 field 2 WAS detected and stripped!
+      expect(Buffer.from(row.metadata).includes(retryWithFixed32Prefix)).toBe(false)
+    } finally {
+      checkWireDb.close()
+    }
+
+    // Minimal summary table update preserves previously synced rich columns not present in the minimal table:
+    const minSchemaId = 'r10-min-summary-cols-009'
+    const richAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r10-rich-acct')
+    const minAcct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r10-min-acct')
+    await antigravityAccounts.prepare(richAcct)
+    await antigravityAccounts.prepare(minAcct)
+    await createTrajectoryDb(path.join(backendDataDir('managed-acp'), 'conversations', `${minSchemaId}.db`), {
+      prompt: 'Minimal schema preservation',
+      cwd: root
+    })
+    const richSum = new DatabaseSync(path.join(backendDataDir('managed-acp', richAcct), 'conversation_summaries.db'))
+    richSum.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL,
+        last_modified_time datetime NOT NULL, workspace_uris text NOT NULL DEFAULT "[]",
+        project_id text NOT NULL DEFAULT "", parent_conversation_id text NOT NULL DEFAULT "", group_id text NOT NULL DEFAULT "",
+        last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T01:00:00Z"
+      )
+    `)
+    richSum.prepare(`
+      INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time, project_id, parent_conversation_id, group_id)
+      VALUES (?, 'Rich V1', 'Rich preview', '2026-12-05T01:00:00Z', 'keep-proj', 'keep-parent', 'keep-group')
+    `).run(minSchemaId)
+    richSum.close()
+    await syncAntigravitySessionToNative({ sessionId: minSchemaId, backend: 'managed-acp', home: richAcct, cwd: root })
+
+    const minSum = new DatabaseSync(path.join(backendDataDir('managed-acp', minAcct), 'conversation_summaries.db'))
+    minSum.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id text PRIMARY KEY, title text NOT NULL, preview text NOT NULL,
+        last_modified_time datetime NOT NULL, workspace_uris text NOT NULL DEFAULT "[]",
+        last_user_input_time datetime NOT NULL DEFAULT "2026-12-05T02:00:00Z"
+      )
+    `)
+    minSum.prepare('INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time) VALUES (?, ?, ?, ?)').run(
+      minSchemaId,
+      'Minimal V2 Title',
+      'Minimal V2 Preview',
+      '2026-12-05T02:00:00Z'
+    )
+    minSum.close()
+    await syncAntigravitySessionToNative({ sessionId: minSchemaId, backend: 'managed-acp', home: minAcct, cwd: root })
+    const checkMinPreserved = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(
+        checkMinPreserved.prepare('SELECT title, preview, project_id, parent_conversation_id, group_id FROM conversation_summaries WHERE conversation_id = ?').get(minSchemaId)
+      ).toEqual({
+        title: 'Minimal V2 Title',
+        preview: 'Minimal V2 Preview',
+        project_id: 'keep-proj',
+        parent_conversation_id: 'keep-parent',
+        group_id: 'keep-group'
+      })
+    } finally {
+      checkMinPreserved.close()
+    }
+  }, 30_000)
 })

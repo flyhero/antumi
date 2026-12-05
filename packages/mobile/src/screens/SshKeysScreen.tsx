@@ -5,13 +5,15 @@ import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
 import { KeyRound, Plus, Trash2, Upload } from 'lucide-react-native'
 import { Button, IconButton, ListGroup, ListRow, Muted, Screen } from '../components/ui'
-import { t } from '../i18n'
+import { locale, t } from '../i18n'
 import { pop } from '../navigation'
+import { useSession } from '../session'
 import { deleteSshKey, generateSshKey, importSshKey, listSshKeys, type SshKeyInfo } from '../ssh'
 import { radius, space, type, useTheme } from '../theme'
 
 export function SshKeysScreen() {
   const theme = useTheme()
+  const computers = useSession((state) => state.computers)
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
   const [pending, setPending] = useState<{ content: string; name: string } | null>(null)
   const [passphrase, setPassphrase] = useState('')
@@ -72,7 +74,12 @@ export function SshKeysScreen() {
   }
 
   const remove = (key: SshKeyInfo) => {
-    Alert.alert(t('sshDelete'), t('sshDeleteConfirm', { name: key.fingerprint }), [
+    const used = computers.filter((computer) =>
+      (computer.ssh?.endpoint.auth.kind === 'key' && computer.ssh.endpoint.auth.keyId === key.id) ||
+      (computer.ssh?.jump?.auth.kind === 'key' && computer.ssh.jump.auth.keyId === key.id)
+    ).map((computer) => computer.name)
+    const inUse = used.length > 0 ? `\n\n${t('sshKeyInUse', { names: used.join(locale === 'zh' ? '、' : ', ') })}` : ''
+    Alert.alert(t('sshDelete'), `${t('sshDeleteConfirm', { name: key.fingerprint })}${inUse}`, [
       { text: t('sshCancel'), style: 'cancel' },
       { text: t('sshDelete'), style: 'destructive', onPress: () => {
         void deleteSshKey(key.id).then(load, (error: unknown) => {

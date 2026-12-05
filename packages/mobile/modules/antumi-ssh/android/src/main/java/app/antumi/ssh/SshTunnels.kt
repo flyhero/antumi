@@ -93,6 +93,7 @@ class SshTunnels(
         val repository = Repository(endpoint.host, endpoint.port, hostKeys)
         session.setConfig("StrictHostKeyChecking", "yes")
         session.setConfig("server_host_key", HOST_KEY_ALGORITHMS)
+        session.setConfig("PubkeyAcceptedAlgorithms", HOST_KEY_ALGORITHMS)
         session.setServerAliveInterval(ALIVE_MS)
         session.setServerAliveCountMax(3)
         session.setHostKeyRepository(repository)

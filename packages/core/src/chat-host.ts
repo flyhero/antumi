@@ -95,6 +95,7 @@ type Live = ChatStage & {
   freshStderr: boolean
   watch: TurnWatch | null
   silence: { ref: string; timer: ReturnType<typeof setTimeout>; noticed: boolean } | null
+  driverWake: { dueAt: number; timer: ReturnType<typeof setTimeout> } | null
   pendingReceipts: Set<string>
   // Messages sent into a turn for it alone that the agent has neither taken nor refused yet, by
   // ref, with when each went.
@@ -157,7 +158,7 @@ export class ChatHost {
     // Where a message's images are read from; the caller has checked they are there.
     private readonly attachments: Pick<AttachmentStore, 'fileOf'>,
     private readonly sink: ChatSink,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = () => Date.now(),
     private readonly wire: WireTap | null = null
   ) {}
 
@@ -217,6 +218,7 @@ export class ChatHost {
       freshStderr: records.length === 0,
       watch: null,
       silence: null,
+      driverWake: null,
       pendingReceipts,
       steers,
       steered: false,
@@ -244,7 +246,7 @@ export class ChatHost {
   // Drops a stage that never got going without logging its end.
   forget(sessionId: string, stageId: string): void {
     const live = this.lives.get(sessionId)
-    if (live) { this.clearSilence(live); this.clearWatchTimer(live) }
+    if (live) { this.clearSilence(live); this.clearWatchTimer(live); this.clearDriverWake(live) }
     this.lives.delete(sessionId)
     this.history.delete(stageId)
   }
@@ -909,6 +911,7 @@ export class ChatHost {
     for (const frame of live.driver.due()) {
       void this.write(live, frame).catch(ignore)
     }
+    this.scheduleDriverWake(live)
     if (this.sink.maySendQueued?.(live.sessionId) === false) return
     const queued = live.driver.queuedToSend()
     if (!queued) return
@@ -1067,11 +1070,13 @@ export class ChatHost {
       live.started.reject(this.startFailure(live, failure))
       live.started = null
     }
+    this.scheduleDriverWake(live)
   }
 
   private end(live: Live, code: number | null): void {
     if (live.silence) clearTimeout(live.silence.timer)
     this.clearWatchTimer(live)
+    this.clearDriverWake(live)
     const last = live.framer.flush()
     if (last) this.read(live, [last], false)
     this.watchEnded(live, this.now())
@@ -1129,6 +1134,41 @@ export class ChatHost {
   private clearSilence(live: Live): void {
     if (live.silence) clearTimeout(live.silence.timer)
     live.silence = null
+  }
+
+  private clearDriverWake(live: Live): void {
+    if (live.driverWake) clearTimeout(live.driverWake.timer)
+    live.driverWake = null
+  }
+
+  private scheduleDriverWake(live: Live): void {
+    if (this.lives.get(live.sessionId) !== live) {
+      this.clearDriverWake(live)
+      return
+    }
+    const dueAt = live.driver.nextWakeAt?.() ?? null
+    if (dueAt === null) {
+      this.clearDriverWake(live)
+      return
+    }
+    if (live.driverWake?.dueAt === dueAt) return
+    this.clearDriverWake(live)
+    const delay = Math.max(0, dueAt - this.now())
+    const timer = setTimeout(() => {
+      live.driverWake = null
+      if (this.lives.get(live.sessionId) !== live) return
+      const at = Math.max(dueAt, this.now())
+      const note = live.driver.wakeNote?.(at) ?? null
+      if (note) {
+        this.record(live, { dir: 'note', at, ...note })
+        this.pump(live)
+        this.flush(live)
+      } else {
+        this.scheduleDriverWake(live)
+      }
+    }, delay)
+    timer.unref()
+    live.driverWake = { dueAt, timer }
   }
 
   private watchSilence(live: Live, progress: boolean): void {

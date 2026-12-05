@@ -1336,5 +1336,191 @@ describe('OpenCode over ACP', () => {
     const contAfterErr = cfgDrv.send('继续下一步')
     expect(JSON.stringify(contAfterErr.wire)).toContain('Continue working toward the active goal.')
   })
+
+  it('handles initialModel transition updates, serializes in-flight review session/new, parses OpenCode 2.1.1 replay content/diffs, enforces hard evidence caps, and replaces active goals at the next round boundary', () => {
+    const providerModels = [
+      { id: 'vendor/a', label: 'Vendor A', description: null, efforts: [], isDefault: true },
+      { id: 'vendor/b', label: 'Vendor B', description: null, efforts: [], isDefault: false }
+    ]
+    const makeCfg = (model: string, mode: string) => [
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'build' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] },
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'A' }, { value: 'vendor/b', name: 'B' }] }
+    ]
+
+    // 1. OpenCode 2.1.1 session/load replay sequence (tool_call with name/title/rawInput + tool_call_update with content text & diff, omitting name/title)
+    //    AND pendingModelChange transition broadcast carrying initialModel ('vendor/b') succeeds without false drift abort!
+    const replayDrv = new OpenCodeAcp('stage', { ...OPTIONS, resume: 'ses_r8', providerModels })
+    due(replayDrv)
+    receive(replayDrv, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(replayDrv)
+    receive(replayDrv, { id: 'opencode-auth', result: {} })
+    due(replayDrv)
+    receive(replayDrv, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_r8',
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'tc_r8_1',
+          name: 'edit',
+          title: 'src/feature.ts',
+          status: 'pending',
+          rawInput: { path: 'src/feature.ts' }
+        }
+      }
+    })
+    receive(replayDrv, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_r8',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc_r8_1',
+          status: 'completed',
+          content: [
+            { type: 'content', content: { type: 'text', text: 'Updated feature implementation and passed check' } },
+            { type: 'diff', path: 'src/feature.ts', oldText: 'export const v = 1', newText: 'export const v = 2' }
+          ],
+          rawOutput: { metadata: { exitCode: 0 } }
+        }
+      }
+    })
+    receive(replayDrv, { id: 'opencode-session', result: { configOptions: makeCfg('vendor/a', 'build') } })
+
+    const start1 = replayDrv.send('/goal 验证回放工具正文与初始模型切换广播')
+    replayDrv.apply({ dir: 'out', at: 1, frame: start1.logged, ref: 'r8-1' })
+    receive(replayDrv, { id: Request.parse(start1.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    const [revNew1] = due(replayDrv)
+    // Review session opens on initialModel = 'vendor/b' and initialMode = 'build'; both model and mode must switch.
+    receive(replayDrv, { id: revNew1!.id, result: { sessionId: 'ses_rev_initmodel', configOptions: makeCfg('vendor/b', 'build') } }, 3)
+    const [setModelReq] = due(replayDrv)
+    expect(setModelReq).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_rev_initmodel', configId: 'model', value: 'vendor/a' } })
+    // While pendingModelChange is in flight, OpenCode broadcasts config_option_update still holding initialModel = 'vendor/b':
+    receive(replayDrv, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_rev_initmodel',
+        update: { sessionUpdate: 'config_option_update', configOptions: makeCfg('vendor/b', 'build') }
+      }
+    }, 3)
+    // Must NOT abort! Confirm model switch, then mode switch, then inspect judge prompt evidence!
+    receive(replayDrv, { id: setModelReq!.id, result: { configOptions: makeCfg('vendor/a', 'build') } }, 4)
+    const [setModeReq] = due(replayDrv)
+    expect(setModeReq).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'ses_rev_initmodel', configId: 'mode', value: 'antumi-goal-review' } })
+    receive(replayDrv, { id: setModeReq!.id, result: { configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 5)
+    const [judgeReq] = due(replayDrv)
+    const judgePrompt = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(judgeReq!.params).prompt[0]?.text ?? ''
+    expect(judgePrompt).toContain('[Tool: edit | title: src/feature.ts | status: done, exitCode=0]')
+    expect(judgePrompt).toContain('Input: {"path":"src/feature.ts"}')
+    expect(judgePrompt).toContain('Updated feature implementation and passed check')
+    expect(judgePrompt).toContain('Diff (update src/feature.ts):')
+    expect(judgePrompt).toContain('export const v = 2')
+
+    // Malformed foreign session/update (configOptions: null) immediately retires review fork and pauses goal!
+    receive(replayDrv, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_rev_initmodel',
+        update: { sessionUpdate: 'config_option_update', configOptions: null }
+      }
+    }, 6)
+    const badUpdFrames = replayDrv.due()
+    for (const f of badUpdFrames) replayDrv.apply({ dir: 'out', at: 6, frame: f })
+    const badDel = badUpdFrames.map((f) => Request.safeParse(f)).find((r) => r.success && r.data.method === 'session/delete')?.data
+    expect(badDel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_rev_initmodel' } })
+    receive(replayDrv, { id: badDel!.id, result: {} }, 7)
+    receive(replayDrv, { id: judgeReq!.id, result: { stopReason: 'cancelled' } }, 7)
+    expect(replayDrv.activity()).toBe('idle')
+
+    // 2. Cancelling while review session/new #1 is STILL in-flight holds back review session/new #2 until #1 replies AND is deleted!
+    const serialDrv = new OpenCodeAcp('stage', { ...OPTIONS, providerModels })
+    due(serialDrv)
+    receive(serialDrv, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(serialDrv)
+    receive(serialDrv, { id: 'opencode-auth', result: {} })
+    due(serialDrv)
+    receive(serialDrv, { id: 'opencode-session', result: { sessionId: 'ses_serial', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const g1 = serialDrv.send('/goal 第一个目标')
+    serialDrv.apply({ dir: 'out', at: 10, frame: g1.logged, ref: 'ser-1' })
+    receive(serialDrv, { id: Request.parse(g1.logged).id, result: { stopReason: 'end_turn' } }, 11)
+    const [inflightNew1] = due(serialDrv)
+    expect(inflightNew1).toMatchObject({ method: 'session/new' })
+    // User interrupts BEFORE inflightNew1 answers!
+    for (const cancelFrame of serialDrv.interrupt()) {
+      serialDrv.apply({ dir: 'out', at: 12, frame: cancelFrame })
+    }
+    expect(serialDrv.activity()).toBe('idle')
+    // User immediately starts a second goal and its main round finishes while inflightNew1 is STILL unanswered:
+    const g2 = serialDrv.send('/goal 第二个目标')
+    serialDrv.apply({ dir: 'out', at: 13, frame: g2.logged, ref: 'ser-2' })
+    receive(serialDrv, { id: Request.parse(g2.logged).id, result: { stopReason: 'end_turn' } }, 14)
+    // MUST NOT emit a second session/new while inflightNew1 is still in flight!
+    expect(serialDrv.due()).toEqual([])
+    // Now inflightNew1 belatedly replies with orphan sessionId:
+    receive(serialDrv, { id: inflightNew1!.id, result: { sessionId: 'ses_orphan_create', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 15)
+    // First deletes the orphan session (still holding back second session/new!):
+    const [orphanDel] = due(serialDrv)
+    expect(orphanDel).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_orphan_create' } })
+    expect(serialDrv.due()).toEqual([])
+    // Once orphan delete succeeds, second session/new is immediately emitted!
+    receive(serialDrv, { id: orphanDel!.id, result: {} }, 16)
+    const [inflightNew2] = due(serialDrv)
+    expect(inflightNew2).toMatchObject({ method: 'session/new', params: { cwd: '/work/repo', mcpServers: [] } })
+    receive(serialDrv, { id: inflightNew2!.id, result: { sessionId: 'ses_rev_2', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 17)
+    const [judge2] = due(serialDrv)
+    // Judge returns continue -> Goal 2 enters Round 2 on main session (`goalStep === null`, active goal running!):
+    receive(serialDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_rev_2', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"continue","reason":"继续推进"}' } } }
+    }, 18)
+    receive(serialDrv, { id: judge2!.id, result: { stopReason: 'end_turn' } }, 19)
+    const postJudge2 = due(serialDrv)
+    const delRev2 = postJudge2.find((f) => f.method === 'session/delete')!
+    const contRound2 = postJudge2.find((f) => f.method === 'session/prompt')!
+    receive(serialDrv, { id: delRev2.id, result: {} }, 20)
+
+    // 3. While Goal 2 is actively executing Round 2 (`goalStep === null`), steering `/goal 第三个替换目标`
+    //    yields at the end of Round 2 instead of continuing Goal 2 for 50 rounds!
+    const replaceSteer = serialDrv.steer('/goal 第三个替换目标')
+    serialDrv.apply({ dir: 'out', at: 21, frame: replaceSteer.logged, ref: 'rep-goal-3' })
+    receive(serialDrv, { id: Request.parse(replaceSteer.logged).id, result: {} }, 21)
+    // Round 2 of Goal 2 finishes:
+    receive(serialDrv, { id: contRound2.id, result: { stopReason: 'end_turn' } }, 22)
+    // Must NOT open a review session for Goal 2 — turn finishes so queued `/goal 第三个替换目标` launches right away!
+    expect(serialDrv.due()).toEqual([])
+    expect(serialDrv.activity()).toBe('idle')
+    expect(serialDrv.queuedToSend()).toMatchObject({ text: '/goal 第三个替换目标', ref: 'rep-goal-3' })
+    const g3 = serialDrv.send('/goal 第三个替换目标')
+    serialDrv.apply({ dir: 'out', at: 23, frame: g3.logged, ref: 'rep-goal-3' })
+    expect(Reflect.get(serialDrv, 'goal')).toMatchObject({ objective: '第三个替换目标', status: 'active', rounds: 0 })
+
+    // 4. Hard evidence cap: ~40,000-char priorEvidence + large new items stays strictly <= 40,000 chars and passes OpenCodeGoalStateSchema on reopen!
+    Reflect.set(serialDrv, 'goal', {
+      id: 'goal:cap',
+      objective: '硬上限验证',
+      status: 'paused',
+      rounds: 2,
+      maxRounds: 50,
+      stalls: 0,
+      priorEvidence: `[Assistant]\n${'X'.repeat(39_990)}`
+    })
+    serialDrv.items.put({
+      id: 'tool:big',
+      kind: 'tool',
+      name: 'shell',
+      title: 'big output',
+      input: '{"command":"cat huge"}',
+      output: 'Y'.repeat(15_000),
+      status: 'done',
+      diffs: []
+    }, 24)
+    const savedState = serialDrv.sessionState()
+    const parsedSaved = z.object({ priorEvidence: z.string() }).parse(savedState)
+    expect(parsedSaved.priorEvidence.length).toBeLessThanOrEqual(40_000)
+    const reopenedDrv = new OpenCodeAcp('stage2', { ...OPTIONS, resume: 'ses_serial', providerModels })
+    reopenedDrv.apply({ dir: 'driver', at: 25, state: savedState })
+    expect(Reflect.get(reopenedDrv, 'goal')).toMatchObject({ id: 'goal:cap', objective: '硬上限验证', status: 'paused' })
+  })
 })
 

@@ -848,7 +848,13 @@ export class AcpDriver implements ChatDriver {
     if (frame.method && frame.id !== undefined) { this.reverse(frame, at); return }
     if (frame.method === 'session/update') {
       const update = z.looseObject({ sessionId: z.string(), update: Update }).safeParse(frame.params)
-      if (!update.success) return
+      if (!update.success) {
+        const rawForeign = z.looseObject({ sessionId: z.string(), update: z.unknown() }).safeParse(frame.params)
+        if (rawForeign.success && this.session && rawForeign.data.sessionId !== this.session) {
+          this.onMalformedForeignSessionUpdate(rawForeign.data.sessionId, rawForeign.data.update, at)
+        }
+        return
+      }
       if (this.session && update.data.sessionId !== this.session) {
         this.onForeignSessionUpdate(update.data.sessionId, update.data.update, at)
         const subagent = this.subagents.get(update.data.sessionId)
@@ -1728,6 +1734,7 @@ export class AcpDriver implements ChatDriver {
     this.items.put({ ...item, ...metered }, at)
   }
   protected hasOpenTurn(): boolean { return this.turn !== null }
+  protected queuedMessages() { return this.queue.view }
   protected isChangingOptions(): boolean { return this.changing() }
   protected hasRequestInFlight(id: string | number): boolean { return this.requests.has(keyOf(id)) }
   protected currentOption(option: ChatOption): string | null { return this.current(option) }
@@ -1803,6 +1810,7 @@ export class AcpDriver implements ChatDriver {
   protected onSteerAccepted(_text: string, _literal: boolean, _at: number, _ref: string, _meta?: Record<string, unknown>, _turnRef?: string | null): void {}
   protected resolveSteerOutcome(_entry: { turnRef: string | null; meta?: Record<string, unknown> }, _result: unknown, _at: number): string | null | undefined { return undefined }
   protected onForeignSessionUpdate(_sessionId: string, _update: z.infer<typeof Update>, _at: number): void {}
+  protected onMalformedForeignSessionUpdate(_sessionId: string, _update: unknown, _at: number): void {}
   protected onSessionReplayUpdate(_update: z.infer<typeof Update>): void {}
   protected onToolCall(_at: number): void {}
   protected onTurnPromptSettled(_frame: Frame, _outcome: { state: ChatTurnState; error: string | null }, _at: number): boolean { return false }

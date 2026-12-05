@@ -388,3 +388,83 @@ it('preserves paused /goal state across process exit when reopening the same Ope
   for (let tick = 0; tick < 20; tick++) await settle()
   expect(notices(created.id)).toContain('目标已达成：跨阶段恢复已完成')
 })
+
+it('actively wakes via ChatHost timer after 15s when session/delete hangs with zero stdout frames (#246)', async () => {
+  const goalConfigOptions = [
+    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'anthropic/claude-sonnet-5-5', options: [{ value: 'anthropic/claude-sonnet-5-5', name: 'Claude Sonnet 5.5' }] },
+    ...configOptions
+  ]
+  let deleteRequests = 0
+  let returnDoneVerdict = false
+  customWrite = (sessionId, frame) => {
+    const reply = (body: unknown) => queueMicrotask(() => daemon.emit(sessionId, { id: frame.id, result: body }))
+    if (frame.method === 'initialize') {
+      reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { additionalDirectories: {}, fork: {}, delete: {} } }, authMethods: [{ id: 'opencode-login' }] })
+      return true
+    }
+    if (frame.method === 'session/new') {
+      reply({ sessionId: `ses_${++sessions}`, configOptions: goalConfigOptions })
+      return true
+    }
+    if (frame.method === 'authenticate' || frame.method === 'session/set_config_option') {
+      if (frame.method === 'session/set_config_option') {
+        const change = z.object({ configId: z.string(), value: z.string() }).parse(frame.params)
+        reply({ configOptions: goalConfigOptions.map((opt) => opt.id === change.configId ? { ...opt, currentValue: change.value } : opt) })
+      } else {
+        reply({})
+      }
+      return true
+    }
+    if (frame.method === 'session/delete') {
+      deleteRequests++
+      // Intentionally never reply to session/delete and emit zero stdout frames!
+      return true
+    }
+    if (frame.method === 'session/prompt') {
+      const prompt = z.object({ sessionId: z.string(), prompt: z.array(z.object({ text: z.string() })) }).parse(frame.params)
+      if (prompt.sessionId !== 'ses_1' && prompt.sessionId !== 'ses_3') {
+        const text = returnDoneVerdict ? '{"verdict":"done","reason":"完成"}' : 'unparseable verdict'
+        queueMicrotask(() => {
+          daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })
+          daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+        })
+        return true
+      }
+      queueMicrotask(() => {
+        daemon.emit(sessionId, { method: 'session/update', params: { sessionId: prompt.sessionId, update: { sessionUpdate: 'agent_message_chunk', messageId: id(++messages), content: { type: 'text', text: 'work-done' } } } })
+        daemon.emit(sessionId, { id: frame.id, result: { stopReason: 'end_turn' } })
+      })
+      return true
+    }
+    return false
+  }
+
+  // Open both conversations before enabling fake timers so launch readiness completes on real FS/microtasks.
+  const created = await service.create('opencode', [])
+  const idleCase = await service.create('opencode', [])
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    // Subcase A: Open turn waiting for session/delete before retry attempt 2 actively settles after 15s!
+    await service.send(created.id, '/goal 验证 15 秒无响应删除主动唤醒')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(deleteRequests).toBe(1)
+    expect(turns(created.id)).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(15_100)
+    expect(turns(created.id)).toEqual([expect.objectContaining({ state: 'completed', error: null })])
+    expect(notices(created.id).some((text) => text.includes('超时无响应'))).toBe(true)
+
+    // Subcase B: Main turn already settled to idle (judge returned "done") while session/delete hangs — still wakes after 15s!
+    returnDoneVerdict = true
+    await service.send(idleCase.id, '/goal 验证空闲态 15 秒无响应删除清理')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(turns(idleCase.id)).toEqual([expect.objectContaining({ state: 'completed', error: null })])
+    expect(notices(idleCase.id).some((text) => text.includes('超时无响应'))).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(15_100)
+    expect(notices(idleCase.id).some((text) => text.includes('超时无响应'))).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})

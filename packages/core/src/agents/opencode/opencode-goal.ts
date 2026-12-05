@@ -55,11 +55,19 @@ function escapeObjective(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-function clipMiddle(text: string, maxChars: number): string {
+export function clipMiddle(text: string, maxChars: number): string {
+  if (maxChars <= 0) return ''
   if (text.length <= maxChars) return text
+  if (maxChars < 64) return text.slice(0, maxChars)
   const head = Math.floor(maxChars * 0.35)
-  const tail = Math.max(0, maxChars - head - 48)
-  return `${text.slice(0, head)}\n...[truncated ${text.length - head - tail} chars]...\n${text.slice(text.length - tail)}`
+  let tail = Math.max(0, maxChars - head - 48)
+  let marker = `\n...[truncated ${text.length - head - tail} chars]...\n`
+  while (head + marker.length + tail > maxChars && tail > 0) {
+    tail = Math.max(0, maxChars - head - marker.length)
+    marker = `\n...[truncated ${text.length - head - tail} chars]...\n`
+  }
+  const combined = `${text.slice(0, head)}${marker}${tail > 0 ? text.slice(text.length - tail) : ''}`
+  return combined.length <= maxChars ? combined : combined.slice(0, maxChars)
 }
 
 function formatChatItemEvidence(item: ChatItem): string | null {
@@ -92,12 +100,17 @@ function formatChatItemEvidence(item: ChatItem): string | null {
 }
 
 export function boundEvidenceEntries(entries: readonly string[], maxChars = MAX_TOTAL_EVIDENCE_CHARS): string {
+  if (maxChars <= 0) return ''
   const nonEmpty = entries.map((entry) => entry.trim()).filter(Boolean)
-  if (nonEmpty.length === 0) return '(no recorded tool results or messages)'
+  if (nonEmpty.length === 0) return clipMiddle('(no recorded tool results or messages)', maxChars)
   const full = nonEmpty.join('\n\n')
   if (full.length <= maxChars) return full
-  const first = nonEmpty[0]!
-  const tailBudget = Math.max(2_000, maxChars - first.length - 64)
+  if (nonEmpty.length === 1) return clipMiddle(nonEmpty[0]!, maxChars)
+  const marker = '[... earlier entries omitted ...]'
+  const firstBudget = Math.max(64, Math.floor(maxChars * 0.45))
+  const first = clipMiddle(nonEmpty[0]!, firstBudget)
+  const tailBudget = Math.max(0, maxChars - first.length - marker.length - 4)
+  if (tailBudget === 0) return clipMiddle(full, maxChars)
   const keptTail: string[] = []
   let used = 0
   for (let index = nonEmpty.length - 1; index >= 1; index--) {
@@ -110,7 +123,8 @@ export function boundEvidenceEntries(entries: readonly string[], maxChars = MAX_
     keptTail.unshift(candidate)
     used += cost
   }
-  return [first, '[... earlier entries omitted ...]', ...keptTail].join('\n\n')
+  const joined = [first, marker, ...keptTail].join('\n\n')
+  return joined.length <= maxChars ? joined : clipMiddle(joined, maxChars)
 }
 
 export function formatGoalConversationEvidence(items: readonly ChatItem[], priorEvidence?: string, maxChars = MAX_TOTAL_EVIDENCE_CHARS): string {

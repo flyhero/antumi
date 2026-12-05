@@ -5,6 +5,7 @@ import type { LinuxBackendProblem } from '../../shared/backend-location'
 import type { LinuxArch } from './bundled-archive'
 import type { LinuxResult, LinuxTarget } from './linux-target'
 import { findLinuxExecutable, loginEnvironment } from './login-environment'
+import { installPhoneHelper } from './phone-helper'
 import { ensureManagedNode, MANAGED_NODE, type FetchNode } from './managed-node'
 
 // Daemon and core running on another Linux machine, for this app to be their client
@@ -183,6 +184,10 @@ export async function ensureLinuxBackend(options: LinuxBackendOptions): Promise<
   const folder = backendFolder(options.version, options.archive)
   const failed = await install(target, place, folder, options.archive)
   if (failed) return { ok: false, problem: failed }
+
+  // Best effort: the backend still works if the phone helper cannot be written; the phone then
+  // says the server has no helper instead of failing the desktop connection.
+  await installPhoneHelper(target, place).catch(() => false)
 
   const check = await control(target, place, Check, ['check'])
   if (!check.answer) return { ok: false, problem: { kind: 'start', detail: said(check.result) } }

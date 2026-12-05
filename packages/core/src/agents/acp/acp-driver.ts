@@ -1733,6 +1733,7 @@ export class AcpDriver implements ChatDriver {
     const metered = built.metering && this.options.providerModels ? { ...built, metering: withoutCost(built.metering) } : built
     this.items.put({ ...item, ...metered }, at)
   }
+  protected get isSessionSetup(): boolean { return this.setup }
   protected hasOpenTurn(): boolean { return this.turn !== null }
   protected queuedMessages() { return this.queue.view }
   protected isChangingOptions(): boolean { return this.changing() }

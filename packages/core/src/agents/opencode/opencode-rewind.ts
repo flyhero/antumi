@@ -5,6 +5,7 @@ import { Rejection } from '../../rejection'
 import type { AcpPlacement } from '../acp/acp-driver'
 import type { RewindSession, SessionRewind } from '../agent-adapter'
 import { opencodeApi } from './opencode-cli'
+import { buildGoalKickoffPrompt, parseOpenCodeGoalCommand } from './opencode-goal'
 
 // Its ACP takes nothing back, but its own API does, on a session no process holds: staged (the files
 // put back where asked), then committed, which drops the message and all after it. Its message ids
@@ -37,10 +38,18 @@ async function userMessages(at: RewindSession): Promise<OpenCodeUserMessage[]> {
 }
 
 // Ahead of a process's first message goes Antumi's note, which the chat leaves out.
+// Local /goal <objective> kickoff prompts are expanded on the wire while keeping the user's slash text in placement.
 function said(kept: string, text: string): boolean {
   const message = text.trim()
   const held = kept.trim()
-  return message !== '' && (held === message || held.endsWith(`\n\n${message}`))
+  if (message === '') return false
+  if (held === message || held.endsWith(`\n\n${message}`)) return true
+  const goalCmd = parseOpenCodeGoalCommand(message, false)
+  if (goalCmd?.kind === 'start') {
+    const kickoff = buildGoalKickoffPrompt(goalCmd.objective)
+    return held === kickoff || held.endsWith(`\n\n${kickoff}`)
+  }
+  return false
 }
 
 // The user message of OpenCode's that one of Antumi's is, among those between the agent's messages

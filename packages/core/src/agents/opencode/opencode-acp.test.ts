@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { antumiToolName, ChatItem, CONTEXT_COMPACTED } from '@antumi/protocol'
 import type { ChatStageOptions } from '../../chat-driver'
 import { OpenCodeAcp } from './opencode-acp'
+import { buildGoalContinuationPrompt, buildGoalKickoffPrompt } from './opencode-goal'
+import { placeMessage } from './opencode-rewind'
 import { parseChatRecord } from '../../chat-log'
 
 // Frames as OpenCode 2.1's ACP (packages/cli/src/acp) sends them: capabilities named by objects,
@@ -1684,6 +1686,187 @@ describe('OpenCode over ACP', () => {
     receive(qStatusDrv, { id: qsDel!.id, result: {} }, 7)
     expect(qStatusDrv.activity()).toBe('idle')
     expect(qStatusDrv.queuedToSend()).toMatchObject({ text: '/goal status', ref: 'qs-status-queued' })
+  })
+
+  it('times out silent configure-fork & judge steps, recovers automatic review after belated session/new cleanup, preserves mid-session/load chunks across core restart, and places tool-only Round 1 goals for rewind (Round 10)', () => {
+    const providerModels = [{ id: 'vendor/a', label: 'A', description: null, efforts: [], isDefault: true }]
+    const makeCfg = (model: string, mode: string) => [
+      { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: model, options: [{ value: 'vendor/a', name: 'A' }] },
+      { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: mode, options: [{ value: 'build', name: 'Build' }, { value: 'antumi-goal-review', name: 'antumi-goal-review' }] }
+    ]
+
+    // 1a. Silent configure-fork times out at 15s, drops pending config request IDs, deletes fork, and settles turn!
+    //     Also verifies manual interrupt during configure-fork drops pending config request IDs!
+    const cfgToDrv = new OpenCodeAcp('stage-cfg-to', { ...OPTIONS, providerModels })
+    due(cfgToDrv)
+    receive(cfgToDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(cfgToDrv)
+    receive(cfgToDrv, { id: 'opencode-auth', result: {} })
+    due(cfgToDrv)
+    receive(cfgToDrv, { id: 'opencode-session', result: { sessionId: 'ses_ct', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const sCfgStop = cfgToDrv.send('/goal 测试配置阶段手动停止释放请求')
+    cfgToDrv.apply({ dir: 'out', at: 100, frame: sCfgStop.logged, ref: 'cs-1' })
+    receive(cfgToDrv, { id: Request.parse(sCfgStop.logged).id, result: { stopReason: 'end_turn' } }, 110)
+    const [forkStop] = due(cfgToDrv)
+    receive(cfgToDrv, { id: forkStop!.id, result: { sessionId: 'ses_cfg_stop', configOptions: makeCfg('vendor/a', 'build') } }, 120)
+    const [cfgReqStop] = cfgToDrv.due().map((f) => { cfgToDrv.apply({ dir: 'out', at: 125, frame: f }); return Request.parse(f) })
+    expect(cfgReqStop).toMatchObject({ method: 'session/set_config_option' })
+    for (const f of cfgToDrv.interrupt()) cfgToDrv.apply({ dir: 'out', at: 130, frame: f })
+    expect(Reflect.get(cfgToDrv, 'requests').has(`string:${cfgReqStop!.id}`)).toBe(false)
+    const [delCfgStop] = cfgToDrv.due().map((f) => { cfgToDrv.apply({ dir: 'out', at: 131, frame: f }); return Request.parse(f) })
+    receive(cfgToDrv, { id: delCfgStop!.id, result: {} }, 135)
+
+    // Resume and let configure-fork hang silently for 15s:
+    const sCfgTo = cfgToDrv.send('/goal resume')
+    cfgToDrv.apply({ dir: 'out', at: 200, frame: sCfgTo.logged, ref: 'cs-2' })
+    receive(cfgToDrv, { id: Request.parse(sCfgTo.logged).id, result: { stopReason: 'end_turn' } }, 210)
+    const [forkTo] = cfgToDrv.due().map((f) => { cfgToDrv.apply({ dir: 'out', at: 215, frame: f }); return Request.parse(f) })
+    receive(cfgToDrv, { id: forkTo!.id, result: { sessionId: 'ses_cfg_hang', configOptions: makeCfg('vendor/a', 'build') } }, 220)
+    const [cfgHangReq] = cfgToDrv.due().map((f) => { cfgToDrv.apply({ dir: 'out', at: 230, frame: f }); return Request.parse(f) })
+    expect(cfgToDrv.nextWakeAt()).toBe(15_230)
+    expect(cfgToDrv.wakeNote(15_230)).toMatchObject({ level: 'warning' })
+    cfgToDrv.apply({ dir: 'note', at: 15_230, level: 'warning', text: 'cfg timeout' })
+    expect(cfgToDrv.activity()).toBe('idle')
+    expect(Reflect.get(cfgToDrv, 'requests').has(`string:${cfgHangReq!.id}`)).toBe(false)
+    const [delCfgHang] = cfgToDrv.due().map((f) => { cfgToDrv.apply({ dir: 'out', at: 15_231, frame: f }); return Request.parse(f) })
+    expect(delCfgHang).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_cfg_hang' } })
+    receive(cfgToDrv, { id: delCfgHang!.id, result: {} }, 15_240)
+
+    // 1b. Silent judge prompt times out after 60s of inactivity (extended by streaming chunks), cancels & deletes fork, and wakeHousekeeping retires abandonedJudge!
+    const sJudgeTo = cfgToDrv.send('/goal resume')
+    cfgToDrv.apply({ dir: 'out', at: 20_000, frame: sJudgeTo.logged, ref: 'jt-1' })
+    receive(cfgToDrv, { id: Request.parse(sJudgeTo.logged).id, result: { stopReason: 'end_turn' } }, 20_010)
+    const [forkJudge] = cfgToDrv.due().map((f) => { cfgToDrv.apply({ dir: 'out', at: 20_020, frame: f }); return Request.parse(f) })
+    receive(cfgToDrv, { id: forkJudge!.id, result: { sessionId: 'ses_judge_hang', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 20_030)
+    const [judgeHangReq] = cfgToDrv.due().map((f) => { cfgToDrv.apply({ dir: 'out', at: 20_040, frame: f }); return Request.parse(f) })
+    expect(judgeHangReq).toMatchObject({ method: 'session/prompt', params: { sessionId: 'ses_judge_hang' } })
+    expect(cfgToDrv.nextWakeAt()).toBe(80_040)
+    // Streaming chunk at t=50_000 pushes judge timeout to 110_000!
+    receive(cfgToDrv, { method: 'session/update', params: { sessionId: 'ses_judge_hang', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":' } } } }, 50_000)
+    expect(cfgToDrv.nextWakeAt()).toBe(110_000)
+    cfgToDrv.apply({ dir: 'note', at: 110_000, level: 'warning', text: 'judge timeout' })
+    expect(cfgToDrv.activity()).toBe('idle')
+    const judgeTimeoutDue = cfgToDrv.due()
+    for (const f of judgeTimeoutDue) cfgToDrv.apply({ dir: 'out', at: 110_001, frame: f })
+    expect(judgeTimeoutDue).toContainEqual({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: 'ses_judge_hang' } })
+    const delJudgeHang = judgeTimeoutDue.map((f) => Request.safeParse(f)).find((r) => r.success && r.data.method === 'session/delete')?.data
+    expect(delJudgeHang).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_judge_hang' } })
+    receive(cfgToDrv, { id: delJudgeHang!.id, result: {} }, 110_010)
+    // Idle housekeeping wake at 125_010 retires silent abandonedJudges entry without needing incoming frames!
+    expect(cfgToDrv.nextWakeAt()).toBe(125_010)
+    expect(cfgToDrv.wakeNote(125_010)).toBeNull()
+    cfgToDrv.wakeHousekeeping(125_010)
+    expect(cfgToDrv.nextWakeAt()).toBeNull()
+    expect(Reflect.get(cfgToDrv, 'abandonedJudges').size).toBe(0)
+
+    // 2. Recoverable session/new timeout: once belated session/new arrives and session/delete succeeds, /goal resume resumes automatic review!
+    const recCreateDrv = new OpenCodeAcp('stage-rec-create', { ...OPTIONS, providerModels })
+    due(recCreateDrv)
+    receive(recCreateDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(recCreateDrv)
+    receive(recCreateDrv, { id: 'opencode-auth', result: {} })
+    due(recCreateDrv)
+    receive(recCreateDrv, { id: 'opencode-session', result: { sessionId: 'ses_rc', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const rcStart = recCreateDrv.send('/goal 创建超时后自动恢复审查')
+    recCreateDrv.apply({ dir: 'out', at: 100, frame: rcStart.logged, ref: 'rc-1' })
+    receive(recCreateDrv, { id: Request.parse(rcStart.logged).id, result: { stopReason: 'end_turn' } }, 110)
+    const [rcFork1] = recCreateDrv.due().map((f) => { recCreateDrv.apply({ dir: 'out', at: 120, frame: f }); return Request.parse(f) })
+    recCreateDrv.apply({ dir: 'note', at: 15_200, level: 'warning', text: 'create timeout' })
+    expect(recCreateDrv.activity()).toBe('idle')
+    // Belated session/new arrives and is cleanly deleted:
+    receive(recCreateDrv, { id: rcFork1!.id, result: { sessionId: 'ses_rc_late', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 18_000)
+    const [rcDelLate] = recCreateDrv.due().map((f) => { recCreateDrv.apply({ dir: 'out', at: 18_001, frame: f }); return Request.parse(f) })
+    receive(recCreateDrv, { id: rcDelLate!.id, result: {} }, 18_010)
+    expect(Reflect.get(recCreateDrv, 'forkDeleteBroken')).toBe(false)
+
+    // Now `/goal resume` runs AND automatically enters review (NOT permanently disabled)!
+    const rcResume = recCreateDrv.send('/goal resume')
+    recCreateDrv.apply({ dir: 'out', at: 19_000, frame: rcResume.logged, ref: 'rc-2' })
+    receive(recCreateDrv, { id: Request.parse(rcResume.logged).id, result: { stopReason: 'end_turn' } }, 19_010)
+    const [rcFork2] = recCreateDrv.due().map((f) => { recCreateDrv.apply({ dir: 'out', at: 19_020, frame: f }); return Request.parse(f) })
+    expect(rcFork2).toMatchObject({ method: 'session/new' })
+    receive(recCreateDrv, { id: rcFork2!.id, result: { sessionId: 'ses_rc_ok', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 19_030)
+    const [rcJudge2] = recCreateDrv.due().map((f) => { recCreateDrv.apply({ dir: 'out', at: 19_040, frame: f }); return Request.parse(f) })
+    receive(recCreateDrv, { method: 'session/update', params: { sessionId: 'ses_rc_ok', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"恢复成功"}' } } } }, 19_050)
+    receive(recCreateDrv, { id: rcJudge2!.id, result: { stopReason: 'end_turn' } }, 19_060)
+    const [rcDel2] = recCreateDrv.due().map((f) => { recCreateDrv.apply({ dir: 'out', at: 19_061, frame: f }); return Request.parse(f) })
+    receive(recCreateDrv, { id: rcDel2!.id, result: {} }, 19_070)
+    expect(Reflect.get(recCreateDrv, 'goal')).toMatchObject({ status: 'complete', reason: '恢复成功' })
+
+    // 3. Mid-session/load core restart: chunks logged BEFORE opencode-session response arrives survive restart without UI duplication!
+    const partialLog: Array<Parameters<OpenCodeAcp['apply']>[0]> = []
+    const midLoadLive = new OpenCodeAcp('stage-midload', { ...OPTIONS, resume: 'ses_midload', providerModels })
+    const logOut = (frame: unknown, at: number) => {
+      const rec = { dir: 'out' as const, at, frame }
+      midLoadLive.apply(rec)
+      partialLog.push(rec)
+    }
+    const logIn = (frame: unknown, at: number) => {
+      midLoadLive.apply({ dir: 'in', at, frame })
+      const kept = midLoadLive.logged(frame)
+      if (kept !== null) partialLog.push({ dir: 'in', at, frame: kept })
+    }
+    for (const f of midLoadLive.due()) logOut(f, 1)
+    logIn({ jsonrpc: '2.0', id: 'opencode-init', result: INITIALIZED }, 2)
+    for (const f of midLoadLive.due()) logOut(f, 3)
+    logIn({ jsonrpc: '2.0', id: 'opencode-auth', result: {} }, 4)
+    for (const f of midLoadLive.due()) logOut(f, 5)
+    // First half of session/load arrives BEFORE core restarts (opencode-session response has NOT arrived yet!):
+    logIn({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_midload',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'mid-call-1',
+          name: 'bash',
+          title: 'pnpm test',
+          status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: 'MIDLOAD_BEFORE_RESTART_OK' } }]
+        }
+      }
+    }, 6)
+    // Core restarts NOW — new driver replays partialLog, then receives remaining stream from offset (chunk 2 + opencode-session response):
+    const midLoadRestarted = new OpenCodeAcp('stage-midload', { ...OPTIONS, resume: 'ses_midload', providerModels })
+    for (const entry of partialLog) midLoadRestarted.apply(entry)
+    midLoadRestarted.apply({
+      dir: 'in',
+      at: 7,
+      frame: {
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: { sessionId: 'ses_midload', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'MIDLOAD_AFTER_RESTART_OK' } } }
+      }
+    })
+    midLoadRestarted.apply({
+      dir: 'in',
+      at: 8,
+      frame: { jsonrpc: '2.0', id: 'opencode-session', result: { sessionId: 'ses_midload', configOptions: makeCfg('vendor/a', 'build') } }
+    })
+    expect(items(midLoadRestarted, 'tool')).toEqual([])
+    expect(items(midLoadRestarted, 'assistant')).toEqual([])
+    const gMid = midLoadRestarted.send('/goal 验证半途重启证据完整')
+    midLoadRestarted.apply({ dir: 'out', at: 9, frame: gMid.logged, ref: 'ml-1' })
+    receive(midLoadRestarted, { id: Request.parse(gMid.logged).id, result: { stopReason: 'end_turn' } }, 10)
+    const [mlFork] = due(midLoadRestarted)
+    receive(midLoadRestarted, { id: mlFork!.id, result: { sessionId: 'ses_ml_rev', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 11)
+    const [mlJudge] = due(midLoadRestarted)
+    const mlPrompt = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(mlJudge!.params).prompt[0]!.text
+    expect(mlPrompt).toContain('MIDLOAD_BEFORE_RESTART_OK')
+    expect(mlPrompt).toContain('MIDLOAD_AFTER_RESTART_OK')
+
+    // 4. Rewind placement when Round 1 emitted ONLY tool calls (reply === null across multiple OpenCode user messages):
+    const placedId = placeMessage(
+      [
+        { id: 'msg_001', text: `System start note\n\n${buildGoalKickoffPrompt('无文本首轮回退测试')}` },
+        { id: 'msg_002', text: buildGoalContinuationPrompt('无文本首轮回退测试', ['Round 1 ran tools']) }
+      ],
+      { text: '/goal 无文本首轮回退测试', after: null, reply: null }
+    )
+    expect(placedId).toBe('msg_001')
   })
 })
 

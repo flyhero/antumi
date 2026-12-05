@@ -1165,6 +1165,7 @@ export class ChatHost {
         this.pump(live)
         this.flush(live)
       } else {
+        live.driver.wakeHousekeeping?.(at)
         this.scheduleDriverWake(live)
       }
     }, delay)

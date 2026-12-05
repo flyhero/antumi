@@ -1725,7 +1725,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       const stepRow = checkSynth.prepare('SELECT step_type, status, metadata FROM steps WHERE idx = 1').get()
       expect(stepRow).toMatchObject({ step_type: 15, status: 3 })
       if (!(stepRow?.metadata instanceof Uint8Array)) throw new Error('missing synthesized step metadata')
-      // Verify StepMetadata field 9 (usage) carries input=1500 (f2), billed=500 (f3), cache_write=50 (f4), cache_read=300 (f5), thinking=80 (f9), visible=420 (f10):
+      // Verify StepMetadata field 9 (usage) carries input=1500 (f2), billed=420 (f3), cache_write=50 (f4), cache_read=300 (f5), thinking=80 (f9), visible=340 (f10):
       const genRow = checkSynth.prepare('SELECT data FROM gen_metadata WHERE idx = 2').get()
       if (!(genRow?.data instanceof Uint8Array)) throw new Error('missing synthesized gen_metadata')
       expect(Buffer.from(genRow.data).toString('utf8')).toContain('gemini-4-carbon-high')
@@ -2093,7 +2093,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
 
     const partialMf = JSON.parse(await readFile(nativeSyncManifestFile(), 'utf8'))
     expect(partialMf.sessions[sumOnlyPartialId]?.summaryToken).toBeTruthy()
-    expect(partialMf.sessions[sumOnlyPartialId]?.established).toBeUndefined()
+    expect(partialMf.sessions[sumOnlyPartialId]?.established).toBe(false)
 
     await createTrajectoryDb(path.join(nativeDir, 'conversations', `${sumOnlyPartialId}.db`), {
       prompt: 'Native created DB before run 2',
@@ -2127,6 +2127,9 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       const freshOldBak = path.join(freshPreserved, 'old-foreign.db.5678.retired.bak')
       await writeFile(freshOldBak, 'must-never-be-swept')
       await utimes(freshOldBak, fortyEightHoursAgoSec, fortyEightHoursAgoSec)
+      const freshConflictBak = path.join(freshPreserved, 'old-conflict.db.9999.conflict.bak')
+      await writeFile(freshConflictBak, 'conflict-bak-kept')
+      await utimes(freshConflictBak, fortyEightHoursAgoSec, fortyEightHoursAgoSec)
       const freshStaging = path.join(sweepHome, 'antigravity', '.antumi-staging')
       await mkdir(freshStaging, { recursive: true })
       const staleTmp = path.join(freshStaging, 'abandoned.db.tmp')
@@ -2134,7 +2137,9 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       await utimes(staleTmp, fortyEightHoursAgoSec, fortyEightHoursAgoSec)
 
       await reconcilePendingAntigravitySync()
-      expect(await readFile(freshOldBak, 'utf8')).toBe('must-never-be-swept')
+      // 48h-old .retired.bak survived sweepStaleTempFilesOnce AND was restored to conversations/old-foreign.db!
+      expect(await readFile(path.join(sweepHome, 'antigravity', 'conversations', 'old-foreign.db'), 'utf8')).toBe('must-never-be-swept')
+      expect(await readFile(freshConflictBak, 'utf8')).toBe('conflict-bak-kept')
       await expect(lstat(staleTmp)).rejects.toMatchObject({ code: 'ENOENT' })
     } finally {
       process.env.GEMINI_HOME = prevGeminiEnv
@@ -2360,5 +2365,208 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     } finally {
       checkMinPreserved.close()
     }
+  }, 30_000)
+
+  it('keeps unestablished state on post-summary error, restores interrupted .retired.bak moves, resolves symlinked sibling roots & archive late conflicts, normalizes 0-token/gen-only/ts-less DB steps, deduplicates cross-file JSONL turns, and scopes deletion tombstones by owner (Round 11)', async () => {
+    const nativeDir = nativeAntigravityDataDir()
+    await mkdir(path.join(nativeDir, 'conversations'), { recursive: true })
+    const sumDbFile = path.join(nativeDir, 'conversation_summaries.db')
+
+    const accountA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r11-acct-a')
+    const accountB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r11-acct-b')
+    await antigravityAccounts.prepare(accountA)
+    await antigravityAccounts.prepare(accountB)
+    const srcA = backendDataDir('agy-cli', accountA)
+    const srcB = backendDataDir('agy-cli', accountB)
+
+    // 1. Post-summary transient verification error keeps established=false (no summarySig fast-path), so subsequent native DB replacement retracts Antumi's summary!
+    const postErrId = 'r11-post-sum-err-001'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${postErrId}.db`), {
+      prompt: 'Antumi initial before transient error',
+      genMeta: 'antumi-init',
+      cwd: root
+    })
+    await expect(
+      syncAntigravitySessionToNative({
+        sessionId: postErrId,
+        backend: 'agy-cli',
+        home: accountA,
+        cwd: root,
+        hooks: {
+          afterSummaryPublish: async (id) => {
+            if (id !== postErrId) return
+            // Replace targetDb with a directory transiently so checkFilePresence/openSqlite errors during post-summary verify:
+            const targetDb = path.join(nativeDir, 'conversations', `${postErrId}.db`)
+            await rm(targetDb, { force: true })
+            await mkdir(targetDb, { recursive: true })
+            await writeFile(path.join(targetDb, 'lock'), '1')
+          }
+        }
+      })
+    ).rejects.toThrow()
+    // Now native AGY writes its own valid DB at targetDb while source files stay unchanged:
+    const postErrTargetDb = path.join(nativeDir, 'conversations', `${postErrId}.db`)
+    await rm(postErrTargetDb, { recursive: true, force: true })
+    await createTrajectoryDb(postErrTargetDb, { prompt: 'Native took over DB', genMeta: 'native-keep', cwd: root })
+
+    await syncAntigravitySessionToNative({ sessionId: postErrId, backend: 'agy-cli', home: accountA, cwd: root })
+    const verifyPostErrSum = new DatabaseSync(sumDbFile, { readOnly: true })
+    try {
+      expect(verifyPostErrSum.prepare('SELECT conversation_id FROM conversation_summaries WHERE conversation_id = ?').get(postErrId)).toBeUndefined()
+    } finally {
+      verifyPostErrSum.close()
+    }
+    const verifyPostErrDb = new DatabaseSync(postErrTargetDb, { readOnly: true })
+    try {
+      const row = verifyPostErrDb.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array ? Buffer.from(row.data).toString('utf8') : '').toBe('native-keep')
+    } finally {
+      verifyPostErrDb.close()
+    }
+
+    // 2. Interrupted .retired.bak move (crash after rename before verification on an unowned native DB) is restored to conversations/<id>.db on restart!
+    const interruptedId = 'r11-interrupted-retire-002'
+    const preservedDir = path.join(nativeDir, '.antumi-preserved')
+    await mkdir(preservedDir, { recursive: true })
+    const interruptedBak = path.join(preservedDir, `${interruptedId}.db.${randomUUID()}.retired.bak`)
+    await createTrajectoryDb(interruptedBak, { prompt: 'Native DB interrupted mid-retire', genMeta: 'restore-me-native', cwd: root })
+
+    await reconcilePendingAntigravitySync()
+    const restoredNativeDb = path.join(nativeDir, 'conversations', `${interruptedId}.db`)
+    const verifyRestored = new DatabaseSync(restoredNativeDb, { readOnly: true })
+    try {
+      const row = verifyRestored.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array ? Buffer.from(row.data).toString('utf8') : '').toBe('restore-me-native')
+    } finally {
+      verifyRestored.close()
+    }
+
+    // 3. Symlink/junction ~/.config/antigravity -> ~/.gemini/antigravity does NOT self-conflict, AND archived sub-session retracts on late sibling conflict!
+    const dotConfigParent = path.join(path.dirname(path.resolve(geminiHome)), '.config')
+    const dotConfigLink = path.join(dotConfigParent, 'antigravity')
+    await rm(dotConfigLink, { recursive: true, force: true })
+    await mkdir(dotConfigParent, { recursive: true })
+    await symlink(nativeDir, dotConfigLink, process.platform === 'win32' ? 'junction' : 'dir')
+    try {
+      const aliasOkId = 'r11-symlink-alias-ok-003'
+      await createTrajectoryDb(path.join(srcA, 'conversations', `${aliasOkId}.db`), { prompt: 'Symlink alias ok', genMeta: 'alias-1', cwd: root })
+      await syncAntigravitySessionToNative({ sessionId: aliasOkId, backend: 'agy-cli', home: accountA, cwd: root })
+      expect(await readdir(path.join(nativeDir, 'conversations'))).toContain(`${aliasOkId}.db`)
+    } finally {
+      await (process.platform === 'win32' ? rmdir(dotConfigLink) : rm(dotConfigLink, { force: true }))
+    }
+
+    // 4. Existing DB step normalization across all 3 readers:
+    //    - step 1 has 0-token field 9 + transcript 900 tokens -> first field 9 replaced with 900!
+    //    - step 2 has usage ONLY in step-linked gen_metadata (no field 9 on steps) -> promoted to steps.metadata field 9 + field 1 timestamp!
+    //    - step 3 has positive field 9 on steps WITHOUT field 1 timestamp -> field 1 timestamp prepended!
+    const normDbId = 'r11-three-reader-norm-004'
+    const normSrcDbPath = path.join(srcA, 'conversations', `${normDbId}.db`)
+    const nDb = new DatabaseSync(normSrcDbPath)
+    nDb.exec(`
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB, metadata BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER);
+    `)
+    nDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (0, 14, 3, ?, ?)').run(
+      protoField(19, protoField(1, 'Normalize steps')),
+      protoField(1, protoVarint(1, 1700000000))
+    )
+    // Step 1: 0-token field 9 in DB
+    nDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (1, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Step 1')),
+      protoField(9, protoVarint(2, 0))
+    )
+    // Step 2: NO field 9 in steps, usage ONLY in gen_metadata linked to step_indices = [2] with response_id 'resp_gen_2'
+    nDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (2, 15, 3, ?, NULL)').run(
+      protoField(20, protoField(1, 'Step 2'))
+    )
+    const gen2Usage = Buffer.concat([protoVarint(2, 777), protoVarint(3, 111), protoField(11, 'resp_gen_2')])
+    const gen2Blob = Buffer.concat([
+      protoField(1, Buffer.concat([protoField(19, 'gemini-4-carbon-high'), protoField(4, gen2Usage)])),
+      protoVarint(2, 2)
+    ])
+    nDb.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (10, ?, ?)').run(gen2Blob, gen2Blob.length)
+    // Step 3: positive field 9 in steps WITHOUT field 1 timestamp
+    nDb.prepare('INSERT INTO steps (idx, step_type, status, step_payload, metadata) VALUES (3, 15, 3, ?, ?)').run(
+      protoField(20, protoField(1, 'Step 3')),
+      protoField(9, Buffer.concat([protoVarint(2, 333), protoVarint(3, 44)]))
+    )
+    nDb.close()
+
+    const normLogsDir = path.join(srcA, 'brain', normDbId, '.system_generated', 'logs')
+    await mkdir(normLogsDir, { recursive: true })
+    // Also test cross-file JSONL deduplication: same model turn in transcript.jsonl (NO step_index) and transcript_full.jsonl (step_index: 1)!
+    await writeFile(
+      path.join(normLogsDir, 'transcript.jsonl'),
+      JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', model: 'gemini-4-carbon-high', input_tokens: 900, output_tokens: 300, thinking_tokens: 60 }) + '\n'
+    )
+    await writeFile(
+      path.join(normLogsDir, 'transcript_full.jsonl'),
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-12-05T12:00:00Z', model: 'gemini-4-carbon-high', input_tokens: 900, output_tokens: 300, thinking_tokens: 60, content: 'Full step 1' }) + '\n'
+    )
+    await syncAntigravitySessionToNative({ sessionId: normDbId, backend: 'agy-cli', home: accountA, cwd: root })
+
+    const checkNorm = new DatabaseSync(path.join(nativeDir, 'conversations', `${normDbId}.db`), { readOnly: true })
+    try {
+      const rows = checkNorm.prepare('SELECT idx, metadata FROM steps ORDER BY idx ASC').all()
+      // Cross-file duplicate turn was NOT added as synthetic idx 4 — still exactly 4 steps (0, 1, 2, 3)!
+      expect(rows).toHaveLength(4)
+      const m1 = checkNorm.prepare('SELECT metadata FROM steps WHERE idx = 1').get()?.metadata
+      const m2 = checkNorm.prepare('SELECT metadata FROM steps WHERE idx = 2').get()?.metadata
+      const m3 = checkNorm.prepare('SELECT metadata FROM steps WHERE idx = 3').get()?.metadata
+      if (!(m1 instanceof Uint8Array) || !(m2 instanceof Uint8Array) || !(m3 instanceof Uint8Array)) throw new Error('missing normalized metadata')
+      // Step 1 no longer contains the 0-token field 9 ahead of the 900-token field 9:
+      expect(Buffer.from(m1).includes(protoField(9, protoVarint(2, 0)))).toBe(false)
+      expect(Buffer.from(m1).includes(protoVarint(2, 900))).toBe(true)
+      // Step 2 promoted gen_metadata usage (including resp_gen_2) AND field 1 timestamp into steps.metadata:
+      expect(Buffer.from(m2).includes(protoField(9, gen2Usage))).toBe(true)
+      expect(m2[0]).toBe((1 << 3) | 2)
+      // Step 3 starts with prepended field 1 timestamp while keeping its 333-token field 9:
+      expect(m3[0]).toBe((1 << 3) | 2)
+      expect(Buffer.from(m3).includes(protoVarint(2, 333))).toBe(true)
+    } finally {
+      checkNorm.close()
+    }
+
+    // 5. Owner-scoped removal tombstone: deleting Account A's session S allows archived Account B's colliding S to recover!
+    const sharedCollideId = 'r11-owner-tomb-recover-005'
+    await createTrajectoryDb(path.join(srcA, 'conversations', `${sharedCollideId}.db`), {
+      prompt: 'Account A version',
+      genMeta: 'acct-a-owned',
+      cwd: root
+    })
+    await syncAntigravitySessionToNative({ sessionId: sharedCollideId, backend: 'agy-cli', home: accountA, accountId: 'r11-acct-a', cwd: root })
+
+    // Account B has same session ID and is deleted while Account A owns the mirror -> B's session goes into archive!
+    await createTrajectoryDb(path.join(srcB, 'conversations', `${sharedCollideId}.db`), {
+      prompt: 'Account B archived version',
+      genMeta: 'acct-b-recovered',
+      cwd: root
+    })
+    await antigravityAccounts.beforeRemove?.(accountB)
+    await rm(accountB, { recursive: true, force: true })
+
+    // Now Account A cleans up its session S -> records tombstone scoped to Account A ONLY!
+    await removeSyncedAntigravitySession(sharedCollideId, 'agy-cli', accountA, 'r11-acct-a')
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${sharedCollideId}.db`)
+
+    // Reconcile archives: Account B's archived session S is NOT blocked by Account A's tombstone and publishes cleanly!
+    await reconcilePendingAntigravitySync()
+    const checkRecoveredB = new DatabaseSync(path.join(nativeDir, 'conversations', `${sharedCollideId}.db`), { readOnly: true })
+    try {
+      const row = checkRecoveredB.prepare('SELECT data FROM gen_metadata WHERE idx = 1').get()
+      expect(row?.data instanceof Uint8Array ? Buffer.from(row.data).toString('utf8') : '').toBe('acct-b-recovered')
+    } finally {
+      checkRecoveredB.close()
+    }
+
+    // Late foreign sibling conflict AFTER archive reconciliation retracts the archived mirror on next reconcile!
+    await createTrajectoryDb(path.join(geminiHome, 'antigravity-cli', 'conversations', `${sharedCollideId}.db`), {
+      prompt: 'Late foreign CLI conflict after archive',
+      genMeta: 'late-cli-win',
+      cwd: root
+    })
+    await reconcilePendingAntigravitySync()
+    expect(await readdir(path.join(nativeDir, 'conversations'))).not.toContain(`${sharedCollideId}.db`)
   }, 30_000)
 })

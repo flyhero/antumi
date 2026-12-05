@@ -190,6 +190,10 @@ function canonicalPath(target: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
+function removedSessionKey(owner: string, sessionId: string): string {
+  return `${owner}::${sessionId}`
+}
+
 function pruneRemovedSessions(
   entries: Record<string, number> | undefined,
   now = Date.now()
@@ -203,6 +207,16 @@ function pruneRemovedSessions(
   return valid.length > 0 ? Object.fromEntries(valid) : undefined
 }
 
+function latestTombstoneForSession(removedSessions: Record<string, number> | undefined, sessionId: string): number {
+  if (!removedSessions) return 0
+  let best = removedSessions[sessionId] ?? 0
+  const suffix = `::${sessionId}`
+  for (const [key, at] of Object.entries(removedSessions)) {
+    if (key.endsWith(suffix) && at > best) best = at
+  }
+  return best
+}
+
 function pruneRetiredDbTokens(
   tokens: Record<string, string> | undefined,
   removedSessions: Record<string, number> | undefined
@@ -212,13 +226,27 @@ function pruneRetiredDbTokens(
   if (entries.length <= MAX_REMOVED_SESSIONS) {
     return entries.length > 0 ? Object.fromEntries(entries) : undefined
   }
-  entries.sort((a, b) => (removedSessions?.[b[0]] ?? 0) - (removedSessions?.[a[0]] ?? 0))
+  entries.sort((a, b) => latestTombstoneForSession(removedSessions, b[0]) - latestTombstoneForSession(removedSessions, a[0]))
   return Object.fromEntries(entries.slice(0, MAX_REMOVED_SESSIONS))
 }
 
-function isRemovedSessionActive(manifest: SyncManifest, sessionId: string, now = Date.now()): boolean {
-  const at = manifest.removedSessions?.[sessionId]
-  return typeof at === 'number' && Number.isFinite(at) && now - at <= REMOVED_SESSION_TTL_MS
+function isRemovedSessionActive(
+  manifest: SyncManifest,
+  sessionId: string,
+  ownerInfo: OwnerInfo,
+  now = Date.now()
+): boolean {
+  const removed = manifest.removedSessions
+  if (!removed) return false
+  const candidates = [
+    removedSessionKey(ownerInfo.owner, sessionId),
+    ...ownerInfo.alternateOwners.map((alt) => removedSessionKey(alt, sessionId)),
+    sessionId
+  ]
+  return candidates.some((key) => {
+    const at = removed[key]
+    return typeof at === 'number' && Number.isFinite(at) && now - at <= REMOVED_SESSION_TTL_MS
+  })
 }
 
 // Node 22.13-22.15 does not support DatabaseSync's constructor timeout option; apply busy_timeout via SQLite PRAGMA.
@@ -1303,46 +1331,134 @@ type ParsedTranscriptStep = {
   respId: string
 }
 
+type RawTranscriptEntry = {
+  ord: number
+  stepIndex: number | null
+  rec: Record<string, unknown>
+}
+
+async function readSingleTranscriptEntries(file: string): Promise<RawTranscriptEntry[]> {
+  let raw = ''
+  try {
+    raw = await readFile(file, 'utf8')
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+    if (code === 'ENOENT' || code === 'ENOTDIR') return []
+    throw error
+  }
+  const entries: RawTranscriptEntry[] = []
+  let ord = 0
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      continue
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue
+    const rec = object(parsed)
+    const rawIdx = rec.step_index
+    const stepIndex = typeof rawIdx === 'number' && Number.isInteger(rawIdx) && rawIdx >= 0 ? rawIdx : null
+    entries.push({ ord: ord++, stepIndex, rec })
+  }
+  return entries
+}
+
+function sameTranscriptTurnAcrossFiles(a: RawTranscriptEntry, b: RawTranscriptEntry): boolean {
+  if (a.stepIndex !== null && b.stepIndex !== null) {
+    return a.stepIndex === b.stepIndex
+  }
+  const sa = parseTranscriptStepRecord(a.rec, 1_000)
+  const sb = parseTranscriptStepRecord(b.rec, 1_000)
+  if (sa.respId && sb.respId) return sa.respId === sb.respId
+  if (sa.msgId && sb.msgId) return sa.msgId === sb.msgId
+  if ((sa.respId && sb.respId === '' && sa.msgId && sb.msgId) || (sb.respId && sa.respId === '' && sb.msgId && sa.msgId)) {
+    return false
+  }
+  if (sa.isUser !== sb.isUser || sa.isCompletedModel !== sb.isCompletedModel) return false
+  const tsA = string(a.rec.created_at) || string(a.rec.timestamp)
+  const tsB = string(b.rec.created_at) || string(b.rec.timestamp)
+  if (tsA && tsB && tsA !== tsB) return false
+  if (a.ord === b.ord) {
+    if (sa.isCompletedModel && sa.hasTokens && sb.hasTokens) {
+      return sa.inputTokens === sb.inputTokens && sa.billedOutput === sb.billedOutput && sa.thinkingTokens === sb.thinkingTokens
+    }
+    return true
+  }
+  if (sa.isCompletedModel && sa.hasTokens && sb.hasTokens) {
+    const modelOk = !sa.modelName || !sb.modelName || sa.modelName === sb.modelName
+    return (
+      modelOk &&
+      sa.inputTokens === sb.inputTokens &&
+      sa.billedOutput === sb.billedOutput &&
+      sa.thinkingTokens === sb.thinkingTokens &&
+      sa.cacheReadTokens === sb.cacheReadTokens &&
+      sa.cacheWriteTokens === sb.cacheWriteTokens
+    )
+  }
+  if (sa.isUser && sa.contentText && sb.contentText) {
+    return sa.contentText === sb.contentText
+  }
+  return false
+}
+
 async function readTranscriptStepRecords(
   transcriptFile: string,
   transcriptFullFile: string
 ): Promise<Map<number, Record<string, unknown>>> {
-  const indexed = new Map<number, Record<string, unknown>>()
-  const unindexed = new Map<number, Record<string, unknown>>()
-  let maxIndexed = -1
-  for (const file of [transcriptFile, transcriptFullFile]) {
-    let raw = ''
-    try {
-      raw = await readFile(file, 'utf8')
-    } catch (error) {
-      const code = error instanceof Error && 'code' in error ? String(error.code) : ''
-      if (code === 'ENOENT' || code === 'ENOTDIR') continue
-      throw error
+  const [compactEntries, fullEntries] = await Promise.all([
+    readSingleTranscriptEntries(transcriptFile),
+    readSingleTranscriptEntries(transcriptFullFile)
+  ])
+  const usedFull = new Set<number>()
+  const combined: Array<{ stepIndex: number | null; rec: Record<string, unknown> }> = []
+
+  for (const comp of compactEntries) {
+    let matchedFullIdx = -1
+    if (comp.stepIndex !== null) {
+      matchedFullIdx = fullEntries.findIndex((f, i) => !usedFull.has(i) && f.stepIndex === comp.stepIndex)
     }
-    let fileUnindexedSeq = 0
-    for (const line of raw.split('\n')) {
-      const trimmed = line.trim()
-      if (!trimmed) continue
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(trimmed)
-      } catch {
-        continue
-      }
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue
-      const rec = object(parsed)
-      const rawIdx = rec.step_index
-      if (typeof rawIdx === 'number' && Number.isInteger(rawIdx) && rawIdx >= 0) {
-        indexed.set(rawIdx, rec)
-        if (rawIdx > maxIndexed) maxIndexed = rawIdx
-      } else {
-        unindexed.set(fileUnindexedSeq++, rec)
-      }
+    if (matchedFullIdx === -1) {
+      matchedFullIdx = fullEntries.findIndex((f, i) => !usedFull.has(i) && sameTranscriptTurnAcrossFiles(comp, f))
+    }
+    if (matchedFullIdx !== -1) {
+      usedFull.add(matchedFullIdx)
+      const full = fullEntries[matchedFullIdx]!
+      const resolvedIdx = full.stepIndex ?? comp.stepIndex
+      combined.push({
+        stepIndex: resolvedIdx,
+        rec: {
+          ...comp.rec,
+          ...full.rec,
+          ...(resolvedIdx !== null ? { step_index: resolvedIdx } : {})
+        }
+      })
+    } else {
+      combined.push({ stepIndex: comp.stepIndex, rec: comp.rec })
     }
   }
-  const merged = new Map<number, Record<string, unknown>>(indexed)
+  for (let i = 0; i < fullEntries.length; i++) {
+    if (!usedFull.has(i)) {
+      const full = fullEntries[i]!
+      combined.push({ stepIndex: full.stepIndex, rec: full.rec })
+    }
+  }
+
+  const merged = new Map<number, Record<string, unknown>>()
+  let maxIndexed = -1
+  const pendingUnindexed: Array<Record<string, unknown>> = []
+  for (const item of combined) {
+    if (item.stepIndex !== null) {
+      merged.set(item.stepIndex, item.rec)
+      if (item.stepIndex > maxIndexed) maxIndexed = item.stepIndex
+    } else {
+      pendingUnindexed.push(item.rec)
+    }
+  }
   let nextSyntheticIdx = maxIndexed + 1
-  for (const [, rec] of [...unindexed.entries()].sort((a, b) => a[0] - b[0])) {
+  for (const rec of pendingUnindexed) {
     merged.set(nextSyntheticIdx++, rec)
   }
   return merged
@@ -1515,28 +1631,73 @@ async function synthesizeDbFromTranscripts(
   }
 }
 
-// Backfill exact per-step token usage and model attribution from transcript JSONL into a staged .db copy
-// when the source .db lacks usage on completed model steps (e.g. user-only or metadata-light trajectory DBs),
-// without touching or duplicating any step whose usage is already recorded in steps.metadata or gen_metadata.
-async function enrichStagedDbFromTranscripts(
+function stepMetaHasValidTimestamp(meta: Uint8Array): boolean {
+  const firstTs = protoWireFirstBytes(meta, 1)
+  const lastTs = protoWireLastBytes(meta, 1)
+  return Boolean(
+    firstTs &&
+    lastTs &&
+    protoPositiveTokenVarint(firstTs, 1) &&
+    protoPositiveTokenVarint(lastTs, 1)
+  )
+}
+
+function rewriteStepMetadataForAllReaders(options: {
+  prevMeta: Uint8Array | null
+  tsFallbackProto: Uint8Array
+  usagePayload: Uint8Array | null
+  modelName: string
+  genRefPayload: Uint8Array | null
+}): Uint8Array {
+  const { prevMeta, tsFallbackProto, usagePayload, modelName, genRefPayload } = options
+  let cleanedPrev: Uint8Array | null = null
+  if (prevMeta && prevMeta.length > 0) {
+    if (usagePayload) {
+      // Strip any existing (e.g. 0-token) field 9 so ccusage's field_bytes(&fields, 9) (FIRST match) and prost (LAST match) agree.
+      const stripped = filterProtoWireFields(prevMeta, (f, wt) => (f === 9 && wt === 2 ? 'drop' : 'keep'))
+      cleanedPrev = stripped ? stripped.bytes : null
+    } else {
+      cleanedPrev = prevMeta
+    }
+  }
+
+  const parts: Uint8Array[] = []
+  if (!cleanedPrev || !stepMetaHasValidTimestamp(cleanedPrev)) {
+    parts.push(encodeProtoBytesField(1, tsFallbackProto))
+  }
+  if (cleanedPrev && cleanedPrev.length > 0) {
+    parts.push(cleanedPrev)
+  }
+  if (usagePayload) {
+    parts.push(encodeProtoBytesField(9, usagePayload))
+  }
+  if (modelName && (!cleanedPrev || !protoWireFirstBytes(cleanedPrev, 24))) {
+    parts.push(encodeProtoBytesField(24, encodeProtoStringField(12, modelName)))
+  }
+  if (genRefPayload && (!cleanedPrev || !protoWireFirstBytes(cleanedPrev, 20))) {
+    parts.push(encodeProtoBytesField(20, genRefPayload))
+  }
+  return concatProtoBytes(parts)
+}
+
+// Ensure every completed model step in the staged .db copy exposes consistent usage, timestamp, and per-step ModelInfo
+// across Cockpit, CC Switch (which reads only steps.metadata field 9 + field 1 timestamp), and ccusage (which reads FIRST field 9):
+// 1) Promote single-step linked gen_metadata ModelUsage into steps.metadata when steps.metadata lacks positive usage or timestamp;
+// 2) Backfill missing model step usage from transcript JSONL without duplicating any usage already recorded in the DB.
+async function normalizeAndEnrichStagedDb(
   sessionId: string,
   transcriptFile: string,
   transcriptFullFile: string,
   tempDb: string,
+  hasTranscripts: boolean,
   fallbackMtimeMs: number
 ): Promise<void> {
-  const stepRecords = await readTranscriptStepRecords(transcriptFile, transcriptFullFile)
-  if (stepRecords.size === 0) return
-
-  const parsedEntries: Array<[number, ParsedTranscriptStep]> = []
-  let hasAnyModelTokens = false
-  for (const [idx, rec] of [...stepRecords.entries()].sort((a, b) => a[0] - b[0])) {
-    const parsed = parseTranscriptStepRecord(rec, fallbackMtimeMs)
-    if (parsed.isCompletedModel && parsed.hasTokens) hasAnyModelTokens = true
-    parsedEntries.push([idx, parsed])
-  }
-  if (!hasAnyModelTokens) return
   if (!(await pathExists(tempDb))) return
+  const stepRecords = hasTranscripts ? await readTranscriptStepRecords(transcriptFile, transcriptFullFile) : new Map<number, Record<string, unknown>>()
+  const parsedByIdx = new Map<number, ParsedTranscriptStep>()
+  for (const [idx, rec] of [...stepRecords.entries()].sort((a, b) => a[0] - b[0])) {
+    parsedByIdx.set(idx, parseTranscriptStepRecord(rec, fallbackMtimeMs))
+  }
 
   const conn = openSqlite(tempDb, { timeoutMs: 2000 })
   try {
@@ -1547,7 +1708,8 @@ async function enrichStagedDbFromTranscripts(
     const hadMetadataCol = stepColNames.has('metadata')
 
     const existingSteps = new Map<number, Uint8Array | null>()
-    const stepsWithDbUsage = new Set<number>()
+    const stepsWithPositiveFirstAndLastUsage = new Set<number>()
+    const stepsNeedingTimestampOnly = new Set<number>()
     const existingUsageIds = new Set<string>()
     let hasUnlinkedAnonGenUsage = false
 
@@ -1571,14 +1733,21 @@ async function enrichStagedDbFromTranscripts(
       const meta = rec.metadata instanceof Uint8Array ? rec.metadata : null
       existingSteps.set(idx, meta)
       if (meta) {
-        // ccusage selects FIRST field 9 via field_bytes while prost selects LAST field 9; check both.
         const uFirst = protoWireFirstBytes(meta, 9)
         const uLast = protoWireLastBytes(meta, 9)
-        const hasPos = Boolean((uFirst && modelUsageHasPositiveTokens(uFirst)) || (uLast && modelUsageHasPositiveTokens(uLast)))
-        if (hasPos) {
-          stepsWithDbUsage.add(idx)
-          if (uFirst) collectUsageIds(uFirst)
-          if (uLast) collectUsageIds(uLast)
+        if (uFirst && modelUsageHasPositiveTokens(uFirst)) collectUsageIds(uFirst)
+        if (uLast && modelUsageHasPositiveTokens(uLast)) collectUsageIds(uLast)
+        const bothPositive = Boolean(
+          uFirst &&
+          uLast &&
+          modelUsageHasPositiveTokens(uFirst) &&
+          modelUsageHasPositiveTokens(uLast)
+        )
+        if (bothPositive) {
+          stepsWithPositiveFirstAndLastUsage.add(idx)
+          if (!stepMetaHasValidTimestamp(meta)) {
+            stepsNeedingTimestampOnly.add(idx)
+          }
         }
       }
     }
@@ -1586,41 +1755,111 @@ async function enrichStagedDbFromTranscripts(
     let nextGenIdx = 1
     let genHasIdxData = false
     let genHasSize = false
+    const singleLinkedGenByStep = new Map<number, { gIdx: number; usageBytes: Uint8Array; modelName: string; tsProto: Uint8Array | null }>()
+    const multiStepGenLinked = new Set<number>()
+
     if (tables.has('gen_metadata')) {
       const genCols = new Set(conn.prepare('PRAGMA table_info(gen_metadata)').all().map((col) => string(object(col).name)))
       genHasIdxData = genCols.has('idx') && genCols.has('data')
       genHasSize = genCols.has('size')
       if (genHasIdxData) {
-        for (const row of conn.prepare('SELECT idx, data FROM gen_metadata').all()) {
+        for (const row of conn.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').all()) {
           const rec = object(row)
           const gIdx = typeof rec.idx === 'number' ? rec.idx : (typeof rec.idx === 'bigint' ? Number(rec.idx) : 0)
           if (Number.isInteger(gIdx) && gIdx >= nextGenIdx) nextGenIdx = gIdx + 1
           if (!(rec.data instanceof Uint8Array)) continue
           const linkedIndices = extractGenMetadataStepIndices(rec.data)
-          const chatModels = protoWireAllBytes(rec.data, 1)
-          for (const cm of chatModels) {
-            for (const u of protoWireAllBytes(cm, 4)) {
-              if (!modelUsageHasPositiveTokens(u)) continue
-              const hadId = collectUsageIds(u)
-              if (linkedIndices.length > 0) {
-                for (const sIdx of linkedIndices) stepsWithDbUsage.add(sIdx)
-              } else if (!hadId) {
-                hasUnlinkedAnonGenUsage = true
-              }
-            }
+          const chatModel = protoWireFirstBytes(rec.data, 1)
+          if (!chatModel) continue
+          const genModelName = trimRustWhitespace(
+            protoLastStrictUtf8Text(chatModel, 19) || protoLastStrictUtf8Text(chatModel, 21)
+          )
+          const rawGenTs = protoWireFirstBytes(chatModel, 3)
+          const genTsProto = rawGenTs && protoPositiveTokenVarint(rawGenTs, 1) ? rawGenTs : null
+          const primaryUsages = protoWireAllBytes(chatModel, 4)
+          const positiveUsage = primaryUsages.find((u) => modelUsageHasPositiveTokens(u))
+          if (!positiveUsage) continue
+          const hadId = collectUsageIds(positiveUsage)
+          if (linkedIndices.length === 1) {
+            singleLinkedGenByStep.set(linkedIndices[0]!, {
+              gIdx,
+              usageBytes: positiveUsage,
+              modelName: genModelName,
+              tsProto: genTsProto
+            })
+          } else if (linkedIndices.length > 1) {
+            for (const sIdx of linkedIndices) multiStepGenLinked.add(sIdx)
+          } else if (!hadId) {
+            hasUnlinkedAnonGenUsage = true
           }
         }
       }
     }
 
-    const missingModelEntries = parsedEntries.filter(([idx, step]) => {
-      if (!step.isCompletedModel || !step.hasTokens) return false
-      if (stepsWithDbUsage.has(idx)) return false
-      if ((step.msgId && existingUsageIds.has(step.msgId)) || (step.respId && existingUsageIds.has(step.respId))) return false
-      if (hasUnlinkedAnonGenUsage && !step.msgId && !step.respId) return false
-      return true
-    })
-    if (missingModelEntries.length === 0) return
+    type PlannedWrite = {
+      idx: number
+      exists: boolean
+      contentText: string
+      tsProto: Uint8Array
+      usagePayload: Uint8Array | null
+      modelName: string
+      existingGenIdx: number | null
+    }
+    const plannedWrites: PlannedWrite[] = []
+    const defaultTsProto = encodeTimestampProtoMs(fallbackMtimeMs > 0 ? fallbackMtimeMs : Date.now())
+
+    // 1) Ensure steps that already have positive field 9 usage also carry field 1 timestamp for CC Switch:
+    for (const idx of stepsNeedingTimestampOnly) {
+      const trStep = parsedByIdx.get(idx)
+      const genEntry = singleLinkedGenByStep.get(idx)
+      plannedWrites.push({
+        idx,
+        exists: true,
+        contentText: trStep?.contentText ?? '',
+        tsProto: genEntry?.tsProto ?? trStep?.tsProto ?? defaultTsProto,
+        usagePayload: null,
+        modelName: genEntry?.modelName || trStep?.modelName || '',
+        existingGenIdx: genEntry?.gIdx ?? null
+      })
+    }
+
+    // 2) Promote single-step linked gen_metadata usage into steps.metadata when steps.metadata lacks positive usage:
+    for (const [idx, genEntry] of singleLinkedGenByStep) {
+      if (stepsWithPositiveFirstAndLastUsage.has(idx)) continue
+      const trStep = parsedByIdx.get(idx)
+      plannedWrites.push({
+        idx,
+        exists: existingSteps.has(idx),
+        contentText: trStep?.contentText ?? '',
+        tsProto: genEntry.tsProto ?? trStep?.tsProto ?? defaultTsProto,
+        usagePayload: genEntry.usageBytes,
+        modelName: genEntry.modelName || trStep?.modelName || '',
+        existingGenIdx: genEntry.gIdx
+      })
+      stepsWithPositiveFirstAndLastUsage.add(idx)
+    }
+
+    // 3) Backfill remaining missing completed model steps from transcript JSONL:
+    for (const [idx, step] of parsedByIdx) {
+      if (!step.isCompletedModel || !step.hasTokens) continue
+      if (stepsWithPositiveFirstAndLastUsage.has(idx) || multiStepGenLinked.has(idx)) continue
+      if ((step.msgId && existingUsageIds.has(step.msgId)) || (step.respId && existingUsageIds.has(step.respId))) continue
+      if (hasUnlinkedAnonGenUsage && !step.msgId && !step.respId) continue
+      const rawUsageField = buildStepUsageField(step)
+      const usagePayload = protoWireFirstBytes(rawUsageField, 9) ?? Buffer.alloc(0)
+      plannedWrites.push({
+        idx,
+        exists: existingSteps.has(idx),
+        contentText: step.contentText,
+        tsProto: step.tsProto,
+        usagePayload,
+        modelName: step.modelName,
+        existingGenIdx: null
+      })
+      stepsWithPositiveFirstAndLastUsage.add(idx)
+    }
+
+    if (plannedWrites.length === 0) return
 
     conn.exec('BEGIN IMMEDIATE')
     if (!hadMetadataCol) {
@@ -1639,35 +1878,39 @@ async function enrichStagedDbFromTranscripts(
           : conn.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)'))
       : null
 
-    for (const [idx, step] of missingModelEntries) {
-      const prevMeta = existingSteps.get(idx) ?? null
-      const baseParts: Uint8Array[] = prevMeta && prevMeta.length > 0
-        ? [prevMeta]
-        : [encodeProtoBytesField(1, step.tsProto)]
-      baseParts.push(buildStepUsageField(step))
-      if (step.modelName) {
-        if (!prevMeta || !protoWireFirstBytes(prevMeta, 24)) {
-          baseParts.push(encodeProtoBytesField(24, encodeProtoStringField(12, step.modelName)))
-        }
-        if (insertGen && (!prevMeta || !protoWireFirstBytes(prevMeta, 20))) {
-          const genIdx = Math.max(nextGenIdx, idx + 1)
+    for (const write of plannedWrites) {
+      const prevMeta = existingSteps.get(write.idx) ?? null
+      let genRefPayload: Uint8Array | null = null
+      if (write.modelName && (!prevMeta || !protoWireFirstBytes(prevMeta, 20))) {
+        if (write.existingGenIdx !== null) {
+          genRefPayload = concatProtoBytes([
+            encodeProtoVarintField(3, write.existingGenIdx),
+            encodeProtoStringField(4, sessionId)
+          ])
+        } else if (insertGen) {
+          const genIdx = Math.max(nextGenIdx, write.idx + 1)
           nextGenIdx = genIdx + 1
-          const genRef = concatProtoBytes([
+          genRefPayload = concatProtoBytes([
             encodeProtoVarintField(3, genIdx),
             encodeProtoStringField(4, sessionId)
           ])
-          baseParts.push(encodeProtoBytesField(20, genRef))
-          const genBlob = buildGenMetadataModelBlob(step.modelName, idx)
+          const genBlob = buildGenMetadataModelBlob(write.modelName, write.idx)
           if (genHasSize) insertGen.run(genIdx, genBlob, genBlob.length)
           else insertGen.run(genIdx, genBlob)
         }
       }
-      const mergedMeta = concatProtoBytes(baseParts)
-      if (existingSteps.has(idx)) {
-        updateStepMeta.run(mergedMeta, idx)
+      const mergedMeta = rewriteStepMetadataForAllReaders({
+        prevMeta,
+        tsFallbackProto: write.tsProto,
+        usagePayload: write.usagePayload,
+        modelName: write.modelName,
+        genRefPayload
+      })
+      if (write.exists) {
+        updateStepMeta.run(mergedMeta, write.idx)
       } else {
-        const payload = step.contentText ? encodeProtoBytesField(20, encodeProtoStringField(1, step.contentText)) : Buffer.alloc(0)
-        insertStep.run(idx, 15, 3, payload, mergedMeta)
+        const payload = write.contentText ? encodeProtoBytesField(20, encodeProtoStringField(1, write.contentText)) : Buffer.alloc(0)
+        insertStep.run(write.idx, 15, 3, payload, mergedMeta)
       }
     }
     conn.exec('COMMIT')
@@ -1857,7 +2100,7 @@ async function readOwnedNativeSummaryRow(
 }
 
 // Sibling Antigravity directories scanned by Cockpit, CC Switch, or ccusage (including ~/.config/antigravity in ccusage paths.rs).
-// Non-shared accounts must never mirror or retain a sessionId that exists in another scanned native root.
+// Deduplicate by resolved physical directory (realpath) so symlinks/junctions aliasing ~/.gemini/antigravity or sourceDir never self-conflict.
 async function foreignSiblingRootHasSession(
   geminiHome: string,
   sourceDir: string | undefined,
@@ -1872,26 +2115,42 @@ async function foreignSiblingRootHasSession(
     ...(!ownerInfo.sharedManaged ? [path.join(geminiHome, 'antigravity-acp')] : []),
     path.join(userHomeDir, '.config', 'antigravity')
   ]
-  const nativeCanon = canonicalPath(nativeAntigravityDataDir(geminiHome))
-  const sourceCanon = sourceDir ? canonicalPath(sourceDir) : ''
+  const nativeDir = nativeAntigravityDataDir(geminiHome)
+  const [nativeReal, sourceReal] = await Promise.all([
+    realpath(nativeDir).catch(() => nativeDir),
+    sourceDir ? realpath(sourceDir).catch(() => sourceDir) : Promise.resolve('')
+  ])
+  const nativeCanon = canonicalPath(nativeReal)
+  const sourceCanon = sourceReal ? canonicalPath(sourceReal) : ''
   const seenRoots = new Set<string>()
-  const roots = candidateRoots.filter((root) => {
-    const canon = canonicalPath(root)
-    if (canon === nativeCanon || (sourceCanon && canon === sourceCanon) || seenRoots.has(canon)) return false
-    seenRoots.add(canon)
-    return true
-  })
-  const checks = roots.map(async (root) => {
-    const dbPath = path.join(root, 'conversations', `${sessionId}.db`)
-    const [hasDb, hasWal, hasShm, hasBrain, hasAnn] = await Promise.all([
-      pathExists(dbPath),
-      pathExists(`${dbPath}-wal`),
-      pathExists(`${dbPath}-shm`),
-      pathExists(path.join(root, 'brain', sessionId)),
-      pathExists(path.join(root, 'annotations', `${sessionId}.pbtxt`))
-    ])
-    return hasDb || hasWal || hasShm || hasBrain || hasAnn
-  })
+  const checks: Promise<boolean>[] = []
+
+  for (const candidate of candidateRoots) {
+    checks.push((async () => {
+      let resolvedRoot: string
+      try {
+        resolvedRoot = await realpath(candidate)
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error ? String(error.code) : ''
+        if (code === 'ENOENT' || code === 'ENOTDIR') return false
+        resolvedRoot = candidate
+      }
+      const canon = canonicalPath(resolvedRoot)
+      if (canon === nativeCanon || (sourceCanon && canon === sourceCanon) || seenRoots.has(canon)) {
+        return false
+      }
+      seenRoots.add(canon)
+      const dbPath = path.join(resolvedRoot, 'conversations', `${sessionId}.db`)
+      const [hasDb, hasWal, hasShm, hasBrain, hasAnn] = await Promise.all([
+        pathExists(dbPath),
+        pathExists(`${dbPath}-wal`),
+        pathExists(`${dbPath}-shm`),
+        pathExists(path.join(resolvedRoot, 'brain', sessionId)),
+        pathExists(path.join(resolvedRoot, 'annotations', `${sessionId}.pbtxt`))
+      ])
+      return hasDb || hasWal || hasShm || hasBrain || hasAnn
+    })())
+  }
   const results = await Promise.all(checks)
   return results.some(Boolean)
 }
@@ -2342,13 +2601,104 @@ function targetDbPathFor(nativeDir: string, sessionId: string): string {
   return path.join(nativeDir, 'conversations', `${sessionId}.db`)
 }
 
+const RETIRED_DB_BAK_RE = /^([\w-]+)\.db\.[0-9a-f-]+\.retired\.bak$/i
+const RETIRED_PLAIN_BAK_RE = /^([\w-]+)\.(transcript|transcriptFull|members|annotation)\.[0-9a-f-]+\.retired\.bak$/i
+
+async function markConflictBak(retiredBak: string): Promise<void> {
+  const conflictBak = retiredBak.replace(/\.retired\.bak$/, '.conflict.bak')
+  if (conflictBak !== retiredBak) {
+    await rename(retiredBak, conflictBak).catch(() => {})
+  }
+}
+
+// Recover any interrupted .retired.bak move left by a crash between rename() and post-move verification:
+// Antumi-owned files finish removal; unowned foreign files are atomically restored to their original path (or kept as .conflict.bak on EEXIST).
+async function reconcileInterruptedRetireFiles(
+  nativeDir: string,
+  sessionId: string,
+  existing: SyncedSession | undefined,
+  retiredToken?: string
+): Promise<void> {
+  const preservedDir = nativePreservedDir(nativeDir)
+  const entries = await readDirIfPresent(preservedDir)
+  if (entries.length === 0) return
+
+  const priorDbTokens = new Set<string>(
+    [existing?.dbToken, existing?.pendingDbToken, retiredToken].filter((v): v is string => Boolean(v))
+  )
+
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.retired.bak')) continue
+    const dbMatch = RETIRED_DB_BAK_RE.exec(entry.name)
+    if (dbMatch && dbMatch[1] === sessionId) {
+      const retiredBak = path.join(preservedDir, entry.name)
+      const targetDb = targetDbPathFor(nativeDir, sessionId)
+      let owned = false
+      if (!(await targetHasForeignWal(retiredBak))) {
+        if (priorDbTokens.size > 0) {
+          let verifyDb: sqlite.DatabaseSync | null = null
+          try {
+            verifyDb = openSqlite(retiredBak, { readOnly: true, queryOnly: true, timeoutMs: 1000 })
+            owned = isOwnedMirrorDbInTransaction(verifyDb, priorDbTokens)
+          } catch {
+            owned = false
+          } finally {
+            verifyDb?.close()
+          }
+        }
+        if (!owned && existing && (existing.targetHashes?.db || existing.pendingHashes?.db)) {
+          const digest = await readFileDigest(retiredBak)
+          owned = digest.state === 'ok' && isOwnedHash(existing, 'db', digest.hash)
+        }
+      }
+      if (owned) {
+        await rm(retiredBak, { force: true }).catch(() => {})
+      } else {
+        await mkdir(path.dirname(targetDb), { recursive: true }).catch(() => {})
+        const restored = await placeExclusively(retiredBak, targetDb).catch(() => false)
+        if (restored) {
+          await rm(retiredBak, { force: true }).catch(() => {})
+        } else {
+          await markConflictBak(retiredBak)
+        }
+      }
+      continue
+    }
+
+    const plainMatch = RETIRED_PLAIN_BAK_RE.exec(entry.name)
+    if (plainMatch && plainMatch[1] === sessionId) {
+      const kind = plainMatch[2]
+      if (kind !== 'transcript' && kind !== 'transcriptFull' && kind !== 'members' && kind !== 'annotation') continue
+      const retiredBak = path.join(preservedDir, entry.name)
+      const target = legacyPlainArtifactPath(nativeDir, sessionId, kind)
+      const digest = await readFileDigest(retiredBak)
+      const owned = Boolean(existing && digest.state === 'ok' && isOwnedHash(existing, kind, digest.hash))
+      if (owned) {
+        await rm(retiredBak, { force: true }).catch(() => {})
+        await pruneEmptyLegacyDirs(nativeDir, sessionId, kind)
+      } else {
+        await mkdir(path.dirname(target), { recursive: true }).catch(() => {})
+        const restored = await placeExclusively(retiredBak, target).catch(() => false)
+        if (restored) {
+          await rm(retiredBak, { force: true }).catch(() => {})
+        } else {
+          await markConflictBak(retiredBak)
+        }
+      }
+    }
+  }
+  await rmdir(preservedDir).catch(() => {})
+}
+
 // Reconcile interrupted pending tokens and legacy DB hashes against committed disk state.
 // Preserves pending state whenever sidecars or transient IO/SQLite errors prevent definitive verification.
 async function reconcilePendingSessionState(
   nativeDir: string,
   sessionId: string,
-  existing: SyncedSession
+  existing: SyncedSession,
+  retiredToken?: string
 ): Promise<boolean> {
+  await reconcileInterruptedRetireFiles(nativeDir, sessionId, existing, retiredToken)
   let mutated = false
   const targetDb = targetDbPathFor(nativeDir, sessionId)
 
@@ -2492,6 +2842,9 @@ async function removeLegacyOwnedPlainFile(
       moved = false
       await rmdir(preservedDir).catch(() => {})
       await pruneEmptyLegacyDirs(nativeDir, sessionId, kind)
+    } else {
+      await markConflictBak(retiredBak)
+      moved = false
     }
     return 'unowned'
   } catch (error) {
@@ -2620,6 +2973,9 @@ async function removeOwnedMirrorDb(
           await rm(retiredBak, { force: true }).catch(() => {})
           moved = false
           await rmdir(preservedDir).catch(() => {})
+        } else {
+          await markConflictBak(retiredBak)
+          moved = false
         }
         return { status: 'unowned' }
       }
@@ -2666,6 +3022,9 @@ async function removeOwnedMirrorDb(
         await rm(retiredBak, { force: true }).catch(() => {})
         moved = false
         await rmdir(preservedDir).catch(() => {})
+      } else {
+        await markConflictBak(retiredBak)
+        moved = false
       }
       return { status: 'unowned' }
     }
@@ -2697,9 +3056,9 @@ async function executeSessionRemoval(
   sessionId: string,
   existing: SyncedSession,
   afterMoveBeforeVerify?: (target: string, retiredTemp: string) => Promise<void>,
-  options: { recordTombstone?: boolean } = {}
+  options: { recordTombstone?: boolean; tombstoneOwner?: string } = {}
 ): Promise<boolean> {
-  await reconcilePendingSessionState(nativeDir, sessionId, existing)
+  await reconcilePendingSessionState(nativeDir, sessionId, existing, manifest.retiredDbTokens?.[sessionId])
   existing.removing = true
   await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
 
@@ -2779,7 +3138,8 @@ async function executeSessionRemoval(
   if (allClean) {
     delete manifest.sessions[sessionId]
     if (options.recordTombstone !== false) {
-      manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [sessionId]: Date.now() })
+      const tombKey = removedSessionKey(options.tombstoneOwner ?? existing.owner, sessionId)
+      manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [tombKey]: Date.now() })
     }
     manifest.retiredDbTokens = pruneRetiredDbTokens(manifest.retiredDbTokens, manifest.removedSessions)
   } else {
@@ -2856,21 +3216,23 @@ async function syncSingleSession(options: {
 }): Promise<SyncOutcome> {
   const { geminiHome, sourceDir, sourceDbOverride, nativeDir, manifest, sessionId, ownerInfo, backend, fallbackCwd, fromArchive = false, scanEntry, hooks } = options
   if (!SAFE_SESSION_ID.test(sessionId)) return { published: false, complete: true }
-  if (fromArchive && isRemovedSessionActive(manifest, sessionId)) {
+  if (fromArchive && isRemovedSessionActive(manifest, sessionId, ownerInfo)) {
     return { published: false, complete: true }
   }
 
   const existing = manifest.sessions[sessionId]
   if (existing && !sameOwner(existing, ownerInfo)) return { published: false, complete: false }
   if (existing) {
-    const promoted = await reconcilePendingSessionState(nativeDir, sessionId, existing)
+    const promoted = await reconcilePendingSessionState(nativeDir, sessionId, existing, manifest.retiredDbTokens?.[sessionId])
     const legacyPlain = await cleanupLegacyOwnedPlainArtifacts(nativeDir, sessionId, existing)
     if (promoted || legacyPlain.mutated) await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
+  } else {
+    await reconcileInterruptedRetireFiles(nativeDir, sessionId, undefined, manifest.retiredDbTokens?.[sessionId])
   }
   if (existing?.removing) {
     const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, undefined, { recordTombstone: false })
     if (!cleaned) return { published: false, complete: false }
-    if (fromArchive && isRemovedSessionActive(manifest, sessionId)) return { published: false, complete: true }
+    if (fromArchive && isRemovedSessionActive(manifest, sessionId, ownerInfo)) return { published: false, complete: true }
   }
   const activeExisting = manifest.sessions[sessionId]
   const retiredToken = manifest.retiredDbTokens?.[sessionId]
@@ -2903,8 +3265,9 @@ async function syncSingleSession(options: {
 
   const isEstablished = Boolean(
     activeExisting &&
-    (activeExisting.established ||
-      (activeExisting.summarySig && (activeExisting.dbToken || activeExisting.targetHashes?.db)))
+    (activeExisting.established !== undefined
+      ? activeExisting.established
+      : Boolean(activeExisting.summarySig && (activeExisting.dbToken || activeExisting.targetHashes?.db)))
   )
 
   const hasAnyTranscriptSig = Boolean(transcriptFp.sig || transcriptFullFp.sig)
@@ -2962,8 +3325,16 @@ async function syncSingleSession(options: {
   }
   if (!hasValidDb && !hasTranscripts) return { published: false, complete: true }
 
-  if (!fromArchive && manifest.removedSessions?.[sessionId]) {
-    delete manifest.removedSessions[sessionId]
+  if (!fromArchive && manifest.removedSessions) {
+    for (const key of [
+      removedSessionKey(ownerInfo.owner, sessionId),
+      ...ownerInfo.alternateOwners.map((alt) => removedSessionKey(alt, sessionId)),
+      sessionId
+    ]) {
+      if (manifest.removedSessions[key] !== undefined) {
+        delete manifest.removedSessions[key]
+      }
+    }
   }
 
   const synthTranscriptMtimeMs = Math.max(transcriptFp.mtimeMs, transcriptFullFp.mtimeMs)
@@ -3168,9 +3539,7 @@ async function syncSingleSession(options: {
         if (hasValidDb) {
           if (hooks?.stageArtifact) await hooks.stageArtifact('db', srcDb, tempDb)
           else await snapshotSqliteDbToTemp(srcDb, tempDb)
-          if (hasTranscripts) {
-            await enrichStagedDbFromTranscripts(sessionId, srcTranscript, srcTranscriptFull, tempDb, synthTranscriptMtimeMs)
-          }
+          await normalizeAndEnrichStagedDb(sessionId, srcTranscript, srcTranscriptFull, tempDb, hasTranscripts, synthTranscriptMtimeMs || rawDbFp.mtimeMs)
         } else {
           stagedHasData = await synthesizeDbFromTranscripts(sessionId, srcTranscript, srcTranscriptFull, tempDb, synthTranscriptMtimeMs)
         }
@@ -3450,6 +3819,7 @@ async function syncSingleSession(options: {
           pendingSummaryToken = undefined
           await hooks?.afterSummaryPublish?.(sessionId)
           let postSummaryConflict = false
+          let postSummaryVerifyError = false
           if (!isEstablished) {
             const [postSumCompanion, postSumTarget] = await Promise.all([
               checkNativeCompanionConflict(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, new Set([summaryResult.token])).then(
@@ -3459,6 +3829,7 @@ async function syncSingleSession(options: {
               hasUnresolvedPendingDb ? Promise.resolve({ state: 'ok' as const }) : verifyUnestablishedTargetDbState()
             ])
             if (postSumCompanion.error || postSumTarget.state === 'error') {
+              postSummaryVerifyError = true
               stageError ??= postSumCompanion.error ?? (postSumTarget.state === 'error' ? postSumTarget.error : undefined)
             } else if (postSumCompanion.conflict || postSumTarget.state === 'conflict') {
               postSummaryConflict = true
@@ -3468,7 +3839,7 @@ async function syncSingleSession(options: {
             hadUnownedTarget = true
             await retractUnestablishedArtifacts()
             publishedAny = false
-          } else {
+          } else if (!postSummaryVerifyError) {
             if (!sourceSummaryFailed) {
               summarySig = combinedSummarySig
               recordedSourceSummarySig = sourceSummaryFp.sig
@@ -3538,7 +3909,7 @@ async function syncSingleSession(options: {
           ...(Object.keys(artifactMtimes).length > 0 ? { artifactMtimes } : {}),
           ...(summaryToken ? { summaryToken } : {}),
           ...(pendingSummaryToken ? { pendingSummaryToken } : {}),
-          ...(nextEstablished ? { established: true } : {}),
+          established: nextEstablished,
           ...(retractFailed ? { removing: true } : {}),
           updatedAt: Date.now()
         }
@@ -3675,11 +4046,15 @@ async function discoverArchivedAccountFiles(
     await appendCompatSigParts(managedCompatDir, 'managed', sigParts)
   }
 
-  if (manifest) {
+  if (manifest?.removedSessions) {
     const now = Date.now()
-    for (const id of [...agySessionIds, ...managedSessionIds]) {
-      if (isRemovedSessionActive(manifest, id, now)) {
-        sigParts.push(`tomb:${id}`)
+    const targetIds = new Set([...agySessionIds, ...managedSessionIds])
+    for (const [key, at] of Object.entries(manifest.removedSessions)) {
+      if (typeof at !== 'number' || !Number.isFinite(at) || now - at > REMOVED_SESSION_TTL_MS) continue
+      const sep = key.lastIndexOf('::')
+      const sid = sep !== -1 ? key.slice(sep + 2) : key
+      if (targetIds.has(sid)) {
+        sigParts.push(`tomb:${key}`)
       }
     }
   }
@@ -3904,13 +4279,72 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
 
   await withNativeSyncLock(geminiHome, async () => {
     const manifest = await readManifest(geminiHome)
+    const defaultManagedConv = path.join(backendDataDir('managed-acp'), 'conversations')
+    const resolvedDefaultManaged = canonicalPath(await realpath(defaultManagedConv).catch(() => defaultManagedConv))
+
+    // 1. Recover any orphan .retired.bak moves even when the manifest session entry was not yet persisted or already removed:
+    const preservedEntries = await readDirIfPresent(nativePreservedDir(nativeDir))
+    const retiredSessionIds = new Set<string>()
+    for (const pEntry of preservedEntries) {
+      if (!pEntry.isFile() || !pEntry.name.endsWith('.retired.bak')) continue
+      const m = RETIRED_DB_BAK_RE.exec(pEntry.name) ?? RETIRED_PLAIN_BAK_RE.exec(pEntry.name)
+      if (m?.[1]) retiredSessionIds.add(m[1])
+    }
+    for (const sid of retiredSessionIds) {
+      await reconcileInterruptedRetireFiles(nativeDir, sid, manifest.sessions[sid], manifest.retiredDbTokens?.[sid])
+    }
+
+    // 2. Reconcile removing sessions, late cross-root collisions (including archived sub-sessions), and interrupted unestablished mirrors:
+    let manifestMutated = false
     for (const [sessionId, existing] of Object.entries(manifest.sessions)) {
-      if (!existing.removing) continue
       try {
-        await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, undefined, { recordTombstone: false })
+        if (await reconcilePendingSessionState(nativeDir, sessionId, existing, manifest.retiredDbTokens?.[sessionId])) {
+          manifestMutated = true
+        }
+        if (existing.removing) {
+          await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, undefined, { recordTombstone: false })
+          continue
+        }
+        const isSharedManagedOwner = Boolean(
+          existing.backend === 'managed-acp' &&
+          existing.owner === `managed-acp:${resolvedDefaultManaged}`
+        )
+        const existingOwnerInfo: OwnerInfo = {
+          owner: existing.owner,
+          alternateOwners: [],
+          sharedManaged: isSharedManagedOwner
+        }
+        const existingSourceDir = isSharedManagedOwner ? backendDataDir('managed-acp') : undefined
+        if (await foreignSiblingRootHasSession(geminiHome, existingSourceDir, sessionId, existingOwnerInfo)) {
+          await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, undefined, { recordTombstone: false })
+          continue
+        }
+        const established = existing.established !== undefined
+          ? existing.established
+          : Boolean(existing.summarySig && (existing.dbToken || existing.targetHashes?.db))
+        if (!established && !existing.pendingDbToken && !existing.pendingHashes?.db && !existing.pendingSummaryToken) {
+          const priorSummaryTokens = new Set<string>([existing.summaryToken].filter((v): v is string => Boolean(v)))
+          const comp = await checkNativeCompanionConflict(geminiHome, existingSourceDir, nativeDir, sessionId, existingOwnerInfo, priorSummaryTokens)
+          let targetConflict = comp.conflict
+          if (!comp.error && !targetConflict) {
+            const targetDb = targetDbPathFor(nativeDir, sessionId)
+            if (existing.dbToken || existing.targetHashes?.db) {
+              const refresh = await canRefreshTargetDb(targetDb, existing)
+              if (!refresh.error && !refresh.ok) targetConflict = true
+            } else if ((await pathExists(targetDb)) && !isClearedOwnedMirrorDb(targetDb, manifest.retiredDbTokens?.[sessionId])) {
+              targetConflict = true
+            }
+          }
+          if (targetConflict) {
+            await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, undefined, { recordTombstone: false })
+          }
+        }
       } catch (error) {
         firstError ??= error
       }
+    }
+    if (manifestMutated) {
+      await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
     }
   })
 
@@ -3936,14 +4370,19 @@ export async function removeSyncedAntigravitySession(
       // Record tombstone even before an archive sync runs so explicitly cleaned sessions are never published later from archives.
       const sourceDir = home ? backendDataDir(backend, home) : undefined
       if (!await nativeHasUnownedSession(geminiHome, sourceDir, nativeDir, sessionId, ownerInfo, manifest.retiredDbTokens?.[sessionId])) {
-        manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [sessionId]: Date.now() })
+        const tombKey = removedSessionKey(ownerInfo.owner, sessionId)
+        manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [tombKey]: Date.now() })
         await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
       }
       return
     }
     if (!sameOwner(existing, ownerInfo)) return
-    manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [sessionId]: Date.now() })
-    const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, hooks?.afterMoveBeforeVerify)
+    const tombKey = removedSessionKey(ownerInfo.owner, sessionId)
+    manifest.removedSessions = pruneRemovedSessions({ ...manifest.removedSessions, [tombKey]: Date.now() })
+    const cleaned = await executeSessionRemoval(geminiHome, nativeDir, manifest, sessionId, existing, hooks?.afterMoveBeforeVerify, {
+      recordTombstone: true,
+      tombstoneOwner: ownerInfo.owner
+    })
     if (!cleaned) throw new Error(`Deferred native cleanup for Antigravity session ${sessionId}`)
   })
 }

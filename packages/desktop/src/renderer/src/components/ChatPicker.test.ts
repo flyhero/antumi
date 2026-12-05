@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { setLocale } from '../i18n'
-import { ChatModelMenu, firstMatchingOption, matchesPickerSearch, PickerChoices, shouldSubmitPickerSearch, type ModelOption } from './ChatPicker'
+import { ChatModelMenu, filterPickerOptions, firstMatchingOption, matchesPickerSearch, PickerChoices, shouldSubmitPickerSearch, type ModelOption, type PickerOption } from './ChatPicker'
 
 const opus: ModelOption = {
   value: 'anthropic/claude-opus-4-6',
@@ -47,6 +47,77 @@ describe('matchesPickerSearch', () => {
     expect(matchesPickerSearch(deepseek, '推理')).toBe(true)
     expect(matchesPickerSearch(sonnet, 'opus')).toBe(false)
     expect(matchesPickerSearch(opus, 'claude mini')).toBe(false)
+  })
+})
+
+describe('filterPickerOptions', () => {
+  it('places exact model name or ID matches above a matching automatic option so Enter picks the explicit model', () => {
+    const quickOptions: PickerOption[] = [
+      { value: '', label: '自动（GPT-5 Mini）', description: '最便宜的小模型' },
+      { value: 'gpt-5', label: 'GPT-5', description: 'Flagship model' },
+      { value: 'openai/gpt-5-mini', label: 'GPT-5 Mini', description: 'Fast small model' }
+    ]
+
+    const byName = filterPickerOptions(quickOptions, 'GPT-5 Mini')
+    expect(byName.map((option) => option.value)).toEqual(['openai/gpt-5-mini', ''])
+    expect(firstMatchingOption(byName, 'GPT-5 Mini')?.value).toBe('openai/gpt-5-mini')
+
+    const byShortId = filterPickerOptions(quickOptions, 'gpt-5-mini')
+    expect(byShortId.map((option) => option.value)).toEqual(['openai/gpt-5-mini'])
+    expect(firstMatchingOption(byShortId, 'gpt-5-mini')?.value).toBe('openai/gpt-5-mini')
+
+    const byFullId = filterPickerOptions(quickOptions, 'openai/gpt-5-mini')
+    expect(byFullId.map((option) => option.value)).toEqual(['openai/gpt-5-mini'])
+    expect(firstMatchingOption(byFullId, 'openai/gpt-5-mini')?.value).toBe('openai/gpt-5-mini')
+
+    const byPrefixTokens = filterPickerOptions(quickOptions, 'gpt mini')
+    expect(byPrefixTokens.map((option) => option.value)).toEqual(['openai/gpt-5-mini', ''])
+    expect(firstMatchingOption(byPrefixTokens, 'gpt mini')?.value).toBe('openai/gpt-5-mini')
+
+    const byPartialToken = filterPickerOptions(quickOptions, 'mini')
+    expect(byPartialToken.map((option) => option.value)).toEqual(['openai/gpt-5-mini', ''])
+    expect(firstMatchingOption(byPartialToken, 'mini')?.value).toBe('openai/gpt-5-mini')
+
+    const byAuto = filterPickerOptions(quickOptions, '自动')
+    expect(byAuto.map((option) => option.value)).toEqual([''])
+    expect(firstMatchingOption(byAuto, '自动')?.value).toBe('')
+  })
+
+  it('handles danmaku auto-matched small models in Chinese and English and restores automatic when searched', () => {
+    const zhOptions: PickerOption[] = [
+      { value: '', label: '自动匹配小模型（GPT-5 Mini）' },
+      { value: 'gpt-5-mini', label: 'GPT-5 Mini' },
+      { value: 'gpt-5-nano', label: 'GPT-5 Nano' }
+    ]
+    const zhExplicit = filterPickerOptions(zhOptions, 'GPT-5 Mini')
+    expect(zhExplicit[0]?.value).toBe('gpt-5-mini')
+    expect(firstMatchingOption(zhExplicit, 'GPT-5 Mini')?.value).toBe('gpt-5-mini')
+    const zhAuto = filterPickerOptions(zhOptions, '自动')
+    expect(zhAuto.map((option) => option.value)).toEqual([''])
+    expect(firstMatchingOption(zhAuto, '自动')?.value).toBe('')
+
+    const enOptions: PickerOption[] = [
+      { value: '', label: 'Auto small model (GPT-5 Mini)' },
+      { value: 'gpt-5-mini', label: 'GPT-5 Mini' }
+    ]
+    const enExplicit = filterPickerOptions(enOptions, 'GPT-5 Mini')
+    expect(enExplicit[0]?.value).toBe('gpt-5-mini')
+    expect(firstMatchingOption(enExplicit, 'GPT-5 Mini')?.value).toBe('gpt-5-mini')
+    const enAuto = filterPickerOptions(enOptions, 'Auto')
+    expect(enAuto.map((option) => option.value)).toEqual([''])
+    expect(firstMatchingOption(enAuto, 'Auto')?.value).toBe('')
+  })
+
+  it('ranks explicit name/ID matches ahead of description-only default entries and preserves original order within tiers', () => {
+    const memberOptions: PickerOption[] = [
+      { value: '', label: 'Agent 默认模型', description: 'GPT-5 Mini' },
+      { value: 'gpt-5-turbo', label: 'GPT-5 Turbo', description: 'Faster than mini' },
+      { value: 'gpt-5-mini', label: 'GPT-5 Mini', description: 'Small model' }
+    ]
+    expect(filterPickerOptions(memberOptions, 'GPT-5 Mini').map((option) => option.value)).toEqual(['gpt-5-mini', '', 'gpt-5-turbo'])
+    expect(filterPickerOptions(memberOptions, 'gpt mini').map((option) => option.value)).toEqual(['gpt-5-mini', '', 'gpt-5-turbo'])
+    expect(filterPickerOptions(memberOptions, '默认').map((option) => option.value)).toEqual([''])
+    expect(filterPickerOptions(memberOptions, '   ').map((option) => option.value)).toEqual(['', 'gpt-5-turbo', 'gpt-5-mini'])
   })
 })
 

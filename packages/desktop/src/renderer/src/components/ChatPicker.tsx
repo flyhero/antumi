@@ -8,12 +8,47 @@ import { CheckIcon, ChevronDownIcon } from './icons'
 export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode }
 export type PickerSize = 'large' | 'field'
 
+type SearchablePickerOption = Pick<PickerOption, 'value' | 'label' | 'description' | 'suffix'>
+
 // Multi-term match across label, raw id, description and metadata (e.g. "gpt mini" or "deepseek/v3").
-export function matchesPickerSearch(option: Pick<PickerOption, 'value' | 'label' | 'description' | 'suffix'>, query: string): boolean {
+export function matchesPickerSearch(option: SearchablePickerOption, query: string): boolean {
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   if (tokens.length === 0) return true
   const haystack = [option.label, option.value, option.description, option.suffix].filter(Boolean).join(' ').toLowerCase()
   return tokens.every((token) => haystack.includes(token))
+}
+
+// Filter and rank matches so exact name/ID matches surface above wrapper entries such as
+// "自动（GPT-5 Mini）", keeping list order and Enter selection aligned while preserving original order per tier.
+export function filterPickerOptions<T extends SearchablePickerOption>(options: readonly T[], query: string): T[] {
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return [...options]
+  const needle = tokens.join(' ')
+  const first = tokens[0] ?? ''
+  const matched: Array<{ option: T; rank: number }> = []
+  for (const option of options) {
+    const label = option.label.trim().toLowerCase().replace(/\s+/g, ' ')
+    const value = option.value.trim().toLowerCase()
+    const shortId = value.includes('/') ? value.slice(value.lastIndexOf('/') + 1) : value
+    const haystack = [label, value, option.description?.toLowerCase(), option.suffix?.toLowerCase()].filter(Boolean).join(' ')
+    if (!tokens.every((token) => haystack.includes(token))) continue
+    const primary = `${label} ${value}`
+    const explicit = value !== ''
+    const primaryMatchesAll = tokens.every((token) => primary.includes(token))
+    const rank = label === needle || (explicit && (value === needle || shortId === needle))
+      ? 0
+      : primaryMatchesAll && (
+        label.startsWith(needle)
+        || label.startsWith(first)
+        || (explicit && (value.startsWith(needle) || value.startsWith(first) || shortId.startsWith(needle) || shortId.startsWith(first)))
+      )
+        ? 1
+        : primaryMatchesAll
+          ? (explicit ? 2 : 3)
+          : 4
+    matched.push({ option, rank })
+  }
+  return matched.sort((a, b) => a.rank - b.rank).map((entry) => entry.option)
 }
 
 export function shouldSubmitPickerSearch(event: { key: string; isComposing?: boolean; keyCode?: number }): boolean {
@@ -217,7 +252,7 @@ export function PickerChoices({ heading, options, value, search, onSelect }: {
   if (!search) {
     return <>{options.map((option) => <PickerItem key={option.value} option={option} checked={option.value === value} onSelect={() => onSelect(option.value)} />)}</>
   }
-  const shown = options.filter((option) => matchesPickerSearch(option, query))
+  const shown = filterPickerOptions(options, query)
   return (
     <>
       <PickerSearchHeader
@@ -251,7 +286,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, onPic
 }) {
   const { query, scrollRef, onQuery } = usePickerSearch()
   const searchable = models.length > 1
-  const shown = searchable ? models.filter((option) => matchesPickerSearch(option, query)) : models
+  const shown = searchable ? filterPickerOptions(models, query) : models
   return (
     <>
       {searchable && (

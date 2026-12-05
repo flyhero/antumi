@@ -13,6 +13,7 @@ import { antigravityInstallation, antigravityServer, requireAntigravity } from '
 import { antigravityBrowserEnv } from './antigravity-browser'
 import { AntigravityBackend, AntigravityRuntimeMode, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, agyCliCommand, agyCliEnv, backendDataDir, detectAntigravityRuntime, ensureOAuthSettings, requireAgyCli, requireAgyCliInfo, setAntigravityRuntimeMode } from './antigravity-backend'
 import { syncForAntigravityBackendSwitch } from './antigravity-credentials'
+import { removeSyncedAntigravitySession, syncAntigravitySessionToNative } from './antigravity-native-sync'
 import { Rejection } from '../../rejection'
 import { antigravityProviderCommand, prepareAntigravityProvider, antigravityProviderModels, antigravityProviderOptions, matchAntigravityProviderModel } from './antigravity-provider'
 
@@ -48,6 +49,7 @@ async function removeAntigravitySession(sessionId: string, backend: AntigravityB
     rm(path.join(data, 'brain', sessionId), { ...retry, recursive: true }),
     rm(path.join(data, 'annotations', sessionId + '.pbtxt'), retry)
   ].map((removal) => removal.catch(() => {})))
+  await removeSyncedAntigravitySession(sessionId, backend, home).catch(() => {})
 }
 
 async function antigravityCatalog(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }): Promise<ChatCatalog | null> {
@@ -86,6 +88,11 @@ export const antigravity: AgentAdapter = {
     : backend === 'agy-cli' ? [...Object.keys(antigravityAgyCliDialect.modes), 'bypass'] : Object.keys(antigravityDialect.modes),
   restartForModes: (backend) => backend === 'agy-cli' ? ['bypass'] : [],
   accountScopedSessions: (backend) => backend === 'agy-cli',
+  syncSession: async ({ providerSessionId, backend, home, cwd }) => {
+    const parsed = AntigravityBackend.safeParse(backend)
+    const resolved = parsed.success ? parsed.data : await activeAntigravityBackend()
+    await syncAntigravitySessionToNative({ sessionId: providerSessionId, backend: resolved, home, cwd })
+  },
   fallbackMode: 'ask',
   session: { preassignedId: false, folderBound: true, nativeFork: 'none' },
   // Its first start unpacks itself, and a first sign-in waits up to five minutes on the browser.

@@ -329,7 +329,10 @@ export class ConversationService {
     this.worktreesRoot = worktreesRoot === null ? null : worktreeRoots(worktreesRoot)
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
-      settled: (stage, items) => this.titles.observe(stage.conversationId, items),
+      settled: (stage, items) => {
+        this.titles.observe(stage.conversationId, items)
+        if (items.some((item) => item.kind === 'turn')) this.syncProviderSession(stage.stageId)
+      },
       turnFailed: (stage, turn) => {
         const conversation = this.store.get(stage.conversationId)
         if (!conversation?.sessionId || this.stopping.has(conversation.sessionId) || !this.hasOwnFailureNotice(conversation)) return
@@ -380,6 +383,7 @@ export class ConversationService {
       maySendQueued: (sessionId) => !this.stopping.has(sessionId),
       sessionLost: (stage, sessionId) => {
         this.store.endStage(stage.stageId, null)
+        this.syncProviderSession(stage.stageId)
         this.handleExit(sessionId, null)
       }
     }, Date.now, wire)
@@ -3533,7 +3537,10 @@ export class ConversationService {
     const stopped = this.stopping.has(sessionId)
     if (current) {
       const stage = this.store.activeStage(current.id)
-      if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
+      if (stage?.sessionId === sessionId) {
+        this.store.endStage(stage.id, stopped ? null : exitCode)
+        this.syncProviderSession(stage.id)
+      }
       void this.importHooks?.after(current.id).catch((error: unknown) => console.error('[antumi-core] observing imported session failed:', error))
       this.changed(this.store.update(current.id, { sessionId: null }))
     }
@@ -3611,6 +3618,32 @@ export class ConversationService {
       }
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
+    for (const stage of this.store.usageStages()) {
+      if (!stage.providerSessionId || stage.route || !adapterOf(stage.agent).syncSession) continue
+      await this.syncProviderSessionAsync(stage)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+  }
+
+  private syncProviderSession(stageId: string): void {
+    const stage = this.store.stage(stageId)
+    if (!stage) return
+    void this.syncProviderSessionAsync(stage)
+  }
+
+  private async syncProviderSessionAsync(stage: ConversationStage): Promise<void> {
+    const sync = adapterOf(stage.agent).syncSession
+    if (!sync || !stage.providerSessionId || stage.route) return
+    const accountId = stage.account ?? DEFAULT_ACCOUNT
+    if (accountId !== DEFAULT_ACCOUNT && (!this.accounts?.home || !this.accounts.exists(stage.agent, accountId))) return
+    const home = accountId === DEFAULT_ACCOUNT ? undefined : this.accounts?.home?.(stage.agent, accountId)
+    const cwd = stage.workspacePath ?? this.store.get(stage.conversationId)?.workspacePath ?? ''
+    await sync({
+      providerSessionId: stage.providerSessionId,
+      backend: stage.backend ?? agentDescriptor(stage.agent).legacyBackend ?? null,
+      home,
+      cwd
+    }).catch((error: unknown) => console.error(`[antumi-core] syncing ${stage.agent} session ${stage.providerSessionId} failed`, error))
   }
 
   // A stage's launch files go with its process.

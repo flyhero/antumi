@@ -189,6 +189,8 @@ export interface AgentAdapter {
   restartForModes?(backend?: string | null): readonly ChatPermissionMode[]
   // True when each account keeps isolated provider session storage so another account cannot resume its sessionId.
   accountScopedSessions?(backend?: string | null): boolean
+  // Mirrors an agent's isolated session telemetry to its native default directory when external tools read from there.
+  syncSession?(session: { providerSessionId: string; backend?: string | null; home?: string; cwd: string }): Promise<void>
   // The mode a stage starts in when the chosen one is not among its modes; without one, the CLI's
   // own default stands.
   readonly fallbackMode?: ChatPermissionMode

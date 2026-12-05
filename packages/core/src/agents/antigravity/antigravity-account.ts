@@ -7,11 +7,12 @@ import { antigravityBrowserEnv } from './antigravity-browser'
 import { requireAntigravity } from './antigravity-runtime'
 import { type AntigravityBackend, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, defaultGeminiHome, agyCliCommand, ensureOAuthSettings, requireAgyCli } from './antigravity-backend'
 import { hasAnyAntigravityCredential, readAntigravityIdentity, syncAfterAntigravityLogin } from './antigravity-credentials'
+import { syncAntigravityAccountSessions } from './antigravity-native-sync'
 
 async function prepare(home: string): Promise<void> {
   const own = defaultGeminiHome()
   const names = await readdir(own).catch(() => [])
-  const privateEntries = new Set(['antigravity-acp', 'antigravity-cli', 'antigravity-cli-acp', 'antigravity-acp-meta.json', 'jetski-standalone-oauth-token', 'tmp'])
+  const privateEntries = new Set(['antigravity', 'antigravity-acp', 'antigravity-cli', 'antigravity-cli-acp', 'antigravity-acp-meta.json', 'jetski-standalone-oauth-token', 'tmp'])
   const shared = names.filter(name => !privateEntries.has(name) && !name.endsWith('.lock'))
   await linkShared(home, own, shared.map(name => ({ name })))
   // Windows may refuse file symlinks; preserve global rules without replacing account files.
@@ -23,6 +24,7 @@ async function prepare(home: string): Promise<void> {
 }
 
 async function beforeRemove(home: string): Promise<void> {
+  await syncAntigravityAccountSessions(home).catch(() => {})
   const source = path.join(home, 'antigravity-cli-acp', 'conversations')
   const files = (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return []

@@ -89,25 +89,6 @@ describe('DiscussionPresetStore & DiscussionPresetService', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('upgrades a database created by the original presets branch at version 107', () => {
-    const file = path.join(root, 'early-presets.db')
-    const legacy = new DatabaseSync(file)
-    applyLegacyMigrations(legacy, [...MIGRATIONS.slice(0, 106), 'CREATE TABLE discussion_presets (id TEXT PRIMARY KEY, data TEXT NOT NULL)'])
-    legacy.prepare('INSERT INTO discussion_presets VALUES (?, ?)').run('existing', '{}')
-    legacy.close()
-
-    const upgraded = new TaskStore(file)
-    upgraded.close()
-    const db = new DatabaseSync(file)
-    try {
-      expect(db.prepare("SELECT name FROM pragma_table_info('discussion_members') WHERE name = 'permission_mode'").get()).toBeDefined()
-      expect(db.prepare('SELECT data FROM discussion_presets WHERE id = ?').get('existing')?.data).toBe('{}')
-      expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(MIGRATIONS.length)
-    } finally {
-      db.close()
-    }
-  })
-
   it('upgrades a legacy database with existing discussions and saves presets accurately from them', () => {
     // Close default DB and construct a pre-migration database from MIGRATIONS.slice(0, -1).
     presetStore.close()

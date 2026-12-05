@@ -754,10 +754,6 @@ export class TaskStore {
       })
       version = 51
     }
-    // Early preset builds used version 107 for presets before member modes shipped.
-    if (version === 107 && !this.db.prepare("SELECT 1 FROM pragma_table_info('discussion_members') WHERE name = 'permission_mode'").get()) {
-      version = 106
-    }
     MIGRATIONS.slice(version).forEach((sql, offset) => {
       this.transaction(() => {
         this.db.exec(sql)

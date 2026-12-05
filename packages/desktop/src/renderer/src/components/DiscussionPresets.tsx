@@ -4,13 +4,11 @@ import {
   DiscussionPresetFields,
   DiscussionPresetName,
   MAX_DISCUSSION_MEMBERS,
-  MAX_DISCUSSION_ROUNDS,
   MIN_DISCUSSION_MEMBERS,
   type AgentKind,
   type DiscussionFormat,
   type DiscussionPreset
 } from '@antumi/protocol'
-import { resolveModel, useAgentCatalog } from '../agent-models'
 import { discussionPresetCopySeed } from '../configuration-copy'
 import { askConfirm } from '../confirm-dialog'
 import {
@@ -18,7 +16,6 @@ import {
   openDiscussionDraftPreset,
   useCore,
   useDiscussionFormatsSupported,
-  useDiscussionMemberModesSupported,
   useDiscussionModelProvidersSupported,
   useDiscussionRequirementsSupported
 } from '../core-store'
@@ -34,22 +31,18 @@ import {
 } from '../discussions'
 import { t, tr } from '../i18n'
 import { useInstalledAgents } from '../installed-agents'
-import { agentLabel, reasonText } from '../labels'
+import { reasonText } from '../labels'
 import { matchesListSearch, searchNeedle } from '../list-search'
-import { providerFor } from '../model-provider-choice'
 import { usePreferences } from '../preferences'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { effortLabel } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { SupportActions } from './ContactAuthor'
-import { DiscussionMemberModePicker } from './DiscussionMemberModePicker'
-import { DiscussionMemberModelPicker } from './DiscussionMemberModelPicker'
+import { DiscussionMemberRow } from './DiscussionMemberRow'
 import { DiscussionRequirements } from './DiscussionRequirements'
+import { DiscussionRoundsPicker } from './DiscussionRoundsPicker'
 import {
   AgentIcon,
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CloseIcon,
   CopyIcon,
   GroupChatIcon,
   PencilIcon,
@@ -57,7 +50,6 @@ import {
   TrashIcon
 } from './icons'
 import { ListSearch } from './ListSearch'
-import { ProviderPicker } from './ProviderPicker'
 
 function presetMetaText(preset: DiscussionPreset): string {
   const parts = [
@@ -101,170 +93,6 @@ function defaultPresetMembers(
       role: ''
     }
   ]
-}
-
-function PresetMemberRow({
-  member,
-  index,
-  count,
-  agents,
-  providersSupported,
-  chair,
-  author,
-  busy,
-  removable,
-  onChange,
-  onMoveUp,
-  onMoveDown,
-  onRemove,
-  onChair
-}: {
-  member: DiscussionMemberDraft
-  index: number
-  count: number
-  agents: readonly AgentKind[]
-  providersSupported: boolean
-  chair: boolean
-  author: boolean
-  busy: boolean
-  removable: boolean
-  onChange: (next: DiscussionMemberDraft) => void
-  onMoveUp: () => void
-  onMoveDown: () => void
-  onRemove: () => void
-  onChair: () => void
-}) {
-  const providers = useCore((state) => state.modelProviders)
-  const modesSupported = useDiscussionMemberModesSupported()
-  const memberAgents = agents.includes(member.agent) ? agents : [member.agent, ...agents]
-  const provider = providersSupported ? providerFor(providers, member.modelProvider, member.agent) : null
-  const catalog = useAgentCatalog(member.agent, true, provider, providersSupported ? member.modelProvider : undefined)
-  const shownName = member.name ?? defaultMemberName(member.agent, member.model ?? null)
-
-  return (
-    <li className="discussion-draft-member discussion-preset-member" data-provider={providersSupported || undefined}>
-      <span className="discussion-preset-order">
-        <span className="discussion-draft-index">{String.fromCharCode(65 + index)}</span>
-        <span className="discussion-preset-move">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`${t('DiscussionPresets.moveUp')} (${shownName})`}
-            data-tooltip={t('DiscussionPresets.moveUp')}
-            disabled={busy || index === 0}
-            onClick={onMoveUp}
-          >
-            <ArrowUpIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`${t('DiscussionPresets.moveDown')} (${shownName})`}
-            data-tooltip={t('DiscussionPresets.moveDown')}
-            disabled={busy || index === count - 1}
-            onClick={onMoveDown}
-          >
-            <ArrowDownIcon />
-          </button>
-        </span>
-      </span>
-      <div className="discussion-draft-config">
-        <ChatPicker
-          label="Agent"
-          value={member.agent}
-          placeholder="Agent"
-          disabled={busy}
-          options={memberAgents.map((agent) => ({
-            value: agent,
-            label: agentLabel(agent),
-            icon: <AgentIcon agent={agent} />,
-            ...(!agents.includes(agent) ? { description: t('AgentPicker.notInstalled') } : {})
-          }))}
-          onChange={(value) => {
-            const agent = memberAgents.find((each) => each === value)
-            if (agent) onChange({ ...member, agent, modelProvider: undefined, model: undefined, effort: undefined })
-          }}
-        />
-        {providersSupported && (
-          <span className="discussion-draft-provider">
-            <ProviderPicker
-              agent={member.agent}
-              value={member.modelProvider ?? null}
-              disabled={busy}
-              onChange={(modelProvider) =>
-                onChange({ ...member, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })
-              }
-            />
-          </span>
-        )}
-        <DiscussionMemberModelPicker
-          member={member}
-          catalog={catalog}
-          provider={provider}
-          providersSupported={providersSupported}
-          disabled={busy}
-          onChange={onChange}
-        />
-        {modesSupported && (
-          <DiscussionMemberModePicker
-            agent={member.agent}
-            model={resolveModel(catalog, { model: member.model, effort: member.effort }).model}
-            onProvider={Boolean(provider)}
-            loading={catalog === undefined}
-            value={member.permissionMode}
-            disabled={busy}
-            onChange={(permissionMode) => onChange({ ...member, permissionMode })}
-          />
-        )}
-      </div>
-      <div className="discussion-draft-voice">
-        <label className="discussion-draft-name">
-          <span aria-hidden="true">@</span>
-          <input
-            aria-label={t('DiscussionDraft.memberSNameUsedToMentionThem', { value1: index + 1 })}
-            value={shownName}
-            maxLength={60}
-            disabled={busy}
-            onChange={(event) => onChange({ ...member, name: event.target.value })}
-            onBlur={() => {
-              if (member.name !== null && !member.name.trim()) onChange({ ...member, name: null })
-            }}
-          />
-        </label>
-        <input
-          className="discussion-draft-role"
-          aria-label={t('DiscussionDraft.memberSPositionOrPerspective', { value1: index + 1 })}
-          placeholder={t('DiscussionDraft.optionalEG', { value1: t('DiscussionDraft.critic') })}
-          value={member.role}
-          maxLength={2000}
-          disabled={busy}
-          onChange={(event) => onChange({ ...member, role: event.target.value })}
-        />
-      </div>
-      <label
-        className="discussion-draft-chair"
-        data-tooltip={
-          author
-            ? t('DiscussionDraft.theAuthorWritesTheDraft')
-            : t('DiscussionDraft.theChairSummarizesWhenTheDiscussionEnds')
-        }
-      >
-        {tr(author ? 'DiscussionDraft.author' : 'DiscussionDraft.chair', {
-          value1: <input type="radio" name="discussion-preset-chair" checked={chair} disabled={busy} onChange={onChair} />
-        })}
-      </label>
-      <button
-        type="button"
-        className="icon-button"
-        aria-label={t('DiscussionDraft.removeMember', { value1: index + 1 })}
-        data-tooltip={t('ChatQuoteCards.remove')}
-        disabled={busy || !removable}
-        onClick={onRemove}
-      >
-        <CloseIcon />
-      </button>
-    </li>
-  )
 }
 
 export function PresetEditor({
@@ -329,7 +157,6 @@ export function PresetEditor({
   useEffect(() => () => onBusyChange?.(false), [onBusyChange])
 
   const reviewing = format === 'review'
-  const researching = format === 'research'
   const names = members.map((member) => (member.name ?? defaultMemberName(member.agent, member.model ?? null)).trim())
 
   const updateMember = (index: number, next: DiscussionMemberDraft) => {
@@ -498,20 +325,18 @@ export function PresetEditor({
         <p className="muted squad-block-hint">{t('DiscussionPresets.membersHint')}</p>
         <ul className="discussion-draft-members discussion-preset-members" aria-label={t('DiscussionDraft.members')}>
           {members.map((member, index) => (
-            <PresetMemberRow
+            <DiscussionMemberRow
               key={member.key}
               member={member}
               index={index}
-              count={members.length}
               agents={installed}
-              providersSupported={providersSupported}
               chair={chair === index}
+              chairGroup="discussion-preset-chair"
               author={reviewing}
               busy={busy}
               removable={members.length > MIN_DISCUSSION_MEMBERS}
+              order={{ count: members.length, onMove: (to) => moveMember(index, to) }}
               onChange={(next) => updateMember(index, next)}
-              onMoveUp={() => moveMember(index, index - 1)}
-              onMoveDown={() => moveMember(index, index + 1)}
               onRemove={() => removeMember(index)}
               onChair={() => setChair(index)}
             />
@@ -550,28 +375,7 @@ export function PresetEditor({
               />
             </label>
           )}
-          {!researching && (
-            <span className="discussion-draft-rounds">
-              {tr(reviewing ? 'DiscussionDraft.upToRevisions' : 'DiscussionDraft.upToSummarizeEarlyWhenPositionsRemainUnchanged', {
-                value1: (
-                  <ChatPicker
-                    label={t('DiscussionDraft.maximumRounds')}
-                    value={String(maxRounds)}
-                    placeholder={t('DiscussionDraft.rounds', { rounds: maxRounds })}
-                    placement="below"
-                    disabled={busy}
-                    options={Array.from({ length: MAX_DISCUSSION_ROUNDS }, (_, index) => ({
-                      value: String(index + 1),
-                      label: reviewing
-                        ? t('DiscussionDraft.revisions', { value1: index + 1 })
-                        : t('DiscussionDraft.rounds_823', { value1: index + 1 })
-                    }))}
-                    onChange={(value) => setMaxRounds(Number(value))}
-                  />
-                )
-              })}
-            </span>
-          )}
+          <DiscussionRoundsPicker format={format} value={maxRounds} placement="below" disabled={busy} onChange={setMaxRounds} />
           <label className="discussion-preset-anonymous" data-tooltip={t('DiscussionDraft.useMemberABWithoutRevealingAgentOr')}>
             {tr('DiscussionDraft.anonymousPeerReview', {
               value1: (

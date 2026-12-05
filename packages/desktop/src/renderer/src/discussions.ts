@@ -75,6 +75,8 @@ export async function deleteDiscussionPreset(id: string): Promise<{ ok: true } |
   return result
 }
 
+// A member as picked: name is null while it follows the agent and model; permissionMode is unset
+// until its picker settles on the agent's initial mode.
 export type DiscussionMemberDraft = {
   key: string
   agent: AgentKind
@@ -86,6 +88,7 @@ export type DiscussionMemberDraft = {
   role: string
 }
 
+// rounds: null while the format's own default applies.
 export type DiscussionDraftSettings = {
   choice: FormatChoice
   members: DiscussionMemberDraft[]

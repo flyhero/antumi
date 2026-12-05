@@ -119,7 +119,8 @@ function confirmHostKey(failure: SshError): Promise<boolean> {
     if (!hostKey) return resolve(false)
     const host = `${hostKey.host}:${hostKey.port}`
     const reason = failure.code === 'ERR_HOST_KEY_CHANGED' ? t('sshHostKeyChanged', { host }) : t('sshHostKeyUnknown', { host })
-    Alert.alert(t('sshHostKey'), `${reason}\n\n${hostKey.algorithm}\n${hostKey.fingerprint}`, [
+    const previous = hostKey.oldFingerprint ? `\n${t('sshOldFingerprint')} ${hostKey.oldFingerprint}` : ''
+    Alert.alert(t('sshHostKey'), `${reason}\n\n${hostKey.algorithm}\n${t('sshFingerprint')} ${hostKey.fingerprint}${previous}`, [
       { text: t('sshCancel'), style: 'cancel', onPress: () => resolve(false) },
       { text: t('sshTrust'), onPress: () => { void trustSshHostKey(hostKey).then(() => resolve(true), () => resolve(false)) } }
     ], { cancelable: false })

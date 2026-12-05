@@ -3,7 +3,7 @@ import { Platform } from 'react-native'
 import type { SshConfig, SshEndpoint } from './ssh-config'
 
 export type SshKeyInfo = { id: string; algorithm: string; fingerprint: string; publicKey: string }
-export type SshHostKey = { host: string; port: number; algorithm: string; fingerprint: string }
+export type SshHostKey = { host: string; port: number; algorithm: string; fingerprint: string; oldFingerprint?: string }
 export type SshErrorLayer = 'connect' | 'auth' | 'host-key' | 'forwarding' | 'gateway' | 'internal'
 export type SshError = { layer: SshErrorLayer; code: string; message: string; hostKey?: SshHostKey }
 export type SshTunnelInfo = { id: string; localPort: number }

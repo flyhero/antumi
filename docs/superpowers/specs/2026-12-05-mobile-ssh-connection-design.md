@@ -162,7 +162,7 @@ type SshError = {
 - 生成的 Ed25519 私钥和导入的私钥都由原生模块保存；JS 只拿 `id`、公钥和指纹，私钥永不回到 JS。
 - 私有文件放在 App 私有目录；用 Android Keystore 里的 AES-GCM 密钥加密（一个模块级密钥，Keystore 保护）。
 - 保存的密码同样加密存储；用户不勾选保存时只在本次连接的内存里。
-- App 的系统备份排除 SSH 私钥、密码和 known_hosts 文件。
+- SSH 私钥、密码和 known_hosts 放在 `noBackupFilesDir`，系统备份不会带走。
 - 已知主机指纹存 App 私有的 `known_hosts`，每行一台主机，记录 `host`、`port`、算法、SHA256 指纹和是否已信任。
 
 ## 7. 配置与界面

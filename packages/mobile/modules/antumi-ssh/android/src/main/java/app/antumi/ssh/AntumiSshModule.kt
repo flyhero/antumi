@@ -15,7 +15,8 @@ class AntumiSshModule : Module() {
 
     private fun file(name: String): TextStore {
         val context = requireNotNull(appContext.reactContext)
-        return FileTextStore(File(context.filesDir, name))
+        // noBackupFilesDir is excluded from the system backup, so no key leaves this install.
+        return FileTextStore(File(context.noBackupFilesDir, name))
     }
 
     private fun info(key: SshKeyInfo) = mapOf(

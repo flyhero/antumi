@@ -1,0 +1,193 @@
+package app.antumi.ssh
+
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.util.concurrent.Executors
+import org.apache.sshd.server.SshServer
+import org.apache.sshd.server.auth.password.PasswordAuthenticator
+import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class SshTunnelsTest {
+    private lateinit var echo: EchoServer
+    private lateinit var hostKeys: SshHostKeys
+    private lateinit var tunnels: SshTunnels
+    private val servers = mutableListOf<SshServer>()
+
+    @Before
+    fun setUp() {
+        echo = EchoServer()
+        hostKeys = SshHostKeys(MemoryStore())
+        tunnels = SshTunnels(
+            SshKeyStore(InMemorySecretBox(), MemoryStore()),
+            hostKeys,
+            SshPasswords(InMemorySecretBox(), MemoryStore())
+        ) { }
+    }
+
+    @After
+    fun tearDown() {
+        tunnels.closeAll()
+        servers.forEach { runCatching { it.stop(true) } }
+        echo.close()
+    }
+
+    @Test
+    fun pinsTheHostKeyThenForwardsTheGatewayPort() {
+        val server = startServer()
+        val failure = failure { tunnels.open(config(server.port)) }
+        assertEquals("host-key", failure.layer)
+        assertEquals("ERR_HOST_KEY_UNKNOWN", failure.code)
+        trust(failure)
+
+        val opened = tunnels.open(config(server.port))
+        val localPort = opened["localPort"] as Int
+        Socket("127.0.0.1", localPort).use { socket ->
+            socket.soTimeout = 5000
+            socket.outputStream.write("hello".toByteArray())
+            socket.outputStream.flush()
+            assertEquals("hello", String(socket.inputStream.readNBytes(5)))
+        }
+        tunnels.close(opened["id"] as String)
+    }
+
+    @Test
+    fun reportsAnAuthenticationFailure() {
+        val server = startServer()
+        trust(failure { tunnels.open(config(server.port)) })
+        val failure = failure { tunnels.open(config(server.port, password = "wrong")) }
+        assertEquals("auth", failure.layer)
+        assertEquals("ERR_SSH_AUTH", failure.code)
+    }
+
+    @Test
+    fun refusesAChangedHostKey() {
+        val server = startServer()
+        hostKeys.verify("127.0.0.1", server.port, "ssh-ed25519", "SHA256:old")
+        hostKeys.trust("127.0.0.1", server.port, "SHA256:old")
+        val failure = failure { tunnels.open(config(server.port)) }
+        assertEquals("host-key", failure.layer)
+        assertEquals("ERR_HOST_KEY_CHANGED", failure.code)
+        assertEquals("SHA256:old", failure.hostKey?.get("oldFingerprint"))
+    }
+
+    @Test
+    fun probesWhetherTheGatewayIsListening() {
+        val server = startServer()
+        trust(failure { tunnels.open(config(server.port)) })
+        val opened = tunnels.open(config(server.port))
+        assertTrue(tunnels.probeGateway(opened["localPort"] as Int))
+
+        val closed = closedPort()
+        trust(failure { tunnels.open(config(server.port, remotePort = closed)) })
+        val noGateway = tunnels.open(config(server.port, remotePort = closed))
+        assertFalse(tunnels.probeGateway(noGateway["localPort"] as Int))
+    }
+
+    @Test
+    fun reachesTheTargetThroughOneJumpHost() {
+        val jump = startServer()
+        val target = startServer()
+        val jumpConfig = mapOf(
+            "host" to "127.0.0.1",
+            "port" to jump.port,
+            "username" to "phone",
+            "auth" to mapOf("kind" to "password", "password" to "secret")
+        )
+
+        val jumpFailure = failure { tunnels.open(config(target.port, jump = jumpConfig)) }
+        assertEquals(jump.port, jumpFailure.hostKey?.get("port"))
+        trust(jumpFailure)
+
+        val targetFailure = failure { tunnels.open(config(target.port, jump = jumpConfig)) }
+        assertEquals(target.port, targetFailure.hostKey?.get("port"))
+        trust(targetFailure)
+
+        val opened = tunnels.open(config(target.port, jump = jumpConfig))
+        Socket("127.0.0.1", opened["localPort"] as Int).use { socket ->
+            socket.soTimeout = 5000
+            socket.outputStream.write("jump".toByteArray())
+            socket.outputStream.flush()
+            assertEquals("jump", String(socket.inputStream.readNBytes(4)))
+        }
+    }
+
+    private fun config(port: Int, remotePort: Int = echo.port, jump: Map<String, Any?>? = null, password: String = "secret") = mapOf(
+        "endpoint" to mapOf(
+            "host" to "127.0.0.1",
+            "port" to port,
+            "username" to "phone",
+            "auth" to mapOf("kind" to "password", "password" to password)
+        ),
+        "jump" to jump,
+        "remoteHost" to "127.0.0.1",
+        "remotePort" to remotePort
+    )
+
+    private fun trust(failure: SshFailure) {
+        val hostKey = failure.hostKey ?: throw AssertionError("no host key in ${failure.code}")
+        hostKeys.trust(hostKey["host"] as String, hostKey["port"] as Int, hostKey["fingerprint"] as String)
+    }
+
+    private fun failure(block: () -> Unit): SshFailure = try {
+        block()
+        throw AssertionError("expected a failure")
+    } catch (failure: SshFailure) {
+        failure
+    }
+
+    private fun startServer(password: String = "secret"): SshServer {
+        val server = SshServer.setUpDefaultServer()
+        server.host = "127.0.0.1"
+        server.port = 0
+        server.keyPairProvider = SimpleGeneratorHostKeyProvider(Files.createTempFile("antumi-hostkey-", ".key"))
+        server.passwordAuthenticator = PasswordAuthenticator { user, pass, _ -> user == "phone" && pass == password }
+        server.start()
+        servers += server
+        return server
+    }
+
+    private fun closedPort(): Int =
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+
+    private class EchoServer : AutoCloseable {
+        private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        private val pool = Executors.newCachedThreadPool()
+        val port: Int = socket.localPort
+
+        init {
+            pool.execute {
+                while (!socket.isClosed) {
+                    val client = try {
+                        socket.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    pool.execute { client.use(::echo) }
+                }
+            }
+        }
+
+        private fun echo(client: Socket) {
+            val buffer = ByteArray(1024)
+            while (true) {
+                val read = client.inputStream.read(buffer)
+                if (read < 0) return
+                client.outputStream.write(buffer, 0, read)
+                client.outputStream.flush()
+            }
+        }
+
+        override fun close() {
+            runCatching { socket.close() }
+            pool.shutdownNow()
+        }
+    }
+}

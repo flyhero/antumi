@@ -1,0 +1,202 @@
+package app.antumi.ssh
+
+import com.jcraft.jsch.HostKey
+import com.jcraft.jsch.HostKeyRepository
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.JSchException
+import com.jcraft.jsch.KeyPair
+import com.jcraft.jsch.Session
+import com.jcraft.jsch.UserInfo
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+// One SSH session (or a jump plus a target session) with a loopback port forward to the gateway.
+// Authentication, host-key trust and forwarding errors keep their layer so the UI can say what to fix.
+class SshTunnels(
+    private val keys: SshKeyStore,
+    private val hostKeys: SshHostKeys,
+    private val passwords: SshPasswords,
+    private val events: (Map<String, Any?>) -> Unit
+) {
+    private data class Endpoint(val host: String, val port: Int, val username: String, val auth: Map<*, *>)
+    private data class Opened(val session: Session, val jump: Session?, val localPort: Int)
+
+    private val open = ConcurrentHashMap<String, Opened>()
+
+    fun open(config: Map<String, Any?>): Map<String, Any?> {
+        val endpoint = endpoint(config["endpoint"])
+        val jump = config["jump"]?.let { endpoint(it) }
+        val remoteHost = config["remoteHost"] as? String ?: "127.0.0.1"
+        val remotePort = (config["remotePort"] as? Number)?.toInt()
+            ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The gateway port is missing")
+        var jumpSession: Session? = null
+        try {
+            var connectHost = endpoint.host
+            var connectPort = endpoint.port
+            if (jump != null) {
+                jumpSession = connectSession(JSch(), jump, jump.host, jump.port)
+                connectPort = jumpSession.setPortForwardingL("127.0.0.1", 0, endpoint.host, endpoint.port)
+                connectHost = "127.0.0.1"
+            }
+            val session = connectSession(JSch(), endpoint, connectHost, connectPort)
+            val localPort = try {
+                session.setPortForwardingL("127.0.0.1", 0, remoteHost, remotePort)
+            } catch (error: JSchException) {
+                session.disconnect()
+                throw SshFailure("forwarding", "ERR_SSH_FORWARDING", "The server did not allow port forwarding")
+            }
+            val id = UUID.randomUUID().toString()
+            open[id] = Opened(session, jumpSession, localPort)
+            events(mapOf("id" to id, "state" to "open"))
+            return mapOf("id" to id, "localPort" to localPort)
+        } catch (error: Exception) {
+            jumpSession?.disconnect()
+            throw error
+        }
+    }
+
+    fun close(id: String) {
+        val opened = open.remove(id) ?: return
+        runCatching { opened.session.disconnect() }
+        runCatching { opened.jump?.disconnect() }
+        events(mapOf("id" to id, "state" to "closed"))
+    }
+
+    fun closeAll() {
+        open.keys.toList().forEach(::close)
+    }
+
+    fun probeGateway(localPort: Int): Boolean = try {
+        Socket().use {
+            it.connect(InetSocketAddress("127.0.0.1", localPort), PROBE_TIMEOUT_MS)
+            true
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun connectSession(jsch: JSch, endpoint: Endpoint, host: String, port: Int): Session {
+        val session = jsch.getSession(endpoint.username, host, port)
+        val repository = Repository(endpoint.host, endpoint.port, hostKeys)
+        session.setConfig("StrictHostKeyChecking", "yes")
+        session.setConfig("server_host_key", HOST_KEY_ALGORITHMS)
+        session.setServerAliveInterval(ALIVE_MS)
+        session.setServerAliveCountMax(3)
+        session.hostKeyRepository = repository
+
+        when (val kind = endpoint.auth["kind"]) {
+            "key" -> {
+                val keyId = endpoint.auth["keyId"] as? String
+                    ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The key to use is missing")
+                val material = keys.material(keyId)
+                val pair = try {
+                    KeyPair.load(jsch, material.privateContent, material.publicKey.toByteArray())
+                } catch (error: JSchException) {
+                    throw SshFailure("auth", "ERR_KEY_FORMAT", "The saved key could not be read")
+                }
+                if (pair.isEncrypted()) {
+                    val passphrase = material.passphrase
+                    if (passphrase == null || !pair.decrypt(passphrase)) {
+                        throw SshFailure("auth", "ERR_KEY_PASSPHRASE", "The saved key needs its passphrase")
+                    }
+                }
+                jsch.addIdentity(pair, null)
+                session.setConfig("PreferredAuthentications", "publickey")
+            }
+            "password" -> {
+                val password = (endpoint.auth["password"] as? String)
+                    ?: passwords.get(endpoint.host, endpoint.port, endpoint.username)
+                    ?: throw SshFailure("auth", "ERR_PASSWORD_MISSING", "Enter the SSH password for ${endpoint.username}@${endpoint.host}")
+                session.setPassword(password)
+                session.userInfo = passwordUserInfo(password)
+                session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
+            }
+            else -> throw SshFailure("internal", "ERR_SSH_CONFIG", "Unknown SSH authentication kind: $kind")
+        }
+
+        try {
+            session.connect(CONNECT_TIMEOUT_MS)
+        } catch (error: JSchException) {
+            session.disconnect()
+            throw repository.lastFailure ?: classify(error, endpoint)
+        }
+        return session
+    }
+
+    private fun classify(error: JSchException, endpoint: Endpoint): SshFailure {
+        val message = error.message ?: "SSH connection failed"
+        val lower = message.lowercase()
+        return when {
+            lower.contains("auth") || lower.contains("userauth") ->
+                SshFailure("auth", "ERR_SSH_AUTH", "Authentication failed for ${endpoint.username}@${endpoint.host}:${endpoint.port}")
+            lower.contains("hostkey") || lower.contains("host key") ->
+                SshFailure("host-key", "ERR_SSH_HOST_KEY", message)
+            lower.contains("forward") ->
+                SshFailure("forwarding", "ERR_SSH_FORWARDING", "The server did not allow port forwarding")
+            else -> SshFailure("connect", "ERR_SSH_CONNECT", message)
+        }
+    }
+
+    private fun endpoint(raw: Any?): Endpoint {
+        val map = raw as? Map<*, *> ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The SSH endpoint is missing")
+        val host = (map["host"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The SSH host is missing")
+        val username = (map["username"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The SSH username is missing")
+        val auth = map["auth"] as? Map<*, *> ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The SSH authentication is missing")
+        return Endpoint(host, (map["port"] as? Number)?.toInt() ?: 22, username, auth)
+    }
+
+    private fun passwordUserInfo(password: String) = object : UserInfo {
+        override fun getPassphrase(): String? = null
+        override fun getPassword(): String = password
+        override fun promptPassword(message: String?): Boolean = true
+        override fun promptPassphrase(message: String?): Boolean = false
+        override fun promptYesNo(message: String?): Boolean = false
+        override fun showMessage(message: String?) {}
+    }
+
+    private class Repository(
+        private val host: String,
+        private val port: Int,
+        private val hostKeys: SshHostKeys
+    ) : HostKeyRepository {
+        @Volatile
+        var lastFailure: SshFailure? = null
+
+        override fun check(host: String, key: ByteArray): Int {
+            val algorithm = SshFingerprint.algorithm(key)
+            val fingerprint = SshFingerprint.of(key)
+            return try {
+                hostKeys.verify(this.host, this.port, algorithm, fingerprint)
+                HostKeyRepository.OK
+            } catch (failure: SshFailure) {
+                lastFailure = failure
+                if (failure.code == "ERR_HOST_KEY_UNKNOWN") HostKeyRepository.NOT_INCLUDED else HostKeyRepository.CHANGED
+            }
+        }
+
+        override fun add(hostkey: HostKey?, ui: UserInfo?) {}
+
+        override fun remove(host: String?, type: String?) {}
+
+        override fun remove(host: String?, type: String?, key: ByteArray?) {}
+
+        override fun getKnownHostsRepositoryID(): String = "antumi"
+
+        override fun getHostKey(): Array<HostKey> = emptyArray()
+
+        override fun getHostKey(host: String?, type: String?): Array<HostKey> = emptyArray()
+    }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_MS = 15_000
+        const val PROBE_TIMEOUT_MS = 2_000
+        const val ALIVE_MS = 15_000
+        // Old servers may only offer ssh-rsa; it is listed last, after the modern algorithms.
+        const val HOST_KEY_ALGORITHMS =
+            "ssh-ed25519,ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,rsa-sha2-512,rsa-sha2-256,ssh-rsa"
+    }
+}

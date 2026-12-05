@@ -4,7 +4,6 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.KeyPair
 import java.security.KeyPairGenerator
-import java.security.MessageDigest
 import java.security.Security
 import java.util.UUID
 import org.bouncycastle.crypto.util.OpenSSHPublicKeyUtil
@@ -73,7 +72,7 @@ class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
         val info = SshKeyInfo(
             id = UUID.randomUUID().toString(),
             algorithm = algorithm,
-            fingerprint = fingerprint(blob),
+            fingerprint = SshFingerprint.of(blob),
             publicKey = "$algorithm ${Base64.toBase64String(blob)}"
         )
         records[info.id] = Record(info, privateContent, passphrase)
@@ -111,9 +110,6 @@ class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
         init {
             if (Security.getProvider("BC") == null) Security.addProvider(BouncyCastleProvider())
         }
-
-        fun fingerprint(blob: ByteArray): String =
-            "SHA256:" + Base64.toBase64String(MessageDigest.getInstance("SHA-256").digest(blob)).trimEnd('=')
 
         fun pem(label: String, der: ByteArray): ByteArray {
             val body = Base64.toBase64String(der).chunked(64).joinToString("\n")

@@ -9,6 +9,9 @@ class AntumiSshModule : Module() {
     private val keys by lazy { SshKeyStore(box, file("ssh-keys")) }
     private val hostKeys by lazy { SshHostKeys(file("known_hosts")) }
     private val passwords by lazy { SshPasswords(box, file("ssh-passwords")) }
+    private val tunnels by lazy {
+        SshTunnels(keys, hostKeys, passwords) { event -> sendEvent("tunnelState", event) }
+    }
 
     private fun file(name: String): TextStore {
         val context = requireNotNull(appContext.reactContext)
@@ -87,6 +90,18 @@ class AntumiSshModule : Module() {
 
         AsyncFunction("forgetHostKey") { host: String, port: Int ->
             result { hostKeys.forget(host, port); null }
+        }
+
+        AsyncFunction("openTunnel") { config: Map<String, Any?> ->
+            result { tunnels.open(config) }
+        }
+
+        AsyncFunction("closeTunnel") { id: String ->
+            result { tunnels.close(id); null }
+        }
+
+        AsyncFunction("probeGateway") { localPort: Int ->
+            result { tunnels.probeGateway(localPort) }
         }
     }
 }

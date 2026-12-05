@@ -6,7 +6,9 @@ import com.jcraft.jsch.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Security
 import java.util.UUID
+import org.bouncycastle.crypto.util.OpenSSHPrivateKeyUtil
 import org.bouncycastle.crypto.util.OpenSSHPublicKeyUtil
+import org.bouncycastle.crypto.util.PrivateKeyFactory
 import org.bouncycastle.crypto.util.PublicKeyFactory
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.util.encoders.Base64
@@ -36,7 +38,9 @@ class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
         val generator = KeyPairGenerator.getInstance("Ed25519", "BC")
         val pair = generator.generateKeyPair()
         val blob = OpenSSHPublicKeyUtil.encodePublicKey(PublicKeyFactory.createKey(pair.public.encoded))
-        return add(pem("PRIVATE KEY", pair.private.encoded), null, "ssh-ed25519", blob)
+        // JSch writes Ed25519 private keys in this format and reads it back, unlike PKCS#8.
+        val privateBlob = OpenSSHPrivateKeyUtil.encodePrivateKey(PrivateKeyFactory.createKey(pair.private.encoded))
+        return add(pem("OPENSSH PRIVATE KEY", privateBlob), null, "ssh-ed25519", blob)
     }
 
     @Synchronized

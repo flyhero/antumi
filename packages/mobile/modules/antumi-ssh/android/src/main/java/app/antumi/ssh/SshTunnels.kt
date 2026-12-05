@@ -9,6 +9,7 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -36,9 +37,10 @@ class SshTunnels(
             var connectHost = target.host
             var connectPort = target.port
             if (jump != null) {
-                jumpSession = connectSession(JSch(), jump, jump.host, jump.port)
+                val jumpConnection = connectSession(JSch(), jump, jump.host, jump.port)
+                jumpSession = jumpConnection
                 connectPort = try {
-                    jumpSession.setPortForwardingL("127.0.0.1", 0, target.host, target.port)
+                    jumpConnection.setPortForwardingL("127.0.0.1", 0, target.host, target.port)
                 } catch (error: JSchException) {
                     throw SshFailure("forwarding", "ERR_SSH_FORWARDING", "The jump host did not allow port forwarding")
                 }
@@ -72,11 +74,16 @@ class SshTunnels(
         opened.keys.toList().forEach(::close)
     }
 
+    // Local forwarding accepts before the remote channel opens, so connect alone proves nothing.
+    // A gateway waits for the WebSocket request and times out; a closed remote port closes the socket.
     fun probeGateway(localPort: Int): Boolean = try {
-        Socket().use {
-            it.connect(InetSocketAddress("127.0.0.1", localPort), PROBE_TIMEOUT_MS)
-            true
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", localPort), PROBE_TIMEOUT_MS)
+            socket.soTimeout = PROBE_TIMEOUT_MS
+            socket.inputStream.read() >= 0
         }
+    } catch (_: SocketTimeoutException) {
+        true
     } catch (_: Exception) {
         false
     }
@@ -88,7 +95,7 @@ class SshTunnels(
         session.setConfig("server_host_key", HOST_KEY_ALGORITHMS)
         session.setServerAliveInterval(ALIVE_MS)
         session.setServerAliveCountMax(3)
-        session.hostKeyRepository = repository
+        session.setHostKeyRepository(repository)
 
         when (val kind = endpoint.auth["kind"]) {
             "key" -> {
@@ -114,7 +121,7 @@ class SshTunnels(
                     ?: passwords.get(endpoint.host, endpoint.port, endpoint.username)
                     ?: throw SshFailure("auth", "ERR_PASSWORD_MISSING", "Enter the SSH password for ${endpoint.username}@${endpoint.host}")
                 session.setPassword(password)
-                session.userInfo = passwordUserInfo(password)
+                session.setUserInfo(passwordUserInfo(password))
                 session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
             }
             else -> throw SshFailure("internal", "ERR_SSH_CONFIG", "Unknown SSH authentication kind: $kind")

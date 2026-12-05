@@ -454,6 +454,7 @@ Android 的通知提交和本地写盘分属两个系统。提交前先记下本
 - 用临时 `ANTUMI_HOME` 起真实的 daemon 和 core，经 RPC 打开手机访问，core fork 出网关子进程，Node 写的「手机」经局域网地址完成配对、调用 RPC、被拒绝写操作、被撤销。
 - 打包后的 `gateway.mjs` 能作为子进程启动监听，IPC 断开即退出。
 - 手机端通过 TypeScript 类型检查，`expo export --platform android` 能打出 Hermes 字节码包。
+- SSH 连接：TypeScript 侧覆盖配置校验、自动/始终 SSH 的竞速与清理、`lateUrls` 的连接器测试；原生 Kotlin 用 JSch、Bouncy Castle 和测试用 MINA SSH 服务器在 JVM 上跑通 14 个用例（密钥生成/导入/口令、主机密钥首次信任与变化、密码认证、端口转发、网关探测、一级跳板）。`expo prebuild` 已把 `antumi-ssh` 模块和 `expo-document-picker` 自动链接进 Android 工程。
 
 - Android 模拟器（API 36.1，arm64）上的 release 包，连临时 `ANTUMI_HOME` 的真实 core 和 Claude Code：配对链接打开 App 并完成配对、两边确认码一致、会话列表（等你 / 在跑 / 最近）、聊天页实时更新、在手机上批准写文件（Agent 真的写出了文件）、发文字、发图片（Agent 看到了图）、改权限模式（core 里生效）、在最近项目里新建会话、检查更新、core 退出后显示离线并在它回来后自动重连、撤销后显示被撤销并清掉缓存、同一部手机重新配对沿用原来的设备 ID、中文和英文界面、深色模式。
 - Android 模拟器（API 36.1，arm64）上的独立调试包，连接临时 `ANTUMI_HOME` 的真实 core：长按和左滑打开会话菜单、归档后列表与电脑端记录同步、确认删除和取消删除、纵向滚动不触发菜单、只读连接不提供菜单、权限切换后自动重连并刷新菜单。
@@ -464,6 +465,7 @@ Android 的通知提交和本地写盘分属两个系统。提交前先记下本
 - **没在真机上跑过**：相机扫码（模拟器没有可用的相机画面）、指纹 / 面容、真实局域网和 Tailscale、App 退到后台再回来。
 - **掉线通知没在真机上跑过**：还没验证 Android 系统省电策略对前台服务的影响，以及不同厂商系统结束后台进程后本地提醒还能持续多久。
 - 各种 Agent 下多设备并发回答同一个请求的行为。
+- **SSH 还没有在真机上连过真实服务器**：Android Keystore 加解密、Android 上的 JSch/BC 握手、真实跳板机与老服务器的算法协商、APK 体积增量都还没有实测；原生测试只能在 JVM 上跑。
 
 
 ### 服务商选择

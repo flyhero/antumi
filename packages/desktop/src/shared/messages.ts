@@ -5303,7 +5303,7 @@ export const MESSAGES = {
   "DiscussionAttachments.uploading": {"zh": "正在上传文本文件…", "en": "Uploading text files…"},
   "DiscussionDraft.imagesStayBehind": {"zh": "单人会话草稿中仍保留已添加的 {count} 张图片。", "en": "The one-agent draft still has its {count} {count, plural, one {image} other {images}}."},
   "DiscussionDraft.membersReadOnly": {"zh": "成员只读", "en": "Read-only members"},
-  "DiscussionDraft.membersReadOnlyHint": {"zh": "成员可以读所选项目的代码，不改文件、不执行计划", "en": "Members can read the projects' code but not edit files or run plans"},
+  "DiscussionDraft.membersReadOnlyHint": {"zh": "讨论规则要求成员只读：可以读所选项目的代码，不改文件、不执行计划。权限模式只决定它们是否先问你", "en": "The discussion's rules keep members read-only: they read the projects' code but do not edit files or run plans. The permission mode only decides whether they ask you first"},
   "DiscussionDraft.newGroupChat": {
     "zh": "新群聊",
     "en": "New group chat"
@@ -5340,6 +5340,7 @@ export const MESSAGES = {
     "zh": "＋ 添加成员",
     "en": "＋ Add member"
   },
+  "DiscussionDraft.profilesComingSoon": {"zh": "功能预告：后续将可直接选择已定义好的智能体作为成员。", "en": "Coming soon: pick one of your saved agents as a member."},
   "DiscussionDraft.twoMembersAreNamedRenameOneSoThey": {
     "zh": "有两个成员都叫「{clash}」，改一个名字，好在消息里 @ 它。",
     "en": "Two members are named “{clash}”. Rename one so they can be @mentioned."

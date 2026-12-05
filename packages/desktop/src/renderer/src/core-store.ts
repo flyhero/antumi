@@ -1080,6 +1080,11 @@ export function useDiscussionModelProvidersSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussion-model-providers') ?? false)
 }
 
+// Whether each member's permission mode is picked with it (DiscussionMemberFields.permissionMode).
+export function useDiscussionMemberModesSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('discussion-member-modes') ?? false)
+}
+
 // Whether core writes a commit message with the target's agent (git.commitMessage).
 export function useCommitMessageSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('commit-message') ?? false)

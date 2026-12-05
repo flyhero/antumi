@@ -11128,7 +11128,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .discussion-projects .chip-add-button { padding: 2px 10px; }
 .discussion-member-form { width: 360px; }
 .discussion-member-form[data-provider] { width: 460px; }
-.discussion-member-form-pickers { display: flex; align-items: center; gap: 4px; }
+.discussion-member-form-pickers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .discussion-member-form-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
 .discussion-member-form-field .input { color: var(--text); font-size: 13px; }
 
@@ -11277,18 +11277,23 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .discussion-file svg { width: 14px; height: 14px; flex: none; }
 
 .discussion-draft-members { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-/* One column per field, the same in every row and in the head above them. */
-.discussion-draft-member { display: grid; grid-template-columns: 20px minmax(96px, 132px) minmax(96px, 140px) minmax(100px, 150px) minmax(120px, 1fr) auto 24px; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
-.discussion-draft-member[data-provider] { grid-template-columns: 20px minmax(90px, 120px) minmax(100px, 132px) minmax(100px, 140px) minmax(100px, 140px) minmax(120px, 1fr) auto 24px; }
-.discussion-draft-member > .chat-picker { justify-self: start; max-width: 100%; }
+/* Two lines a member: who it is (the pickers, at their own width, wrapping rather than cut off) with
+   chair and remove at the end; then how it speaks, the name and a stance as wide as the row. */
+.discussion-draft-member { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto 24px; grid-template-areas: 'index config chair remove' '. voice voice voice'; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.discussion-draft-member > .discussion-draft-index { grid-area: index; }
+.discussion-draft-member > .discussion-draft-chair { grid-area: chair; }
+.discussion-draft-member > .icon-button { grid-area: remove; }
+.discussion-draft-config { grid-area: config; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.discussion-draft-config > .chat-picker, .discussion-draft-provider > .chat-picker { max-width: 100%; }
 .discussion-draft-provider { min-width: 0; }
-.discussion-draft-provider > .chat-picker { max-width: 100%; }
-.discussion-draft-member-head { padding-block: 0; border-color: transparent; font-size: 12px; color: var(--text-muted); }
-/* In line with the text of the pickers and fields under each, which keep 8px inside. */
-.discussion-draft-member-head > span { padding-left: 8px; }
+/* The fields start where the pickers' text does, which keep 8px inside. */
+.discussion-draft-voice { grid-area: voice; display: flex; gap: 8px; min-width: 0; padding-left: 4px; }
 .discussion-draft-index { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-sm); background: var(--fill-2); color: var(--text-muted); font-size: 12px; font-weight: 600; }
-.discussion-draft-name { width: 100%; min-width: 0; padding: 4px 8px; }
-.discussion-draft-role { width: 100%; min-width: 0; padding: 4px 8px; }
+/* Boxed as the stance beside it is, the @ inside, so it reads as the name @ picks the member by. */
+.discussion-draft-name { display: flex; flex: 0 0 180px; align-items: center; gap: 2px; min-width: 0; padding: 0 8px; border: 1px solid var(--border-2); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-3); cursor: text; }
+.discussion-draft-name:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
+.discussion-draft-name > input { flex: 1; min-width: 0; padding: 4px 0; border: 0; background: transparent; color: var(--text); outline: none; }
+.discussion-draft-role { flex: 1; min-width: 0; padding: 4px 8px; }
 .discussion-draft-chair { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .discussion-draft-add { align-self: flex-start; margin-left: 0; }
 .discussion-draft-error { margin: 0; color: var(--danger); font-size: 12px; }

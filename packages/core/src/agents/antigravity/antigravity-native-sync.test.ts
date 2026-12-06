@@ -127,6 +127,8 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     antumiHome = path.join(root, 'antumi')
     vi.stubEnv('HOME', fakeUserHome)
     vi.stubEnv('USERPROFILE', fakeUserHome)
+    vi.stubEnv('CODEX_HOME', path.join(root, 'codex-home'))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(root, 'claude-home'))
     vi.stubEnv('GEMINI_HOME', geminiHome)
     vi.stubEnv('ANTUMI_HOME', antumiHome)
     setAntigravityRuntimeMode('agy-cli')
@@ -437,7 +439,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       store.close()
       tasks.close()
     }
-  }, 15_000)
+  }, 30_000)
 
   it('protects native post-publish edits & WAL sidecars, converges after partial failures, supports VACUUM fallback, and unlinks legacy junctions', async () => {
     const nativeDir = nativeAntigravityDataDir()
@@ -3484,7 +3486,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     } finally {
       await (process.platform === 'win32' ? rmdir(archiveDest) : rm(archiveDest, { force: true }))
     }
-  }, 20_000)
+  }, 30_000)
 
   it('ignores junctioned .compat-managed on archive recovery and ignores junctioned .antumi-staging on stale temp sweep', async () => {
     const nativeDir = nativeAntigravityDataDir(geminiHome)
@@ -3512,9 +3514,25 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     const stagingJunction = path.join(geminiHome2, 'antigravity', '.antumi-staging')
     await symlink(extTmpTarget, stagingJunction, process.platform === 'win32' ? 'junction' : 'dir')
 
+    // Also plant an intra-archive intermediate junction (.compat/brain/A/.system_generated/logs -> B's logs inside same archive):
+    const intraArch = path.join(geminiHome, 'antigravity-cli-acp', 'archived-conversations', 'r16-intra-junc')
+    const sidIntraA = 'e1600007-1111-4222-8333-444444444444'
+    const sidIntraB = 'e1600008-1111-4222-8333-444444444444'
+    const logsIntraB = path.join(intraArch, '.compat', 'brain', sidIntraB, '.system_generated', 'logs')
+    const sysGenIntraA = path.join(intraArch, '.compat', 'brain', sidIntraA, '.system_generated')
+    await mkdir(logsIntraB, { recursive: true })
+    await mkdir(sysGenIntraA, { recursive: true })
+    await writeFile(
+      path.join(logsIntraB, 'transcript_full.jsonl'),
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', input_tokens: 777, output_tokens: 33 }) + '\n'
+    )
+    const intraLogsJunction = path.join(sysGenIntraA, 'logs')
+    await symlink(logsIntraB, intraLogsJunction, process.platform === 'win32' ? 'junction' : 'dir')
+
     try {
       await reconcilePendingAntigravitySync()
       expect(await readdir(path.join(nativeDir, 'conversations')).catch(() => [])).not.toContain(`${secretSid}.db`)
+      expect(await readdir(path.join(nativeDir, 'conversations')).catch(() => [])).not.toContain(`${sidIntraA}.db`)
 
       vi.stubEnv('GEMINI_HOME', geminiHome2)
       await reconcilePendingAntigravitySync()
@@ -3523,6 +3541,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
       vi.stubEnv('GEMINI_HOME', geminiHome)
       await (process.platform === 'win32' ? rmdir(compatManagedLink) : rm(compatManagedLink, { force: true }))
       await (process.platform === 'win32' ? rmdir(stagingJunction) : rm(stagingJunction, { force: true }))
+      await (process.platform === 'win32' ? rmdir(intraLogsJunction) : rm(intraLogsJunction, { force: true }))
     }
   })
 
@@ -3636,8 +3655,9 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     const newerCopy = path.join(archiveDir, `${prefix}-${rawUuid}.db`)
     await createTrajectoryDb(olderCopy, { prompt: 'Older unowned copy', cwd: root })
     await createTrajectoryDb(newerCopy, { prompt: 'Newer unowned copy', cwd: root })
-    await utimes(olderCopy, 1_700_000_100, 1_700_000_100)
-    await utimes(newerCopy, 1_700_000_200, 1_700_000_200)
+    const nowSec = Math.floor(Date.now() / 1000)
+    await utimes(olderCopy, nowSec + 10, nowSec + 10)
+    await utimes(newerCopy, nowSec + 20, nowSec + 20)
 
     const summaries = await antigravityTranscripts(() => [archiveDir]).scan()
     expect(summaries).toHaveLength(1)

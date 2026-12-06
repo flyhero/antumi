@@ -4445,10 +4445,28 @@ async function canRefreshTargetDb(
 async function isStrictOwnedPath(rootReal: string, target: string, expectDir = false): Promise<boolean> {
   const info = await lstat(target).catch(() => null)
   if (!info || info.isSymbolicLink()) return false
-  if (expectDir && !info.isDirectory()) return false
+  if (expectDir ? !info.isDirectory() : !info.isFile()) return false
+  const rootCanon = canonicalPath(rootReal)
+  // Walk every ancestor between target and rootReal, rejecting any intermediate symlink or junction
+  // even when its destination remains inside rootReal.
+  let anc = path.dirname(path.resolve(target))
+  let reachedRoot = false
+  for (let depth = 0; depth < 64; depth++) {
+    const ancInfo = await lstat(anc).catch(() => null)
+    if (!ancInfo || ancInfo.isSymbolicLink() || !ancInfo.isDirectory()) return false
+    const ancReal = await realpath(anc).catch(() => null)
+    if (!ancReal) return false
+    if (canonicalPath(ancReal) === rootCanon) {
+      reachedRoot = true
+      break
+    }
+    const parent = path.dirname(anc)
+    if (parent === anc) break
+    anc = parent
+  }
+  if (!reachedRoot) return false
   const resolved = await realpath(target).catch(() => null)
   if (!resolved) return false
-  const rootCanon = canonicalPath(rootReal)
   const childCanon = canonicalPath(resolved)
   if (rootCanon === childCanon) return false
   const rel = path.relative(rootCanon, childCanon)
@@ -5648,7 +5666,7 @@ export async function syncAntigravitySessionToNative(options: {
           try {
             const archivedManagedDb = managedDbBySession.get(id)
             const isPrivateSession = hasPrivateManagedConvDir || Boolean(archivedManagedDb)
-            const candidateSharedDb = path.join(backendDataDir('managed-acp'), 'conversations', `${id}.db`)
+            const candidateSharedDb = path.join(gemReal, 'antigravity-acp', 'conversations', `${id}.db`)
             const resolvedOverride = isPrivateSession
               ? archivedManagedDb
               : ((await isStrictOwnedPath(gemReal, candidateSharedDb, false)) ? candidateSharedDb : undefined)
@@ -5790,7 +5808,7 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
               try {
                 const archivedPrivateDb = managedDbBySession.get(sessionId)
                 const isPrivateSession = hasPrivateManagedConvDir || Boolean(archivedPrivateDb)
-                const sharedManagedDb = path.join(backendDataDir('managed-acp'), 'conversations', `${sessionId}.db`)
+                const sharedManagedDb = path.join(gemReal, 'antigravity-acp', 'conversations', `${sessionId}.db`)
                 const resolvedOverride = isPrivateSession
                   ? archivedPrivateDb
                   : ((await isStrictOwnedPath(gemReal, sharedManagedDb, false)) ? sharedManagedDb : undefined)

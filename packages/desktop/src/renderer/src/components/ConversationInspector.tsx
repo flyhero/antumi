@@ -8,7 +8,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { openTodoCount, type Conversation, type FolderChanges } from '@antumi/protocol'
 import { pathShortener, usePlans } from '../chat-state'
 import { clearInspectorFile, setConversationInspectorOpen, setConversationInspectorTab, showConversationPlan, showInspectorFile, useCore } from '../core-store'
-import { createDiffFileNavigation, findProjectChangedFileIndex, flattenInspectorChanges } from '../diff-file-navigation'
+import { createDiffFileNavigation, flattenInspectorChanges } from '../diff-file-navigation'
+import { changedFileIndex } from '../inspector-file'
 import { usePreferences } from '../preferences'
 import { ProjectGroups, ProjectRow, useProjectHeads } from './BranchStatus'
 import { ChatPlanView } from './ChatPlan'
@@ -109,7 +110,7 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   const diffNavigation = selected
     ? createDiffFileNavigation(
         orderedFiles,
-        findProjectChangedFileIndex(orderedFiles, { project: selected.project, file: selected.file }),
+        changedFileIndex(orderedFiles, selected, selected.project),
         (entry) => showInspectorFile('conversation', conversation.id, entry.project, entry.file)
       )
     : null

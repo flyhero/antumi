@@ -1,6 +1,5 @@
 import type { ChangedFile } from '@antumi/protocol'
 import { orderedChangedFiles } from './changed-file-tree'
-import type { ShortcutPlatform } from '../../shared/keyboard-shortcuts'
 
 export type DiffFileNavigation = {
   // Zero-based position in the ordered file list.
@@ -10,24 +9,7 @@ export type DiffFileNavigation = {
   onNext: (() => void) | null
 }
 
-export type ProjectChangedFile = {
-  project: string
-  // Absolute folder where the diff runs (a task's worktree, or the conversation's project folder).
-  root?: string
-  file: string
-}
-
-export type DiffShortcutEvent = {
-  key: string
-  altKey: boolean
-  ctrlKey: boolean
-  metaKey: boolean
-  shiftKey: boolean
-  defaultPrevented?: boolean
-  isComposing?: boolean
-  keyCode?: number
-  target?: EventTarget | null
-}
+export type ProjectChangedFile = { project: string; file: string }
 
 // Mirrors CommitFiles's visual grouping: files sharing a directory stay together in first-seen folder order.
 export function groupCommitFiles(files: readonly ChangedFile[]): [string, ChangedFile[]][] {
@@ -47,91 +29,12 @@ export function orderedCommitFiles(files: readonly ChangedFile[]): string[] {
 }
 
 export function flattenInspectorChanges(
-  groups: readonly { project: string; root?: string; files: readonly ChangedFile[] }[],
+  groups: readonly { project: string; files: readonly ChangedFile[] }[],
   view: 'list' | 'tree'
 ): ProjectChangedFile[] {
   return groups.flatMap((group) =>
-    orderedChangedFiles(group.files, view).map((entry) => ({
-      project: group.project,
-      root: group.root ?? group.project,
-      file: entry.path
-    }))
+    orderedChangedFiles(group.files, view).map((entry) => ({ project: group.project, file: entry.path }))
   )
-}
-
-function normalizePath(path: string): string {
-  const forward = path.replaceAll('\\', '/')
-  if (forward === '/' || forward === '//') return forward
-  return forward.replace(/\/+$/, '')
-}
-
-function normalizeRelative(path: string): string {
-  return path.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '')
-}
-
-function isWindowsPath(path: string): boolean {
-  return /^[a-z]:[\\/]|^\\\\|^\/\//i.test(path)
-}
-
-function isAbsolutePath(path: string): boolean {
-  return /^(?:\/|[a-z]:\/|\/\/)/i.test(path.replaceAll('\\', '/'))
-}
-
-function samePath(left: string, right: string, caseInsensitive: boolean): boolean {
-  return caseInsensitive ? left.toLowerCase() === right.toLowerCase() : left === right
-}
-
-function isSameOrAncestor(ancestor: string, descendant: string, caseInsensitive: boolean): boolean {
-  const a = normalizePath(ancestor)
-  const d = normalizePath(descendant)
-  if (!a || !d) return false
-  if (samePath(a, d, caseInsensitive)) return true
-  const prefix = a === '/' ? '/' : `${a}/`
-  return caseInsensitive ? d.toLowerCase().startsWith(prefix.toLowerCase()) : d.startsWith(prefix)
-}
-
-// Finds the currently open inspector file even when opened from chat with an absolute path.
-// For absolute paths, the inferred git root (stripping the candidate's repo-relative suffix) must be
-// the project/worktree root itself or an ancestor directory (when the user opened a repo subfolder).
-export function findProjectChangedFileIndex(
-  entries: readonly ProjectChangedFile[],
-  selected: { project: string; file: string; root?: string }
-): number {
-  const selectedRoot = selected.root ?? selected.project
-  const caseInsensitive = isWindowsPath(selected.file) || isWindowsPath(selectedRoot) || isWindowsPath(selected.project)
-  if (!isAbsolutePath(selected.file)) {
-    const relative = normalizeRelative(selected.file)
-    return entries.findIndex((entry) =>
-      entry.project === selected.project && samePath(normalizeRelative(entry.file), relative, caseInsensitive)
-    )
-  }
-
-  const absSelected = normalizePath(selected.file)
-  let bestIndex = -1
-  let bestLength = -1
-  let tie = false
-  for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i]
-    if (!entry || entry.project !== selected.project) continue
-    const rel = normalizeRelative(entry.file)
-    if (!rel) continue
-    const suffix = `/${rel}`
-    const endsWith = caseInsensitive
-      ? absSelected.toLowerCase().endsWith(suffix.toLowerCase())
-      : absSelected.endsWith(suffix)
-    if (!endsWith) continue
-    const inferredRoot = absSelected.slice(0, absSelected.length - suffix.length) || '/'
-    const root = selected.root ?? entry.root ?? entry.project
-    if (!isSameOrAncestor(inferredRoot, root, caseInsensitive)) continue
-    if (rel.length > bestLength) {
-      bestIndex = i
-      bestLength = rel.length
-      tie = false
-    } else if (rel.length === bestLength) {
-      tie = true
-    }
-  }
-  return tie ? -1 : bestIndex
 }
 
 export function createDiffFileNavigation<T>(
@@ -150,14 +53,9 @@ export function createDiffFileNavigation<T>(
   }
 }
 
-export function diffStepShortcutLabel(direction: 'previous' | 'next', platform: ShortcutPlatform): string {
-  const arrow = direction === 'previous' ? '↑' : '↓'
-  return platform === 'darwin' ? `⌥${arrow}` : `Alt+${arrow}`
-}
-
 const NON_TEXT_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset'])
 
-function isEditableElement(target: EventTarget | null | undefined): boolean {
+function isEditableElement(target: EventTarget | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) return false
   if (target.closest('textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm, .cm-editor')) return true
   const input = target.closest('input')
@@ -165,17 +63,9 @@ function isEditableElement(target: EventTarget | null | undefined): boolean {
   return !NON_TEXT_INPUTS.has(input.getAttribute('type')?.toLowerCase() ?? '')
 }
 
-// Local Alt+ArrowUp/Down stepping: never steals keys from text inputs, editors, terminals, IME, or overlays.
-export function diffNavigationDirection(
-  event: DiffShortcutEvent,
-  context: { blocked?: boolean; activeElement?: EventTarget | null } = {}
-): -1 | 0 | 1 {
-  if (context.blocked) return 0
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return 0
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return 0
-  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return 0
-  if (isEditableElement(event.target) || isEditableElement(context.activeElement)) return 0
-  return event.key === 'ArrowUp' ? -1 : 1
+// Keys typed into a field, an editor or a terminal are theirs, not the diff's.
+export function typingTarget(target: EventTarget | null, activeElement: EventTarget | null): boolean {
+  return isEditableElement(target) || isEditableElement(activeElement)
 }
 
 type DiffNavElement = {

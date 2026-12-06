@@ -11,8 +11,8 @@ import { CommentableDiff, DiffCommentConversation } from './DiffComments'
 import { DiffLines } from './DiffLines'
 import { ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, BranchIcon, CheckIcon, ChevronRightIcon, CloseIcon, CodeIcon, DocumentIcon, FileChangesIcon, HandoffIcon, InboxIcon, ListIcon, MergeIcon, RefreshIcon, SparkIcon, SquadIcon, TreeIcon } from './icons'
 import { PanelSeparator } from './PanelSeparator'
-import { diffNavigationDirection, diffStepShortcutLabel, ownsDiffNavigation, type DiffFileNavigation } from '../diff-file-navigation'
-import { recordingShortcut, SHORTCUT_PLATFORM } from '../keyboard-shortcuts'
+import { ownsDiffNavigation, typingTarget, type DiffFileNavigation } from '../diff-file-navigation'
+import { isShortcut, useShortcutHint } from '../keyboard-shortcuts'
 import { modalOverlayOpen } from '../panel-shortcuts'
 
 // The pieces both inspectors are built from: a task's, beside its terminal, and a conversation's.
@@ -378,17 +378,18 @@ export function FileDiffView({ file, loadKey, commentKey, load, onBack, edit, na
     const onKeyDown = (event: KeyboardEvent) => {
       const current = navigationRef.current
       if (!current || current.total <= 1) return
-      const blocked = recordingShortcut() || modalOverlayOpen() || !ownsDiffNavigation(box.current, event.target, document.activeElement)
-      const direction = diffNavigationDirection(event, { blocked, activeElement: document.activeElement })
-      if (!direction) return
+      const step = isShortcut('previous-diff-file', event) ? current.onPrevious : isShortcut('next-diff-file', event) ? current.onNext : undefined
+      if (step === undefined || modalOverlayOpen() || typingTarget(event.target, document.activeElement)
+        || !ownsDiffNavigation(box.current, event.target, document.activeElement)) return
       event.preventDefault()
       event.stopPropagation()
-      const step = direction < 0 ? current.onPrevious : current.onNext
       step?.()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [hasNavigation])
+  const previousHint = useShortcutHint('previous-diff-file', t('Inspector.previousFile'))
+  const nextHint = useShortcutHint('next-diff-file', t('Inspector.nextFile'))
   const split = useSplitDiff(box)
   const layout = usePreferences((p) => p.diffLayout)
   return (
@@ -405,8 +406,7 @@ export function FileDiffView({ file, loadKey, commentKey, load, onBack, edit, na
                 type="button"
                 className="tool-button"
                 aria-label={t('Inspector.previousFile')}
-                aria-keyshortcuts="Alt+ArrowUp"
-                data-tooltip={`${t('Inspector.previousFile')} · ${diffStepShortcutLabel('previous', SHORTCUT_PLATFORM)}`}
+                data-tooltip={previousHint}
                 data-tooltip-align="start"
                 disabled={!navigation.onPrevious}
                 onClick={() => navigation.onPrevious?.()}
@@ -418,8 +418,7 @@ export function FileDiffView({ file, loadKey, commentKey, load, onBack, edit, na
                 type="button"
                 className="tool-button"
                 aria-label={t('Inspector.nextFile')}
-                aria-keyshortcuts="Alt+ArrowDown"
-                data-tooltip={`${t('Inspector.nextFile')} · ${diffStepShortcutLabel('next', SHORTCUT_PLATFORM)}`}
+                data-tooltip={nextHint}
                 disabled={!navigation.onNext}
                 onClick={() => navigation.onNext?.()}
               >

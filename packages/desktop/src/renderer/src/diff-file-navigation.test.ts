@@ -2,13 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ChangedFile } from '@antumi/protocol'
 import {
   createDiffFileNavigation,
-  diffNavigationDirection,
-  diffStepShortcutLabel,
-  findProjectChangedFileIndex,
   flattenInspectorChanges,
   groupCommitFiles,
   orderedCommitFiles,
-  ownsDiffNavigation
+  ownsDiffNavigation,
+  typingTarget
 } from './diff-file-navigation'
 
 const changed = (path: string): ChangedFile => ({
@@ -45,7 +43,7 @@ describe('diff-file-navigation', () => {
   it('flattens multi-repo changes according to list vs tree view preference', () => {
     const groups = [
       { project: '/repo-a', files: [changed('z.ts'), changed('src/b.ts'), changed('src/a.ts')] },
-      { project: '/repo-b', root: '/wt-b', files: [changed('README.md'), changed('lib/index.ts')] }
+      { project: '/repo-b', files: [changed('README.md'), changed('lib/index.ts')] }
     ]
     expect(flattenInspectorChanges(groups, 'list').map((item) => `${item.project}:${item.file}`)).toEqual([
       '/repo-a:z.ts',
@@ -61,31 +59,6 @@ describe('diff-file-navigation', () => {
       '/repo-b:lib/index.ts',
       '/repo-b:README.md'
     ])
-  })
-
-  it('matches relative, absolute, worktree, Windows drive/UNC, and nested git-root paths without false hits', () => {
-    const entries = [
-      { project: '/repo-a', root: '/wt-a', file: 'packages/app/src/index.ts' },
-      { project: '/repo-a', root: '/wt-a', file: 'index.ts' },
-      { project: 'C:\\Work\\Repo', root: 'C:\\Work\\Repo', file: 'src/Main.ts' },
-      { project: '\\\\server\\share\\repo', root: '\\\\server\\share\\repo', file: 'lib/App.ts' }
-    ]
-    expect(findProjectChangedFileIndex(entries, { project: '/repo-a', file: 'index.ts' })).toBe(1)
-    expect(findProjectChangedFileIndex(entries, { project: '/repo-a', file: '/wt-a/packages/app/src/index.ts' })).toBe(0)
-    // Reverted file in a deeper folder must NOT falsely match root index.ts.
-    expect(findProjectChangedFileIndex(entries, { project: '/repo-a', file: '/wt-a/src/index.ts' })).toBe(-1)
-    // Windows drive and UNC paths match case-insensitively for both absolute and relative files.
-    expect(findProjectChangedFileIndex(entries, { project: 'C:\\Work\\Repo', file: 'c:\\work\\repo\\src\\main.ts' })).toBe(2)
-    expect(findProjectChangedFileIndex(entries, { project: 'C:\\Work\\Repo', file: 'SRC/main.ts' })).toBe(2)
-    expect(findProjectChangedFileIndex(entries, { project: '\\\\server\\share\\repo', file: '\\\\SERVER\\share\\repo\\lib\\app.ts' })).toBe(3)
-    // Monorepo subfolder opened as project: prefer the longest valid ancestor match (packages/app/README.md over root README.md).
-    const monorepo = [
-      { project: '/monorepo/packages/app', root: '/monorepo/packages/app', file: 'README.md' },
-      { project: '/monorepo/packages/app', root: '/monorepo/packages/app', file: 'packages/app/README.md' }
-    ]
-    expect(findProjectChangedFileIndex(monorepo, { project: '/monorepo/packages/app', file: '/monorepo/packages/app/README.md' })).toBe(1)
-    // Missing file returns -1.
-    expect(findProjectChangedFileIndex(entries, { project: '/repo-a', file: 'gone.ts' })).toBe(-1)
   })
 
   it('builds linear navigation and omits it for single or missing files', () => {
@@ -112,27 +85,7 @@ describe('diff-file-navigation', () => {
     expect(select).toHaveBeenLastCalledWith('b.ts')
   })
 
-  it('formats platform shortcut labels and guards Alt+Arrow stepping', () => {
-    expect(diffStepShortcutLabel('previous', 'darwin')).toBe('⌥↑')
-    expect(diffStepShortcutLabel('next', 'darwin')).toBe('⌥↓')
-    expect(diffStepShortcutLabel('previous', 'win32')).toBe('Alt+↑')
-    expect(diffStepShortcutLabel('next', 'linux')).toBe('Alt+↓')
-
-    const base = { altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }
-    expect(diffNavigationDirection({ ...base, key: 'ArrowUp' })).toBe(-1)
-    expect(diffNavigationDirection({ ...base, key: 'ArrowDown' })).toBe(1)
-    expect(diffNavigationDirection({ ...base, key: 'ArrowLeft' })).toBe(0)
-    expect(diffNavigationDirection({ ...base, shiftKey: true, key: 'ArrowDown' })).toBe(0)
-    expect(diffNavigationDirection({ ...base, ctrlKey: true, key: 'ArrowDown' })).toBe(0)
-    expect(diffNavigationDirection({ ...base, metaKey: true, key: 'ArrowDown' })).toBe(0)
-    expect(diffNavigationDirection({ ...base, altKey: false, key: 'ArrowDown' })).toBe(0)
-    expect(diffNavigationDirection({ ...base, isComposing: true, key: 'ArrowDown' })).toBe(0)
-    expect(diffNavigationDirection({ ...base, keyCode: 229, key: 'ArrowDown' })).toBe(0)
-    expect(diffNavigationDirection({ ...base, defaultPrevented: true, key: 'ArrowDown' })).toBe(0)
-    expect(diffNavigationDirection({ ...base, key: 'ArrowDown' }, { blocked: true })).toBe(0)
-  })
-
-  it('ignores Alt+Arrow inside text inputs, CodeMirror editors, or xterm', () => {
+  it('leaves keys to text inputs, CodeMirror editors and xterm', () => {
     const originalElement = globalThis.Element
     class FakeElement extends EventTarget {
       constructor(private readonly match: (selector: string) => FakeElement | null, private readonly attrs: Record<string, string> = {}) {
@@ -143,7 +96,6 @@ describe('diff-file-navigation', () => {
     }
     vi.stubGlobal('Element', FakeElement)
     try {
-      const base = { altKey: true, ctrlKey: false, metaKey: false, shiftKey: false, key: 'ArrowDown' }
       const textarea = new FakeElement((s) => (s.includes('textarea') ? textarea : null))
       const textInput = new FakeElement((s) => (s === 'input' ? textInput : null), { type: 'text' })
       const checkbox = new FakeElement((s) => (s === 'input' ? checkbox : null), { type: 'checkbox' })
@@ -151,13 +103,13 @@ describe('diff-file-navigation', () => {
       const editor = new FakeElement((s) => (s.includes('.cm-editor') ? editor : null))
       const button = new FakeElement(() => null)
 
-      expect(diffNavigationDirection({ ...base, target: textarea })).toBe(0)
-      expect(diffNavigationDirection({ ...base, target: textInput })).toBe(0)
-      expect(diffNavigationDirection({ ...base, target: terminal })).toBe(0)
-      expect(diffNavigationDirection({ ...base, target: editor })).toBe(0)
-      expect(diffNavigationDirection(base, { activeElement: textarea })).toBe(0)
-      expect(diffNavigationDirection({ ...base, target: checkbox })).toBe(1)
-      expect(diffNavigationDirection({ ...base, target: button })).toBe(1)
+      expect(typingTarget(textarea, null)).toBe(true)
+      expect(typingTarget(textInput, null)).toBe(true)
+      expect(typingTarget(terminal, null)).toBe(true)
+      expect(typingTarget(editor, null)).toBe(true)
+      expect(typingTarget(button, textarea)).toBe(true)
+      expect(typingTarget(checkbox, null)).toBe(false)
+      expect(typingTarget(button, null)).toBe(false)
     } finally {
       vi.stubGlobal('Element', originalElement)
     }

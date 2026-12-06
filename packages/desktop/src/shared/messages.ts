@@ -811,6 +811,7 @@ export const MESSAGES = {
   "KeyboardShortcuts.scopeComposer": {"zh": "当前聊天输入框", "en": "Active chat input"},
   "KeyboardShortcuts.scopeContent": {"zh": "当前聊天或文件", "en": "Current chat or file"},
   "KeyboardShortcuts.scopeFile": {"zh": "文件编辑区", "en": "File editor"},
+  "KeyboardShortcuts.scopeDiff": {"zh": "单个文件的 diff", "en": "A file's diff"},
   "KeyboardShortcuts.scopeForm": {"zh": "任务、例程、命令、待办和提交表单", "en": "Task, routine, command, to-do and commit forms"},
   "KeyboardShortcuts.copy": {"zh": "复制", "en": "Copy"},
   "KeyboardShortcuts.cut": {"zh": "剪切", "en": "Cut"},

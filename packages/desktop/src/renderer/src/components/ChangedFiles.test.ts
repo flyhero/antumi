@@ -5,7 +5,7 @@ import type { ChangedFile, FolderChanges, RepoChanges } from '@antumi/protocol'
 import { ChangedFiles, fetchFolderChanges, fetchTaskChanges, FileDiffView } from './Inspector'
 
 const preference = vi.hoisted(() => ({ view: 'list' as 'list' | 'tree' }))
-vi.mock('../preferences', () => ({ usePreferences: (select: (state: { changedFilesView: 'list' | 'tree'; diffLayout: 'auto' | 'unified' | 'split' }) => unknown) => select({ changedFilesView: preference.view, diffLayout: 'auto' }), setPreference: () => {} }))
+vi.mock('../preferences', () => ({ usePreferences: (select: (state: { changedFilesView: 'list' | 'tree'; diffLayout: 'auto' | 'unified' | 'split'; panelShortcuts: { version: 1 } }) => unknown) => select({ changedFilesView: preference.view, diffLayout: 'auto', panelShortcuts: { version: 1 } }), setPreference: () => {} }))
 
 const file = (path: string, patch: Partial<ChangedFile> = {}): ChangedFile => ({ path, oldPath: null, kind: 'modified', additions: 39, deletions: 0, ...patch })
 const render = (files: ChangedFile[]) => renderToStaticMarkup(createElement(ChangedFiles, { label: '未提交的改动', files, empty: '没有未提交的改动', onOpen: () => {} }))

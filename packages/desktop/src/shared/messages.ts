@@ -6988,6 +6988,18 @@ export const MESSAGES = {
     "zh": "返回文件列表",
     "en": "Back to file list"
   },
+  "Inspector.fileNavigation": {
+    "zh": "切换改动文件",
+    "en": "Switch changed files"
+  },
+  "Inspector.previousFile": {
+    "zh": "上一个文件",
+    "en": "Previous file"
+  },
+  "Inspector.nextFile": {
+    "zh": "下一个文件",
+    "en": "Next file"
+  },
   "Inspector.loadingDiff": {
     "zh": "正在读取 diff…",
     "en": "Loading diff…"

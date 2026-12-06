@@ -9,6 +9,8 @@ import { useEffect, useState } from 'react'
 import { openTodoCount, type RepoChanges, type Task, type SquadRun } from '@antumi/protocol'
 import { pathShortener, type PlanItem } from '../chat-state'
 import { clearInspectorFile, setInspectorOpen, setTaskInspectorTab, showInspectorFile, showTaskPlan, useCore } from '../core-store'
+import { createDiffFileNavigation, findProjectChangedFileIndex, flattenInspectorChanges } from '../diff-file-navigation'
+import { usePreferences } from '../preferences'
 import { ProjectGroups, ProjectRow, useProjectHeads } from './BranchStatus'
 import { ChatPlanView } from './ChatPlan'
 import { ChangedFiles, CommitList, fetchTaskChanges, FileDiffView, GIT_TABS, InspectorPanel, useFocusCount, type InspectorTab } from './Inspector'
@@ -104,9 +106,32 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
 
   const selected = useCore((state) => state.inspectorFile?.kind === 'task' && state.inspectorFile.id === task.id ? state.inspectorFile : null)
   const selectedFolder = task.repos.find((repo) => repo.path === selected?.project)?.worktreePath
+  const changedFilesView = usePreferences((state) => state.changedFilesView)
   const changes = useTaskChanges(task.id, task.updatedAt, refreshCount)
   const heads = useProjectHeads({ kind: 'task', id: task.id }, task.updatedAt, refreshCount)
   const fileCount = changes?.reduce((sum, repo) => sum + repo.files.length, 0) ?? 0
+  const visibleRepos = changes?.filter((repo) => repo.base) ?? []
+  const orderedFiles = selected
+    ? flattenInspectorChanges(
+        visibleRepos.map((repo) => ({
+          project: repo.path,
+          root: task.repos.find((each) => each.path === repo.path)?.worktreePath ?? repo.path,
+          files: repo.files
+        })),
+        changedFilesView
+      )
+    : []
+  const diffNavigation = selected
+    ? createDiffFileNavigation(
+        orderedFiles,
+        findProjectChangedFileIndex(orderedFiles, {
+          project: selected.project,
+          file: selected.file,
+          root: selectedFolder ?? selected.project
+        }),
+        (entry) => showInspectorFile('task', task.id, entry.project, entry.file)
+      )
+    : null
   return (
     <InspectorPanel
       label={t('TaskInspector.taskInspector')}
@@ -152,6 +177,7 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
             load={() => rpc.call('tasks.diff', { id: task.id, repo: selected.project, file: selected.file })}
             onBack={clearInspectorFile}
             edit={selected.edit}
+            navigation={diffNavigation}
           />
         ) : (
           <ChangeList changes={changes} onOpen={(repo, file) => showInspectorFile('task', task.id, repo, file)} />

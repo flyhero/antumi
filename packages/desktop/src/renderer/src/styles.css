@@ -3717,12 +3717,16 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .file-diff-header {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px 8px;
   position: sticky;
   top: 0;
   z-index: 2;
   margin: -4px 0 8px -4px;
   background: var(--surface);
+}
+
+.file-diff-header:has(.file-diff-nav) {
+  flex-wrap: wrap;
 }
 
 /* The sticky origin sits under the body's padding, so the bar reaches back over it.
@@ -3739,9 +3743,51 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 .file-diff-path {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-diff-header:has(.file-diff-nav) > .file-diff-path {
+  flex-basis: 160px;
+}
+
+.file-diff-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 8px;
+  margin-left: auto;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+.file-diff-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.file-diff-nav .tool-button {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+}
+
+.file-diff-nav .tool-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.file-diff-count {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -3869,7 +3915,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .diff-split-cell[data-commented]:not([data-picked]) { box-shadow: inset 2px 0 var(--accent); }
 
 /* Unified, split, or left to the inspector's width, at the end of the file's header. */
-.segmented.diff-layout-toggle { flex-shrink: 0; margin-left: auto; }
+.segmented.diff-layout-toggle { flex-shrink: 0; }
 .segmented.diff-layout-toggle button { height: 22px; padding: 0 8px; font-size: 12px; }
 
 .terminal-frame {

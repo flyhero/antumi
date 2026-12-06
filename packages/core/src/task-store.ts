@@ -623,7 +623,42 @@ export const MIGRATIONS = [
   `ALTER TABLE discussion_members ADD COLUMN profile_id TEXT;`,
   // Saved agents personal WeChat may talk to (WechatBinding.agents), and the one it talks to now.
   `ALTER TABLE wechat_remote_binding ADD COLUMN agents TEXT NOT NULL DEFAULT '[]';
-   ALTER TABLE wechat_remote_binding ADD COLUMN agent TEXT;`
+   ALTER TABLE wechat_remote_binding ADD COLUMN agent TEXT;`,
+  // Unified cross-agent coding rules (#290): opt-in global/project rules and frozen per-stage snapshots.
+  `ALTER TABLE conversations ADD COLUMN coding_rules_disabled INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE coding_rules (
+     id TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     description TEXT NOT NULL DEFAULT '',
+     content TEXT NOT NULL,
+     scope TEXT NOT NULL,
+     project_path TEXT,
+     agents TEXT,
+     work_mode TEXT NOT NULL,
+     precedence TEXT NOT NULL,
+     trigger TEXT NOT NULL,
+     enabled INTEGER NOT NULL DEFAULT 1,
+     sort_order INTEGER NOT NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   );
+   CREATE TABLE conversation_rule_snapshots (
+     conversation_id TEXT NOT NULL,
+     stage_id TEXT NOT NULL,
+     agent TEXT NOT NULL,
+     delivery TEXT NOT NULL,
+     built_at INTEGER NOT NULL,
+     total_chars INTEGER NOT NULL,
+     budget_chars INTEGER NOT NULL,
+     rendered_note TEXT NOT NULL,
+     applied_json TEXT NOT NULL,
+     skipped_json TEXT NOT NULL,
+     unmatched_json TEXT NOT NULL,
+     PRIMARY KEY (conversation_id, stage_id)
+   );
+   CREATE INDEX idx_rule_snapshots_conversation ON conversation_rule_snapshots(conversation_id, built_at);`,
+  // Per-conversation explicit coding rule selection (Conversation.codingRuleIds, JSON array of UUIDs).
+  `ALTER TABLE conversations ADD COLUMN coding_rule_ids TEXT;`
 ]
 
 

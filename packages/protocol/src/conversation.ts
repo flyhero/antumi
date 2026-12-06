@@ -133,7 +133,12 @@ export const Conversation = z.object({
   route: ConversationRoute.nullable().optional(),
   // Opened for someone asking from a chat platform (docs/CHANNELS.md). Unless open, locked down,
   // kept out of every list and spoken in by core alone (isLocked). Older cores leave it out.
-  channel: ConversationChannel.nullable().optional()
+  channel: ConversationChannel.nullable().optional(),
+  // User opted this conversation out of platform coding rules at creation time (feature coding-rules).
+  // Older cores leave it out.
+  codingRulesDisabled: z.boolean().optional(),
+  // Optional per-conversation rule subset selected at creation time; null/omitted uses default auto-matching.
+  codingRuleIds: z.array(z.string().uuid()).max(100).nullable().optional()
 })
 export type Conversation= z.infer<typeof Conversation>
 
@@ -149,7 +154,7 @@ export function readOnlyManaged(conversation: Pick<Conversation, 'workspaceReadO
 }
 
 // A fresh conversation's settings, without any session, history or task ownership.
-export const ConversationConfiguration = Conversation.pick({ agent: true, projectPaths: true, modelProvider: true }).extend({
+export const ConversationConfiguration = Conversation.pick({ agent: true, projectPaths: true, modelProvider: true, codingRulesDisabled: true, codingRuleIds: true }).extend({
   profileId: z.string().uuid().nullable().optional(),
   account: AgentAccountId.nullable().optional(),
   permissionMode: z.string().nullable(),

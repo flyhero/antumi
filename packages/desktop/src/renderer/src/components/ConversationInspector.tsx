@@ -7,7 +7,9 @@ import { GitInspector } from './GitInspector'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openTodoCount, type Conversation, type FolderChanges } from '@antumi/protocol'
 import { pathShortener, usePlans } from '../chat-state'
-import { clearInspectorFile, setConversationInspectorOpen, setConversationInspectorTab, showConversationPlan, showInspectorFile, useCore } from '../core-store'
+import { clearInspectorFile, refreshConversationRuleSnapshots, setConversationInspectorOpen, setConversationInspectorTab, showConversationPlan, showInspectorFile, useCodingRulesEnabled, useConversationRuleSnapshots, useCore } from '../core-store'
+import { summarizeConversationRules } from '../coding-rules-presentation'
+import { RulesInspector } from './RulesInspector'
 import { ProjectGroups, ProjectRow, useProjectHeads } from './BranchStatus'
 import { ChatPlanView } from './ChatPlan'
 import { ChangedFiles, CommitList, fetchFolderChanges, FileDiffView, GIT_TABS, InspectorPanel, useFocusCount, type InspectorTab } from './Inspector'
@@ -87,9 +89,12 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   const plans = usePlans(conversation.id)
   const todosShown = useTodosShown()
   const todos = useConversationTodos(todosShown ? conversation.id : null)
+  const codingRulesEnabled = useCodingRulesEnabled()
+  const ruleSnapshots = useConversationRuleSnapshots(codingRulesEnabled ? conversation.id : null)
+  const rulesSummary = summarizeConversationRules(ruleSnapshots, Boolean(conversation.codingRulesDisabled))
   const sourceUpdates = useSourceUpdateSummary(conversation.source ? { kind: 'conversation', id: conversation.id } : null)
   const writeback = useSourceWriteback(conversation.source && !conversation.taskId ? { kind: 'conversation', id: conversation.id } : null)
-  const tabs: InspectorTab[] = [...(helper ? ['helper' as const] : []), ...(calls?.length ? ['delegation' as const] : []),...(conversation.projectPaths.length > 0 ? GIT_TABS : []), ...(sourceUpdates || writeback ? ['source' as const] : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(todosShown ? ['todos' as const] : []), ...(wire ? ['wire' as const] : [])]
+  const tabs: InspectorTab[] = [...(helper ? ['helper' as const] : []), ...(calls?.length ? ['delegation' as const] : []),...(conversation.projectPaths.length > 0 ? GIT_TABS : []), ...(sourceUpdates || writeback ? ['source' as const] : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(todosShown ? ['todos' as const] : []), ...(codingRulesEnabled && rulesSummary.visible ? ['rules' as const] : []), ...(wire ? ['wire' as const] : [])]
   const tab = tabs.includes(wanted) ? wanted : (tabs[0] ?? 'changes')
   const [refreshCount, setRefreshCount] = useState(0)
   const [gitMaximized, setGitMaximized] = useState(false)
@@ -112,9 +117,13 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
       helperAwaiting={helper?.chat?.turn === 'awaiting'}
       fileCount={fileCount}
       todoCount={openTodoCount(todos)}
+      ruleCount={rulesSummary.appliedCount}
       sourceCount={sourceUpdates?.pending}
       sourceUnread={sourceUpdates?.unread}
-      onRefresh={() => setRefreshCount((count) => count + 1)}
+      onRefresh={() => {
+        setRefreshCount((count) => count + 1)
+        if (codingRulesEnabled) refreshConversationRuleSnapshots(conversation.id)
+      }}
       onClose={() => setConversationInspectorOpen(false)}
     >
       <DiffCommentConversation.Provider value={conversation.id}>
@@ -129,6 +138,8 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
           </>
         ) : tab === 'todos' ? (
           <TodoPanel conversationId={conversation.id} />
+        ) : tab === 'rules' ? (
+          <RulesInspector conversation={conversation} />
         ) : tab === 'wire' ? (
           <WireLogView conversationId={conversation.id} />
         ) : tab === 'plan' ? (

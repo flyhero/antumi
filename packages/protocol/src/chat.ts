@@ -107,7 +107,10 @@ export const ChatSettings = z.object({
   pullRequestAutoAccept: z.boolean().optional(),
   // Project folder colours chosen on the desktop, by projectColorKey, mirrored so phones show the same.
   // Older cores omit it.
-  projectColors: ProjectColors.optional()
+  projectColors: ProjectColors.optional(),
+  // Whether Antumi injects user-defined unified coding rules into eligible conversations and tasks.
+  // Off by default so turning nothing on incurs zero UI or prompt overhead. Older cores omit it.
+  codingRulesEnabled: z.boolean().optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 

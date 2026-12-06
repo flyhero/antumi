@@ -23,7 +23,8 @@ import {
   type Task,
   type TaskStatus
 } from '@antumi/protocol'
-import { openChatWhileStarting, perform, selectTask, setInspectorOpen, setSchedulesOpen, showTaskChanges, showView, updateTask, useChatOptionsSupported, useCore, useSchedulesSupported, useTaskCancelSupported, useTaskLaunchSupported, useTaskRedoInPlace, useTaskRowsSupported, useWireLogShown, useWorktreesSupported, type TaskView } from '../core-store'
+import { openChatWhileStarting, perform, selectTask, setInspectorOpen, setSchedulesOpen, showTaskChanges, showView, updateTask, useChatOptionsSupported, useCodingRulesEnabled, useConversationRuleSnapshots, useCore, useSchedulesSupported, useTaskCancelSupported, useTaskLaunchSupported, useTaskRedoInPlace, useTaskRowsSupported, useWireLogShown, useWorktreesSupported, type TaskView } from '../core-store'
+import { summarizeConversationRules } from '../coding-rules-presentation'
 import { resolveModel, useAgentCatalog } from '../agent-models'
 import { reasonText, STATUS_HINT, STATUS_LABEL } from '../labels'
 import { waitingOn } from '../task-waiting'
@@ -758,10 +759,13 @@ export function TaskToolbar({ task, view }: { task: Task; view: TaskView }) {
   const worktree = task.repos.some((repo) => repo.worktreePath !== null)
   const wire = useWireLogShown()
   const todosShown = useTodosShown()
+  const codingRulesEnabled = useCodingRulesEnabled() && Boolean(parent)
+  const ruleSnapshots = useConversationRuleSnapshots(codingRulesEnabled ? parent?.id ?? null : null)
+  const rulesVisible = codingRulesEnabled && summarizeConversationRules(ruleSnapshots, Boolean(parent?.codingRulesDisabled)).visible
   return (
     <div className="toolbar">
       {view === 'chat' && <TaskSteps task={task} />}
-      {task.conversationId && (calls?.length || helper || worktree || wire || todosShown || sourceUpdates) ? <InspectorToggle view={view} conversationId={task.conversationId} /> : null}
+      {task.conversationId && (calls?.length || helper || worktree || wire || todosShown || sourceUpdates || rulesVisible) ? <InspectorToggle view={view} conversationId={task.conversationId} /> : null}
       {task.conversationId && <ViewToggle view={view} />}
       <MoreMenu task={task} />
       <span className="toolbar-separator" aria-hidden="true" />

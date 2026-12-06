@@ -17,6 +17,10 @@ const PLUGIN_WAIT_MS = 10_000
 export const codearts: AgentAdapter = {
   kind: 'codearts',
   globalSkillDirs: () => [path.join(os.homedir(), '.codeartsdoer', 'skills')],
+  nativeRuleFiles: () => [
+    { path: path.join(os.homedir(), '.codeartsdoer', 'AGENTS.md'), kind: 'AGENTS.md' },
+    { path: path.join(os.homedir(), '.codeartsdoer', 'rules'), kind: 'rules' }
+  ],
   // Its installer's own folder, which `codearts upgrade` replaces.
   maintenance: { native: { roots: { darwin: [codeartsInstallers()], linux: [codeartsInstallers()], win32: [codeartsInstallers()] }, args: ['upgrade'] } },
   createDriver: (stageId, options) => new AcpDriver(codeartsDialect, stageId, options),

@@ -4,7 +4,8 @@ import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { agentDescriptor, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
-import { closeConversationDraft, perform, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
+import { closeConversationDraft, perform, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useCodingRulesEnabled, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
+import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
 import { OtherProjectsHint } from './OtherProjectsHint'
 import { ConversationTip } from './ConversationTip'
@@ -146,6 +147,17 @@ export function ConversationDraft() {
   const draftIssue = useCore((s) => s.conversationDraftIssue)
   const issue = investigateSupported ? draftIssue : null
   const [worktree, setWorktree] = useState(false)
+  const codingRulesEnabled = useCodingRulesEnabled()
+  const [codingRulesSelection, setCodingRulesSelection] = useState<DraftCodingRulesSelection>(() => ({
+    disabled: Boolean(initial?.codingRulesDisabled),
+    ruleIds: initial?.codingRuleIds ? [...initial.codingRuleIds] : null
+  }))
+  useEffect(() => {
+    setCodingRulesSelection({
+      disabled: Boolean(initial?.codingRulesDisabled),
+      ruleIds: initial?.codingRuleIds ? [...initial.codingRuleIds] : null
+    })
+  }, [composerId, draftProfileId, initial])
   // Mentions stay only while the text they mark is unchanged.
   const [draft] = useState(() => {
     const saved = composerDraft(composerId)
@@ -329,7 +341,15 @@ export function ConversationDraft() {
   // The page is how a chat start begins, as settings choose; a terminal start has its dialog.
   const create = async () => {
     if (!agent || !await quotaAllows(agent)) return null
-    return perform((rpc) => rpc.call('conversations.create', { agent, ...where, ...(deferStart ? { deferStart: true, ...(rpc.features.includes('deferred-workspace') ? { deferWorkspace: true } : {}) } : {}), ...startOptions(), ...chosen }))
+    const ruleSelectionDisabled = codingRulesSelection.disabled || (codingRulesSelection.ruleIds !== null && codingRulesSelection.ruleIds.length === 0)
+    const ruleSelectionParams = codingRulesEnabled
+      ? ruleSelectionDisabled
+        ? { codingRulesDisabled: true }
+        : codingRulesSelection.ruleIds !== null
+          ? { codingRuleIds: codingRulesSelection.ruleIds }
+          : {}
+      : {}
+    return perform((rpc) => rpc.call('conversations.create', { agent, ...where, ...(deferStart ? { deferStart: true, ...(rpc.features.includes('deferred-workspace') ? { deferWorkspace: true } : {}) } : {}), ...ruleSelectionParams, ...startOptions(), ...chosen }))
   }
   // A current core answers at once and fetches the issue behind the open conversation; an older
   // one fetches it and starts the agent before answering, so the page waits.
@@ -462,6 +482,16 @@ export function ConversationDraft() {
                     ? t('ConversationDraft.createABranchAndWorktreeForEachProject')
                     : t('ConversationDraft.createABranchAndWorktreeFromEachProject')}
                 >{tr('ConversationDraft.newWorktree', { value1: <input type="checkbox" checked={worktree} disabled={busy} onChange={(event) => setWorktree(event.target.checked)} /> })}</label>
+              )}
+              {!issue && (
+                <DraftRulesControl
+                  agent={agent}
+                  projectPaths={projectPaths}
+                  profile={profile}
+                  disabled={busy}
+                  selection={codingRulesSelection}
+                  onChange={setCodingRulesSelection}
+                />
               )}
             </div>
             <div

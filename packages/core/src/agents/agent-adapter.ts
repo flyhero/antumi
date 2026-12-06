@@ -252,6 +252,9 @@ export interface AgentAdapter {
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.
   globalSkillDirs?(env: NodeJS.ProcessEnv): string[]
+  // The user-level rule files or folders this CLI reads by itself across projects: shown read-only
+  // beside Antumi's coding rules, never modified.
+  nativeRuleFiles?(env: NodeJS.ProcessEnv): readonly { path: string; kind: string }[]
   // Spends one of the usage resets its reading reports, without the agent's own app.
   readonly useResetCredit?: ResetCreditUse
   // The command that installs its CLI, offered when its application is found without the CLI.

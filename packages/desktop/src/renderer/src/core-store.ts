@@ -38,6 +38,9 @@ import {
   type Bookmark,
   type BookmarkFields,
   type BookmarkImport,
+  type CodingRule,
+  type CodingRulesPreview,
+  type ConversationRuleSnapshots,
   type SavedChatCommand,
   type SkillRepo,
   type McpServer,
@@ -291,6 +294,10 @@ export type CoreState = {
   browserHistoryVersion: number
   // The user's own chat commands, oldest first; empty from a core that keeps none.
   chatCommands: SavedChatCommand[]
+  // Unified cross-agent coding rules, ordered by sortOrder; loaded lazily when enabled or opened in Settings.
+  codingRules: CodingRule[]
+  // Frozen stage rule snapshots & read-only native files per conversation, asked lazily when coding rules are on.
+  conversationRuleSnapshots: Record<string, ConversationRuleSnapshots>
   // The skills repositories core installed; empty from a core without a library.
   skillRepos: SkillRepo[]
   // The user's MCP servers (Settings → MCP), on a core that keeps them.
@@ -410,6 +417,8 @@ export const useCore = create<CoreState>()(() => ({
   bookmarks: [],
   browserHistoryVersion: 0,
   chatCommands: [],
+  codingRules: [],
+  conversationRuleSnapshots: {},
   skillRepos: [],
   mcpServers: [],
   modelProviders: [],
@@ -543,6 +552,18 @@ export function showConversationChanges(): void {
 // One of the conversation's plans by item key, or null for its newest.
 export function showConversationPlan(key: string | null): void {
   useCore.setState({ conversationInspectorOpen: true, conversationInspectorTab: 'plan', conversationPlan: key })
+}
+
+export function showConversationRules(): void {
+  useCore.setState({ conversationInspectorOpen: true, conversationInspectorTab: 'rules' })
+}
+
+export function showTaskRules(): void {
+  useCore.setState({ inspectorOpen: true, taskInspectorTab: 'rules' })
+}
+
+export function openCodingRulesSettings(): void {
+  setSettingsOpen(true, 'coding-rules')
 }
 
 export function showSourceUpdates(target: SourceUpdateTarget): void {
@@ -755,6 +776,39 @@ export function pinChatCommand(id: string, pinned: boolean): void {
 
 export function deleteChatCommand(id: string): void {
   void perform((rpc) => rpc.call('chatCommands.delete', { id }))
+}
+
+export function saveCodingRule(params: RpcParams<'codingRules.save'>): Promise<CodingRule | null> {
+  return perform((rpc) => rpc.call('codingRules.save', params))
+}
+
+export async function deleteCodingRule(id: string): Promise<boolean> {
+  const result = await perform((rpc) => rpc.call('codingRules.delete', { id }))
+  return Boolean(result)
+}
+
+export function reorderCodingRules(ids: string[]): Promise<CodingRule[] | null> {
+  return perform((rpc) => rpc.call('codingRules.reorder', { ids }))
+}
+
+export async function previewCodingRules(params: RpcParams<'codingRules.preview'>): Promise<CodingRulesPreview | null> {
+  const { rpc } = useCore.getState()
+  if (!rpc || !rpc.features.includes('coding-rules')) return null
+  try {
+    return await rpc.call('codingRules.preview', params)
+  } catch {
+    return null
+  }
+}
+
+export function readNativeCodingRuleFile(
+  path: string,
+  projectPaths?: readonly string[]
+): Promise<RpcResult<'codingRules.readNativeFile'> | null> {
+  return perform((rpc) => rpc.call('codingRules.readNativeFile', {
+    path,
+    ...(projectPaths && projectPaths.length > 0 ? { projectPaths: [...projectPaths] } : {})
+  }))
 }
 
 export function setTerminalMaximized(maximized: boolean): void {
@@ -1909,6 +1963,77 @@ export function useChatCommandsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('chat-commands') ?? false)
 }
 
+export function useCodingRulesSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('coding-rules') ?? false)
+}
+
+export function useCodingRulesEnabled(): boolean {
+  const supported = useCodingRulesSupported()
+  return useCore((s) => supported && (s.chatSettings?.codingRulesEnabled ?? false))
+}
+
+// Track lazy listings per connection with monotonic sequence numbers so older responses are dropped.
+const codingRulesLoaded = new WeakSet<RpcConnection>()
+const codingRulesVersion = new WeakMap<RpcConnection, number>()
+const ruleSnapshotListings = new WeakMap<RpcConnection, Map<string, number>>()
+
+export async function loadCodingRules(rpc: RpcConnection): Promise<void> {
+  if (!rpc.features.includes('coding-rules')) return
+  codingRulesLoaded.add(rpc)
+  const version = codingRulesVersion.get(rpc) ?? 0
+  try {
+    const rules = await rpc.call('codingRules.list', {})
+    if (useCore.getState().rpc !== rpc) {
+      codingRulesLoaded.delete(rpc)
+      return
+    }
+    if ((codingRulesVersion.get(rpc) ?? 0) === version) {
+      useCore.setState({ codingRules: rules })
+    }
+  } catch {
+    codingRulesLoaded.delete(rpc)
+  }
+}
+
+export function watchCodingRules(): void {
+  const { rpc } = useCore.getState()
+  if (!rpc || !rpc.features.includes('coding-rules')) return
+  if (!codingRulesLoaded.has(rpc)) void loadCodingRules(rpc)
+}
+
+export async function loadConversationRuleSnapshots(rpc: RpcConnection, conversationId: string): Promise<void> {
+  if (!rpc.features.includes('coding-rules')) return
+  const asked = ruleSnapshotListings.get(rpc) ?? new Map<string, number>()
+  ruleSnapshotListings.set(rpc, asked)
+  const asking = (asked.get(conversationId) ?? 0) + 1
+  asked.set(conversationId, asking)
+  try {
+    const snapshots = await rpc.call('codingRules.conversationSnapshots', { id: conversationId })
+    if (useCore.getState().rpc === rpc && asked.get(conversationId) === asking) {
+      useCore.setState((s) => ({ conversationRuleSnapshots: { ...s.conversationRuleSnapshots, [conversationId]: snapshots } }))
+    }
+  } catch {
+    if (asked.get(conversationId) === asking) asked.delete(conversationId)
+  }
+}
+
+export function refreshConversationRuleSnapshots(conversationId: string): void {
+  const { rpc } = useCore.getState()
+  if (rpc && rpc.features.includes('coding-rules')) void loadConversationRuleSnapshots(rpc, conversationId)
+}
+
+// Zero-overhead when unified coding rules are disabled: returns null and issues no RPCs.
+export function useConversationRuleSnapshots(conversationId: string | null): ConversationRuleSnapshots | null {
+  const enabled = useCodingRulesEnabled()
+  const rpc = useCore((s) => s.rpc)
+  const snapshots = useCore((s) => (enabled && conversationId ? s.conversationRuleSnapshots[conversationId] ?? null : null))
+  useEffect(() => {
+    if (!enabled || !rpc || !conversationId || !rpc.features.includes('coding-rules')) return
+    if (!ruleSnapshotListings.get(rpc)?.has(conversationId)) void loadConversationRuleSnapshots(rpc, conversationId)
+  }, [enabled, rpc, conversationId])
+  return snapshots
+}
+
 // Whether core starts tasks and conversations later on their own (schedules.*).
 export function useSchedulesSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('schedules') ?? false)
@@ -2043,6 +2168,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         const profileChanges = new Map<string, AgentProfile | null>()
         let changedPresets: DiscussionPreset[] | null = null
         let changedGroups: AgentGroup[] | null = null
+        let changedCodingRules: CodingRule[] | null = null
         if (full && rpc.features.includes('agent-groups')) rpc.on('agentGroups.changed', ({ groups }) => {
           if (!initialized) changedGroups = groups
           useCore.setState({ agentGroups: groups })
@@ -2109,7 +2235,9 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           if (!initialized) conversationChanges.set(id, null)
           useCore.setState((s) => {
             const { [id]: _removed, ...conversations } = s.conversations
-            return { conversations, selectedConversationId: s.selectedConversationId === id ? other : s.selectedConversationId }
+            const { [id]: _removedSnapshots, ...conversationRuleSnapshots } = s.conversationRuleSnapshots
+            ruleSnapshotListings.get(rpc)?.delete(id)
+            return { conversations, conversationRuleSnapshots, selectedConversationId: s.selectedConversationId === id ? other : s.selectedConversationId }
           })
         })
         if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', receiveQuotaAlert)
@@ -2157,6 +2285,20 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full) rpc.on('bookmarks.changed', ({ bookmarks }) => useCore.setState({ bookmarks }))
         if (full) rpc.on('browserHistory.changed', () => useCore.setState((s) => ({ browserHistoryVersion: s.browserHistoryVersion + 1 })))
         if (full) rpc.on('chatCommands.changed', ({ commands }) => useCore.setState({ chatCommands: commands }))
+        if (full && rpc.features.includes('coding-rules')) {
+          rpc.on('codingRules.changed', ({ rules }) => {
+            if (!initialized) changedCodingRules = rules
+            codingRulesVersion.set(rpc, (codingRulesVersion.get(rpc) ?? 0) + 1)
+            codingRulesLoaded.add(rpc)
+            useCore.setState({ codingRules: rules })
+            // Refresh stale flags for any conversation whose rule snapshots are currently watched.
+            const watched = ruleSnapshotListings.get(rpc)
+            if (watched) for (const conversationId of watched.keys()) void loadConversationRuleSnapshots(rpc, conversationId)
+          })
+          rpc.on('codingRules.snapshotsChanged', ({ conversationId }) => {
+            if (ruleSnapshotListings.get(rpc)?.has(conversationId)) void loadConversationRuleSnapshots(rpc, conversationId)
+          })
+        }
         if (full) rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         if (full) rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
         if (full) rpc.on('modelProviders.changed', ({ providers }) => useCore.setState((s) => ({
@@ -2241,6 +2383,10 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         const discussionPresets = full && rpc.features.includes('discussion-presets') ? await rpc.call('discussionPresets.list', {}).catch(() => []) : []
         const agentGroups = full && rpc.features.includes('agent-groups') ? await rpc.call('agentGroups.list', {}).catch(() => []) : []
         if (full && rpc.features.includes('chat-commands')) void rpc.call('chatCommands.list', {}).then((chatCommands) => useCore.setState({ chatCommands })).catch(() => {})
+        const initialCodingRules = full && rpc.features.includes('coding-rules') && (changedChatSettings ?? chatSettings)?.codingRulesEnabled
+          ? await rpc.call('codingRules.list', {}).catch(() => null)
+          : null
+        if (changedCodingRules !== null || initialCodingRules !== null) codingRulesLoaded.add(rpc)
         if (full && rpc.features.includes('skills-library')) void rpc.call('skills.list', {}).then((skillRepos) => useCore.setState({ skillRepos })).catch(() => {})
         if (full && rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
         // A list that answers after a change was announced would be the older of the two.
@@ -2256,6 +2402,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           schedules: changedSchedules ?? schedules,
           routines: changedRoutines ?? routines,
           ...(full ? { chatSettings: changedChatSettings ?? chatSettings } : {}),
+          ...(full && (changedCodingRules !== null || initialCodingRules !== null) ? { codingRules: changedCodingRules ?? initialCodingRules ?? [] } : {}),
           agentProfiles: replaySummaryChanges(agentProfiles, profileChanges),
           squads: replaySummaryChanges(squads, squadChanges),
           squadRuns: replaySummaryChanges(activeSquadRuns, runChanges),
@@ -2294,7 +2441,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         useCore.setState({ connectionError: failure })
       }
       // A sign-in belongs to the connection that started it; core has dropped it.
-      useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null, chatSettings: null })
+      useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null, chatSettings: null, codingRules: [], conversationRuleSnapshots: {} })
       await sleep(RETRY_MS)
     }
   })()

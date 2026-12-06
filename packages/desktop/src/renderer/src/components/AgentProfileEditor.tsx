@@ -3,7 +3,7 @@ import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
-import { perform, useReadsByInstruction, useAgentAvatarSupported, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
+import { perform, useReadsByInstruction, useAgentAvatarSupported, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCodingRulesEnabled, useCore, useProfileDelegationModeSupported } from '../core-store'
 import { coordinatesNow, newlyCoordinating } from '../agent-coordinator-fields'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, channelBlockerText } from '../labels'
@@ -112,6 +112,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const modeSupported = useProfileDelegationModeSupported()
   const permissionsSupported = useAgentPermissionsSupported()
   const coordinatorSupported = useAgentCoordinatorSupported()
+  const codingRulesEnabled = useCodingRulesEnabled()
   // Only a saved agent has a face to reroll, and only on a core that keeps it.
   const rerolls = useAgentAvatarSupported() && profile !== null
   const homes = useAgentHomeSupported()
@@ -274,6 +275,11 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     const { coordinator: _none, ...rest } = fields
     setFields(on || profile?.coordinator !== undefined ? { ...rest, coordinator: on } : rest)
   }
+  const inheritCodingRules = fields.inheritCodingRules !== false
+  const setInheritCodingRules = (on: boolean) => {
+    const { inheritCodingRules: _none, ...rest } = fields
+    setFields(!on || profile?.inheritCodingRules !== undefined ? { ...rest, inheritCodingRules: on } : rest)
+  }
   const coordinatorHint = coordinating ? [
     t('AgentCoordinator.coordinatesHint'),
     ...(offers.unattendedDelegation && !delegating ? [t('AgentCoordinator.unattendedHint')] : [])
@@ -402,6 +408,13 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           <Toggle labelId={`${formId}-unattended`} checked={delegating} onChange={(on) => setFields(withUnattendedDelegation(fields, on))} />
         </div>
       </>}
+      {codingRulesEnabled && !lockedDown && (
+        <div className="profile-editor-switch">
+          <span id={`${formId}-coding-rules`}>{t('CodingRules.profileInherit')}</span>
+          <InfoTip text={t(inheritCodingRules ? 'CodingRules.profileInheritOnHint' : 'CodingRules.profileInheritOffHint')} />
+          <Toggle labelId={`${formId}-coding-rules`} checked={inheritCodingRules} onChange={setInheritCodingRules} />
+        </div>
+      )}
       <div className="profile-editor-resources">
         {targetGroups.filter((group) => !lockedDown || group.missing.length > 0).map(({ field, label, empty, records, available, selected, missing }) =>
           <details key={field} className="profile-editor-resource" open={missing.length > 0 || undefined}>

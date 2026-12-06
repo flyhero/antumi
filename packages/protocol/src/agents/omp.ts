@@ -23,6 +23,7 @@ export const omp: AgentDescriptor = {
   } },
   label: 'omp',
   cli: 'omp',
+  instructionDelivery: 'system-append',
   setup: 'provider',
   modes: {
     ask: { label: '默认', description: '读和搜索直接运行；改文件、会改东西的命令和其他工具先问你' },

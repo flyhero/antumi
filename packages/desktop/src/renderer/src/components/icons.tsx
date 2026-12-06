@@ -1393,3 +1393,13 @@ export function MicIcon() {
     </svg>
   )
 }
+
+// Shield with a check mark on the 20px grid for unified coding rules.
+export function RulesIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M10 2.7 4.2 5v4.6c0 3.7 2.4 6.5 5.8 7.7 3.4-1.2 5.8-4 5.8-7.7V5L10 2.7Z" />
+      <path d="m7.5 10.1 1.7 1.7 3.5-3.6" />
+    </svg>
+  )
+}

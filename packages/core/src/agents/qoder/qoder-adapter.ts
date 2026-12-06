@@ -28,6 +28,14 @@ export function createQoderAdapter(variant: QoderVariant): AgentAdapter {
   return {
     kind: variant.kind,
     globalSkillDirs: (env) => [path.join(qoderDefaultHome(variant, env), 'skills')],
+    nativeRuleFiles: (env) => {
+      const home = qoderDefaultHome(variant, env)
+      return [
+        { path: path.join(home, 'AGENTS.md'), kind: 'AGENTS.md' },
+        { path: path.join(home, 'QODER.md'), kind: 'QODER.md' },
+        { path: path.join(home, 'rules'), kind: 'rules' }
+      ]
+    },
     maintenance: {
       packageName: variant.packageName,
       native: {

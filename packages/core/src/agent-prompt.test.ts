@@ -176,6 +176,13 @@ describe('withoutStartNote: what a message carried ahead of the user’s words, 
     // A role note with no other known note after it cannot be told from the user's words: it is left as it is.
     expect(withoutStartNote(`${role}\n\n问题`)).toBe(`${role}\n\n问题`)
   })
+
+  it('strips an injected coding rules block ahead of role and tool notes without touching user quotes', () => {
+    const rules = '<antumi_rules>\n## Global\nAlways run tests.\n</antumi_rules>'
+    expect(withoutStartNote(`${rules}\n\n${role}\n\n${agentCallsNote(own, null)}\n\n你好`)).toBe('你好')
+    expect(withoutStartNote(`${rules}\n\n问题`)).toBe('问题')
+    expect(withoutStartNote(`请看这段：\n\n${rules}\n\n行不行`)).toBe(`请看这段：\n\n${rules}\n\n行不行`)
+  })
 })
 
 describe('chatPlanPrompt', () => {

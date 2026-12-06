@@ -16,6 +16,10 @@ export const codebuddy: AgentAdapter = {
   kind: 'codebuddy',
   // Its user skills live in its config folder, which CODEBUDDY_CONFIG_DIR moves.
   globalSkillDirs: (env) => [path.join(codebuddyHome(env), 'skills')],
+  nativeRuleFiles: (env) => [
+    { path: path.join(codebuddyHome(env), 'CODEBUDDY.md'), kind: 'CODEBUDDY.md' },
+    { path: path.join(codebuddyHome(env), 'rules'), kind: 'rules' }
+  ],
   transcripts: codebuddyTranscripts(),
   maintenance: { packageName: '@tencent-ai/codebuddy-code' },
   createDriver: (stageId, options) => new AcpDriver(codebuddyDialect, stageId, options),

@@ -8,7 +8,9 @@ import { GitInspector } from './GitInspector'
 import { useEffect, useState } from 'react'
 import { openTodoCount, type RepoChanges, type Task, type SquadRun } from '@antumi/protocol'
 import { pathShortener, type PlanItem } from '../chat-state'
-import { clearInspectorFile, setInspectorOpen, setTaskInspectorTab, showInspectorFile, showTaskPlan, useCore } from '../core-store'
+import { clearInspectorFile, refreshConversationRuleSnapshots, setInspectorOpen, setTaskInspectorTab, showInspectorFile, showTaskPlan, useCodingRulesEnabled, useConversationRuleSnapshots, useCore } from '../core-store'
+import { summarizeConversationRules } from '../coding-rules-presentation'
+import { RulesInspector } from './RulesInspector'
 import { ProjectGroups, ProjectRow, useProjectHeads } from './BranchStatus'
 import { ChatPlanView } from './ChatPlan'
 import { ChangedFiles, CommitList, fetchTaskChanges, FileDiffView, GIT_TABS, InspectorPanel, useFocusCount, type InspectorTab } from './Inspector'
@@ -94,9 +96,12 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
   const worktree = task.repos.some((repo) => repo.worktreePath !== null)
   const todosShown = useTodosShown() && task.conversationId !== null
   const todos = useConversationTodos(todosShown ? task.conversationId : null)
+  const codingRulesEnabled = useCodingRulesEnabled() && Boolean(parent)
+  const ruleSnapshots = useConversationRuleSnapshots(codingRulesEnabled ? conversationId : null)
+  const rulesSummary = summarizeConversationRules(ruleSnapshots, Boolean(parent?.codingRulesDisabled))
   const pullRequests = usePullRequests(task.id)
   const sourceUpdates = useSourceUpdateSummary(task.source ? { kind: 'task', id: task.id } : null)
-  const tabs: InspectorTab[] = [...(helper ? ['helper' as const] : []), ...(calls?.length ? ['delegation' as const] : []),...(squadRuns.length ? ['squad' as const] : []),...(worktree ? GIT_TABS : []), ...(pullRequests.length > 0 ? ['pullRequest' as const] : []), ...(sourceUpdates ? ['source' as const] : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(todosShown ? ['todos' as const] : []), ...(wire && task.conversationId ? ['wire' as const] : [])]
+  const tabs: InspectorTab[] = [...(helper ? ['helper' as const] : []), ...(calls?.length ? ['delegation' as const] : []),...(squadRuns.length ? ['squad' as const] : []),...(worktree ? GIT_TABS : []), ...(pullRequests.length > 0 ? ['pullRequest' as const] : []), ...(sourceUpdates ? ['source' as const] : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(todosShown ? ['todos' as const] : []), ...(codingRulesEnabled && rulesSummary.visible ? ['rules' as const] : []), ...(wire && task.conversationId ? ['wire' as const] : [])]
   const tab = tabs.includes(wanted) ? wanted : (tabs[0] ?? 'changes')
   const [refreshCount, setRefreshCount] = useState(0)
   const [gitMaximized, setGitMaximized] = useState(false)
@@ -120,9 +125,13 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
       helperAwaiting={helper?.chat?.turn === 'awaiting'}
       fileCount={fileCount}
       todoCount={openTodoCount(todos)}
+      ruleCount={rulesSummary.appliedCount}
       sourceCount={sourceUpdates?.pending}
       sourceUnread={sourceUpdates?.unread}
-      onRefresh={() => setRefreshCount((count) => count + 1)}
+      onRefresh={() => {
+        setRefreshCount((count) => count + 1)
+        if (codingRulesEnabled && conversationId) refreshConversationRuleSnapshots(conversationId)
+      }}
       onClose={() => setInspectorOpen(false)}
     >
       <DiffCommentConversation.Provider value={task.conversationId}>
@@ -134,6 +143,8 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
           <SquadWorkPanel runs={squadRuns} onConversation={(id) => onMemberConversation?.(id)} />
         ) : tab === 'todos' && task.conversationId ? (
           <TodoPanel conversationId={task.conversationId} />
+        ) : tab === 'rules' && parent ? (
+          <RulesInspector conversation={parent} />
         ) : tab === 'wire' && task.conversationId ? (
           <WireLogView conversationId={task.conversationId} />
         ) : tab === 'source' ? (

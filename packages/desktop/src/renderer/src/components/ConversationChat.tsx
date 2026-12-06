@@ -18,7 +18,10 @@ import { ChatDisclosureScope, ChatFindExpansion, setOpened, useDisclosure } from
 import { isCompaction, noticeSummary, readableNotice } from '../chat-notices'
 import { parseQuotes, withoutQuoteMarkers } from '../chat-quotes'
 import { formatTokens, isSubagent, thoughtFor, workedFor } from '../chat-tools'
-import { clearChatTodoReveal, perform, useCore } from '../core-store'
+import { clearChatTodoReveal, perform, showConversationRules, showTaskRules, useCodingRulesEnabled, useConversationRuleSnapshots, useCore } from '../core-store'
+import { stageSnapshotForDivider } from '../coding-rules-presentation'
+import { ChatStageRulesRow } from './ChatStageRulesRow'
+import type { StageRuleSnapshot } from '@antumi/protocol'
 import { findTodoChatTool } from '../todo-chat-locate'
 import { SourceTaskDraftButton, useSourceRepair } from './SourceTaskDraftButton'
 import { shownAccountName } from '../agent-accounts'
@@ -105,6 +108,9 @@ function MessageTime({ at }: { at: number }) {
   return <time className="chat-message-time" dateTime={new Date(at).toISOString()} title={dayAndTime(at)}>{messageTime(at)}</time>
 }
 
+// Each visible stage divider's frozen coding-rules snapshot (null when coding rules are disabled).
+const StageRules = createContext<{ byStage: (stageId: string) => StageRuleSnapshot | null; openInspector: () => void } | null>(null)
+
 // A task's chat says where each stage ran: only planning beside the projects, or in its worktrees;
 // and, once the task was redone, which go at it the stage belongs to.
 function StageDivider({ conversationId, stage, task }: { conversationId: string; stage: ConversationStage; task: boolean }) {
@@ -112,9 +118,16 @@ function StageDivider({ conversationId, stage, task }: { conversationId: string;
     const taskId = s.conversations[conversationId]?.taskId
     return taskId ? s.tasks[taskId]?.attempts : undefined
   })
+  const stageRules = useContext(StageRules)
+  const snapshot = stageRules ? stageRules.byStage(stage.id) : null
   const where = stage.planOnly ? t('ConversationChat.readOnlyPlanning') : task ? t('ConversationChat.runningInWorktree') : ''
   const attempt = attempts && attempts.length > 0 ? t('ConversationChat.attempt', { value1: 1 + attempts.filter((each) => each.at <= stage.startedAt).length }) : ''
-  return <div className="chat-stage">{agentLabel(stage.agent)} · {chatDayAndTime(stage.startedAt)}{where}{attempt}</div>
+  return (
+    <>
+      <div className="chat-stage">{agentLabel(stage.agent)} · {chatDayAndTime(stage.startedAt)}{where}{attempt}</div>
+      {snapshot && stageRules && <ChatStageRulesRow snapshot={snapshot} onOpenInspector={stageRules.openInspector} />}
+    </>
+  )
 }
 
 // How long each finished thought took, by item key.
@@ -1129,6 +1142,16 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     state?.permissionMode ?? conversation.chatOptions?.permissionMode ?? null)
   const repairActions = repair ? <SourceTaskDraftButton key={id} id={id} repair={repair} /> : null
   const fileScope = useMemo(() => ({ conversationId: id, inspector: shown.inspector, roots }), [id, shown.inspector, roots, getLocale()])
+  const codingRulesEnabled = useCodingRulesEnabled()
+  const ruleSnapshots = useConversationRuleSnapshots(codingRulesEnabled ? id : null)
+  const stageRules = useMemo(() => {
+    if (!codingRulesEnabled || !ruleSnapshots || ruleSnapshots.stages.length === 0) return null
+    const openInspector = shown.inspector === 'task' ? showTaskRules : showConversationRules
+    return {
+      byStage: (stageId: string) => stageSnapshotForDivider(stageId, stages, ruleSnapshots.stages, redoneAt),
+      openInspector
+    }
+  }, [codingRulesEnabled, ruleSnapshots, stages, redoneAt, shown.inspector])
   const contextMenu = useChatContextMenu(list, fileScope)
   const stopBackground = useCallback(async (tool: { id: string }) => (await perform((rpc) => rpc.call('conversations.stopBackground', { id, itemId: tool.id }))) !== null, [id])
   return (
@@ -1155,6 +1178,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <Folds.Provider value={folds}>
     <TodoHistory.Provider value={todoHistory}>
     <JumpToEntry.Provider value={jumpTo}>
+    <StageRules.Provider value={stageRules}>
     <div className="chat-view" data-variant={variant} data-conversation-id={id} ref={view} data-searching={find.searching || undefined} data-width={width} {...typeface}>
       {variant !== 'compact' && <ChatFind key={id} state={find} scope={view} container={list} onOpen={findOpened} hasOlder={Boolean(page?.before)} loadOlder={loadOlder} />}
       <div
@@ -1236,6 +1260,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
       />}
       {contextMenu.menu}
     </div>
+    </StageRules.Provider>
     </JumpToEntry.Provider>
     </TodoHistory.Provider>
     </Folds.Provider>

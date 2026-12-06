@@ -13,6 +13,7 @@ import {
   taskPrompt,
   todoToolName,
   MEMORY_NOTE_TOOL,
+  stripLeadingCodingRulesNote,
   untrustedSource,
   UNATTENDED_NOTE,
   UNATTENDED_WAITS_NOTE,
@@ -314,6 +315,12 @@ export function withoutStartNote(text: string): string {
   const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph.startsWith(COORDINATOR_PREFIX) || paragraph === READ_ONLY_NOTE || paragraph === STEP_PROGRESS_NOTE || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph)
   let rest = text
   for (;;) {
+    // Platform coding rules span multiple paragraphs inside <antumi_rules>...</antumi_rules>.
+    const stripped = stripLeadingCodingRulesNote(rest)
+    if (stripped !== rest) {
+      rest = stripped
+      continue
+    }
     const end = rest.indexOf('\n\n')
     if (end < 0) return rest
     const paragraph = rest.slice(0, end)

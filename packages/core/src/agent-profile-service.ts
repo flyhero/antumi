@@ -121,7 +121,13 @@ export class AgentProfileService {
     const channels = allowsChannels(fields)
     const existing = id ? this.store.find(id) : null
     const coordinator = savedCoordinator(existing, fields)
-    const permitted = { ...fields, ...savedPermissions(existing, fields), ...(coordinator === undefined ? {} : { coordinator }) }
+    const inheritCodingRules = fields.inheritCodingRules !== undefined ? fields.inheritCodingRules : existing?.inheritCodingRules
+    const permitted = {
+      ...fields,
+      ...savedPermissions(existing, fields),
+      ...(coordinator === undefined ? {} : { coordinator }),
+      ...(inheritCodingRules === undefined ? {} : { inheritCodingRules })
+    }
     // As it will be saved, on each connection as that is set.
     const unfit = channels ? checkChannelConnections(permitted, id ? this.connections(id) : []) : null
     if (unfit) throw new Rejection(unfit, `${agentDescriptor(fields.agent).label} 不能接入聊天平台`)

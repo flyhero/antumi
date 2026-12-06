@@ -2393,6 +2393,9 @@ describe('OpenCode over ACP', () => {
     expect(
       parseGoalVerdict('{"a":{"verdict":"blocked","reason":"stop"},"a":1}\n{"verdict":"done","reason":"slipped"}')
     ).toBeNull()
+    expect(
+      parseGoalVerdict('{"a":0,"a":{"verdict":"blocked","reason":"stop"},"a":1}\n{"verdict":"done","reason":"slipped"}')
+    ).toBeNull()
     expect(parseGoalVerdict('{"a":{"verdict":"done","reason":"dup"},"a":1}')).toBeNull()
     expect(parseGoalVerdict('{"verdict":"done","reason":"clean"}')).toEqual({ verdict: 'done', reason: 'clean' })
 

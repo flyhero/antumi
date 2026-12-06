@@ -335,6 +335,7 @@ function findBalancedJsonContainerEnd(text: string, openIndex: number): number {
 
 function inspectRawJsonKeysAndVerdicts(slice: string): { hasDuplicateKeys: boolean; rawVerdictKeyCount: number } {
   const scopes: Array<{ kind: 'object'; keys: Set<string>; expectingKey: boolean } | { kind: 'array' }> = []
+  let hasDuplicateKeys = false
   let rawVerdictKeyCount = 0
   let i = 0
   while (i < slice.length) {
@@ -395,17 +396,17 @@ function inspectRawJsonKeysAndVerdicts(slice: string): { hasDuplicateKeys: boole
         try {
           const decodedKey = String(JSON.parse(slice.slice(strStart, strEnd + 1)))
           if (decodedKey === 'verdict') rawVerdictKeyCount++
-          if (top.keys.has(decodedKey)) return { hasDuplicateKeys: true, rawVerdictKeyCount }
-          top.keys.add(decodedKey)
+          if (top.keys.has(decodedKey)) hasDuplicateKeys = true
+          else top.keys.add(decodedKey)
         } catch {
-          return { hasDuplicateKeys: true, rawVerdictKeyCount }
+          hasDuplicateKeys = true
         }
       }
       continue
     }
     i++
   }
-  return { hasDuplicateKeys: false, rawVerdictKeyCount }
+  return { hasDuplicateKeys, rawVerdictKeyCount }
 }
 
 function countVerdictObjectsInValue(value: unknown): number {

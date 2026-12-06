@@ -66,6 +66,8 @@ const GoalMeta = z.object({
     'start',
     'resume',
     'control',
+    'disallowed-model',
+    'review-create-wedged',
     'round-steer',
     'defer-image-steer',
     'defer-command-steer',
@@ -73,7 +75,8 @@ const GoalMeta = z.object({
     'native-slash',
     'max-rounds-plain'
   ]),
-  requestId: z.string().min(1).optional()
+  requestId: z.string().min(1).optional(),
+  objective: z.string().max(MAX_GOAL_OBJECTIVE).optional()
 })
 
 const ForkSessionIdOnly = z.looseObject({
@@ -87,6 +90,10 @@ const ConfigResponse = z.looseObject({
 })
 const TextChunk = z.looseObject({
   sessionUpdate: z.literal('agent_message_chunk'),
+  content: z.looseObject({ type: z.literal('text'), text: z.string().optional() }).optional()
+})
+const ThoughtChunk = z.looseObject({
+  sessionUpdate: z.literal('agent_thought_chunk'),
   content: z.looseObject({ type: z.literal('text'), text: z.string().optional() }).optional()
 })
 const UsageUpdate = z.looseObject({
@@ -109,7 +116,7 @@ const OpenCodeDriverStateSchema = z.union([
 ])
 
 function isCompactSlashCommand(text: string, literal: boolean): boolean {
-  return !literal && /^\/compact(?:\s|$)/i.test(text.trim())
+  return !literal && /^\/compact(?:\s|$)/.test(text.trim())
 }
 
 type GoalStep =
@@ -168,6 +175,7 @@ export class OpenCodeAcp extends AcpDriver {
   private pendingControl: ControlOutcome | null = null
   private roundUsedTools = false
   private currentPromptIsNativeSlash = false
+  private currentPromptIsCompactSlash = false
   private preserveStallsNextReview = false
   private forkDeleteUnsupported = false
   private readonly failedDeleteForkIds = new Set<string>()
@@ -175,6 +183,8 @@ export class OpenCodeAcp extends AcpDriver {
   private readonly cleanupForks = new Map<string, { forkSessionId: string; attempts: number; sentAt: number | null; enqueuedAt: number | null }>()
   private readonly pendingReviewCreates = new Map<string, { sentAt: number | null; turnRef: string | null }>()
   private readonly timedOutReviewCreates = new Set<string>()
+  private readonly retiredTimedOutReviewCreates = new Set<string>()
+  private consecutiveUnansweredReviewCreates = 0
   private readonly timedOutDeletes = new Map<string, string>()
   private readonly abandonedJudges = new Map<string, { forkSessionId: string; turnRef: string | null; cleanupSettledAt: number | null }>()
   private readonly forkCosts = new Map<string, { turnRef: string | null; accountedUsd: number }>()
@@ -590,6 +600,26 @@ export class OpenCodeAcp extends AcpDriver {
         }
         if (images.length && !this.supportsImageInput()) throw new Rejection('chat-images-unsupported', '此 OpenCode CLI 不支持图片输入')
         const promptId = this.promptRequestId()
+        if (this.hasDisallowedProviderModel()) {
+          return {
+            wire: rpc(promptId, 'authenticate', { methodId: 'opencode-login' }),
+            logged: rpc(promptId, 'session/prompt', {
+              sessionId: this.sessionId,
+              prompt: [{ type: 'text', text }],
+              _meta: { [OPENCODE_GOAL_META]: { kind: 'disallowed-model' } }
+            })
+          }
+        }
+        if (this.consecutiveUnansweredReviewCreates >= 2) {
+          return {
+            wire: rpc(promptId, 'authenticate', { methodId: 'opencode-login' }),
+            logged: rpc(promptId, 'session/prompt', {
+              sessionId: this.sessionId,
+              prompt: [{ type: 'text', text }],
+              _meta: { [OPENCODE_GOAL_META]: { kind: 'review-create-wedged' } }
+            })
+          }
+        }
         const turnTag = `${this.currentStageId}:${promptId}`
         const header = buildGoalContinuationPrompt(this.goal.objective, [
           'Address the user message below while continuing toward the goal.',
@@ -619,6 +649,38 @@ export class OpenCodeAcp extends AcpDriver {
 
     const promptId = this.promptRequestId()
     const turnTag = `${this.currentStageId}:${promptId}`
+    if (command.kind === 'start' || (command.kind === 'resume' && this.goal?.status === 'paused')) {
+      if (this.hasDisallowedProviderModel()) {
+        return {
+          wire: rpc(promptId, 'authenticate', { methodId: 'opencode-login' }),
+          logged: rpc(promptId, 'session/prompt', {
+            sessionId: this.sessionId,
+            prompt: [{ type: 'text', text }],
+            _meta: {
+              [OPENCODE_GOAL_META]: {
+                kind: 'disallowed-model',
+                ...(command.kind === 'start' ? { objective: command.objective } : {})
+              }
+            }
+          })
+        }
+      }
+      if (this.consecutiveUnansweredReviewCreates >= 2) {
+        return {
+          wire: rpc(promptId, 'authenticate', { methodId: 'opencode-login' }),
+          logged: rpc(promptId, 'session/prompt', {
+            sessionId: this.sessionId,
+            prompt: [{ type: 'text', text }],
+            _meta: {
+              [OPENCODE_GOAL_META]: {
+                kind: 'review-create-wedged',
+                ...(command.kind === 'start' ? { objective: command.objective } : {})
+              }
+            }
+          })
+        }
+      }
+    }
     if (command.kind === 'start') {
       const wire = this.composeExpandedPromptWire(promptId, buildGoalKickoffPrompt(command.objective, turnTag), images)
       const logged = rpc(promptId, 'session/prompt', {
@@ -765,6 +827,7 @@ export class OpenCodeAcp extends AcpDriver {
     const cancelledSession = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
     if (cancelledSession && this.sessionId && cancelledSession !== this.sessionId) return
     this.currentPromptIsNativeSlash = false
+    this.currentPromptIsCompactSlash = false
     this.preserveStallsNextReview = false
     if (this.goal?.status === 'active') {
       this.goal = { ...this.goal, status: 'paused', reason: '用户已停止执行' }
@@ -814,11 +877,68 @@ export class OpenCodeAcp extends AcpDriver {
       }
       return
     }
+    if (meta.kind === 'disallowed-model') {
+      this.deletePlacement(ref)
+      this.goalStep = null
+      this.currentPromptIsNativeSlash = false
+      this.currentPromptIsCompactSlash = false
+      this.preserveStallsNextReview = false
+      const reason = '当前会话模型不在所选服务商允许列表中'
+      if (meta.objective) {
+        this.goal = {
+          id: `goal:${ref}`,
+          objective: meta.objective,
+          status: 'paused',
+          rounds: 0,
+          maxRounds: MAX_GOAL_ROUNDS,
+          stalls: 0,
+          reason
+        }
+      } else if (this.goal) {
+        this.goal = { ...this.goal, status: 'paused', reason }
+      }
+      this.clearGoalActivity()
+      this.pendingControl = {
+        state: 'failed',
+        reply: null,
+        error: '当前会话模型不在所选服务商允许列表中，请先切换回允许的模型后再执行 /goal'
+      }
+      return
+    }
+    if (meta.kind === 'review-create-wedged') {
+      this.deletePlacement(ref)
+      this.goalStep = null
+      this.currentPromptIsNativeSlash = false
+      this.currentPromptIsCompactSlash = false
+      this.preserveStallsNextReview = false
+      const reason = '审查会话创建连续超时无响应'
+      if (meta.objective) {
+        this.goal = {
+          id: `goal:${ref}`,
+          objective: meta.objective,
+          status: 'paused',
+          rounds: 0,
+          maxRounds: MAX_GOAL_ROUNDS,
+          stalls: 0,
+          reason
+        }
+      } else if (this.goal) {
+        this.goal = { ...this.goal, status: 'paused', reason }
+      }
+      this.clearGoalActivity()
+      this.pendingControl = {
+        state: 'failed',
+        reply: null,
+        error: '审查会话创建连续超时无响应，为避免重复消耗模型调用，请先停止或重开当前会话后再执行 /goal'
+      }
+      return
+    }
     if (meta.kind === 'native-slash') {
       this.goalStep = null
       this.pendingControl = null
       this.currentPromptIsNativeSlash = true
-      this.preserveStallsNextReview = true
+      this.currentPromptIsCompactSlash = isCompactSlashCommand(text, literal)
+      this.preserveStallsNextReview = this.currentPromptIsCompactSlash
       this.roundUsedTools = true
       return
     }
@@ -846,10 +966,12 @@ export class OpenCodeAcp extends AcpDriver {
     this.goalStep = null
     this.pendingControl = null
     this.currentPromptIsNativeSlash = false
+    this.currentPromptIsCompactSlash = false
     this.preserveStallsNextReview = false
 
     if (meta.kind === 'start' && command.kind === 'start') {
       this.retryTransientFailedDeletes(at)
+      this.retireTimedOutReviewCreates()
       this.setPlacementExpandedText(ref, buildGoalKickoffPrompt(command.objective, meta.requestId))
       this.markStartNoted()
       this.goal = {
@@ -867,6 +989,7 @@ export class OpenCodeAcp extends AcpDriver {
 
     if (meta.kind === 'resume' && command.kind === 'resume' && this.goal?.status === 'paused') {
       this.retryTransientFailedDeletes(at)
+      this.retireTimedOutReviewCreates()
       this.setPlacementExpandedText(ref, buildGoalResumePrompt(this.goal.objective, meta.requestId))
       this.markStartNoted()
       this.goal = {
@@ -956,10 +1079,33 @@ export class OpenCodeAcp extends AcpDriver {
     }
 
     if (meta?.kind === 'round-steer' && this.goalStep !== null && this.goalStep.phase !== 'continue') {
-      this.retireActiveReviewFork(at)
       const nativeSlash = isNativeOpenCodeSlashCommand(text, literal)
+      if ((command?.kind === 'start' || (!nativeSlash && this.goal?.status === 'active')) && this.hasDisallowedProviderModel()) {
+        this.deletePlacement(ref)
+        this.retireActiveReviewFork(at)
+        const reason = '当前会话模型不在所选服务商允许列表中'
+        if (command?.kind === 'start') {
+          this.goal = {
+            id: `goal:${ref}`,
+            objective: command.objective,
+            status: 'paused',
+            rounds: 0,
+            maxRounds: MAX_GOAL_ROUNDS,
+            stalls: 0,
+            reason
+          }
+        } else if (this.goal) {
+          this.goal = { ...this.goal, status: 'paused', reason }
+        }
+        this.clearGoalActivity()
+        this.items.notice('warning', '目标已暂停：当前会话模型不在所选服务商允许列表中，请切换回允许的模型后发送 /goal resume 继续', at)
+        this.finishOpenTurn('completed', null, at)
+        return
+      }
+      this.retireActiveReviewFork(at)
       let promptText = text
       if (command?.kind === 'start') {
+        this.retireTimedOutReviewCreates()
         this.goal = {
           id: `goal:${ref}`,
           objective: command.objective,
@@ -969,6 +1115,7 @@ export class OpenCodeAcp extends AcpDriver {
           stalls: 0
         }
         this.currentPromptIsNativeSlash = false
+        this.currentPromptIsCompactSlash = false
         this.preserveStallsNextReview = false
         this.roundUsedTools = false
         promptText = buildGoalKickoffPrompt(command.objective, meta.requestId)
@@ -976,11 +1123,13 @@ export class OpenCodeAcp extends AcpDriver {
       } else if (nativeSlash) {
         // Native OpenCode slash commands and skills (/compact, /init, custom commands) must start at byte 0 to execute as commands.
         this.currentPromptIsNativeSlash = true
-        this.preserveStallsNextReview = true
+        this.currentPromptIsCompactSlash = isCompactSlashCommand(text, literal)
+        this.preserveStallsNextReview = this.currentPromptIsCompactSlash
         this.roundUsedTools = true
         promptText = text
       } else if (this.goal?.status === 'active') {
         this.currentPromptIsNativeSlash = false
+        this.currentPromptIsCompactSlash = false
         this.preserveStallsNextReview = false
         this.roundUsedTools = false
         const header = buildGoalContinuationPrompt(this.goal.objective, [
@@ -1080,6 +1229,11 @@ export class OpenCodeAcp extends AcpDriver {
       if (chunk.success && chunk.data.content?.text) {
         this.goalStep.lastActivityAt = at
         this.goalStep.text += chunk.data.content.text
+      } else {
+        const thought = ThoughtChunk.safeParse(update)
+        if (thought.success && thought.data.content?.text) {
+          this.goalStep.lastActivityAt = at
+        }
       }
     }
   }
@@ -1188,7 +1342,7 @@ export class OpenCodeAcp extends AcpDriver {
         }
       }
       const output = baseOut ? clipMiddle(baseOut, 12_000) : (prevTool?.output ?? '')
-      const extraMeta = extraRaw ? clipMiddle(extraRaw, 4_000) : (prevTool?.extraMeta ?? '')
+      const extraMeta = this.mergeExtraMetaStrings(prevTool?.extraMeta, extraRaw) ?? ''
       const diffs = diffsFromContent.length > 0 ? diffsFromContent : (prevTool?.diffs ?? [])
 
       const toolState: ReplayToolState = { name, title, status: normalizedStatus, exitCode, input, output, extraMeta, diffs }
@@ -1251,6 +1405,7 @@ export class OpenCodeAcp extends AcpDriver {
     this.goalStep = null
     this.pendingControl = null
     this.currentPromptIsNativeSlash = false
+    this.currentPromptIsCompactSlash = false
     this.preserveStallsNextReview = false
     if (this.goal?.status === 'active' && (state !== 'completed' || error !== null)) {
       this.goal = {
@@ -1276,7 +1431,9 @@ export class OpenCodeAcp extends AcpDriver {
     }
 
     const wasNativeSlash = this.currentPromptIsNativeSlash
+    const wasCompactSlash = this.currentPromptIsCompactSlash
     this.currentPromptIsNativeSlash = false
+    this.currentPromptIsCompactSlash = false
 
     if (!this.goal) {
       this.preserveStallsNextReview = false
@@ -1300,6 +1457,17 @@ export class OpenCodeAcp extends AcpDriver {
     if (this.goal.status !== 'active') {
       this.preserveStallsNextReview = false
       this.clearGoalActivity()
+      return false
+    }
+
+    // OpenCode ACP admits non-/compact custom slash commands via session.command and may return end_turn
+    // while the command's model turn is still queued or running; pause cleanly instead of judging prematurely.
+    if (wasNativeSlash && !wasCompactSlash) {
+      this.preserveStallsNextReview = false
+      const reason = '已提交斜杠命令，等待命令执行完毕'
+      this.goal = { ...this.goal, status: 'paused', reason }
+      this.clearGoalActivity()
+      this.items.notice('info', '已提交斜杠命令，目标已暂停以避免在命令执行完成前提前裁决；待命令完成后可发送 /goal resume 继续', at)
       return false
     }
 
@@ -1415,7 +1583,8 @@ export class OpenCodeAcp extends AcpDriver {
     const step = this.goalStep
     if (id.startsWith(`${INTERNAL_PREFIX}fork-`)) {
       this.pendingReviewCreates.delete(id)
-      const timedOut = this.timedOutReviewCreates.delete(id)
+      const timedOut = this.timedOutReviewCreates.delete(id) || this.retiredTimedOutReviewCreates.delete(id)
+      this.consecutiveUnansweredReviewCreates = 0
       // Extract sessionId independently of configOptions so malformed or late timed-out fork payloads are still deleted.
       const forkSessionId = !frame.error ? ForkSessionIdOnly.safeParse(frame.result ?? {}).data?.sessionId : undefined
       if (forkSessionId) {
@@ -1834,7 +2003,7 @@ export class OpenCodeAcp extends AcpDriver {
       : (rawMeta?.output?.trim() || rawMeta?.metadata?.output?.trim() || rawMeta?.error?.trim() || '')
     const extraRaw = this.extractExtraRawOutputFields(rawOutput)
     const rawText = primaryOut ? clipMiddle(primaryOut, 8_000) : prev?.rawText
-    const extraMeta = extraRaw ? clipMiddle(extraRaw, 4_000) : prev?.extraMeta
+    const extraMeta = this.mergeExtraMetaStrings(prev?.extraMeta, extraRaw)
     if (!rawText && !extraMeta) return
     if (!this.liveToolSupplemental.has(itemKey)) {
       while (this.liveToolSupplemental.size >= MAX_LIVE_TOOL_SUPPLEMENTAL) {
@@ -1851,6 +2020,49 @@ export class OpenCodeAcp extends AcpDriver {
 
   private nextInternalId(kind: string): string {
     return `${INTERNAL_PREFIX}${kind}-${++this.goalSeq}`
+  }
+
+  private activeMainModel(): string | null {
+    return this.currentOption('model') ?? this.mainRawConfigValue('model')
+  }
+
+  private hasDisallowedProviderModel(): boolean {
+    if (!this.stageOptions.providerModels) return false
+    const activeModel = this.activeMainModel()
+    return !activeModel || !this.isModelAllowedByProvider(activeModel)
+  }
+
+  private mergeExtraMetaStrings(previous: string | undefined, next: string): string | undefined {
+    if (!next) return previous
+    if (!previous) return clipMiddle(next, 4_000)
+    try {
+      const prevParsed: unknown = JSON.parse(previous)
+      const nextParsed: unknown = JSON.parse(next)
+      if (
+        prevParsed &&
+        nextParsed &&
+        typeof prevParsed === 'object' &&
+        typeof nextParsed === 'object' &&
+        !Array.isArray(prevParsed) &&
+        !Array.isArray(nextParsed)
+      ) {
+        const merged: Record<string, unknown> = { ...prevParsed, ...nextParsed }
+        const prevMeta = Reflect.get(prevParsed, 'metadata')
+        const nextMeta = Reflect.get(nextParsed, 'metadata')
+        if (
+          prevMeta &&
+          nextMeta &&
+          typeof prevMeta === 'object' &&
+          typeof nextMeta === 'object' &&
+          !Array.isArray(prevMeta) &&
+          !Array.isArray(nextMeta)
+        ) {
+          merged.metadata = { ...prevMeta, ...nextMeta }
+        }
+        return clipMiddle(JSON.stringify(merged), 4_000)
+      }
+    } catch { /* Fall back to latest clipped string when previous was middle-clipped. */ }
+    return clipMiddle(next, 4_000)
   }
 
   private isModelAllowedByProvider(modelId: string): boolean {
@@ -1921,6 +2133,19 @@ export class OpenCodeAcp extends AcpDriver {
       this.dropInternalRequest(oldest)
     }
     this.timedOutReviewCreates.add(requestId)
+  }
+
+  private retireTimedOutReviewCreates(): void {
+    for (const requestId of this.timedOutReviewCreates) {
+      while (this.retiredTimedOutReviewCreates.size >= MAX_PENDING_CLEANUPS) {
+        const oldest = this.retiredTimedOutReviewCreates.values().next().value
+        if (!oldest) break
+        this.retiredTimedOutReviewCreates.delete(oldest)
+        this.dropInternalRequest(oldest)
+      }
+      this.retiredTimedOutReviewCreates.add(requestId)
+    }
+    this.timedOutReviewCreates.clear()
   }
 
   private markAbandonedJudgeCleanupSettled(forkSessionId: string, at: number): void {
@@ -2133,6 +2358,7 @@ export class OpenCodeAcp extends AcpDriver {
         this.pendingReviewCreates.delete(requestId)
         // Keep requestId in AcpDriver.requests so a late session/new response can still extract sessionId and delete it.
         this.rememberTimedOutReviewCreate(requestId)
+        this.consecutiveUnansweredReviewCreates++
         if (
           this.goalStep?.phase === 'fork' &&
           this.goalStep.requestId === requestId &&

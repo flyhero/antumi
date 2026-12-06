@@ -28,6 +28,43 @@ const providerName = (provider: Pick<ProviderLaunch, 'providerId'>) => `antumi-$
 export const opencodeProviderModels = (provider: Pick<ProviderLaunch, 'providerId' | 'models' | 'defaultModel'>) =>
   providerChatModels(provider, (model) => `${providerName(provider)}/${model.id}`)
 
+function modelVariantOptions(
+  wire: ProviderLaunch['endpoint']['wire'],
+  modelId: string,
+  outputLimit: number,
+  effort: string
+): Record<string, unknown> {
+  if (wire === 'anthropic') {
+    if (effort === 'none') return { thinking: { type: 'disabled' } }
+    const familyFirst = /(?:claude-)?(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[.-](\d+))?/i.exec(modelId)
+    const versionFirst = /claude-(\d+)(?:[.-](\d+))?-(opus|sonnet|haiku|fable|mythos)/i.exec(modelId)
+    const family = (familyFirst?.[1] ?? versionFirst?.[3])?.toLowerCase()
+    const major = Number(familyFirst?.[2] ?? versionFirst?.[1])
+    const minor = Number(familyFirst?.[3] ?? versionFirst?.[2] ?? 0)
+    const manual = (major === 3 && minor === 7) || (major === 4 && minor < 6)
+    const opus45 = family === 'opus' && major === 4 && minor === 5
+    if (manual) {
+      const budgetTokens = Math.max(1024, Math.min(16_000, outputLimit - 1))
+      return {
+        thinking: { type: 'enabled', budgetTokens },
+        ...(opus45 ? { effort } : {})
+      }
+    }
+    return {
+      thinking: { type: 'adaptive', display: 'summarized' },
+      effort
+    }
+  }
+  if (wire === 'openai-responses') {
+    return {
+      reasoningEffort: effort,
+      reasoningSummary: 'auto',
+      include: ['reasoning.encrypted_content']
+    }
+  }
+  return { reasoningEffort: effort }
+}
+
 // A provider entry in OpenCode's config, through the AI SDK package for its wire. The key is a
 // reference OpenCode fills from the environment, so the config text holds none. Its Anthropic
 // package sends the key as x-api-key; a provider that takes a bearer token gets that header too.
@@ -46,13 +83,23 @@ function opencodeProvider(provider: ProviderLaunch): Record<string, unknown> {
         ? { headers: { ...provider.headers, ...(anthropic && endpoint.anthropic?.auth === 'auth_token' ? { authorization: `Bearer ${key}` } : {}) } }
         : {})
     },
-    models: Object.fromEntries(provider.models.map((model) => [model.id, {
-      name: model.label ?? model.id,
-      // OpenCode takes a limit only with both halves; an output not known is what pi and dsh assume.
-      ...(model.contextWindow !== null ? { limit: { context: model.contextWindow, output: model.maxOutput ?? Math.min(DEFAULT_OUTPUT, model.contextWindow) } } : {}),
-      ...(model.efforts.length ? { reasoning: true } : {}),
-      ...(model.images ? { modalities: { input: ['text', 'image'], output: ['text'] } } : {})
-    }]))
+    models: Object.fromEntries(provider.models.map((model) => {
+      const outputLimit = model.maxOutput ?? Math.min(DEFAULT_OUTPUT, model.contextWindow ?? DEFAULT_OUTPUT)
+      const namedEfforts = [...new Set(model.efforts.map((effort) => effort.trim()).filter((effort) => effort && effort !== 'default'))]
+      return [model.id, {
+        name: model.label ?? model.id,
+        // OpenCode takes a limit only with both halves; an output not known is what pi and dsh assume.
+        ...(model.contextWindow !== null ? { limit: { context: model.contextWindow, output: outputLimit } } : {}),
+        ...(model.efforts.length ? { reasoning: true } : {}),
+        ...(namedEfforts.length ? {
+          variants: Object.fromEntries(namedEfforts.map((effort) => [
+            effort,
+            modelVariantOptions(endpoint.wire, model.id, outputLimit, effort)
+          ]))
+        } : {}),
+        ...(model.images ? { modalities: { input: ['text', 'image'], output: ['text'] } } : {})
+      }]
+    }))
   }
 }
 

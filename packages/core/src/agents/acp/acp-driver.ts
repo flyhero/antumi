@@ -244,6 +244,7 @@ export class AcpDriver implements ChatDriver {
   private sessionCost: number | null = null
   private turnCost: number | null = null
   private turnCostReported = false
+  private turnCostAnchoredMidTurn = false
   // The mode Antumi's extension holds (AcpDialect.modeCommand); null until the session opens.
   private held: ChatPermissionMode | null = null
   // Mode commands sent and not yet answered, and the reply plan each carries out, if any.
@@ -745,6 +746,7 @@ export class AcpDriver implements ChatDriver {
         this.turn = { id: keyOf(frame.id), ref: eventRef, began: at, text: '', block: null, blocks: 0, ...(this.dialect.replyPlan && this.held === 'plan' ? { plan: true } : {}) }
         this.turnCost = this.sessionCost
         this.turnCostReported = false
+        this.turnCostAnchoredMidTurn = false
         this.items.put({ id: `u:${eventRef}`, kind: 'user', text, images: [...images] }, at)
         this.messages.push({ role: 'user', text: messageText(text, images), eventKey: `chat:${eventRef}:user`, complete: false })
         this.place(eventRef, text)
@@ -1266,6 +1268,10 @@ export class AcpDriver implements ChatDriver {
       if (usage.success) this.state.setContext({ used: usage.data.used, window: usage.data.size })
       const cost = SessionCost.safeParse(update).data?.cost
       if (cost?.currency === 'USD') {
+        if (this.turn && this.turnCost === null) {
+          this.turnCost = cost.amount
+          this.turnCostAnchoredMidTurn = true
+        }
         this.sessionCost = cost.amount
         if (this.turn) this.turnCostReported = true
       }
@@ -1662,7 +1668,12 @@ export class AcpDriver implements ChatDriver {
 
   private reportedMetering(result: unknown): Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> {
     const tokens = mergeTurnTokens(this.turn?.usage, this.responseTokens(result))
-    const mainCostUsd = this.turnCostReported && this.sessionCost !== null && this.turnCost !== null ? Math.max(0, this.sessionCost - this.turnCost) : null
+    const rawDelta = this.turnCostReported && this.sessionCost !== null && this.turnCost !== null
+      ? Math.max(0, this.sessionCost - this.turnCost)
+      : null
+    const mainCostUsd = rawDelta !== null && (!this.turnCostAnchoredMidTurn || rawDelta > 0)
+      ? rawDelta
+      : null
     const extraCostUsd = this.turn?.extraCostUsd ?? null
     const model = this.config.find((entry) => entry.category === 'model')?.currentValue ?? null
     if (this.turn) {

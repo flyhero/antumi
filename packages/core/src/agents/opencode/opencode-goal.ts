@@ -333,8 +333,9 @@ function findBalancedJsonContainerEnd(text: string, openIndex: number): number {
   return -1
 }
 
-function hasDuplicateKeysInRawJson(slice: string): boolean {
+function inspectRawJsonKeysAndVerdicts(slice: string): { hasDuplicateKeys: boolean; rawVerdictKeyCount: number } {
   const scopes: Array<{ kind: 'object'; keys: Set<string>; expectingKey: boolean } | { kind: 'array' }> = []
+  let rawVerdictKeyCount = 0
   let i = 0
   while (i < slice.length) {
     const ch = slice[i]!
@@ -386,24 +387,25 @@ function hasDuplicateKeysInRawJson(slice: string): boolean {
         }
         i++
       }
-      if (i >= slice.length) return true
+      if (i >= slice.length) return { hasDuplicateKeys: true, rawVerdictKeyCount }
       const strEnd = i
       i++
       const top = scopes.at(-1)
       if (top?.kind === 'object' && top.expectingKey) {
         try {
           const decodedKey = String(JSON.parse(slice.slice(strStart, strEnd + 1)))
-          if (top.keys.has(decodedKey)) return true
+          if (decodedKey === 'verdict') rawVerdictKeyCount++
+          if (top.keys.has(decodedKey)) return { hasDuplicateKeys: true, rawVerdictKeyCount }
           top.keys.add(decodedKey)
         } catch {
-          return true
+          return { hasDuplicateKeys: true, rawVerdictKeyCount }
         }
       }
       continue
     }
     i++
   }
-  return false
+  return { hasDuplicateKeys: false, rawVerdictKeyCount }
 }
 
 function countVerdictObjectsInValue(value: unknown): number {
@@ -420,6 +422,15 @@ function countVerdictObjectsInValue(value: unknown): number {
   return total
 }
 
+function startsLikelyJsonContainer(text: string, openIndex: number): boolean {
+  const ch = text[openIndex]
+  const rest = text.slice(openIndex + 1).trimStart()
+  if (!rest) return false
+  if (ch === '{') return rest.startsWith('"') || rest.startsWith('}')
+  if (ch === '[') return /^[\{\["\d\-tfn\]]/.test(rest)
+  return false
+}
+
 export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
   if (!text.includes('verdict')) return null
   let verdictCandidateCount = 0
@@ -428,16 +439,23 @@ export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
     const ch = text[i]
     if (ch !== '{' && ch !== '[') continue
     const end = findBalancedJsonContainerEnd(text, i)
-    if (end === -1) continue
+    if (end === -1) {
+      if (startsLikelyJsonContainer(text, i) && /"verdict"\s*:/.test(text.slice(i))) {
+        return null
+      }
+      continue
+    }
     const slice = text.slice(i, end + 1)
     let parsedJson: unknown
     try {
       parsedJson = JSON.parse(slice)
     } catch {
+      if (/"verdict"\s*:/.test(slice)) return null
       continue
     }
+    const rawInspection = inspectRawJsonKeysAndVerdicts(slice)
     const verdictObjects = countVerdictObjectsInValue(parsedJson)
-    if (verdictObjects === 0) {
+    if (verdictObjects === 0 && rawInspection.rawVerdictKeyCount === 0) {
       i = end
       continue
     }
@@ -445,9 +463,10 @@ export function parseGoalVerdict(text: string): OpenCodeGoalVerdict | null {
       Array.isArray(parsedJson) ||
       typeof parsedJson !== 'object' ||
       parsedJson === null ||
+      rawInspection.hasDuplicateKeys ||
+      rawInspection.rawVerdictKeyCount !== 1 ||
       verdictObjects !== 1 ||
-      !Object.hasOwn(parsedJson, 'verdict') ||
-      hasDuplicateKeysInRawJson(slice)
+      !Object.hasOwn(parsedJson, 'verdict')
     ) {
       return null
     }

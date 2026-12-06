@@ -59,4 +59,92 @@ describe('OpenCode config Antumi adds', () => {
   it('points it at the skills bundle in the Agent Skills layout', () => {
     expect(JSON.parse(opencodeConfig({ skills: { dir: '/antumi/skills/bundles/abc' } })).skills).toEqual([path.join('/antumi/skills/bundles/abc', '.agents', 'skills')])
   })
+
+  it('emits custom and standard effort variants into OpenCode provider models across wire protocols', () => {
+    const compatConfig = JSON.parse(opencodeConfig({
+      provider: {
+        providerId: 'relay-compat',
+        endpoint: { baseUrl: 'https://api.example.com/v1', wire: 'openai-chat', anthropic: null },
+        headers: {},
+        apiKey: 'sk-test',
+        defaultModel: 'deepseek-r2',
+        smallModel: 'deepseek-r2',
+        models: [
+          {
+            id: 'deepseek-r2',
+            label: 'DeepSeek R2',
+            contextWindow: 128_000,
+            maxOutput: 16_384,
+            efforts: ['default', 'low', 'custom-deep'],
+            images: false
+          }
+        ]
+      }
+    }))
+    expect(compatConfig.provider['antumi-relay-compat'].models['deepseek-r2']).toMatchObject({
+      reasoning: true,
+      variants: {
+        low: { reasoningEffort: 'low' },
+        'custom-deep': { reasoningEffort: 'custom-deep' }
+      }
+    })
+
+    const responsesConfig = JSON.parse(opencodeConfig({
+      provider: {
+        providerId: 'relay-resp',
+        endpoint: { baseUrl: 'https://api.example.com/v1', wire: 'openai-responses', anthropic: null },
+        headers: {},
+        apiKey: 'sk-test',
+        defaultModel: 'gpt-custom',
+        smallModel: 'gpt-custom',
+        models: [
+          {
+            id: 'gpt-custom',
+            label: 'GPT Custom',
+            contextWindow: 200_000,
+            maxOutput: 32_000,
+            efforts: ['high', 'custom-deep'],
+            images: true
+          }
+        ]
+      }
+    }))
+    expect(responsesConfig.provider['antumi-relay-resp'].models['gpt-custom'].variants['custom-deep']).toEqual({
+      reasoningEffort: 'custom-deep',
+      reasoningSummary: 'auto',
+      include: ['reasoning.encrypted_content']
+    })
+
+    const anthropicConfig = JSON.parse(opencodeConfig({
+      provider: {
+        providerId: 'relay-anth',
+        endpoint: {
+          baseUrl: 'https://api.example.com',
+          wire: 'anthropic',
+          anthropic: { baseUrl: 'https://api.example.com', auth: 'api_key', env: {} }
+        },
+        headers: {},
+        apiKey: 'sk-test',
+        defaultModel: 'claude-sonnet-4-6',
+        smallModel: 'claude-sonnet-4-6',
+        models: [
+          {
+            id: 'claude-sonnet-4-6',
+            label: 'Claude Sonnet 4.6',
+            contextWindow: 200_000,
+            maxOutput: 32_000,
+            efforts: ['none', 'custom-deep'],
+            images: true
+          }
+        ]
+      }
+    }))
+    expect(anthropicConfig.provider['antumi-relay-anth'].models['claude-sonnet-4-6'].variants).toEqual({
+      none: { thinking: { type: 'disabled' } },
+      'custom-deep': {
+        thinking: { type: 'adaptive', display: 'summarized' },
+        effort: 'custom-deep'
+      }
+    })
+  })
 })

@@ -916,13 +916,23 @@ describe('OpenCode over ACP', () => {
     due(pDriver)
     receive(pDriver, { id: 'opencode-auth', result: {} })
     due(pDriver)
-    // Main session updates to disallowed 'vendor/b' (not in providerModels): review fork must be rejected & deleted!
+    // 1a. Already on disallowed 'vendor/b' BEFORE send('/goal ...'): blocked upfront via authenticate without calling vendor/b!
     receive(pDriver, { id: 'opencode-session', result: { sessionId: 'ses_p', configOptions: makeBothModels('vendor/b', 'build') } })
+    const psBlocked = pDriver.send('/goal disallowed model upfront test')
+    expect(Request.parse(psBlocked.wire)).toMatchObject({ method: 'authenticate' })
+    pDriver.apply({ dir: 'out', at: 1, frame: psBlocked.logged, ref: 'p-0' })
+    receive(pDriver, { id: Request.parse(psBlocked.wire).id, result: {} }, 2)
+    expect(items(pDriver, 'turn').at(-1)).toMatchObject({ state: 'failed' })
+    expect(Reflect.get(pDriver, 'goal')).toMatchObject({ status: 'paused' })
+
+    // 1b. Starts on allowed 'vendor/a', then mid-turn switches to disallowed 'vendor/b': review fork is rejected & deleted!
+    receive(pDriver, { method: 'session/update', params: { sessionId: 'ses_p', update: { sessionUpdate: 'config_option_update', configOptions: makeBothModels('vendor/a', 'build') } } }, 2)
     const ps1 = pDriver.send('/goal disallowed model test')
-    pDriver.apply({ dir: 'out', at: 1, frame: ps1.logged, ref: 'p-1' })
-    receive(pDriver, { id: Request.parse(ps1.logged).id, result: { stopReason: 'end_turn' } }, 2)
+    pDriver.apply({ dir: 'out', at: 3, frame: ps1.logged, ref: 'p-1' })
+    receive(pDriver, { method: 'session/update', params: { sessionId: 'ses_p', update: { sessionUpdate: 'config_option_update', configOptions: makeBothModels('vendor/b', 'build') } } }, 3)
+    receive(pDriver, { id: Request.parse(ps1.logged).id, result: { stopReason: 'end_turn' } }, 4)
     const [pFork1] = due(pDriver)
-    receive(pDriver, { id: pFork1!.id, result: { sessionId: 'ses_disallowed', configOptions: makeBothModels('vendor/b', 'antumi-goal-review') } }, 3)
+    receive(pDriver, { id: pFork1!.id, result: { sessionId: 'ses_disallowed', configOptions: makeBothModels('vendor/b', 'antumi-goal-review') } }, 4)
     const [pDel1] = due(pDriver)
     expect(pDel1).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_disallowed' } })
     receive(pDriver, { id: pDel1!.id, result: {} }, 4)
@@ -2374,6 +2384,218 @@ describe('OpenCode over ACP', () => {
     const lvJudgeText = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(lvJudge!.params).prompt[0]!.text
     expect(lvJudgeText).toContain('测试已结束')
     expect(lvJudgeText).toContain('LIVE_STRUCTURED_META')
+  })
+
+  it('pauses on non-/compact custom slash commands, refreshes judge idle timer on agent_thought_chunk, recovers permanently unresponded session/new on resume, rejects malformed/duplicate-key verdicts, merges split tool metadata, and preserves /COMPACT rewind placement', () => {
+    // 1. parseGoalVerdict rejects unclosed outer JSON containers and duplicate keys overwriting nested verdict objects:
+    expect(parseGoalVerdict('[{"verdict":"done","reason":"unclosed array"}')).toBeNull()
+    expect(parseGoalVerdict('{"wrapper":{"verdict":"done","reason":"unclosed outer object"}')).toBeNull()
+    expect(
+      parseGoalVerdict('{"a":{"verdict":"blocked","reason":"stop"},"a":1}\n{"verdict":"done","reason":"slipped"}')
+    ).toBeNull()
+    expect(parseGoalVerdict('{"a":{"verdict":"done","reason":"dup"},"a":1}')).toBeNull()
+    expect(parseGoalVerdict('{"verdict":"done","reason":"clean"}')).toEqual({ verdict: 'done', reason: 'clean' })
+
+    // 2. Case-sensitive /compact rewind placement: uppercase /COMPACT is a normal user message in OpenCode v2.4.4!
+    expect(
+      placeMessage(
+        [{ id: 'msg_upper_1', text: '/COMPACT' }],
+        { text: '/COMPACT', after: null, reply: null }
+      )
+    ).toBe('msg_upper_1')
+    expect(
+      placeMessage(
+        [{ id: 'msg_lower_1', text: 'anything' }],
+        { text: '/compact', after: null, reply: null }
+      )
+    ).toBeNull()
+
+    // 3. Custom slash command (/my-cmd) pauses active /goal on end_turn admission instead of prematurely judging,
+    //    AND /goal resume rejects upfront on disallowed model without calling the provider:
+    const providerModels = [{ id: 'vendor/a', label: 'Vendor A', description: null, efforts: [], isDefault: true }]
+    const makeCfg = (model: string, mode: string) => [
+      {
+        id: 'mode',
+        name: 'Mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: mode,
+        options: [
+          { value: 'build', name: 'build' },
+          { value: 'antumi-goal-review', name: 'antumi-goal-review' }
+        ]
+      },
+      {
+        id: 'model',
+        name: 'Model',
+        category: 'model',
+        type: 'select',
+        currentValue: model,
+        options: [
+          { value: 'vendor/a', name: 'Vendor A' },
+          { value: 'vendor/disallowed', name: 'Vendor Disallowed' }
+        ]
+      }
+    ]
+    const cmdDrv = new OpenCodeAcp('stage-cmd-pause', { ...OPTIONS, providerModels })
+    due(cmdDrv)
+    receive(cmdDrv, { id: 'opencode-init', result: { ...INITIALIZED, _meta: { steering: { supported: true } } } })
+    due(cmdDrv)
+    receive(cmdDrv, { id: 'opencode-auth', result: {} })
+    due(cmdDrv)
+    receive(cmdDrv, { id: 'opencode-session', result: { sessionId: 'ses_cmd', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const csStart = cmdDrv.send('/goal 完成构建并在自定义命令后安全暂停')
+    cmdDrv.apply({ dir: 'out', at: 10, frame: csStart.logged, ref: 'cs-1' })
+    // Queue custom slash command /deploy-preview during work round:
+    const csSteer = cmdDrv.steer('/deploy-preview')
+    cmdDrv.apply({ dir: 'out', at: 11, frame: csSteer.logged, ref: 'cs-slash' })
+    receive(cmdDrv, { id: Request.parse(csSteer.wire).id, result: {} }, 12)
+    receive(cmdDrv, { id: Request.parse(csStart.logged).id, result: { stopReason: 'end_turn' } }, 13)
+    expect(due(cmdDrv)).toEqual([])
+    const queuedCustom = cmdDrv.queuedToSend()
+    expect(queuedCustom).toMatchObject({ text: '/deploy-preview' })
+
+    const csCustomSend = cmdDrv.send(queuedCustom!.text)
+    cmdDrv.apply({ dir: 'out', at: 14, frame: csCustomSend.logged, ref: queuedCustom!.ref })
+    // OpenCode returns end_turn upon session.command admission -> goal pauses cleanly with ZERO review fork created!
+    receive(cmdDrv, { id: Request.parse(csCustomSend.logged).id, result: { stopReason: 'end_turn' } }, 15)
+    expect(due(cmdDrv)).toEqual([])
+    expect(Reflect.get(cmdDrv, 'goal')).toMatchObject({ status: 'paused' })
+
+    // If custom command switched session model to 'vendor/disallowed', /goal resume is blocked upfront before session/prompt:
+    receive(cmdDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_cmd', update: { sessionUpdate: 'config_option_update', configOptions: makeCfg('vendor/disallowed', 'build') } }
+    }, 16)
+    const blockedResume = cmdDrv.send('/goal resume')
+    expect(Request.parse(blockedResume.wire)).toMatchObject({ method: 'authenticate' })
+    cmdDrv.apply({ dir: 'out', at: 17, frame: blockedResume.logged, ref: 'cs-blocked-resume' })
+    receive(cmdDrv, { id: Request.parse(blockedResume.wire).id, result: {} }, 18)
+    expect(items(cmdDrv, 'turn').at(-1)).toMatchObject({ state: 'failed' })
+
+    // Switch back to allowed 'vendor/a' -> /goal resume proceeds!
+    receive(cmdDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_cmd', update: { sessionUpdate: 'config_option_update', configOptions: makeCfg('vendor/a', 'build') } }
+    }, 19)
+    const okResume = cmdDrv.send('/goal resume')
+    expect(Request.parse(okResume.wire)).toMatchObject({ method: 'session/prompt' })
+
+    // 4. Permanently unresponded session/new recovers on /goal resume (and wedged 2x timeout blocks further wasted model turns),
+    //    judge idle timer refreshes on agent_thought_chunk up to 180s cap, multi-frame tool metadata merges, and session/load multi-round USD delta is recorded!
+    const permDrv = new OpenCodeAcp('stage-perm-create', { ...OPTIONS, resume: 'ses_reloaded' })
+    due(permDrv)
+    receive(permDrv, { id: 'opencode-init', result: INITIALIZED })
+    due(permDrv)
+    receive(permDrv, { id: 'opencode-auth', result: {} })
+    due(permDrv)
+    receive(permDrv, { id: 'opencode-session', result: { sessionId: 'ses_reloaded', configOptions: makeCfg('vendor/a', 'build') } })
+
+    const pmStart = permDrv.send('/goal 永不回包恢复与长推理保活验证')
+    permDrv.apply({ dir: 'out', at: 100, frame: pmStart.logged, ref: 'pm-1' })
+    // Split tool metadata across 2 frames: frame 1 has passedCount=19, frame 2 has finalStatus='green'
+    receive(permDrv, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_reloaded',
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'tc_split',
+          name: 'bash',
+          title: 'vitest',
+          status: 'in_progress',
+          rawOutput: { metadata: { passedCount: 19 } }
+        }
+      }
+    }, 105)
+    receive(permDrv, {
+      method: 'session/update',
+      params: {
+        sessionId: 'ses_reloaded',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId: 'tc_split',
+          status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: 'suite finished' } }],
+          rawOutput: { exitCode: 0, metadata: { finalStatus: 'SPLIT_FINAL_GREEN' } }
+        }
+      }
+    }, 106)
+    receive(permDrv, { id: Request.parse(pmStart.logged).id, result: { stopReason: 'end_turn' } }, 110)
+
+    // 1st session/new (pmFork1) NEVER responds -> times out at t = 15_200:
+    const [pmFork1] = permDrv.due().map((f) => { permDrv.apply({ dir: 'out', at: 120, frame: f }); return Request.parse(f) })
+    permDrv.apply({ dir: 'note', at: 15_200, level: 'warning', text: 'timeout 1' })
+    expect(permDrv.activity()).toBe('idle')
+
+    // /goal resume runs WITHOUT pmFork1 ever replying: retires pmFork1, opens pmFork2, and keeps judge alive via agent_thought_chunk past 60s!
+    const pmResume = permDrv.send('/goal resume')
+    permDrv.apply({ dir: 'out', at: 16_000, frame: pmResume.logged, ref: 'pm-2' })
+    // Report session/load first cumulative cost ($1.00) on round 1:
+    receive(permDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_reloaded', update: { sessionUpdate: 'usage_update', cost: { amount: 1.0, currency: 'USD' } } }
+    }, 16_005)
+    receive(permDrv, { id: Request.parse(pmResume.logged).id, result: { stopReason: 'end_turn' } }, 16_010)
+    const [pmFork2] = permDrv.due().map((f) => { permDrv.apply({ dir: 'out', at: 16_020, frame: f }); return Request.parse(f) })
+    expect(pmFork2).toMatchObject({ method: 'session/new' })
+    receive(permDrv, { id: pmFork2!.id, result: { sessionId: 'ses_pm_rev2', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 16_030)
+    const [pmJudge2] = permDrv.due().map((f) => { permDrv.apply({ dir: 'out', at: 16_040, frame: f }); return Request.parse(f) })
+    const pmJudge2Text = z.object({ prompt: z.array(z.object({ text: z.string() })) }).parse(pmJudge2!.params).prompt[0]!.text
+    expect(pmJudge2Text).toContain('"passedCount":19')
+    expect(pmJudge2Text).toContain('SPLIT_FINAL_GREEN')
+
+    // Judge streams agent_thought_chunk at t = 65_000 (49s) and t = 110_000 (94s > 60s idle limit, < 180s total cap!):
+    receive(permDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_pm_rev2', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'deep reasoning 1...' } } }
+    }, 65_000)
+    expect(permDrv.wakeNote(77_000)).toBeNull()
+    receive(permDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_pm_rev2', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'deep reasoning 2...' } } }
+    }, 110_000)
+    expect(permDrv.wakeNote(150_000)).toBeNull()
+
+    // Judge returns continue -> Round 2 runs and reports cumulative cost $1.35 ($0.35 delta preserved on session/load!):
+    receive(permDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_pm_rev2', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"continue","reason":"再补一步"}' } } }
+    }, 155_000)
+    receive(permDrv, { id: pmJudge2!.id, result: { stopReason: 'end_turn' } }, 155_010)
+    const afterJudge2 = permDrv.due().map((f) => { permDrv.apply({ dir: 'out', at: 155_020, frame: f }); return Request.parse(f) })
+    const delRev2 = afterJudge2.find((f) => f.method === 'session/delete')!
+    const contPrompt2 = afterJudge2.find((f) => f.method === 'session/prompt')!
+    receive(permDrv, { id: delRev2.id, result: {} }, 155_025)
+    receive(permDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_reloaded', update: { sessionUpdate: 'usage_update', cost: { amount: 1.35, currency: 'USD' } } }
+    }, 155_030)
+    receive(permDrv, { id: contPrompt2.id, result: { stopReason: 'end_turn' } }, 155_040)
+
+    const [pmFork3] = permDrv.due().map((f) => { permDrv.apply({ dir: 'out', at: 155_050, frame: f }); return Request.parse(f) })
+    receive(permDrv, { id: pmFork3!.id, result: { sessionId: 'ses_pm_rev3', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 155_060)
+    const [pmJudge3] = permDrv.due().map((f) => { permDrv.apply({ dir: 'out', at: 155_070, frame: f }); return Request.parse(f) })
+    receive(permDrv, {
+      method: 'session/update',
+      params: { sessionId: 'ses_pm_rev3', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '{"verdict":"done","reason":"全部完成"}' } } }
+    }, 155_080)
+    receive(permDrv, { id: pmJudge3!.id, result: { stopReason: 'end_turn' } }, 155_090)
+    const [delRev3] = permDrv.due().map((f) => { permDrv.apply({ dir: 'out', at: 155_095, frame: f }); return Request.parse(f) })
+    receive(permDrv, { id: delRev3!.id, result: {} }, 155_100)
+
+    // Even if pmFork1 arrives VERY late now, it is still recognized via retiredTimedOutReviewCreates and immediately deleted:
+    receive(permDrv, { id: pmFork1!.id, result: { sessionId: 'ses_pm_very_late', configOptions: makeCfg('vendor/a', 'antumi-goal-review') } }, 155_200)
+    const [delVeryLate] = permDrv.due().map((f) => { permDrv.apply({ dir: 'out', at: 155_201, frame: f }); return Request.parse(f) })
+    expect(delVeryLate).toMatchObject({ method: 'session/delete', params: { sessionId: 'ses_pm_very_late' } })
+    receive(permDrv, { id: delVeryLate!.id, result: {} }, 155_210)
+
+    expect(Reflect.get(permDrv, 'goal')).toMatchObject({ status: 'complete', reason: '全部完成' })
+    expect(items(permDrv, 'turn').at(-1)).toMatchObject({
+      state: 'completed',
+      metering: expect.objectContaining({ reportedCostUsd: 0.35 })
+    })
   })
 })
 

@@ -48,7 +48,7 @@ async function userMessages(at: RewindSession): Promise<OpenCodeUserMessage[]> {
 }
 
 function isNoMessageSlashCommand(text: string): boolean {
-  return /^\/compact(?:\s|$)/i.test(text.trim())
+  return /^\/compact(?:\s|$)/.test(text.trim())
 }
 
 function matchesExpandedPrompt(kept: string, expandedText: string): boolean {

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { access, constants, link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { access, constants, link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, stat, unlink } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import * as sqlite from 'node:sqlite'
@@ -8,7 +8,7 @@ import { antumiHome } from '@antumi/protocol/node'
 import { z } from 'zod'
 import { titleOf } from '../../agent-transcripts'
 import { transcriptTables } from '../../sqlite-transcripts'
-import { protoFields } from '../../transcript-protobuf'
+import { protoAllBytes, protoBytes, protoFields, protoText } from '../../transcript-protobuf'
 import { json, object, string } from '../../transcript-values'
 import {
   AGY_CLI_APP_DATA_DIR,
@@ -293,26 +293,75 @@ const nativeStagingDir = (nativeDir: string): string =>
 const nativePreservedDir = (nativeDir: string): string =>
   path.join(nativeDir, '.antumi-preserved')
 
+async function resolveExistingOwnedDir(rootReal: string, targetDir: string): Promise<string | null> {
+  const baseResolved = path.resolve(rootReal)
+  const targetResolved = path.resolve(targetDir)
+  const relCanon = path.relative(canonicalPath(baseResolved), canonicalPath(targetResolved))
+  if (!relCanon || relCanon.startsWith('..') || path.isAbsolute(relCanon)) return null
+  const segments = path.relative(baseResolved, targetResolved).split(path.sep).filter(Boolean)
+  let current = baseResolved
+  for (const seg of segments) {
+    current = path.join(current, seg)
+    const info = await lstat(current).catch(() => null)
+    if (!info || info.isSymbolicLink() || !info.isDirectory()) return null
+  }
+  const targetReal = await realpath(targetResolved).catch(() => null)
+  if (!targetReal) return null
+  const verifyRel = path.relative(canonicalPath(baseResolved), canonicalPath(targetReal))
+  return verifyRel && !verifyRel.startsWith('..') && !path.isAbsolute(verifyRel) ? targetReal : null
+}
+
+async function ensureSafeOwnedDir(rootReal: string, targetDir: string): Promise<string | null> {
+  const baseResolved = path.resolve(rootReal)
+  const targetResolved = path.resolve(targetDir)
+  const relCanon = path.relative(canonicalPath(baseResolved), canonicalPath(targetResolved))
+  if (!relCanon || relCanon.startsWith('..') || path.isAbsolute(relCanon)) return null
+  const segments = path.relative(baseResolved, targetResolved).split(path.sep).filter(Boolean)
+  let current = baseResolved
+  for (const seg of segments) {
+    current = path.join(current, seg)
+    const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (info) {
+      if (info.isSymbolicLink() || !info.isDirectory()) return null
+    } else {
+      await mkdir(current, { mode: 0o700 })
+    }
+  }
+  const targetReal = await realpath(targetResolved).catch(() => null)
+  if (!targetReal) return null
+  const verifyRel = path.relative(canonicalPath(baseResolved), canonicalPath(targetReal))
+  return verifyRel && !verifyRel.startsWith('..') && !path.isAbsolute(verifyRel) ? targetReal : null
+}
+
 async function sweepStaleTempFilesOnce(geminiHome: string): Promise<void> {
   const homeKey = canonicalPath(geminiHome)
   if (sweptStagingHomes.has(homeKey)) return
   sweptStagingHomes.add(homeKey)
+  const homeStat = await lstat(geminiHome).catch(() => null)
+  if (!homeStat || !homeStat.isDirectory() || homeStat.isSymbolicLink()) return
+  const gemReal = await realpath(geminiHome).catch(() => null)
+  if (!gemReal) return
   const cutoff = Date.now() - STALE_TEMP_MS
   const dirs = [
-    nativeStagingDir(nativeAntigravityDataDir(geminiHome)),
-    path.join(geminiHome, AGY_CLI_APP_DATA_DIR, '.native-sync-tmp')
+    nativeStagingDir(nativeAntigravityDataDir(gemReal)),
+    path.join(gemReal, AGY_CLI_APP_DATA_DIR, '.native-sync-tmp')
   ]
   for (const dir of dirs) {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+    const safeDir = await resolveExistingOwnedDir(gemReal, dir)
+    if (!safeDir) continue
+    const entries = await readdir(safeDir, { withFileTypes: true }).catch(() => [])
     for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.includes('.tmp')) continue
-      const candidate = path.join(dir, entry.name)
-      const info = await stat(candidate).catch(() => null)
-      if (info && info.mtimeMs < cutoff) {
-        await rm(candidate, { force: true }).catch(() => {})
+      if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.includes('.tmp')) continue
+      const candidate = path.join(safeDir, entry.name)
+      const info = await lstat(candidate).catch(() => null)
+      if (info && info.isFile() && !info.isSymbolicLink() && info.mtimeMs < cutoff) {
+        await unlink(candidate).catch(() => {})
       }
     }
-    await rmdir(dir).catch(() => {})
+    await rmdir(safeDir).catch(() => {})
   }
 }
 
@@ -2661,8 +2710,9 @@ async function normalizeAndEnrichStagedDb(
       if (!step.isCompletedModel || !step.hasTokens) continue
       if (stepsWithCanonicalPositiveUsage.has(idx)) continue
       const multiGen = multiStepGenByStep.get(idx)
-      if (multiGen && sanitizeSharedUsage && multiGen.hadUsageId && !step.msgId && !step.respId) {
-        // Defer to 2b so the ID-bearing gen_metadata usage is promoted intact and deduplicates with sourceDb in ccusage.
+      if (multiGen && sanitizeSharedUsage && multiGen.hadUsageId) {
+        // Defer all linked steps to 2b so a single ID-bearing usage payload is promoted intact onto one step
+        // and deduplicates 1:1 with sourceDb's gen_metadata in ccusage without minting an ID-less remainder step.
         continue
       }
       if (!multiGen && ((step.msgId && existingUsageIds.has(step.msgId)) || (step.respId && existingUsageIds.has(step.respId)))) {
@@ -2727,6 +2777,47 @@ async function normalizeAndEnrichStagedDb(
         })
         const strippedBlob = stripGenMetadataPrimaryUsage(multiGen.rawBlob)
         if (strippedBlob) genBlobsToRewrite.set(multiGen.gIdx, strippedBlob)
+        continue
+      }
+
+      if (sanitizeSharedUsage && multiGen.hadUsageId) {
+        // When sourceDb already had step-level usage on one of the linked steps alongside an ID-bearing gen_metadata row,
+        // never synthesize an ID-less remainder step (which ccusage would add on top of sourceDb's response_id total).
+        const multiGenIds: string[] = []
+        for (const f of [7, 11, 12] as const) {
+          const id = trimRustWhitespace(protoLastStrictUtf8Text(multiGen.usageBytes, f))
+          if (id) multiGenIds.push(id)
+        }
+        const coveredStepHasMultiId = eligibleSteps.some((sIdx) => {
+          const u = stepEffectiveUsageBytes.get(sIdx)
+          if (!u) return false
+          return ([7, 11, 12] as const).some((f) => {
+            const id = trimRustWhitespace(protoLastStrictUtf8Text(u, f))
+            return Boolean(id && multiGenIds.includes(id))
+          })
+        })
+        if (coveredStepHasMultiId) {
+          const strippedBlob = stripGenMetadataPrimaryUsage(multiGen.rawBlob)
+          if (strippedBlob) genBlobsToRewrite.set(multiGen.gIdx, strippedBlob)
+        } else {
+          const uncoveredStep = [...eligibleSteps].reverse().find((sIdx) => !stepsWithCanonicalPositiveUsage.has(sIdx))
+          if (uncoveredStep !== undefined) {
+            const trStep = parsedIndexed.get(uncoveredStep)
+            plannedWrites.push({
+              idx: uncoveredStep,
+              exists: existingSteps.has(uncoveredStep),
+              contentText: trStep?.contentText ?? '',
+              tsProto: multiGen.tsProto ?? trStep?.tsProto ?? defaultTsProto,
+              usagePayload: multiGen.usageBytes,
+              modelName: multiGen.modelName || trStep?.modelName || '',
+              existingGenIdx: multiGen.gIdx
+            })
+            stepsWithCanonicalPositiveUsage.add(uncoveredStep)
+            stepEffectiveUsageBytes.set(uncoveredStep, multiGen.usageBytes)
+            const strippedBlob = stripGenMetadataPrimaryUsage(multiGen.rawBlob)
+            if (strippedBlob) genBlobsToRewrite.set(multiGen.gIdx, strippedBlob)
+          }
+        }
         continue
       }
 
@@ -3406,20 +3497,96 @@ function removeOwnedSummaryRow(
   }
 }
 
-function extractSessionIdsFromText(text: string): string[] {
-  const found: string[] = []
-  const patterns = [
-    /conversation:\/\/([\w-]+)/g,
-    /"(?:conversationId|conversation_id|subagentSessionId)"\s*:\s*"([\w-]+)"/g
-  ]
-  for (const pattern of patterns) {
-    let match: RegExpExecArray | null
-    while ((match = pattern.exec(text)) !== null) {
-      const id = match[1]
-      if (id && SAFE_SESSION_ID.test(id)) found.push(id)
+const SUBAGENT_TOOL_NAMES = new Set(['invoke_subagent', 'manage_subagents', 'run_workflow'])
+const SUBAGENT_EVENT_TYPES = new Set(['subagent', 'subagent_spawned', 'invoke_subagent'])
+
+function collectStructuredChildIds(value: unknown, out: Set<string>, depth = 0): void {
+  if (depth > 5 || value === null || value === undefined) return
+  if (Array.isArray(value)) {
+    for (const item of value) collectStructuredChildIds(item, out, depth + 1)
+    return
+  }
+  if (typeof value !== 'object') return
+  const rec = object(value)
+  for (const key of ['conversationId', 'conversation_id', 'subagentSessionId', 'childConversationId', 'child_conversation_id'] as const) {
+    const candidate = string(rec[key])
+    if (candidate && SAFE_SESSION_ID.test(candidate)) out.add(candidate)
+  }
+  for (const nested of Object.values(rec)) {
+    if (nested && typeof nested === 'object') collectStructuredChildIds(nested, out, depth + 1)
+  }
+}
+
+function extractSubagentIdsFromTranscriptJsonl(text: string): string[] {
+  const found = new Set<string>()
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || !line.startsWith('{')) continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+    const rec = object(parsed)
+    for (const directKey of ['subagentSessionId', 'childConversationId', 'child_conversation_id'] as const) {
+      const id = string(rec[directKey])
+      if (id && SAFE_SESSION_ID.test(id)) found.add(id)
+    }
+    const eventType = (string(rec.type) || string(rec.event) || string(rec.kind)).toLowerCase()
+    const toolName =
+      string(rec.tool) ||
+      string(rec.toolName) ||
+      string(rec.tool_name) ||
+      string(rec.name) ||
+      string(object(rec.toolCall).name) ||
+      string(object(rec.tool_call).name) ||
+      string(object(rec.tool_use).name)
+    if (!SUBAGENT_EVENT_TYPES.has(eventType) && !SUBAGENT_TOOL_NAMES.has(toolName)) continue
+    for (const payloadKey of ['output', 'result', 'response', 'data', 'payload', 'subagent'] as const) {
+      const field = rec[payloadKey]
+      if (typeof field === 'string') {
+        const trimmed = field.trim()
+        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          try {
+            collectStructuredChildIds(JSON.parse(trimmed), found)
+          } catch { /* Non-JSON tool text. */ }
+        }
+      } else if (field && typeof field === 'object') {
+        collectStructuredChildIds(field, found)
+      }
+    }
+    if (SUBAGENT_EVENT_TYPES.has(eventType)) {
+      collectStructuredChildIds(rec, found)
     }
   }
-  return found
+  return [...found]
+}
+
+const EMPTY_PROTO = new Uint8Array()
+
+function extractSubagentIdsFromStepPayload(step: Uint8Array): string[] {
+  const agencyPayload = protoBytes(step, 116)
+  if (!agencyPayload) return []
+  const metadata = protoBytes(step, 5) ?? EMPTY_PROTO
+  const call = protoBytes(metadata, 4)
+  const toolName = call ? protoText(call, 2) : ''
+  if (toolName && !SUBAGENT_TOOL_NAMES.has(toolName)) return []
+  const found = new Set<string>()
+  for (const anyMsg of protoAllBytes(agencyPayload, 4)) {
+    const typeUrl = protoText(anyMsg, 1)
+    const shortType = typeUrl.split('/').at(-1) ?? ''
+    if (shortType && shortType !== 'antigravity.localharness.ToolResponse') continue
+    const body = protoBytes(anyMsg, 2)
+    if (!body) continue
+    const jsonText = protoText(body, 2).trim()
+    if (!jsonText.startsWith('{') && !jsonText.startsWith('[')) continue
+    try {
+      collectStructuredChildIds(JSON.parse(jsonText), found)
+    } catch { /* Ignore non-JSON tool output. */ }
+  }
+  return [...found]
 }
 
 type DiscoveredScanCache = Map<string, { scanSig: string; childIds: string[] }>
@@ -3430,7 +3597,8 @@ async function discoverRelatedSessionIds(
   manifest: SyncManifest,
   scanCache: DiscoveredScanCache,
   archivedDbMap?: ReadonlyMap<string, string>,
-  maxRelatedSessions = MAX_RELATED_SESSIONS
+  maxRelatedSessions = MAX_RELATED_SESSIONS,
+  requiredOwnerRootReal?: string
 ): Promise<string[]> {
   const discovered = new Set<string>([rootSessionId])
   const expanded = new Set<string>()
@@ -3440,35 +3608,53 @@ async function discoverRelatedSessionIds(
   const maxUncachedScans = Math.max(maxRelatedSessions * 2, 64)
   let uncachedScans = 0
 
+  const guardDir = async (dirPath: string): Promise<boolean> =>
+    !requiredOwnerRootReal || isStrictOwnedPath(requiredOwnerRootReal, dirPath, true)
+  const guardFile = async (filePath: string): Promise<boolean> =>
+    !requiredOwnerRootReal || isStrictOwnedPath(requiredOwnerRootReal, filePath, false)
+
   let dirReadFailed = false
+  const convDirPath = path.join(sourceDir, 'conversations')
+  const brainDirPath = path.join(sourceDir, 'brain')
+  const summaryDbPath = path.join(sourceDir, 'conversation_summaries.db')
+  const [convAllowed, brainAllowed, sumAllowed] = await Promise.all([
+    guardDir(convDirPath),
+    guardDir(brainDirPath),
+    guardFile(summaryDbPath)
+  ])
   const [convEntries, brainEntries, sourceSummaryFp] = await Promise.all([
-    readDirIfPresent(path.join(sourceDir, 'conversations')).catch(() => {
-      dirReadFailed = true
-      return []
-    }),
-    readDirIfPresent(path.join(sourceDir, 'brain')).catch(() => {
-      dirReadFailed = true
-      return []
-    }),
-    dbFingerprint(path.join(sourceDir, 'conversation_summaries.db')).catch(() => {
-      dirReadFailed = true
-      return { sig: '', mtimeMs: 0 }
-    })
+    convAllowed
+      ? readDirIfPresent(convDirPath).catch(() => {
+          dirReadFailed = true
+          return []
+        })
+      : Promise.resolve([]),
+    brainAllowed
+      ? readDirIfPresent(brainDirPath).catch(() => {
+          dirReadFailed = true
+          return []
+        })
+      : Promise.resolve([]),
+    sumAllowed
+      ? dbFingerprint(summaryDbPath).catch(() => {
+          dirReadFailed = true
+          return { sig: '', mtimeMs: 0 }
+        })
+      : Promise.resolve({ sig: '', mtimeMs: 0 })
   ])
   const dbOnDisk = new Set<string>()
   for (const entry of convEntries) {
-    if (entry.isFile() && entry.name.endsWith('.db')) dbOnDisk.add(entry.name.slice(0, -3))
+    if (entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.db')) dbOnDisk.add(entry.name.slice(0, -3))
   }
   const brainOnDisk = new Set<string>()
   for (const entry of brainEntries) {
-    if (entry.isDirectory()) brainOnDisk.add(entry.name)
+    if (entry.isDirectory() && !entry.isSymbolicLink()) brainOnDisk.add(entry.name)
   }
   const hasArtifactsOnDisk = (id: string): boolean =>
     dbOnDisk.has(id) || brainOnDisk.has(id) || Boolean(archivedDbMap?.has(id))
 
   let summaryDb: sqlite.DatabaseSync | null = null
   let summaryOpenFailed = false
-  const summaryDbPath = path.join(sourceDir, 'conversation_summaries.db')
   if (sourceSummaryFp.sig) {
     try {
       summaryDb = openSqlite(summaryDbPath, { readOnly: true, queryOnly: true, timeoutMs: 2000 })
@@ -3480,6 +3666,18 @@ async function discoverRelatedSessionIds(
       summaryOpenFailed = true
       summaryDb?.close()
       summaryDb = null
+    }
+  }
+
+  const hasConflictingSummaryParent = (candidateId: string, expectedParent: string): boolean => {
+    if (!summaryDb) return false
+    try {
+      const row = summaryDb.prepare('SELECT parent_conversation_id FROM conversation_summaries WHERE conversation_id = ?').get(candidateId)
+      if (!row) return false
+      const recordedParent = string(object(row).parent_conversation_id)
+      return Boolean(recordedParent && recordedParent !== expectedParent)
+    } catch {
+      return false
     }
   }
 
@@ -3502,13 +3700,17 @@ async function discoverRelatedSessionIds(
       expanded.add(current)
 
       const dbPath = archivedDbMap?.get(current) ?? path.join(sourceDir, 'conversations', `${current}.db`)
-      const hasDb = Boolean(archivedDbMap?.has(current) || dbOnDisk.has(current))
-      const hasBrain = brainOnDisk.has(current)
+      const hasDb = Boolean((archivedDbMap?.has(current) || dbOnDisk.has(current)) && await guardFile(dbPath))
+      const sessionBrainDir = path.join(sourceDir, 'brain', current)
+      const hasBrain = Boolean(brainOnDisk.has(current) && await guardDir(sessionBrainDir))
+      const trPath = path.join(sessionBrainDir, '.system_generated', 'logs', 'transcript.jsonl')
+      const trFullPath = path.join(sessionBrainDir, '.system_generated', 'logs', 'transcript_full.jsonl')
+      const memPath = path.join(sessionBrainDir, '.system_generated', 'swarm', 'members.json')
       const [curDbFp, curTrFp, curTrFullFp, curMemFp] = await Promise.all([
         hasDb ? dbFingerprint(dbPath) : Promise.resolve({ sig: '', mtimeMs: 0 }),
-        hasBrain ? fileFingerprint(path.join(sourceDir, 'brain', current, '.system_generated', 'logs', 'transcript.jsonl')) : Promise.resolve({ sig: '', mtimeMs: 0 }),
-        hasBrain ? fileFingerprint(path.join(sourceDir, 'brain', current, '.system_generated', 'logs', 'transcript_full.jsonl')) : Promise.resolve({ sig: '', mtimeMs: 0 }),
-        hasBrain ? fileFingerprint(path.join(sourceDir, 'brain', current, '.system_generated', 'swarm', 'members.json')) : Promise.resolve({ sig: '', mtimeMs: 0 })
+        hasBrain && await guardFile(trPath) ? fileFingerprint(trPath) : Promise.resolve({ sig: '', mtimeMs: 0 }),
+        hasBrain && await guardFile(trFullPath) ? fileFingerprint(trFullPath) : Promise.resolve({ sig: '', mtimeMs: 0 }),
+        hasBrain && await guardFile(memPath) ? fileFingerprint(memPath) : Promise.resolve({ sig: '', mtimeMs: 0 })
       ])
       const scanSig = `${curDbFp.sig}|${curTrFp.sig}|${curTrFullFp.sig}|${curMemFp.sig}|${sourceSummaryFp.sig}`
       const existingCurrent = manifest.sessions[current]
@@ -3522,6 +3724,11 @@ async function discoverRelatedSessionIds(
       uncachedScans++
       let scanFailed = summaryOpenFailed || dirReadFailed
       const directChildren = new Set<string>()
+      const addVerifiedChild = (id: string) => {
+        if (!id || id === current || !SAFE_SESSION_ID.test(id)) return
+        if (hasConflictingSummaryParent(id, current)) return
+        directChildren.add(id)
+      }
       if (summaryDb) {
         try {
           const children = summaryDb.prepare('SELECT conversation_id FROM conversation_summaries WHERE parent_conversation_id = ?').all(current)
@@ -3534,10 +3741,9 @@ async function discoverRelatedSessionIds(
         }
       }
       if (hasBrain) {
-        const membersPath = path.join(sourceDir, 'brain', current, '.system_generated', 'swarm', 'members.json')
         if (curMemFp.sig) {
           try {
-            const parsed: unknown = JSON.parse(await readFile(membersPath, 'utf8'))
+            const parsed: unknown = JSON.parse(await readFile(memPath, 'utf8'))
             const rawMembers = object(parsed).members
             const entries: Array<{ key?: string; value: unknown }> = Array.isArray(parsed)
               ? parsed.map((value) => ({ value }))
@@ -3550,22 +3756,19 @@ async function discoverRelatedSessionIds(
               if (typeof entry.value !== 'object' || entry.value === null || Array.isArray(entry.value)) continue
               const record = object(entry.value)
               const id = string(record.conversationId) || string(record.conversation_id) || string(record.sessionId) || string(record.id)
-              if (id && id !== current && SAFE_SESSION_ID.test(id)) directChildren.add(id)
-              if (entry.key && entry.key !== current && SAFE_SESSION_ID.test(entry.key)) {
-                directChildren.add(entry.key)
-              }
+              if (id) addVerifiedChild(id)
+              if (entry.key) addVerifiedChild(entry.key)
             }
           } catch {
             scanFailed = true
           }
         }
-        for (const [logName, fp] of [['transcript.jsonl', curTrFp], ['transcript_full.jsonl', curTrFullFp]] as const) {
+        for (const [logPath, fp] of [[trPath, curTrFp], [trFullPath, curTrFullFp]] as const) {
           if (!fp.sig) continue
-          const logPath = path.join(sourceDir, 'brain', current, '.system_generated', 'logs', logName)
           try {
             const text = await readFile(logPath, 'utf8')
-            for (const id of extractSessionIdsFromText(text)) {
-              if (id !== current) directChildren.add(id)
+            for (const id of extractSubagentIdsFromTranscriptJsonl(text)) {
+              addVerifiedChild(id)
             }
           } catch {
             scanFailed = true
@@ -3580,8 +3783,8 @@ async function discoverRelatedSessionIds(
             const rows = stepDb.prepare('SELECT step_payload FROM steps ORDER BY idx').iterate()
             for (const row of rows) {
               if (!(row.step_payload instanceof Uint8Array)) continue
-              for (const id of extractSessionIdsFromText(Buffer.from(row.step_payload).toString('utf8'))) {
-                if (id !== current) directChildren.add(id)
+              for (const id of extractSubagentIdsFromStepPayload(row.step_payload)) {
+                addVerifiedChild(id)
               }
             }
           }
@@ -3639,7 +3842,9 @@ async function reconcileInterruptedRetireFiles(
   existing: SyncedSession | undefined,
   retiredToken?: string
 ): Promise<void> {
-  const preservedDir = nativePreservedDir(nativeDir)
+  const nativeReal = await realpath(nativeDir).catch(() => null)
+  const preservedDir = nativeReal ? await resolveExistingOwnedDir(nativeReal, nativePreservedDir(nativeReal)) : null
+  if (!preservedDir) return
   const entries = await readDirIfPresent(preservedDir)
   if (entries.length === 0) return
 
@@ -3648,7 +3853,7 @@ async function reconcileInterruptedRetireFiles(
   )
 
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.retired.bak')) continue
+    if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.retired.bak')) continue
     const dbMatch = RETIRED_DB_BAK_RE.exec(entry.name)
     if (dbMatch && dbMatch[1] === sessionId) {
       const retiredBak = path.join(preservedDir, entry.name)
@@ -3846,8 +4051,9 @@ async function removeLegacyOwnedPlainFile(
   if (preDigest.state === 'error') return 'failed'
   if (!isOwnedHash(existing, kind, preDigest.hash)) return 'unowned'
 
-  const preservedDir = nativePreservedDir(nativeDir)
-  await mkdir(preservedDir, { recursive: true, mode: 0o700 })
+  const nativeReal = await realpath(nativeDir).catch(() => null)
+  const preservedDir = nativeReal ? await ensureSafeOwnedDir(nativeReal, nativePreservedDir(nativeReal)) : null
+  if (!preservedDir) return 'failed'
   const retiredBak = path.join(preservedDir, `${sessionId}.${kind}.${randomUUID()}.retired.bak`)
   let moved = false
   try {
@@ -3941,8 +4147,10 @@ async function removeOwnedMirrorDb(
   if (!preCheck.ok) return { status: 'unowned' }
 
   const preLegacy = await capturePreOpenLegacyOwnership(target, existing)
-  const preservedDir = nativePreservedDir(nativeDir)
-  await mkdir(preservedDir, { recursive: true, mode: 0o700 })
+  const nativeReal = await realpath(nativeDir).catch(() => null)
+  if (!nativeReal) return { status: 'failed' }
+  const preservedDir = await ensureSafeOwnedDir(nativeReal, nativePreservedDir(nativeReal))
+  if (!preservedDir) return { status: 'failed' }
   const retiredBak = path.join(preservedDir, `${path.basename(target)}.${randomUUID()}.retired.bak`)
 
   let fh: Awaited<ReturnType<typeof open>> | null = null
@@ -4310,7 +4518,7 @@ async function syncSingleSession(options: {
     }
     return readFn(filePath)
   }
-  const enforceDbOwnerRoot = Boolean(requiredOwnerRootReal && !sourceDbOverride && (backend === 'agy-cli' || !ownerInfo.sharedManaged))
+  const enforceDbOwnerRoot = Boolean(requiredOwnerRootReal && (backend === 'agy-cli' || !ownerInfo.sharedManaged))
   const emptyFp = { sig: '', mtimeMs: 0 }
   const [rawDbFp, curTranscriptFp, curTranscriptFullFp, membersFp, annotationFp, sourceSummaryFp] = await Promise.all([
     guardSourceFile(srcDb, enforceDbOwnerRoot, dbFingerprint, emptyFp),
@@ -4668,8 +4876,13 @@ async function syncSingleSession(options: {
 
   try {
     if (!hasUnresolvedPendingDb && (hasValidDb || hasTranscripts) && await shouldStageDb()) {
-      await mkdir(stagingDir, { recursive: true, mode: 0o700 })
-      const tempDb = path.join(stagingDir, `${sessionId}.db.${randomUUID()}.tmp`)
+      await mkdir(nativeDir, { recursive: true, mode: 0o700 })
+      const nativeReal = await realpath(nativeDir).catch(() => null)
+      const safeStagingDir = nativeReal ? await ensureSafeOwnedDir(nativeReal, stagingDir) : null
+      if (!safeStagingDir) {
+        throw new Error(`Refusing to stage Antigravity mirror into unsafe staging directory: ${stagingDir}`)
+      }
+      const tempDb = path.join(safeStagingDir, `${sessionId}.db.${randomUUID()}.tmp`)
       tempFilesToClean.push(tempDb, `${tempDb}-wal`, `${tempDb}-shm`)
       try {
         let stagedHasData = true
@@ -5103,30 +5316,49 @@ function parseArchivedDbSessionId(fileName: string): string | null {
   return SAFE_SESSION_ID.test(rawId) ? rawId : null
 }
 
-async function appendCompatSigParts(compatDir: string, prefix: string, sigParts: string[]): Promise<void> {
-  const sumFp = await dbFingerprint(path.join(compatDir, 'conversation_summaries.db'))
-  if (sumFp.sig) {
-    sigParts.push(`${prefix}-sum:${sumFp.sig}`)
+async function appendCompatSigParts(compatRootReal: string, compatDir: string, prefix: string, sigParts: string[]): Promise<void> {
+  const summaryPath = path.join(compatDir, 'conversation_summaries.db')
+  if (await isStrictOwnedPath(compatRootReal, summaryPath, false)) {
+    const sumFp = await dbFingerprint(summaryPath)
+    if (sumFp.sig) {
+      sigParts.push(`${prefix}-sum:${sumFp.sig}`)
+    }
   }
-  const annEntries = await readDirIfPresent(path.join(compatDir, 'annotations'))
-  for (const ann of annEntries) {
-    if (!ann.isFile() || !ann.name.endsWith('.pbtxt')) continue
-    const info = await stat(path.join(compatDir, 'annotations', ann.name))
-    sigParts.push(`${prefix}-ann:${ann.name}:${info.mtimeMs}:${info.size}`)
+  const annDir = path.join(compatDir, 'annotations')
+  if (await resolveExistingOwnedDir(compatRootReal, annDir)) {
+    const annEntries = await readDirIfPresent(annDir)
+    for (const ann of annEntries) {
+      if (!ann.isFile() || ann.isSymbolicLink() || !ann.name.endsWith('.pbtxt')) continue
+      const annFile = path.join(annDir, ann.name)
+      if (!await isStrictOwnedPath(compatRootReal, annFile, false)) continue
+      const info = await lstat(annFile)
+      sigParts.push(`${prefix}-ann:${ann.name}:${info.mtimeMs}:${info.size}`)
+    }
   }
-  const convEntries = await readDirIfPresent(path.join(compatDir, 'conversations'))
-  for (const conv of convEntries) {
-    if (!conv.isFile() || !conv.name.endsWith('.db')) continue
-    const fp = await dbFingerprint(path.join(compatDir, 'conversations', conv.name))
-    if (fp.sig) sigParts.push(`${prefix}-conv:${conv.name}:${fp.sig}`)
+  const convDir = path.join(compatDir, 'conversations')
+  if (await resolveExistingOwnedDir(compatRootReal, convDir)) {
+    const convEntries = await readDirIfPresent(convDir)
+    for (const conv of convEntries) {
+      if (!conv.isFile() || conv.isSymbolicLink() || !conv.name.endsWith('.db')) continue
+      const convFile = path.join(convDir, conv.name)
+      if (!await isStrictOwnedPath(compatRootReal, convFile, false)) continue
+      const fp = await dbFingerprint(convFile)
+      if (fp.sig) sigParts.push(`${prefix}-conv:${conv.name}:${fp.sig}`)
+    }
   }
-  const brainEntries = await readDirIfPresent(path.join(compatDir, 'brain'))
-  for (const b of brainEntries) {
-    if (!b.isDirectory() || !SAFE_SESSION_ID.test(b.name)) continue
-    const sysGen = path.join(compatDir, 'brain', b.name, '.system_generated')
-    for (const rel of ['logs/transcript.jsonl', 'logs/transcript_full.jsonl', 'swarm/members.json'] as const) {
-      const fp = await fileFingerprint(path.join(sysGen, rel))
-      if (fp.sig) sigParts.push(`${prefix}-brain-file:${b.name}:${rel}:${fp.sig}`)
+  const brainDir = path.join(compatDir, 'brain')
+  if (await resolveExistingOwnedDir(compatRootReal, brainDir)) {
+    const brainEntries = await readDirIfPresent(brainDir)
+    for (const b of brainEntries) {
+      if (!b.isDirectory() || b.isSymbolicLink() || !SAFE_SESSION_ID.test(b.name)) continue
+      const sysGen = path.join(brainDir, b.name, '.system_generated')
+      if (!await resolveExistingOwnedDir(compatRootReal, sysGen)) continue
+      for (const rel of ['logs/transcript.jsonl', 'logs/transcript_full.jsonl', 'swarm/members.json'] as const) {
+        const relPath = path.join(sysGen, rel)
+        if (!await isStrictOwnedPath(compatRootReal, relPath, false)) continue
+        const fp = await fileFingerprint(relPath)
+        if (fp.sig) sigParts.push(`${prefix}-brain-file:${b.name}:${rel}:${fp.sig}`)
+      }
     }
   }
 }
@@ -5136,8 +5368,10 @@ async function discoverArchivedAccountFiles(
   accountId: string,
   manifest?: SyncManifest
 ): Promise<{
+  archiveDirReal: string | null
+  unsafeLayout: boolean
   archivedHome: string | undefined
-  compatDir: string
+  compatDir: string | null
   managedCompatDir: string | null
   hasPrivateManagedConvDir: boolean
   dbBySession: Map<string, string>
@@ -5146,19 +5380,83 @@ async function discoverArchivedAccountFiles(
   managedSessionIds: Set<string>
   archiveSig: string
 }> {
-  const archiveDir = path.join(geminiHome, AGY_CLI_APP_DATA_DIR, 'archived-conversations', accountId)
+  const emptyResult = (unsafeLayout: boolean) => ({
+    archiveDirReal: null,
+    unsafeLayout,
+    archivedHome: undefined,
+    compatDir: null,
+    managedCompatDir: null,
+    hasPrivateManagedConvDir: false,
+    dbBySession: new Map<string, string>(),
+    managedDbBySession: new Map<string, string>(),
+    agySessionIds: new Set<string>(),
+    managedSessionIds: new Set<string>(),
+    archiveSig: ''
+  })
+  if (!SAFE_SESSION_ID.test(accountId)) return emptyResult(false)
+  const homeStat = await lstat(geminiHome).catch(() => null)
+  if (!homeStat || !homeStat.isDirectory() || homeStat.isSymbolicLink()) return emptyResult(Boolean(homeStat))
+  const gemReal = await realpath(geminiHome).catch(() => null)
+  if (!gemReal) return emptyResult(false)
+  const archiveDir = path.join(gemReal, AGY_CLI_APP_DATA_DIR, 'archived-conversations', accountId)
+  const archiveDirReal = await resolveExistingOwnedDir(gemReal, archiveDir)
+  if (!archiveDirReal) {
+    const rawArchiveStat = await lstat(archiveDir).catch(() => null)
+    return emptyResult(Boolean(rawArchiveStat))
+  }
+
+  let unsafeLayout = false
   let archivedHome: string | undefined
-  try {
-    const rawMeta = string(object(json(await readFile(path.join(archiveDir, '.account-meta.json'), 'utf8'))).home)
-    if (rawMeta) archivedHome = rawMeta
-  } catch { /* Optional metadata saved on removal. */ }
-  const compatCandidate = path.join(archiveDir, '.compat')
-  const compatDir = (await pathExists(compatCandidate)) ? compatCandidate : archiveDir
-  const managedCandidate = path.join(archiveDir, '.compat-managed')
-  const managedCompatDir = (await pathExists(managedCandidate)) ? managedCandidate : null
-  const hasPrivateManagedConvDir = managedCompatDir
-    ? await isNonSymlinkDirectory(path.join(managedCompatDir, 'conversations'))
-    : false
+  const metaPath = path.join(archiveDirReal, '.account-meta.json')
+  if (await isStrictOwnedPath(archiveDirReal, metaPath, false)) {
+    try {
+      const rawMeta = string(object(json(await readFile(metaPath, 'utf8'))).home)
+      if (rawMeta) archivedHome = rawMeta
+    } catch { /* Optional metadata saved on removal. */ }
+  }
+
+  const compatCandidate = path.join(archiveDirReal, '.compat')
+  const compatStat = await lstat(compatCandidate).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  let compatDir: string | null = null
+  if (!compatStat) {
+    compatDir = archiveDirReal
+  } else {
+    compatDir = await resolveExistingOwnedDir(archiveDirReal, compatCandidate)
+    if (!compatDir) unsafeLayout = true
+  }
+
+  const managedCandidate = path.join(archiveDirReal, '.compat-managed')
+  const managedStat = await lstat(managedCandidate).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  let managedCompatDir: string | null = null
+  if (managedStat) {
+    managedCompatDir = await resolveExistingOwnedDir(archiveDirReal, managedCandidate)
+    if (!managedCompatDir) unsafeLayout = true
+  }
+
+  let hasPrivateManagedConvDir = false
+  if (managedCompatDir) {
+    const managedConvCandidate = path.join(managedCompatDir, 'conversations')
+    const managedConvStat = await lstat(managedConvCandidate).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (managedConvStat) {
+      const safeManagedConv = await resolveExistingOwnedDir(managedCompatDir, managedConvCandidate)
+      if (safeManagedConv) {
+        hasPrivateManagedConvDir = true
+      } else {
+        // Never traverse a symlinked conversations directory or fall back to shared managed-acp on tampered layout.
+        unsafeLayout = true
+        managedCompatDir = null
+      }
+    }
+  }
 
   const dbBySession = new Map<string, string>()
   const managedDbBySession = new Map<string, string>()
@@ -5167,12 +5465,13 @@ async function discoverArchivedAccountFiles(
   const managedSessionIds = new Set<string>()
   const sigParts: string[] = []
 
-  const entries = await readDirIfPresent(archiveDir)
+  const entries = await readDirIfPresent(archiveDirReal)
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.db')) continue
+    if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.db')) continue
     const sessionId = parseArchivedDbSessionId(entry.name)
     if (!sessionId) continue
-    const fullPath = path.join(archiveDir, entry.name)
+    const fullPath = path.join(archiveDirReal, entry.name)
+    if (!await isStrictOwnedPath(archiveDirReal, fullPath, false)) continue
     const fp = await dbFingerprint(fullPath)
     sigParts.push(`${entry.name}:${fp.sig}`)
     const mtimeMs = fp.mtimeMs
@@ -5184,38 +5483,53 @@ async function discoverArchivedAccountFiles(
     agySessionIds.add(sessionId)
   }
 
-  const agyBrainEntries = await readDirIfPresent(path.join(compatDir, 'brain'))
-  for (const entry of agyBrainEntries) {
-    if (entry.isDirectory() && SAFE_SESSION_ID.test(entry.name)) {
-      agySessionIds.add(entry.name)
-      sigParts.push(`agy-brain:${entry.name}`)
-    }
-  }
-  await appendCompatSigParts(compatDir, 'agy', sigParts)
-
-  if (managedCompatDir) {
-    if (hasPrivateManagedConvDir) sigParts.push('managed-private-conv-dir')
-    const managedConvEntries = await readDirIfPresent(path.join(managedCompatDir, 'conversations'))
-    for (const entry of managedConvEntries) {
-      if (!entry.isFile() || !entry.name.endsWith('.db')) continue
-      const rawId = parseArchivedDbSessionId(entry.name)
-      if (!rawId) continue
-      managedDbBySession.set(rawId, path.join(managedCompatDir, 'conversations', entry.name))
-      managedSessionIds.add(rawId)
-    }
-    const managedBrainEntries = await readDirIfPresent(path.join(managedCompatDir, 'brain'))
-    for (const entry of managedBrainEntries) {
-      if (entry.isDirectory() && SAFE_SESSION_ID.test(entry.name)) {
-        managedSessionIds.add(entry.name)
-        sigParts.push(`managed-brain:${entry.name}`)
+  if (compatDir) {
+    const agyBrainDir = path.join(compatDir, 'brain')
+    if (await resolveExistingOwnedDir(archiveDirReal, agyBrainDir)) {
+      const agyBrainEntries = await readDirIfPresent(agyBrainDir)
+      for (const entry of agyBrainEntries) {
+        if (entry.isDirectory() && !entry.isSymbolicLink() && SAFE_SESSION_ID.test(entry.name)) {
+          if (!await resolveExistingOwnedDir(archiveDirReal, path.join(agyBrainDir, entry.name))) continue
+          agySessionIds.add(entry.name)
+          sigParts.push(`agy-brain:${entry.name}`)
+        }
       }
     }
-    await appendCompatSigParts(managedCompatDir, 'managed', sigParts)
+    await appendCompatSigParts(archiveDirReal, compatDir, 'agy', sigParts)
+  }
+
+  if (managedCompatDir) {
+    if (hasPrivateManagedConvDir) {
+      sigParts.push('managed-private-conv-dir')
+      const managedConvDir = path.join(managedCompatDir, 'conversations')
+      const managedConvEntries = await readDirIfPresent(managedConvDir)
+      for (const entry of managedConvEntries) {
+        if (!entry.isFile() || entry.isSymbolicLink() || !entry.name.endsWith('.db')) continue
+        const rawId = parseArchivedDbSessionId(entry.name)
+        if (!rawId) continue
+        const fullManagedDb = path.join(managedConvDir, entry.name)
+        if (!await isStrictOwnedPath(archiveDirReal, fullManagedDb, false)) continue
+        managedDbBySession.set(rawId, fullManagedDb)
+        managedSessionIds.add(rawId)
+      }
+    }
+    const managedBrainDir = path.join(managedCompatDir, 'brain')
+    if (await resolveExistingOwnedDir(archiveDirReal, managedBrainDir)) {
+      const managedBrainEntries = await readDirIfPresent(managedBrainDir)
+      for (const entry of managedBrainEntries) {
+        if (entry.isDirectory() && !entry.isSymbolicLink() && SAFE_SESSION_ID.test(entry.name)) {
+          if (!await resolveExistingOwnedDir(archiveDirReal, path.join(managedBrainDir, entry.name))) continue
+          managedSessionIds.add(entry.name)
+          sigParts.push(`managed-brain:${entry.name}`)
+        }
+      }
+    }
+    await appendCompatSigParts(archiveDirReal, managedCompatDir, 'managed', sigParts)
   }
 
   if (manifest) {
     const targetIds = new Set([...agySessionIds, ...managedSessionIds])
-    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const nativeDir = nativeAntigravityDataDir(gemReal)
     const presentSummaryIds = new Set<string>()
     const nativeSummaryPath = path.join(nativeDir, 'conversation_summaries.db')
     if (targetIds.size > 0 && (await pathExists(nativeSummaryPath))) {
@@ -5260,6 +5574,8 @@ async function discoverArchivedAccountFiles(
 
   const archiveSig = createHash('sha256').update(sigParts.sort().join('|')).digest('hex')
   return {
+    archiveDirReal,
+    unsafeLayout,
     archivedHome,
     compatDir,
     managedCompatDir,
@@ -5289,20 +5605,24 @@ export async function syncAntigravitySessionToNative(options: {
   if (accountRemoved && accountId) {
     await withNativeSyncLock(geminiHome, async () => {
       const manifest = await readManifest(geminiHome)
-      const { archivedHome, compatDir, managedCompatDir, hasPrivateManagedConvDir, dbBySession, managedDbBySession, agySessionIds, managedSessionIds } =
+      const { archiveDirReal, archivedHome, compatDir, managedCompatDir, hasPrivateManagedConvDir, dbBySession, managedDbBySession, agySessionIds, managedSessionIds } =
         await discoverArchivedAccountFiles(geminiHome, accountId, manifest)
+      if (!archiveDirReal) return
+      const gemReal = await realpath(geminiHome).catch(() => path.resolve(geminiHome))
       if (backend === 'agy-cli') {
         if (!agySessionIds.has(sessionId) && !dbBySession.has(sessionId)) return
+        const effCompatDir = compatDir ?? archiveDirReal
         const ownerInfo = await resolveOwnerInfo({ backend, accountId, archivedHome })
         const scanCache: DiscoveredScanCache = new Map()
-        const relatedIds = await discoverRelatedSessionIds(compatDir, sessionId, manifest, scanCache, dbBySession, hooks?.maxRelatedSessions)
+        const relatedIds = await discoverRelatedSessionIds(effCompatDir, sessionId, manifest, scanCache, dbBySession, hooks?.maxRelatedSessions, archiveDirReal)
         let firstError: unknown = null
         for (const id of relatedIds) {
           try {
             await syncSingleSession({
               geminiHome,
-              sourceDir: compatDir,
+              sourceDir: effCompatDir,
               sourceDbOverride: dbBySession.get(id),
+              requiredOwnerRootReal: archiveDirReal,
               nativeDir,
               manifest,
               sessionId: id,
@@ -5322,7 +5642,7 @@ export async function syncAntigravitySessionToNative(options: {
         const sharedManagedOwnerInfo = await sharedManagedArchiveOwner(accountId, archivedHome)
         const privateManagedOwnerInfo = privateManagedArchiveOwner(accountId, archivedHome)
         const scanCache: DiscoveredScanCache = new Map()
-        const relatedIds = await discoverRelatedSessionIds(managedCompatDir, sessionId, manifest, scanCache, managedDbBySession, hooks?.maxRelatedSessions)
+        const relatedIds = await discoverRelatedSessionIds(managedCompatDir, sessionId, manifest, scanCache, managedDbBySession, hooks?.maxRelatedSessions, archiveDirReal)
         let firstError: unknown = null
         for (const id of relatedIds) {
           try {
@@ -5331,11 +5651,12 @@ export async function syncAntigravitySessionToNative(options: {
             const candidateSharedDb = path.join(backendDataDir('managed-acp'), 'conversations', `${id}.db`)
             const resolvedOverride = isPrivateSession
               ? archivedManagedDb
-              : ((await pathExists(candidateSharedDb)) ? candidateSharedDb : undefined)
+              : ((await isStrictOwnedPath(gemReal, candidateSharedDb, false)) ? candidateSharedDb : undefined)
             await syncSingleSession({
               geminiHome,
               sourceDir: managedCompatDir,
               sourceDbOverride: resolvedOverride,
+              requiredOwnerRootReal: archiveDirReal,
               nativeDir,
               manifest,
               sessionId: id,
@@ -5378,7 +5699,7 @@ export async function syncAntigravitySessionToNative(options: {
     const manifest = await readManifest(geminiHome)
     const ownerInfo = await resolveOwnerInfo({ backend, home, accountId })
     const scanCache: DiscoveredScanCache = new Map()
-    const relatedIds = await discoverRelatedSessionIds(sourceDir, sessionId, manifest, scanCache, undefined, hooks?.maxRelatedSessions)
+    const relatedIds = await discoverRelatedSessionIds(sourceDir, sessionId, manifest, scanCache, undefined, hooks?.maxRelatedSessions, requiredOwnerRootReal)
     let firstError: unknown = null
     for (const id of relatedIds) {
       try {
@@ -5408,35 +5729,44 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
   const nativeDir = nativeAntigravityDataDir(geminiHome)
   let firstError: unknown = null
 
-  const archiveRoot = path.join(geminiHome, AGY_CLI_APP_DATA_DIR, 'archived-conversations')
-  const accountDirs = await readDirIfPresent(archiveRoot).catch((error: unknown) => {
-    firstError ??= error
-    return []
-  })
+  const gemRealForArchives = await realpath(geminiHome).catch(() => null)
+  const archiveRoot = gemRealForArchives
+    ? await resolveExistingOwnedDir(gemRealForArchives, path.join(gemRealForArchives, AGY_CLI_APP_DATA_DIR, 'archived-conversations'))
+    : null
+  const accountDirs = archiveRoot
+    ? await readDirIfPresent(archiveRoot).catch((error: unknown) => {
+        firstError ??= error
+        return []
+      })
+    : []
     const presentArchiveIds = new Set(
-      accountDirs.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => e.name)
+      accountDirs.filter((e) => e.isDirectory() && !e.isSymbolicLink() && !e.name.startsWith('.')).map((e) => e.name)
     )
     for (const accountEntry of accountDirs) {
-      if (!accountEntry.isDirectory() || accountEntry.name.startsWith('.')) continue
+      if (!accountEntry.isDirectory() || accountEntry.isSymbolicLink() || accountEntry.name.startsWith('.')) continue
       const accountId = accountEntry.name
       try {
         await withNativeSyncLock(geminiHome, async () => {
           const manifest = await readManifest(geminiHome)
-          const { archivedHome, compatDir, managedCompatDir, hasPrivateManagedConvDir, dbBySession, managedDbBySession, agySessionIds, managedSessionIds, archiveSig } =
+          const { archiveDirReal, unsafeLayout, archivedHome, compatDir, managedCompatDir, hasPrivateManagedConvDir, dbBySession, managedDbBySession, agySessionIds, managedSessionIds, archiveSig } =
             await discoverArchivedAccountFiles(geminiHome, accountId, manifest)
+          if (!archiveDirReal) return
           if (agySessionIds.size === 0 && managedSessionIds.size === 0) return
-          if (manifest.reconciledArchives?.[accountId] === archiveSig) return
+          if (!unsafeLayout && manifest.reconciledArchives?.[accountId] === archiveSig) return
 
+          const gemReal = await realpath(geminiHome).catch(() => path.resolve(geminiHome))
           let accountHadError = false
-          let accountIncomplete = false
+          let accountIncomplete = unsafeLayout
           if (agySessionIds.size > 0) {
+            const effCompatDir = compatDir ?? archiveDirReal
             const ownerInfo = await resolveOwnerInfo({ backend: 'agy-cli', accountId, archivedHome })
             for (const sessionId of agySessionIds) {
               try {
                 const outcome = await syncSingleSession({
                   geminiHome,
-                  sourceDir: compatDir,
+                  sourceDir: effCompatDir,
                   sourceDbOverride: dbBySession.get(sessionId),
+                  requiredOwnerRootReal: archiveDirReal,
                   nativeDir,
                   manifest,
                   sessionId,
@@ -5463,11 +5793,12 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
                 const sharedManagedDb = path.join(backendDataDir('managed-acp'), 'conversations', `${sessionId}.db`)
                 const resolvedOverride = isPrivateSession
                   ? archivedPrivateDb
-                  : ((await pathExists(sharedManagedDb)) ? sharedManagedDb : undefined)
+                  : ((await isStrictOwnedPath(gemReal, sharedManagedDb, false)) ? sharedManagedDb : undefined)
                 const outcome = await syncSingleSession({
                   geminiHome,
                   sourceDir: managedCompatDir,
                   sourceDbOverride: resolvedOverride,
+                  requiredOwnerRootReal: archiveDirReal,
                   nativeDir,
                   manifest,
                   sessionId,
@@ -5486,12 +5817,14 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
 
           if (!accountHadError && !accountIncomplete) {
             const postSync = await discoverArchivedAccountFiles(geminiHome, accountId, manifest)
-            const prunedArchives = Object.fromEntries(
-              Object.entries({ ...manifest.reconciledArchives, [accountId]: postSync.archiveSig })
-                .filter(([id]) => presentArchiveIds.has(id))
-            )
-            manifest.reconciledArchives = prunedArchives
-            await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
+            if (!postSync.unsafeLayout && postSync.archiveDirReal) {
+              const prunedArchives = Object.fromEntries(
+                Object.entries({ ...manifest.reconciledArchives, [accountId]: postSync.archiveSig })
+                  .filter(([id]) => presentArchiveIds.has(id))
+              )
+              manifest.reconciledArchives = prunedArchives
+              await writePrivateJsonAtomic(nativeSyncManifestFile(geminiHome), manifest)
+            }
           }
         })
       } catch (error) {
@@ -5506,10 +5839,12 @@ export async function reconcilePendingAntigravitySync(): Promise<void> {
     const resolvedDefaultManaged = canonicalPath(await realpath(defaultManagedConv).catch(() => defaultManagedConv))
 
     // 1. Recover any orphan .retired.bak moves even when the manifest session entry was not yet persisted or already removed:
-    const preservedEntries = await readDirIfPresent(nativePreservedDir(nativeDir))
+    const nativeReal = await realpath(nativeDir).catch(() => null)
+    const safePreservedDir = nativeReal ? await resolveExistingOwnedDir(nativeReal, nativePreservedDir(nativeReal)) : null
+    const preservedEntries = safePreservedDir ? await readDirIfPresent(safePreservedDir) : []
     const retiredSessionIds = new Set<string>()
     for (const pEntry of preservedEntries) {
-      if (!pEntry.isFile() || !pEntry.name.endsWith('.retired.bak')) continue
+      if (!pEntry.isFile() || pEntry.isSymbolicLink() || !pEntry.name.endsWith('.retired.bak')) continue
       const m = RETIRED_DB_BAK_RE.exec(pEntry.name) ?? RETIRED_PLAIN_BAK_RE.exec(pEntry.name)
       if (m?.[1]) retiredSessionIds.add(m[1])
     }

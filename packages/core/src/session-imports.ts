@@ -69,7 +69,7 @@ export class SessionImports {
     const imports = this.imports()
     const since = this.now() - RECENT_WINDOW_MS
     const listed = scanned.filter((summary) => summary.modifiedAt >= since).slice(0, MAX_LISTED).map((summary) => {
-      const record = imports.get(`${summary.agent}:${summary.sessionId}`)
+      const record = this.findImport(imports, summary)
       const knownProject = record && knownGroups.get(record.conversationId)
       return { summary, record, knownProject }
     })
@@ -119,7 +119,7 @@ export class SessionImports {
   private async observeEnded(record: SessionImport, found: Found[]): Promise<void> {
     const before = this.store.importObservation(record.conversationId)
     if (!before) return
-    const summary = found.find((entry) => entry.agent === record.agent && entry.sessionId === record.sessionId)
+    const summary = found.find((entry) => entry.agent === record.agent && (entry.sessionId === record.sessionId || entry.ownedProviderId === record.sessionId))
     const origin = this.origins.find((entry) => entry.agent === record.agent)
     if (!summary || !origin) return
     const transcript = await origin.transcripts.read(summary.file, this.attachments)
@@ -133,13 +133,18 @@ export class SessionImports {
     const found = await this.scan()
     const done: Conversation[] = []
     const projects = new Map<string, string | undefined>()
+    const processedKeys = new Set<string>()
     for (const ref of refs) {
       if (!ref.sessionId || ref.sessionId.length > 200 || /[\x00-\x1f/\\]|\.\./.test(ref.sessionId)) throw new Rejection('invalid-params', 'not a session id')
-      const summary = found.find((each) => each.agent === ref.agent && each.sessionId === ref.sessionId)
+      const summary = found.find((each) => each.agent === ref.agent && (each.sessionId === ref.sessionId || each.ownedProviderId === ref.sessionId))
       const origin = this.origins.find((each) => each.agent === ref.agent)
       if (!summary || !origin) throw new Rejection('session-not-found', '找不到这个会话')
+      const canonicalKey = `${summary.agent}:${summary.ownedProviderId ?? summary.sessionId}`
+      if (processedKeys.has(canonicalKey)) continue
+      processedKeys.add(canonicalKey)
       if (!await isDirectory(summary.cwd)) throw new Rejection('invalid-workspace', `会话所在的目录已不存在：${summary.cwd}`)
-      const record = this.imports().get(`${summary.agent}:${summary.sessionId}`)
+      const record = this.findImport(this.imports(), summary)
+      const persistedSessionId = record?.sessionId ?? summary.sessionId
       const current = record ? this.conversations.get(record.conversationId) : null
       if (current?.sessionId || current?.starting) throw new Rejection('conversation-running')
       if (record) await this.observeEnded(record, found)
@@ -151,7 +156,7 @@ export class SessionImports {
         if (!projects.has(summary.cwd)) projects.set(summary.cwd, await projectGroupPath(summary.cwd))
         const created = await this.conversations.create(summary.agent, [summary.cwd], undefined, { deferStart: true, projectGroupPath: projects.get(summary.cwd) })
         conversation = this.conversations.importStage(created.id, summary.agent, nativeId(summary), transcript, { text: summary.title, locked: summary.named }, undefined, { account: summary.account ?? null, backend: summary.backend ?? null })
-        const saved = { agent: summary.agent, sessionId: summary.sessionId, conversationId: conversation.id, importedThrough: through, sourceModifiedAt: summary.modifiedAt }
+        const saved = { agent: summary.agent, sessionId: persistedSessionId, conversationId: conversation.id, importedThrough: through, sourceModifiedAt: summary.modifiedAt }
         this.store.recordSessionImport(saved)
         const stage = this.store.stages(conversation.id).at(-1)!
         this.store.recordImportedItems(saved, manifest(transcript, stage.id))
@@ -192,7 +197,7 @@ export class SessionImports {
           this.store.recordImportedItems(record, manifest(group, stageId))
         }
       }
-      this.store.recordSessionImport({ agent: summary.agent, sessionId: summary.sessionId, conversationId: conversation.id, importedThrough: through, sourceModifiedAt: summary.modifiedAt })
+      this.store.recordSessionImport({ agent: summary.agent, sessionId: persistedSessionId, conversationId: conversation.id, importedThrough: through, sourceModifiedAt: summary.modifiedAt })
       done.push(conversation)
     }
     return done
@@ -215,8 +220,21 @@ export class SessionImports {
   private ranHere(conversationId: string, at: number): boolean {
     return this.store.stages(conversationId).some((stage) => stage.sessionId !== null && at >= stage.startedAt && at <= (stage.endedAt ?? Infinity) + SETTLE_MS)
   }
+  private findImport(imports: ReadonlyMap<string, SessionImport>, summary: Found): SessionImport | undefined {
+    return imports.get(`${summary.agent}:${summary.sessionId}`)
+      ?? (summary.ownedProviderId ? imports.get(`${summary.agent}:${summary.ownedProviderId}`) : undefined)
+  }
   private imports(): Map<string, SessionImport> {
-    return new Map(this.store.sessionImports().map((record) => [`${record.agent}:${record.sessionId}`, record]))
+    const map = new Map<string, SessionImport>()
+    const prefixedUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+    for (const record of this.store.sessionImports()) {
+      map.set(`${record.agent}:${record.sessionId}`, record)
+      const stripped = prefixedUuid.exec(record.sessionId)?.[1]
+      if (stripped && !map.has(`${record.agent}:${stripped}`)) {
+        map.set(`${record.agent}:${stripped}`, record)
+      }
+    }
+    return map
   }
   private async scan(): Promise<Found[]> {
     const warnings: typeof this.warnings = []
@@ -235,11 +253,11 @@ export class SessionImports {
     const imported = this.imports()
     const seen = new Set<string>()
     return scanned.flat().filter((summary) => {
-      if (imported.has(`${summary.agent}:${summary.sessionId}`)) return true
+      if (this.findImport(imported, summary)) return true
       const provider = summary.ownedProviderId ?? nativeId(summary)
       return !(provider !== null && owned.has(`${summary.agent}:${provider}`)) && !inside(this.antumiHome, summary.cwd) && !this.scratch.some((dir) => inside(dir, summary.cwd))
     }).sort((a, b) => b.modifiedAt - a.modifiedAt).filter((summary) => {
-      const key = `${summary.agent}:${summary.sessionId}`
+      const key = `${summary.agent}:${summary.ownedProviderId ?? summary.sessionId}`
       if (seen.has(key)) return false
       seen.add(key)
       return true

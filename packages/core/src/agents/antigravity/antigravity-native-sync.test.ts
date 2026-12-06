@@ -27,6 +27,8 @@ import {
   syncAntigravityAccountSessions,
   syncAntigravitySessionToNative
 } from './antigravity-native-sync'
+import { protoFields, protoNumber, protoText } from '../../transcript-protobuf'
+import { object } from '../../transcript-values'
 import { antigravityTranscripts, discoverAntigravitySessionRoots } from './antigravity-transcripts'
 
 function protoVarint(field: number, value: number): Buffer {
@@ -60,9 +62,19 @@ async function expectMirrorDbRemoved(dbPath: string): Promise<void> {
   await expect(lstat(dbPath)).rejects.toMatchObject({ code: 'ENOENT' })
 }
 
+function encodeSubagentStepPayload(childId: string): Buffer {
+  const stepMeta = protoField(4, Buffer.concat([protoField(1, `call_${childId}`), protoField(2, 'invoke_subagent')]))
+  const toolRespBody = protoField(2, JSON.stringify({ conversationId: childId }))
+  const anyResp = Buffer.concat([
+    protoField(1, 'type.googleapis.com/antigravity.localharness.ToolResponse'),
+    protoField(2, toolRespBody)
+  ])
+  return Buffer.concat([protoField(5, stepMeta), protoField(116, protoField(4, anyResp))])
+}
+
 async function createTrajectoryDb(
   dbFile: string,
-  options: { prompt: string; genMeta?: string; cwd?: string; keepOpen?: boolean }
+  options: { prompt: string; genMeta?: string; cwd?: string; subagentChildIds?: readonly string[]; keepOpen?: boolean }
 ): Promise<DatabaseSync> {
   await mkdir(path.dirname(dbFile), { recursive: true })
   const db = new DatabaseSync(dbFile)
@@ -78,6 +90,16 @@ async function createTrajectoryDb(
     3,
     protoField(19, protoField(1, options.prompt))
   )
+  if (options.subagentChildIds) {
+    options.subagentChildIds.forEach((childId, i) => {
+      db.prepare('INSERT OR REPLACE INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(
+        10 + i,
+        21,
+        3,
+        encodeSubagentStepPayload(childId)
+      )
+    })
+  }
   if (options.genMeta) {
     const buf = Buffer.from(options.genMeta)
     db.prepare('INSERT OR REPLACE INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, buf, buf.length)
@@ -99,8 +121,12 @@ describe('Antigravity native data directory compatibility (#219)', () => {
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'antumi-agy-native-sync-')))
+    const fakeUserHome = path.join(root, 'user-home')
+    await mkdir(fakeUserHome, { recursive: true })
     geminiHome = path.join(root, 'gemini')
     antumiHome = path.join(root, 'antumi')
+    vi.stubEnv('HOME', fakeUserHome)
+    vi.stubEnv('USERPROFILE', fakeUserHome)
     vi.stubEnv('GEMINI_HOME', geminiHome)
     vi.stubEnv('ANTUMI_HOME', antumiHome)
     setAntigravityRuntimeMode('agy-cli')
@@ -741,7 +767,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     await mkdir(path.join(srcA, 'brain', capParent, '.system_generated', 'logs'), { recursive: true })
     await writeFile(
       path.join(srcA, 'brain', capParent, '.system_generated', 'logs', 'transcript.jsonl'),
-      JSON.stringify({ conversationId: capNewChild }) + '\n'
+      JSON.stringify({ tool: 'invoke_subagent', result: { conversationId: capNewChild } }) + '\n'
     )
     await syncAntigravitySessionToNative({
       sessionId: capParent,
@@ -910,9 +936,9 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     const stepWriter = new DatabaseSync(path.join(srcA, 'conversations', `${deepStepParent}.db`))
     stepWriter.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)').run(
       600,
-      15,
+      21,
       3,
-      protoField(20, protoField(1, `See [child](conversation://${deepStepChild})`))
+      encodeSubagentStepPayload(deepStepChild)
     )
     stepWriter.close()
     await syncAntigravitySessionToNative({ sessionId: deepStepParent, backend: 'agy-cli', home: accountA, cwd: root })
@@ -1048,11 +1074,13 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     const batchChild = 'batch-child-002'
     const batchGrandchild = 'batch-grandchild-003'
     await createTrajectoryDb(path.join(srcA, 'conversations', `${batchRoot}.db`), {
-      prompt: `Root spawning [child](conversation://${batchChild})`,
+      prompt: 'Root spawning child',
+      subagentChildIds: [batchChild],
       cwd: root
     })
     await createTrajectoryDb(path.join(srcA, 'conversations', `${batchChild}.db`), {
-      prompt: `Child spawning [grandchild](conversation://${batchGrandchild})`,
+      prompt: 'Child spawning grandchild',
+      subagentChildIds: [batchGrandchild],
       cwd: root
     })
     await createTrajectoryDb(path.join(srcA, 'conversations', `${batchGrandchild}.db`), {
@@ -1269,9 +1297,9 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     // 5. Transient child DB corruption does NOT cache empty childIds, and cached synced prefixes never starve deeper unsynced descendants!
     const deepChain = ['chain-0', 'chain-1', 'chain-2', 'chain-3-leaf']
     for (let i = 0; i < deepChain.length; i++) {
-      const nextRef = deepChain[i + 1] ? ` [next](conversation://${deepChain[i + 1]})` : ''
       await createTrajectoryDb(path.join(srcA, 'conversations', `${deepChain[i]}.db`), {
-        prompt: `Node ${i}${nextRef}`,
+        prompt: `Node ${i}`,
+        subagentChildIds: deepChain[i + 1] ? [deepChain[i + 1]!] : [],
         cwd: root
       })
     }
@@ -1347,7 +1375,8 @@ describe('Antigravity native data directory compatibility (#219)', () => {
 
     // Update privUpId to v2 + add brain-only child directory for collideSharedId (no private DB for collideSharedId!):
     await createTrajectoryDb(path.join(privConvDir, `${privUpId}.db`), {
-      prompt: `Priv v2 [child](conversation://${collideSharedId})`,
+      prompt: 'Priv v2',
+      subagentChildIds: [collideSharedId],
       genMeta: 'priv-tok-v2',
       cwd: root
     })
@@ -3253,7 +3282,7 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     await mkdir(archiveDest, { recursive: true })
     await symlink(nativeDir, path.join(archiveDest, '.compat'), process.platform === 'win32' ? 'junction' : 'dir')
 
-    await antigravityAccounts.beforeRemove?.(acctHome)
+    await expect(antigravityAccounts.beforeRemove?.(acctHome)).rejects.toThrow(/unsafe destination/)
 
     const verifyNative = new DatabaseSync(nativeSummaryPath, { readOnly: true })
     try {
@@ -3405,5 +3434,255 @@ describe('Antigravity native data directory compatibility (#219)', () => {
     } finally {
       verifySum.close()
     }
+  })
+
+  it('aborts AgentAccountStore.remove when archive destination is a junction, preserving account record and source DB', async () => {
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const collideSid = 'e1600001-1111-4222-8333-444444444444'
+    await createTrajectoryDb(path.join(nativeDir, 'conversations', `${collideSid}.db`), {
+      prompt: 'Native pre-existing colliding session',
+      cwd: root
+    })
+
+    const accountsFile = path.join(antumiHome, 'accounts-r16.json')
+    const accountsRoot = path.join(antumiHome, 'agent-accounts-r16')
+    const acctId = 'c3d4e5f6'
+    await mkdir(path.join(accountsRoot, 'antigravity'), { recursive: true })
+    await writeFile(
+      accountsFile,
+      JSON.stringify({
+        version: 1,
+        accounts: [{ id: acctId, agent: 'antigravity', label: 'Protected Account', email: null, plan: null, createdAt: 1 }],
+        active: {},
+        autoSwitch: false
+      })
+    )
+    const accounts = new AgentAccountStore(accountsFile, accountsRoot, {
+      signIn: async () => ({ id: 't', sessionId: 's', cwd: root, title: 'login', createdAt: 1 }),
+      waitForExit: async () => 0,
+      accountChanged: () => {},
+      changed: () => {},
+      signOut: async () => {}
+    })
+    await accounts.load()
+    const acctHome = accounts.home('antigravity', acctId)!
+    await antigravityAccounts.prepare(acctHome)
+    const sourceDbPath = path.join(backendDataDir('agy-cli', acctHome), 'conversations', `${collideSid}.db`)
+    await createTrajectoryDb(sourceDbPath, { prompt: 'Isolated only copy', cwd: root })
+
+    const archiveParent = path.join(geminiHome, 'antigravity-cli-acp', 'archived-conversations')
+    await mkdir(archiveParent, { recursive: true })
+    const externalTarget = path.join(root, 'external-junction-dest')
+    await mkdir(externalTarget, { recursive: true })
+    const archiveDest = path.join(archiveParent, path.basename(acctHome))
+    await symlink(externalTarget, archiveDest, process.platform === 'win32' ? 'junction' : 'dir')
+
+    try {
+      await expect(accounts.remove('antigravity', acctId)).rejects.toThrow(/unsafe destination/)
+      expect(accounts.list().accounts.some((a) => a.id === acctId)).toBe(true)
+      expect((await lstat(sourceDbPath)).isFile()).toBe(true)
+    } finally {
+      await (process.platform === 'win32' ? rmdir(archiveDest) : rm(archiveDest, { force: true }))
+    }
+  }, 20_000)
+
+  it('ignores junctioned .compat-managed on archive recovery and ignores junctioned .antumi-staging on stale temp sweep', async () => {
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const acctA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r16-priv-a')
+    await antigravityAccounts.prepare(acctA)
+    const privConvA = path.join(acctA, 'antigravity-acp', 'conversations')
+    await (process.platform === 'win32' ? rmdir(privConvA) : rm(privConvA, { recursive: true, force: true }))
+    await mkdir(privConvA, { recursive: true })
+    const secretSid = 'e1600002-1111-4222-8333-444444444444'
+    await createTrajectoryDb(path.join(privConvA, `${secretSid}.db`), { prompt: 'Account A Private Secret', cwd: root })
+
+    const archiveB = path.join(geminiHome, 'antigravity-cli-acp', 'archived-conversations', 'r16-deleted-b')
+    await mkdir(archiveB, { recursive: true })
+    const compatManagedLink = path.join(archiveB, '.compat-managed')
+    await symlink(path.join(acctA, 'antigravity-acp'), compatManagedLink, process.platform === 'win32' ? 'junction' : 'dir')
+
+    const geminiHome2 = path.join(root, 'gemini-sweep-guard')
+    const extTmpTarget = path.join(root, 'external-tmp-holder')
+    await mkdir(path.join(geminiHome2, 'antigravity'), { recursive: true })
+    await mkdir(extTmpTarget, { recursive: true })
+    const oldTmpFile = path.join(extTmpTarget, 'keep-important.tmp')
+    await writeFile(oldTmpFile, 'do-not-delete')
+    const oldSec = Math.floor((Date.now() - 48 * 3600 * 1000) / 1000)
+    await utimes(oldTmpFile, oldSec, oldSec)
+    const stagingJunction = path.join(geminiHome2, 'antigravity', '.antumi-staging')
+    await symlink(extTmpTarget, stagingJunction, process.platform === 'win32' ? 'junction' : 'dir')
+
+    try {
+      await reconcilePendingAntigravitySync()
+      expect(await readdir(path.join(nativeDir, 'conversations')).catch(() => [])).not.toContain(`${secretSid}.db`)
+
+      vi.stubEnv('GEMINI_HOME', geminiHome2)
+      await reconcilePendingAntigravitySync()
+      expect((await lstat(oldTmpFile)).isFile()).toBe(true)
+    } finally {
+      vi.stubEnv('GEMINI_HOME', geminiHome)
+      await (process.platform === 'win32' ? rmdir(compatManagedLink) : rm(compatManagedLink, { force: true }))
+      await (process.platform === 'win32' ? rmdir(stagingJunction) : rm(stagingJunction, { force: true }))
+    }
+  })
+
+  it('avoids ccusage double-counting across sourceDb and mirrorDb when shared multi-step gen_metadata is only partially in JSONL', async () => {
+    const readCcusageAcrossRoots = (dbPaths: readonly string[]): { input: number; output: number } => {
+      const seenKeys = new Set<string>()
+      let totalIn = 0
+      let totalOut = 0
+      const decodeFirstField = (buf: Uint8Array, num: number): Uint8Array | undefined => {
+        const hit = protoFields(buf).find((f) => f.field === num && f.value instanceof Uint8Array)
+        return hit?.value instanceof Uint8Array ? hit.value : undefined
+      }
+      const recordUsage = (dedupKey: string, usage: Uint8Array) => {
+        if (seenKeys.has(dedupKey)) return
+        seenKeys.add(dedupKey)
+        totalIn += protoNumber(usage, 2) ?? 0
+        totalOut += protoNumber(usage, 3) ?? 0
+      }
+      for (const dbPath of dbPaths) {
+        const convId = path.basename(dbPath, '.db')
+        const db = new DatabaseSync(dbPath, { readOnly: true })
+        try {
+          const cols = new Set(db.prepare('PRAGMA table_info(steps)').all().map((c) => String(object(c).name)))
+          if (cols.has('metadata')) {
+            for (const row of db.prepare('SELECT idx, metadata FROM steps ORDER BY idx').all()) {
+              const rec = object(row)
+              if (!(rec.metadata instanceof Uint8Array)) continue
+              const usage = decodeFirstField(rec.metadata, 9)
+              if (!usage) continue
+              const respId = protoText(usage, 11).trim()
+              const msgId = (protoText(usage, 7) || protoText(usage, 12)).trim()
+              const key = respId ? `response:${respId}` : msgId ? `message:${msgId}` : `step:${convId}:${String(rec.idx)}`
+              recordUsage(key, usage)
+            }
+          }
+          for (const row of db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx').all()) {
+            const rec = object(row)
+            if (!(rec.data instanceof Uint8Array)) continue
+            const execMeta = decodeFirstField(rec.data, 1)
+            const usage = execMeta ? decodeFirstField(execMeta, 4) : undefined
+            if (!usage) continue
+            const respId = protoText(usage, 11).trim()
+            const msgId = (protoText(usage, 7) || protoText(usage, 12)).trim()
+            const key = respId ? `response:${respId}` : msgId ? `message:${msgId}` : `gen:${convId}:${String(rec.idx)}`
+            recordUsage(key, usage)
+          }
+        } finally {
+          db.close()
+        }
+      }
+      return { input: totalIn, output: totalOut }
+    }
+
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const sid = 'e1600003-1111-4222-8333-444444444444'
+    const acct = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r16-ccusage-shared')
+    await antigravityAccounts.prepare(acct)
+    const sourceDbPath = path.join(backendDataDir('managed-acp'), 'conversations', `${sid}.db`)
+    await mkdir(path.dirname(sourceDbPath), { recursive: true })
+    const db = new DatabaseSync(sourceDbPath)
+    db.exec(`
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB, metadata BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL);
+    `)
+    db.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (0, 14, 3, ?)').run(protoField(19, protoField(1, 'Prompt')))
+    db.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 15, 3, ?)').run(protoField(20, protoField(1, 'Step 1')))
+    db.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (2, 15, 3, ?)').run(protoField(20, protoField(1, 'Step 2')))
+    const sharedGenUsage = Buffer.concat([
+      protoField(1, 'claude-opus-4-6'),
+      protoVarint(2, 100),
+      protoVarint(3, 40),
+      protoField(11, 'resp_shared_100')
+    ])
+    const sharedGenBlob = Buffer.concat([
+      protoField(1, Buffer.concat([protoField(19, 'claude-opus-4-6'), protoField(4, sharedGenUsage)])),
+      protoVarint(2, 1),
+      protoVarint(2, 2)
+    ])
+    db.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)').run(sharedGenBlob, sharedGenBlob.length)
+    db.close()
+
+    const logsDir = path.join(acct, 'antigravity-acp', 'brain', sid, '.system_generated', 'logs')
+    await mkdir(logsDir, { recursive: true })
+    await writeFile(
+      path.join(logsDir, 'transcript_full.jsonl'),
+      JSON.stringify({
+        step_index: 1,
+        source: 'MODEL',
+        type: 'PLANNER_RESPONSE',
+        status: 'DONE',
+        response_id: 'resp_shared_100',
+        input_tokens: 40,
+        output_tokens: 15
+      }) + '\n'
+    )
+
+    await syncAntigravitySessionToNative({ sessionId: sid, backend: 'managed-acp', home: acct, accountId: 'r16-ccusage-shared', cwd: root })
+    const mirrorDbPath = path.join(nativeDir, 'conversations', `${sid}.db`)
+
+    expect(readCcusageAcrossRoots([mirrorDbPath])).toEqual({ input: 100, output: 40 })
+    expect(readCcusageAcrossRoots([sourceDbPath, mirrorDbPath])).toEqual({ input: 100, output: 40 })
+    expect(readCcusageAcrossRoots([mirrorDbPath, sourceDbPath])).toEqual({ input: 100, output: 40 })
+  })
+
+  it('deduplicates unowned archived <uuid>.db and <prefix>-<uuid>.db in antigravityTranscripts.scan', async () => {
+    const rawUuid = 'e1600004-1111-4222-8333-444444444444'
+    const prefix = 'f9999999-8888-4777-8666-555555555555'
+    const archiveDir = path.join(geminiHome, 'antigravity-cli-acp', 'archived-conversations', 'r16-dup-arch')
+    await mkdir(archiveDir, { recursive: true })
+    const olderCopy = path.join(archiveDir, `${rawUuid}.db`)
+    const newerCopy = path.join(archiveDir, `${prefix}-${rawUuid}.db`)
+    await createTrajectoryDb(olderCopy, { prompt: 'Older unowned copy', cwd: root })
+    await createTrajectoryDb(newerCopy, { prompt: 'Newer unowned copy', cwd: root })
+    await utimes(olderCopy, 1_700_000_100, 1_700_000_100)
+    await utimes(newerCopy, 1_700_000_200, 1_700_000_200)
+
+    const summaries = await antigravityTranscripts(() => [archiveDir]).scan()
+    expect(summaries).toHaveLength(1)
+    expect(summaries[0]).toMatchObject({
+      sessionId: rawUuid,
+      ownedProviderId: rawUuid,
+      nativeSessionId: null,
+      file: newerCopy,
+      title: 'Newer unowned copy'
+    })
+  })
+
+  it('ignores prose conversation:// links in prompts and replies so account B never syncs account A sessions', async () => {
+    const nativeDir = nativeAntigravityDataDir(geminiHome)
+    const acctA = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r16-prose-a')
+    const acctB = path.join(antumiHome, 'agent-accounts', 'antigravity', 'r16-prose-b')
+    await antigravityAccounts.prepare(acctA)
+    await antigravityAccounts.prepare(acctB)
+
+    const sidA = 'e1600005-1111-4222-8333-444444444444'
+    const sidB = 'e1600006-1111-4222-8333-444444444444'
+    const sharedConvDir = path.join(backendDataDir('managed-acp'), 'conversations')
+    await createTrajectoryDb(path.join(sharedConvDir, `${sidA}.db`), { prompt: 'Account A session', cwd: root })
+    const dbB = await createTrajectoryDb(path.join(sharedConvDir, `${sidB}.db`), {
+      prompt: `Please inspect [A](conversation://${sidA})`,
+      cwd: root,
+      keepOpen: true
+    })
+    dbB.prepare('INSERT INTO steps (idx, step_type, status, step_payload) VALUES (1, 15, 3, ?)').run(
+      protoField(20, protoField(1, `Reviewed [A](conversation://${sidA}) in prose.`))
+    )
+    dbB.close()
+
+    const logsB = path.join(acctB, 'antigravity-acp', 'brain', sidB, '.system_generated', 'logs')
+    await mkdir(logsB, { recursive: true })
+    await writeFile(
+      path.join(logsB, 'transcript.jsonl'),
+      JSON.stringify({ role: 'assistant', text: `Link conversation://${sidA}` }) + '\n'
+    )
+
+    await syncAntigravitySessionToNative({ sessionId: sidB, backend: 'managed-acp', home: acctB, accountId: 'r16-prose-b', cwd: root })
+    const mirroredConvs = await readdir(path.join(nativeDir, 'conversations'))
+    expect(mirroredConvs).toContain(`${sidB}.db`)
+    expect(mirroredConvs).not.toContain(`${sidA}.db`)
+    const manifest = JSON.parse(await readFile(nativeSyncManifestFile(geminiHome), 'utf8'))
+    expect(manifest.sessions[sidA]).toBeUndefined()
   })
 })

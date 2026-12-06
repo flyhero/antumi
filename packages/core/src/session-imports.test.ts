@@ -394,4 +394,34 @@ describe('SessionImports', () => {
     expect(service.stages(importedUnowned!.id).at(-1)?.providerSessionId).toBeNull()
   })
 
+  it('deduplicates unowned archived copies sharing ownedProviderId in both list and import', async () => {
+    const rawUnowned = '8b7c1f9e-6a7d-4d0e-9f43-2a51c3e1b888'
+    const prefixedUnowned = `22222222-3333-4444-8555-666666666666-${rawUnowned}`
+    transcripts.set(rawUnowned, turn('u1', 100, 'Older copy', 'Reply 1'))
+    transcripts.set(prefixedUnowned, turn('u1', 200, 'Newer copy', 'Reply 2'))
+    const agyOrigin = {
+      agent: 'antigravity' as const,
+      transcripts: {
+        scan: async () => [
+          summary(rawUnowned, { modifiedAt: 1000, title: 'Older copy', nativeSessionId: null, ownedProviderId: rawUnowned }),
+          summary(prefixedUnowned, { modifiedAt: 2000, title: 'Newer copy', nativeSessionId: null, ownedProviderId: rawUnowned })
+        ],
+        read: async (file: string) => transcripts.get(file)!
+      }
+    }
+    const agyImports = new SessionImports(store, service, path.join(root, 'home'), [agyOrigin], [], undefined, () => now)
+    const listed = await agyImports.list()
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({ sessionId: prefixedUnowned, title: 'Newer copy', status: 'new' })
+
+    const importedBatch = await agyImports.import([
+      { agent: 'antigravity', sessionId: rawUnowned },
+      { agent: 'antigravity', sessionId: prefixedUnowned }
+    ])
+    expect(importedBatch).toHaveLength(1)
+    const listedAfter = await agyImports.list()
+    expect(listedAfter).toHaveLength(1)
+    expect(listedAfter[0]?.status).toBe('imported')
+  })
+
 })

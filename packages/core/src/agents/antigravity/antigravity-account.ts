@@ -103,7 +103,9 @@ async function copyRegularFilePreservingTimestamps(src: string, dst: string, fla
   const info = await lstat(src)
   if (!info.isFile() || info.isSymbolicLink()) return
   const dstStatus = await isNonSymlinkExistingOrMissingFile(dst)
-  if (dstStatus === 'invalid') return
+  if (dstStatus === 'invalid') {
+    throw new Error(`Refusing to archive file onto non-regular destination: ${dst}`)
+  }
   await copyFile(src, dst, flags)
   await utimes(dst, info.atimeMs / 1000, info.mtimeMs / 1000).catch(() => {})
 }
@@ -111,7 +113,9 @@ async function copyRegularFilePreservingTimestamps(src: string, dst: string, fla
 async function copyDirPreservingTimestamps(homeReal: string, dstBaseReal: string, srcDir: string, dstDir: string): Promise<void> {
   if (!await isOwnedSubdirectory(homeReal, srcDir)) return
   const safeDstReal = await ensureSafeSubdirectoryChain(dstBaseReal, dstDir)
-  if (!safeDstReal) return
+  if (!safeDstReal) {
+    throw new Error(`Refusing to archive directory into unsafe destination: ${dstDir}`)
+  }
   const entries = await readdir(srcDir, { withFileTypes: true })
   for (const entry of entries) {
     if (entry.isSymbolicLink()) continue
@@ -134,7 +138,9 @@ async function archiveCompatCompanions(
 ): Promise<void> {
   if (!await isOwnedSubdirectory(homeReal, sourceDir)) return
   const compatReal = await ensureSafeSubdirectoryChain(destinationReal, compatDir)
-  if (!compatReal) return
+  if (!compatReal) {
+    throw new Error(`Refusing to archive Antigravity companion data into unsafe destination: ${compatDir}`)
+  }
   const summaryFile = path.join(sourceDir, 'conversation_summaries.db')
   const hasSummary = await lstat(summaryFile).then((info) => info.isFile() && !info.isSymbolicLink(), (error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false
@@ -143,19 +149,20 @@ async function archiveCompatCompanions(
   if (hasSummary) {
     const targetSummary = path.join(compatReal, 'conversation_summaries.db')
     const targetState = await isNonSymlinkExistingOrMissingFile(targetSummary)
-    if (targetState !== 'invalid') {
-      const tempSummary = path.join(compatReal, `conversation_summaries.${randomUUID()}.tmp`)
-      try {
-        await snapshotSqliteDbToTemp(summaryFile, tempSummary)
-        if (targetState === 'file') {
-          mergeArchivedSummarySqlite(tempSummary, targetSummary)
-        } else {
-          await rename(tempSummary, targetSummary)
-        }
-        await preserveSqliteTimestamps(summaryFile, targetSummary)
-      } finally {
-        await rm(tempSummary, { force: true }).catch(() => {})
+    if (targetState === 'invalid') {
+      throw new Error(`Refusing to overwrite non-regular archived summary DB: ${targetSummary}`)
+    }
+    const tempSummary = path.join(compatReal, `conversation_summaries.${randomUUID()}.tmp`)
+    try {
+      await snapshotSqliteDbToTemp(summaryFile, tempSummary)
+      if (targetState === 'file') {
+        mergeArchivedSummarySqlite(tempSummary, targetSummary)
+      } else {
+        await rename(tempSummary, targetSummary)
       }
+      await preserveSqliteTimestamps(summaryFile, targetSummary)
+    } finally {
+      await rm(tempSummary, { force: true }).catch(() => {})
     }
   }
 
@@ -165,24 +172,27 @@ async function archiveCompatCompanions(
     const convDir = path.join(sourceDir, 'conversations')
     if (await isOwnedSubdirectory(homeReal, convDir)) {
       const targetConvReal = await ensureSafeSubdirectoryChain(compatReal, path.join(compatReal, 'conversations'))
-      if (targetConvReal) {
-        const existingConvNames = new Set(await readdir(targetConvReal))
-        const convEntries = await readdir(convDir, { withFileTypes: true })
-        const dbs = convEntries.filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.db'))
-        const convPrefix = dbs.some((entry) => existingConvNames.has(entry.name)) ? `${randomUUID()}-` : ''
-        for (const entry of dbs) {
-          const srcDb = path.join(convDir, entry.name)
-          if (!await isOwnedSubdirectory(homeReal, path.dirname(srcDb))) continue
-          const dstDb = path.join(targetConvReal, convPrefix + entry.name)
-          if ((await isNonSymlinkExistingOrMissingFile(dstDb)) !== 'missing') continue
-          const tempDb = path.join(targetConvReal, `${entry.name}.${randomUUID()}.tmp`)
-          try {
-            await snapshotSqliteDbToTemp(srcDb, tempDb)
-            await rename(tempDb, dstDb)
-            await preserveSqliteTimestamps(srcDb, dstDb)
-          } finally {
-            await rm(tempDb, { force: true }).catch(() => {})
-          }
+      if (!targetConvReal) {
+        throw new Error(`Refusing to archive private Antigravity conversations into unsafe destination: ${path.join(compatReal, 'conversations')}`)
+      }
+      const existingConvNames = new Set(await readdir(targetConvReal))
+      const convEntries = await readdir(convDir, { withFileTypes: true })
+      const dbs = convEntries.filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.db'))
+      const convPrefix = dbs.some((entry) => existingConvNames.has(entry.name)) ? `${randomUUID()}-` : ''
+      for (const entry of dbs) {
+        const srcDb = path.join(convDir, entry.name)
+        if (!await isOwnedSubdirectory(homeReal, path.dirname(srcDb))) continue
+        const dstDb = path.join(targetConvReal, convPrefix + entry.name)
+        if ((await isNonSymlinkExistingOrMissingFile(dstDb)) !== 'missing') {
+          throw new Error(`Refusing to overwrite existing or unsafe archived DB: ${dstDb}`)
+        }
+        const tempDb = path.join(targetConvReal, `${entry.name}.${randomUUID()}.tmp`)
+        try {
+          await snapshotSqliteDbToTemp(srcDb, tempDb)
+          await rename(tempDb, dstDb)
+          await preserveSqliteTimestamps(srcDb, dstDb)
+        } finally {
+          await rm(tempDb, { force: true }).catch(() => {})
         }
       }
     }
@@ -194,10 +204,11 @@ async function archiveCompatCompanions(
     const pbtxts = annEntries.filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith('.pbtxt'))
     if (pbtxts.length > 0) {
       const targetAnnReal = await ensureSafeSubdirectoryChain(compatReal, path.join(compatReal, 'annotations'))
-      if (targetAnnReal) {
-        for (const entry of pbtxts) {
-          await copyRegularFilePreservingTimestamps(path.join(annDir, entry.name), path.join(targetAnnReal, entry.name))
-        }
+      if (!targetAnnReal) {
+        throw new Error(`Refusing to archive Antigravity annotations into unsafe destination: ${path.join(compatReal, 'annotations')}`)
+      }
+      for (const entry of pbtxts) {
+        await copyRegularFilePreservingTimestamps(path.join(annDir, entry.name), path.join(targetAnnReal, entry.name))
       }
     }
   }
@@ -233,11 +244,10 @@ async function beforeRemove(home: string): Promise<void> {
   const homeStat = await lstat(home).catch(() => null)
   if (!homeStat || !homeStat.isDirectory() || homeStat.isSymbolicLink()) return
   const own = defaultGeminiHome()
-  const [homeReal, ownReal] = await Promise.all([
-    realpath(home).catch(() => path.resolve(home)),
-    realpath(own).catch(() => path.resolve(own))
-  ])
-  if (canonicalFsPath(homeReal) === canonicalFsPath(ownReal)) return
+  const homeReal = await realpath(home).catch(() => path.resolve(home))
+  const ownExisted = await realpath(own).catch(() => null)
+  if (ownExisted && canonicalFsPath(homeReal) === canonicalFsPath(ownExisted)) return
+  if (!ownExisted && canonicalFsPath(homeReal) === canonicalFsPath(own)) return
 
   await syncAntigravityAccountSessions(home).catch((error: unknown) => {
     console.error('[antumi-core] syncing Antigravity account sessions before removal failed', error)
@@ -245,7 +255,6 @@ async function beforeRemove(home: string): Promise<void> {
   const cliDir = path.join(home, 'antigravity-cli-acp')
   const managedDir = path.join(home, 'antigravity-acp')
   const source = path.join(cliDir, 'conversations')
-  const destination = path.join(own, 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
   const ownedCliConv = (await isOwnedSubdirectory(homeReal, cliDir)) && (await isOwnedSubdirectory(homeReal, source))
   const files = ownedCliConv
     ? (await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
@@ -258,12 +267,18 @@ async function beforeRemove(home: string): Promise<void> {
     hasArchivableCompanions(homeReal, managedDir, true)
   ])
   if (files.length > 0 || hasCliCompat || hasManagedCompat) {
+    await mkdir(own, { recursive: true, mode: 0o700 })
+    const ownReal = await realpath(own)
+    const destination = path.join(ownReal, 'antigravity-cli-acp', 'archived-conversations', path.basename(home))
     const destinationReal = await ensureSafeSubdirectoryChain(ownReal, destination)
-    if (!destinationReal) return
-    const metaPath = path.join(destinationReal, '.account-meta.json')
-    if ((await isNonSymlinkExistingOrMissingFile(metaPath)) !== 'invalid') {
-      await writePrivateJsonAtomic(metaPath, { home: path.resolve(home) })
+    if (!destinationReal) {
+      throw new Error(`Refusing to archive Antigravity account data into unsafe destination: ${destination}`)
     }
+    const metaPath = path.join(destinationReal, '.account-meta.json')
+    if ((await isNonSymlinkExistingOrMissingFile(metaPath)) === 'invalid') {
+      throw new Error(`Refusing to overwrite non-regular archive metadata file: ${metaPath}`)
+    }
+    await writePrivateJsonAtomic(metaPath, { home: path.resolve(home) })
     if (hasCliCompat) {
       await archiveCompatCompanions(homeReal, destinationReal, cliDir, path.join(destinationReal, '.compat'))
     }

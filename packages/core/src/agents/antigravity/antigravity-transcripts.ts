@@ -161,10 +161,11 @@ export function antigravityTranscripts(roots: () => string | readonly string[] |
             const transcript = readSteps(file.file, modifiedAt, true)
             const first = transcript.messages.find((message) => message.role === 'user')
             if (!first || !cwd) continue
-            const sessionId = path.basename(file.file, '.db')
+            const rawSessionId = path.basename(file.file, '.db')
             const ownedProviderId = origin.archived
-              ? (ARCHIVED_PREFIXED_UUID_RE.exec(sessionId)?.[1] ?? sessionId)
+              ? (ARCHIVED_PREFIXED_UUID_RE.exec(rawSessionId)?.[1] ?? rawSessionId)
               : undefined
+            const sessionId = ownedProviderId ?? rawSessionId
             if ((summaries.get(sessionId)?.modifiedAt ?? -Infinity) >= modifiedAt) continue
             summaries.set(sessionId, { sessionId, cwd, title: titleOf(first.text), named: false,
               firstPrompt: titleOf(first.text, 200), startedAt: first.at, modifiedAt, file: file.file,

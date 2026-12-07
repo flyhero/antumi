@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Task, type BrowserTab } from '@antumi/protocol'
-import { ALL_TABS, browserPanelScope, fileUrl, firstBrowserCall, focusBrowserTab, receiveAllBrowserTabs, receiveBrowserTabs, selectAfter, selectBrowserTab, useBrowserTabs, USER_TABS } from './browser-state'
+import { ALL_TABS, browserPanelScope, dockScope, fileUrl, firstBrowserCall, focusBrowserTab, receiveAllBrowserTabs, receiveBrowserTabs, selectAfter, selectBrowserTab, useBrowserDetour, useBrowserTabs, USER_TABS } from './browser-state'
 import { openConversationDraft, selectConversation, selectTask, useCore } from './core-store'
 
 const tab = (id: string, active = false): BrowserTab => ({ id, conversationId: 'c', url: 'http://localhost/', title: '', loading: false, active, userDriving: false, agentActing: false, viewport: null, createdAt: 1 })
@@ -8,6 +8,7 @@ const tab = (id: string, active = false): BrowserTab => ({ id, conversationId: '
 beforeEach(() => {
   useCore.setState(useCore.getInitialState(), true)
   useBrowserTabs.setState({}, true)
+  useBrowserDetour.setState({ detour: null })
 })
 
 describe('selectAfter', () => {
@@ -76,6 +77,18 @@ describe('the docked browser follows navigation', () => {
     expect(selectedTab()).toBeNull()
     selectConversation('c')
     expect(selectedTab()).toBe('requested')
+  })
+
+  it('shows another chat\'s tab asked for by name until the user moves on', () => {
+    receiveAllBrowserTabs([tab('mine'), { ...tab('theirs'), conversationId: 'x' }])
+    selectConversation('c')
+    focusBrowserTab('theirs')
+    expect(dockScope(useCore.getState())).toBe('x')
+    expect(useBrowserTabs.getState()['x']?.selectedId).toBe('theirs')
+    selectConversation('other')
+    selectConversation('c')
+    expect(dockScope(useCore.getState())).toBe('c')
+    expect(selectedTab()).toBe('mine')
   })
 })
 

@@ -56,6 +56,34 @@ export function browserPanelScope(s: CoreState): string {
   return scopeOf((s.view === 'chat' ? s.taskMemberConversationId : null) ?? s.tasks[s.selectedId]?.conversationId ?? null)
 }
 
+// A tab asked for by name whose chat is not the one on screen (a port of another chat, a helper's
+// page): the dock shows that chat's tabs until the user moves on.
+type BrowserDetour = { scope: string; from: string }
+export const useBrowserDetour = create<{ detour: BrowserDetour | null }>()(() => ({ detour: null }))
+let endDetour: (() => void) | null = null
+
+function detour(scope: string, from: string): void {
+  if (browserPanelScope(useCore.getState()) !== from) return
+  useBrowserDetour.setState({ detour: { scope, from } })
+  endDetour ??= useCore.subscribe((s) => {
+    if (browserPanelScope(s) === useBrowserDetour.getState().detour?.from) return
+    useBrowserDetour.setState({ detour: null })
+    endDetour?.()
+    endDetour = null
+  })
+}
+
+// The scope the dock shows: the chat on screen's, or the one a detour lent it.
+export function dockScope(s: CoreState, lent = useBrowserDetour.getState().detour): string {
+  const followed = browserPanelScope(s)
+  return lent?.from === followed ? lent.scope : followed
+}
+
+export function useDockScope(): string {
+  const lent = useBrowserDetour((s) => s.detour)
+  return useCore((s) => dockScope(s, lent))
+}
+
 // Every tab, grouped by owner, with the scope of all kept in step.
 function withAll(state: Record<string, BrowserTabs>): Record<string, BrowserTabs> {
   const all = Object.entries(state).filter(([key]) => key !== ALL_TABS).flatMap(([, each]) => each.tabs)
@@ -63,7 +91,7 @@ function withAll(state: Record<string, BrowserTabs>): Record<string, BrowserTabs
   const next = selectAfter(state[ALL_TABS], all)
   const scopes: Record<string, BrowserTabs> = { ...state, [ALL_TABS]: next }
   if (awaited && wanted) {
-    const scope = focusScope(wanted, awaited)
+    const scope = showScope(wanted, awaited)
     scopes[scope] = { tabs: scopes[scope]?.tabs ?? [], selectedId: awaited.id }
     wanted = null
   }
@@ -131,6 +159,12 @@ function focusScope(want: BrowserFocus, tab: BrowserTab): string {
   return tab.conversationId ?? want.scope
 }
 
+function showScope(want: BrowserFocus, tab: BrowserTab): string {
+  const scope = focusScope(want, tab)
+  if ('scope' in want && want.scope !== ALL_TABS && scope !== want.scope) detour(scope, want.scope)
+  return scope
+}
+
 function wantedAmong(tabs: readonly BrowserTab[]): BrowserTab | undefined {
   if (!wanted) return undefined
   if ('tabId' in wanted) {
@@ -147,7 +181,7 @@ function focus(want: NonNullable<typeof wanted>): void {
   const found = wantedAmong(useBrowserTabs.getState()[ALL_TABS]?.tabs ?? [])
   if (found) {
     wanted = null
-    selectBrowserTab(focusScope(want, found), found.id)
+    selectBrowserTab(showScope(want, found), found.id)
   }
 }
 

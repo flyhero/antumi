@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { ALL_TABS, browserPanelScope, useBrowserPanelTabs, useWatchAllBrowser } from '../browser-state'
+import { ALL_TABS, useBrowserPanelTabs, useDockScope, useWatchAllBrowser } from '../browser-state'
 import { setBrowserMaximized, toggleBrowserPanel, useCore } from '../core-store'
 import { hideThisPanel } from '../panel-window-page'
 import { BrowserPanel, BrowserTabStrip } from './BrowserPanel'
@@ -11,7 +11,8 @@ import { usePanelShortcut } from '../panel-shortcuts'
 export function BrowserSidePanel({ windowed = false }: { windowed?: boolean }) {
   const shortcut = usePanelShortcut('toggle-browser')
   const maximized = useCore((s) => s.browserMaximized)
-  const scope = useCore((s) => windowed ? ALL_TABS : browserPanelScope(s))
+  const docked = useDockScope()
+  const scope = windowed ? ALL_TABS : docked
   useWatchAllBrowser()
   const tabs = useBrowserPanelTabs(scope)
   return (

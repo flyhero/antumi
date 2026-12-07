@@ -294,7 +294,7 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
         <div className="browser-empty">
           {/* Downloads outlive the tabs that made them, so the list stays reachable, but only once there is one. */}
           {downloads.length > 0 && <div className="browser-empty-actions"><BrowserDownloadsButton downloads={downloads} /></div>}
-          <p>{t('BrowserPanel.noTabsOpenYet')}</p>
+          <p>{t(tabs.length > 0 ? 'BrowserPanel.noPagesInThisChat' : 'BrowserPanel.noTabsOpenYet')}</p>
           <button type="button" className="button" onClick={() => void openUserBrowserTab(scope)}>{t('BrowserPanel.newTab')}</button>
           <FrequentPages />
         </div>

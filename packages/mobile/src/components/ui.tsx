@@ -349,7 +349,7 @@ function LinkBanner({ inset = false }: { inset?: boolean }) {
   )
 }
 
-function NoticeToast() {
+export function NoticeToast() {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   const notice = useSession((s) => s.notice)

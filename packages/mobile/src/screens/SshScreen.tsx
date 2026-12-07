@@ -172,22 +172,22 @@ export function AuthEditor({ value, onChange, keys, open, onToggle, onManage }: 
         <Button label={t('sshPassword')} kind={value.kind === 'password' ? 'primary' : 'secondary'} onPress={() => onChange({ ...value, kind: 'password' })} style={styles.mode} />
       </View>
       {value.kind === 'key' ? (
-        <>
+        open ? (
+          <View>
+            {keys.map((key) => (
+              <ListRow key={key.id} leading={<KeyRound size={18} color={theme.text} strokeWidth={1.9} />}
+                title={key.algorithm} subtitle={key.fingerprint} subtitleLines={2}
+                trailing={key.id === value.keyId ? <Check size={18} color={theme.accent} strokeWidth={2.2} /> : null}
+                onPress={() => { onChange({ ...value, kind: 'key', keyId: key.id }); onToggle() }} />
+            ))}
+            <ListRow leading={<Plus size={18} color={theme.text} strokeWidth={1.9} />} title={t('sshManageKeys')} onPress={onManage} />
+          </View>
+        ) : (
           <ListRow leading={<KeyRound size={18} color={theme.text} strokeWidth={1.9} />}
             title={selected ? selected.algorithm : t('sshNoKey')}
             subtitle={selected ? selected.fingerprint : t('sshNoKeys')}
             onPress={keys.length > 0 ? onToggle : onManage} />
-          {open ? (
-            <View>
-              {keys.map((key) => (
-                <ListRow key={key.id} leading={<KeyRound size={18} color={theme.text} strokeWidth={1.9} />}
-                  title={key.algorithm} subtitle={key.fingerprint} subtitleLines={2}
-                  onPress={() => { onChange({ ...value, kind: 'key', keyId: key.id }); onToggle() }} />
-              ))}
-              <ListRow leading={<Plus size={18} color={theme.text} strokeWidth={1.9} />} title={t('sshManageKeys')} onPress={onManage} />
-            </View>
-          ) : null}
-        </>
+        )
       ) : (
         <>
           <Field label={t('sshPassword')} value={value.password} onChangeText={(password) => onChange({ ...value, password })}

@@ -81,8 +81,8 @@ export function mergeImages(first: readonly ChatImage[], second: readonly ChatIm
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
 // A waiting message as its row reads it: what the user wrote, and how many passages it quotes.
-function queuedText(text: string): string {
-  const { quotes, body } = parseQuotes(text)
+export function queuedText(entry: Pick<ChatQueued, 'text' | 'references' | 'images'>): string {
+  const { quotes, body } = parseQuotes(readMentionedText(entry.text, entry.references).text)
   const quoted = quotes.length ? t('ChatComposer.quotes', { value1: quotes.length }) : ''
   return `${quoted}${body}` || t('ChatComposer.imagesOnly')
 }
@@ -180,7 +180,7 @@ function QueuedRow({ entry, index, count, pending, now, onMove, onEdit, onReleas
   return (
     <>
       {index >= 0 && <span className="chat-queued-index">{index + 1}.</span>}
-      <span className="chat-queued-text" title={entry.text}>{queuedText(entry.text)}</span>
+      <span className="chat-queued-text" title={readMentionedText(entry.text, entry.references).text}>{queuedText(entry)}</span>
       {entry.images.length > 0 && <span className="chat-queued-images">{tr('ChatComposer.images', { value1: entry.images.length })}</span>}
       {!pending && <span className="chat-queued-actions">
         {onMove && count !== undefined && count > 1 && <>
@@ -230,7 +230,7 @@ function QueuedList({ queue, pending, held, now, ...actions }: {
       <div className="chat-queue-head">
         <button type="button" className="chat-queue-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="chat-queue-label">{held ? t('ChatComposer.unsentMessages', { value1: queue.length }) : t('ChatComposer.queuedMessages', { value1: queue.length })}</span>
-          {!open && first && <span className="chat-queue-next">{tr('ChatComposer.next', { value1: <span>{queuedText(first.text)}</span> })}</span>}
+          {!open && first && <span className="chat-queue-next">{tr('ChatComposer.next', { value1: <span>{queuedText(first)}</span> })}</span>}
           <span className="chat-tool-chevron" aria-hidden="true"><ChevronDownIcon /></span>
         </button>
         {held && first && <button type="button" className="link-button" onClick={() => actions.onRelease(first.ref)}>{t('ChatComposer.resumeSendingTheFirstMessage')}</button>}
@@ -722,7 +722,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
       {!hidden && queuedEdits.map((entry) => (
         <button key={entry.ref} type="button" className="button ghost chat-queued-recover" disabled={!queueEditRpc || Boolean(editing)} onClick={() => {
           void recoverQueuedEdit(id, entry.ref).then((restored) => { if (restored) mentionMenu.inputProps.input.current?.focus() })
-        }}>{t('ChatDelivery.recoverQueuedEdit', { message: queuedText(entry.text) })}</button>
+        }}>{t('ChatDelivery.recoverQueuedEdit', { message: queuedText(entry) })}</button>
       ))}
       {!hidden && commandMenu.menu}
       {!hidden && mentionMenu.menu}

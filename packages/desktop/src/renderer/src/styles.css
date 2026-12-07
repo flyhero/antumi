@@ -8972,8 +8972,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
   align-items: center;
   gap: 6px;
   width: max-content;
-  min-width: 240px;
-  max-width: 360px;
   height: 32px;
   padding: 0 4px 0 10px;
   border: 1px solid var(--border-2);
@@ -12595,6 +12593,7 @@ button.squad-member-main { cursor: pointer; }
   background: var(--surface-float);
   backdrop-filter: blur(max(var(--backdrop-glass-blur, 12px), 16px));
 }
+:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) .usage-card { background: var(--palette-surface); }
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.menu, [role='menu'], [role='listbox'], .modal, dialog:not(.image-viewer)) {
   --bg: var(--palette-bg);
   --surface: var(--palette-surface);

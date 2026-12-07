@@ -5,7 +5,7 @@ import * as Clipboard from 'expo-clipboard'
 import { useIsFocused } from '@react-navigation/native'
 import { Camera, ClipboardPaste, ShieldCheck } from 'lucide-react-native'
 import { decodePairingCode } from '@antumi/protocol'
-import { Button, Card, Screen, confirmTap } from '../components/ui'
+import { Button, Card, NetworkPermissionHelp, Screen, confirmTap } from '../components/ui'
 import { t } from '../i18n'
 import { pop, useNavigation, type Route } from '../navigation'
 import { pair, useSession } from '../session'
@@ -31,6 +31,7 @@ export function PairScreen({ route }: { route: Extract<Route, { name: 'pair' }> 
   const [link, setLink] = useState(opened ?? '')
   const [code, setCode] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [connectFailed, setConnectFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const pending = useRef<AbortController | null>(null)
   const focused = useIsFocused()
@@ -41,6 +42,7 @@ export function PairScreen({ route }: { route: Extract<Route, { name: 'pair' }> 
     if (pending.current) return
     if (!decodePairingCode(text)) {
       setError(t('notAPairingCode'))
+      setConnectFailed(false)
       return
     }
     const attempt = new AbortController()
@@ -48,6 +50,7 @@ export function PairScreen({ route }: { route: Extract<Route, { name: 'pair' }> 
     confirmTap()
     setBusy(true)
     setError(null)
+    setConnectFailed(false)
     const failed = await pair(text, setCode, route, attempt.signal)
     if (pending.current !== attempt || useNavigation.getState().stack.at(-1) !== route) return
     setBusy(false)
@@ -55,6 +58,7 @@ export function PairScreen({ route }: { route: Extract<Route, { name: 'pair' }> 
     if (failed) {
       setCode(null)
       setError(failed)
+      setConnectFailed(true)
     }
   }
 
@@ -122,6 +126,7 @@ export function PairScreen({ route }: { route: Extract<Route, { name: 'pair' }> 
       </View>
       <Button label={t('pair')} kind="primary" wide busy={busy} disabled={!link.trim()} onPress={() => void start(link)} />
       {error ? <Text style={[type.secondary, styles.centered, { color: theme.danger }]}>{error}</Text> : null}
+      {error && connectFailed ? <NetworkPermissionHelp wide /> : null}
     </Screen>
   )
 }

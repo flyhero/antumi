@@ -4,11 +4,13 @@ import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-k
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
+import * as DocumentPicker from 'expo-document-picker'
+import { File as ExpoFile } from 'expo-file-system'
 import * as ImagePicker from 'expo-image-picker'
 import { ArrowUp, ChevronDown, MessageSquare, Plus, SlidersHorizontal, Square, Users, X } from 'lucide-react-native'
-import { MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
+import { MAX_ATTACHMENT_BYTES, MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
-  ApprovalDock, AssistantText, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, TodosCard, ToolGroup, TurnEnd, TurnHead, UsageLimitLine, UserMessage,
+  ApprovalDock, AssistantText, ChatFileCard, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, TodosCard, ToolGroup, TurnEnd, TurnHead, UsageLimitLine, UserMessage,
   WorkingLine, type Tool
 } from '../components/chat'
 import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
@@ -20,15 +22,43 @@ import { ProviderChoice, useStartOptions } from '../components/pickers'
 import { switchProvider } from '../session'
 import { agentName, effortName, modeName, where } from '../labels'
 import { pop, push, useNavigation } from '../navigation'
-import { canHandOff, canOperate, cancelQueued, computerOf, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadImage, useSession, viewsOnly, watch } from '../session'
+import { canHandOff, canOperate, cancelQueued, computerOf, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadFile, uploadImage, useSession, viewsOnly, watch } from '../session'
 import { withDeliveries } from '../chat-deliveries'
 import { composerBusy, turnRunning } from '../conversation-actions'
 import { openRequest } from '../open-request'
 import { showingConversation } from '../push'
 import { radius, space, type, useTheme } from '../theme'
+import { textWithoutUploadedFiles, uploadedFiles } from '../uploaded-files'
 import { handOffable } from './HandoffScreen'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
+
+async function bytesWithin(file: ExpoFile, limit: number): Promise<Uint8Array | null> {
+  const reader = file.readableStream().getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        await reader.cancel()
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
 
 type Row =
   | { key: string; kind: 'item'; item: ChatItem }
@@ -137,20 +167,27 @@ function QueuedMessages({ conversation, state, canInsert }: { conversation: Conv
   return (
     <ScrollView style={styles.queue} contentContainerStyle={styles.queueContent} keyboardShouldPersistTaps="handled">
       <Muted>{t('queuedMessages', { count: queue.length })}</Muted>
-      {queue.map((entry) => (
-        <View key={entry.ref} style={styles.queueEntry}>
-          <View style={styles.deliveryText}>
-            <Text style={[type.secondary, { color: theme.text }]} numberOfLines={3}>{entry.text}</Text>
-            {entry.images.length ? <View style={styles.attachments}>{entry.images.map((image) => <ChatImageView key={image.id} image={image} size={40} />)}</View> : null}
-            {entry.held ? <Muted>{t('queueHeld')}</Muted> : null}
+      {queue.map((entry) => {
+        const text = textWithoutUploadedFiles(entry.text, entry.references)
+        const files = uploadedFiles(entry.references)
+        return (
+          <View key={entry.ref} style={styles.queueEntry}>
+            <View style={styles.deliveryText}>
+              {text ? <Text style={[type.secondary, { color: theme.text }]} numberOfLines={3}>{text}</Text> : null}
+              {entry.images.length || files.length ? <View style={styles.attachments}>
+                {entry.images.map((image) => <ChatImageView key={image.id} image={image} size={40} />)}
+                {files.map((file) => <ChatFileCard key={file.path} file={file} width={180} />)}
+              </View> : null}
+              {entry.held ? <Muted>{t('queueHeld')}</Muted> : null}
+            </View>
+            {canOperate() && !conversation.parentConversationId ? <>
+              {canInsert ? <Pressable accessibilityRole="button" onPress={() => void releaseQueued(conversation.id, entry.ref, true)}><Text style={[type.caption, { color: theme.accent }]}>{t('insertNow')}</Text></Pressable> : null}
+              {entry.held ? <Pressable accessibilityRole="button" onPress={() => void releaseQueued(conversation.id, entry.ref)}><Text style={[type.caption, { color: theme.accent }]}>{t('send')}</Text></Pressable> : null}
+              <IconButton icon={X} label={t('cancelQueued')} onPress={() => void cancelQueued(conversation.id, entry.ref)} />
+            </> : null}
           </View>
-          {canOperate() && !conversation.parentConversationId ? <>
-            {canInsert ? <Pressable accessibilityRole="button" onPress={() => void releaseQueued(conversation.id, entry.ref, true)}><Text style={[type.caption, { color: theme.accent }]}>{t('insertNow')}</Text></Pressable> : null}
-            {entry.held ? <Pressable accessibilityRole="button" onPress={() => void releaseQueued(conversation.id, entry.ref)}><Text style={[type.caption, { color: theme.accent }]}>{t('send')}</Text></Pressable> : null}
-            <IconButton icon={X} label={t('cancelQueued')} onPress={() => void cancelQueued(conversation.id, entry.ref)} />
-          </> : null}
-        </View>
-      ))}
+        )
+      })}
     </ScrollView>
   )
 }
@@ -190,13 +227,15 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
   const insets = useSafeAreaInsets()
   // Over the keyboard, the navigation bar's inset is the keyboard's own.
   const keyboardOpen = useKeyboardState((state) => state.isVisible)
-  const { text, images } = useSession((s) => s.drafts[conversation.id]) ?? EMPTY_DRAFT
+  const { text, images, files = [] } = useSession((s) => s.drafts[conversation.id]) ?? EMPTY_DRAFT
+  const supportsFiles = useSession((s) => Boolean(s.welcome?.features.includes('mobile-file-attachments') && s.welcome.features.includes('chat-references')))
   const saved = useSavedCommands(conversation.projectPaths)
   const setText = (next: string) => setDraftText(conversation.id, next)
   const [uploading, setUploading] = useState(false)
+  const [adding, setAdding] = useState(false)
   // Only the turn counts: an open delegation, or background work between two turns, leaves a message to start the next one.
   const running = composerBusy(conversation)
-  const empty = !text.trim() && images.length === 0
+  const empty = !text.trim() && images.length === 0 && files.length === 0
   const canSend = !empty && !uploading
   const picking = useRef(false)
   const modelLabel = state ? state.models.find((each) => each.id === state.model)?.label ?? state.model : null
@@ -204,6 +243,7 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
   const pickImage = async () => {
     const computer = computerOf()
     if (!computer || picking.current) return
+    if (images.length >= MAX_CHAT_IMAGES) { Alert.alert(t('draftImagesFull', { count: MAX_CHAT_IMAGES })); return }
     picking.current = true
     setUploading(true)
     try {
@@ -223,6 +263,50 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
       setUploading(false)
     }
   }
+  const pickFile = async () => {
+    const computer = computerOf()
+    if (!computer || picking.current) return
+    picking.current = true
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: true })
+      if (picked.canceled || !isCurrentPairing(computer)) return
+      const room = MAX_CHAT_FILES - (useSession.getState().drafts[conversation.id]?.files?.length ?? 0)
+      if (room <= 0) { Alert.alert(t('draftFilesFull', { count: MAX_CHAT_FILES })); return }
+      const chosen = picked.assets.slice(0, room)
+      if (picked.assets.length > room) Alert.alert(t('draftFilesFull', { count: MAX_CHAT_FILES }))
+      setUploading(true)
+      for (const asset of chosen) {
+        if (!isCurrentPairing(computer)) return
+        if ((asset.size ?? 0) > MAX_ATTACHMENT_BYTES) {
+          Alert.alert(t('fileTooLarge', { size: `${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` }))
+          continue
+        }
+        const file = new ExpoFile(asset.uri)
+        const bytes = asset.size ? await file.bytes() : await bytesWithin(file, MAX_ATTACHMENT_BYTES)
+        if (!bytes || !isCurrentPairing(computer)) {
+          if (!bytes && isCurrentPairing(computer)) Alert.alert(t('fileTooLarge', { size: `${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` }))
+          continue
+        }
+        const uploaded = await uploadFile(bytes, asset.name, conversation.id, computer)
+        if (!uploaded || !isCurrentPairing(computer)) continue
+        setDraft(conversation.id, (draft) => {
+          const current = draft.files ?? []
+          if (current.length >= MAX_CHAT_FILES || current.some((each) => each.path === uploaded.path)) return draft
+          return { ...draft, files: [...current, uploaded] }
+        })
+      }
+    } catch {
+      if (isCurrentPairing(computer)) Alert.alert(t('filePickFailed'))
+    } finally {
+      picking.current = false
+      setUploading(false)
+    }
+  }
+  const chooseAttachment = (kind: string) => {
+    setAdding(false)
+    // The sheet is a native modal; let it finish closing before opening the system picker.
+    setTimeout(() => { void (kind === 'photos' ? pickImage() : pickFile()) }, 250)
+  }
   const submit = (steer = false) => {
     if (picking.current || !canSend || (steer && !canInsert)) return
     confirmTap()
@@ -231,12 +315,20 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
   return (
     <View style={[styles.composerWrap, { paddingBottom: keyboardOpen ? space.sm : Math.max(insets.bottom, space.sm) }]}>
       <View style={[styles.composer, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-        {images.length > 0 || uploading ? (
+        {images.length > 0 || files.length > 0 || uploading ? (
           <View style={styles.attachments}>
             {images.map((image) => (
               <View key={image.id}>
                 <ChatImageView image={image} size={56} />
                 <Pressable accessibilityLabel={t('close')} onPress={() => setDraft(conversation.id, (draft) => ({ ...draft, images: draft.images.filter((each) => each.id !== image.id) }))} style={[styles.remove, { backgroundColor: theme.text }]}>
+                  <X size={11} color={theme.bg} strokeWidth={3} />
+                </Pressable>
+              </View>
+            ))}
+            {files.map((file) => (
+              <View key={file.path}>
+                <ChatFileCard file={file} width={210} />
+                <Pressable accessibilityLabel={t('removeFile')} onPress={() => setDraft(conversation.id, (draft) => ({ ...draft, files: (draft.files ?? []).filter((each) => each.path !== file.path) }))} style={[styles.remove, { backgroundColor: theme.text }]}>
                   <X size={11} color={theme.bg} strokeWidth={3} />
                 </Pressable>
               </View>
@@ -253,7 +345,7 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
           multiline
         />
         <View style={styles.composerBar}>
-          <Pressable accessibilityLabel={t('addImage')} disabled={uploading || images.length >= MAX_CHAT_IMAGES} onPress={() => void pickImage()} style={({ pressed }) => [styles.round, { backgroundColor: theme.raised, opacity: images.length >= MAX_CHAT_IMAGES ? 0.5 : pressed ? 0.7 : 1 }]}>
+          <Pressable accessibilityLabel={t(supportsFiles ? 'addAttachment' : 'addImage')} disabled={uploading} onPress={() => { if (supportsFiles) { tap(); setAdding(true) } else void pickImage() }} style={({ pressed }) => [styles.round, { backgroundColor: theme.raised, opacity: uploading ? 0.5 : pressed ? 0.7 : 1 }]}>
             <Plus size={19} color={theme.text} />
           </Pressable>
           {state ? (
@@ -279,6 +371,14 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
           )}
         </View>
       </View>
+      {adding ? (
+        <Sheet title={t('addAttachment')} onClose={() => setAdding(false)}>
+          <ChoiceList choices={[
+            { value: 'photos', label: t('photos'), detail: t('photosHint') },
+            { value: 'files', label: t('files'), detail: t('filesHint') }
+          ]} current={null} onPick={chooseAttachment} />
+        </Sheet>
+      ) : null}
     </View>
   )
 }

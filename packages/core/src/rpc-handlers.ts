@@ -1305,6 +1305,10 @@ export function createRpcHandlers(
       return OK
     },
     'attachments.commit': ({ uploadId }, connection) => attachments.uploads.commit(connection, uploadId),
+    'attachments.commitFile': async ({ uploadId, conversationId, name }, connection) => {
+      conversations.get(conversationId)
+      return attachments.uploads.commitFile(connection, uploadId, conversationId, name)
+    },
     'attachments.commitText': async ({ uploadId, conversationId }, connection) => {
       conversations.get(conversationId)
       return { path: await attachments.uploads.commitText(connection, uploadId, conversationId) }

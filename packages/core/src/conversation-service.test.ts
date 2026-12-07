@@ -3124,6 +3124,11 @@ describe('ConversationService', () => {
       .toEqual({ kind: 'conversation', id: created.id, stageId: service.stages(created.id)[0]!.id })
   })
 
+  it.skipIf(process.platform === 'win32')('starts its agent on core\'s PATH, which a daemon started earlier may lack', async () => {
+    await service.create('claude', [])
+    expect(daemon.spawns.at(-1)?.env?.PATH).toBe(process.env.PATH)
+  })
+
   it('offers a new chat the models the agent listed last, after a restart too, and starts with one picked', async () => {
     const created = await service.create('claude', [])
     const ids = async () => (await service.chatCatalog('claude'))?.models.map((model) => model.id)

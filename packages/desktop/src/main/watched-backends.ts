@@ -12,6 +12,13 @@ import { findSshBackendPlace, sshCoreEndpoint, sshTarget, type SshBackendOptions
 
 export type WatchedBackend = { endpoint(): Promise<CoreEndpoint | null>; stop(): void }
 
+// The backend left behind, as the window asks for it: where it is and how to reach it.
+export type WatchedBackendRef = {
+  location: BackendLocation
+  // The local backend has no session; it answers with the endpoint in core.json.
+  backend: WatchedBackend
+}
+
 // Only an ssh host is watched through a tunnel of its own; this machine's core is found by its
 // core.json, and WSL's is not watched for now.
 export class WatchedSsh implements WatchedBackend {

@@ -20,8 +20,7 @@ import { ShortcutAction, ShortcutSettings } from '../shared/keyboard-shortcuts'
 import { ensureBackend, stopBackendForInstall } from './backend'
 import { AppBackend } from './app-backend'
 import { BackendLocation, SaveBackendServer, sameLocation } from '../shared/backend-location'
-import { NoticeTarget, openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend } from './watched-backends'
-import { WatchedNotificationBridge, type WatchedBackendRef } from './watched-notifications'
+import { NoticeTarget, openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend, type WatchedBackendRef } from './watched-backends'
 import { popupWindowOptions, RequestPopup } from './request-popup'
 import { defaultIslandMode, islandDisplay } from './popup-placement'
 import { PanelWindows, parseDockPayload, parseHandoff, parsePanelCommands, parsePanelKind } from './panel-windows'
@@ -73,25 +72,12 @@ const PRELOAD = join(__dirname, '../preload/index.js')
 let tray: Tray | null = null
 let appQuitting = false
 const watchedFile = join(app.getPath('userData'), 'watched-backend.json')
-// What the window's renderer asked of system notifications; the watcher of the backend left behind
-// follows the same setting.
-let notificationsWanted = true
 // A chat a notification from the backend left behind wants opened once the app is there; carried
 // over the restart in the relaunch's arguments.
 let pendingOpen: NoticeTarget | null = pendingTargetArgument(process.argv)
+// The backend the app left behind. Main keeps the tunnel and hands its endpoint to the window,
+// which decides what is worth a notification; nothing here reads its tasks.
 let watchedBackend: WatchedBackendRef | null = null
-const watchedNotifications = new WatchedNotificationBridge({
-  text: uiText,
-  wanted: () => notificationsWanted && !appQuitting,
-  nameOf: (location) => location.kind === 'ssh' ? backend.serverName(location.host) : undefined,
-  show: (location, notice) => {
-    if (appQuitting || !notificationsWanted || !Notification.isSupported()) return
-    const hint = uiText('Click to switch back and restart Antumi', '点击切回并重启 Antumi')
-    const notification = new Notification({ title: notice.title, body: `${notice.body}\n${hint}` })
-    notification.on('click', () => revealWatchedNotification(location, notice.target))
-    notification.show()
-  }
-})
 let mainWindowInitialized = false
 const traySupported = supportsSystemTray(process.platform)
 const isTrayActive = (): boolean => tray !== null && !tray.isDestroyed()
@@ -462,8 +448,7 @@ function startWatchedBackend(): void {
     const watched = backend.watch(location)
     // WSL is not watched for now: the picker offers it, but nothing here can look inside.
     if (!watched) return
-    watchedBackend = { key: JSON.stringify(location), location, backend: watched }
-    watchedNotifications.sync([watchedBackend])
+    watchedBackend = { location, backend: watched }
   })
 }
 
@@ -1011,25 +996,38 @@ ipcMain.handle('antumi:open-with', async (_event, named: unknown, id: unknown) =
   }
 })
 
-// What the renderer says and where a click leads; the target is handed back as it came.
-const Notice = z.object({ title: z.string().max(200), body: z.string().max(1000), target: z.unknown() })
+// What the renderer says and where a click leads; the target is handed back as it came. A notice
+// from the backend left behind also carries its location: the window confirms that switch.
+const Notice = z.object({ title: z.string().max(200), body: z.string().max(1000), target: z.unknown(), watched: BackendLocation.optional() })
 
 // A system notification from the renderer, which decides what is worth one; clicking it brings
 // the window up and tells the renderer where to go. Main only relays: what is said is the
 // renderer's, so an older or newer renderer changes nothing here.
-ipcMain.handle('antumi:notify', (_event, notice: unknown) => {
+ipcMain.handle('antumi:notify', (event, notice: unknown) => {
+  if (event.sender !== mainWindow?.webContents) return false
   const parsed = Notice.safeParse(notice)
   if (!Notification.isSupported() || !parsed.success) return false
-  const { title, body, target } = parsed.data
+  const { title, body, target, watched } = parsed.data
   const notification = new Notification({ title, body })
-  notification.on('click', () => revealMainWindow(target))
+  notification.on('click', () => {
+    if (!watched) {
+      revealMainWindow(target)
+      return
+    }
+    const wanted = NoticeTarget.safeParse(target)
+    if (wanted.success) revealWatchedNotification(watched, wanted.data)
+  })
   notification.show()
   return true
 })
 
-// Off, the bridge of the backend left behind says nothing either.
-ipcMain.on('antumi:notifications-wanted', (event, wanted: unknown) => {
-  if (event.sender === mainWindow?.webContents && typeof wanted === 'boolean') notificationsWanted = wanted
+// Where the backend left behind answers, for the window to connect to and judge by its own rules.
+// The tunnel stays here; the window only gets the local address and token while it is its main
+// window. Null while the backend cannot be reached, and asked again on the next reconnect.
+ipcMain.handle('antumi:watched-backend-endpoint', async (event) => {
+  if (event.sender !== mainWindow?.webContents || !watchedBackend || appQuitting) return null
+  const endpoint = await watchedBackend.backend.endpoint().catch(() => null)
+  return endpoint ? { location: watchedBackend.location, endpoint } : null
 })
 
 // The chat a notification from the backend left behind asked for, once the window can open it.
@@ -1363,7 +1361,6 @@ app.on('before-quit', (event) => {
   voiceService.dispose()
   updater?.stop()
   backend.stop()
-  watchedNotifications.stop()
   watchedBackend?.backend.stop()
   watchedBackend = null
   if (browserShuttingDown || !browserHost) return

@@ -17,9 +17,12 @@ function uploadFileName(name: string): string {
   const base = name.replace(/\\/g, '/').split('/').pop() ?? ''
   const safe = base.replace(/[\x00-\x1f\x7f<>:"/\\|?*`$]/g, '_').replace(/^\.+/, '').replace(/[. ]+$/g, '').trim()
   const cleaned = safe || 'file'
-  const extension = path.extname(cleaned).slice(0, 32)
+  // A long tail after the last dot is part of the name, not an extension to keep whole.
+  const found = path.extname(cleaned)
+  const extension = found.length <= 16 ? found : ''
   const stem = extension ? cleaned.slice(0, -extension.length) : cleaned
-  const room = Math.max(1, 180 - Buffer.byteLength(extension))
+  // Short enough that the whole path stays under Windows' 260 characters for the agents reading it.
+  const room = Math.max(1, 100 - Buffer.byteLength(extension))
   let shortened = ''
   let used = 0
   for (const character of stem || 'file') {
@@ -148,7 +151,7 @@ export class AttachmentStore {
     }
     const dir = path.join(this.pastedTextDir(conversationId), 'uploads')
     await mkdir(dir, { recursive: true, mode: 0o700 })
-    const hash = createHash('sha256').update(input).digest('hex')
+    const hash = createHash('sha256').update(input).digest('hex').slice(0, 16)
     const file = path.join(dir, `${hash}-${uploadFileName(name)}`)
     if (!(await this.isFile(file))) await this.writeOnce(file, input)
     else await utimes(file, new Date(), new Date())

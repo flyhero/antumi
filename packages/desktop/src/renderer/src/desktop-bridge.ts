@@ -4,7 +4,7 @@ import { CloseBehavior, CloseBehaviorState, CloseConfirmResponse, DEFAULT_CLOSE_
 import { t } from './i18n'
 import { MAX_WALLPAPER_BYTES, WallpaperAsset, WallpaperResult } from '../../shared/wallpaper'
 import { z } from 'zod'
-import { AgentKind, BookmarkFields, type AgentPreviewRef, type PluginPageFiles } from '@antumi/protocol'
+import { AgentKind, BookmarkFields, CoreEndpoint, type AgentPreviewRef, type PluginPageFiles } from '@antumi/protocol'
 import type { ActionableTarget, Notice } from './attention'
 import { ShortcutAction, type ShortcutSettings } from '../../shared/keyboard-shortcuts'
 import { BackendAccess, BackendLocation, BackendLocationState, SavedSshServer, type SaveBackendServer } from '../../shared/backend-location'
@@ -71,7 +71,7 @@ declare global {
       openWithApps?(): Promise<unknown>
       openWith?(path: string, app: string): Promise<unknown>
       notify?(notice: unknown): Promise<unknown>
-      setNotificationsWanted?(wanted: boolean): void
+      watchedBackendEndpoint?(): Promise<unknown>
       takePendingOpen?(): Promise<unknown>
       setBadge?(count: number): Promise<unknown>
       onNotificationClick?(listener: (target: unknown) => void): () => void
@@ -295,13 +295,21 @@ export function canNotify(): boolean {
   return window.antumi?.notify !== undefined && window.antumi.setBadge !== undefined && window.antumi.onNotificationClick !== undefined
 }
 
-export function notify(notice: Notice): void {
+// A notice from the backend left behind carries its location, so its click goes through the switch
+// confirmation rather than straight to a task this window cannot show.
+export function notify(notice: Notice & { watched?: BackendLocation }): void {
   void window.antumi?.notify?.(notice).catch(() => {})
 }
 
-// Main's watcher of the backend left behind follows the same switch.
-export function setNotificationsWanted(wanted: boolean): void {
-  window.antumi?.setNotificationsWanted?.(wanted)
+const WatchedEndpoint = z.object({ location: BackendLocation, endpoint: CoreEndpoint })
+
+// Where the backend left behind answers right now, for the window's own reader. Null while it
+// cannot be reached; asking again is the retry.
+export async function watchedBackendEndpoint(): Promise<z.infer<typeof WatchedEndpoint> | null> {
+  const value = await window.antumi?.watchedBackendEndpoint?.().catch(() => null)
+  if (value == null) return null
+  const parsed = WatchedEndpoint.safeParse(value)
+  return parsed.success ? parsed.data : null
 }
 
 export function setBadge(count: number): void {

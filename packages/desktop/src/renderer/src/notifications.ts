@@ -4,7 +4,7 @@ import { getLocale, t } from './i18n'
 import { attentionCount, noticesBetween, unseenConversations, type Notice } from './attention'
 import { openConversationTarget, openUsageCard, setSettingsOpen, selectTask, setInboxOpen, setInboxTab, setInspectorOpen, setRoutinesOpen, setTaskInspectorTab, useCore } from './core-store'
 import { prNoticesBetween } from './pr-notices'
-import { canNotify, canShowDesktopPet, canShowIsland, canShowRequestPopup, notify, onNotificationClick, onWatchedNotificationClick, setBackendLocation, setBadge, setNotificationsWanted, setRequestPopupMode, takePendingOpen, tellRequestPopupAttention, wantRequestPopup } from './desktop-bridge'
+import { canNotify, canShowDesktopPet, canShowIsland, canShowRequestPopup, notify, onNotificationClick, onWatchedNotificationClick, setBackendLocation, setBadge, setRequestPopupMode, takePendingOpen, tellRequestPopupAttention, wantRequestPopup } from './desktop-bridge'
 import { useBackendLocation } from './backend-location-state'
 import { confirmSwitch } from './components/BackendLocationSettings'
 import { inboxNoticesBetween } from './inbox-news'
@@ -39,10 +39,6 @@ export function startNotifications(): void {
       setInboxTab(target.key)
     } else setRoutinesOpen(true, 'routines')
   }
-  setNotificationsWanted(usePreferences.getState().notifications)
-  usePreferences.subscribe((next, prev) => {
-    if (next.notifications !== prev.notifications) setNotificationsWanted(next.notifications)
-  })
   // The switch already restarted the app; the target is waiting in main once core answers.
   let pendingTaken = false
   useCore.subscribe((next) => {

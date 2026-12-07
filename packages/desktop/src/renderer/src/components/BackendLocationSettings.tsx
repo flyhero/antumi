@@ -1,5 +1,5 @@
 import { SupportActions } from './ContactAuthor'
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { BackendLocation, ptyNeedsNewerLibc, type BackendLocationState, type BackendProblem, type SavedSshServer } from '../../../shared/backend-location'
 import { serverLabel, serverName, serverNameOrHost } from '../backend-location-labels'
 import { readBackendLocation, sameLocation, useBackendLocation, type RemoteLocation } from '../backend-location-state'
@@ -36,7 +36,10 @@ function locationLabel(location: BackendLocation, state?: BackendLocationState):
   return location.kind === 'local' ? t('BackendLocation.local') : t('BackendLocation.wsl', { distro: location.distro })
 }
 
-export function backendLocationOptions(state: BackendLocationState): PickerOption[] {
+export function backendLocationOptions(state: BackendLocationState, actions?: {
+  rename?: (server: SavedSshServer) => void
+  remove?: (server: SavedSshServer) => void
+}): PickerOption[] {
   const distros = state.wsl ? state.distros ?? [] : []
   const chosen = state.chosen.kind === 'wsl' ? state.chosen.distro : null
   const chosenSsh = state.chosen.kind === 'ssh' ? state.chosen : null
@@ -56,11 +59,20 @@ export function backendLocationOptions(state: BackendLocationState): PickerOptio
       : []),
     // Kept servers, the chosen one included so the check finds it where the user left it. A named
     // server keeps its destination underneath, so two names that look alike are still told apart.
-    ...servers.map((server) => ({
-      value: `${SAVED_PREFIX}${server.host}`,
-      label: server.name || t('BackendLocation.ssh', { host: server.host }),
-      description: server.name ? server.host : t('BackendLocation.savedServer')
-    })),
+    ...servers.map((server) => {
+      const label = serverNameOrHost(state, server.host)
+      return {
+        value: `${SAVED_PREFIX}${server.host}`,
+        label: server.name || t('BackendLocation.ssh', { host: server.host }),
+        description: server.name ? server.host : t('BackendLocation.savedServer'),
+        ...(actions?.rename ? {
+          edit: { label: t('BackendLocation.renameServerLabel', { host: label }), onSelect: () => actions.rename?.(server) }
+        } : {}),
+        ...(actions?.remove ? {
+          delete: { label: t('BackendLocation.deleteServerLabel', { host: label }), onSelect: () => actions.remove?.(server) }
+        } : {})
+      }
+    }),
     // Connected but not kept: shown among the servers, and marked as not yet saved.
     ...(chosenSsh !== null && !chosenSaved
       ? [{ value: `${CURRENT_PREFIX}${chosenSsh.host}`, label: locationLabel(chosenSsh, state), description: t('BackendLocation.unsavedServer') }]
@@ -264,6 +276,14 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
   const [typedHost, setTypedHost] = useState('')
   const [saveDraft, setSaveDraft] = useState(false)
   const [nameDraft, setNameDraft] = useState('')
+  const [saveCurrentName, setSaveCurrentName] = useState('')
+  const [savingCurrent, setSavingCurrent] = useState(false)
+  const [saveCurrentFailed, setSaveCurrentFailed] = useState(false)
+  const [renamingHost, setRenamingHost] = useState<string | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [renaming, setRenaming] = useState(false)
+  const [renameFailed, setRenameFailed] = useState(false)
+  const switchConfirm = usePreferences((s) => s.backendSwitchConfirm)
 
   const apply = async (location: BackendLocation) => {
     setSwitching(true)
@@ -279,6 +299,7 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
     await apply(location)
   }
   const choose = async (value: string) => {
+    setRenamingHost(null)
     if (value.startsWith(SAVED_PREFIX)) {
       const server = (state.servers ?? []).find((saved) => saved.host === value.slice(SAVED_PREFIX.length))
       if (!server) return
@@ -300,14 +321,34 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
   const typed = sshLocation(typedHost)
   const matchedServer = typed ? (state.servers ?? []).find((saved) => saved.host === typed.host) : undefined
   const server = typed && matchedServer?.allowSharedStorage === true ? { ...typed, allowSharedStorage: true } : typed
-  // Opening the form for a host already kept starts from its name; typing on does not undo a
-  // choice the user has made since.
+  // Opening the form for a host already kept starts from its name; typing a kept host while the
+  // form is open does the same, without undoing a name or a save choice the user has made since.
+  const matchedHost = matchedServer?.host ?? null
+  const matchedName = matchedServer?.name ?? ''
+  const autoName = useRef<string | null>(null)
+  const wasAsking = useRef(false)
   useEffect(() => {
+    const opened = askingHost && !wasAsking.current
+    wasAsking.current = askingHost
     if (!askingHost) return
-    setSaveDraft(matchedServer !== undefined)
-    setNameDraft(matchedServer?.name ?? '')
-  }, [askingHost])
+    if (matchedHost === null) {
+      if (opened || autoName.current !== null) {
+        setSaveDraft(false)
+        setNameDraft('')
+        autoName.current = null
+      }
+      return
+    }
+    setSaveDraft(true)
+    setNameDraft((current) => opened || current === '' || current === autoName.current ? matchedName : current)
+    autoName.current = matchedName
+  }, [askingHost, matchedHost, matchedName])
   const chosenServer = state.chosen.kind === 'ssh' ? state.chosen : null
+  const savedChosen = chosenServer ? (state.servers ?? []).find((server) => server.host === chosenServer.host) : undefined
+  useEffect(() => {
+    setSaveCurrentName(savedChosen?.name ?? '')
+    setSaveCurrentFailed(false)
+  }, [chosenServer?.host, savedChosen?.name])
   // Accepting shared storage is part of the location: main saves it and restarts the app like any
   // other switch, and the next connection is let through.
   const setSharedStorage = async (allow: boolean) => {
@@ -338,6 +379,47 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
       }
     })
   }
+  // Saving the server in use changes no connection, so it needs no restart.
+  const saveCurrent = async () => {
+    if (!chosenServer || savingCurrent) return
+    setSavingCurrent(true)
+    setSaveCurrentFailed(false)
+    try {
+      const servers = await saveBackendServer({ host: chosenServer.host, name: saveCurrentName.trim(), allowSharedStorage: chosenServer.allowSharedStorage, saved: true })
+      if (!servers) {
+        setSaveCurrentFailed(true)
+        return
+      }
+      const current = useBackendLocation.getState().state
+      if (current) useBackendLocation.setState({ state: { ...current, servers } })
+    } finally {
+      setSavingCurrent(false)
+    }
+  }
+  // Renaming a kept server changes no connection either.
+  const beginRename = (saved: SavedSshServer) => {
+    setAskingHost(false)
+    setRenamingHost(saved.host)
+    setRenameDraft(saved.name ?? '')
+    setRenameFailed(false)
+  }
+  const renameServer = async () => {
+    if (!renamingHost || renaming) return
+    setRenaming(true)
+    setRenameFailed(false)
+    try {
+      const servers = await saveBackendServer({ host: renamingHost, name: renameDraft.trim(), saved: true })
+      if (!servers) {
+        setRenameFailed(true)
+        return
+      }
+      const current = useBackendLocation.getState().state
+      if (current) useBackendLocation.setState({ state: { ...current, servers } })
+      setRenamingHost(null)
+    } finally {
+      setRenaming(false)
+    }
+  }
   // Removing a kept server changes no connection; one in use stays where it is, now unkept.
   const removeServer = async (saved: SavedSshServer) => {
     if (deleting) return
@@ -356,16 +438,9 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
       setDeleting(false)
     }
   }
-  const options = backendLocationOptions(state).map((option) => {
-    if (!option.value.startsWith(SAVED_PREFIX)) return option
-    const saved = (state.servers ?? []).find((server) => server.host === option.value.slice(SAVED_PREFIX.length))
-    return saved ? {
-      ...option,
-      delete: {
-        label: t('BackendLocation.deleteServerLabel', { host: serverNameOrHost(state, saved.host) }),
-        onSelect: () => void removeServer(saved)
-      }
-    } : option
+  const options = backendLocationOptions(state, {
+    rename: beginRename,
+    remove: (saved) => void removeServer(saved)
   })
 
   const chosen = state.chosen.kind === 'local' ? null : state.chosen
@@ -409,6 +484,67 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
         )}
       />
       {deleteFailed && <p className="backend-location-block" role="status" data-failed="true">{t('BackendLocation.deleteServerFailed')}</p>}
+      {!switchConfirm && (
+        <SettingsRow
+          label={t('BackendLocation.switchConfirmOff')}
+          description={t('BackendLocation.switchConfirmOffDescription')}
+          control={() => (
+            <button type="button" className="button" onClick={() => setPreference('backendSwitchConfirm', true)}>
+              {t('BackendLocation.restoreSwitchConfirm')}
+            </button>
+          )}
+        />
+      )}
+      {renamingHost && (
+        <form className="backend-location-connect" onSubmit={(event) => { event.preventDefault(); void renameServer() }}>
+          <SettingsRow
+            label={t('BackendLocation.serverName')}
+            description={t('BackendLocation.serverNameDescription')}
+            control={() => (
+              <input
+                className="input backend-location-connect-input"
+                aria-label={t('BackendLocation.serverName')}
+                spellCheck={false}
+                maxLength={60}
+                placeholder={renamingHost}
+                value={renameDraft}
+                disabled={renaming}
+                autoFocus
+                onChange={(event) => setRenameDraft(event.target.value)}
+              />
+            )}
+          />
+          <div className="backend-location-connect-actions">
+            <button type="button" className="button ghost" onClick={() => setRenamingHost(null)}>{t('BackendLocation.cancel')}</button>
+            <button type="submit" className="button" disabled={renaming}>{t('BackendLocation.save')}</button>
+          </div>
+          {renameFailed && <p className="backend-location-connect-error" role="status">{t('BackendLocation.renameServerFailed')}</p>}
+        </form>
+      )}
+      {!askingHost && !renamingHost && chosenServer && !savedChosen && (
+        <form className="backend-location-connect" onSubmit={(event) => { event.preventDefault(); void saveCurrent() }}>
+          <SettingsRow
+            label={t('BackendLocation.serverName')}
+            description={t('BackendLocation.saveCurrentServerDescription')}
+            control={() => (
+              <input
+                className="input backend-location-connect-input"
+                aria-label={t('BackendLocation.serverName')}
+                spellCheck={false}
+                maxLength={60}
+                placeholder={chosenServer.host}
+                value={saveCurrentName}
+                disabled={savingCurrent}
+                onChange={(event) => setSaveCurrentName(event.target.value)}
+              />
+            )}
+          />
+          <div className="backend-location-connect-actions">
+            <button type="submit" className="button" disabled={savingCurrent}>{t('BackendLocation.save')}</button>
+          </div>
+          {saveCurrentFailed && <p className="backend-location-connect-error" role="status">{t('BackendLocation.saveServerFailed')}</p>}
+        </form>
+      )}
       {showsHost && (
         <form className="backend-location-connect" onSubmit={(event) => { event.preventDefault(); void connect() }}>
           <SettingsRow

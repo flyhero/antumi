@@ -2,12 +2,13 @@ import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
 import { Fragment, useCallback, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
-import { CheckIcon, ChevronDownIcon, TrashIcon } from './icons'
+import { CheckIcon, ChevronDownIcon, PencilIcon, TrashIcon } from './icons'
 
 // `icon`: a mark before the label, in the menu and on the button, as an agent's. `section`: the
 // heading it is listed under, as an agent's group; options of one section come together. `leading`,
-// `outlined` and `delete` let one row stand apart: a mark of its own, a dashed box, a bin beside it.
-export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode; section?: string; leading?: ReactNode; outlined?: boolean; delete?: { label: string; onSelect: () => void } }
+// `outlined` and the row actions let one row stand apart: a mark of its own, a dashed box, a pencil
+// or a bin beside it.
+export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode; section?: string; leading?: ReactNode; outlined?: boolean; edit?: { label: string; onSelect: () => void }; delete?: { label: string; onSelect: () => void } }
 export type PickerSize = 'large' | 'field'
 
 type SearchablePickerOption = Pick<PickerOption, 'value' | 'label' | 'description' | 'suffix'>
@@ -146,7 +147,7 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
 
 // With `checkAtStart`, every option keeps a lead slot: a check, tinted for the chosen one, or
 // `leading` for a row that is an action of its own. Labels line up either way.
-export function PickerItem({ option, checked, onSelect, checkAtStart = false }: { option: PickerOption; checked: boolean; onSelect: () => void; checkAtStart?: boolean }) {
+export function PickerItem({ option, checked, onSelect, onAction, checkAtStart = false }: { option: PickerOption; checked: boolean; onSelect: () => void; onAction?: () => void; checkAtStart?: boolean }) {
   const item = (
     <button
       type="button"
@@ -168,15 +169,22 @@ export function PickerItem({ option, checked, onSelect, checkAtStart = false }: 
       {!checkAtStart && checked && <span className="menu-check"><CheckIcon /></span>}
     </button>
   )
-  // Beside the choice rather than inside it, so pressing the bin removes the server instead of
-  // connecting to it.
-  if (!option.delete) return item
+  // Beside the choice rather than inside it, so the pencil renames and the bin removes the server
+  // instead of connecting to it.
+  if (!option.edit && !option.delete) return item
   return (
     <div className="menu-row chat-picker-row">
       {item}
-      <button type="button" className="icon-button chat-picker-delete" aria-label={option.delete.label} title={option.delete.label} onClick={option.delete.onSelect}>
-        <TrashIcon />
-      </button>
+      {option.edit && (
+        <button type="button" className="icon-button chat-picker-edit" aria-label={option.edit.label} title={option.edit.label} onClick={() => { option.edit?.onSelect(); onAction?.() }}>
+          <PencilIcon />
+        </button>
+      )}
+      {option.delete && (
+        <button type="button" className="icon-button chat-picker-delete" aria-label={option.delete.label} title={option.delete.label} onClick={() => { option.delete?.onSelect(); onAction?.() }}>
+          <TrashIcon />
+        </button>
+      )}
     </div>
   )
 }
@@ -213,7 +221,7 @@ export function ChatPicker({ id, label, value, placeholder, options, onChange, d
       {(close) => (
         <>
           {!search && <div className="chat-picker-heading">{label}</div>}
-          <PickerChoices heading={label} options={options} value={value} search={search} checkAtStart={checkAtStart} onSelect={(next) => {
+          <PickerChoices heading={label} options={options} value={value} search={search} checkAtStart={checkAtStart} onAction={close} onSelect={(next) => {
             close()
             if (next !== value) onChange(next)
           }} />
@@ -268,18 +276,19 @@ function PickerSearchHeader({ heading, label, query, onQuery, onEnter }: {
   )
 }
 
-export function PickerChoices({ heading, options, value, search, checkAtStart = false, onSelect }: {
+export function PickerChoices({ heading, options, value, search, checkAtStart = false, onAction, onSelect }: {
   heading: string
   options: readonly PickerOption[]
   value: string | null
   search?: { label: string; empty: string }
   checkAtStart?: boolean
+  onAction?: () => void
   onSelect: (value: string) => void
 }) {
   const { query, scrollRef, onQuery } = usePickerSearch()
   const items = (shown: readonly PickerOption[]) => shown.map((option, index) => <Fragment key={option.value}>
     {option.section && option.section !== shown[index - 1]?.section && <div className="chat-picker-heading chat-picker-section" role="presentation">{option.section}</div>}
-    <PickerItem option={option} checked={option.value === value} checkAtStart={checkAtStart} onSelect={() => onSelect(option.value)} />
+    <PickerItem option={option} checked={option.value === value} checkAtStart={checkAtStart} onAction={onAction} onSelect={() => onSelect(option.value)} />
   </Fragment>)
   if (!search) return <>{items(options)}</>
   const shown = keepPickerSections(filterPickerOptions(options, query), options)

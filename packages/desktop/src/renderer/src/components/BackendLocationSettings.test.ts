@@ -184,11 +184,29 @@ describe('backend location on a server', () => {
     expect(backendLocationOptions(chosen).find((option) => option.value === 'saved:dev@box')).toMatchObject({ label: '生产机', description: 'dev@box' })
   })
 
-  it('keeps saving and naming in the new-server form, not on one already in use', () => {
-    const html = settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh', servers: [{ host: 'dev@box', name: '生产机' }] })
+  it('renames a kept server from its row without switching', () => {
+    const state: BackendLocationState = { ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh', servers: [{ host: 'dev@box', name: '生产机' }] }
+    const html = settings(state)
     expect(html).toContain('生产机')
-    expect(html).not.toContain('保存这台服务器')
-    expect(html).not.toContain('>名称<')
+    expect(html).not.toContain('当前连接的服务器还没有保存')
+    const saved = backendLocationOptions(state, { rename: () => {} }).find((option) => option.value === 'saved:dev@box')
+    expect(saved?.edit).toMatchObject({ label: '重命名服务器「生产机」' })
+  })
+
+  it('saves the server in use without switching, with the name it will be listed under', () => {
+    const html = settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh' })
+    expect(html).toContain('当前连接的服务器还没有保存')
+    expect(html).toContain('给它起个名字')
+    expect(html).toContain('>名称<')
+    expect(html).toContain('aria-label="名称"')
+    expect(html).not.toContain('连接并重启')
+  })
+
+  it('offers to ask again after the user chose not to be reminded', () => {
+    usePreferences.setState({ backendSwitchConfirm: false })
+    const html = settings(MAC)
+    expect(html).toContain('切换前不再询问')
+    expect(html).toContain('恢复询问')
   })
 
   it('shows the server it runs on, with what it does not have yet', () => {

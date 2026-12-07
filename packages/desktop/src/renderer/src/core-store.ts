@@ -74,7 +74,7 @@ import { activeInboxes, inboxKey } from './source-inboxes'
 import { expiredQuestion } from './source-run-stop'
 import { reworkNotice } from './source-automation'
 import type { BrowserStatus } from '@antumi/protocol'
-import { focusBrowserConversation, focusBrowserTab, receiveBrowserTabs } from './browser-state'
+import { focusBrowserTab, receiveBrowserTabs } from './browser-state'
 import type { InspectorTab } from './components/Inspector'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import type { TodoLocateTarget } from './todo-chat-locate'
@@ -278,7 +278,7 @@ export type CoreState = {
   // The go-to-file box over the files panel's folders (⌘P).
   // The ⌘K search, open on this category; null while closed.
   search: SearchCategory | null
-  // The browser panel in the shared utility dock: every tab there is, the user's own included.
+  // The browser panel in the shared utility dock.
   browserPanelOpen: boolean
   browserMaximized: boolean
   // Panels showing in a window of their own, so the dock leaves them out.
@@ -620,18 +620,17 @@ export function showBrowserPanel(conversationId: string | null): void {
     return
   }
   useCore.setState((s) => shownUtilityPanel(s, 'browser'))
-  if (conversationId) focusBrowserConversation(conversationId)
 }
 
 // Opens the browser panel on one tab, from the page's card in the chat.
-export function showBrowserTab(tabId: string): void {
+export function showBrowserTab(tabId: string, scope?: string): void {
   if (panelIsOut('browser')) {
     focusPanelWindow('browser')
     sendPanelCommand('browser', { type: 'focus-tab', tabId })
     return
   }
   useCore.setState((s) => shownUtilityPanel(s, 'browser'))
-  focusBrowserTab(tabId)
+  focusBrowserTab(tabId, scope)
 }
 
 // A new terminal starts in the folder of whatever the user is looking at: a task's worktree, a

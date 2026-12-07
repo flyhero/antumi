@@ -134,6 +134,8 @@ const zh = {
   offline: '电脑离线',
   offlineSince: '电脑离线，上次在线 {when}',
   offlineHint: '确认电脑开着、Antumi 在运行。在家时手机和电脑连同一个 Wi‑Fi；在外面要用电脑上 设置 → 手机 → 连接方式 里设好的方式：用 Tailscale 的两边都要开着，用 WireGuard 的要在手机上打开隧道。电脑休眠时连不上，可以在电脑状态栏的咖啡杯里打开保持唤醒。',
+  networkPermissionHint: 'iPhone 上如果一直连不上，检查 系统设置 → Antumi → 本地网络 是否已打开。',
+  openSystemSettings: '打开系统设置',
   revoked: '这台电脑已经撤销了这部手机，需要重新扫码配对。',
   retry: '重试',
   refresh: '刷新',
@@ -448,6 +450,8 @@ const zh = {
   quotaExhausted: '{window}额度已用完',
   quotaExhaustedResets: '{window}额度已用完，{time} 重置',
   quotaUpdated: '{when}更新',
+  quotaKeyRejected: 'API Key 无效或已过期，请在电脑端更新',
+  quotaRefreshFailed: '额度刷新失败',
   error: '出错了：{message}'
 }
 
@@ -587,6 +591,8 @@ const en: Strings = {
   offline: 'Computer offline',
   offlineSince: 'Computer offline, last seen {when}',
   offlineHint: 'Check that the computer is on with Antumi running. At home, keep the phone on the same Wi‑Fi; away from it, use the way set up under Settings → Phone → How phones connect on the computer: with Tailscale, keep it on at both ends; with WireGuard, turn the tunnel on in the phone. A sleeping computer cannot answer: turn on Keep awake from the coffee cup in its status bar.',
+  networkPermissionHint: 'If the iPhone cannot connect, check Settings → Antumi → Local Network.',
+  openSystemSettings: 'Open system settings',
   revoked: 'This computer revoked this phone. Scan its code again to pair.',
   retry: 'Retry',
   refresh: 'Refresh',
@@ -900,6 +906,8 @@ const en: Strings = {
   quotaExhausted: '{window} limit reached',
   quotaExhaustedResets: '{window} limit reached, resets {time}',
   quotaUpdated: 'updated {when}',
+  quotaKeyRejected: 'API key invalid or expired; update it on your computer',
+  quotaRefreshFailed: 'Failed to refresh quota',
   error: 'Something went wrong: {message}'
 }
 

@@ -2666,6 +2666,10 @@ export const MESSAGES = {
     "zh": "Esc 回到应用 · Shift+Esc 发给页面",
     "en": "Esc to return to app · Shift+Esc to send to page"
   },
+  "BrowserPanel.noPagesInThisChat": {
+    "zh": "这个会话还没有打开网页。",
+    "en": "This chat has no pages open yet."
+  },
   "BrowserPanel.noTabsOpenYet": {
     "zh": "还没有打开标签页。",
     "en": "No tabs open yet."

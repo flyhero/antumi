@@ -6,7 +6,9 @@
   "scripts": {
     "start": "expo start --dev-client",
     "android": "expo run:android",
+    "ios": "expo run:ios",
     "prebuild:android": "expo prebuild --platform android --clean",
+    "prebuild:ios": "expo prebuild --platform ios --clean",
     "build:android": "expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease && cd .. && node scripts/collect-apks.mjs",
     "collect:apks": "node scripts/collect-apks.mjs",
     "typecheck": "tsc -p ."

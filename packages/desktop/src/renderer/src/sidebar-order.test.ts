@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Conversation, type LineageNode } from '@antumi/protocol'
 import { conversationItem, type ItemGroup, type ListItem } from './conversation-list-items'
-import { applySidebarOrder, moveSidebarItem, orderSidebarGroups, removeSidebarItem, sidebarChildScope } from './sidebar-order'
+import { applySidebarOrder, moveSidebarItem, orderSidebarGroups, removeSidebarItem, sidebarChildScope, sidebarKeyboardMove } from './sidebar-order'
 import { DEFAULT_PREFERENCES } from './preferences'
 
 const ids = (id: string) => id
@@ -40,6 +40,15 @@ describe('sidebar manual order', () => {
   it('ignores drops on the dragged row or outside the active order', () => {
     expect(moveSidebarItem(['a'], ['a'], 'a', 'a', 'after', 'first')).toBeUndefined()
     expect(moveSidebarItem(['a', 'elsewhere'], ['a'], 'a', 'elsewhere', 'before', 'first')).toBeUndefined()
+  })
+
+  it('steps one position across a gap in the rendered rows and reveals both positions', () => {
+    const order = ['first', 'hidden1', 'hidden2', 'selected']
+    expect(sidebarKeyboardMove(order, 'first', 1)).toEqual({ target: 'hidden1', edge: 'after', revealThrough: 1 })
+    expect(sidebarKeyboardMove(order, 'selected', -1)).toEqual({ target: 'hidden2', edge: 'before', revealThrough: 3 })
+    expect(sidebarKeyboardMove(order, 'first', -1)).toBeUndefined()
+    expect(sidebarKeyboardMove(order, 'selected', 1)).toBeUndefined()
+    expect(sidebarKeyboardMove(order, 'filtered out', 1)).toBeUndefined()
   })
 
   it('keeps pinned and projectless groups fixed, and orders families without mutating them', () => {

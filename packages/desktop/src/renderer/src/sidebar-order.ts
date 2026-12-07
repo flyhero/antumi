@@ -30,6 +30,16 @@ export function moveSidebarItem(saved: readonly string[], current: readonly stri
   return order
 }
 
+export function sidebarKeyboardMove(order: readonly string[], id: string, direction: -1 | 1) {
+  const from = order.indexOf(id)
+  if (from < 0) return
+  const to = from + direction
+  const target = order[to]
+  if (target === undefined) return
+  const edge: Edge = direction === -1 ? 'before' : 'after'
+  return { target, edge, revealThrough: Math.max(from, to) }
+}
+
 export function orderSidebarGroups(groups: readonly ItemGroup[], order: SidebarOrder) {
   const scopes = new Map<string, string[]>()
   const arranged = applySidebarOrder(groups, order.projects, (group) => group.key, 'last')

@@ -17,7 +17,7 @@ import { discussionProgress, renameDiscussion } from '../discussions'
 import { DiscussionContextMenu, DiscussionMark, DiscussionMarks } from './DiscussionActions'
 import { canSplit } from '../conversation-split'
 import { endConversationDrag, startConversationDrag } from '../conversation-drag'
-import { moveSidebarItem, orderSidebarGroups, PROJECT_ORDER_SCOPE, sidebarChildScope, useSidebarOrderDrag } from '../sidebar-order'
+import { moveSidebarItem, orderSidebarGroups, PROJECT_ORDER_SCOPE, sidebarChildScope, sidebarKeyboardMove, useSidebarOrderDrag } from '../sidebar-order'
 import { hasPrimaryModifier } from '../shortcut-keys'
 import { conversationGlyph, conversationState, shortTimeAgo } from '../conversation-state'
 import { agentLabel } from '../labels'
@@ -65,8 +65,8 @@ function groupMark(group: ItemGroup, by: GroupBy) {
 // How a row stands among those around it. `origin` names its source unless it sits right under it
 // (`relation`, said from the root's side); `child` indents it under a family's root, and `family`
 // is a root's own fold. `underAgent`: listed under its pinned agent, whose name it need not carry.
-type KeyboardOrder = { ids: readonly string[]; reveal?: (index: number) => void }
-type RowPlace = { origin: ItemOrigin | null; orderScope?: string; keyboardOrder?: KeyboardOrder; child?: true; relation?: OriginKind; family?: { node: LineageNode<ListItem>; expanded: boolean; toggle: () => void }; underAgent?: true }
+type RevealKeyboardMove = (target: string, through: number) => void
+type RowPlace = { origin: ItemOrigin | null; orderScope?: string; revealKeyboardMove?: RevealKeyboardMove; child?: true; relation?: OriginKind; family?: { node: LineageNode<ListItem>; expanded: boolean; toggle: () => void }; underAgent?: true }
 
 // Beside a row's title: a child's relation to its root, or a root's family in counts, with what its
 // hidden rows are up to while folded.
@@ -465,31 +465,23 @@ export function ConversationList() {
     if (projects) setPreference('conversationSidebarOrder', { ...latest, projects: moved })
     else if (child) setPreference('conversationSidebarOrder', { ...latest, children: { ...latest.children, [child]: moved } })
     else setPreference('conversationSidebarOrder', { ...latest, rows: { ...latest.rows, [scope]: moved } })
-    // Some saved rows are absent from this view. They don't count toward its display limit.
-    const shown = new Set(order)
-    return moved.filter((entry) => shown.has(entry)).indexOf(id)
   }
 
   const sidebarDrag = useSidebarOrderDrag((source, target) => moveRow(source.scope, source.id, target.id, target.edge))
-  const sortableProps = (id: string, scope?: string, keyboard?: KeyboardOrder, split = false) => ({
+  const sortableProps = (id: string, scope?: string, reveal?: RevealKeyboardMove, split = false) => ({
     draggable: Boolean(scope) || split,
     'data-sidebar-order-id': scope ? id : undefined,
     'aria-keyshortcuts': scope ? 'Alt+ArrowUp Alt+ArrowDown' : undefined,
-    onKeyDown: scope && keyboard ? (event: KeyboardEvent<HTMLButtonElement>) => {
+    onKeyDown: scope ? (event: KeyboardEvent<HTMLButtonElement>) => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
-      const index = keyboard.ids.indexOf(id)
-      if (index < 0) return
-      const down = event.key === 'ArrowDown'
-      const order = scopes.get(scope) ?? []
-      // At the bottom of a limited group, reveal the next row as part of moving past it.
-      const target = keyboard.ids[index + (down ? 1 : -1)] ?? (down && keyboard.reveal ? order[order.indexOf(id) + 1] : undefined)
-      if (!target) return
+      const move = sidebarKeyboardMove(scopes.get(scope) ?? [], id, event.key === 'ArrowDown' ? 1 : -1)
+      if (!move) return
       event.preventDefault()
+      // Reveal both affected positions so a step across a fold is visible.
+      reveal?.(move.target, move.revealThrough)
       refocus.current = id
-      const moved = moveRow(scope, id, target, down ? 'after' : 'before')
-      if (moved === undefined) refocus.current = null
-      else keyboard.reveal?.(moved)
+      moveRow(scope, id, move.target, move.edge)
     } : undefined,
     onDragStart: scope || split ? (event: DragEvent<HTMLButtonElement>) => {
       if (split) startConversationDrag(event.dataTransfer, id)
@@ -592,7 +584,7 @@ export function ConversationList() {
           data-menu-open={menu?.id === conversation.id || undefined}
           aria-current={section === 'conversations' && selected === conversation.id}
           {...rowProps(conversation.id)}
-          {...sortableProps(conversation.id, place.orderScope, place.keyboardOrder, canSplit(conversation))}
+          {...sortableProps(conversation.id, place.orderScope, place.revealKeyboardMove, canSplit(conversation))}
           // ⌘-click opens it beside the one in front, as a link opens in a new tab.
           onClick={(event) => {
             if (hit) requestChatFind(conversation.id, needle, hit.message)
@@ -636,7 +628,7 @@ export function ConversationList() {
           data-menu-open={menu?.id === discussion.id || undefined}
           aria-current={section === 'discussions' && selectedDiscussion === discussion.id}
           {...rowProps(discussion.id)}
-          {...sortableProps(discussion.id, place.orderScope, place.keyboardOrder)}
+          {...sortableProps(discussion.id, place.orderScope, place.revealKeyboardMove)}
           onClick={() => selectDiscussion(discussion.id)}
           onContextMenu={openMenu(discussion.id)}
         >
@@ -668,7 +660,7 @@ export function ConversationList() {
           data-menu-open={menu?.id === task.id || undefined}
           aria-current={section === 'tasks' && selectedTask === task.id}
           {...rowProps(task.id)}
-          {...sortableProps(task.id, place.orderScope, place.keyboardOrder)}
+          {...sortableProps(task.id, place.orderScope, place.revealKeyboardMove)}
           onClick={() => {
             if (hit) requestChatFind(conversation.id, needle, hit.message)
             selectTask(task.id, 'chat')
@@ -731,25 +723,24 @@ export function ConversationList() {
   // the user or is open. A child names the root's side of the relation; one drawn from a sibling
   // further down names its own source instead.
   // underAgent: the family is listed under its pinned agent.
-  const familyRows = (family: LineageNode<ListItem>, heading: GroupBy, underAgent = false, orderScope?: string, keyboardOrder?: KeyboardOrder) => {
+  const familyRows = (family: LineageNode<ListItem>, heading: GroupBy, underAgent = false, orderScope?: string, revealKeyboardMove?: RevealKeyboardMove) => {
     const under = underAgent ? { underAgent: true as const } : {}
-    const place = { origin: family.origin, orderScope, keyboardOrder, ...under }
+    const place = { origin: family.origin, orderScope, revealKeyboardMove, ...under }
     if (family.children.length === 0) return [row(family.item, heading, place)]
     const expanded = expandedFamilies.includes(family.item.id)
     const rootKey = itemSourceKey(family.item)
     const children = expanded ? family.children : foldedChildren(family, current)
     const childScope = orderScope ? sidebarChildScope(family.item.id) : undefined
-    const childKeyboard = childScope ? { ids: children.filter((child) => child.item.id !== renamingId).map((child) => child.item.id) } : undefined
+    const revealChild: RevealKeyboardMove | undefined = childScope && !expanded ? (target) => {
+      if (!children.some((child) => child.item.id === target)) toggleFamily(family.item.id)
+    } : undefined
     return [
       row(family.item, heading, { ...place, family: { node: family, expanded, toggle: () => toggleFamily(family.item.id) } }),
       ...children.map((child) => row(child.item, heading, {
-        origin: child.origin, orderScope: childScope, keyboardOrder: childKeyboard, child: true,
+        origin: child.origin, orderScope: childScope, revealKeyboardMove: revealChild, child: true,
         ...(child.origin?.sourceId === rootKey ? { relation: child.origin.kind } : {}), ...under,
       })),
     ]
-  }
-  const projectKeyboard = {
-    ids: groups.filter((group) => group.project && group.project !== renamingProject).map((group) => group.key),
   }
 
   return (
@@ -804,13 +795,10 @@ export function ConversationList() {
           const projectRow = { scope: PROJECT_ORDER_SCOPE, id: group.key }
           const limit = limitOf(group.key)
           const families = shownFamilies(group.families, current, limit)
-          const keyboardOrder = orderScope ? {
-            ids: families.filter((family) => family.item.id !== renamingId).map((family) => family.item.id),
-            reveal: (index: number) => {
-              if (index < limit) return
-              const next = Math.ceil((index + 1) / GROUP_LIMIT) * GROUP_LIMIT
-              setLimits((saved) => ({ ...saved, [foldKey(group.key)]: next }))
-            },
+          const revealKeyboardMove: RevealKeyboardMove | undefined = orderScope ? (_target, through) => {
+            if (through < limit) return
+            const next = Math.ceil((through + 1) / GROUP_LIMIT) * GROUP_LIMIT
+            setLimits((saved) => ({ ...saved, [foldKey(group.key)]: next }))
           } : undefined
           return <section key={group.key} className="conversation-group" data-tree={mark ? '' : undefined} aria-label={group.label}>
             <h3 className="conversation-group-title" {...(orderScope && sidebarDrag.target(projectRow))}>
@@ -820,7 +808,7 @@ export function ConversationList() {
                   type="button"
                   className="conversation-group-fold"
                   aria-expanded={!isFolded}
-                  {...(orderScope && sortableProps(group.key, PROJECT_ORDER_SCOPE, projectKeyboard))}
+                  {...(orderScope && sortableProps(group.key, PROJECT_ORDER_SCOPE))}
                   onClick={() => toggleFold(group)}
                   onContextMenu={group.project ? (event) => {
                     event.preventDefault()
@@ -846,7 +834,7 @@ export function ConversationList() {
               )}
             </h3>
             {!isFolded && <ul>
-              {families.flatMap((family) => familyRows(family, group.key === 'pinned' ? 'none' : groupBy, false, orderScope, keyboardOrder))}
+              {families.flatMap((family) => familyRows(family, group.key === 'pinned' ? 'none' : groupBy, false, orderScope, revealKeyboardMove))}
               {!searching && group.families.length > GROUP_LIMIT && (() => {
                 const hidden = group.families.length - families.length
                 const more = limit > GROUP_LIMIT

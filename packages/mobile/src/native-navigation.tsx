@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { DefaultTheme, NavigationContainer, StackActions, createNavigationContainerRef, type Theme as NavTheme } from '@react-navigation/native'
 import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack'
 import { useColorScheme } from 'react-native'
@@ -44,19 +45,20 @@ function sync(): void {
 // React Navigation's action types cannot express the dynamic route union its screens share.
 function installAdapter(): void {
   setNavigationAdapter({
-    push: (name, params) => navigationRef.dispatch(StackActions.push(name as never, params as never)),
+    push: (name, params) => navigationRef.dispatch(StackActions.push(name, params)),
     goBack: () => {
       if (!navigationRef.isReady() || !navigationRef.canGoBack()) return false
       navigationRef.goBack()
       return true
     },
-    reset: (routes) => navigationRef.reset({ index: routes.length - 1, routes: routes.map((each) => ({ name: each.name as never, params: each.params })) })
+    reset: (routes) => navigationRef.reset({ index: routes.length - 1, routes: routes.map((each) => ({ name: each.name, params: each.params })) })
   })
 }
 
 export function NativeNavigator() {
   const theme = useTheme()
   const dark = useColorScheme() === 'dark'
+  useEffect(() => () => setNavigationAdapter(null), [])
   const navTheme: NavTheme = {
     ...DefaultTheme,
     dark,

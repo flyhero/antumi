@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AppState, Linking, StyleSheet, Text, View } from 'react-native'
+import { AppState, BackHandler, Linking, StyleSheet, Text, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
@@ -26,6 +26,11 @@ function LockScreen() {
     else setFailed(true)
   }
   useEffect(() => { void ask() }, [])
+  // The navigator stays mounted under the lock screen; keep Android's back button from popping it.
+  useEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => true)
+    return () => back.remove()
+  }, [])
   return (
     <View style={[styles.lock, { backgroundColor: theme.bg }]}>
       <View style={[styles.lockIcon, { backgroundColor: theme.accentSoft }]}><Fingerprint size={34} color={theme.accent} strokeWidth={1.6} /></View>
@@ -71,7 +76,18 @@ export function App() {
       <KeyboardProvider>
         <StatusBar style="auto" />
         <View style={[styles.app, { backgroundColor: theme.bg }]}>
-          {!ready ? null : locked ? <LockScreen /> : <NativeNavigator />}
+          {/* Unmounting the navigator on lock would lose the stack; shade it instead. */}
+          {ready ? (
+            <View
+              style={styles.fill}
+              accessibilityElementsHidden={locked}
+              importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'}
+              pointerEvents={locked ? 'none' : 'auto'}
+            >
+              <NativeNavigator />
+            </View>
+          ) : null}
+          {ready && locked ? <View style={styles.lockShade}><LockScreen /></View> : null}
           {ready && !locked ? <ApkUpdateSheet /> : null}
         </View>
       </KeyboardProvider>
@@ -81,6 +97,8 @@ export function App() {
 
 const styles = StyleSheet.create({
   app: { flex: 1 },
+  fill: { flex: 1 },
+  lockShade: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 1 },
   lock: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20 },
   lockIcon: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center' },
   lockTitle: { fontSize: 22, fontWeight: '600' }

@@ -55,4 +55,17 @@ describe('the native navigation bridge', () => {
     canGoBack = false
     expect(nav.pop()).toBe(false)
   })
+
+  it('queues actions while the navigator is unmounted', () => {
+    nav.setNavigationAdapter(null)
+    const chat = { name: 'chat', id: 'c1' } as const
+    nav.push(chat)
+    expect(pushed).toHaveLength(0)
+    nav.setNavigationAdapter({
+      push: (name, params) => pushed.push({ name, params }),
+      goBack: () => canGoBack,
+      reset: (routes) => resets.push(routes)
+    })
+    expect(pushed[0]).toMatchObject({ name: 'chat', params: { id: 'c1' } })
+  })
 })

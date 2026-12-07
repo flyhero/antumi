@@ -105,7 +105,7 @@ contextBridge.exposeInMainWorld('antumi', {
   putDropped: (path: string): Promise<unknown> => ipcRenderer.invoke('antumi:put-dropped', path),
   backendLocation: (): Promise<unknown> => ipcRenderer.invoke('antumi:backend-location'),
   backendAccess: (): Promise<unknown> => ipcRenderer.invoke('antumi:backend-access'),
-  setBackendLocation: (location: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:backend-location-set', location),
+  setBackendLocation: (location: unknown, target?: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:backend-location-set', location, target),
   setBackendServerSaved: (request: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:backend-server-saved', request),
   openWithApps: (): Promise<unknown> => ipcRenderer.invoke('antumi:open-with-apps'),
   openWith: (path: string, app: string): Promise<unknown> => ipcRenderer.invoke('antumi:open-with', path, app),
@@ -117,6 +117,12 @@ contextBridge.exposeInMainWorld('antumi', {
     const handler = (_event: IpcRendererEvent, target: unknown) => listener(target)
     ipcRenderer.on('antumi:notification-click', handler)
     return () => ipcRenderer.removeListener('antumi:notification-click', handler)
+  },
+  // A notification from the backend left behind: where it is, and what it wants opened.
+  onWatchedNotificationClick: (listener: (click: unknown) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, click: unknown) => listener(click)
+    ipcRenderer.on('antumi:watched-notification-click', handler)
+    return () => ipcRenderer.removeListener('antumi:watched-notification-click', handler)
   },
   // The card of waiting requests: the main window asks for it, the card lays itself out.
   requestPopup: (wanted: boolean): Promise<unknown> => ipcRenderer.invoke('antumi:request-popup', wanted),

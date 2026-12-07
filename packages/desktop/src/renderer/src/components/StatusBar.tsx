@@ -21,6 +21,9 @@ import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { useOccludesBrowser } from '../browser-occlusion'
 import wechatGroup from '../assets/wechat-group.png'
 import { useSupportIssueUrl } from './ContactAuthor'
+import type { SshStartupProgress } from '../../../shared/backend-location'
+import { watchSshStartup } from '../desktop-bridge'
+import { SshConnectionStatus } from './SshConnectionStatus'
 
 type ConnectionIssue = Exclude<ConnectionState, 'connected'>
 
@@ -38,6 +41,16 @@ const CONNECTION_HINT: Record<ConnectionIssue, string> = localized(() => ({
 function ConnectionStatus() {
   const connection = useCore((s) => s.connection)
   const failure = useCore((s) => s.connectionError)
+  const [ssh, setSsh] = useState<SshStartupProgress | null>(null)
+  const [connectedAttempt, setConnectedAttempt] = useState<number | null>(null)
+  const attempt = ssh?.steps[0].at ?? null
+  useEffect(() => watchSshStartup(setSsh), [])
+  useEffect(() => {
+    if (connection === 'connected') setConnectedAttempt(attempt)
+  }, [attempt, connection])
+  if (ssh && (connection !== 'connected' || ssh.failure?.fellBack)) {
+    return <SshConnectionStatus progress={ssh} reconnecting={!ssh.failure?.fellBack && attempt === connectedAttempt} rpcError={failure} />
+  }
   if (connection === 'connected') return null
   const hint = failure && connection === 'connecting' ? `${CONNECTION_HINT[connection]}\n${t('StatusBar.lastConnectionFailure', { value1: failure })}` : CONNECTION_HINT[connection]
   return (

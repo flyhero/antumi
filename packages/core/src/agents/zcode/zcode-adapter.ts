@@ -2,7 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { AgentAdapter } from '../agent-adapter'
 import { ZCodeAppServer } from './zcode-app-server'
-import { detectZCode, findZCode, zcodeCatalog, zcodeInstallation, zcodeSignedIn } from './zcode-cli'
+import { detectZCode, findZCode, zcodeCatalog, zcodeInstallation, zcodeProviderCatalog, zcodeSignedIn } from './zcode-cli'
 import { zcodeCommand } from './zcode-command'
 import { ZCODE_MODES } from './zcode-modes'
 import { zcodeTranscripts } from './zcode-transcripts'
@@ -13,6 +13,11 @@ export const zcode: AgentAdapter = {
   kind: 'zcode',
   // Its own, winning a name, then the Agent Skills folder (adapters/src/skills/roots.ts in ZCode).
   globalSkillDirs: () => [path.join(os.homedir(), '.zcode', 'skills'), path.join(os.homedir(), '.agents', 'skills')],
+  nativeRuleFiles: () => [
+    { path: path.join(os.homedir(), '.zcode', 'AGENTS.md'), kind: 'AGENTS.md' },
+    { path: path.join(os.homedir(), '.zcode', 'CLAUDE.md'), kind: 'CLAUDE.md' },
+    { path: path.join(os.homedir(), '.zcode', 'rules'), kind: 'rules' }
+  ],
   maintenance: { packageName: 'zcode-app-cli' },
   createDriver: (stageId, options) => new ZCodeAppServer(stageId, options),
   command: zcodeCommand,
@@ -37,6 +42,8 @@ export const zcode: AgentAdapter = {
   installation: zcodeInstallation,
   discovery: { commands: ['zcode'], applications: { darwin: ['ZCode.app'] } },
   providerModels: zcodeProviderModels,
+  // On a provider it runs each model at its own levels for it, not the provider's efforts.
+  providerCatalog: zcodeProviderCatalog,
   // Run by whatever findZCode found and, on a model provider, with its own data folder holding that
   // provider's file (zcode-provider.ts).
   launch: {

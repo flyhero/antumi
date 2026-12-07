@@ -33,6 +33,17 @@ describe('finding ZCode', () => {
     })
   })
 
+  it('runs the macOS app\'s script under its background-only Helper, as the app itself does', async () => {
+    const [app] = desktopRuntimes('darwin', macHome).slice(-1)
+    if (!app?.helper) throw new Error('no place for the helper')
+    expect(app.helper).toBe(path.posix.join(macHome, 'Applications', 'ZCode.app', 'Contents', 'Frameworks', 'ZCode Helper.app', 'Contents', 'MacOS', 'ZCode Helper'))
+    await executable(app.executable)
+    await executable(app.helper)
+    await executable(app.script)
+    await executable(app.builtinProviders)
+    expect(await findZCode(path.join(root, 'bin'), 'darwin', [app], root, {})).toMatchObject({ path: app.script, command: app.helper, leadingArgs: [app.script], env: { ELECTRON_RUN_AS_NODE: '1' } })
+  })
+
   it.runIf(process.platform === 'darwin')('detects the macOS app without running it, even without a version', async () => {
     const [app] = desktopRuntimes('darwin', root).slice(-1)
     if (!app?.infoPlist) throw new Error('no place for the app metadata')

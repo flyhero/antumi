@@ -46,7 +46,7 @@ export class UsageService {
   private readonly identities = new Map<string, { identity: string | null; signedIn: boolean | null }>()
   // Reads that did not come from a poll, so stop can wait for them too.
   private readonly reads = new Set<Promise<void>>()
-  private manualRefresh: () => void = () => {}
+  private readonly manualRefreshListeners: Array<() => void> = []
   private inFlight: Promise<AgentUsage[]> | null = null
   private lastRefresh = Number.NEGATIVE_INFINITY
   private timer: ReturnType<typeof setInterval> | undefined
@@ -83,12 +83,12 @@ export class UsageService {
 
   // The user asked to refresh: the usage, and whatever else rides it.
   requestRefresh(): Promise<AgentUsage[]> {
-    this.manualRefresh()
+    for (const listener of this.manualRefreshListeners) listener()
     return this.refresh()
   }
 
   onManualRefresh(listener: () => void): void {
-    this.manualRefresh = listener
+    this.manualRefreshListeners.push(listener)
   }
 
   // What the reset tracker says about an agent's service, or null to show nothing.

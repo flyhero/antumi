@@ -186,6 +186,7 @@ export class ChatHost {
     const driver = createDriver(stage)
     const { records, end } = log.read()
     records.forEach((record) => driver.apply(record))
+    driver.takeTurnRequests?.()
     const pendingReceipts = new Set<string>()
     for (const record of records) {
       if (record.dir === 'out' && record.ref) pendingReceipts.add(record.ref)
@@ -395,9 +396,11 @@ export class ChatHost {
     return [...this.lives.values()].filter((live) => live.lastActive < before && this.isIdle(live)).map((live) => live.conversationId)
   }
 
-  // Conversations whose agent sits idle, the one idle longest first.
+  // Conversations whose agent sits idle with nothing asked of the user, even where it says it is
+  // idle, the one idle longest first.
   idleOldestFirst(): string[] {
-    return [...this.lives.values()].filter((live) => this.isIdle(live)).sort((a, b) => a.lastActive - b.lastActive).map((live) => live.conversationId)
+    return [...this.lives.values()].filter((live) => this.isIdle(live) && openRequests(live.driver).length === 0)
+      .sort((a, b) => a.lastActive - b.lastActive).map((live) => live.conversationId)
   }
 
   private isIdle(live: Live): boolean {
@@ -656,11 +659,21 @@ export class ChatHost {
   }
 
   private record(live: Live, record: LoggedRecord): void {
-    live.log.append([record])
     if (record.dir === 'out' && record.ref) live.pendingReceipts.add(record.ref)
     else if (record.dir === 'receipt' || record.dir === 'undelivered') live.pendingReceipts.delete(record.ref)
     live.driver.apply(record)
+    const records: LoggedRecord[] = [record]
+    if (record.dir !== 'requests') this.appendTurnRequests(live, record.at, records)
+    live.log.append(records)
     live.lastActive = record.at
+  }
+
+  private appendTurnRequests(live: Live, at: number, records: LoggedRecord[]): void {
+    for (const entry of live.driver.takeTurnRequests?.() ?? []) {
+      const record: LoggedRecord = { dir: 'requests', at, turn: entry.turn, requests: entry.requests }
+      records.push(record)
+      live.driver.apply(record)
+    }
   }
 
   // Antumi's own question to the user, put to the running stage as an approval: logged first like
@@ -826,7 +839,7 @@ export class ChatHost {
 
   private running(conversationId: string): Live {
     const live = this.liveOf(conversationId)
-    if (!live?.attached) throw new Rejection('chat-not-running', 'no chat-mode agent is running here')
+    if (!live?.attached) throw new Rejection('chat-not-running', 'no agent is running here; conversations.continue (tasks.resumeChat for a task) starts it')
     return live
   }
 
@@ -870,6 +883,7 @@ export class ChatHost {
       if (before !== 'idle' && live.driver.activity() === 'idle') this.watchEnded(live, at)
       const kept = live.driver.logged(frame)
       if (kept !== null) records.push({ dir: 'in', at, frame: kept, end: line.end })
+      this.appendTurnRequests(live, at, records)
       // Only agent output can confirm a turn or a steer. A local exit must remain uncertain.
       const confirmed = awaitingUser.filter((ref) => live.driver.items.get(`u:${ref}`))
       if (previousRef && previousRef !== nextRef && live.pendingReceipts.has(previousRef)) confirmed.push(previousRef)
@@ -1068,11 +1082,14 @@ export class ChatHost {
     this.clearWatchTimer(live)
     const last = live.framer.flush()
     if (last) this.read(live, [last], false)
-    this.watchEnded(live, this.now())
-    const record: LoggedRecord = { dir: 'exit', at: this.now(), code, stderr: live.stderr.slice(-2000) }
+    const at = this.now()
+    this.watchEnded(live, at)
+    const exitRecord: LoggedRecord = { dir: 'exit', at, code, stderr: live.stderr.slice(-2000) }
     this.tap(live, [{ dir: 'exit', text: JSON.stringify({ code }) }])
-    live.log.append([record])
-    live.driver.apply(record)
+    live.driver.apply(exitRecord)
+    const records: LoggedRecord[] = [exitRecord]
+    this.appendTurnRequests(live, at, records)
+    live.log.append(records)
     this.flush(live)
     live.started?.reject(this.startFailure(live, live.driver.failure() ?? 'exited'))
     live.started = null

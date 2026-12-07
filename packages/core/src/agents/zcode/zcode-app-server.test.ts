@@ -202,23 +202,134 @@ describe('ZCode over its app-server', () => {
     expect(driver.due()).toEqual([expect.objectContaining({ id: 'zcode-initial-model', params: expect.objectContaining({ payload: { provider: 'zai', model: 'glm-5.3', thought: 'disabled' } }) })])
   })
 
-  it('starts a stage on a model provider on its models alone, and refuses one ZCode left elsewhere', () => {
+  describe('on ZCode 4.1, which fails every turn of a model selection without a reasoning level', () => {
+    // Trimmed from ZCode 4.1.2 on a model provider, 2026-12-06: ZCode's own levels for the model
+    // differ from the provider's efforts, and a session made without one has none (thought '').
+    const PROVIDER = 'antumi-zhipu-glm-coding-8aab1c'
+    const providerModels = [{ id: `${PROVIDER}/glm-5.4`, label: 'glm-5.4', description: null, efforts: [], isDefault: true, autoMode: true }]
+    const catalog = {
+      mode: { current: 'build' },
+      model: {
+        available: [{ ref: { providerId: PROVIDER, modelId: 'glm-5.4' }, label: 'glm-5.4', providerLabel: 'zhipu-glm-coding-8aab1c', contextWindow: 1000000, maxOutputTokens: 128000, reasoning: { levels: [{ value: 'low', label: 'low' }, { value: 'high', label: 'high' }, { value: 'max', label: 'max' }], defaultLevel: 'max' }, properties: { inputFormat: { supportsText: true, supportsImage: true } } }],
+        current: { providerId: PROVIDER, modelId: 'glm-5.4' }
+      },
+      thoughtLevel: { available: [{ label: 'low', value: 'low' }, { label: 'high', value: 'high' }, { label: 'max', value: 'max' }], enabled: true }
+    }
+    const config = (thought: string) => ({ provider: PROVIDER, model: 'glm-5.4', thought, thoughtLevels: ['low', 'high', 'max'], followupMode: 'queue', mode: 'build', modelSelection: { providerId: PROVIDER, modelId: 'glm-5.4', ...(thought ? { options: { reasoningLevel: thought } } : {}) }, planEnabled: false })
+    const made = (effort?: string) => {
+      const driver = new ZCodeAppServer('stage', { ...OPTIONS, providerModels, preferred: { permissionMode: 'ask', ...(effort ? { effort } : {}) } })
+      const [create] = driver.due()
+      expect(Sent.parse(create).params?.payload).toMatchObject({ config: { mode: 'build', planEnabled: false } })
+      expect(Sent.parse(create).params?.payload).not.toHaveProperty('config.model')
+      out(driver, create)
+      receive(driver, { id: 'zcode-create', result: { status: 'accepted', revisionAtDecision: 0, result: { type: 'createSession', sessionId: 'sess_1' } } })
+      for (const frame of driver.due()) out(driver, frame)
+      receive(driver, { id: 'zcode-subscribe', result: { ack: { subscriptionId: 's', mode: 'snapshot', logEpoch: 'e' } } })
+      receive(driver, topic('sess_1', { kind: 'snapshot', snapshot: { sessionId: 'sess_1', revision: 0, control: { phase: 'draft', lastError: null }, config: config(''), usage: { contextWindow: null, cumulative: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } }, rows: { window: [] } } }, 0, 0))
+      receive(driver, { id: 'zcode-resume', result: { settings: catalog, slashCommands: [] } })
+      return driver
+    }
+    // The level switched to before the stage is ready, which it is once the state shows it.
+    const switched = (driver: ZCodeAppServer, thought: string) => {
+      expect(driver.ready()).toBe(false)
+      const [level] = driver.due()
+      expect(level).toMatchObject({ id: 'zcode-initial-model', params: { type: 'switchModelConfig', payload: { provider: PROVIDER, model: 'glm-5.4', thought }, baseRevision: 0 } })
+      out(driver, level)
+      receive(driver, { id: 'zcode-initial-model', result: { status: 'accepted' } })
+      expect(driver.ready()).toBe(false)
+      expect(() => driver.send('hi')).toThrow(expect.objectContaining({ reason: 'chat-starting' }))
+      receive(driver, topic('sess_1', { kind: 'deltas', deltas: [{ op: 'state.updated', patch: { revision: 1, config: config(thought) } }] }, 0, 1))
+      expect(driver.ready()).toBe(true)
+      expect(driver.due()).toEqual([])
+      expect(state(driver)).toMatchObject({ effort: thought })
+    }
+
+    it('offers the provider\'s models at ZCode\'s own levels for them once it lists them', () => {
+      const catalogOnly = new ZCodeAppServer('catalog', { ...OPTIONS, providerModels: [{ ...providerModels[0]!, efforts: ['high'] }] }, true)
+      out(catalogOnly, catalogOnly.due()[0])
+      receive(catalogOnly, { id: 'zcode-create', result: { status: 'accepted', revisionAtDecision: 0, result: { type: 'createSession', sessionId: 'sess_c' } } })
+      for (const frame of catalogOnly.due()) out(catalogOnly, frame)
+      receive(catalogOnly, { id: 'zcode-resume', result: { settings: catalog, slashCommands: [] } })
+      expect(state(catalogOnly)?.models).toEqual([expect.objectContaining({ id: `${PROVIDER}/glm-5.4`, efforts: ['low', 'high', 'max'] })])
+      expect(state(made())?.models).toEqual([expect.objectContaining({ efforts: ['low', 'high', 'max'] })])
+    })
+
+    it('switches a new session lacking a level to ZCode\'s default for its model', () => switched(made(), 'max'))
+    it('switches to the effort chosen where ZCode offers it', () => switched(made('high'), 'high'))
+    it('falls back to ZCode\'s default where it does not offer the effort chosen', () => switched(made('medium'), 'max'))
+
+    it('gives a resumed session left without a level one before it runs', () => {
+      const driver = new ZCodeAppServer('stage', { ...OPTIONS, providerModels, resume: 'sess_1', preferred: { permissionMode: 'ask' } })
+      out(driver, driver.due()[0])
+      receive(driver, { id: 'zcode-resume', result: { settings: catalog } })
+      for (const frame of driver.due()) out(driver, frame)
+      receive(driver, topic('sess_1', { kind: 'snapshot', snapshot: { sessionId: 'sess_1', revision: 0, control: { phase: 'completedSuccess' }, config: config(''), rows: { window: [] } } }, 0, 0))
+      switched(driver, 'max')
+    })
+
+    it('goes on, saying so, where ZCode refuses the level', () => {
+      const driver = made()
+      const [level] = driver.due()
+      out(driver, level)
+      receive(driver, { id: 'zcode-initial-model', result: { status: 'rejected', reasonCode: 'config.invalid', message: 'no such level' } })
+      expect(driver.ready()).toBe(true)
+      expect(driver.failure()).toBeNull()
+      expect(items(driver, 'notice').at(-1)).toMatchObject({ level: 'warning', text: 'ZCode 没能设置思考强度：no such level' })
+    })
+
+    it('shows why a turn failed from the state sent after its header in the same batch', () => {
+      const failed = (lastError: object) => {
+        const driver = made('high')
+        const [level] = driver.due()
+        out(driver, level)
+        receive(driver, { id: 'zcode-initial-model', result: { status: 'accepted' } })
+        receive(driver, topic('sess_1', { kind: 'deltas', deltas: [{ op: 'state.updated', patch: { revision: 1, config: config('high') } }] }, 0, 1))
+        const sent = sendText(driver, '你好', 'r1')
+        const commandId = String(z.looseObject({ params: z.looseObject({ commandId: z.string() }) }).parse(sent).params.commandId)
+        const header = (state: string) => ({ rowId: 1, turnId: 'msg_1', kind: 'turnHeader', origin: 'userInput', executionKind: 'agent', sourceCommandId: commandId, state, startedAt: 10, ...(state === 'failed' ? { endedAt: 25 } : {}) })
+        // As ZCode sends it: the header fails first, the state saying why comes after it.
+        const batch = topic('sess_1', { kind: 'deltas', deltas: [
+          { op: 'row.appended', row: header('running') },
+          { op: 'row.appended', row: { rowId: 2, turnId: 'msg_1', kind: 'userInput', text: '你好', origin: 'realUser', sourceCommandId: commandId } },
+          { op: 'state.updated', patch: { revision: 2, control: { phase: 'running', lastError: null } } },
+          { op: 'row.upserted', row: header('failed') },
+          { op: 'state.updated', patch: { revision: 3, control: { phase: 'error', canStop: false, activeWorks: [], lastError: { recoverable: true, at: 25, ...lastError }, apiRetry: null } } }
+        ] }, 1, 2)
+        receive(driver, batch)
+        // The log keeps the batch in its order, so a stage rebuilt from it reads the same reason.
+        expect(driver.logged(batch)).toMatchObject({ params: { frame: { payload: batch.params.frame.payload } } })
+        return driver.items.get('turn:r1')
+      }
+      expect(failed({ code: 'provider_not_configured', message: 'Provider authentication failed.', source: 'provider', detail: 'Turn execution failed\nprovider=antumi model=glm-5.4 reason=auth_failed status=401 retryable=false\n令牌已过期或验证不正确', underlyingErrorMessage: '令牌已过期或验证不正确' }))
+        .toMatchObject({ kind: 'turn', state: 'failed', error: 'Provider authentication failed.（令牌已过期或验证不正确）' })
+      expect(failed({ code: 'invalid_model_request', message: `Reasoning level is required for ${PROVIDER}/glm-5.4`, source: 'runtime', detail: 'Model creation failed', underlyingErrorMessage: `Reasoning level is required for ${PROVIDER}/glm-5.4` }))
+        .toMatchObject({ state: 'failed', error: `Reasoning level is required for ${PROVIDER}/glm-5.4` })
+    })
+  })
+
+  it('switches a stage on a model provider to its model, and refuses one ZCode left elsewhere', () => {
     const providerModels = [{ id: 'antumi-glm/glm-5.3', label: 'glm-5.3', description: null, efforts: [], isDefault: true, autoMode: true }]
     const onProvider = { ...OPTIONS, providerModels }
-    const driver = new ZCodeAppServer('stage', onProvider)
-    expect(driver.due()[0]).toMatchObject({ params: { payload: { config: { provider: 'antumi-glm', model: 'glm-5.3' } } } })
-    const started = (config: object, options: ChatStageOptions = onProvider) => {
+    // A session starts where ZCode puts it (its runtime default, before) and is switched once read.
+    const started = (before: object, after: object = before, options: ChatStageOptions = onProvider) => {
       const stage = new ZCodeAppServer('stage', options)
       out(stage, stage.due()[0])
       receive(stage, { id: 'zcode-create', result: { status: 'accepted', result: { sessionId: 'sess_p' } } })
       for (const frame of stage.due()) out(stage, frame)
-      receive(stage, snapshot('sess_p', [], config))
+      receive(stage, snapshot('sess_p', [], before))
       receive(stage, { id: 'zcode-resume', result: { settings: { model: { available: [], current: null } } } })
+      const [model] = stage.due()
+      if (!model) return stage
+      expect(model).toMatchObject({ id: 'zcode-initial-model', params: { type: 'switchModelConfig' } })
+      out(stage, model)
+      receive(stage, { id: 'zcode-initial-model', result: { status: 'accepted' } })
+      receive(stage, topic('sess_p', { kind: 'deltas', deltas: [{ op: 'state.updated', patch: { revision: 4, config: after } }] }, 0, 1))
       return stage
     }
     const good = started({ provider: 'antumi-glm', model: 'glm-5.3', mode: 'build', planEnabled: false })
     expect(good.ready()).toBe(true)
     expect(state(good)?.models.map((model) => model.id)).toEqual(['antumi-glm/glm-5.3'])
+    expect(started({ mode: 'build', planEnabled: false }, { provider: 'antumi-glm', model: 'glm-5.3', mode: 'build', planEnabled: false }).ready()).toBe(true)
     const elsewhere = started({ provider: 'zai', model: 'glm-5.3', mode: 'build', planEnabled: false })
     expect(elsewhere.ready()).toBe(false)
     expect(elsewhere.failure()).toMatch(/没有用上服务商的模型 antumi-glm\/glm-5.3（现在是 zai\/glm-5.3）/)
@@ -226,8 +337,9 @@ describe('ZCode over its app-server', () => {
     expect(none.failure()).toMatch(/现在是 无/)
     // Another of the provider's models than the one chosen will not do either.
     const two = { ...onProvider, providerModels: [...providerModels, { ...providerModels[0]!, id: 'antumi-glm/glm-5.3-flash', isDefault: false }], preferred: { model: 'antumi-glm/glm-5.3-flash' } }
-    expect(started({ provider: 'antumi-glm', model: 'glm-5.3', mode: 'build', planEnabled: false }, two).failure()).toMatch(/没有用上服务商的模型 antumi-glm\/glm-5.3-flash（现在是 antumi-glm\/glm-5.3）/)
-    expect(started({ provider: 'antumi-glm', model: 'glm-5.3-flash', mode: 'build', planEnabled: false }, two).ready()).toBe(true)
+    const onDefault = { provider: 'antumi-glm', model: 'glm-5.3', mode: 'build', planEnabled: false }
+    expect(started(onDefault, onDefault, two).failure()).toMatch(/没有用上服务商的模型 antumi-glm\/glm-5.3-flash（现在是 antumi-glm\/glm-5.3）/)
+    expect(started(onDefault, { ...onDefault, model: 'glm-5.3-flash' }, two).ready()).toBe(true)
   })
 
   it('makes a session in the chosen mode, with its folders and MCP servers named', () => {
@@ -242,7 +354,9 @@ describe('ZCode over its app-server', () => {
         payload: {
           workspaceId: '/work/repo',
           additionalDirectories: ['/work/other', '/work/ref'],
-          config: { mode: 'edit', planEnabled: false, provider: 'zai', model: 'glm-5.3', thought: 'enabled' },
+          // The model and effort are switched to once the session is read: ZCode 4.1 drops the whole
+          // config, mode and all, for a model it would need a reasoning level for.
+          config: { mode: 'edit', planEnabled: false },
           mcpServers: [{ name: 'antumi', command: 'node', args: ['/antumi/mcp.mjs'], env: [] }, { name: 'docs', type: 'http', url: 'https://docs.example/mcp', headers: [] }]
         }
       }
@@ -252,9 +366,20 @@ describe('ZCode over its app-server', () => {
     receive(driver, { id: 'server-1', method: 'session/requestRuntimePreferences', params: { sessionId: 'sess_1', scope: 'runtime-materialization' } })
     receive(driver, { id: 'server-2', method: 'interaction/requestOfficialMcpAuthHeaders', params: {} })
     expect(driver.due()).toEqual([
-      { id: 'server-1', result: { additionalDirectories: ['/work/other', '/work/ref'], nativeSearchEnhancementsEnabled: false, toolSearchMode: 'off', memoryEnabled: false, askUserQuestionAutoResolutionEnabled: false } },
+      { id: 'server-1', result: { additionalDirectories: ['/work/other', '/work/ref'], nativeSearchEnhancementsEnabled: false, toolSearchMode: 'off', memoryEnabled: true, askUserQuestionAutoResolutionEnabled: false } },
       { id: 'server-2', error: { code: -32601, message: 'Antumi does not handle interaction/requestOfficialMcpAuthHeaders' } }
     ])
+  })
+
+  it('keeps its own memory in conversations of the user and turns it off for one running as an agent', () => {
+    const answer = (options: typeof OPTIONS) => {
+      const driver = new ZCodeAppServer('stage', options)
+      for (const frame of driver.due()) out(driver, frame)
+      receive(driver, { id: 'server-1', method: 'session/requestRuntimePreferences', params: { sessionId: 'sess_1', scope: 'runtime-materialization' } })
+      return driver.due().find((frame) => typeof frame === 'object' && frame !== null && 'id' in frame && frame.id === 'server-1')
+    }
+    expect(answer(OPTIONS)).toMatchObject({ result: { memoryEnabled: true } })
+    expect(answer({ ...OPTIONS, nativeMemory: 'off' })).toMatchObject({ result: { memoryEnabled: false } })
   })
 
   it('starts a plan-only stage in plan mode and offers nothing else', () => {

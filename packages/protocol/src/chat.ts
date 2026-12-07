@@ -3,7 +3,7 @@ import { AgentProxySettings } from './agent-proxy'
 import { z } from 'zod'
 import { ChatReference } from './chat-reference'
 import { AttachmentId } from './attachments'
-import { AgentKind } from './agent'
+import { AgentKind, isAgentKind } from './agent'
 import { ModelProviderId } from './model-provider-id'
 import { KnowledgeBase } from './knowledge'
 import { ProjectColors } from './project-color'
@@ -24,9 +24,11 @@ export const CHAT_PERMISSION_MODES = ['ask', 'acceptEdits', 'plan', 'auto', 'rea
 export const ChatPermissionMode = z.enum(CHAT_PERMISSION_MODES)
 export type ChatPermissionMode = z.infer<typeof ChatPermissionMode>
 
-// How far a scheduled run may go, with nobody there to answer: carefully, in each agent's own mode
-// for that (its descriptor's unattendedModes; the value keeps the name it had when that meant
-// accepting edits), or with nothing asked and nothing sandboxed.
+// How far a run goes with nobody there to answer: with nothing asked and nothing sandboxed, or
+// carefully, in the agent's own mode for that (its descriptor's unattendedModes; the value keeps
+// the name it had when that meant accepting edits). A scheduled run is always the first now: the
+// setting that kept one careful is gone, and core reads the careful value a client from before
+// still sends as bypass. Carefully is how an investigation that only reads still runs.
 export const UNATTENDED_MODES = ['acceptEdits', 'bypass'] as const
 export const UnattendedMode = z.enum(UNATTENDED_MODES)
 export type UnattendedMode = z.infer<typeof UnattendedMode>
@@ -35,8 +37,18 @@ export const TitleNaming = z.enum(['off', 'first', 'latest'])
 export type TitleNaming = z.infer<typeof TitleNaming>
 
 // How chats run on this machine, whichever window asks; core keeps them.
+// How many processes of one agent may run at once where the user set no limit for it.
+export const DEFAULT_AGENT_CONCURRENCY = 6
+// Per-agent limits, only those the user set: a kind left out runs at DEFAULT_AGENT_CONCURRENCY. Any
+// key is taken and kinds this build does not know are dropped, so a core with agents added later
+// never makes a client's settings unreadable (a strict record failed the whole parse).
+export const AgentConcurrency = z.record(z.string(), z.unknown())
+  .transform((limits) => Object.fromEntries(Object.entries(limits).filter(([kind]) => isAgentKind(kind))))
+  .pipe(z.partialRecord(AgentKind, z.number().int().min(1).max(50)))
+
 // promptSuggestions: after each turn the agent predicts the user's next message (Claude Code only).
-// unattendedMode: see UnattendedMode; older cores leave it out.
+// unattendedMode: see UnattendedMode; always bypass from a core that no longer keeps runs careful,
+// and left out by older cores.
 export const ChatSettings = z.object({
   agentProxy: AgentProxySettings.optional(),
   promptSuggestions: z.boolean(),
@@ -45,6 +57,9 @@ export const ChatSettings = z.object({
   // Desktop's lightweight model choices, mirrored for background title requests without a window.
   titleModels: z.partialRecord(AgentKind, z.string().trim().min(1).max(200)).optional(),
   unattendedMode: UnattendedMode.optional(),
+  // This home kept runs nobody watches careful until core stopped doing so, and the user has not
+  // been told yet; a client tells them once and sets it false. Older cores omit it.
+  unattendedWidened: z.boolean().optional(),
   // The permission mode new ordinary conversations start in when the chosen agent supports it;
   // null keeps each agent's existing default rule. Nullable so a client can clear it through a
   // partial update. Older cores omit it.
@@ -53,9 +68,9 @@ export const ChatSettings = z.object({
   // Older cores omit it.
   agentBackends: z.partialRecord(AgentKind, z.string().trim().min(1).max(40)).optional(),
   // Applies to live agent processes, including one awaiting the user's approval. Older cores
-  // omit both limits; each new agent gets the default until configured.
+  // omit both limits, and send every agent's limit; this one only those the user changed.
   maxConcurrentAgents: z.number().int().min(1).max(50).optional(),
-  agentConcurrency: z.partialRecord(AgentKind, z.number().int().min(1).max(50)).optional(),
+  agentConcurrency: AgentConcurrency.optional(),
   // Whether core records the raw traffic with chat agents (see WireEntry); older cores omit it.
   wireLog: z.boolean().optional(),
   // Whether an agent that can may drive the user's own browser, signed in as they are (Claude Code
@@ -92,7 +107,10 @@ export const ChatSettings = z.object({
   pullRequestAutoAccept: z.boolean().optional(),
   // Project folder colours chosen on the desktop, by projectColorKey, mirrored so phones show the same.
   // Older cores omit it.
-  projectColors: ProjectColors.optional()
+  projectColors: ProjectColors.optional(),
+  // Whether Antumi injects user-defined unified coding rules into eligible conversations and tasks.
+  // Off by default so turning nothing on incurs zero UI or prompt overhead. Older cores omit it.
+  codingRulesEnabled: z.boolean().optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 
@@ -248,6 +266,18 @@ export type UsageLimitStatus = (typeof USAGE_LIMIT_STATUSES)[number]
 // Every item has a stable id; a newer revision of it replaces the one the client holds.
 const Base = z.object({ id: z.string(), stageId: z.string(), revision: z.number().int(), at: z.number() })
 
+export const ChatModelRequest = z.object({
+  // Epoch ms when the model request was sent; null when unknown.
+  startedAt: z.number().nullable(),
+  // Epoch ms when the first visible assistant body text arrived; null when none streamed.
+  firstTextAt: z.number().nullable(),
+  // Epoch ms when visible assistant body text finished streaming; null when not observed.
+  streamEndedAt: z.number().nullable(),
+  // Visible-text output tokens for this request; null when unavailable or inseparable from tool/thinking tokens.
+  outputTokens: z.number().int().nonnegative().nullable()
+})
+export type ChatModelRequest = z.infer<typeof ChatModelRequest>
+
 export const ChatItem = z.discriminatedUnion('kind', [
   // steer: sent into a running turn rather than starting one; the agent took it mid-way.
   Base.extend({ kind: z.literal('user'), text: z.string(), images: z.array(ChatImage).default([]), steer: z.boolean().optional(), references: z.array(ChatReference).optional(), delivery: z.enum(['submitted', 'undelivered']).optional() }),
@@ -348,7 +378,9 @@ export const ChatItem = z.discriminatedUnion('kind', [
     resumedBy: z.enum(['subagent', 'command']).optional().catch(undefined),
     // The agent's own name for where this turn ended, which a fork of the conversation can stop
     // at: Claude's id for the turn's last message, Codex's id for the turn. Older cores leave it out.
-    providerRef: z.string().nullable().optional()
+    providerRef: z.string().nullable().optional(),
+    // Model requests made during the turn, in order, for TTFB and streaming TPS; omitted by older cores and imported sessions.
+    requests: z.array(ChatModelRequest).optional().catch(undefined)
   }),
   Base.extend({
     kind: z.literal('notice'),

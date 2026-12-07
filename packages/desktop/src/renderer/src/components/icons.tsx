@@ -717,6 +717,19 @@ export function RobotIcon() {
   )
 }
 
+// A round-headed robot: the user's saved agents (智能体), set apart from the installed agents' square one.
+export function AgentsIcon() {
+  return (
+    <svg {...stroked}>
+      <rect x="3.6" y="6.4" width="12.8" height="10" rx="5" />
+      <path d="M10 6.4V4.2M2.2 11v1.6M17.8 11v1.6" />
+      <circle cx="10" cy="3.4" r="1" />
+      <circle cx="7.7" cy="11" r="0.8" fill="currentColor" />
+      <circle cx="12.3" cy="11" r="0.8" fill="currentColor" />
+    </svg>
+  )
+}
+
 // A bolt: the skills an agent picks up.
 export function BoltIcon() {
   return (
@@ -1175,6 +1188,36 @@ export function RebaseIcon() {
   )
 }
 
+// Solar Linear Pen 2: renaming something in place.
+export function PenLineIcon() {
+  return (
+    <svg {...solarStroked}>
+      <path d="M4 22H20" />
+      <path d="M13.8881 3.66293L14.6296 2.92142C15.8581 1.69286 17.85 1.69286 19.0786 2.92142C20.3071 4.14999 20.3071 6.14188 19.0786 7.37044L18.3371 8.11195M13.8881 3.66293C13.8881 3.66293 13.9807 5.23862 15.3711 6.62894C16.7614 8.01926 18.3371 8.11195 18.3371 8.11195M13.8881 3.66293L7.07106 10.4799C6.60933 10.9416 6.37846 11.1725 6.17992 11.4271C5.94571 11.7273 5.74491 12.0522 5.58107 12.396C5.44219 12.6874 5.33894 12.9972 5.13245 13.6167L4.25745 16.2417M4.25745 16.2417L4.04356 16.8833C3.94194 17.1882 4.02128 17.5243 4.2485 17.7515C4.47573 17.9787 4.81182 18.0581 5.11667 17.9564L5.75834 17.7426L8.38334 16.8675C9.00282 16.6611 9.31256 16.5578 9.60398 16.4189C9.94775 16.2551 10.2727 16.0543 10.5729 15.8201C10.8275 15.6215 11.0584 15.3907 11.5201 14.9289L18.3371 8.11195M5.75834 17.7426L4.25745 16.2417" />
+    </svg>
+  )
+}
+
+// Solar Linear Settings Minimalistic: one thing's own settings, apart from the gear of Settings itself.
+export function NutIcon() {
+  return (
+    <svg {...solarStroked}>
+      <path d="M3 11.5937V12.4063C3 14.8092 3 16.0106 3.55692 17C4.11384 17.9894 5.1282 18.5901 7.15692 19.7915L7.84308 20.1979C9.8718 21.3993 10.8862 22 12 22C13.1138 22 14.1282 21.3993 16.1569 20.1979L16.8431 19.7915C18.8718 18.5901 19.8862 17.9894 20.4431 17C21 16.0106 21 14.8092 21 12.4063V11.5937C21 9.19084 21 7.98943 20.4431 7C19.8862 6.01057 18.8718 5.40987 16.8431 4.20846L16.1569 3.80211C14.1282 2.6007 13.1138 2 12 2C10.8862 2 9.8718 2.6007 7.84308 3.80211L7.15692 4.20846C5.1282 5.40987 4.11384 6.01057 3.55692 7C3 7.98943 3 9.19084 3 11.5937Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  )
+}
+
+// Solar Linear Close Circle: taking something off a list, which deletes nothing.
+export function CloseCircleIcon() {
+  return (
+    <svg {...solarStroked}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M14.5 9.50002L12 12M12 12L9.5 14.5M12 12L9.49998 9.5M12 12L14.5 14.5" />
+    </svg>
+  )
+}
+
 export function TrashIcon() {
   return (
     <svg {...stroked}>
@@ -1347,6 +1390,16 @@ export function MicIcon() {
       <rect x="7.5" y="2.6" width="5" height="8.6" rx="2.5" />
       <path d="M4.8 9.8a5.2 5.2 0 0 0 10.4 0" />
       <path d="M10 15v2.4M7.2 17.4h5.6" />
+    </svg>
+  )
+}
+
+// Shield with a check mark on the 20px grid for unified coding rules.
+export function RulesIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M10 2.7 4.2 5v4.6c0 3.7 2.4 6.5 5.8 7.7 3.4-1.2 5.8-4 5.8-7.7V5L10 2.7Z" />
+      <path d="m7.5 10.1 1.7 1.7 3.5-3.6" />
     </svg>
   )
 }

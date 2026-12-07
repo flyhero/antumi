@@ -117,6 +117,24 @@ export const AgentUsage = z.object({
 })
 export type AgentUsage = z.infer<typeof AgentUsage>
 
+// A model provider's coding or token plan, read with the key saved for it: the same windows an
+// agent's account has, with nothing of an account's extras.
+export const ProviderPlanUsage = z.object({
+  status: UsageStatus,
+  windows: z.array(UsageWindow),
+  plan: z.string().nullable(),
+  // Stable code the UI can localize: 'auth-expired' is the key being refused.
+  error: z.string().nullable(),
+  updatedAt: z.number()
+})
+export type ProviderPlanUsage = z.infer<typeof ProviderPlanUsage>
+
+// What judging a reading takes, so an agent's usage and a provider's plan are judged alike.
+export type QuotaReading = Pick<AgentUsage, 'status' | 'windows' | 'updatedAt'> & {
+  wallet?: UsageWallet | null
+  subscription?: UsageSubscription | null
+}
+
 export function usageReadable(kinds: ReadonlySet<string>, usage: AgentUsage): boolean {
   return usage.windows.every((window) => kinds.has(window.kind))
 }
@@ -124,7 +142,7 @@ export function usageReadable(kinds: ReadonlySet<string>, usage: AgentUsage): bo
 // Something a client can show: a window, a wallet, or a subscription. A signed-out account, or an
 // older CLI that answered nothing, has none, and the status bar leaves it out rather than draw an
 // empty segment.
-export function usagePresentable(usage: AgentUsage): boolean {
+export function usagePresentable(usage: QuotaReading): boolean {
   return usage.status !== 'signed-out' && (usage.windows.length > 0 || usage.wallet != null || usage.subscription != null)
 }
 
@@ -158,7 +176,7 @@ export const QUOTA_STALE_MS = 30 * 60_000
 // `model` is any text naming the model to run (its id, label, description): a model-specific
 // window counts when that text names it, as 'Opus' names "Opus 5.5". Without one, only the
 // windows every model shares count.
-export function quotaVerdict(usage: AgentUsage | null | undefined, now: number, model?: string | null): QuotaVerdict {
+export function quotaVerdict(usage: QuotaReading | null | undefined, now: number, model?: string | null): QuotaVerdict {
   if (!usage || usage.status === 'signed-out') {
     return { state: 'unknown', window: null, stale: false }
   }

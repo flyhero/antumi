@@ -1,9 +1,11 @@
-import { quotaVerdict, usageLevel, usagePresentable, type AgentUsage } from '@antumi/protocol'
+import { quotaVerdict, usageLevel, usagePresentable, type QuotaReading } from '@antumi/protocol'
 import { t } from '../i18n'
 import { usePreferences } from '../preferences'
 import { percentText, resetText, shownPercent, subscriptionText, useNow, walletText, windowLabel } from '../usage-format'
 
-export function SettingsQuotaReadout({ usage }: { usage: AgentUsage | undefined }) {
+// An agent's reading or a provider's plan. authExpired: what a refused credential reads as, where
+// signing in again is not the fix (a provider's key).
+export function SettingsQuotaReadout({ usage, authExpired }: { usage: (QuotaReading & { error: string | null }) | undefined; authExpired?: string }) {
   const display = usePreferences((s) => s.usageDisplay)
   const now = useNow(60_000)
   if (!usage) return <span className="settings-quota-note">{t('AgentAccounts.noUsage')}</span>
@@ -43,7 +45,7 @@ export function SettingsQuotaReadout({ usage }: { usage: AgentUsage | undefined 
           </div>
         )
       })}
-      {usage.status === 'error' ? <span className="settings-quota-note" data-problem>{usage.error === 'auth-expired' ? t('SettingsPage.quotaAuthExpired') : t('SettingsPage.quotaRefreshFailed')}</span>
+      {usage.status === 'error' ? <span className="settings-quota-note" data-problem>{usage.error === 'auth-expired' ? authExpired ?? t('SettingsPage.quotaAuthExpired') : t('SettingsPage.quotaRefreshFailed')}</span>
         : stale ? <span className="settings-quota-note">{t('AgentQuota.mayBeOutdated')}</span>
           : usagePresentable(usage) ? null : <span className="settings-quota-note">{t('AgentAccounts.noUsage')}</span>}
     </div>

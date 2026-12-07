@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AgentUsage } from '@antumi/protocol'
+import type { AgentUsage, ProviderPlanUsage } from '@antumi/protocol'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
 
 const preference = vi.hoisted(() => ({ remaining: false }))
@@ -33,6 +33,13 @@ describe('settings quota readings', () => {
     expect(render({ ...usage, status: 'error', error: 'auth-expired' })).toContain('登录已过期')
     expect(render({ ...usage, status: 'error', error: 'network' })).toContain('刷新失败')
     expect(render({ ...usage, status: 'error', error: 'network' })).toContain('<meter')
+  })
+  it('reads a provider plan, whose refused key is fixed under the provider', () => {
+    const plan: ProviderPlanUsage = { status: 'error', error: 'auth-expired', plan: 'Plus', updatedAt: now, windows: usage.windows }
+    const html = renderToStaticMarkup(createElement(SettingsQuotaReadout, { usage: plan, authExpired: 'Key 无效' }))
+    expect(html).toContain('Key 无效')
+    expect(html).not.toContain('登录已过期')
+    expect(html).toContain('<meter')
   })
   it('shows a wallet and a subscription even when the service reports no windows', () => {
     const html = render({ ...usage, windows: [], wallet: { balance: '12.5', hasCredits: true, unlimited: false }, subscription: { status: 'none', remainingPercent: null, endsAt: null } })

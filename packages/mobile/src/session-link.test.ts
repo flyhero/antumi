@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Platform } from 'react-native'
 import { AgentCall, AgentProfile, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type ChatPermissionMode, type Conversation, type RoutineSummary, type Task } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NetworkSnapshot } from './android-connection'
@@ -159,6 +160,23 @@ it('keeps the phone project view and folded paths separate for each paired compu
     [otherKey]: { view: 'status', sort: 'recent', folded: [] }
   })
   expect(saveSettings).toHaveBeenLastCalledWith(session.useSession.getState().settings)
+})
+
+it('probes an open link on iOS when the app comes back', async () => {
+  ;(Platform as { OS: string }).OS = 'ios'
+  try {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    phone.call.mockClear()
+    foreground('background')
+    foreground('active')
+    expect(phone.call).toHaveBeenCalledWith('system.environment', {})
+  } finally {
+    ;(Platform as { OS: string }).OS = 'android'
+  }
 })
 
 describe('conversation search on the phone', () => {

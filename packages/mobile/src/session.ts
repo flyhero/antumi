@@ -698,7 +698,7 @@ function resumeLink(): void {
   const state = useSession.getState()
   const computer = computerOf(state)
   if (!computer || computer.paused) return
-  if (connection && Platform.OS === 'android') probe(connection)
+  if (connection) probe(connection)
   else if (state.status === 'offline' || state.status === 'idle') void connectComputer(computer, false)
 }
 

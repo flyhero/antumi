@@ -109,6 +109,9 @@ describe('AttachmentStore', () => {
     if (process.platform !== 'win32') {
       expect(statSync(first.path).mode & 0o777).toBe(0o600)
     }
+    const long = await store.putFile(conversation, `${'很'.repeat(120)}.pdf`, contents)
+    expect(path.basename(long.path).endsWith('.pdf')).toBe(true)
+    expect(Buffer.byteLength(path.basename(long.path))).toBeLessThanOrEqual(245)
     await expect(store.putFile('../antumi.db', 'report.pdf', contents)).rejects.toMatchObject({ reason: 'conversation-not-found' })
   })
 

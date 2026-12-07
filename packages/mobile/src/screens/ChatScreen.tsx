@@ -3,6 +3,7 @@ import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, St
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import * as DocumentPicker from 'expo-document-picker'
 import { File as ExpoFile } from 'expo-file-system'
 import * as ImagePicker from 'expo-image-picker'
 import { ArrowUp, ChevronDown, MessageSquare, Plus, SlidersHorizontal, Square, Users, X } from 'lucide-react-native'
@@ -30,6 +31,33 @@ import { textWithoutUploadedFiles, uploadedFiles } from '../uploaded-files'
 import { handOffable } from './HandoffScreen'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
+
+async function bytesWithin(file: ExpoFile, limit: number): Promise<Uint8Array | null> {
+  const reader = file.readableStream().getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        await reader.cancel()
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
 
 type Row =
   | { key: string; kind: 'item'; item: ChatItem }
@@ -239,22 +267,26 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
     if (!computer || picking.current) return
     picking.current = true
     try {
-      const picked = await ExpoFile.pickFileAsync({ mimeTypes: '*/*', multipleFiles: true })
+      const picked = await DocumentPicker.getDocumentAsync({ type: '*/*', multiple: true, copyToCacheDirectory: true })
       if (picked.canceled || !isCurrentPairing(computer)) return
       const room = MAX_CHAT_FILES - (useSession.getState().drafts[conversation.id]?.files?.length ?? 0)
       if (room <= 0) { Alert.alert(t('draftFilesFull', { count: MAX_CHAT_FILES })); return }
-      const chosen = picked.result.slice(0, room)
-      if (picked.result.length > room) Alert.alert(t('draftFilesFull', { count: MAX_CHAT_FILES }))
+      const chosen = picked.assets.slice(0, room)
+      if (picked.assets.length > room) Alert.alert(t('draftFilesFull', { count: MAX_CHAT_FILES }))
       setUploading(true)
-      for (const file of chosen) {
+      for (const asset of chosen) {
         if (!isCurrentPairing(computer)) return
-        if (file.size > MAX_ATTACHMENT_BYTES) {
+        if ((asset.size ?? 0) > MAX_ATTACHMENT_BYTES) {
           Alert.alert(t('fileTooLarge', { size: `${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` }))
           continue
         }
-        const bytes = await file.bytes()
-        if (bytes.byteLength > MAX_ATTACHMENT_BYTES || !isCurrentPairing(computer)) continue
-        const uploaded = await uploadFile(bytes, file.name, conversation.id, computer)
+        const file = new ExpoFile(asset.uri)
+        const bytes = asset.size ? await file.bytes() : await bytesWithin(file, MAX_ATTACHMENT_BYTES)
+        if (!bytes || !isCurrentPairing(computer)) {
+          if (!bytes && isCurrentPairing(computer)) Alert.alert(t('fileTooLarge', { size: `${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` }))
+          continue
+        }
+        const uploaded = await uploadFile(bytes, asset.name, conversation.id, computer)
         if (!uploaded || !isCurrentPairing(computer)) continue
         setDraft(conversation.id, (draft) => {
           const current = draft.files ?? []

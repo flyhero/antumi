@@ -15,8 +15,20 @@ const renameConflict = (error: unknown): boolean =>
 
 function uploadFileName(name: string): string {
   const base = name.replace(/\\/g, '/').split('/').pop() ?? ''
-  const safe = base.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/^\.+/, '').replace(/[. ]+$/g, '').trim()
-  return Array.from(safe).slice(0, 100).join('') || 'file'
+  const safe = base.replace(/[\x00-\x1f\x7f<>:"/\\|?*`$]/g, '_').replace(/^\.+/, '').replace(/[. ]+$/g, '').trim()
+  const cleaned = safe || 'file'
+  const extension = path.extname(cleaned).slice(0, 32)
+  const stem = extension ? cleaned.slice(0, -extension.length) : cleaned
+  const room = Math.max(1, 180 - Buffer.byteLength(extension))
+  let shortened = ''
+  let used = 0
+  for (const character of stem || 'file') {
+    const bytes = Buffer.byteLength(character)
+    if (used + bytes > room) break
+    shortened += character
+    used += bytes
+  }
+  return (shortened || 'file') + extension
 }
 
 // A stored image as an agent takes it: by path, or by its bytes read when asked for.

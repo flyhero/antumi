@@ -367,7 +367,7 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
       <ListGroup title={t('sshGatewayPort')}>
         <View style={styles.form}>
           <Field label={t('sshGatewayPort')} value={draft.gatewayPort} onChangeText={(gatewayPort) => update({ gatewayPort })} keyboardType="number-pad" />
-          <Muted>{t('sshGatewayHint')}</Muted>
+          <View style={styles.hint}><Muted>{t('sshGatewayHint')}</Muted></View>
         </View>
       </ListGroup>
 
@@ -383,14 +383,14 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
 
 const styles = StyleSheet.create({
   form: { paddingVertical: space.sm, gap: space.sm },
-  field: { gap: 4 },
+  field: { gap: 4, paddingHorizontal: space.lg },
   input: { borderRadius: radius.sm, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: 42 },
   rowFields: { flexDirection: 'row', gap: space.sm },
   grow: { flex: 1 },
   portField: { width: 96 },
-  groupLabel: { marginTop: space.xs },
-  hint: { paddingHorizontal: space.md, paddingBottom: space.xs },
+  groupLabel: { marginTop: space.xs, paddingHorizontal: space.lg },
+  hint: { paddingHorizontal: space.lg, paddingBottom: space.xs },
   auth: { gap: 2 },
-  modes: { flexDirection: 'row', gap: space.sm, paddingVertical: space.xs },
+  modes: { flexDirection: 'row', gap: space.sm, paddingVertical: space.xs, paddingHorizontal: space.lg },
   mode: { flex: 1 }
 })

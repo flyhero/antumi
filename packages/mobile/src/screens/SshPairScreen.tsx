@@ -129,7 +129,7 @@ export function SshPairScreen() {
       <ListGroup title={t('sshGatewayPort')}>
         <View style={styles.form}>
           <Field label={t('sshGatewayPort')} value={draft.gatewayPort} onChangeText={(gatewayPort) => update({ gatewayPort })} keyboardType="number-pad" />
-          <Muted>{t('sshGatewayHint')}</Muted>
+          <View style={styles.hint}><Muted>{t('sshGatewayHint')}</Muted></View>
         </View>
       </ListGroup>
 
@@ -150,5 +150,6 @@ export function SshPairScreen() {
 }
 
 const styles = StyleSheet.create({
-  form: { paddingVertical: space.sm, gap: space.sm }
+  form: { paddingVertical: space.sm, gap: space.sm },
+  hint: { paddingHorizontal: space.lg }
 })

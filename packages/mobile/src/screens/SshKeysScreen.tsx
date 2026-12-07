@@ -133,7 +133,7 @@ export function SshKeysScreen() {
 }
 
 const styles = StyleSheet.create({
-  form: { paddingVertical: space.sm, gap: space.sm },
+  form: { paddingVertical: space.sm, gap: space.sm, paddingHorizontal: space.lg },
   input: { borderRadius: radius.sm, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: 42 },
   buttons: { flexDirection: 'row', gap: space.sm }
 })

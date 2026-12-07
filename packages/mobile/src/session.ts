@@ -406,7 +406,6 @@ export async function boot(): Promise<void> {
   const [computers, settings] = await Promise.all([loadComputers(), loadSettings()])
   useSession.setState({ computers, settings, locked: settings.lock, ready: true })
   for (const computer of computers) void configureComputerPush(computer).catch(() => {})
-  void repairMissingSshKeys()
   // The system's own network callback, so a lost network pauses the countdown at once even without
   // the background service. Subscribed before the first read, so a callback that arrives while the
   // snapshot is in flight wins over it.
@@ -438,7 +437,10 @@ export async function boot(): Promise<void> {
       if (Platform.OS === 'android' && !mayConnect()) suspendLink()
     }
   })
-  const first = computers[0]
+  // Repair a stale key reference before the first connect reads the computers, or that connect
+  // would use the old id, fail as auth (which is not retried) and leave the app offline.
+  await repairMissingSshKeys()
+  const first = useSession.getState().computers[0]
   if (!first) return
   if (first.paused) {
     clearOfflineTimer()
@@ -887,7 +889,9 @@ function sshNotice(error: unknown): string | null {
 
 async function connectComputer(computer: Computer, explicit: boolean): Promise<void> {
   const staticKey = key
-  if (!staticKey || !mayConnect() || forgetting.has(computer.key) || sshPairing) return
+  // An automatic connect pauses while an SSH pairing runs; a tap from the user still goes ahead
+  // and takes the session's generation with it.
+  if (!staticKey || !mayConnect() || forgetting.has(computer.key) || (sshPairing && !explicit)) return
   const computerKey = computer.key
   const switching = useSession.getState().current !== computerKey
   const previous = computerOf()
@@ -1913,6 +1917,8 @@ export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view',
       link.close()
       throw new SshPairingError('ERR_CANCELLED', 'connection cancelled')
     }
+    // Paired: from here the link is this session's, and a slow refresh must not hold the flag.
+    sshPairing = false
     handshake = null
     clearConversationNotices()
     const previous = computerOf()

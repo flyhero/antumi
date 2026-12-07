@@ -104,6 +104,12 @@ contextBridge.exposeInMainWorld('antumi', {
   localPathForFile: (file: File): string => webUtils.getPathForFile(file),
   putDropped: (path: string): Promise<unknown> => ipcRenderer.invoke('antumi:put-dropped', path),
   backendLocation: (): Promise<unknown> => ipcRenderer.invoke('antumi:backend-location'),
+  sshStartup: (): Promise<unknown> => ipcRenderer.invoke('antumi:ssh-startup'),
+  onSshStartup: (listener: (progress: unknown) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, progress: unknown) => listener(progress)
+    ipcRenderer.on('antumi:ssh-startup', handler)
+    return () => ipcRenderer.removeListener('antumi:ssh-startup', handler)
+  },
   backendAccess: (): Promise<unknown> => ipcRenderer.invoke('antumi:backend-access'),
   setBackendLocation: (location: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:backend-location-set', location),
   setBackendServerSaved: (request: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:backend-server-saved', request),

@@ -84,14 +84,14 @@ describe('wording usage limits', () => {
       .toBe(fill(strings.quotaExhaustedResets, { window: strings.quotaSession, time: clock(NOW + 2 * HOUR, NOW) }))
   })
 
-  it('prefers planUsage over New API quota for coding plans and ignores failed New API monitoring on them', () => {
+  it('prefers planUsage over New API quota, which an older core still reports on a coding plan', () => {
     const weekly = window({ kind: 'weekly', usedPercent: 75, windowMinutes: 10_080, resetsAt: NOW + 72 * HOUR })
     const glmWithBoth = provider({
       newApiThreshold: 50_000,
       newApiQuota: { status: 'failed' },
       planUsage: planUsage({ windows: [window({ usedPercent: 20 }), weekly] })
     })
-    const glmWaiting = provider({ id: 'zhipu-2', newApiThreshold: 50_000, newApiQuota: { status: 'failed' } })
+    const glmWaiting = provider({ id: 'zhipu-2' })
     const customNewApi = provider({ id: 'custom-1', name: 'Relay', preset: 'custom', newApiThreshold: 50_000, newApiQuota: { status: 'ok', key: 120, balance: 500 } })
 
     expect(hasPlanUsage(glmWithBoth)).toBe(true)

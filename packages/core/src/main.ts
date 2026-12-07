@@ -131,14 +131,21 @@ import { ChannelStore } from './channel-store'
 import { ChannelService } from './channel-service'
 import { CHANNEL_TOOL_NAMES } from './channel-tools'
 import { AttachmentSweeper } from './attachment-sweep'
+import { claimCoreHome } from './core-home-lock'
 
 timestampConsole()
 // Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
 // which on Windows writes nothing at all.
 process.on('exit', (code) => console.log(`[antumi-core] exiting with code ${code}`))
-await useSystemProxy()
 const paths = antumiPaths()
 await mkdir(paths.home, { recursive: true, mode: 0o700 })
+const homeLock = claimCoreHome(paths.home)
+if (!homeLock) {
+  console.log(`[antumi-core] pid ${process.pid} found another core for this home`)
+  process.exit(0)
+}
+console.log(`[antumi-core] pid ${process.pid} initializing`)
+await useSystemProxy()
 await mkdir(paths.worktrees, { recursive: true })
 // Read once chat settings are loaded (worktreeRoots.load below), which say which root is current.
 const worktreeRoots = new WorktreeRoots(paths.worktrees, { picked: () => chatSettings.current().worktreeRoot, file: paths.worktreeRoots, home: paths.home })
@@ -1469,6 +1476,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
+console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
 mobile.seed(conversations.list(true, true, true))
 await mobile.start(coreUrl({ port: server.port, token }))
 channels.start()
@@ -1582,6 +1590,7 @@ async function shutdown(): Promise<void> {
   wechatStore.close()
   discussionPresetStore.close()
   codingRuleStore.close()
+  homeLock?.close()
   process.exit(0)
 }
 process.on('SIGINT', () => void shutdown())

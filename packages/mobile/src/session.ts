@@ -26,6 +26,8 @@ import {
   replaceChatStage,
   shiftChatReferences,
   type AgentCall,
+  type AgentProfile,
+  type AgentWork,
   type AttachmentInfo,
   type ChatCatalog,
   type ChatDecision,
@@ -41,8 +43,9 @@ import {
   type RpcParams,
   type RpcResult,
   type Task,
+  type TaskCall,
   type ModelProvider,
-  AGENT_KINDS, agentReadiness
+  AGENT_KINDS, agentReadiness, isLocked
 } from '@antumi/protocol'
 import { connectMobile, MobileConnectError, type MobileConnection, type MobileWelcome, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { clock, t } from './i18n'
@@ -91,6 +94,8 @@ type State = {
   projectColors: Readonly<Record<string, ProjectColor>>
   // Each agent's usage limits on this computer; null until it says, or when it cannot.
   usage: AgentUsage[] | null
+  // The computer's saved agents (agent-mobile); null until it says, or where it cannot.
+  agents: AgentProfile[] | null
   // What the user wrote in a chat and has not sent, by conversation, while the app runs.
   drafts: Record<string, Draft>
   deliveries: Record<string, ChatDelivery[]>
@@ -115,6 +120,7 @@ export const useSession = create<State>()(() => ({
   defaultPermissionMode: undefined,
   projectColors: {},
   usage: null,
+  agents: null,
   drafts: {},
   deliveries: {},
   notice: null
@@ -153,6 +159,7 @@ const taskNotices = new Map<string, TaskNotice[]>()
 let refreshId = 0
 // A refresh must leave any setting change received while its snapshot was in flight intact.
 let chatDefaultsRevision = 0
+let agentsRevision = 0
 let routeTarget: NotificationTarget | null = null
 let pushRevocation = 0
 let resolvingTarget: NotificationTarget | null = null
@@ -598,7 +605,7 @@ async function openNotification(): Promise<void> {
         return Boolean(task)
       }
       found = await link.call('conversations.get', { id: destination.conversation })
-      return found.id === destination.conversation && found.archivedAt == null && !found.channel
+      return found.id === destination.conversation && found.archivedAt == null && !isLocked(found)
     })
     if (routeTarget !== target || link !== connection || result === 'wait') return
     routeTarget = null
@@ -745,7 +752,7 @@ function resumeLink(): void {
   const state = useSession.getState()
   const computer = computerOf(state)
   if (!computer || computer.paused) return
-  if (connection && Platform.OS === 'android') probe(connection)
+  if (connection) probe(connection)
   else if (state.status === 'offline' || state.status === 'idle') void connectComputer(computer, false)
 }
 
@@ -916,7 +923,7 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
     watched.clear()
     opened.length = 0
   }
-  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], projectColors: {}, usage: null, drafts: {}, deliveries: {} } : {}) })
+  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], projectColors: {}, usage: null, agents: null, drafts: {}, deliveries: {} } : {}) })
   if (switching || explicit) startBackgroundConnection()
   // The stored choice applies while the handshake runs too, so a cold start during the same outage
   // neither counts down for a notice that was already shown nor for one that is turned off.
@@ -979,7 +986,7 @@ function revoked(computerKey: string): void {
   clearImages()
   dropCache(computerKey)
   forgetPush(computerKey)
-  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
+  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, agents: null, drafts: {}, deliveries: {} })
   void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
 }
 
@@ -1053,6 +1060,16 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   })
   link.on('modelProviders.changed', ({ providers }) => {
     if (connection === link) useSession.setState({ providers })
+  })
+  if (welcome.features.includes('agent-mobile')) link.on('agentProfiles.changed', ({ profile }) => {
+    if (connection !== link) return
+    agentsRevision++
+    useSession.setState((state) => ({ agents: state.agents ? [...state.agents.filter((each) => each.id !== profile.id), profile] : state.agents }))
+  })
+  if (welcome.features.includes('agent-profile-deletion')) link.on('agentProfiles.deleted', ({ id }) => {
+    if (connection !== link) return
+    agentsRevision++
+    useSession.setState((state) => ({ agents: state.agents?.filter((each) => each.id !== id) ?? null }))
   })
   const hasDefaultMode = welcome.features.includes('default-permission-mode')
   const hasProjectColors = welcome.features.includes('project-colors')
@@ -1241,6 +1258,22 @@ export async function refresh(): Promise<void> {
     if (connection === link) say(failure(error))
   }
   await Promise.all([loadUsage(link), loadRoutines(link, id)])
+  await loadAgents(link)
+}
+
+// Apart from the rest too: the list of conversations does not wait on the agents.
+async function loadAgents(link: MobileConnection): Promise<void> {
+  if (!link.welcome.features.includes('agent-mobile')) return
+  try {
+    while (connection === link) {
+      const revision = agentsRevision
+      const agents = await link.call('agentProfiles.list', {})
+      if (connection !== link) return
+      if (revision !== agentsRevision) continue
+      useSession.setState({ agents })
+      return
+    }
+  } catch {}
 }
 
 async function loadRoutines(link: MobileConnection, refresh: number): Promise<void> {
@@ -1320,7 +1353,59 @@ export function watchAgentCalls(id: string, receive: (calls: AgentCall[]) => voi
   return () => { active = false; off() }
 }
 
-export async function openAgentCall(delegation: AgentCall): Promise<void> {
+// The tasks a conversation handed out, followed as watchAgentCalls follows its members.
+export function watchTaskCalls(id: string, receive: (calls: TaskCall[]) => void): () => void {
+  const link = connection
+  if (!link || !link.welcome.features.includes('agent-mobile')) return () => {}
+  let active = true
+  const updates = new LiveListUpdates<TaskCall>()
+  const merge = updates.snapshot()
+  let latest: TaskCall[] = []
+  const off = link.on('taskCalls.changed', ({ call }) => {
+    if (!active || connection !== link || call.parentId !== id) return
+    updates.changed(call)
+    if (!updates.hasSnapshot) return
+    latest = [...latest.filter((entry) => entry.id !== call.id), call]
+    receive(latest)
+  })
+  void link.call('taskCalls.list', { id }).then((calls) => {
+    if (active && connection === link) {
+      latest = Object.values(merge(calls))
+      receive(latest)
+    }
+  }).catch(() => {})
+  return () => { active = false; off() }
+}
+
+export function agentsSupported(state: State = useSession.getState()): boolean {
+  return state.welcome?.features.includes('agent-mobile') ?? false
+}
+
+// What a saved agent has on its hands; null where the computer cannot say.
+export function agentWork(id: string): Promise<AgentWork | null> {
+  return call('agentProfiles.work', { id })
+}
+
+// Its home conversation: the one it has; the computer makes one, never a phone.
+export async function openAgentHome(id: string): Promise<void> {
+  const route = useNavigation.getState().stack.at(-1)
+  const home = await call('agentProfiles.openHome', { id })
+  if (!home || useNavigation.getState().stack.at(-1) !== route) return
+  useSession.setState((state) => ({ conversations: { ...state.conversations, [home.id]: home } }))
+  push({ name: 'chat', id: home.id })
+}
+
+// The user's answer to what a member or task asked its caller, given in the caller's place.
+export async function replyToCaller(parentId: string, callId: string, questionId: string, answer: string): Promise<boolean> {
+  return Boolean(await call('agentCalls.reply', { id: parentId, callId, questionId, answer, by: 'user' }))
+}
+
+// A handed-out task sent back from its acceptance card, with the user's word to its conversation.
+export async function sendTaskBack(parentId: string, callId: string, text: string): Promise<boolean> {
+  return Boolean(await call('taskCalls.message', { id: parentId, callId, text, by: 'user' }))
+}
+
+export async function openAgentCall(delegation: Pick<AgentCall, 'conversationId'>): Promise<void> {
   const route = useNavigation.getState().stack.at(-1)
   const child = await call('conversations.get', { id: delegation.conversationId })
   if (!child || useNavigation.getState().stack.at(-1) !== route) return
@@ -1872,7 +1957,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0
-    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, agents: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
     else {
@@ -2019,7 +2104,7 @@ export async function forget(computerKey: string): Promise<void> {
       clearOfflineTimer()
       stopBackground()
       clearImages()
-      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
+      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, agents: null, drafts: {}, deliveries: {} })
     }
     sshPasswords.delete(computerKey)
     const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))

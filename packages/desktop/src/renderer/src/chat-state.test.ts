@@ -3,8 +3,8 @@ import { branchSwitchMessage, ChatItem, delegationWritingMessage, handoffMessage
 import {
   appendText,
   chatBlocks,
+  disclosuresOfTools,
   finalReplies,
-  foldsOfTools,
   flushChatDeltas,
   mergeItems,
   pathShortener,
@@ -145,6 +145,28 @@ describe('pathShortener', () => {
     expect(both('/elsewhere/file')).toBe('/elsewhere/file')
     expect(pathShortener(['C:\\work\\api'])('Edit C:\\work\\api\\src\\app.ts and C:\\work\\api/b.ts')).toBe('Edit src\\app.ts and b.ts')
   })
+
+  it('strips a root only where a path starts, never from inside a longer path', () => {
+    const shorten = pathShortener(['/tmp/home/workspace'])
+    expect(shorten('/private/tmp/home/workspace/notes.md')).toBe('notes.md')
+    expect(shorten('/other/tmp/home/workspace/notes.md')).toBe('/other/tmp/home/workspace/notes.md')
+    expect(shorten('../tmp/home/workspace/notes.md')).toBe('../tmp/home/workspace/notes.md')
+    expect(shorten('Edit "/tmp/home/workspace/a.md" and /tmp/home/workspace/b.md')).toBe('Edit "a.md" and b.md')
+  })
+
+  it('treats the macOS /private alias as the same folder, whichever spelling the root has', () => {
+    expect(pathShortener(['/tmp/home/ws'])('/private/tmp/home/ws/notes.md')).toBe('notes.md')
+    expect(pathShortener(['/private/tmp/home/ws'])('/tmp/home/ws/notes.md')).toBe('notes.md')
+    expect(pathShortener(['/private/var/folders/ws'])('/var/folders/ws/a/b.ts')).toBe('a/b.ts')
+    expect(pathShortener(['/var/folders/ws', '/work/api'])('/private/var/folders/ws/a.ts')).toBe('ws/a.ts')
+  })
+
+  it('shows a path outside the root in full', () => {
+    const shorten = pathShortener(['/tmp/home/workspace'])
+    expect(shorten('/private/tmp/elsewhere/notes.md')).toBe('/private/tmp/elsewhere/notes.md')
+    expect(shorten('/tmp/home/workspace-2/notes.md')).toBe('/tmp/home/workspace-2/notes.md')
+    expect(pathShortener(['/work/api'])('/private/work/api/notes.md')).toBe('/private/work/api/notes.md')
+  })
 })
 
 describe('timeline', () => {
@@ -210,7 +232,7 @@ describe('chatBlocks', () => {
       : block.kind === 'agents' ? `agents:${block.tools.map((each) => each.id).join('+')}`
       : block.kind === 'fold' ? { fold: shape(block.blocks) }
       : block.kind === 'changes' ? { changes: block.files }
-      : block.kind === 'delegation' || block.kind === 'teamDelegation' ? { delegation: block.calls.map((call) => call.id) }
+      : block.kind === 'delegation' || block.kind === 'teamDelegation' || block.kind === 'taskDelegation' ? { delegation: block.calls.map((call) => call.id) }
       : block.entry.kind === 'item' ? block.entry.item.id : block.key)
 
   it('runs calls made one after another together, a change to files on its own card', () => {
@@ -247,7 +269,30 @@ describe('chatBlocks', () => {
       .toEqual(['u', { fold: ['tools:a', 'tools:b'] }, 'tools:dev', 'answer', 'end'])
     const done = blocksOf(items(background('dev', { status: 'done' })))
     expect(shape(done)).toEqual(['u', { fold: ['tools:a', 'tools:dev', 'tools:b'] }, 'answer', 'end'])
-    expect(foldsOfTools(done).get('chat-stage/dev')).toBe('fold:item:chat-stage/end')
+    expect(disclosuresOfTools(done).get('chat-stage/dev')).toEqual(['fold:item:chat-stage/end'])
+  })
+
+  it('collects multi-tool run disclosures both outside and inside turn folds', () => {
+    const tool = (id: string, name: string): ChatItem => ({
+      id, stageId: 's', revision: 1, at: 1, kind: 'tool', name, title: '', input: null, status: 'done', output: null, diffs: []
+    })
+    const topRun = chatBlocks([
+      { kind: 'item', item: { id: 'u', stageId: 's', revision: 1, at: 1, kind: 'user', text: 'hi', images: [] } },
+      { kind: 'item', item: { id: 'a', stageId: 's', revision: 1, at: 2, kind: 'assistant', text: 'answer', streaming: false } },
+      { kind: 'item', item: tool('list', 'mcp__antumi__user_todo_list') },
+      { kind: 'item', item: tool('add', 'mcp__antumi__user_todo_add') },
+      { kind: 'item', item: { id: 'end', stageId: 's', revision: 1, at: 3, kind: 'turn', state: 'completed', error: null, durationMs: null, usage: null } }
+    ], { foldTurns: true })
+    expect(disclosuresOfTools(topRun).get('s/add')).toEqual(['run:s/list'])
+
+    const foldedRun = chatBlocks([
+      { kind: 'item', item: { id: 'u', stageId: 's', revision: 1, at: 1, kind: 'user', text: 'hi', images: [] } },
+      { kind: 'item', item: tool('list', 'mcp__antumi__user_todo_list') },
+      { kind: 'item', item: tool('add', 'mcp__antumi__user_todo_add') },
+      { kind: 'item', item: { id: 'a', stageId: 's', revision: 1, at: 2, kind: 'assistant', text: 'done', streaming: false } },
+      { kind: 'item', item: { id: 'end', stageId: 's', revision: 1, at: 3, kind: 'turn', state: 'completed', error: null, durationMs: null, usage: null } }
+    ], { foldTurns: true })
+    expect(disclosuresOfTools(foldedRun).get('s/add')).toEqual(['fold:item:s/end', 'run:s/list'])
   })
 
   it('keeps a preview the agent showed with the answer, out of the fold and its steps', () => {

@@ -1,11 +1,12 @@
 import { t } from '../i18n'
 import { checkArchiveDiscussion, type Discussion } from '@antumi/protocol'
-import { openDiscussionDraft, useDiscussionArchiveSupported } from '../core-store'
+import { openDiscussionDraft, openSaveDiscussionPreset, useDiscussionArchiveSupported, useDiscussionPresetsSupported } from '../core-store'
 import { archiveDiscussion, deleteDiscussion, discussionProgress, setDiscussionPinned } from '../discussions'
 import { agentLabel } from '../labels'
 import { askConfirm } from '../confirm-dialog'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
-import { AgentIcon, ArchiveIcon, GroupChatIcon, PencilIcon, PinIcon, TrashIcon } from './icons'
+import { ArchiveIcon, BookmarkIcon, GroupChatIcon, PencilIcon, PinIcon, TrashIcon } from './icons'
+import { DiscussionMemberMark } from './DiscussionMemberMark'
 
 export async function removeDiscussion(discussion: Discussion): Promise<void> {
   if (!await askConfirm({ message: t('SidebarDiscussions.deleteGroupChatMemberConversationsAndPostsAre', { value1: discussion.title }), confirm: t('ChatCommandSettings.delete'), danger: true })) return
@@ -36,7 +37,7 @@ export function DiscussionMarks({ discussion }: { discussion: Discussion }) {
     <span className="discussion-marks">
       {discussion.members.map((member) => (
         <span key={member.id} className="conversation-agent" role="img" aria-label={`${member.name}（${agentLabel(member.agent)}）`} title={member.name}>
-          <AgentIcon agent={member.agent} />
+          <DiscussionMemberMark member={member} />
         </span>
       ))}
     </span>
@@ -47,6 +48,7 @@ export function DiscussionMarks({ discussion }: { discussion: Discussion }) {
 // it is taken out again, as with conversations.
 export function DiscussionContextMenu({ discussion, at, onClose, onRename }: { discussion: Discussion; at: MenuPoint; onClose: () => void; onRename: () => void }) {
   const archivable = useDiscussionArchiveSupported()
+  const presetsSupported = useDiscussionPresetsSupported()
   const archived = discussion.archivedAt !== null
   const pick = (action: () => void) => () => {
     onClose()
@@ -57,6 +59,7 @@ export function DiscussionContextMenu({ discussion, at, onClose, onRename }: { d
       {!archived && <MenuItem label={discussion.pinnedAt !== null ? t('ConversationActions.unpin') : t('ConversationActions.pin')} icon={<PinIcon />} onSelect={pick(() => void setDiscussionPinned(discussion.id, discussion.pinnedAt === null))} />}
       <MenuItem label={t('ConversationActions.rename')} icon={<PencilIcon />} onSelect={pick(onRename)} />
       <MenuItem label={t('SidebarDiscussions.newGroupChatWithTheSameMembers')} icon={<GroupChatIcon />} onSelect={pick(() => openDiscussionDraft(discussion))} />
+      {presetsSupported && <MenuItem label={t('DiscussionView.saveAsConfig')} icon={<BookmarkIcon />} onSelect={pick(() => openSaveDiscussionPreset(discussion))} />}
       {archivable && (archived
         ? <MenuItem label={t('ArchivedBar.unarchive')} icon={<ArchiveIcon />} onSelect={pick(() => void archiveDiscussion(discussion.id, false))} />
         : <MenuItem

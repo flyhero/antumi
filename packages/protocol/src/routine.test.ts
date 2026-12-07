@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { isValidSchedule, latestOccurrenceAtOrBefore, nextOccurrence, Routine, RoutineList, type RoutineSchedule } from './routine'
+import { z } from 'zod'
+import { isValidSchedule, latestOccurrenceAtOrBefore, nextOccurrence, Routine, RoutineList, RoutineSchedule } from './routine'
 
 const at = (year: number, month: number, day: number, hour: number, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime()
 
@@ -32,6 +33,13 @@ describe('nextOccurrence', () => {
     expect(nextOccurrence({ kind: 'hourly', every: 1 }, at(2026, 10, 4, 23, 30))).toBe(at(2026, 10, 5, 0))
   })
 
+  it('runs at the specified minute of each eligible hour and wraps after midnight', () => {
+    const hourly: RoutineSchedule = { kind: 'hourly', every: 2, minute: 12 }
+    expect(nextOccurrence(hourly, at(2026, 10, 4, 8, 11))).toBe(at(2026, 10, 4, 8, 12))
+    expect(nextOccurrence(hourly, at(2026, 10, 4, 8, 12))).toBe(at(2026, 10, 4, 10, 12))
+    expect(nextOccurrence(hourly, at(2026, 10, 4, 23, 59))).toBe(at(2026, 10, 5, 0, 12))
+  })
+
   it('names nothing for a manual or malformed schedule', () => {
     expect(nextOccurrence({ kind: 'manual' }, at(2026, 10, 4, 8))).toBeNull()
     expect(nextOccurrence({ kind: 'daily', time: '25:00' }, at(2026, 10, 4, 8))).toBeNull()
@@ -53,12 +61,39 @@ describe('latestOccurrenceAtOrBefore', () => {
     expect(latestOccurrenceAtOrBefore({ kind: 'manual' }, at(2026, 10, 4, 5))).toBeNull()
   })
 
+  it('catches up to the latest eligible minute, including from the prior day', () => {
+    const hourly: RoutineSchedule = { kind: 'hourly', every: 2, minute: 12 }
+    expect(latestOccurrenceAtOrBefore(hourly, at(2026, 10, 5, 0, 11))).toBe(at(2026, 10, 4, 22, 12))
+    expect(latestOccurrenceAtOrBefore(hourly, at(2026, 10, 5, 0, 12))).toBe(at(2026, 10, 5, 0, 12))
+  })
+
   it('is the inverse of nextOccurrence', () => {
     const weekly: RoutineSchedule = { kind: 'weekly', days: [1, 4], time: '07:15' }
     const next = nextOccurrence(weekly, at(2026, 10, 4, 0))!
     expect(latestOccurrenceAtOrBefore(weekly, next)).toBe(next)
     expect(nextOccurrence(weekly, next - 1)).toBe(next)
     expect(latestOccurrenceAtOrBefore(weekly, next - 1)).toBeLessThan(next)
+  })
+})
+
+describe('hourly schedule schema', () => {
+  it('keeps existing schedules without a minute on the hour', () => {
+    const stored = { kind: 'hourly', every: 2 }
+    const parsed = RoutineSchedule.parse(stored)
+    expect(parsed).toEqual(stored)
+    expect(nextOccurrence(parsed, at(2026, 10, 4, 9))).toBe(at(2026, 10, 4, 10))
+  })
+
+  it.each([0, 59])('accepts boundary minute %i', (minute) => {
+    const schedule = { kind: 'hourly', every: 1, minute } as const
+    expect(RoutineSchedule.parse(schedule)).toEqual(schedule)
+    expect(nextOccurrence(schedule, at(2026, 10, 4, 8, 59))).toBe(at(2026, 10, 4, 9, minute))
+  })
+
+  it.each([-1, 60, 12.5])('rejects invalid minute %s', (minute) => {
+    const schedule = { kind: 'hourly', every: 1, minute } as const
+    expect(RoutineSchedule.safeParse(schedule).success).toBe(false)
+    expect(isValidSchedule(schedule)).toBe(false)
   })
 })
 
@@ -121,6 +156,20 @@ describe('RoutineList', () => {
   it('drops a routine this client does not understand and keeps the rest', () => {
     const odd = { ...routine, id: '00000000-0000-4000-8000-000000000002', schedule: { kind: 'lunar', phase: 'full' } }
     expect(RoutineList.parse([routine, odd]).map((each) => each.id)).toEqual([routine.id])
-    expect(Routine.parse(routine).target.agent).toBe('auto')
+    expect(Routine.parse(routine).target).toMatchObject({ kind: 'new', agent: 'auto' })
+  })
+
+  it('takes a routine that runs a saved agent, which a client from before leaves out', () => {
+    const profileId = '00000000-0000-4000-8000-000000000009'
+    const agents = { ...routine, id: '00000000-0000-4000-8000-000000000003', target: { kind: 'profile', profileId, into: 'new', projectPaths: [], text: '巡视' } }
+    expect(RoutineList.parse([routine, agents]).map((each) => each.target.kind)).toEqual(['new', 'profile'])
+    expect(Routine.parse(agents).target).toEqual({ kind: 'profile', profileId, into: 'new', projectPaths: [], text: '巡视' })
+    // The model is the agent's own: a routine names none for it.
+    expect(Routine.parse({ ...agents, target: { ...agents.target, model: 'opus' } }).target).not.toHaveProperty('model')
+    expect(Routine.safeParse({ ...agents, target: { ...agents.target, into: 'elsewhere' } }).success).toBe(false)
+    // What a client from before knows of targets: it reads the list one routine at a time.
+    const Before = Routine.extend({ target: z.object({ kind: z.literal('new') }) })
+    const list = (routines: unknown[]) => routines.flatMap((each) => { const parsed = Before.safeParse(each); return parsed.success ? [parsed.data.id] : [] })
+    expect(list([routine, agents])).toEqual([routine.id])
   })
 })

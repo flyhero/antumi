@@ -3,7 +3,7 @@ import { localized, t, tr } from '../i18n'
 import { useChatTypeface } from '../chat-typeface'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react'
 import { checkDiscussionAction, checkDiscussionMention, checkEditDiscussionProjects, checkNewDiscussionTopic, checkRemoveDiscussionMember, currentTopic, MAX_DETAILS_LENGTH, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ReviewStep, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost } from '@antumi/protocol'
-import { openDiscussionDraft, openDiscussionDraftWith, openOverview, perform, selectDiscussion, selectTask, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionProjectsSupported, useDiscussionTopicsSupported } from '../core-store'
+import { openDiscussionDraft, openDiscussionDraftWith, openOverview, openSaveDiscussionPreset, perform, selectDiscussion, selectTask, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionPresetsSupported, useDiscussionProjectsSupported, useDiscussionTopicsSupported } from '../core-store'
 import { archiveDiscussion, controlDiscussion, discussionProgress, EVERYONE, loadDiscussionPosts, newDiscussionTopic, removeDiscussionMember, setDiscussionProjects, MEMBER_STATUS_LABEL, mentionedMembers, postToDiscussion, renameDiscussion, useDiscussionPosts } from '../discussions'
 import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft, sendDiscussionDraft, uploadDiscussionDraft, useDiscussionComposer, type DiscussionComposerDraft } from '../discussion-composer-drafts'
 import { agentLabel, messageTime, reasonText } from '../labels'
@@ -12,7 +12,8 @@ import { ChatMarkdown } from './ChatMarkdown'
 import { sendsMessage } from './ChatComposer'
 import { DiscussionDot } from './DiscussionActions'
 import { DiscussionRequests, openMember } from './AgentRequests'
-import { AgentIcon, CloseIcon, EnterIcon, PlayIcon, StopIcon } from './icons'
+import { CloseIcon, EnterIcon, PlayIcon, StopIcon } from './icons'
+import { DiscussionMemberMark } from './DiscussionMemberMark'
 import { ProjectPicker, projectNames } from './ProjectPicker'
 import { Spinner } from './Spinner'
 import { TitleEditor } from './TitleEditor'
@@ -121,7 +122,7 @@ function MemberChip({ member, chair, seat, onMention, leaveBlocker, onLeave }: {
         data-tooltip={t('DiscussionView.clickToViewToolCallsAndApprovalRequests', { value1: member.role ? t('DiscussionView.position', { value1: member.role }) : '' })}
         onClick={() => void openMember(member)}
       >
-        <span className="discussion-member-mark"><AgentIcon agent={member.agent} /></span>
+        <span className="discussion-member-mark"><DiscussionMemberMark member={member} /></span>
         <span className="discussion-member-name">{member.name}</span>
         {seat ? <span className="discussion-member-chair" data-seat={chair ? 'lead' : undefined}>{seat}</span> : chair && <span className="discussion-member-chair">{t('DiscussionView.chair')}</span>}
         <span className="discussion-member-status">
@@ -150,7 +151,7 @@ function MemberChip({ member, chair, seat, onMention, leaveBlocker, onLeave }: {
 function MemberFace({ member, letter }: { member: DiscussionMember | undefined; letter: string | null }) {
   return (
     <span className="discussion-face" aria-hidden="true">
-      {member && <AgentIcon agent={member.agent} />}
+      {member && <DiscussionMemberMark member={member} />}
       {letter && <span className="discussion-face-letter">{letter}</span>}
     </span>
   )
@@ -517,6 +518,7 @@ function DiscussionViewBody({ id }: { id: string }) {
   // A group begun without projects has none to change.
   const projectsEditable = useDiscussionProjectsSupported() && (discussion?.projectPaths.length ?? 0) > 0 && !archived
   const projectsBlocked = discussion ? checkEditDiscussionProjects(discussion) !== null : true
+  const presetsSupported = useDiscussionPresetsSupported()
   const list = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
@@ -584,6 +586,11 @@ function DiscussionViewBody({ id }: { id: string }) {
               {label}
             </button>
           ))}
+          {presetsSupported && (
+            <button type="button" className="button discussion-action" data-tooltip={t('DiscussionView.saveAsConfigHint')} onClick={() => openSaveDiscussionPreset(discussion)}>
+              {t('DiscussionView.saveAsConfig')}
+            </button>
+          )}
           <button type="button" className="button discussion-action" data-tooltip={t('DiscussionView.startAnotherGroupChatWithTheseMembersProjects')} onClick={() => openDiscussionDraft(discussion)}>{t('DiscussionView.newGroupWithSameMembers')}</button>
           <span className="toolbar-separator" aria-hidden="true" />
           <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={openOverview}><CloseIcon /></button>

@@ -347,6 +347,8 @@
 .quota-agent-row + .quota-agent-row { border-top: 1px solid var(--border); }
 .quota-agent-identity { display: flex; align-items: center; gap: 12px; min-width: 0; font-weight: 500; }
 .quota-agent-identity .agent-mark { flex-shrink: 0; width: 24px; height: 24px; }
+.quota-agent-identity .provider-mark { width: 24px; height: 24px; font-size: 12px; }
+.quota-agent-identity > div { min-width: 0; overflow-wrap: anywhere; }
 .quota-agent-identity .settings-quota-note { font-weight: 400; margin-top: 4px; }
 .account-agent-group { margin-top: var(--settings-section-gap); }
 .account-agent-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 0 2px 10px; }

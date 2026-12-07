@@ -19,6 +19,8 @@ export const DEFAULT_FILE_TREE_WIDTH = 220
 export const CONVERSATION_GROUPS = ['none', 'project', 'agent', 'status'] as const
 export const CONVERSATION_SORTS = ['recent', 'created', 'title'] as const
 export const CONVERSATION_DENSITIES = ['comfortable', 'compact'] as const
+// auto: the project's own icon, else its letters; folder: the folder in its colour, as before letters.
+export const PROJECT_ICON_STYLES = ['auto', 'letters', 'folder'] as const
 export const CONVERSATION_KINDS = ['all', 'conversations', 'discussions', 'tasks'] as const
 export const TASK_SORTS = ['recent', 'created', 'title'] as const
 
@@ -27,6 +29,9 @@ let defaultIsland: z.infer<typeof IslandPreference> = 'requests'
 
 // This window's UI preferences. They shape how the desktop looks and behaves,
 // not what a task is, so they stay on this client instead of going to core.
+export const ProjectMark = z.object({ name: z.string(), text: z.string().min(1).max(8) })
+export type ProjectMark = z.infer<typeof ProjectMark>
+
 const Preferences = z.object({
   releaseNotesVersion: z.string().nullable().catch(null),
   ignoredAgentUpdates: z.record(z.string(), z.partialRecord(AgentKind, z.string().min(1))).catch({}),
@@ -36,6 +41,9 @@ const Preferences = z.object({
   // The set of colours the interface is drawn in; each has a light and a dark side.
   palette: z.enum(PALETTES).catch('terracotta'),
   projectColors: z.record(z.string(), z.enum(PROJECT_COLORS)).catch({}),
+  // The letters each project was given when it first showed up, by projectColorKey.
+  projectMarks: z.record(z.string(), ProjectMark).catch({}),
+  projectIconStyle: z.enum(PROJECT_ICON_STYLES).catch('auto'),
   // Names the user gave projects, by projectColorKey, in place of their folder's.
   projectNames: z.record(z.string(), z.string().max(MAX_PROJECT_NAME)).catch({}),
   markdownTheme: MarkdownThemeSelection.catch('default'),
@@ -94,6 +102,8 @@ const Preferences = z.object({
   showUsage: z.boolean().catch(true),
   // Hidden only from the status bar; quota tracking and agent availability stay unchanged.
   hiddenUsageAgents: z.array(AgentKind).catch([]),
+  // Model providers (by id) whose plan usage stays off the status bar.
+  hiddenUsageProviders: z.array(z.string()).catch([]),
   // Off, nothing is said when the window is not in front; the dock count stays.
   notifications: z.boolean().catch(true),
   // Where an agent held up on the user shows outside the window: on a card at the top of the
@@ -170,10 +180,15 @@ const Preferences = z.object({
   gitFoldedGroups: z.record(z.string(), z.array(z.string())).catch({}),
   gitPushRejectedUpdate: z.enum(['ask', 'merge', 'rebase']).catch('ask'),
   conversationGroup: z.enum(CONVERSATION_GROUPS).catch('project'),
-  // Saved agents kept immediately below the sidebar's Agents entry, in the order pinned.
+  // Saved agents kept atop the conversation list, in its 智能体 section, in the order pinned.
   pinnedAgentIds: z.array(z.string().uuid()).catch([]),
+  // Pinned agents whose conversations are folded under their row there; the rest show theirs.
+  foldedPinnedAgents: z.array(z.string()).catch([]),
   // Conversation groups folded in the sidebar, by grouping and group ("project:group:antumi").
   foldedConversationGroups: z.array(z.string()).catch([]),
+  // Families in the list (a row with what was delegated, forked or drafted from it) opened by the
+  // user, by their root row's id; the rest stay folded.
+  expandedConversationFamilies: z.array(z.string()).catch([]),
   conversationSort: z.enum(CONVERSATION_SORTS).catch('recent'),
   // Compact, a conversation's row is its title alone; the rest is in the details its row shows on hover.
   conversationDensity: z.enum(CONVERSATION_DENSITIES).catch('comfortable'),

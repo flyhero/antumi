@@ -9,9 +9,12 @@ import { buildActiveAgentChildEnv, refreshActiveAgentProxy } from '../../agent-p
 import { probeChatCatalog } from '../../chat-catalog'
 import { findOnPath, parseVersion } from '../../environment-check'
 import { Rejection } from '../../rejection'
+import type { ProviderLaunch } from '../../provider-launch'
+import type { StageRef } from '../../stage-launch'
 import type { AgentDetection } from '../agent-adapter'
 import { ZCodeAppServer } from './zcode-app-server'
 import { zcodeCommand } from './zcode-command'
+import { zcodeProviderLaunch, zcodeProviderModels } from './zcode-provider'
 
 const execute = promisify(execFile)
 
@@ -34,8 +37,10 @@ export async function zcodeSignedIn(home?: string, env: NodeJS.ProcessEnv = proc
 export type ZCodeRuntime = { path: string; command: string; leadingArgs: string[]; env: Record<string, string>; infoPlist?: string }
 
 // The desktop app's executable, script and built-in provider file, per platform; its Windows
-// installer may be pointed anywhere, so only its two default places are looked in.
-type DesktopRuntime = { executable: string; script: string; builtinProviders: string; infoPlist?: string }
+// installer may be pointed anywhere, so only its two default places are looked in. On macOS the app
+// runs its agent under its Electron Helper, which is background-only (LSUIElement): the agent starts
+// its built-in MCP servers with its own executable, and under the main one each shows in the Dock.
+type DesktopRuntime = { executable: string; script: string; builtinProviders: string; helper?: string; infoPlist?: string }
 export function desktopRuntimes(platform: NodeJS.Platform, home = os.homedir(), env: NodeJS.ProcessEnv = process.env): DesktopRuntime[] {
   if (platform === 'darwin') {
     return ['/Applications', path.posix.join(home, 'Applications')].map((dir) => {
@@ -43,6 +48,7 @@ export function desktopRuntimes(platform: NodeJS.Platform, home = os.homedir(), 
       const resources = path.posix.join(contents, 'Resources')
       return {
         executable: path.posix.join(contents, 'MacOS', 'ZCode'),
+        helper: path.posix.join(contents, 'Frameworks', 'ZCode Helper.app', 'Contents', 'MacOS', 'ZCode Helper'),
         script: path.posix.join(resources, 'glm', 'zcode.cjs'),
         builtinProviders: path.posix.join(resources, 'config', 'provider', 'zcode-builtin.json'),
         infoPlist: path.posix.join(contents, 'Info.plist')
@@ -62,15 +68,17 @@ export function desktopRuntimes(platform: NodeJS.Platform, home = os.homedir(), 
 export async function findZCode(pathEnv: string, platform: NodeJS.Platform, desktops = desktopRuntimes(platform), home = os.homedir(), env: NodeJS.ProcessEnv = process.env): Promise<ZCodeRuntime | null> {
   const onPath = await findOnPath('zcode', pathEnv, platform)
   if (onPath) return { path: onPath, command: onPath, leadingArgs: [], env: {} }
-  for (const { executable, script, builtinProviders, infoPlist } of desktops) {
-    const found = await Promise.all([access(executable, platform === 'win32' ? constants.F_OK : constants.X_OK), access(script), access(builtinProviders)].map((check) => check.then(() => true, () => false)))
+  const runnable = platform === 'win32' ? constants.F_OK : constants.X_OK
+  for (const { executable, script, builtinProviders, helper, infoPlist } of desktops) {
+    const found = await Promise.all([access(executable, runnable), access(script), access(builtinProviders)].map((check) => check.then(() => true, () => false)))
     if (!found.every(Boolean)) continue
+    const command = helper && await access(helper, runnable).then(() => true, () => false) ? helper : executable
     // Its script looks for the built-in provider file beside itself, where the app keeps none: the
     // app names it, and then has to name the user's own provider file too (both or neither).
     const personal = env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE?.trim() || path.join(zcodeHome(home), 'v2', 'provider_config.json')
     return {
       path: script,
-      command: executable,
+      command,
       leadingArgs: [script],
       env: { ELECTRON_RUN_AS_NODE: '1', ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: builtinProviders, ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: personal },
       ...(infoPlist ? { infoPlist } : {})
@@ -117,6 +125,16 @@ export async function zcodeCatalog(cwd: string): Promise<ChatCatalog | null> {
   const runtime = await requireZCode()
   const command = zcodeCommand({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] })
   return probeChatCatalog(new ZCodeAppServer('catalog', { cwd, extraDirs: [], resume: null }, true), { command: runtime.command, args: [...runtime.leadingArgs, ...command.args], env: runtime.env }, cwd, undefined, 'zcode')
+}
+
+// The same on a model provider, run on that provider's file as a stage on it is: what ZCode lists
+// for each of the provider's models, at its own levels for it.
+export async function zcodeProviderCatalog(stage: StageRef, provider: ProviderLaunch, cwd: string): Promise<ChatCatalog | null> {
+  const runtime = await requireZCode()
+  const { env } = await zcodeProviderLaunch(stage, provider)
+  const command = zcodeCommand({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] })
+  const driver = new ZCodeAppServer('catalog', { cwd, extraDirs: [], resume: null, providerModels: zcodeProviderModels(provider) }, true)
+  return probeChatCatalog(driver, { command: runtime.command, args: [...runtime.leadingArgs, ...command.args], env: { ...runtime.env, ...env } }, cwd, undefined, 'zcode')
 }
 
 // Z.ai ships ZCode as a desktop app, whose runtime findZCode runs; on its own the CLI comes only from

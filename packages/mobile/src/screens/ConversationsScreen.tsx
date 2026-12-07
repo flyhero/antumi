@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
-import { Archive, ArrowDownWideNarrow, ChevronDown, Clock, Trash2, ListTodo, MessageSquare, Plus, Search, Settings, X } from 'lucide-react-native'
-import { conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, conversationProject, projectColor, type Conversation } from '@antumi/protocol'
+import { Archive, ArrowDownWideNarrow, Bot, ChevronDown, Clock, Trash2, ListTodo, MessageSquare, Plus, Search, Settings, X } from 'lucide-react-native'
+import { conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, projectColor, type Conversation } from '@antumi/protocol'
 import { canArchiveConversation, canManageConversation } from '../conversation-actions'
 import { isListedMobileConversation } from '../listed-conversations'
 import { ConversationSwipe } from '../components/conversation-swipe'
 import { ProjectConversations } from '../components/conversation-projects'
-import { conversationsByProject } from '../conversation-projects'
+import { conversationListProject, conversationsByProject } from '../conversation-projects'
 import { DEFAULT_CONVERSATION_LIST } from '../storage'
 import { ChoiceList, Sheet } from '../components/sheet'
 import { QuotaStrip } from '../components/quota'
@@ -15,7 +15,7 @@ import { AgentAvatar, Button, EmptyState, FloatingButton, IconButton, ListGroup,
 import { ago, locale, strings, t } from '../i18n'
 import { folderName, isCommandRequest, relativePath, where } from '../labels'
 import { pop, push } from '../navigation'
-import { archiveConversation, deleteConversation, canOperate, computerOf, refresh, respond, searchConversations, setConversationList, useSession } from '../session'
+import { agentsSupported, archiveConversation, deleteConversation, canOperate, computerOf, refresh, respond, searchConversations, setConversationList, useSession } from '../session'
 import { mono, radius, space, type, useTheme } from '../theme'
 import { groupedUnderRoutine, runStatusLabel } from '../routines'
 
@@ -66,6 +66,7 @@ function WaitingCard({ conversation, snippet, onActions }: { conversation: Conve
 export function ConversationsScreen() {
   const theme = useTheme()
   const conversations = useSession((s) => s.conversations)
+  const tasks = useSession((s) => s.tasks)
   const projectColors = useSession((s) => s.projectColors)
   const computer = useSession(computerOf)
   const routines = useSession((s) => s.routines)
@@ -74,6 +75,7 @@ export function ConversationsScreen() {
   const access = welcome?.access
   const online = status === 'online'
   const supported = useSession((s) => s.welcome?.features.includes('mobile-conversation-actions') ?? false)
+  const agents = useSession(agentsSupported)
   const list = useSession((s) => s.current ? s.settings.conversationLists?.[s.current] ?? DEFAULT_CONVERSATION_LIST : DEFAULT_CONVERSATION_LIST)
   const [query, setQuery] = useState('')
   const [searchFocused, setSearchFocused] = useState(false)
@@ -121,16 +123,17 @@ export function ConversationsScreen() {
   }
   const [recentShown, setRecentShown] = useState(RECENT)
   // A delegated member is reached from its caller's chat, but listed while it waits on the user.
-  const visible = useMemo(() => Object.values(conversations).filter(isListedMobileConversation), [conversations])
+  const visible = useMemo(() => Object.values(conversations).filter((conversation) =>
+    isListedMobileConversation(conversation, conversation.taskId ? tasks[conversation.taskId]?.status : undefined)), [conversations, tasks])
   const routineIds = useMemo(() => new Set(routines?.map((routine) => routine.id)), [routines])
   const matching = useMemo(() => {
     if (!needle) return visible.filter((conversation) => !groupedUnderRoutine(conversation, routineIds))
     const text = needle.toLocaleLowerCase()
-    return visible.filter((conversation) => [conversation.title, ...conversation.projectPaths.map(folderName), folderName(conversationProject(conversation) ?? '')]
+    return visible.filter((conversation) => [conversation.title, ...conversation.projectPaths.map(folderName), folderName(conversationListProject(conversation, tasks) ?? '')]
       .some((value) => value.toLocaleLowerCase().includes(text)) || snippets?.has(conversation.id))
-  }, [visible, needle, snippets, routineIds])
+  }, [visible, needle, snippets, routineIds, tasks])
   const shownRoutines = routines?.filter((routine) => !searching || routine.title.toLocaleLowerCase().includes(needle.toLocaleLowerCase())) ?? []
-  const projects = useMemo(() => conversationsByProject(matching, list.sort, locale), [matching, list.sort])
+  const projects = useMemo(() => conversationsByProject(matching, list.sort, locale, tasks), [matching, list.sort, tasks])
   const groups = useMemo(() => {
     const shown = [...matching].sort((a, b) => b.updatedAt - a.updatedAt)
     const waiting = shown.filter((conversation) => conversationWaiting(conversation) || conversationAsking(conversation))
@@ -150,6 +153,7 @@ export function ConversationsScreen() {
       onRefresh={online ? refresh : undefined}
       onEndReached={list.view === 'status' && more ? () => setRecentShown((count) => count + RECENT) : undefined}
       actions={<>
+        {agents ? <IconButton icon={Bot} label={t('agents')} onPress={() => push({ name: 'agents' })} /> : null}
         <IconButton icon={ListTodo} label={t('tasks')} onPress={() => push({ name: 'tasks' })} />
         <IconButton icon={Settings} label={t('settings')} onPress={() => push({ name: 'settings' })} />
       </>}

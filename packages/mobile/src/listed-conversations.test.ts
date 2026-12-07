@@ -20,6 +20,12 @@ describe('mobile main conversation list visibility', () => {
     expect(isListedMobileConversation(chat({ archivedAt: 10 }))).toBe(false)
   })
 
+  it.each(['done', 'abandoned'] as const)('removes a task chat from the main list when the task becomes %s', (status) => {
+    const conversation = chat({ taskId: crypto.randomUUID() })
+    expect(isListedMobileConversation(conversation, 'review')).toBe(true)
+    expect(isListedMobileConversation(conversation, status)).toBe(false)
+  })
+
   it('excludes helpers, squad members, group chat members and chat platform conversations', () => {
     expect(isListedMobileConversation(chat({ helperOf: crypto.randomUUID() }))).toBe(false)
     expect(isListedMobileConversation(chat({ squadRunId: crypto.randomUUID(), chat: { turn: 'running' } }))).toBe(false)
@@ -27,6 +33,10 @@ describe('mobile main conversation list visibility', () => {
     expect(isListedMobileConversation(chat({ discussionId: crypto.randomUUID(), chat: { turn: 'running' } }))).toBe(false)
     expect(isListedMobileConversation(chat({ discussionId: crypto.randomUUID(), chat: waitingChat }))).toBe(false)
     expect(isListedMobileConversation(chat({ channel: { channelId: crypto.randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' } }))).toBe(false)
+  })
+
+  it('lists an agent\'s open platform conversations', () => {
+    expect(isListedMobileConversation(chat({ channel: { channelId: crypto.randomUUID(), platform: 'slack', asker: 'U1', place: 'C1', open: true } }))).toBe(true)
   })
 
   it('shows delegated conversations only while they wait on the user', () => {

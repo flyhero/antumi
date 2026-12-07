@@ -195,6 +195,10 @@ export interface AgentAdapter {
   readonly session: {
     // False where a provider's history cannot be loaded reliably: continue through a handoff.
     nativeResume?: boolean
+    // A session it resumes keeps the instructions it began with, takes none newer, and its model
+    // refuses a note in the message saying otherwise: an agent whose name or instructions changed
+    // goes on in a new session from a handoff, with the instructions it is started with.
+    renewForInstructions?: boolean
     // Antumi names the session before launch, so one that died before its first prompt left an id
     // the agent never saved: only a session that recorded messages is resumed.
     preassignedId: boolean
@@ -219,6 +223,11 @@ export interface AgentAdapter {
   // A model provider's models under the ids it takes them by, for an agent that can run on one
   // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
   providerModels?(provider: Pick<ProviderLaunch, 'providerId' | 'models' | 'defaultModel'>): ChatModel[]
+  // For an agent that sets each model's reasoning levels itself on a model provider (ZCode's own
+  // per-model levels), not as the provider lists them: the levels it reports for a provider's model
+  // are the ones offered, and this reads them without a chat. Anything it writes goes in the
+  // stage's private folder (stage-launch.ts), which core removes once it returns.
+  providerCatalog?(stage: AgentStage, provider: ProviderLaunch, cwd: string): Promise<ChatCatalog | null>
   // Resolves an equivalent model id (such as an earlier [1M] spelling) to one of providerModels'.
   matchProviderModel?(model: string, offered: readonly ChatModel[]): ChatModel | undefined
   // The sessions it kept of its runs outside Antumi, which an imported conversation resumes.
@@ -243,6 +252,9 @@ export interface AgentAdapter {
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.
   globalSkillDirs?(env: NodeJS.ProcessEnv): string[]
+  // The user-level rule files or folders this CLI reads by itself across projects: shown read-only
+  // beside Antumi's coding rules, never modified.
+  nativeRuleFiles?(env: NodeJS.ProcessEnv): readonly { path: string; kind: string }[]
   // Spends one of the usage resets its reading reports, without the agent's own app.
   readonly useResetCredit?: ResetCreditUse
   // The command that installs its CLI, offered when its application is found without the CLI.

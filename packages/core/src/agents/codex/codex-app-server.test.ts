@@ -626,6 +626,46 @@ describe('CodexAppServer commands', () => {
     expect(modeOf(driver)).toBe('bypass')
   })
 
+  // As a handed-out task's plan is carried out: core switches the mode, then sends the run turn,
+  // while Codex echoes its thread still in plan mode (recorded from codex-cli 0.173).
+  it('leaves plan mode on the first turn after the mode is switched away from it', () => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, allowBypass: true })
+    handshake(driver, 'thread-1', { model: 'gpt-x', reasoningEffort: 'low' })
+    driver.apply({ dir: 'option', at, option: 'permissionMode', value: 'plan' })
+    const planning = driver.send('Plan a README').wire
+    expect(planning).toMatchObject({ params: { collaborationMode: { mode: 'plan' } } })
+    driver.apply({ dir: 'out', at, frame: planning, ref: 'ref-1' })
+    driver.apply({ dir: 'in', at, frame: { method: 'thread/settings/updated', params: { threadSettings: { approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly' }, model: 'gpt-x', effort: 'low', collaborationMode: { mode: 'plan' } } } } })
+    driver.apply({ dir: 'in', at, frame: { method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed', items: [{ type: 'agentMessage', id: 'm1', text: 'Plan: write README' }], error: null } } } })
+    driver.apply({ dir: 'option', at, option: 'permissionMode', value: 'bypass' })
+    expect(modeOf(driver)).toBe('bypass')
+    const run = driver.send('按这个计划开始执行。').wire
+    expect(run).toMatchObject({ params: { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' }, collaborationMode: { mode: 'default', settings: { model: 'gpt-x' } } } })
+    driver.apply({ dir: 'out', at, frame: run, ref: 'ref-2' })
+    driver.apply({ dir: 'in', at, frame: { method: 'thread/settings/updated', params: { threadSettings: { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' }, model: 'gpt-x', effort: 'low', collaborationMode: { mode: 'default' } } } } })
+    driver.apply({ dir: 'in', at, frame: { method: 'turn/completed', params: { turn: { id: 'turn-2', status: 'completed', error: null } } } })
+    expect(driver.send('next').wire).not.toHaveProperty('params.collaborationMode')
+  })
+
+  it('shows plan mode again and leaves it on the next turn when Codex reports its thread still planning', () => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, allowBypass: true })
+    handshake(driver, 'thread-1', { model: 'gpt-x' })
+    driver.apply({ dir: 'option', at, option: 'permissionMode', value: 'bypass' })
+    driver.apply({ dir: 'in', at, frame: { method: 'thread/settings/updated', params: { threadSettings: { collaborationMode: { mode: 'plan' } } } } })
+    expect(modeOf(driver)).toBe('plan')
+    expect(driver.send('go').wire).toMatchObject({ params: { approvalPolicy: 'never', collaborationMode: { mode: 'default' } } })
+  })
+
+  it('states its mode once on a resumed thread, which may have been left in plan mode', () => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, resume: 'thread-1' })
+    handshake(driver, 'thread-1', { model: 'gpt-x' })
+    const first = driver.send('go').wire
+    expect(first).toMatchObject({ params: { collaborationMode: { mode: 'default' } } })
+    driver.apply({ dir: 'out', at, frame: first, ref: 'ref-1' })
+    driver.apply({ dir: 'in', at, frame: { method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed', error: null } } } })
+    expect(driver.send('again').wire).not.toHaveProperty('params.collaborationMode')
+  })
+
   it('sends a plan back with a note, takes a message as more planning, and lets it go on exit', () => {
     const { driver, plan } = planned()
     const [again] = driver.respond('plan:p1', { decision: 'deny', message: 'Add a usage section' })
@@ -725,6 +765,34 @@ describe('CodexAppServer commands', () => {
     expect(answer).toEqual({ id: 3, result: { decision: ours } })
     driver.apply({ dir: 'out', at, frame: answer })
     expect(driver.items.get('a:3')).toMatchObject({ resolution: 'allowedForSession', chosen: 'execpolicy' })
+  })
+
+  it('keeps Codex\'s shell-wrapped execpolicy proposal as a whole-command rule instead of rewriting it to a prefix', () => {
+    const driver = new CodexAppServer('stage-1', OPTIONS)
+    handshake(driver)
+    driver.apply({ dir: 'out', at, frame: driver.send('go').wire, ref: 'ref-1' })
+    const wrapped = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['/bin/zsh', '-lc', 'ego-browser nodejs < example.js'] } }
+    driver.apply({ dir: 'in', at, frame: { id: 4, method: 'item/commandExecution/requestApproval', params: { itemId: 'exec-4', command: "/bin/zsh -lc 'ego-browser nodejs < example.js'", availableDecisions: ['accept', wrapped, 'cancel'] } } })
+    expect(driver.items.get('a:4')).toMatchObject({
+      title: 'ego-browser nodejs < example.js',
+      decisions: ['allow', 'allowForSession', 'deny'],
+      choices: [
+        { id: 'accept', decision: 'allow', grants: [] },
+        { id: 'execpolicy', decision: 'allowForSession', grants: [{ kind: 'command', values: ['ego-browser nodejs < example.js'], scope: 'agent', behavior: 'allow' }] },
+        { id: 'cancel', decision: 'deny', grants: [] }
+      ]
+    })
+    const [answer] = driver.respond('4', { decision: 'allowForSession', choice: 'execpolicy' })
+    expect(answer).toEqual({ id: 4, result: { decision: wrapped } })
+    driver.apply({ dir: 'out', at, frame: answer })
+    expect(driver.items.get('a:4')).toMatchObject({ resolution: 'allowedForSession', chosen: 'execpolicy' })
+
+    // Replaying an older log that sent a rewritten bare prefix still resolves to the same choice.
+    const older = replay([
+      { dir: 'in', at, frame: { id: 5, method: 'item/commandExecution/requestApproval', params: { itemId: 'exec-5', command: "/bin/zsh -lc 'ego-browser nodejs < example.js'", availableDecisions: ['accept', wrapped, 'cancel'] } } },
+      { dir: 'out', at, frame: { id: 5, result: { decision: { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['ego-browser'] } } } } }
+    ])
+    expect(older.items.get('a:5')).toMatchObject({ resolution: 'allowedForSession', chosen: 'execpolicy' })
   })
 
   it('interrupts the running turn after cancelling what waits on the user', () => {

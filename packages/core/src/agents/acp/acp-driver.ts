@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { addedPatch, CHAT_PERMISSION_MODES, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatReference, type ChatQueued, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { addedPatch, CHAT_PERMISSION_MODES, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatModelRequest, type ChatReference, type ChatQueued, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { ChatItems, clip } from '../../chat-items'
 import { StageState } from '../../chat-stage-state'
 import { ChatQueue } from '../../chat-queue'
@@ -13,6 +13,7 @@ import { withoutCost } from '../../model-metering'
 import semver from 'semver'
 import { ACP_LITERAL_PROMPT, commandStartMode, type AcpDialect, type AcpSteer, type AcpTodos } from './acp-dialect'
 import { PLAN_RUN, PLAN_SAVED, planContinue } from '../../plan-replies'
+import { createRequestDraft, finalizeRequestDraft, recordVisibleText, separateOutputTokens, type RequestDraft } from '../../turn-requests'
 import { AcpConfig, AcpConfigs, AcpOptionValue, valuesOf } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
@@ -227,8 +228,26 @@ export class AcpDriver implements ChatDriver {
   // The start note went with a prompt: told from the logged prompt, which leaves the note out.
   private noted = false
   private stopping = false
-  private turn: { id: string; ref: string; began: number; text: string; block: string | null; blocks: number; usage?: AccumulatedTokens; interrupted?: boolean; error?: string | null; separateText?: boolean; plan?: boolean } | null = null
+  private turn: {
+    id: string
+    ref: string
+    began: number
+    text: string
+    block: string | null
+    blocks: number
+    requests: RequestDraft[]
+    currentRequest: RequestDraft | null
+    activeTools: Set<string>
+    settledTools: Set<string>
+    segmentStartIndex: number
+    usage?: AccumulatedTokens
+    interrupted?: boolean
+    error?: string | null
+    separateText?: boolean
+    plan?: boolean
+  } | null = null
   private lastTurnState: ChatTurnState | null = null
+  private turnRequests: Array<{ turn: string; requests: ChatModelRequest[] }> = []
   private messages: StageMessage[] = []
   private execution: { text: string; images: ChatImage[]; ref: string; references?: ChatReference[] } | null = null
   private subagents = new Map<string, Subagent>()
@@ -318,8 +337,18 @@ export class AcpDriver implements ChatDriver {
       ...(record.id !== undefined ? { id: record.id } : {}),
       ...(record.action !== undefined ? { action: record.action } : {})
     })
-    else if (record.dir === 'ask' || record.dir === 'answer') this.antumi.apply(record)
+    else if (record.dir === 'ask' || record.dir === 'answer') {
+      if (record.dir === 'ask') {
+        const req = this.ensureTurnRequest()
+        if (req) req.hadToolCall = true
+      }
+      this.antumi.apply(record)
+      if (record.dir === 'answer' && this.turn && !this.antumi.pending && this.pending.size === 0 && this.turn.activeTools.size === 0) {
+        this.closeTurnRequest()
+      }
+    }
     else if (record.dir === 'item') this.items.restore(record.item)
+    else if (record.dir === 'requests') this.items.attachRequests(record.turn, record.requests, record.at)
     else if (record.dir === 'exit') {
       this.exited = true
       this.antumi.cancelAll(record.at)
@@ -389,7 +418,9 @@ export class AcpDriver implements ChatDriver {
   }
 
   ready(): boolean { return this.session !== null && this.setup && this.modelsRead && this.initial.size === 0 && this.deferredChoices.length === 0 && !this.startError && !this.exited }
-  catalogComplete(): boolean { return this.catalogOnly && this.ready() && this.probeModels.length === 0 }
+  catalogComplete(): boolean {
+    return this.catalogOnly && (this.dialect.models ? this.modelsRead : this.ready() && this.probeModels.length === 0)
+  }
   failure(): string | null { return this.startError ?? (this.exited && !this.session ? `${this.name} 进程已退出` : null) }
   sessionLost(): boolean { return this.lost }
   activeTurnRef(): string | null { return this.turn?.ref ?? null }
@@ -430,6 +461,7 @@ export class AcpDriver implements ChatDriver {
     return { wire, logged: rpc(id, method, params([{ type: 'text', text }])) }
   }
   queuedToSend() { return this.ready() && !this.turn && !this.changing() ? this.execution ?? this.queue.next() : null }
+  takeTurnRequests(): Array<{ turn: string; requests: ChatModelRequest[] }> { const taken = this.turnRequests; this.turnRequests = []; return taken }
   takeMessages(): StageMessage[] { const taken = this.messages; this.messages = []; return taken }
 
   supportsImageInput(): boolean { return this.images }
@@ -528,8 +560,9 @@ export class AcpDriver implements ChatDriver {
     const catalog = modelId ? this.thoughts.get(modelId) : undefined
     const configId = live?.id ?? catalog?.id
     const allowed = live ? valuesOf(live) : catalog?.values ?? []
-    if (!configId || !allowed.some((entry) => entry.value === value)) throw new Rejection('chat-option-invalid', `${this.name} 没有提供 effort: ${value}`)
-    return rpc(id, 'session/set_config_option', { sessionId: this.session, configId, value })
+    const wanted = allowed.find((entry) => entry.value === value) ?? allowed.find((entry) => this.effortValue(entry.value) === value)
+    if (!configId || !wanted) throw new Rejection('chat-option-invalid', `${this.name} 没有提供 effort: ${value}`)
+    return rpc(id, 'session/set_config_option', { sessionId: this.session, configId, value: wanted.value })
   }
 
   private modelChange(request: Request): boolean {
@@ -673,11 +706,68 @@ export class AcpDriver implements ChatDriver {
     return this.turn ? [...this.steering].find(([, entry]) => entry.steerBy.mode === 'takeover' && entry.turnRef === this.turn?.ref) : undefined
   }
 
+  private ensureTurnRequest(): RequestDraft | null {
+    const turn = this.turn
+    if (!turn) return null
+    if (!turn.currentRequest) {
+      turn.currentRequest = createRequestDraft(null)
+    }
+    return turn.currentRequest
+  }
+
+  private closeTurnRequest(): void {
+    const turn = this.turn
+    if (!turn) return
+    if (turn.currentRequest) {
+      turn.requests.push(turn.currentRequest)
+      turn.currentRequest = null
+    }
+  }
+
+  private attributeSegmentTokens(rawResult: unknown): void {
+    const turn = this.turn
+    if (!turn) return
+    this.closeTurnRequest()
+    const segment = turn.requests.slice(turn.segmentStartIndex)
+    turn.segmentStartIndex = turn.requests.length
+    if (segment.length === 1) {
+      const req = segment[0]
+      const tokens = this.responseTokens(rawResult)
+      if (req) {
+        req.outputTokens = separateOutputTokens({
+          replyOutput: tokens?.outputTokens,
+          thoughtTokens: tokens?.thoughtTokens,
+          hadThinking: req.hadThinking,
+          hadToolCall: req.hadToolCall
+        })
+      }
+    } else if (segment.length > 1) {
+      const req = segment.at(-1)
+      const last = this.dialect.lastRequestTokens?.(rawResult)
+      if (req && last) {
+        req.outputTokens = separateOutputTokens({
+          replyOutput: last.outputTokens,
+          thoughtTokens: last.thoughtTokens,
+          hadThinking: req.hadThinking,
+          hadToolCall: req.hadToolCall
+        })
+      }
+    }
+  }
+
+  private finishPending(id: string): void {
+    this.pending.delete(id)
+    if (this.turn && this.pending.size === 0 && this.turn.activeTools.size === 0 && !this.antumi.pending) {
+      this.closeTurnRequest()
+    }
+  }
+
   private recordTakeoverSegment(result: unknown): void {
     const stop = z.looseObject({ stopReason: z.string().optional() }).safeParse(result).data?.stopReason
     if (this.turn) {
       if (stop === 'cancelled') this.turn.interrupted = true
       if (stop === 'refusal') this.turn.error ??= `${this.name} 拒绝了请求`
+      this.attributeSegmentTokens(result)
       this.turn.usage = mergeTurnTokens(this.turn.usage, this.responseTokens(result))
     }
   }
@@ -724,7 +814,20 @@ export class AcpDriver implements ChatDriver {
         this.queue.sent(ref)
         if (ref === this.execution?.ref) this.execution = null
         this.stopping = false
-        this.turn = { id: keyOf(frame.id), ref: eventRef, began: at, text: '', block: null, blocks: 0, ...(this.dialect.replyPlan && this.held === 'plan' ? { plan: true } : {}) }
+        this.turn = {
+          id: keyOf(frame.id),
+          ref: eventRef,
+          began: at,
+          text: '',
+          block: null,
+          blocks: 0,
+          requests: [],
+          currentRequest: null,
+          activeTools: new Set(),
+          settledTools: new Set(),
+          segmentStartIndex: 0,
+          ...(this.dialect.replyPlan && this.held === 'plan' ? { plan: true } : {})
+        }
         this.turnCost = this.sessionCost
         this.turnCostReported = false
         this.items.put({ id: `u:${eventRef}`, kind: 'user', text, images: [...images] }, at)
@@ -757,20 +860,20 @@ export class AcpDriver implements ChatDriver {
       if (pending.kind === 'formQuestion') {
         const accepted = z.looseObject({ action: z.literal('accept'), content: z.record(z.string(), z.union([z.string(), z.array(z.string())])) }).safeParse(frame.result).data
         this.items.put({ ...item, answers: accepted ? Object.fromEntries(Object.entries(accepted.content).map(([field, value]) => [field, Array.isArray(value) ? value : [value]])) : null, resolution: accepted ? 'answered' : 'cancelled' }, at)
-        this.pending.delete(id)
+        this.finishPending(id)
         return
       }
       if (pending.kind === 'permissionQuestion') {
         const selected = pending.options?.find((option) => option.optionId === outcome?.optionId && option.kind === 'allow_once')
         this.items.put({ ...item, answers: selected ? { question: [selected.optionId] } : null, resolution: selected ? 'answered' : 'cancelled' }, at)
-        this.pending.delete(id)
+        this.finishPending(id)
         return
       }
       const answered = z.looseObject({ outcome: z.looseObject({ answers: z.array(z.looseObject({ questionId: z.string(), selectedOptionIds: z.array(z.string()) })) }) }).safeParse(frame.result)
       const answers = answered.success ? Object.fromEntries(answered.data.outcome.answers.map((answer) => [answer.questionId, answer.selectedOptionIds])) : null
       this.items.put({ ...item, answers, resolution: answers ? 'answered' : 'cancelled' }, at)
     }
-    this.pending.delete(id)
+    this.finishPending(id)
   }
 
   // The agent's answer to a message sent into the turn: taken, it shows as the user's; refused, it
@@ -792,6 +895,7 @@ export class AcpDriver implements ChatDriver {
     const block = this.turn?.block ? this.items.get(this.turn.block) : null
     if (block?.kind === 'assistant' || block?.kind === 'reasoning') this.items.put({ ...block, streaming: false }, at)
     if (this.turn) {
+      this.closeTurnRequest()
       this.turn.block = null
       if (this.turn.text && !this.turn.text.endsWith('\n')) this.turn.separateText = true
     }
@@ -897,6 +1001,8 @@ export class AcpDriver implements ChatDriver {
         if (this.turn?.id === id) {
           const next = this.nextTakeover()
           if (next) {
+            this.closeTurnRequest()
+            this.turn.segmentStartIndex = this.turn.requests.length
             this.turn.error ??= frame.error.message
             this.turn.id = next[0]
             this.steered(next[0], null, at)
@@ -988,7 +1094,7 @@ export class AcpDriver implements ChatDriver {
       const provider = this.peelProviderError(at)
       const ref = this.turn?.ref ?? null
       const error = stop === 'refusal' ? `${this.name} 拒绝了请求` : provider?.summary ?? this.turn.error ?? null
-      this.finish(this.stopping || this.turn.interrupted || stop === 'cancelled' ? 'interrupted' : error ? 'failed' : 'completed', error, at, this.turnMetering(frame.result))
+      this.finish(this.stopping || this.turn.interrupted || stop === 'cancelled' ? 'interrupted' : error ? 'failed' : 'completed', error, at, this.turnMetering(frame.result), frame.result)
       if (provider && ref) {
         this.items.notice('warning', provider.detail, at, {
           id: `${this.id('provider')}:${ref}`,
@@ -1065,7 +1171,12 @@ export class AcpDriver implements ChatDriver {
 
   private current(option: ChatOption): string | null {
     const category = option === 'permissionMode' ? 'mode' : option === 'model' ? 'model' : 'thought_level'
-    return this.config.find((entry) => entry.category === category)?.currentValue ?? null
+    const value = this.config.find((entry) => entry.category === category)?.currentValue ?? null
+    return option === 'effort' && value !== null ? this.effortValue(value) : value
+  }
+
+  private effortValue(value: string): string {
+    return value === '' ? this.dialect.emptyEffort ?? value : value
   }
 
   private readModels(models: { value: string; name: string; contextWindow?: number | null; costRate?: string | null; configOptions: AcpConfig[] }[]): void {
@@ -1074,7 +1185,7 @@ export class AcpDriver implements ChatDriver {
       const thought = model.configOptions.find((config) => config.category === 'thought_level')
       const values = thought ? valuesOf(thought) : []
       if (thought && values.length) this.thoughts.set(model.value, { id: thought.id, name: thought.name, values })
-      return { id: model.value, label: model.name, description: null, efforts: values.map((entry) => entry.value), isDefault: false, ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}), ...(model.costRate != null ? { costRate: model.costRate } : {}) }
+      return { id: model.value, label: model.name, description: null, efforts: values.map((entry) => this.effortValue(entry.value)), isDefault: false, ...(model.contextWindow != null ? { contextWindow: model.contextWindow } : {}), ...(model.costRate != null ? { costRate: model.costRate } : {}) }
     })
   }
 
@@ -1156,7 +1267,7 @@ export class AcpDriver implements ChatDriver {
     let config = this.config.map((entry) => entry.id === value?.configId || (category && entry.category === category) ? { ...entry, currentValue: nextValue ?? entry.currentValue } : entry)
     if (dropping) config = config.filter((entry) => entry.category !== 'thought_level')
     const configId = value?.configId
-    if (configId && nextValue && !config.some((entry) => entry.id === configId)) {
+    if (configId && nextValue !== undefined && !config.some((entry) => entry.id === configId)) {
       const thought = this.thoughts.get(config.find((entry) => entry.category === 'model')?.currentValue ?? '')
       if (thought?.id === configId) {
         config = [...config, { id: thought.id, name: thought.name, category: 'thought_level', currentValue: nextValue, options: thought.values }]
@@ -1181,8 +1292,15 @@ export class AcpDriver implements ChatDriver {
       permissionMode: commanded ? this.held : this.inProcessBypass() ? 'bypass' : (mode ? this.antumiMode(mode.currentValue) : null),
       permissionModes: commanded ? this.commandModes() : permissionModes,
       model: model?.currentValue ?? null,
-      models: model ? this.offered(valuesOf(model)).map((entry) => ({ id: entry.value, label: entry.name, description: entry.description ?? null, ...(entry.contextWindow != null ? { contextWindow: entry.contextWindow } : {}), ...(entry.costRate != null ? { costRate: entry.costRate } : {}), efforts: this.models.find((one) => one.id === entry.value)?.efforts ?? (entry.value === model.currentValue ? (effort ? valuesOf(effort).map((one) => one.value) : []) : this.thoughts.get(entry.value)?.values.map((one) => one.value) ?? []), isDefault: entry.value === (this.catalogOnly ? (this.defaultModel ?? model.currentValue) : model.currentValue) })) : [],
-      effort: effort?.currentValue ?? null
+      models: model ? this.offered(valuesOf(model)).map((entry) => {
+        const live = entry.value === model.currentValue ? effort : undefined
+        const levels = entry.value === model.currentValue ? (live ? valuesOf(live) : []) : this.thoughts.get(entry.value)?.values
+        // Use the same live choices as changeEffort when the catalog can still list an empty default.
+        const listed = live && this.dialect.emptyEffort ? undefined : this.models.find((one) => one.id === entry.value)?.efforts
+        const efforts = listed ?? levels?.map((level) => this.effortValue(level.value)) ?? []
+        return { id: entry.value, label: entry.name, description: entry.description ?? null, ...(entry.contextWindow != null ? { contextWindow: entry.contextWindow } : {}), ...(entry.costRate != null ? { costRate: entry.costRate } : {}), efforts, isDefault: entry.value === (this.catalogOnly ? (this.defaultModel ?? model.currentValue) : model.currentValue) }
+      }) : [],
+      effort: effort ? this.effortValue(effort.currentValue) : null
     })
     this.enforceLockedMode()
   }
@@ -1277,6 +1395,11 @@ export class AcpDriver implements ChatDriver {
         }
         this.turn.text += text
       }
+      const req = this.ensureTurnRequest()
+      if (req) {
+        if (kind === 'reasoning') req.hadThinking = true
+        else recordVisibleText(req, text, at)
+      }
     } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') this.tool(update, frame, at)
     else if (update.sessionUpdate === 'subagent_spawned') this.spawned(update, null)
     else if (update.sessionUpdate === 'subagent_state_update') {
@@ -1298,6 +1421,24 @@ export class AcpDriver implements ChatDriver {
 
   private tool(update: z.infer<typeof Update>, frame: Frame | null, at: number): void {
     if (!update.toolCallId) return
+    if (this.turn) {
+      const settled = update.status === 'completed' || update.status === 'failed'
+      if (!settled) {
+        if (!this.turn.settledTools.has(update.toolCallId)) {
+          const req = this.ensureTurnRequest()
+          if (req) req.hadToolCall = true
+          this.turn.activeTools.add(update.toolCallId)
+        }
+      } else if (!this.turn.settledTools.has(update.toolCallId)) {
+        this.turn.settledTools.add(update.toolCallId)
+        this.turn.activeTools.delete(update.toolCallId)
+        const req = this.ensureTurnRequest()
+        if (req) req.hadToolCall = true
+        if (this.turn.activeTools.size === 0 && this.pending.size === 0 && !this.antumi.pending) {
+          this.closeTurnRequest()
+        }
+      }
+    }
     const block = this.turn?.block ? this.items.get(this.turn.block) : null
     if (block?.kind === 'assistant' || block?.kind === 'reasoning') this.items.put({ ...block, streaming: false }, at)
     if (this.turn) this.turn.block = null
@@ -1403,6 +1544,10 @@ export class AcpDriver implements ChatDriver {
     const scope = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
     if (!this.turn || (scope && scope !== this.session && !this.subagents.has(scope))) {
       this.owed.set(id, result(frame.id, frame.method === FORM ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } })); return
+    }
+    if (!scope || scope === this.session) {
+      const req = this.ensureTurnRequest()
+      if (req) req.hadToolCall = true
     }
     const requests = this.dialect.requests
     if (frame.method === 'session/request_permission') {
@@ -1560,6 +1705,13 @@ export class AcpDriver implements ChatDriver {
       const piece = peel(item.text)
       if (!piece) continue
       this.items.put({ ...item, text: piece.rest, streaming: false }, at)
+      if (turn.currentRequest) {
+        if (!piece.rest.trim() && !turn.currentRequest.hadToolCall) {
+          turn.currentRequest.firstTextAt = null
+          turn.currentRequest.streamEndedAt = null
+        }
+        turn.currentRequest.outputTokens = null
+      }
       break
     }
     return found
@@ -1592,15 +1744,20 @@ export class AcpDriver implements ChatDriver {
     }
   }
 
-  private finish(state: ChatTurnState, error: string | null, at: number, used: Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> = {}): void {
+  private finish(state: ChatTurnState, error: string | null, at: number, used: Pick<Extract<ChatItem, { kind: 'turn' }>, 'usage' | 'metering'> = {}, rawResult?: unknown): void {
     const turn = this.turn
     if (!turn) return
+    if (rawResult !== undefined) this.attributeSegmentTokens(rawResult)
+    else this.closeTurnRequest()
+    const requests = turn.requests.length ? turn.requests.map(finalizeRequestDraft) : undefined
     this.lastTurnState = state
     if (state !== 'completed') this.execution = null
     this.cancelPending(at)
     for (const item of this.items.list()) if ((item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming) this.items.put({ ...item, streaming: false }, at)
     this.items.settleTools(state === 'failed' ? 'failed' : 'interrupted', at)
-    this.items.put({ id: `turn:${turn.ref}`, kind: 'turn', state, error, durationMs: at - turn.began, ...used }, at)
+    const id = `turn:${turn.ref}`
+    this.items.put({ id, kind: 'turn', state, error, durationMs: at - turn.began, ...used }, at)
+    if (requests) this.turnRequests.push({ turn: id, requests })
     const limit = state === 'failed' && error ? this.dialect.usageLimit?.(error) ?? null : null
     if (limit) this.items.usageLimit(`turn:${turn.ref}`, { message: error, resetsAt: limit.resetsAt }, at)
     if (turn.text) this.messages.push({ role: 'assistant', text: turn.text, eventKey: `chat:${turn.ref}:assistant`, complete: state === 'completed' })

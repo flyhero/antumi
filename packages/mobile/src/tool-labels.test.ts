@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, type ChatItem } from '@antumi/protocol'
-import { readableNotice, turnText, usageLimitText, workedFor } from './chat-text'
+import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, agentDescriptor, shouldShowTurnPerformance, type ChatItem } from '@antumi/protocol'
+import { readableNotice, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from './chat-text'
 import { fill, strings } from './i18n'
-import { runSummary, toolLabel } from './tool-labels'
+import { runSummary, toolDetail, toolLabel } from './tool-labels'
 
 // In whichever language the test machine runs: the words come from strings, the logic is checked.
 
@@ -60,5 +60,74 @@ describe('the chat’s own lines', () => {
   it('reads Claude’s epoch reset time as a clock time', () => {
     expect(readableNotice('Claude AI usage limit reached|1700000000')).not.toContain('1700000000')
     expect(readableNotice('plain words')).toBe('plain words')
+  })
+
+  it('formats TTFB and TPS per agent capability and hides metrics when requests are absent or unsupported', () => {
+    const claudeCap = agentDescriptor('claude').capabilities.turnMetrics
+    const codexCap = agentDescriptor('codex').capabilities.turnMetrics
+    const cursorCap = agentDescriptor('cursor').capabilities.turnMetrics
+
+    const legacy = turn({ durationMs: 3000 })
+    expect(shouldShowTurnPerformance(legacy, claudeCap)).toBe(false)
+    expect(turnPerformanceText(legacy, claudeCap)).toBe('')
+    expect(turnRequestLines(legacy, claudeCap)).toEqual([])
+    expect(turnMetricValues(legacy, claudeCap)).toEqual([])
+
+    const cursorTurn = turn({
+      durationMs: 2000,
+      requests: [{ startedAt: null, firstTextAt: 1000, streamEndedAt: 2000, outputTokens: null }]
+    })
+    expect(shouldShowTurnPerformance(cursorTurn, cursorCap)).toBe(false)
+    expect(turnPerformanceText(cursorTurn, cursorCap)).toBe('')
+    expect(turnRequestLines(cursorTurn, cursorCap)).toEqual([])
+
+    const codexMulti = turn({
+      durationMs: 6000,
+      requests: [
+        { startedAt: null, firstTextAt: null, streamEndedAt: null, outputTokens: null },
+        { startedAt: null, firstTextAt: 3650, streamEndedAt: 4650, outputTokens: 84 }
+      ]
+    })
+    expect(turnPerformanceText(codexMulti, codexCap)).toBe(fill(strings.turnTps, { value: '84.0 tokens/s' }))
+    expect(turnMetricValues(codexMulti, codexCap)).toEqual([{ metric: 'tps', value: '84.0 tokens/s' }])
+    expect(turnRequestLines(codexMulti, codexCap)).toEqual([
+      `${fill(strings.turnRequestItem, { index: 1 })} · ${fill(strings.turnTps, { value: strings.noMetricData })}`,
+      `${fill(strings.turnRequestItem, { index: 2 })} · ${fill(strings.turnTps, { value: '84.0 tokens/s' })}`
+    ])
+
+    const claudeMulti = turn({
+      durationMs: 6000,
+      requests: [
+        { startedAt: 1000, firstTextAt: null, streamEndedAt: null, outputTokens: null },
+        { startedAt: 3000, firstTextAt: 3650, streamEndedAt: 4650, outputTokens: 84 }
+      ]
+    })
+    expect(turnPerformanceText(claudeMulti, claudeCap)).toBe([
+      fill(strings.turnTtfb, { value: '650 ms' }),
+      fill(strings.turnTps, { value: '84.0 tokens/s' })
+    ].join(' · '))
+    expect(turnMetricValues(claudeMulti, claudeCap)).toEqual([{ metric: 'ttfb', value: '650 ms' }, { metric: 'tps', value: '84.0 tokens/s' }])
+    expect(turnRequestLines(claudeMulti, claudeCap)).toEqual([
+      `${fill(strings.turnRequestItem, { index: 1 })} · ${fill(strings.turnTtfb, { value: strings.noMetricData })} · ${fill(strings.turnTps, { value: strings.noMetricData })}`,
+      `${fill(strings.turnRequestItem, { index: 2 })} · ${fill(strings.turnTtfb, { value: '650 ms' })} · ${fill(strings.turnTps, { value: '84.0 tokens/s' })}`
+    ])
+  })
+})
+
+describe('what a call was given', () => {
+  const id = 'fb17b355-1111-4111-8111-111111111111'
+  const agents = [{ id, name: '审阅员' }]
+  const dispatch = `mcp__antumi__${AGENT_CALL_TOOLS.dispatch}`
+
+  it('names the agent a delegation went to as it is saved, whole or cut off, else by its id', () => {
+    expect(toolDetail({ name: dispatch, title: id, description: null }, agents)).toBe('审阅员')
+    expect(toolDetail({ name: dispatch, title: 'fb17b355-…', description: null }, agents)).toBe('审阅员')
+    expect(toolDetail({ name: dispatch, title: id, description: null }, [])).toBe(id)
+    expect(toolDetail({ name: dispatch, title: id, description: null }, null)).toBe(id)
+    expect(toolDetail({ name: dispatch, title: 'ignored', description: 'review' }, agents)).toBe('review')
+  })
+
+  it('leaves other calls as they are', () => {
+    expect(toolDetail({ name: 'Bash', title: id, description: null }, agents)).toBe(id)
   })
 })

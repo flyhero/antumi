@@ -99,4 +99,10 @@ describe('usagePresentable', () => {
     expect(usagePresentable(usage([]))).toBe(false)
     expect(usagePresentable(usage([window(10)], { status: 'signed-out' }))).toBe(false)
   })
+
+  it('judges a provider plan reading as an agent reading', () => {
+    const plan = { status: 'ok' as const, windows: [window(100)], plan: null, error: null, updatedAt: NOW }
+    expect(usagePresentable(plan)).toBe(true)
+    expect(quotaVerdict(plan, NOW).state).toBe('exhausted')
+  })
 })

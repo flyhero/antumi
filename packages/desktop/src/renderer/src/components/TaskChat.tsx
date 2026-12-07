@@ -5,7 +5,10 @@ import { useHelperSupported } from '../helper-conversations'
 import { useEffect, useMemo, useState } from 'react'
 import { checkChatResume, shortTaskId, type AgentKind, type Squad, type Task } from '@antumi/protocol'
 import { usePlans, type PlanItem } from '../chat-state'
-import { loadConversation, perform, setTaskStarting, showBrowserPanel, showInspectorFile, showTaskChanges, showTaskPlan, useChatOptionsSupported, useCore, useWireLogShown } from '../core-store'
+import { loadConversation, perform, setTaskStarting, showBrowserPanel, showInspectorFile, showTaskChanges, showTaskPlan, showTaskRules, useChatOptionsSupported, useCodingRulesEnabled, useConversationRuleSnapshots, useCore, useWireLogShown } from '../core-store'
+import { performStart } from '../start-report'
+import { summarizeConversationRules } from '../coding-rules-presentation'
+import { ChatRulesChip } from './ChatRulesChip'
 import { insideProjects, locateInspectorFile } from '../inspector-file'
 import { agentLabel, reasonText, STATUS_LABEL } from '../labels'
 import { waitingOn } from '../task-waiting'
@@ -64,12 +67,12 @@ function taskSurface(task: Task, dependencies: readonly Task[], planOnly: boolea
       if (!stopped && task.status === 'running') return true
       if (stopped && task.agent && !await confirmQuota(task.agent)) return false
       const allowBypass = bypassable ? { allowBypass: true } : {}
-      return Boolean(await perform((rpc) => rpc.call('tasks.resumeChat', { id: task.id, ...allowBypass })))
+      return Boolean(await performStart(() => useCore.getState().tasks[task.id]?.conversationId, (rpc) => rpc.call('tasks.resumeChat', { id: task.id, ...allowBypass })))
     },
     sendBlocker: blocker && reasonText(blocker, blocker),
     handoffPlan: !task.squadId && useCore.getState().rpc?.features.includes('squads') ? (item) => useCore.setState({ taskLaunchId: task.id, squadPlan: { stageId: item.stageId, requestId: item.requestId } }) : undefined,
     // The squad's own leader planned it: approving starts the squad on the plan, in the mode picked
-    // when planning began, the leader going on from there.
+    // when planning began (none where each developer has its own), the leader going on from there.
     squadStart: squad && task.status === 'pending' && planOnly && dependencies.every((dependency) => dependency.status === 'done')
       ? {
           name: squad.name,
@@ -78,7 +81,7 @@ function taskSurface(task: Task, dependencies: readonly Task[], planOnly: boolea
             setTaskStarting(task.id, true)
             try {
               const started = await perform((rpc) => rpc.call('squads.start', {
-                id: task.id, squadId: squad.id, permissionMode: task.launch.permissionMode ?? 'ask', allowBypass: true,
+                id: task.id, squadId: squad.id, ...(task.launch.permissionMode ? { permissionMode: task.launch.permissionMode } : {}), allowBypass: true,
                 plan: { stageId: item.stageId, requestId: item.requestId }
               }))
               if (started) showSquadRun(task.id)
@@ -120,6 +123,9 @@ export function TaskChat({ taskId }: { taskId: string }) {
   const plans = usePlans(conversationId ?? '')
   const wire = useWireLogShown() && conversationId !== null
   const todosShown = useTodosShown() && conversationId !== null
+  const codingRulesEnabled = useCodingRulesEnabled() && conversationId !== null
+  const ruleSnapshots = useConversationRuleSnapshots(codingRulesEnabled ? conversationId : null)
+  const rulesVisible = codingRulesEnabled && summarizeConversationRules(ruleSnapshots, Boolean(conversation?.codingRulesDisabled)).visible
   const handoff = useTaskHandoff(task)
   const sourceUpdates = useSourceUpdateSummary(task?.source ? { kind: 'task', id: taskId } : null)
   const { open: openHandoff } = handoff
@@ -149,7 +155,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
     return null
   }
   const worktree = task.repos.some((repo) => repo.worktreePath !== null)
-  const showInspector = inspectorOpen && (delegationSupported || helperSupported || worktree || runs.length > 0 || plans.length > 0 || wire || todosShown || sourceUpdates)
+  const showInspector = inspectorOpen && (delegationSupported || helperSupported || worktree || runs.length > 0 || plans.length > 0 || wire || todosShown || sourceUpdates || rulesVisible)
 
   return (
     <section className="detail terminal-view" aria-label={t('TaskChat.chat', { value1: task.title })}>
@@ -166,6 +172,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
             </span>
           )}
           <BranchStatus target={{ kind: 'task', id: task.id }} updatedAt={task.updatedAt} />
+          {conversation && <ChatRulesChip conversation={conversation} onOpen={showTaskRules} />}
           <span className="status-pill" data-status={task.status}>
             {STATUS_LABEL[task.status]}
           </span>

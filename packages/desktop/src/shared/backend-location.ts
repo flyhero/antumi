@@ -84,6 +84,18 @@ export const SshBackendProblem = z.discriminatedUnion('kind', [
 ])
 export type SshBackendProblem = z.infer<typeof SshBackendProblem>
 
+const SshStartupStage = z.enum(['probe', 'node', 'managed-node', 'local-node', 'send-node', 'backend', 'install', 'core', 'tunnel', 'connect'])
+export type SshStartupStage = z.infer<typeof SshStartupStage>
+const SshStartupStep = z.object({ stage: SshStartupStage, at: z.number() })
+
+export const SshStartupProgress = z.object({
+  host: z.string(),
+  steps: z.tuple([SshStartupStep]).rest(SshStartupStep),
+  failure: z.object({ problem: SshBackendProblem, at: z.number(), fellBack: z.boolean() }).nullable(),
+  tunnelError: z.string().nullable()
+})
+export type SshStartupProgress = z.infer<typeof SshStartupProgress>
+
 export type BackendProblem = WslBackendProblem | SshBackendProblem
 
 // Where a backend runs that is not on this machine.

@@ -7,9 +7,10 @@ import { z } from 'zod'
 import { AgentKind, BookmarkFields, type AgentPreviewRef, type PluginPageFiles } from '@antumi/protocol'
 import type { ActionableTarget, Notice } from './attention'
 import { ShortcutAction, type ShortcutSettings } from '../../shared/keyboard-shortcuts'
-import { BackendAccess, BackendLocationState, SavedSshServer, type BackendLocation, type SaveBackendServer } from '../../shared/backend-location'
+import { BackendAccess, BackendLocationState, SavedSshServer, SshStartupProgress, type BackendLocation, type SaveBackendServer } from '../../shared/backend-location'
 import { askServerFolder } from './server-folder-dialog'
 import type { PanelBrowserContext, PanelCommand, PanelDockPayload, PanelHandoff, PanelKind } from '../../shared/panel-window'
+import { NativeRuleTrashResult, type NativeRuleTrashRequest } from '../../shared/native-rule-trash'
 
 // What the Electron preload exposes; absent when the UI runs in a plain browser.
 declare global {
@@ -67,6 +68,7 @@ declare global {
       // Absent from a main older than the renderer.
       revealFile?(candidates: string[]): Promise<unknown>
       openFile?(path: string): Promise<unknown>
+      trashNativeRuleFile?(request: unknown): Promise<unknown>
       pathForFile?(file: File): string
       openWithApps?(): Promise<unknown>
       openWith?(path: string, app: string): Promise<unknown>
@@ -124,6 +126,8 @@ declare global {
       // Where the backend runs (main's app-backend.ts); setting it restarts the app. Absent from a
       // main older than the renderer.
       backendLocation?(): Promise<unknown>
+      sshStartup?(): Promise<unknown>
+      onSshStartup?(listener: (progress: unknown) => void): () => void
       backendAccess?(): Promise<unknown>
       localPathForFile?(file: File): string
       putDropped?(path: string): Promise<unknown>
@@ -174,6 +178,27 @@ export async function backendLocation(): Promise<BackendLocationState | null> {
   const found = await window.antumi?.backendLocation?.().catch(() => null)
   const parsed = BackendLocationState.safeParse(found)
   return parsed.success ? parsed.data : null
+}
+
+export function watchSshStartup(listener: (progress: SshStartupProgress) => void): () => void {
+  let live = true
+  let received = false
+  const accept = (value: unknown) => {
+    const parsed = SshStartupProgress.safeParse(value)
+    if (parsed.success) listener(parsed.data)
+  }
+  const stop = window.antumi?.onSshStartup?.((progress) => {
+    received = true
+    accept(progress)
+  })
+  // A pushed update can arrive while the initial snapshot is in flight.
+  void window.antumi?.sshStartup?.().then((progress) => {
+    if (live && !received) accept(progress)
+  }).catch(() => {})
+  return () => {
+    live = false
+    stop?.()
+  }
 }
 
 // This machine, and its files reached by path, where main does not say otherwise (outside Electron).
@@ -245,6 +270,20 @@ export function canRevealFile(): boolean {
 
 export function canOpenFile(): boolean {
   return window.antumi?.openFile !== undefined
+}
+
+// Trashing a native rule file uses the local OS Recycle Bin / Trash, so it is offered only when
+// core runs on this machine rather than over WSL or SSH.
+export function canTrashNativeRuleFile(): boolean {
+  return window.antumi?.trashNativeRuleFile !== undefined && knownAccess.where === null
+}
+
+export async function trashNativeRuleFile(request: NativeRuleTrashRequest): Promise<NativeRuleTrashResult> {
+  const trash = window.antumi?.trashNativeRuleFile
+  if (!trash) return { ok: false, reason: 'trash-failed' }
+  const answer = await trash(request).catch(() => null)
+  const parsed = NativeRuleTrashResult.safeParse(answer)
+  return parsed.success ? parsed.data : { ok: false, reason: 'trash-failed' }
 }
 
 export function canPathFiles(): boolean {

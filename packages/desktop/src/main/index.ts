@@ -42,6 +42,7 @@ import { VISUALIZATION_SCHEME } from '../shared/visualization-policy'
 import { previewHtml } from './preview-html'
 import { VoiceApiKeySaveRequest, VoiceApiPreset, VoiceDownloadRequest, VoiceQuotaQueryRequest, VoiceTestApiRequest, VoiceTranscribeRequest } from '../shared/voice'
 import { VoiceService, isMainVoicePermissionAllowed } from './voice/voice-service'
+import { trashNativeRuleFile } from './native-rule-trash'
 
 // The built-in browser: its tabs live here, in main, so a window closing or its renderer going
 // never touches a page an agent is on. The slot puts the one on show into the window that asked.
@@ -61,6 +62,11 @@ const backend = new AppBackend({
   platform: process.platform,
   resources: process.resourcesPath,
   nodeCache: join(app.getPath('userData'), 'linux-node'),
+  onSshStartup: (progress) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('antumi:ssh-startup', progress)
+    }
+  },
   // From source: pack-linux-backend's output, to try a backend in WSL or on a server.
   ...(process.env.ANTUMI_LINUX_BACKEND ? { linuxBackendFolder: process.env.ANTUMI_LINUX_BACKEND } : {}),
   ...(process.env.ANTUMI_SSH_CONFIG ? { sshConfig: process.env.ANTUMI_SSH_CONFIG } : {})
@@ -692,6 +698,7 @@ ipcMain.handle('antumi:core-endpoint', () => {
 // Where the backend runs, and the choice of it for the next start: the app talks to one backend
 // for as long as it runs, so a new choice restarts it.
 ipcMain.handle('antumi:backend-location', () => backend.state())
+ipcMain.handle('antumi:ssh-startup', () => backend.sshStartup())
 // Where the backend runs and whether its files are reached here, without listing WSL distros:
 // asked as each window opens, and each time a folder is picked.
 ipcMain.handle('antumi:backend-access', async () => {
@@ -890,6 +897,19 @@ ipcMain.handle('antumi:open-file', async (_event, named: unknown) => {
   } catch {
     return uiText(`Cannot open file: ${file}`, `无法打开文件：${file}`)
   }
+})
+
+// Moves a core-verified native agent rule file to the local OS Recycle Bin / Trash on explicit user
+// request from Settings -> Coding Rules. Refuses subframes, remote/WSL backends, and arbitrary paths.
+ipcMain.handle('antumi:trash-native-rule-file', (event, payload: unknown) => {
+  if (!fromMain(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+    return { ok: false, reason: 'invalid-sender' }
+  }
+  return trashNativeRuleFile(payload, {
+    isLocalBackend: () => backend.access().where === null,
+    getCoreEndpoint: () => backend.coreEndpoint(),
+    trashItem: (filePath) => shell.trashItem(filePath)
+  })
 })
 
 // The editors and terminals installed here, looked for once a run: apps come and go rarely, and a

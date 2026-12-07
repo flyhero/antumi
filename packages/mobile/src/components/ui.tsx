@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ActivityIndicator, Image, Pressable, RefreshControl, StyleSheet, Text, View, type ImageSourcePropType, type StyleProp, type ViewStyle } from 'react-native'
+import { ActivityIndicator, Image, Linking, Platform, Pressable, RefreshControl, StyleSheet, Text, View, type ImageSourcePropType, type StyleProp, type ViewStyle } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as Haptics from 'expo-haptics'
@@ -310,6 +310,18 @@ export function StatusPill({ label, tone }: { label: string; tone: 'waiting' | '
   )
 }
 
+// iOS silently blocks the local network until it is allowed, so offer the one setting that fixes it.
+export function NetworkPermissionHelp({ wide = false }: { wide?: boolean }) {
+  const theme = useTheme()
+  if (Platform.OS !== 'ios') return null
+  return (
+    <>
+      <Text style={[type.caption, { color: theme.textMuted }]}>{t('networkPermissionHint')}</Text>
+      <Button label={t('openSystemSettings')} onPress={() => void Linking.openSettings()} style={wide ? undefined : styles.bannerButton} wide={wide} />
+    </>
+  )
+}
+
 // Where the link to the computer stands, when it is not simply up.
 function LinkBanner({ inset = false }: { inset?: boolean }) {
   const theme = useTheme()
@@ -328,6 +340,7 @@ function LinkBanner({ inset = false }: { inset?: boolean }) {
       {status === 'offline' ? (
         <>
           <Text style={[type.caption, { color: theme.textMuted }]}>{t('offlineHint')}</Text>
+          <NetworkPermissionHelp />
           <Button label={t('retry')} onPress={() => void connect(computer.key)} style={styles.bannerButton} />
         </>
       ) : status === 'disconnected' ? <Button label={t('reconnect')} onPress={() => void connect(computer.key)} style={styles.bannerButton} />

@@ -2,7 +2,7 @@ import type { SpawnOptions } from 'node:child_process'
 import { join } from 'node:path'
 import { compareVersions, type CoreEndpoint } from '@antumi/protocol'
 import { antumiPaths, readCoreEndpoint } from '@antumi/protocol/node'
-import type { BackendAccess, BackendLocation, BackendLocationState, BackendProblem, SaveBackendServer, SavedSshServer } from '../shared/backend-location'
+import type { BackendAccess, BackendLocation, BackendLocationState, BackendProblem, SaveBackendServer, SavedSshServer, SshStartupProgress, SshStartupStage } from '../shared/backend-location'
 import { ensureBackend, replaceOldDaemon, restoreCore } from './backend'
 import { readBackendLocation, writeBackendLocation } from './backend-location'
 import { readSavedServers, SAVED_SERVER_LIMIT, writeSavedServers } from './backend-servers'
@@ -38,6 +38,7 @@ export type AppBackendOptions = {
   sshConfig?: string
   // Where Node archives fetched for a machine that cannot download them itself are kept.
   nodeCache: string
+  onSshStartup?: (progress: SshStartupProgress) => void
 }
 
 
@@ -53,6 +54,7 @@ export class AppBackend {
   private started: Promise<void> | null = null
   private restoring: Promise<void> | null = null
   private restoreChecked = 0
+  private sshProgress: SshStartupProgress | null = null
 
   constructor(private readonly options: AppBackendOptions) {}
 
@@ -102,7 +104,21 @@ export class AppBackend {
           archive: (arch) => this.linuxArchive(arch),
           host,
           fetchNode: fetchNodeInto(this.options.nodeCache),
-          allowSharedStorage: chosen.allowSharedStorage === true
+          allowSharedStorage: chosen.allowSharedStorage === true,
+          report: (stage) => this.reportSshStage(chosen.host, stage),
+          reportProblem: (problem) => {
+            if (this.sshProgress) this.publishSshStartup({
+              ...this.sshProgress,
+              failure: { problem, at: Date.now(), fellBack: this.session === null }
+            })
+          },
+          reportTunnelError: (detail) => {
+            const progress = this.sshProgress
+            const stage = progress?.steps.at(-1)?.stage
+            if (progress && (stage === 'tunnel' || stage === 'connect') && detail !== progress.tunnelError) {
+              this.publishSshStartup({ ...progress, tunnelError: detail })
+            }
+          }
         })
       } else {
         return
@@ -118,12 +134,37 @@ export class AppBackend {
     return this.decided
   }
 
+  // Available before decide() finishes, including to a renderer that opened midway through startup.
+  sshStartup(): SshStartupProgress | null {
+    return this.sshProgress
+  }
+
+  private reportSshStage(host: string, stage: SshStartupStage): void {
+    const step = { stage, at: Date.now() }
+    const current = this.sshProgress
+    this.publishSshStartup({
+      host,
+      steps: stage === 'probe' || !current ? [step] : [...current.steps, step],
+      failure: null,
+      tunnelError: null
+    })
+  }
+
+  private publishSshStartup(progress: SshStartupProgress): void {
+    this.sshProgress = progress
+    this.options.onSshStartup?.(progress)
+  }
+
   // Re-read on every call: core rewrites its endpoint with a new port/token on restart. Nothing
   // until it is known which backend this is: the renderer must not find this machine's core while
   // the chosen one is still starting.
   async coreEndpoint(): Promise<CoreEndpoint | null> {
     await this.decide()
-    return this.session ? this.session.endpoint() : readCoreEndpoint()
+    if (!this.session) return readCoreEndpoint()
+    const endpoint = await this.session.endpoint()
+    const progress = this.sshProgress
+    if (endpoint && progress?.steps.at(-1)?.stage === 'tunnel') this.reportSshStage(progress.host, 'connect')
+    return endpoint
   }
 
   // Asked while a window looks for core, which it does only without one: brings back this machine's

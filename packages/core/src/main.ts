@@ -822,6 +822,10 @@ const environment = new EnvironmentService({
   authentication,
   changed: (environment) => server?.broadcast('system.environmentChanged', { environment })
 })
+conversations.setAgentCli((agent) => {
+  const check = environment.current()?.checks.find((entry) => entry.tool === agent)
+  return check ? { path: check.path, version: check.version } : null
+})
 
 const cliMaintenance = new AgentCliMaintenance(paths.database, {
   environment, daemon, terminals,

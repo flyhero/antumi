@@ -4179,6 +4179,98 @@ div.inspector-empty > p { margin: 0 0 8px; }
   background: var(--danger);
 }
 
+.ssh-connection-anchor {
+  min-width: 0;
+  max-width: min(280px, 42vw);
+}
+
+.ssh-connection {
+  height: 24px;
+  max-width: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ssh-connection:hover,
+.ssh-connection[aria-expanded='true'] {
+  background: var(--fill);
+}
+
+.ssh-connection[data-state='connecting'] {
+  color: var(--warning-text);
+}
+
+.ssh-connection-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssh-connection-anchor .menu {
+  width: min(360px, calc(100vw - 16px));
+  min-width: 0;
+  max-height: calc(100dvh - 40px);
+  overflow: auto;
+  white-space: normal;
+}
+
+.ssh-connection-details {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.ssh-connection-details p,
+.ssh-connection-steps {
+  margin: 0;
+}
+
+.ssh-connection-steps {
+  list-style: none;
+  padding: 0;
+}
+
+.ssh-connection-steps li {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  color: var(--text-muted);
+}
+
+.ssh-connection-steps li[aria-current='step'] {
+  color: var(--text);
+}
+
+.ssh-connection-steps li[aria-current='step'] .connection-dot {
+  background: var(--warning);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.ssh-connection-steps li[data-failed='true'] {
+  color: var(--danger);
+}
+
+.ssh-connection-steps svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ssh-connection :is(.connection-dot, .ssh-connection-time) {
+  flex-shrink: 0;
+}
+
+.ssh-connection-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 @keyframes pulse {
   50% {
     opacity: 0.35;
@@ -5882,6 +5974,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .task-launch-field { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 12px; }
 .task-launch-field > span { color: var(--text-muted); }
 .task-launch-field .input { width: 100%; min-width: 0; }
+.squad-launch-modes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
 .task-launch-description { margin: 0; font-size: 12px; line-height: 1.5; }
 .task-launch-dialog .modal-close svg { width: 16px; height: 16px; }
 
@@ -8204,7 +8297,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-divider::before,
 .chat-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .chat-notice[data-level='error'] { color: var(--danger); }
-.chat-initial-error { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.chat-initial-error { display: flex; flex-direction: column; gap: 6px; }
+/* Two lines at most: the whole error is in its tooltip and in the copied report. */
+.chat-initial-error-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.chat-initial-error-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .chat-initial-error .button { flex-shrink: 0; }
 
 /* While the chat is read: rows in the shape of messages and replies. */

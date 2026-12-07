@@ -72,6 +72,8 @@ export const MESSAGES = {
   "ContactAuthor.copyFailed": {"zh": "复制失败，请展开问题信息后手动复制。", "en": "Could not copy. Expand the problem details and copy them manually."},
   "ContactAuthor.crashed": {"zh": "界面遇到了异常，可以重新加载，或联系作者帮忙。", "en": "The interface encountered an error. Reload it or contact the author for help."},
   "ContactAuthor.reload": {"zh": "重新加载", "en": "Reload"},
+  "StartReport.copy": {"zh": "复制详细日志", "en": "Copy detailed log"},
+  "StartReport.hint": {"zh": "复制这次启动失败的诊断信息（已隐藏密钥和个人路径），可以贴到问题反馈里。", "en": "Copy diagnostics for this failed start, with keys and personal paths hidden, to paste into a bug report."},
   "AgentPermissions.modeUnset": {"zh": "不指定", "en": "Not set"},
   "AgentPermissions.memoryDirect": {"zh": "直接生效", "en": "Take effect at once"},
   "AgentPermissions.bypassAnswered": {"zh": "它没有自己的全部放行模式：用「{mode}」运行，还要问的由 Antumi 替你同意", "en": "It has no such mode of its own: it runs in “{mode}”, and Antumi approves what it still asks"},
@@ -3441,6 +3443,10 @@ export const MESSAGES = {
   "ChatMessageList.yourSentMessages": {
     "zh": "你发过的消息",
     "en": "Your sent messages"
+  },
+  "ChatOptionsBar.defaultEffort": {
+    "zh": "默认",
+    "en": "Default"
   },
   "ChatOptionsBar.none": {
     "zh": "无",
@@ -10025,6 +10031,7 @@ export const MESSAGES = {
     "en": "Read-only member {name} uses {agent}, which does not support read-only mode. Change the agent or switch the member to development and testing in team settings."
   },
   "SquadLaunchDialog.editSquad": { "zh": "去修改团队", "en": "Edit team" },
+  "SquadLaunchDialog.memberMode": { "zh": "{name} {mode}", "en": "{name}: {mode}" },
   "SquadLaunchDialog.startDirectly": {
     "zh": "直接开始",
     "en": "Start directly"
@@ -10294,6 +10301,12 @@ export const MESSAGES = {
     "zh": "能力{value1}",
     "en": "Capability{value1}"
   },
+  "Squads.permissionMode": {
+    "zh": "开发权限{value1}",
+    "en": "Development permissions{value1}"
+  },
+  "Squads.followsAgent": { "zh": "跟随智能体（{mode}）", "en": "Follows the agent ({mode})" },
+  "ChatOptionsBar.squadMemberModeThisRun": { "zh": "只在这次团队运行里生效，不改团队设置", "en": "For this team run only; the team's settings stay as they are" },
   "Squads.capability_1905": {
     "zh": "能力",
     "en": "Capability"
@@ -14974,6 +14987,22 @@ export const MESSAGES = {
   "ServerFolder.hidden": {"zh": "显示隐藏项", "en": "Show hidden items"},
   "ServerFolder.choose": {"zh": "选择此文件夹", "en": "Choose this folder"},
   "ServerFolder.chooseFile": {"zh": "选择", "en": "Choose"},
+  "SshConnection.title": {"zh": "SSH 连接详情 · {host}", "en": "SSH connection details · {host}"},
+  "SshConnection.probe": {"zh": "正在通过 SSH 检查服务器", "en": "Checking server over SSH"},
+  "SshConnection.node": {"zh": "正在检查远程 Node.js", "en": "Checking remote Node.js"},
+  "SshConnection.managedNode": {"zh": "正在服务器上准备 Node.js", "en": "Preparing Node.js on the server"},
+  "SshConnection.localNode": {"zh": "正在本机准备 Node.js 安装包", "en": "Preparing the Node.js archive locally"},
+  "SshConnection.sendNode": {"zh": "正在上传并安装 Node.js", "en": "Uploading and installing Node.js"},
+  "SshConnection.backend": {"zh": "正在检查远程后端", "en": "Checking remote backend"},
+  "SshConnection.install": {"zh": "正在上传并安装远程后端", "en": "Uploading and installing remote backend"},
+  "SshConnection.core": {"zh": "正在等待远程 Core 就绪", "en": "Waiting for remote Core"},
+  "SshConnection.tunnel": {"zh": "正在建立 SSH 隧道", "en": "Opening SSH tunnel"},
+  "SshConnection.connect": {"zh": "正在连接远程 Core", "en": "Connecting to remote Core"},
+  "SshConnection.reconnecting": {"zh": "正在重新连接远程 Core", "en": "Reconnecting to remote Core"},
+  "SshConnection.failed": {"zh": "SSH 后端连接失败", "en": "SSH backend connection failed"},
+  "SshConnection.fellBack": {"zh": "SSH 连接失败 · 已切回本机", "en": "SSH connection failed · Using local backend"},
+  "SshConnection.localTasks": {"zh": "当前显示本机的任务和会话。", "en": "Showing this machine’s tasks and conversations."},
+  "SshConnection.elapsed": {"zh": "{seconds} 秒", "en": "{seconds} s"},
   "BackendLocation.title": {"zh": "运行位置", "en": "Runtime location"},
   "BackendLocation.description": {"zh": "切换位置后，Antumi 会重启，并显示所选环境中的项目、任务和会话。", "en": "When you switch locations, Antumi restarts and shows the projects, tasks, and conversations in the selected environment."},
   "BackendLocation.choose": {"zh": "切换位置", "en": "Switch location"},

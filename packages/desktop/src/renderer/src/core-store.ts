@@ -1210,6 +1210,12 @@ export function useDiscussionMemberModesSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussion-member-modes') ?? false)
 }
 
+// Whether each develop member of a team has its own permission mode (SquadMember.permissionMode);
+// an older core drops it on save and starts the team in one mode its developers share.
+export function useSquadMemberModesSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('squad-member-modes') ?? false)
+}
+
 // Whether core writes a commit message with the target's agent (git.commitMessage).
 export function useCommitMessageSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('commit-message') ?? false)

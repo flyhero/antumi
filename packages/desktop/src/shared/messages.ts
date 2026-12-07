@@ -1954,6 +1954,58 @@ export const MESSAGES = {
     "zh": "Agent 这一轮做完了",
     "en": "Agent finished this turn"
   },
+  "WatchedNotifications.needsAttention": {
+    "zh": "「{name}」需要你的授权或回答",
+    "en": "“{name}” needs your approval or answer"
+  },
+  "WatchedNotifications.finishedAsking": {
+    "zh": "「{name}」完成了这一轮，并且有问题",
+    "en": "“{name}” finished this turn and has a question"
+  },
+  "WatchedNotifications.finished": {
+    "zh": "「{name}」完成了这一轮",
+    "en": "“{name}” finished this turn"
+  },
+  "WatchedNotifications.exited": {
+    "zh": "「{name}」的智能体意外退出（代码 {code}）",
+    "en": "“{name}” exited unexpectedly (code {code})"
+  },
+  "WatchedNotifications.unknownCode": {
+    "zh": "未知",
+    "en": "unknown"
+  },
+  "WatchedNotifications.deliveredForReview": {
+    "zh": "「{name}」已交付，等待验收",
+    "en": "“{name}” was delivered for review"
+  },
+  "WatchedNotifications.failure": {
+    "zh": "「{name}」{what}{why}",
+    "en": "“{name}”{what}{why}"
+  },
+  "WatchedNotifications.memberFailed": {
+    "zh": "团队成员工作失败",
+    "en": "a team member’s work failed"
+  },
+  "WatchedNotifications.agentFailed": {
+    "zh": "智能体工作失败",
+    "en": "the agent’s work failed"
+  },
+  "WatchedNotifications.modelUnavailable": {
+    "zh": " · 模型服务不可用",
+    "en": " · model unavailable"
+  },
+  "WatchedNotifications.credentialsInvalid": {
+    "zh": " · 登录失效",
+    "en": " · credentials invalid"
+  },
+  "WatchedNotifications.untitled": {
+    "zh": "未命名",
+    "en": "Untitled"
+  },
+  "WatchedNotifications.clickToSwitch": {
+    "zh": "点击切回并重启 Antumi",
+    "en": "Click to switch back and restart Antumi"
+  },
   "browserActivity.openingPage": {
     "zh": "正在打开页面…",
     "en": "Opening page…"

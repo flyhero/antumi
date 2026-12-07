@@ -10,6 +10,7 @@ import { UpdateBanner } from '../components/update-banner'
 import { Button, EmptyState, IconButton, ListGroup, ListRow, Muted, Screen, SectionLabel } from '../components/ui'
 import { ago, t } from '../i18n'
 import { push } from '../navigation'
+import { quotaProviders } from '../quota-text'
 import { connect, forget, renameComputer, useSession } from '../session'
 import { computerLabel, type Computer } from '../storage'
 import { radius, space, type, useTheme } from '../theme'
@@ -29,7 +30,7 @@ export function ComputersScreen() {
   const current = useSession((s) => s.current)
   const status = useSession((s) => s.status)
   const usage = useSession((s) => s.usage)
-  const providers = useSession((s) => s.providers).filter((provider) => provider.newApiThreshold != null)
+  const providers = quotaProviders(useSession((s) => s.providers))
   const now = useNow()
   const insets = useSafeAreaInsets()
   const [adding, setAdding] = useState(false)

@@ -193,7 +193,8 @@ const Preferences = z.object({
   conversationSidebarOrder: z.object({
     projects: z.array(z.string()).catch([]),
     rows: z.record(z.string(), z.array(z.string())).catch({}),
-  }).catch({ projects: [], rows: {} }),
+    children: z.record(z.string(), z.array(z.string())).catch({}),
+  }).catch({ projects: [], rows: {}, children: {} }),
   // Compact, a conversation's row is its title alone; the rest is in the details its row shows on hover.
   conversationDensity: z.enum(CONVERSATION_DENSITIES).catch('comfortable'),
   // Which the conversation list shows: conversations, group chats and started tasks, or one kind of them.

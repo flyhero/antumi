@@ -68,7 +68,8 @@ import { forgetDiffCommentDrafts } from './diff-comment-drafts'
 import { EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from './discussion-composer-drafts'
 import { forgetDiscussionPosts, receiveDiscussionPosts } from './discussions'
 import { fileScopeKey, forgetFileTabs, type FileScope } from './file-tabs'
-import { usePreferences } from './preferences'
+import { setPreference, usePreferences } from './preferences'
+import { removeSidebarItem } from './sidebar-order'
 import { closePane, panesAfterSelect, panesBeside, restorePanes, shownPanes, splitPanesOf, type SplitPanes } from './conversation-split'
 import { activeInboxes, inboxKey } from './source-inboxes'
 import { expiredQuestion } from './source-run-stop'
@@ -2212,7 +2213,15 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           if (!initialized) taskChanges.set(task.id, task)
           useCore.setState((s) => ({ tasks: { ...s.tasks, [task.id]: task } }))
         })
+        // A deletion notification is authoritative even when a list failed to load.
+        const forgetSidebarOrder = (id: string) => {
+          if (!full) return
+          const current = usePreferences.getState().conversationSidebarOrder
+          const next = removeSidebarItem(current, id)
+          if (next !== current) setPreference('conversationSidebarOrder', next)
+        }
         rpc.on('tasks.deleted', ({ id }) => {
+          forgetSidebarOrder(id)
           if (!initialized) taskChanges.set(id, null)
           useCore.setState((s) => {
             const { [id]: _removed, ...tasks } = s.tasks
@@ -2232,6 +2241,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           }
         })
         rpc.on('conversations.deleted', ({ id }) => {
+          forgetSidebarOrder(id)
           if (full) forgetDiffCommentDrafts(id)
           forgetFileTabs(fileScopeKey({ conversationId: id, roots: [] }))
           // A column whose conversation went leaves the other on its own, in front where it was.
@@ -2326,6 +2336,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           useCore.setState((s) => ({ discussions: { ...s.discussions, [discussion.id]: discussion } }))
         })
         if (full) rpc.on('discussions.deleted', ({ id }) => {
+          forgetSidebarOrder(id)
           if (!initialized) discussionChanges.set(id, null)
           forgetDiscussionPosts(id)
           saveDiscussionComposerDraft(id, EMPTY_DISCUSSION_DRAFT)

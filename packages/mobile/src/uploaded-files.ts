@@ -20,8 +20,12 @@ export function textWithoutUploadedFiles(text: string, references: readonly Chat
     .filter(([start, end]) => start >= 0 && end <= text.length && start < end)
     .sort((a, b) => b[0] - a[0])
   let shown = text
-  for (const [start, end] of ranges) shown = shown.slice(0, start) + shown.slice(end)
-  return shown.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  for (const [at, end] of ranges) {
+    const before = shown.slice(0, at)
+    const start = before.endsWith('\n\n') ? at - 2 : before.endsWith('\n') ? at - 1 : at
+    shown = shown.slice(0, start) + shown.slice(end)
+  }
+  return shown
 }
 
 // A message's text with the files it carries written after it, as each agent reads a path.

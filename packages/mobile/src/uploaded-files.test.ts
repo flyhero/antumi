@@ -26,6 +26,12 @@ describe('uploaded files in a message', () => {
     expect(textWithoutUploadedFiles(message.text, message.references)).toBe('')
   })
 
+  it('removes only the appended file block, leaving earlier text offsets untouched', () => {
+    const text = '看 @a.ts\n\n文件在这里'
+    const message = appendUploadedFiles(text, [report], 'codex')
+    expect(textWithoutUploadedFiles(message.text, message.references)).toBe(text)
+  })
+
   it('formats the sizes shown beside a file', () => {
     expect([fileSizeLabel(12), fileSizeLabel(2048), fileSizeLabel(3 * 1024 * 1024)]).toEqual(['12 B', '2 KB', '3.0 MB'])
   })

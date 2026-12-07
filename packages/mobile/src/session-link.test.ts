@@ -757,6 +757,27 @@ it('adds a computer over SSH and pairs through the tunnel', async () => {
   expect(session.useSession.getState().computers.find((each) => each.key === computer.key)?.ssh?.endpoint.host).toBe('srv')
 })
 
+it('starts the backend when an SSH reconnect finds no gateway', async () => {
+  await session.boot()
+  const server = {
+    ...computer,
+    ssh: {
+      enabled: true, mode: 'ssh' as const, gatewayPort: 7820,
+      endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'key' as const, keyId: 'k1' } }
+    }
+  }
+  session.useSession.setState({ computers: [server] })
+  sshNative.openSshTunnel.mockResolvedValue({ id: 't1', localPort: 4599 })
+  sshNative.runSshHelper.mockResolvedValue({ stdout: '', stderr: '', code: 0 })
+  transport.mockRejectedValue(new Error('gateway not listening'))
+
+  await session.connect(server.key)
+
+  expect(sshNative.runSshHelper).toHaveBeenCalledWith('t1', 'start', undefined, 90_000)
+  expect(transport).toHaveBeenCalledTimes(2)
+  expect(session.useSession.getState().status).toBe('offline')
+})
+
 describe('phone link ownership', () => {
   describe('offline notice timing', () => {
     it('notices an unresponsive foreground link after turning on offline alerts', async () => {

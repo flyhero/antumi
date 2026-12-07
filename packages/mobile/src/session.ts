@@ -894,7 +894,10 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
         schedule: scheduleLink
       }),
       openTunnel: (config) => openSshTunnel(config, sshPasswords.get(computer.key)),
-      closeTunnel: (opened) => { void closeSshTunnel(opened.id).catch(() => {}) }
+      closeTunnel: (opened) => { void closeSshTunnel(opened.id).catch(() => {}) },
+      // The tunnel survives a reboot of the server; the backend does not. Starting it once the
+      // gateway is down turns the next retry into a connection rather than another wait.
+      startBackend: async (opened) => { await runSshHelper(opened.id, 'start', undefined, 90_000) }
     })
     if (generation !== owner) {
       result.link.close()

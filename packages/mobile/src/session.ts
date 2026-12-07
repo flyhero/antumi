@@ -1560,8 +1560,8 @@ export async function rememberProvider(agent: AgentKind, modelProvider: string |
   await saveSettings(settings)
 }
 
-export async function setOption(id: string, option: ChatOption, value: string): Promise<void> {
-  await call('conversations.setOption', { id, option, value })
+export async function setOption(id: string, option: ChatOption, value: string): Promise<boolean> {
+  return (await call('conversations.setOption', { id, option, value })) !== null
 }
 
 export async function projectFolders(path?: string) {

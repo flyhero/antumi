@@ -10,6 +10,7 @@ import { pop, push, reset, useNavigation } from '../navigation'
 import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
 import { sshAvailable } from '../ssh'
 import { sshSummary } from '../ssh-config'
+import { computerLabel } from '../storage'
 import { quotaNotices, openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
 import { radius, type, useTheme } from '../theme'
 import { checkNow, currentVersion, useUpdate } from '../updates'
@@ -119,7 +120,7 @@ export function SettingsScreen({ app }: { app: boolean }) {
   }
   const unpair = () => {
     if (!computer) return
-    Alert.alert(t('forget'), t('forgetConfirm', { name: computer.name }), [
+    Alert.alert(t('forget'), t('forgetConfirm', { name: computerLabel(computer) }), [
       { text: t('back'), style: 'cancel' },
       { text: t('forget'), style: 'destructive', onPress: () => {
         const route = useNavigation.getState().stack.at(-1)
@@ -183,7 +184,7 @@ export function SettingsScreen({ app }: { app: boolean }) {
       ) : null}
       {computer ? (
         <ListGroup title={t('thisComputer')}>
-          <ListRow leading={<RowIcon icon={Laptop} />} title={computer.name} subtitle={computer.hosts.join(' · ')} chevron={false} />
+          <ListRow leading={<RowIcon icon={Laptop} />} title={computerLabel(computer)} subtitle={computer.hosts.join(' · ')} chevron={false} />
           <ListRow leading={<RowIcon icon={Shield} />} title={t('access')} chevron={false}
             trailing={<Text style={[type.secondary, { color: theme.textMuted }]}>{computer.access === 'operate' ? t('accessOperate') : t('accessView')}</Text>} />
           {sshAvailable ? (

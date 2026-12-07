@@ -10,6 +10,7 @@ import {
   saveSshPassword, sshError, trustSshHostKey, type SshError, type SshKeyInfo
 } from '../ssh'
 import { validateSshConfig, type SshAuth, type SshConfig, type SshEndpoint } from '../ssh-config'
+import { computerLabel } from '../storage'
 import { radius, space, type, useTheme } from '../theme'
 
 export type AuthDraft = {
@@ -261,7 +262,7 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
   }, [keys])
 
   if (!computer) return <Screen title={t('sshConnection')} onBack={() => pop()}><Muted>{t('sshNotFound')}</Muted></Screen>
-  if (!draft) return <Screen title={t('sshConnection')} subtitle={computer.name} onBack={() => pop()}><Muted>{t('connecting')}</Muted></Screen>
+  if (!draft) return <Screen title={t('sshConnection')} subtitle={computerLabel(computer)} onBack={() => pop()}><Muted>{t('connecting')}</Muted></Screen>
 
   const update = (change: Partial<Draft>) => setDraft({ ...draft, ...change })
 
@@ -333,7 +334,7 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
   }
 
   return (
-    <Screen title={t('sshConnection')} subtitle={computer.name} onBack={() => pop()}>
+    <Screen title={t('sshConnection')} subtitle={computerLabel(computer)} onBack={() => pop()}>
       <ListGroup>
         <ListRow leading={<Server size={18} color={theme.text} strokeWidth={1.9} />} title={t('sshEnabled')} chevron={false}
           trailing={<Switch value={draft.enabled} onValueChange={(enabled) => update({ enabled })}

@@ -778,6 +778,17 @@ it('starts the backend when an SSH reconnect finds no gateway', async () => {
   expect(session.useSession.getState().status).toBe('offline')
 })
 
+it('renames a computer only on this phone', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+
+  await session.renameComputer(computer.key, '  Studio  ')
+
+  expect(session.useSession.getState().computers.find((each) => each.key === computer.key))
+    .toMatchObject({ name: 'Computer', customName: 'Studio' })
+  expect(saveComputers).toHaveBeenLastCalledWith([expect.objectContaining({ key: computer.key, customName: 'Studio' })])
+})
+
 describe('phone link ownership', () => {
   describe('offline notice timing', () => {
     it('notices an unresponsive foreground link after turning on offline alerts', async () => {

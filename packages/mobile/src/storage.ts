@@ -15,6 +15,8 @@ export const Computer = z.object({
   // The computer's public key, base64url: who it is.
   key: z.string(),
   name: z.string(),
+  // What the phone calls it, when the computer's own name is not what the user wants to see.
+  customName: z.string().optional(),
   port: z.number().int(),
   hosts: z.array(z.string()),
   // Full ws:// URLs through the computer's bridge; none saved before there were bridges.
@@ -32,6 +34,9 @@ export const Computer = z.object({
   paused: z.enum(['disconnected', 'revoked']).optional()
 })
 export type Computer = z.infer<typeof Computer>
+
+export const computerLabel = (computer: Pick<Computer, 'name' | 'customName'>): string =>
+  computer.customName?.trim() || computer.name
 
 // An unknown value (one saved by a newer version) falls back alone rather than resetting every setting, the app lock with them.
 export const ConversationListSettings = z.object({

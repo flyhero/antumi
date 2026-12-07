@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { AgentKind, BookmarkFields, type AgentPreviewRef, type PluginPageFiles } from '@antumi/protocol'
 import type { ActionableTarget, Notice } from './attention'
 import { ShortcutAction, type ShortcutSettings } from '../../shared/keyboard-shortcuts'
-import { BackendAccess, BackendLocationState, SavedSshServer, type BackendLocation, type SaveBackendServer } from '../../shared/backend-location'
+import { BackendAccess, BackendLocation, BackendLocationState, SavedSshServer, type SaveBackendServer } from '../../shared/backend-location'
 import { askServerFolder } from './server-folder-dialog'
 import type { PanelBrowserContext, PanelCommand, PanelDockPayload, PanelHandoff, PanelKind } from '../../shared/panel-window'
 
@@ -75,6 +75,7 @@ declare global {
       takePendingOpen?(): Promise<unknown>
       setBadge?(count: number): Promise<unknown>
       onNotificationClick?(listener: (target: unknown) => void): () => void
+      onWatchedNotificationClick?(listener: (click: unknown) => void): () => void
       requestPopup?(wanted: boolean): Promise<unknown>
       requestPopupDefaultMode?(): Promise<unknown>
       requestPopupMode?(mode: 'requests' | 'always'): Promise<unknown>
@@ -129,7 +130,7 @@ declare global {
       backendAccess?(): Promise<unknown>
       localPathForFile?(file: File): string
       putDropped?(path: string): Promise<unknown>
-      setBackendLocation?(location: unknown): Promise<unknown>
+      setBackendLocation?(location: unknown, target?: unknown): Promise<unknown>
       setBackendServerSaved?(request: unknown): Promise<unknown>
       // Built-in voice input (main/voice); absent from a main older than the renderer.
       voiceInstallState?(customModelDir?: string | null): Promise<unknown>
@@ -216,8 +217,8 @@ export function putDropped(file: File): Promise<z.infer<typeof Dropped>> | null 
 }
 
 // Saves the choice and restarts the app, so a true answer is seldom seen.
-export async function setBackendLocation(location: BackendLocation): Promise<boolean> {
-  const done = await window.antumi?.setBackendLocation?.(location).catch(() => false)
+export async function setBackendLocation(location: BackendLocation, target?: Notice['target']): Promise<boolean> {
+  const done = await window.antumi?.setBackendLocation?.(location, target).catch(() => false)
   return done === true
 }
 
@@ -329,6 +330,19 @@ export function onNotificationClick(listener: (target: Notice['target']) => void
   return (
     window.antumi?.onNotificationClick?.((target) => {
       const parsed = Target.safeParse(target)
+      if (parsed.success) listener(parsed.data)
+    }) ?? (() => {})
+  )
+}
+
+const WatchedClick = z.object({ location: BackendLocation, target: Target })
+
+// A notification from the backend left behind: where it wants the window to go, and what to open
+// once there. The switch itself is confirmed here, as from the picker.
+export function onWatchedNotificationClick(listener: (click: { location: BackendLocation; target: Notice['target'] }) => void): () => void {
+  return (
+    window.antumi?.onWatchedNotificationClick?.((click) => {
+      const parsed = WatchedClick.safeParse(click)
       if (parsed.success) listener(parsed.data)
     }) ?? (() => {})
   )

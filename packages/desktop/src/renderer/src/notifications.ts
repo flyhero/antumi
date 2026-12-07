@@ -4,7 +4,9 @@ import { getLocale, t } from './i18n'
 import { attentionCount, noticesBetween, unseenConversations, type Notice } from './attention'
 import { openConversationTarget, openUsageCard, setSettingsOpen, selectTask, setInboxOpen, setInboxTab, setInspectorOpen, setRoutinesOpen, setTaskInspectorTab, useCore } from './core-store'
 import { prNoticesBetween } from './pr-notices'
-import { canNotify, canShowDesktopPet, canShowIsland, canShowRequestPopup, notify, onNotificationClick, setBadge, setNotificationsWanted, setRequestPopupMode, takePendingOpen, tellRequestPopupAttention, wantRequestPopup } from './desktop-bridge'
+import { canNotify, canShowDesktopPet, canShowIsland, canShowRequestPopup, notify, onNotificationClick, onWatchedNotificationClick, setBackendLocation, setBadge, setNotificationsWanted, setRequestPopupMode, takePendingOpen, tellRequestPopupAttention, wantRequestPopup } from './desktop-bridge'
+import { useBackendLocation } from './backend-location-state'
+import { confirmSwitch } from './components/BackendLocationSettings'
 import { inboxNoticesBetween } from './inbox-news'
 import { currentInstalledAgents } from './installed-agents'
 import { usePreferences, type Preferences } from './preferences'
@@ -120,6 +122,14 @@ export function startNotifications(): void {
     prev = next
   })
   onNotificationClick(openTarget)
+  // A notification from the backend left behind: bring the window there only once the user agrees,
+  // as a switch from the picker does. The target rides the restart that follows.
+  onWatchedNotificationClick(({ location, target }) => {
+    void (async () => {
+      if (!await confirmSwitch(location, useBackendLocation.getState().state ?? undefined)) return
+      await setBackendLocation(location, target)
+    })()
+  })
 }
 
 // The quota advice already told of, kept across restarts so a relaunch does not tell it again.

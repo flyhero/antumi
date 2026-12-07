@@ -127,6 +127,8 @@ declare global {
       // Where the backend runs (main's app-backend.ts); setting it restarts the app. Absent from a
       // main older than the renderer.
       backendLocation?(): Promise<unknown>
+      sshStartup?(): Promise<unknown>
+      onSshStartup?(listener: (progress: unknown) => void): () => void
       backendAccess?(): Promise<unknown>
       localPathForFile?(file: File): string
       putDropped?(path: string): Promise<unknown>
@@ -177,6 +179,27 @@ export async function backendLocation(): Promise<BackendLocationState | null> {
   const found = await window.antumi?.backendLocation?.().catch(() => null)
   const parsed = BackendLocationState.safeParse(found)
   return parsed.success ? parsed.data : null
+}
+
+export function watchSshStartup(listener: (progress: SshStartupProgress) => void): () => void {
+  let live = true
+  let received = false
+  const accept = (value: unknown) => {
+    const parsed = SshStartupProgress.safeParse(value)
+    if (parsed.success) listener(parsed.data)
+  }
+  const stop = window.antumi?.onSshStartup?.((progress) => {
+    received = true
+    accept(progress)
+  })
+  // A pushed update can arrive while the initial snapshot is in flight.
+  void window.antumi?.sshStartup?.().then((progress) => {
+    if (live && !received) accept(progress)
+  }).catch(() => {})
+  return () => {
+    live = false
+    stop?.()
+  }
 }
 
 // This machine, and its files reached by path, where main does not say otherwise (outside Electron).

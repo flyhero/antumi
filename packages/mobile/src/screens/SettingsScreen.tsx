@@ -10,7 +10,7 @@ import { pop, reset, useNavigation } from '../navigation'
 import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
 import { quotaNotices, openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
 import { radius, type, useTheme } from '../theme'
-import { checkNow, currentVersion, useUpdate } from '../updates'
+import { checkNow, currentVersion, updatesSupported, useUpdate } from '../updates'
 import { updateFailure } from '../update-failure'
 
 function RowIcon({ icon: Icon, tone = 'plain' }: { icon: typeof Info; tone?: 'plain' | 'danger' | 'accent' }) {
@@ -194,10 +194,14 @@ export function SettingsScreen({ app }: { app: boolean }) {
       ) : null}
       <ListGroup title={t('about')}>
         <ListRow leading={<RowIcon icon={Info} />} title={t('appName')} chevron={false} trailing={<Text style={[type.secondary, { color: theme.textMuted }]}>{currentVersion()}</Text>} />
-        <ListRow leading={<RowIcon icon={RefreshCw} />} title={t('checkUpdate')} subtitle={updateText} subtitleLines={3} chevron={false}
-          trailing={checked === 'checking' ? <ActivityIndicator color={theme.textMuted} /> : null} onPress={checked === 'checking' ? undefined : () => void check()} />
-        {found ? (
-          <ListRow leading={<RowIcon icon={Download} tone="accent" />} title={t(apkUpdatesAvailable ? 'updateNow' : 'download')} subtitle={found.version} onPress={() => openApkUpdate(found)} />
+        {updatesSupported ? (
+          <>
+            <ListRow leading={<RowIcon icon={RefreshCw} />} title={t('checkUpdate')} subtitle={updateText} subtitleLines={3} chevron={false}
+              trailing={checked === 'checking' ? <ActivityIndicator color={theme.textMuted} /> : null} onPress={checked === 'checking' ? undefined : () => void check()} />
+            {found ? (
+              <ListRow leading={<RowIcon icon={Download} tone="accent" />} title={t(apkUpdatesAvailable ? 'updateNow' : 'download')} subtitle={found.version} onPress={() => openApkUpdate(found)} />
+            ) : null}
+          </>
         ) : null}
       </ListGroup>
       <Muted center>{t('settingsFooter')}</Muted>

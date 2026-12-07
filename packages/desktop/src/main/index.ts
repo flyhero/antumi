@@ -61,6 +61,11 @@ const backend = new AppBackend({
   platform: process.platform,
   resources: process.resourcesPath,
   nodeCache: join(app.getPath('userData'), 'linux-node'),
+  onSshStartup: (progress) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('antumi:ssh-startup', progress)
+    }
+  },
   // From source: pack-linux-backend's output, to try a backend in WSL or on a server.
   ...(process.env.ANTUMI_LINUX_BACKEND ? { linuxBackendFolder: process.env.ANTUMI_LINUX_BACKEND } : {}),
   ...(process.env.ANTUMI_SSH_CONFIG ? { sshConfig: process.env.ANTUMI_SSH_CONFIG } : {})
@@ -692,6 +697,7 @@ ipcMain.handle('antumi:core-endpoint', () => {
 // Where the backend runs, and the choice of it for the next start: the app talks to one backend
 // for as long as it runs, so a new choice restarts it.
 ipcMain.handle('antumi:backend-location', () => backend.state())
+ipcMain.handle('antumi:ssh-startup', () => backend.sshStartup())
 // Where the backend runs and whether its files are reached here, without listing WSL distros:
 // asked as each window opens, and each time a folder is picked.
 ipcMain.handle('antumi:backend-access', async () => {

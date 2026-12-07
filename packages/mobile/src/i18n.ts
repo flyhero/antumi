@@ -52,6 +52,9 @@ const zh = {
   syncingPermissionMode: '正在同步默认权限模式…',
   defaultPermissionFallback: '默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」',
   defaultPermissionFallbackWithDescription: '默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」：{description}',
+  optionsManaged: '权限模式、模型和推理强度由它所属的任务或团队决定。',
+  optionsUpdating: '正在更新…',
+  optionsAfterTurn: '模型和推理强度在回合结束后才能更改。',
   permissionModeNames: {
     ask: '逐项确认',
     acceptEdits: '自动改文件',
@@ -509,6 +512,9 @@ const en: Strings = {
   syncingPermissionMode: 'Syncing the default permission mode…',
   defaultPermissionFallback: 'Default “{requested}” is not supported by {agent}; using “{actual}”',
   defaultPermissionFallbackWithDescription: 'Default “{requested}” is not supported by {agent}; using “{actual}”: {description}',
+  optionsManaged: "Its task or team sets the mode, model and reasoning effort.",
+  optionsUpdating: 'Updating…',
+  optionsAfterTurn: 'Change the model and reasoning effort after this turn.',
   permissionModeNames: {
     ask: 'Ask each time',
     acceptEdits: 'Auto-edit files',

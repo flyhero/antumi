@@ -24,6 +24,7 @@ import { pop, push, useNavigation } from '../navigation'
 import { canHandOff, canOperate, cancelQueued, computerOf, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadFile, uploadImage, useSession, viewsOnly, watch } from '../session'
 import { withDeliveries } from '../chat-deliveries'
 import { composerBusy, turnRunning } from '../conversation-actions'
+import { offeredPermissionModes, optionLocks } from '../conversation-options'
 import { openRequest } from '../open-request'
 import { showingConversation } from '../push'
 import { radius, space, type, useTheme } from '../theme'
@@ -208,6 +209,8 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
   // A pick shows at once, then gives way as soon as the computer reports a new value, so a slow
   // agent confirmation does not read as a missed tap.
   const [picked, setPicked] = useState<Partial<Record<ChatOption, string>>>({})
+  // A change may restart the agent; the rest wait for it rather than race it.
+  const [saving, setSaving] = useState(0)
   useEffect(() => {
     setPicked((current) => {
       const rest = { ...current }
@@ -222,9 +225,16 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
   const modelId = picked.model ?? reportedModelId
   const effort = picked.effort ?? reportedEffort
   const model = models.find((each) => each.id === modelId)
+  // What the computer refuses (a task or team sets them) or would only take later.
+  const switching = saving > 0
+  const locks = optionLocks(conversation, live, switching)
+  const modes = offeredPermissionModes(conversation, state?.permissionModes ?? [])
+  const note = locks.note ? t(locks.note) : null
   const pick = (option: ChatOption) => (value: string) => {
     setPicked((current) => ({ ...current, [option]: value }))
+    setSaving((count) => count + 1)
     void setOption(id, option, value).then((saved) => {
+      setSaving((count) => count - 1)
       // Refused: back to what the computer still reports. A newer pick for it stays.
       if (saved) return
       setPicked((current) => {
@@ -240,14 +250,15 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
         <ChoiceList title={t('agent')} choices={[{ value: agent, label: agentName(agent), detail: t('handOffAction') }]} current={null}
           onPick={() => { onClose(); push({ name: 'handoff', id }) }} />
       ) : null}
+      {note ? <Muted>{note}</Muted> : null}
       <ProviderChoice agent={agent} value={conversation.modelProvider ?? null}
-        disabled={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.parentConversationId || conversation.discussionId || conversation.starting || conversation.archivedAt) || Boolean(conversation.sessionId && conversation.chat?.turn !== 'idle')}
+        disabled={switching || Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.parentConversationId || conversation.discussionId || conversation.starting || conversation.archivedAt) || Boolean(conversation.sessionId && conversation.chat?.turn !== 'idle')}
         onChange={(provider) => Alert.alert(t('provider'), t('providerSwitchConfirm'), [{ text: t('back'), style: 'cancel' }, { text: t('switchProvider'), onPress: () => void switchProvider(id, provider) }])} />
       {state ? (
         <>
-          <ChoiceList title={t('permissionMode')} choices={state.permissionModes.map((mode) => ({ value: mode, label: modeName(agent, mode) }))} current={permissionMode} onPick={pick('permissionMode')} />
-          <ChoiceList title={t('model')} choices={models.map((each) => ({ value: each.id, label: each.label, detail: each.description }))} current={modelId} onPick={pick('model')} />
-          <ChoiceList title={t('effort')} choices={(model?.efforts ?? []).map((effort) => ({ value: effort, label: effortName(effort) }))} current={effort} onPick={pick('effort')} />
+          <ChoiceList title={t('permissionMode')} choices={modes.map((mode) => ({ value: mode, label: modeName(agent, mode) }))} current={permissionMode} onPick={pick('permissionMode')} disabled={locks.permissionMode} />
+          <ChoiceList title={t('model')} choices={models.map((each) => ({ value: each.id, label: each.label, detail: each.description }))} current={modelId} onPick={pick('model')} disabled={locks.model} />
+          <ChoiceList title={t('effort')} choices={(model?.efforts ?? []).map((effort) => ({ value: effort, label: effortName(effort) }))} current={effort} onPick={pick('effort')} disabled={locks.model} />
         </>
       ) : null}
     </Sheet>

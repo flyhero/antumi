@@ -28,7 +28,7 @@ export function Sheet({ title, onClose, children, animationType = 'slide' }: { t
 export type Choice = { value: string; label: string; detail?: string | null }
 
 // One question of a sheet: its answers in a card, the current one (or several) checked.
-export function ChoiceList({ title, choices, current, onPick, detailLines = 1 }: { title?: string; choices: readonly Choice[]; current: string | readonly string[] | null; onPick: (value: string) => void; detailLines?: number }) {
+export function ChoiceList({ title, choices, current, onPick, detailLines = 1, disabled = false }: { title?: string; choices: readonly Choice[]; current: string | readonly string[] | null; onPick: (value: string) => void; detailLines?: number; disabled?: boolean }) {
   const theme = useTheme()
   if (choices.length === 0) return null
   const checked = (value: string) => (typeof current === 'string' ? value === current : current?.includes(value) ?? false)
@@ -37,7 +37,9 @@ export function ChoiceList({ title, choices, current, onPick, detailLines = 1 }:
       {title ? <Text style={[type.caption, styles.groupTitle, { color: theme.textMuted }]}>{title}</Text> : null}
       <View style={[styles.card, { backgroundColor: theme.raised }]}>
         {choices.map(({ value, label, detail }, index) => (
-          <Pressable key={value} onPress={() => { tap(); onPick(value) }} style={[styles.row, index > 0 && { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
+          <Pressable key={value} disabled={disabled} accessibilityRole="button" accessibilityState={{ disabled, selected: checked(value) }}
+            onPress={() => { tap(); onPick(value) }}
+            style={[styles.row, index > 0 && { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth }, disabled && styles.rowDisabled]}>
             <View style={styles.flex}>
               <Text style={[type.secondary, { color: theme.text, fontWeight: checked(value) ? '600' : '400' }]}>{label}</Text>
               {detail ? <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={detailLines}>{detail}</Text> : null}
@@ -60,5 +62,6 @@ const styles = StyleSheet.create({
   group: { gap: space.sm },
   groupTitle: { fontWeight: '600', paddingHorizontal: space.xs },
   card: { borderRadius: radius.lg, overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 13 }
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: 13 },
+  rowDisabled: { opacity: 0.4 }
 })

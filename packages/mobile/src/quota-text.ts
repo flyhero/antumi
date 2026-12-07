@@ -1,8 +1,15 @@
-import { quotaVerdict, type AgentUsage, type QuotaVerdict, type UsageWindow } from '@antumi/protocol'
+import { quotaVerdict, type AgentUsage, type ModelProvider, type ProviderPlanUsage, type QuotaReading, type QuotaVerdict, type UsageWindow } from '@antumi/protocol'
 import { clock } from './chat-text'
 import { t } from './i18n'
 
 // How the phone words usage limits (desktop usage-format and AgentQuota), in this app's words.
+
+// Built-in coding/token plan presets whose quotas come from core's planUsage rather than New API's
+// /api/usage/token endpoint. Even if New API monitoring was toggled on for one, never fall back to
+// New API's "Quota query failed" readout.
+const PLAN_USAGE_PRESETS: ReadonlySet<ModelProvider['preset']> = new Set([
+  'minimax-cn', 'minimax', 'zhipu-glm-coding', 'zai-glm-coding'
+])
 
 export function windowName(window: UsageWindow): string {
   const period = t(window.kind === 'session' ? 'quotaSession' : window.kind === 'daily' ? 'quotaDaily' : window.kind === 'monthly' ? 'quotaMonthly' : 'quotaWeekly')
@@ -33,8 +40,39 @@ export function shownQuotas(usage: readonly AgentUsage[] | null, now = Date.now(
   })
 }
 
-// For the agent about to be started: said only once a cap is reached.
-export function exhaustedText(usage: AgentUsage | undefined, model: string | null, now = Date.now()): string | null {
+export function hasPlanUsage(provider: ModelProvider): provider is ModelProvider & { planUsage: ProviderPlanUsage } {
+  const plan = provider.planUsage
+  return plan !== undefined && plan.status !== 'signed-out' && (plan.windows.length > 0 || plan.status === 'error')
+}
+
+export function hasNewApiQuota(provider: ModelProvider): boolean {
+  return provider.newApiThreshold != null && provider.planUsage === undefined && !PLAN_USAGE_PRESETS.has(provider.preset)
+}
+
+export function quotaProviders(providers: readonly ModelProvider[]): ModelProvider[] {
+  return providers.filter((provider) => hasPlanUsage(provider) || hasNewApiQuota(provider))
+}
+
+export type ShownProviderPlan = { provider: ModelProvider; planUsage: ProviderPlanUsage; window: UsageWindow | null }
+
+export function shownProviderPlans(providers: readonly ModelProvider[], now = Date.now()): ShownProviderPlan[] {
+  return providers.flatMap((provider): ShownProviderPlan[] => {
+    if (!hasPlanUsage(provider)) return []
+    const verdict = quotaVerdict(provider.planUsage, now)
+    if (verdict.window || provider.planUsage.status === 'error') {
+      return [{ provider, planUsage: provider.planUsage, window: verdict.window }]
+    }
+    return []
+  })
+}
+
+export function planErrorText(planUsage: ProviderPlanUsage): string | null {
+  if (planUsage.status !== 'error') return null
+  return planUsage.error === 'auth-expired' ? t('quotaKeyRejected') : t('quotaRefreshFailed')
+}
+
+// For the agent or provider about to be started: said only once a cap is reached.
+export function exhaustedText(usage: QuotaReading | undefined, model: string | null, now = Date.now()): string | null {
   const verdict = quotaVerdict(usage, now, model)
   if (verdict.state !== 'exhausted' || !verdict.window) return null
   const window = windowName(verdict.window)

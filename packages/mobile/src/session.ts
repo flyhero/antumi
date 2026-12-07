@@ -57,6 +57,7 @@ import { offlinePreference } from './offline-preferences'
 import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
+import { quotaProviders } from './quota-text'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
 
@@ -539,7 +540,7 @@ async function openNotification(): Promise<void> {
         if (target.startsWith('provider/')) {
           const providers = await link.call('modelProviders.list', {})
           if (connection === link) useSession.setState({ providers })
-          return providers.some((provider) => 'provider/' + provider.id === target && provider.newApiThreshold != null)
+          return quotaProviders(providers).some((provider) => 'provider/' + provider.id === target)
         }
         const usage = await link.call('usage.list', { windowKinds: [...USAGE_WINDOW_KINDS] })
         if (connection === link) useSession.setState({ usage })

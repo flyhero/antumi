@@ -14,6 +14,12 @@ function argument(name: string): string | undefined {
 }
 
 const port = Number(argument('port') ?? BRIDGE_DEFAULT_PORT)
+const encodedCode = process.env.ANTUMI_BRIDGE_ACCESS_CODE
+const accessCode = encodedCode === undefined ? undefined : Buffer.from(encodedCode, 'base64').toString('utf8')
+if (accessCode !== undefined && (accessCode.length < 16 || accessCode.length > 256)) {
+  console.error('[antumi-bridge] a valid access code is required; run the install script from Antumi settings')
+  process.exit(1)
+}
 const data = argument('data') ?? process.env.STATE_DIRECTORY ?? path.resolve('antumi-bridge-data')
 const file = path.join(data, 'computers.json')
 mkdirSync(data, { recursive: true })
@@ -38,7 +44,7 @@ const persist = (next: Record<string, BridgeRecord>) => {
 }
 persist(records)
 
-const server = new BridgeServer({ port, records, persist })
+const server = new BridgeServer({ port, records, persist, accessCode })
 server.start().then((listening) => console.log(`[antumi-bridge] listening on ${listening}`), (error: unknown) => {
   console.error('[antumi-bridge] could not start:', error)
   process.exit(1)

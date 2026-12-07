@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { WebSocket } from 'ws'
+import { WebSocket, type RawData } from 'ws'
 import { BRIDGE_OFFLINE, bridgeControl, bridgePaths, bridgeUrl, type OfflineReceipt } from './bridge-protocol'
 import type { OfflineLetter } from './bridge-offline'
+import { bridgeAuthProof } from './bridge-auth'
 
 // The gateway's side of the bridge (docs/MOBILE.md): a control socket kept open to it, and for each
 // phone it announces, a socket opened for that phone, handed to the gateway like one a phone opened
@@ -13,7 +14,8 @@ export type BridgeLinkOptions = {
   address: string
   id: string
   secret: string
-  // A phone's socket, open and with the bridge's hello sent; `from` is the phone's address.
+  accessCode?: string
+  // A phone's socket, ready for the gateway's handshake; `from` is the phone's address.
   onSocket(socket: WebSocket, from: string): void
   onState(state: BridgeLinkState): void
 }
@@ -28,6 +30,7 @@ export class BridgeLink {
   private attempts = 0
   private stopped = false
   private offlineSession: string | null = null
+  private authenticated = false
 
   constructor(private readonly options: BridgeLinkOptions) {}
 
@@ -51,15 +54,16 @@ export class BridgeLink {
   }
 
   private connect(): void {
-    const { address, id, secret } = this.options
+    const { address, id, secret, accessCode } = this.options
     this.options.onState({ state: 'connecting', error: null })
     const control = new WebSocket(`${bridgeUrl(address)}${bridgePaths.computer(id)}`, { handshakeTimeout: 10_000 })
     this.control = control
     this.offlineSession = null
+    this.authenticated = false
     let alive = true
     let reason: string | null = null
     control.on('open', () => {
-      control.send(JSON.stringify({ secret }))
+      control.send(JSON.stringify({ secret, ...(accessCode ? { auth: 'challenge' } : {}) }))
       this.pinger = setInterval(() => {
         // No pong since the last ping: the way to the bridge is gone, though no close said so.
         if (!alive) control.terminate()
@@ -72,13 +76,20 @@ export class BridgeLink {
     control.on('message', (data) => {
       const message = bridgeControl(data.toString())
       if (!message) return
-      if (message.type === 'ready') {
+      if (message.type === 'challenge') {
+        if (!accessCode) {
+          control.close(4403, 'access-code-required')
+          return
+        }
+        this.authenticated = true
+        control.send(JSON.stringify({ secret, proof: bridgeAuthProof(accessCode, message.nonce, id, secret) }))
+      } else if (message.type === 'ready') {
         this.attempts = 0
         this.offlineSession = message.features?.includes(BRIDGE_OFFLINE) ? randomUUID() : null
         this.options.onState(this.offlineSession
           ? { state: 'connected', error: null, offline: { session: this.offlineSession, outage: message.outage ?? [] } }
           : { state: 'connected', error: null })
-      } else {
+      } else if (message.type === 'incoming') {
         this.answer(message.stream, message.from)
       }
     })
@@ -93,7 +104,11 @@ export class BridgeLink {
       if (this.pinger) clearInterval(this.pinger)
       if (this.control !== control || this.stopped) return
       this.control = null
-      this.options.onState({ state: 'failed', error: code === 4401 ? 'wrong-secret' : why.toString() || reason || `closed ${code}` })
+      const error = accessCode && code === 4401 && why.toString() === 'no hello'
+        ? 'bridge-auth-unsupported'
+        : code === 4401 ? 'wrong-secret' : why.toString() || reason || `closed ${code}`
+      this.options.onState({ state: 'failed', error })
+      if (code === 4403 || error === 'bridge-auth-unsupported') return
       const delay = RETRY_MS[Math.min(this.attempts, RETRY_MS.length - 1)]!
       this.attempts += 1
       this.retry = setTimeout(() => this.connect(), delay)
@@ -102,9 +117,26 @@ export class BridgeLink {
   }
 
   private answer(stream: string, from: string): void {
-    const { address, id, secret } = this.options
+    const { address, id, secret, accessCode } = this.options
     const socket = new WebSocket(`${bridgeUrl(address)}${bridgePaths.accept(id, stream)}`, { handshakeTimeout: 10_000, maxPayload: 66 * 1024 })
     socket.on('error', () => socket.terminate())
+    if (accessCode && this.authenticated) {
+      const authTimer = setTimeout(() => socket.close(4403, 'authentication-timeout'), 10_000)
+      authTimer.unref()
+      const authenticate = (data: RawData) => {
+        const message = bridgeControl(data.toString())
+        if (message?.type === 'challenge') {
+          socket.send(JSON.stringify({ secret, proof: bridgeAuthProof(accessCode, message.nonce, id, secret, stream) }))
+        } else if (message?.type === 'accepted') {
+          clearTimeout(authTimer)
+          socket.off('message', authenticate)
+          this.options.onSocket(socket, from)
+        }
+      }
+      socket.on('message', authenticate)
+      socket.once('close', () => clearTimeout(authTimer))
+      return
+    }
     socket.once('open', () => {
       socket.send(JSON.stringify({ secret }))
       this.options.onSocket(socket, from)

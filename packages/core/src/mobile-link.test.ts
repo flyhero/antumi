@@ -244,17 +244,37 @@ describe('the phone link', () => {
     }
   })
 
-  it('pairs and serves a phone through a bridge alone, and tells it where the bridge is', async () => {
-    const bridge = new BridgeServer({ port: 0, host: '127.0.0.1' })
+  it.each([undefined, 'server-access-code-123456'])('pairs and serves a phone through a bridge with access code %s', async (accessCode) => {
+    const bridge = new BridgeServer({ port: 0, host: '127.0.0.1', accessCode })
     const bridgePort = await bridge.start()
     try {
-      await mobile.setBridge(`127.0.0.1:${bridgePort}`)
+      await mobile.setBridge(`127.0.0.1:${bridgePort}`, accessCode)
       await until(() => (mobile.status().bridge?.state === 'connected' ? true : undefined))
       const { connection } = await pair(generateKeyPair(), 'operate', (code) => code.bridges ?? [])
       expect(connection.url).toContain(`ws://127.0.0.1:${bridgePort}/v1/phone/`)
       expect(connection.welcome.bridges).toEqual([connection.url])
       expect(await connection.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).toEqual({ ok: true })
       expect(await connection.call('projects.recent', {})).toEqual(BIG)
+    } finally {
+      await bridge.stop()
+    }
+  })
+
+  it('reconnects with a corrected code when the server address stays the same', async () => {
+    const accessCode = 'server-access-code-123456'
+    const bridge = new BridgeServer({ port: 0, host: '127.0.0.1', accessCode })
+    const bridgePort = await bridge.start()
+    try {
+      const address = `127.0.0.1:${bridgePort}`
+      await mobile.setBridge(address, 'incorrect-access-code')
+      await until(() => mobile.status().bridge?.error === 'invalid-access-code' || undefined)
+      await mobile.setBridge(address, accessCode)
+      await until(() => mobile.status().bridge?.state === 'connected' || undefined)
+      const { connection } = await pair(generateKeyPair(), 'operate', (code) => {
+        expect(JSON.stringify(code)).not.toContain(accessCode)
+        return code.bridges ?? []
+      })
+      expect(await connection.call('conversations.list', {})).toEqual([])
     } finally {
       await bridge.stop()
     }

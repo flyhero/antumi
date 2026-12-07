@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
-import { MOBILE_BRIDGE_DEFAULT_PORT } from '@antumi/protocol'
+import { MOBILE_BRIDGE_DEFAULT_PORT, MobileBridgeAccessCode } from '@antumi/protocol'
 
 // The script that installs the bridge on a Linux server (docs/MOBILE.md): the bundled bridge-server.mjs
 // rides inside it, so the server needs no download beyond Node.js from its own package manager.
@@ -12,7 +12,8 @@ export function bridgeBundlePath(): string {
   return fileURLToPath(new URL(fromSource ? '../../desktop/out/backend/bridge-server.mjs' : './bridge-server.mjs', import.meta.url))
 }
 
-export function bridgeInstallScript(bundle: Uint8Array, port = MOBILE_BRIDGE_DEFAULT_PORT): string {
+export function bridgeInstallScript(bundle: Uint8Array, accessCode: string, port = MOBILE_BRIDGE_DEFAULT_PORT): string {
+  const encodedCode = Buffer.from(MobileBridgeAccessCode.parse(accessCode), 'utf8').toString('base64')
   const packed = gzipSync(bundle, { level: 9 }).toString('base64').replace(/.{1,76}/g, '$&\n').trimEnd()
   return [
     `bash <<'ANTUMI_BRIDGE'`,
@@ -35,6 +36,9 @@ export function bridgeInstallScript(bundle: Uint8Array, port = MOBILE_BRIDGE_DEF
     packed,
     'BUNDLE',
     'mv /opt/antumi-bridge/bridge-server.mjs.partial /opt/antumi-bridge/bridge-server.mjs',
+    'mkdir -p /etc/antumi-bridge',
+    'install -m 600 /dev/null /etc/antumi-bridge/access.env',
+    `printf '%s\\n' 'ANTUMI_BRIDGE_ACCESS_CODE=${encodedCode}' > /etc/antumi-bridge/access.env`,
     `cat > /etc/systemd/system/antumi-bridge.service <<EOF`,
     '[Unit]',
     'Description=Antumi bridge',
@@ -42,6 +46,7 @@ export function bridgeInstallScript(bundle: Uint8Array, port = MOBILE_BRIDGE_DEF
     'Wants=network-online.target',
     '',
     '[Service]',
+    'EnvironmentFile=/etc/antumi-bridge/access.env',
     `ExecStart=$(command -v node) /opt/antumi-bridge/bridge-server.mjs --port ${port} --data /var/lib/antumi-bridge`,
     'Restart=always',
     'RestartSec=3',

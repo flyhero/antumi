@@ -66,7 +66,7 @@ import { BrowserHistoryEntry, BrowserHistorySearch } from './browser-history'
 import { BrowserSite } from './browser-sites'
 import { TaskReviewNotice } from './task'
 import { WorkFailureNotice } from './work-failure'
-import { MOBILE_EXTRA_HOSTS_MAX, MobileAccess, MobileBridgeAddress, MobileExtraHost, MobileOfflinePreferences, MobilePairing, MobilePort, MobilePushSubscription, MobilePushUrl, MobileRelayServer, MobileRelaySetup, MobileStatus } from './mobile'
+import { MOBILE_EXTRA_HOSTS_MAX, MobileAccess, MobileBridgeAccessCode, MobileBridgeAddress, MobileExtraHost, MobileOfflinePreferences, MobilePairing, MobilePort, MobilePushSubscription, MobilePushUrl, MobileRelayServer, MobileRelaySetup, MobileStatus } from './mobile'
 import { AgentWork } from './agent-work'
 import { Channel, ChannelInput, ChannelReadiness, ChannelRequest, ChannelTaskFeedback, ChannelTaskReport, ChannelToolCall, ChannelToolSpec } from './channel'
 
@@ -1118,9 +1118,9 @@ export const rpcMethods = {
   'mobile.removeRelay': { params: z.object({}), result: MobileStatus },
   'mobile.relaySetup': { params: z.object({}), result: MobileRelaySetup },
   // The bridge on the user's own server: its address, and the script that installs it there.
-  'mobile.setBridge': { params: z.object({ address: MobileBridgeAddress }), result: MobileStatus },
+  'mobile.setBridge': { params: z.object({ address: MobileBridgeAddress, accessCode: MobileBridgeAccessCode.optional() }), result: MobileStatus },
   'mobile.removeBridge': { params: z.object({}), result: MobileStatus },
-  'mobile.bridgeInstallScript': { params: z.object({}), result: z.object({ script: z.string() }) },
+  'mobile.bridgeInstallScript': { params: z.object({ accessCode: MobileBridgeAccessCode.optional() }), result: z.object({ script: z.string(), accessCode: z.string().optional(), savedAccessCode: z.string().optional() }) },
   // A new one-time code, replacing any open pairing. The gateway must be running.
   'mobile.beginPairing': { params: z.object({}), result: MobilePairing },
   'mobile.cancelPairing': { params: z.object({}), result: MobileStatus },

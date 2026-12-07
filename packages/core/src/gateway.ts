@@ -31,7 +31,7 @@ const SEND_HIGH_WATER = 4 * 1024 * 1024
 export type GatewayDevice = { id: string; publicKey: string; access: MobileAccess }
 export type GatewayPairing = { id: string; psk: string; expiresAt: number }
 export type PairingAnswer = { deviceId: string; access: MobileAccess } | { rejected: string }
-export type GatewayBridge = { address: string; id: string; secret: string }
+export type GatewayBridge = { address: string; id: string; secret: string; accessCode?: string }
 
 export type GatewayOptions = {
   port: number
@@ -145,7 +145,7 @@ export class Gateway {
   // Keeps a link open to the bridge, whose phones come in like those on the port.
   setBridge(config: GatewayBridge | null): void {
     const current = this.toBridge?.config
-    const same = current && config && current.address === config.address && current.id === config.id && current.secret === config.secret
+    const same = current && config && current.address === config.address && current.id === config.id && current.secret === config.secret && current.accessCode === config.accessCode
     if (same) return
     this.toBridge?.link.stop()
     this.toBridge = null

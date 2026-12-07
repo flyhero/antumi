@@ -261,9 +261,9 @@ export class MobileService {
     return this.notify()
   }
 
-  async setBridge(address: string): Promise<MobileStatus> {
+  async setBridge(address: string, accessCode?: string): Promise<MobileStatus> {
     const previous = this.bridge.gatewayConfig()?.address
-    await this.bridge.configure(address)
+    await this.bridge.configure(address, accessCode)
     if (previous !== this.bridge.gatewayConfig()?.address) this.retractOfflineArm()
     if (this.link) this.bridge.setState('connecting', null)
     this.link?.send({ type: 'bridge', bridge: this.bridge.gatewayConfig() })
@@ -277,14 +277,15 @@ export class MobileService {
     return this.notify()
   }
 
-  async bridgeInstallScript(): Promise<{ script: string }> {
+  async bridgeInstallScript(value?: string): Promise<{ script: string; accessCode: string; savedAccessCode: string }> {
     let bundle: Uint8Array
     try {
       bundle = await readBridgeBundle()
     } catch {
       throw new Rejection('mobile-bridge-unbuilt', 'the bridge is not bundled: run pnpm build')
     }
-    return { script: bridgeInstallScript(bundle) }
+    const accessCode = await this.bridge.installationAccessCode(value)
+    return { script: bridgeInstallScript(bundle, accessCode), accessCode, savedAccessCode: this.bridge.gatewayConfig()?.accessCode ?? '' }
   }
 
   relaySetup(): MobileRelaySetup {

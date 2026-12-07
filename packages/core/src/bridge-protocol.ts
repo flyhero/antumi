@@ -21,7 +21,10 @@ export const bridgePaths = {
 
 // What the bridge tells a computer on its control socket. On `incoming`, a phone waits on `stream`;
 // `from` is its address, for the gateway's failure limits only.
-export type BridgeControl = { type: 'ready'; features?: string[]; outage?: OfflineReceipt[] } | { type: 'incoming'; stream: string; from: string }
+export type BridgeControl = { type: 'ready'; features?: string[]; outage?: OfflineReceipt[] }
+  | { type: 'incoming'; stream: string; from: string }
+  | { type: 'challenge'; nonce: string }
+  | { type: 'accepted' }
 export type OfflineReceipt = { round: number; ticket: string }
 export const BRIDGE_OFFLINE = 'computer-offline'
 export const OFFLINE_BATCH_MAX = 16
@@ -43,8 +46,8 @@ export function parsedBridgeMessage(text: string): Record<string, unknown> | nul
   }
 }
 
-// The first message on each of a computer's sockets. The bridge keeps the secret's hash the first
-// time it sees the id, and turns away any other secret for it after.
+// The computer's identity in its handshake. The bridge remembers the first secret's hash for
+// that id, and turns away any other secret for it after.
 export function bridgeHelloSecret(text: string): string | null {
   const secret = parsedBridgeMessage(text)?.secret
   return typeof secret === 'string' && secret.length >= 32 && secret.length <= 100 ? secret : null
@@ -52,6 +55,10 @@ export function bridgeHelloSecret(text: string): string | null {
 
 export function bridgeControl(text: string): BridgeControl | null {
   const message = parsedBridgeMessage(text)
+  if (message?.type === 'challenge' && typeof message.nonce === 'string' && /^[a-f0-9]{64}$/.test(message.nonce)) {
+    return { type: 'challenge', nonce: message.nonce }
+  }
+  if (message?.type === 'accepted') return { type: 'accepted' }
   if (message?.type === 'ready') {
     if (!Array.isArray(message.features) || !message.features.includes(BRIDGE_OFFLINE)) return { type: 'ready' }
     const outage: OfflineReceipt[] = []

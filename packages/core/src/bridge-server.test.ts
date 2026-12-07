@@ -6,6 +6,7 @@ import { BridgeOffline, type OfflineLetter } from './bridge-offline'
 import { bridgePhoneUrl } from './bridge-protocol'
 import { BridgeServer, type BridgeRecord } from './bridge-server'
 import { until } from './fake-connection'
+import { bridgeAuthProof } from './bridge-auth'
 
 const ID = 'AAAAAAAAAAAAAAAAAAAAAA'
 const SECRET = 'a'.repeat(43)
@@ -16,9 +17,9 @@ describe('the bridge', () => {
     for (const stop of stops.splice(0).reverse()) await stop()
   })
 
-  async function bridge(records?: Record<string, BridgeRecord>, offline?: BridgeOffline) {
+  async function bridge(records?: Record<string, BridgeRecord>, offline?: BridgeOffline, accessCode?: string) {
     const saved: Record<string, BridgeRecord>[] = []
-    const server = new BridgeServer({ port: 0, host: '127.0.0.1', records, offline, persist: (next) => saved.push(next) })
+    const server = new BridgeServer({ port: 0, host: '127.0.0.1', records, offline, accessCode, persist: (next) => saved.push(next) })
     const port = await server.start()
     stops.push(() => server.stop())
     return { address: `127.0.0.1:${port}`, saved }
@@ -49,10 +50,10 @@ describe('the bridge', () => {
   })
 
   // A computer that answers each message its phone sends with the same message.
-  function computer(address: string, secret = SECRET) {
+  function computer(address: string, secret = SECRET, accessCode?: string, id = ID) {
     const states: BridgeLinkState[] = []
     const link = new BridgeLink({
-      address, id: ID, secret,
+      address, id, secret, accessCode,
       onSocket: (socket) => socket.on('message', (data, binary) => socket.send(data, { binary })),
       onState: (state) => states.push(state)
     })
@@ -95,6 +96,106 @@ describe('the bridge', () => {
     const states = computer(address)
     await until(() => states.find((state) => state.state === 'failed') ?? undefined)
     expect(states.find((state) => state.state === 'failed')?.error).toBe('wrong-secret')
+  })
+
+  it('requires the server code before registering each new computer', async () => {
+    const code = 'server-access-code-123456'
+    const { address, saved } = await bridge(undefined, undefined, code)
+    const wrong = computer(address, SECRET, 'incorrect-code-12345')
+    await until(() => wrong.find((state) => state.error === 'invalid-access-code'))
+    expect(saved).toEqual([])
+    const first = computer(address, SECRET, code)
+    await until(() => first.find((state) => state.state === 'connected'))
+    const second = computer(address, SECRET, code, 'BBBBBBBBBBBBBBBBBBBBBB')
+    await until(() => second.find((state) => state.state === 'connected'))
+    expect(Object.keys(saved.at(-1) ?? {})).toEqual([ID, 'BBBBBBBBBBBBBBBBBBBBBB'])
+  })
+
+  it('requires the code on reconnect even for a known computer', async () => {
+    const code = 'server-access-code-123456'
+    const { address, saved } = await bridge(undefined, undefined, code)
+    const first = computer(address, SECRET, code)
+    await until(() => first.find((state) => state.state === 'connected'))
+    const wrong = computer(address, SECRET, 'incorrect-code-12345')
+    await until(() => wrong.find((state) => state.error === 'invalid-access-code'))
+    expect(saved).toHaveLength(1)
+    const missing = computer(address)
+    await until(() => missing.find((state) => state.state === 'failed'))
+    expect(saved).toHaveLength(1)
+  })
+
+  it('keeps the phone protocol unchanged with an authenticated computer', async () => {
+    const code = 'server-access-code-123456'
+    const { address } = await bridge(undefined, undefined, code)
+    const states = computer(address, SECRET, code)
+    await until(() => states.find((state) => state.state === 'connected'))
+    const { socket, received } = phone(address)
+    socket.on('open', () => {
+      socket.send('opening')
+      socket.send(Buffer.from('handshake'))
+    })
+    await until(() => received.length === 2 || undefined)
+    expect(received).toEqual(['text:opening', 'bin:handshake'])
+  })
+
+  it('lets an older bridge accept a computer with or without a supplied code', async () => {
+    const { address } = await bridge()
+    const states = computer(address, SECRET, 'optional-access-code')
+    await until(() => states.find((state) => state.state === 'connected'))
+    const { socket, received } = phone(address)
+    socket.on('open', () => socket.send('legacy phone'))
+    await until(() => received[0])
+    expect(received).toEqual(['text:legacy phone'])
+  })
+
+  it('rejects a proof replayed on a different connection', async () => {
+    const code = 'server-access-code-123456'
+    const { address } = await bridge(undefined, undefined, code)
+    let oldProof = ''
+    const connect = (replay: boolean) => {
+      const ws = new WebSocket(`ws://${address}/v1/computer/${ID}`)
+      ws.on('error', () => {})
+      stops.push(() => ws.close())
+      return new Promise<string>((resolve) => {
+        ws.on('message', (data) => {
+          const message = JSON.parse(data.toString())
+          if (message.type === 'challenge') {
+            if (!replay) oldProof = bridgeAuthProof(code, message.nonce, ID, SECRET)
+            ws.send(JSON.stringify({ secret: SECRET, proof: oldProof }))
+          } else if (message.type === 'ready') resolve('ready')
+        })
+        ws.on('close', (_code, reason) => resolve(reason.toString()))
+      })
+    }
+    expect(await connect(false)).toBe('ready')
+    expect(await connect(true)).toBe('invalid-access-code')
+  })
+
+  it('requires the code on the computer side of each phone stream', async () => {
+    const code = 'server-access-code-123456'
+    const { address } = await bridge(undefined, undefined, code)
+    const control = new WebSocket(`ws://${address}/v1/computer/${ID}`)
+    stops.push(() => control.close())
+    control.on('error', () => {})
+    let incoming = ''
+    const ready = new Promise<void>((resolve) => control.on('message', (data) => {
+      const message = JSON.parse(data.toString())
+      if (message.type === 'challenge') {
+        control.send(JSON.stringify({ secret: SECRET, proof: bridgeAuthProof(code, message.nonce, ID, SECRET) }))
+      } else if (message.type === 'ready') resolve()
+      else if (message.type === 'incoming') incoming = message.stream
+    }))
+    await ready
+    const { socket, received } = phone(address)
+    const stream = await until(() => incoming || undefined)
+    const accept = new WebSocket(`ws://${address}/v1/accept/${ID}/${stream}`)
+    accept.on('error', () => {})
+    stops.push(() => accept.close())
+    const closed = new Promise<number>((resolve) => accept.once('close', resolve))
+    accept.once('open', () => accept.send(JSON.stringify({ secret: SECRET })))
+    expect(await closed).toBe(4403)
+    expect(received).toEqual([])
+    socket.close()
   })
 
   it('refuses a phone before its socket opens while its computer is away', async () => {

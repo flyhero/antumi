@@ -4,6 +4,7 @@ import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import { BRIDGE_OFFLINE, bridgeHelloSecret, isBridgeId, isBridgeStream, parsedBridgeMessage, type BridgeControl } from './bridge-protocol'
 import { BridgeOffline } from './bridge-offline'
+import { bridgeAuthMatches, bridgeAuthProof } from './bridge-auth'
 
 // The bridge, run on the user's own server (bridge-server-main.ts, docs/MOBILE.md). It pairs a
 // phone's socket with one its computer opens for it and passes messages across unchanged; it holds
@@ -15,6 +16,7 @@ export type BridgeRecord = { hash: string; seenAt: number }
 export type BridgeServerOptions = {
   port: number
   host?: string
+  accessCode?: string
   // Computers seen before, by id; `persist` is told when that changes.
   records?: Record<string, BridgeRecord>
   persist?: (records: Record<string, BridgeRecord>) => void
@@ -132,14 +134,24 @@ export class BridgeServer {
     return recent.length > this.limits.connectionsPerMinute
   }
 
-  // The first message on a computer's socket proves it is that computer.
-  private hello(ws: WebSocket, id: string, then: () => void): void {
+  // Check the server's access code before registering or accepting the computer's identity.
+  private hello(ws: WebSocket, id: string, then: () => void, stream = ''): void {
+    const accessCode = this.options.accessCode
+    const nonce = accessCode ? randomBytes(32).toString('hex') : null
+    if (nonce) ws.send(JSON.stringify({ type: 'challenge', nonce } satisfies BridgeControl))
     const timer = setTimeout(() => ws.close(4401, 'no hello'), HELLO_MS)
-    ws.once('message', (data) => {
+    const receive = (data: RawData) => {
+      const message = parsedBridgeMessage(rawText(data))
+      if (accessCode && message?.auth === 'challenge' && message.proof === undefined) return
       clearTimeout(timer)
+      ws.off('message', receive)
       const secret = bridgeHelloSecret(rawText(data))
       if (!secret) {
         ws.close(4400, 'bad hello')
+        return
+      }
+      if (accessCode && nonce && !bridgeAuthMatches(message?.proof, bridgeAuthProof(accessCode, nonce, id, secret, stream))) {
+        ws.close(4403, 'invalid-access-code')
         return
       }
       const hash = createHash('sha256').update(secret).digest()
@@ -159,7 +171,9 @@ export class BridgeServer {
         this.save()
       }
       then()
-    })
+    }
+    ws.on('message', receive)
+    ws.once('close', () => clearTimeout(timer))
   }
 
   private computer(ws: WebSocket, id: string): void {
@@ -224,6 +238,7 @@ export class BridgeServer {
       this.waiting.delete(stream)
       this.streams.set(id, (this.streams.get(id) ?? 0) + 1)
       const { phone } = waiting
+      if (this.options.accessCode) ws.send(JSON.stringify({ type: 'accepted' } satisfies BridgeControl))
       phone.removeAllListeners('message')
       this.carry(phone, ws)
       this.carry(ws, phone)
@@ -239,7 +254,7 @@ export class BridgeServer {
       }
       phone.on('close', end)
       ws.on('close', end)
-    })
+    }, stream)
     ws.on('error', () => ws.terminate())
   }
 

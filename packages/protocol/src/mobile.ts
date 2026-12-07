@@ -55,6 +55,7 @@ export const MobileBridge = z.object({
   error: z.string().nullable()
 })
 export type MobileBridge = z.infer<typeof MobileBridge>
+export const MobileBridgeAccessCode = z.string().min(16).max(256)
 
 // Relaying through the user's own server over WireGuard (docs/MOBILE.md): core runs wireproxy, a
 // WireGuard client without a network interface, and phones reach this computer at `address`.

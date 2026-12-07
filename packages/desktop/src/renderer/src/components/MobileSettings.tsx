@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from '
 import { PairingQrCode } from './PairingQrCode'
 import { WechatRemoteSettings } from './WechatRemoteSettings'
 import {
-  MOBILE_BRIDGE_DEFAULT_PORT, MOBILE_DEFAULT_PORT, MOBILE_EXTRA_HOSTS_MAX, MOBILE_RELAY_DEFAULT_PORT, MobileBridgeAddress, MobileExtraHost, PROJECT_GITHUB_URL,
+  MOBILE_BRIDGE_DEFAULT_PORT, MOBILE_DEFAULT_PORT, MOBILE_EXTRA_HOSTS_MAX, MOBILE_RELAY_DEFAULT_PORT, MobileBridgeAccessCode, MobileBridgeAddress, MobileExtraHost, PROJECT_GITHUB_URL,
   type MobileAccess, type MobileBridge, type MobileDevice, type MobilePairing, type MobileRelay, type MobileRelaySetup, type MobileStatus
 } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
@@ -365,6 +365,8 @@ function bridgeStateText(bridge: MobileBridge): string {
   if (bridge.state === 'connecting') return t('MobileSettings.bridgeConnecting')
   if (bridge.state === 'connected') return t('MobileSettings.bridgeConnected', { address: bridge.address })
   if (bridge.error === 'wrong-secret') return t('MobileSettings.bridgeWrongSecret')
+  if (bridge.error === 'invalid-access-code' || bridge.error === 'access-code-required') return t('MobileSettings.bridgeAccessCodeFailed')
+  if (bridge.error === 'bridge-auth-unsupported') return t('MobileSettings.bridgeAuthUnsupported')
   return t('MobileSettings.bridgeFailed', { error: bridge.error ?? '' })
 }
 
@@ -390,16 +392,42 @@ function BridgeRow({ bridge, onStatus }: { bridge: MobileBridge | null; onStatus
 }
 
 function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStatus: (status: MobileStatus | null) => void }) {
-  const [script, setScript] = useState<string | null>(null)
+  const [script, setScript] = useState<{ text: string; code: string } | null>(null)
+  const [installCode, setInstallCode] = useState<string | null>(null)
+  const [accessCode, setAccessCode] = useState('')
+  const [savedAccessCode, setSavedAccessCode] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const [authSupported, setAuthSupported] = useState(false)
   const [address, setAddress] = useState(bridge?.address ?? '')
   useEffect(() => setAddress(bridge?.address ?? ''), [bridge?.address])
   useEffect(() => {
     let live = true
-    void perform((rpc) => rpc.call('mobile.bridgeInstallScript', {})).then((next) => { if (live && next) setScript(next.script) })
+    void perform((rpc) => rpc.call('mobile.bridgeInstallScript', {})).then((next) => {
+      if (!live || !next) return
+      const code = next.accessCode ?? ''
+      setInstallCode(code)
+      setSavedAccessCode(next.savedAccessCode ?? '')
+      setAccessCode(bridge ? next.savedAccessCode ?? '' : code)
+      setScript({ text: next.script, code })
+      setLoaded(true)
+      setAuthSupported(next.accessCode !== undefined)
+    })
     return () => { live = false }
   }, [])
+  useEffect(() => {
+    if (installCode === null || !MobileBridgeAccessCode.safeParse(installCode).success || script?.code === installCode) return
+    let live = true
+    const timer = setTimeout(() => {
+      void perform((rpc) => rpc.call('mobile.bridgeInstallScript', { accessCode: installCode })).then((next) => {
+        if (live && next?.accessCode === installCode) setScript({ text: next.script, code: installCode })
+      })
+    }, 250)
+    return () => { live = false; clearTimeout(timer) }
+  }, [installCode, script?.code])
   const parsed = MobileBridgeAddress.safeParse(address)
-  const changed = address.trim() !== (bridge?.address ?? '')
+  const codeValid = accessCode === '' || MobileBridgeAccessCode.safeParse(accessCode).success
+  const installValid = installCode !== null && MobileBridgeAccessCode.safeParse(installCode).success
+  const changed = address.trim() !== (bridge?.address ?? '') || accessCode !== savedAccessCode
   const stop = async () => {
     const confirmed = await askConfirm({ message: t('MobileSettings.bridgeRemoveConfirm'), confirm: t('MobileSettings.relayRemove'), danger: true })
     if (confirmed) onStatus(await perform((rpc) => rpc.call('mobile.removeBridge', {})))
@@ -416,22 +444,42 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
       <div className="mobile-relay-step">
         <p className="settings-row-label">{t('MobileSettings.bridgeStep1')}</p>
         <p className="settings-row-description">{t('MobileSettings.bridgeStep1Description', { port: MOBILE_BRIDGE_DEFAULT_PORT })}</p>
+        {loaded && !authSupported && <p className="mobile-field-error">{t('MobileSettings.bridgeAuthUpdateCore')}</p>}
+        {authSupported && installCode !== null && <>
+          <label className="mobile-relay-step">
+            <span className="settings-row-label">{t('MobileSettings.bridgeInstallAccessCode')}</span>
+            <input className="input mobile-hosts" type="password" autoComplete="new-password" value={installCode} onChange={(event) => {
+              setInstallCode(event.target.value)
+              setAccessCode(event.target.value)
+            }} />
+          </label>
+          <p className={installValid ? 'settings-row-description' : 'mobile-field-error'}>{t('MobileSettings.bridgeAccessCodeDescription')}</p>
+        </>}
         <div className="mobile-pairing-actions">
-          {script && <CopyButton text={script} label={t('MobileSettings.bridgeCopyScript')}>{t('MobileSettings.bridgeCopyScript')}</CopyButton>}
+          {authSupported && script && installValid && script.code === installCode && <>
+            <CopyButton text={script.text} label={t('MobileSettings.bridgeCopyScript')}>{t('MobileSettings.bridgeCopyScript')}</CopyButton>
+            <CopyButton text={script.code} label={t('MobileSettings.bridgeCopyAccessCode')}>{t('MobileSettings.bridgeCopyAccessCode')}</CopyButton>
+          </>}
         </div>
       </div>
       <form className="mobile-relay-step" onSubmit={(event) => {
         event.preventDefault()
-        if (parsed.success && changed) void perform((rpc) => rpc.call('mobile.setBridge', { address: parsed.data })).then(onStatus)
+        if (loaded && parsed.success && codeValid && changed) void perform((rpc) => rpc.call('mobile.setBridge', {
+          address: parsed.data, ...(accessCode ? { accessCode } : {})
+        })).then((next) => {
+          if (next) { setSavedAccessCode(accessCode); onStatus(next) }
+        })
       }}>
         <p className="settings-row-label">{t('MobileSettings.bridgeStep2')}</p>
         <p className="settings-row-description">{address.trim() && !parsed.success
           ? <span className="mobile-field-error" role="alert">{t('MobileSettings.bridgeInvalid', { address: address.trim() })}</span>
           : t('MobileSettings.bridgeStep2Description', { port: MOBILE_BRIDGE_DEFAULT_PORT })}</p>
-        <div className="mobile-inline-form">
+        <div className="mobile-inline-form mobile-bridge-form">
           <input className="input mobile-hosts" aria-label={t('MobileSettings.bridgeStep2')} placeholder="8.8.8.8" value={address} onChange={(event) => setAddress(event.target.value)} />
-          <button type="submit" className="button primary" disabled={!parsed.success || !changed}>{t('MobileSettings.save')}</button>
+          {authSupported && <input className="input mobile-hosts" type="password" autoComplete="current-password" aria-label={t('MobileSettings.bridgeConnectAccessCode')} placeholder={t('MobileSettings.bridgeConnectAccessCode')} value={accessCode} onChange={(event) => setAccessCode(event.target.value)} />}
+          <button type="submit" className="button primary" disabled={!loaded || !parsed.success || !codeValid || !changed}>{t('MobileSettings.save')}</button>
         </div>
+        {authSupported && <p className={codeValid ? 'settings-row-description' : 'mobile-field-error'}>{t('MobileSettings.bridgeConnectCodeDescription')}</p>}
       </form>
       {bridge && (
         <div className="mobile-relay-step">

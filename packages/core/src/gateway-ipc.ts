@@ -24,7 +24,7 @@ export const CoreToGateway = z.discriminatedUnion('type', [
   z.object({ type: z.literal('answer'), pairingId: z.string(), answer: PairingAnswer }),
   z.object({ type: z.literal('revoke'), deviceId: z.string() }),
   z.object({ type: z.literal('hosts'), hosts: z.array(z.string()).max(16) }),
-  z.object({ type: z.literal('bridge'), bridge: z.object({ address: z.string(), id: z.string(), secret: z.string() }).nullable() }),
+  z.object({ type: z.literal('bridge'), bridge: z.object({ address: z.string(), id: z.string(), secret: z.string(), accessCode: z.string().optional() }).nullable() }),
   z.object({ type: z.literal('bridgeArm'), session: z.string(), round: z.number().int().positive(), letters: z.array(z.object({
     ticket: z.string(), endpoint: z.string(), authorization: z.string(), body: z.string(), expiresAt: z.number()
   })).max(OFFLINE_BATCH_MAX) })

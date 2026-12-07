@@ -8307,13 +8307,34 @@ export const MESSAGES = {
     "zh": "每小时",
     "en": "Hourly"
   },
-  "RoutineEditor.cron": {"zh": "Cron", "en": "Cron"},
-  "RoutineEditor.cronExpression": {"zh": "Cron 表达式", "en": "Cron expression"},
-  "RoutineEditor.cronHint": {"zh": "分 时 日 月 周。例：0 9 1 * * 每月 1 日 09:00 运行。", "en": "Minute, hour, day of month, month, day of week. Example: 0 9 1 * * runs on the first of each month at 09:00."},
-  "RoutineEditor.cronChecking": {"zh": "正在计算触发时间…", "en": "Checking run times…"},
-  "RoutineEditor.cronUnavailable": {"zh": "暂时无法预览，请重新输入表达式再试。", "en": "Preview is unavailable. Edit the expression to try again."},
-  "RoutineEditor.cronInvalid": {"zh": "表达式无效或没有可触发的日期。", "en": "The expression is invalid or does not match any dates."},
-  "RoutineEditor.cronNextRuns": {"zh": "接下来 5 次运行（{zone}）", "en": "Next 5 runs ({zone})"},
+  "RoutineEditor.cron": {
+    "zh": "Cron",
+    "en": "Cron"
+  },
+  "RoutineEditor.cronExpression": {
+    "zh": "Cron 表达式",
+    "en": "Cron expression"
+  },
+  "RoutineEditor.cronHint": {
+    "zh": "分 时 日 月 周。例：0 9 1 * * 每月 1 日 09:00 运行。",
+    "en": "Minute, hour, day of month, month, day of week. Example: 0 9 1 * * runs on the first of each month at 09:00."
+  },
+  "RoutineEditor.cronChecking": {
+    "zh": "正在计算触发时间…",
+    "en": "Checking run times…"
+  },
+  "RoutineEditor.cronUnavailable": {
+    "zh": "暂时无法预览，请重新输入表达式再试。",
+    "en": "Preview is unavailable. Edit the expression to try again."
+  },
+  "RoutineEditor.cronInvalid": {
+    "zh": "表达式无效或没有可触发的日期。",
+    "en": "The expression is invalid or does not match any dates."
+  },
+  "RoutineEditor.cronNextRuns": {
+    "zh": "接下来 5 次运行（{zone}）",
+    "en": "Next 5 runs ({zone})"
+  },
   "RoutineEditor.manual": {
     "zh": "手动",
     "en": "Manual"

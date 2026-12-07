@@ -199,9 +199,7 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
         ...(agent !== 'auto' && chosenEffort ? { effort: chosenEffort } : {})
       }
     }
-    const saved = routine
-      ? await updateRoutine(routine.id, fields, routine.schedule.kind === 'cron' && schedule.kind !== 'cron')
-      : await createRoutine(fields)
+    const saved = routine ? await updateRoutine(routine.id, fields) : await createRoutine(fields)
     submitting.current = false
     setBusy(false)
     if (saved) onClose()

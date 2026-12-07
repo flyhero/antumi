@@ -1495,7 +1495,7 @@ export function createRpcHandlers(
     'routines.list': () => routines.list(),
     'routines.previewCron': ({ expression }) => routines.previewCron(expression),
     'routines.create': (fields) => routines.create(fields),
-    'routines.update': ({ id, replaceCron, ...patch }) => routines.update(id, patch, replaceCron),
+    'routines.update': ({ id, ...patch }) => routines.update(id, patch),
     'routines.delete': ({ id }) => { routines.delete(id); return OK },
     'routines.runNow': ({ id }) => routines.runNow(id),
     'routines.runs': ({ routineId, before, limit }) => routines.runs(routineId, before ?? null, limit),

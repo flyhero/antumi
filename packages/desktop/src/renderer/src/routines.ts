@@ -25,8 +25,8 @@ export function createRoutine(fields: RoutineFields): Promise<Routine | null> {
   return perform((rpc) => rpc.call('routines.create', fields))
 }
 
-export function updateRoutine(id: string, patch: Partial<RoutineFields>, replaceCron = false): Promise<Routine | null> {
-  return perform((rpc) => rpc.call('routines.update', { id, ...patch, ...(replaceCron ? { replaceCron: true } : {}) }))
+export function updateRoutine(id: string, patch: Partial<RoutineFields>): Promise<Routine | null> {
+  return perform((rpc) => rpc.call('routines.update', { id, ...patch }))
 }
 
 export function deleteRoutine(id: string): Promise<{ ok: true } | null> {

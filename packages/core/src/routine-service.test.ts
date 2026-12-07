@@ -193,10 +193,7 @@ describe('RoutineService', () => {
     expect(routines.previewCron('0 9 31 FEB *').times).toEqual([])
     expect(() => routines.update(routine.id, { schedule: { kind: 'cron', expression: '0 9 31 FEB *' } })).toThrow('the schedule names no time')
     expect(routines.get(routine.id)?.schedule).toEqual(schedule)
-    const daily = { kind: 'daily', time: '09:00' } as const
-    expect(() => routines.update(routine.id, { schedule: daily })).toThrow('reload the routine')
     expect(routines.update(routine.id, { enabled: false }).schedule).toEqual(schedule)
-    expect(routines.update(routine.id, { schedule: daily }, true).schedule).toEqual(daily)
   })
 
   it('queues a due routine for the selected Antigravity agent', async () => {

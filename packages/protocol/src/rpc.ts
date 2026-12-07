@@ -1271,7 +1271,7 @@ export const rpcMethods = {
   'routines.list': { params: z.object({}), result: RoutineList },
   'routines.previewCron': { params: z.object({ expression: CronExpression }), result: CronPreview },
   'routines.create': { params: RoutineFields, result: Routine },
-  'routines.update': { params: z.object({ id: z.string().uuid(), replaceCron: z.literal(true).optional() }).merge(RoutineFields.partial()), result: Routine },
+  'routines.update': { params: z.object({ id: z.string().uuid() }).merge(RoutineFields.partial()), result: Routine },
   'routines.delete': { params: z.object({ id: z.string().uuid() }), result: Ok },
   // Starts a run now, without waiting for the schedule or the quota; refused while one is at work.
   'routines.runNow': { params: z.object({ id: z.string().uuid() }), result: ScheduledRun },

@@ -84,7 +84,7 @@ function sameLaunch(before: RoutineTarget, after: RoutineTarget): boolean {
 
 // The phone receives a summary of the latest run and fetches the actual results by page.
 export function routineSummary({ id, title, enabled, schedule, nextRunAt, conversationMode, conversationId, lastRun }: Routine): RoutineSummary {
-  // Older phones validate every row against the original schedule kinds. They use the timestamps for display.
+  // Older phones reject a schedule kind they don't know, and no phone shows the schedule.
   const summary = { id, title, enabled, schedule: schedule.kind === 'cron' ? { kind: 'manual' } as const : schedule, nextRunAt, conversationMode, conversationId }
   if (!lastRun) return { ...summary, lastRun: null }
   const { result: _result, ...run } = lastRun
@@ -157,11 +157,8 @@ export class RoutineService {
 
   // A changed schedule starts over from now; pausing drops the runs still waiting. Pausing or
   // resuming by hand clears why core paused it, and resuming starts the count of failures over.
-  update(id: string, patch: Partial<RoutineFields>, replaceCron = false): Routine {
+  update(id: string, patch: Partial<RoutineFields>): Routine {
     const current = this.found(id)
-    if (current.schedule.kind === 'cron' && patch.schedule && patch.schedule.kind !== 'cron' && !replaceCron) {
-      throw new Rejection('routine-schedule-changed', 'reload the routine before replacing its Cron schedule')
-    }
     const conversationMode = patch.conversationMode ?? current.conversationMode ?? 'new'
     const { title, schedule, target } = this.check({ title: current.title, schedule: current.schedule, target: current.target, ...patch })
     const enabled = patch.enabled ?? current.enabled

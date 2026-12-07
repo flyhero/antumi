@@ -81,7 +81,7 @@ export function mergeImages(first: readonly ChatImage[], second: readonly ChatIm
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
 // A waiting message as its row reads it: what the user wrote, and how many passages it quotes.
-export function queuedText(entry: Pick<ChatQueued, 'text' | 'references' | 'images'>): string {
+export function queuedText(entry: Pick<ChatQueued, 'text' | 'references'>): string {
   const { quotes, body } = parseQuotes(readMentionedText(entry.text, entry.references).text)
   const quoted = quotes.length ? t('ChatComposer.quotes', { value1: quotes.length }) : ''
   return `${quoted}${body}` || t('ChatComposer.imagesOnly')

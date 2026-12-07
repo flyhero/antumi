@@ -1175,11 +1175,28 @@ export async function pushTurnedOff(): Promise<void> {
   await stopPush(connection)
 }
 
+// A session imported from a terminal is read from its transcript file. The computer's own sync
+// re-imports it; so does this, for sessions already imported, before the list is read.
+async function syncImportedSessions(link: MobileConnection): Promise<void> {
+  try {
+    const listed = await link.call('sessionImports.list', {})
+    const updated = (listed?.sessions ?? [])
+      .filter((session) => session.status === 'updated' && session.conversationId)
+      .slice(0, 20)
+    if (updated.length === 0) return
+    await link.call('sessionImports.import', { sessions: updated.map(({ agent, sessionId }) => ({ agent, sessionId })) })
+  } catch {}
+}
+
 // Everything again, from scratch: the list, the tasks, and each chat being looked at.
 export async function refresh(): Promise<void> {
   const link = connection
   if (!link) return
   const id = ++refreshId
+  if ((useSession.getState().settings.refreshChatsOnReconnect ?? true) && link.welcome.access === 'operate') {
+    await syncImportedSessions(link)
+    if (connection !== link || id !== refreshId) return
+  }
   const merge = conversationUpdates.snapshot()
   try {
     const hasDefaultMode = link.welcome.features.includes('default-permission-mode')

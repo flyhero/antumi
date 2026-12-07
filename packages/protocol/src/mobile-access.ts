@@ -7,6 +7,9 @@ import type { RpcMethod, RpcNotificationName } from './rpc'
 // gets, not a security boundary: a phone that operates drives the agents as the desktop does.
 export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'conversations.list': 'view',
+  // Sessions run outside Antumi, refreshed when the phone syncs an imported one.
+  'sessionImports.list': 'view',
+  'sessionImports.import': 'operate',
   'conversations.get': 'view',
   'conversations.watchChat': 'view',
   'conversations.unwatchChat': 'view',

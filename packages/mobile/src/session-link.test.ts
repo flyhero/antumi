@@ -779,6 +779,23 @@ it('starts the backend when an SSH reconnect finds no gateway', async () => {
   expect(session.useSession.getState().status).toBe('offline')
 })
 
+it('syncs imported sessions when refreshing on an operate link', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+  const phone = link()
+  const operating = { ...phone.connection, welcome: { ...phone.connection.welcome, access: 'operate' as const } }
+  transport.mockResolvedValueOnce(operating)
+  phone.call.mockImplementation(async (method) => {
+    if (method === 'sessionImports.list') return { sessions: [{ agent: 'claude', sessionId: 's1', status: 'updated', conversationId: 'c1' }] }
+    if (method === 'sessionImports.import') return { conversations: [] }
+    return []
+  })
+
+  await session.connect(computer.key)
+
+  expect(phone.call).toHaveBeenCalledWith('sessionImports.import', { sessions: [{ agent: 'claude', sessionId: 's1' }] })
+})
+
 it('refreshes the chats it kept when reconnecting with the setting on', async () => {
   await session.boot()
   session.useSession.setState({ computers: [computer] })

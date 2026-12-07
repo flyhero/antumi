@@ -403,8 +403,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   const { id } = conversation
   const initialMessage = useInitialMessages((messages) => messages[id])
   const surface = useChatSurface()
-  const { value, setText, setValue, attached, quotes } = input
-  const { text } = value
+  const { value: draftValue, setText, setValue, attached, quotes } = input
   const [busy, setBusy] = useState(false)
   const submitting = useRef(false)
   const deliveries = useChatDeliveries((messages) => messages[id] ?? NO_DELIVERIES)
@@ -460,11 +459,11 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   const inputHistory = useComposerHistory({
     conversationId: id,
     input: editorRef,
-    value,
-    setValue,
-    queue,
+    draft: draftValue,
     disabled: hidden || Boolean(editing) || inputReadOnly || voice.active
   })
+  const { value } = inputHistory
+  const { text } = value
   const mentionMenu = useChatMentionMenu({
     conversationId: conversation.id, value, setText, setValue, roots: conversation.projectPaths,
     cwd: conversation.workspacePath, agent: conversation.agent, input: editorRef, suppressed: inputHistory.browsing

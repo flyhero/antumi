@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { EditorSelection } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
-import { chatReferencesIn, parseQuotes, type ChatItem, type ChatQueued, type ChatReference } from '@antumi/protocol'
+import { chatReferencesIn, parseQuotes, type ChatItem, type ChatReference } from '@antumi/protocol'
 import { isAgentCallDelivery } from './agent-calls'
 import { NO_DELIVERIES, useChatDeliveries, withChatDeliveries, type ChatDelivery } from './chat-deliveries'
 import { readMentionedText, type Mention, type MentionedText } from './chat-mentions'
 import { saidText, useChat } from './chat-state'
+import { perform } from './core-store'
 
 export type HistoryDirection = 'up' | 'down'
 
@@ -38,7 +39,7 @@ export type HistoryKeyEvent = {
   nativeEvent: { isComposing?: boolean; keyCode?: number }
 }
 
-export type HistoryEditorView = Pick<EditorView, 'state' | 'composing' | 'moveToLineBoundary' | 'dispatch'>
+export type HistoryEditorView = Pick<EditorView, 'state' | 'composing' | 'moveToLineBoundary' | 'dispatch' | 'hasFocus'>
 
 const NO_ITEMS: readonly ChatItem[] = []
 
@@ -82,22 +83,13 @@ function recallEntry(text: string, references?: readonly ChatReference[]): Menti
 // restoring mention chips, skipping empty/image-only sends, and collapsing consecutive duplicates.
 export function composerHistoryEntries(
   items: readonly ChatItem[],
-  deliveries: readonly ChatDelivery[] = NO_DELIVERIES,
-  queue: readonly ChatQueued[] = []
+  deliveries: readonly ChatDelivery[] = NO_DELIVERIES
 ): MentionedText[] {
-  const merged = withChatDeliveries(items, deliveries)
-  const raw: { text: string; references?: readonly ChatReference[] }[] = []
-  for (const item of merged) {
-    if (item.kind === 'user' && !isAgentCallDelivery(item)) {
-      raw.push({ text: item.text, references: item.references })
-    }
-  }
-  for (const queued of queue) {
-    raw.push({ text: queued.text, references: queued.references })
-  }
+  const merged = withChatDeliveries(items, deliveries.filter((entry) => !entry.queued && entry.phase !== 'failed'))
   const chronological: MentionedText[] = []
-  for (const entry of raw) {
-    const recalled = recallEntry(entry.text, entry.references)
+  for (const item of merged) {
+    if (item.kind !== 'user' || isAgentCallDelivery(item)) continue
+    const recalled = recallEntry(item.text, item.references)
     if (!recalled) continue
     const previous = chronological.at(-1)
     if (previous && sameMentionedText(previous, recalled)) continue
@@ -206,99 +198,127 @@ export function stepComposerHistory(
   }
 }
 
-// Reads chat history on demand when ↑/↓ is pressed instead of subscribing to useChat, so streaming
-// deltas never re-render the composer.
-export function useComposerHistory({ conversationId, input, value, setValue, queue, disabled }: {
+// A recalled message is a preview. Only edits to it become the conversation's saved draft.
+export function useComposerHistory({ conversationId, input, draft, disabled }: {
   conversationId: string
   input: RefObject<HistoryEditorView | null>
-  value: MentionedText
-  setValue: (value: MentionedText) => void
-  queue: readonly ChatQueued[]
+  draft: MentionedText
   disabled: boolean
 }): {
+  value: MentionedText
   browsing: boolean
   onKeyDown: (event: HistoryKeyEvent & { preventDefault(): void }) => boolean
   reset: () => void
 } {
-  const [browsing, setBrowsing] = useState(false)
-  const sessionRef = useRef<ComposerHistorySession | null>(null)
-  const appliedRef = useRef<MentionedText | null>(null)
-  const pendingCaretRef = useRef<ComposerHistoryCaret | null>(null)
-  const queueRef = useRef(queue)
-  queueRef.current = queue
+  const [applied, setApplied] = useState<ComposerHistoryStep | null>(null)
+  const stepRef = useRef<ComposerHistoryStep | null>(null)
+  const beforeRef = useRef<string | null | undefined>(undefined)
+  const requestRef = useRef<AbortController | null>(null)
+  const browsing = !disabled && applied?.session?.draft === draft
 
-  const reset = useCallback(() => {
-    sessionRef.current = null
-    appliedRef.current = null
-    pendingCaretRef.current = null
-    setBrowsing(false)
+  const cancelRequest = useCallback(() => {
+    requestRef.current?.abort()
+    requestRef.current = null
   }, [])
-
-  useEffect(() => {
-    reset()
-  }, [conversationId, reset])
-
-  useEffect(() => {
-    if (disabled && sessionRef.current !== null) reset()
-  }, [disabled, reset])
+  const reset = useCallback(() => {
+    cancelRequest()
+    stepRef.current = null
+    beforeRef.current = undefined
+    setApplied(null)
+  }, [cancelRequest])
 
   useLayoutEffect(() => {
-    if (pendingCaretRef.current && value === appliedRef.current) {
-      const target = pendingCaretRef.current
-      pendingCaretRef.current = null
-      if (sessionRef.current === null) appliedRef.current = null
-      const view = input.current
-      if (view) {
-        const anchor = historyCaretPosition(view, target)
-        view.dispatch({ selection: { anchor }, scrollIntoView: true })
+    reset()
+    return cancelRequest
+  }, [conversationId, draft, disabled, reset, cancelRequest])
+
+  useLayoutEffect(() => {
+    if (!applied || applied !== stepRef.current) return
+    const view = input.current
+    if (view) {
+      const anchor = historyCaretPosition(view, applied.caret)
+      view.dispatch({ selection: { anchor }, scrollIntoView: true })
+    }
+  }, [input, applied])
+
+  const apply = (step: ComposerHistoryStep) => {
+    if (!step.session) beforeRef.current = undefined
+    stepRef.current = step
+    setApplied(step)
+  }
+
+  // Keep fetched pages in the history session so browsing cannot move the transcript's scrollback.
+  const loadOlder = async (view: HistoryEditorView, session: ComposerHistorySession | null) => {
+    const request = new AbortController()
+    requestRef.current = request
+    const { doc, selection } = view.state
+    const stillHere = () => !request.signal.aborted && view.hasFocus && !view.composing
+      && view.state.doc === doc && view.state.selection.eq(selection, true)
+    const entries = session?.entries ?? []
+    const oldest = entries.at(-1)
+    try {
+      const requested = new Set<string>()
+      while (beforeRef.current && stillHere() && !requested.has(beforeRef.current)) {
+        const before = beforeRef.current
+        requested.add(before)
+        const page = await perform((rpc) => rpc.call('conversations.chatItems', { id: conversationId, before }))
+        if (!page || !stillHere()) return
+        beforeRef.current = page.before
+        const older = composerHistoryEntries(page.items)
+        if (oldest && older[0] && sameMentionedText(oldest, older[0])) older.shift()
+        if (older.length === 0) continue
+        const extended = [...entries, ...older]
+        const step = stepComposerHistory(
+          session && { ...session, entries: extended }, 'up', draft, selection.main.head, () => extended
+        )
+        if (step) apply(step)
+        return
       }
-      return
+    } finally {
+      if (requestRef.current === request) requestRef.current = null
     }
-    // Any user edit or external update ends history browsing and clears any pending caret so ↓
-    // cannot discard the edited draft and stale pending state cannot bypass boundary checks.
-    if ((sessionRef.current !== null || pendingCaretRef.current !== null) && value !== appliedRef.current) {
-      sessionRef.current = null
-      appliedRef.current = null
-      pendingCaretRef.current = null
-      setBrowsing(false)
-    }
-  }, [input, value])
+  }
 
   const onKeyDown = (event: HistoryKeyEvent & { preventDefault(): void }): boolean => {
     if (disabled) return false
     const view = input.current
     if (!view || view.state.readOnly) return false
     const direction = historyDirection(event, view.composing)
+    if (direction !== 'up') cancelRequest()
     if (!direction) return false
-    // If the prior step has not committed to React/CodeMirror yet, step from that pending value
-    // and draft caret so rapid ↓ then ↑ never overwrites the original draft with the stale entry.
-    const currentValue = pendingCaretRef.current !== null && appliedRef.current !== null ? appliedRef.current : value
-    const currentCaret = pendingCaretRef.current?.kind === 'draft' ? pendingCaretRef.current.pos : view.state.selection.main.head
-    // Avoid overshooting from a held ↑ while moving up through a multiline draft into history.
-    if (direction === 'up' && sessionRef.current === null && event.repeat && currentValue.text !== '') return false
-    if (pendingCaretRef.current === null && !canStepHistoryAtSelection(view, direction)) return false
 
-    const step = stepComposerHistory(
-      sessionRef.current,
-      direction,
-      currentValue,
-      currentCaret,
-      () => composerHistoryEntries(
-        useChat.getState()[conversationId]?.items ?? NO_ITEMS,
-        useChatDeliveries.getState()[conversationId] ?? NO_DELIVERIES,
-        queueRef.current
-      )
-    )
+    const previous = stepRef.current
+    const session = previous?.session ?? null
+    // A rapid ↓ then ↑ can land before React has put the draft and its caret back in the editor.
+    const pending = previous !== applied
+    const caret = pending && previous?.caret.kind === 'draft' ? previous.caret.pos : view.state.selection.main.head
+    if (direction === 'up' && session === null && event.repeat && draft.text !== '') return false
+    if (!pending && !canStepHistoryAtSelection(view, direction)) return false
+    if (direction === 'up' && requestRef.current) {
+      event.preventDefault()
+      return true
+    }
+
+    const current = session && previous ? previous.value : draft
+    const step = stepComposerHistory(session, direction, current, caret, () => {
+      const page = useChat.getState()[conversationId]
+      if (page && beforeRef.current === undefined) beforeRef.current = page.before
+      return composerHistoryEntries(page?.items ?? NO_ITEMS, useChatDeliveries.getState()[conversationId])
+    })
+    if (step?.changed) {
+      event.preventDefault()
+      apply(step)
+      return true
+    }
+    if (direction === 'up' && beforeRef.current && !event.repeat) {
+      void loadOlder(view, session)
+      event.preventDefault()
+      return true
+    }
     if (!step) return false
     event.preventDefault()
-    if (!step.changed) return true
-    sessionRef.current = step.session
-    appliedRef.current = step.value
-    pendingCaretRef.current = step.caret
-    setBrowsing(step.session !== null)
-    setValue(step.value)
     return true
   }
 
-  return { browsing, onKeyDown, reset }
+  return { value: browsing ? applied.value : draft, browsing, onKeyDown, reset }
 }

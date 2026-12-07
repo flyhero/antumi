@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { EditorSelection, EditorState, type SelectionRange } from '@codemirror/state'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { composeMessage, handoffMessage, memoryUpdateMessage, type ChatItem, type ChatQueued, type ChatReference } from '@antumi/protocol'
+import { composeMessage, handoffMessage, memoryUpdateMessage, type ChatItem, type ChatReference } from '@antumi/protocol'
 import { useChatDeliveries, type ChatDelivery } from './chat-deliveries'
 import type { MentionedText } from './chat-mentions'
 import { useChat } from './chat-state'
@@ -53,6 +53,7 @@ function fakeView(doc: string, selection: EditorSelection | SelectionRange, wrap
   return {
     state,
     composing: options.composing ?? false,
+    hasFocus: true,
     dispatch() {},
     moveToLineBoundary(range, forward) {
       if (wrappedSpans) {
@@ -138,7 +139,7 @@ describe('composerHistoryEntries', () => {
     ])
   })
 
-  it('includes optimistic deliveries and queued sends without duplicating confirmed items', () => {
+  it('recalls immediate sends without letting pending or failed deliveries displace them', () => {
     const refConfirmed = '11111111-1111-4111-8111-111111111111'
     const refSending = '22222222-2222-4222-8222-222222222222'
     const items: ChatItem[] = [
@@ -146,13 +147,11 @@ describe('composerHistoryEntries', () => {
     ]
     const deliveries: ChatDelivery[] = [
       { ref: refConfirmed, text: '已确认消息', images: [], stageId: 'stage-1', at: 10, phase: 'sent', error: null },
-      { ref: refSending, text: '刚发出的消息', images: [], stageId: 'stage-1', at: 20, phase: 'sending', error: null }
+      { ref: refSending, text: '刚发出的消息', images: [], stageId: 'stage-1', at: 20, phase: 'sending', error: null },
+      { ref: '33333333-3333-4333-8333-333333333333', text: '排队中的消息', images: [], stageId: 'stage-1', at: 15, phase: 'sent', error: null, queued: true },
+      { ref: '44444444-4444-4444-8444-444444444444', text: '发送失败的消息', images: [], stageId: 'stage-1', at: 25, phase: 'failed', error: 'failed' }
     ]
-    const queue: ChatQueued[] = [
-      { ref: '33333333-3333-4333-8333-333333333333', text: '排队中的消息', held: false, images: [] }
-    ]
-    expect(composerHistoryEntries(items, deliveries, queue).map((entry) => entry.text)).toEqual([
-      '排队中的消息',
+    expect(composerHistoryEntries(items, deliveries).map((entry) => entry.text)).toEqual([
       '刚发出的消息',
       '已确认消息'
     ])
@@ -316,35 +315,30 @@ describe('useComposerHistory', () => {
   function mountHook({
     value = { text: '', mentions: [] },
     caret = value.text.length,
-    queue = [],
     disabled = false,
     readOnly = false,
     composing = false
   }: {
     value?: MentionedText
     caret?: number
-    queue?: readonly ChatQueued[]
     disabled?: boolean
     readOnly?: boolean
     composing?: boolean
   } = {}) {
-    let latest = value
     let handle: ReturnType<typeof useComposerHistory> | undefined
     const view = fakeView(value.text, EditorSelection.cursor(caret), undefined, { readOnly, composing })
     function Harness() {
       handle = useComposerHistory({
         conversationId: CONVERSATION,
         input: { current: view },
-        value: latest,
-        setValue: (next) => { latest = next },
-        queue,
+        draft: value,
         disabled
       })
       return null
     }
     renderToStaticMarkup(createElement(Harness))
     if (!handle) throw new Error('hook not rendered')
-    return { handle, value: () => latest }
+    return handle
   }
 
   function press(handle: ReturnType<typeof useComposerHistory>, overrides: Partial<HistoryKeyEvent> = {}) {
@@ -362,24 +356,19 @@ describe('useComposerHistory', () => {
     })
 
     const active = mountHook()
-    expect(press(active.handle, { key: 'ArrowUp' })).toEqual({ handled: true, prevented: true })
-    expect(active.value()).toEqual({ text: '提交并推送所有代码', mentions: [] })
-    expect(press(active.handle, { key: 'ArrowUp' })).toEqual({ handled: true, prevented: true })
-    expect(active.value()).toEqual({ text: '第一条', mentions: [] })
-    expect(press(active.handle, { key: 'ArrowDown' })).toEqual({ handled: true, prevented: true })
-    expect(active.value()).toEqual({ text: '提交并推送所有代码', mentions: [] })
-    expect(press(active.handle, { key: 'ArrowDown' })).toEqual({ handled: true, prevented: true })
-    expect(active.value()).toEqual({ text: '', mentions: [] })
+    expect(press(active, { key: 'ArrowUp' })).toEqual({ handled: true, prevented: true })
+    expect(press(active, { key: 'ArrowUp' })).toEqual({ handled: true, prevented: true })
+    expect(press(active, { key: 'ArrowDown' })).toEqual({ handled: true, prevented: true })
+    expect(press(active, { key: 'ArrowDown' })).toEqual({ handled: true, prevented: true })
 
     // Disabled (editing / voice / hidden), read-only, and active CodeMirror IME never hijack keys.
-    expect(press(mountHook({ disabled: true }).handle, { key: 'ArrowUp' })).toEqual({ handled: false, prevented: false })
-    expect(press(mountHook({ readOnly: true }).handle, { key: 'ArrowUp' })).toEqual({ handled: false, prevented: false })
-    expect(press(mountHook({ composing: true }).handle, { key: 'ArrowUp' })).toEqual({ handled: false, prevented: false })
+    expect(press(mountHook({ disabled: true }), { key: 'ArrowUp' })).toEqual({ handled: false, prevented: false })
+    expect(press(mountHook({ readOnly: true }), { key: 'ArrowUp' })).toEqual({ handled: false, prevented: false })
+    expect(press(mountHook({ composing: true }), { key: 'ArrowUp' })).toEqual({ handled: false, prevented: false })
 
     // Held ↑ while moving up through a non-empty draft does not overshoot into history.
     const repeatOnDraft = mountHook({ value: { text: '未发送草稿', mentions: [] }, caret: 0 })
-    expect(press(repeatOnDraft.handle, { key: 'ArrowUp', repeat: true })).toEqual({ handled: false, prevented: false })
-    expect(repeatOnDraft.value()).toEqual({ text: '未发送草稿', mentions: [] })
+    expect(press(repeatOnDraft, { key: 'ArrowUp', repeat: true })).toEqual({ handled: false, prevented: false })
   })
 
   it('does not hijack ↑ inside multiline text when not on the first line', () => {
@@ -387,24 +376,6 @@ describe('useComposerHistory', () => {
       [CONVERSATION]: { items: [userItem('u:1', '历史消息')], before: null }
     })
     const multi = mountHook({ value: { text: '第一行\n第二行', mentions: [] }, caret: 5 })
-    expect(press(multi.handle, { key: 'ArrowUp' })).toEqual({ handled: false, prevented: false })
-    expect(multi.value().text).toBe('第一行\n第二行')
-  })
-
-  it('preserves the original draft when rapid ↑ follows ↓ before React commits', () => {
-    useChat.setState({
-      [CONVERSATION]: { items: [userItem('u:1', '历史消息')], before: null }
-    })
-    const draft: MentionedText = { text: '未发送草稿', mentions: [] }
-    const active = mountHook({ value: draft, caret: 2 })
-    // ↑ into history, ↓ back to draft, then rapid ↑ and ↓ again all within the same un-committed batch.
-    expect(press(active.handle, { key: 'ArrowUp' })).toEqual({ handled: true, prevented: true })
-    expect(active.value()).toEqual({ text: '历史消息', mentions: [] })
-    expect(press(active.handle, { key: 'ArrowDown' })).toEqual({ handled: true, prevented: true })
-    expect(active.value()).toEqual(draft)
-    expect(press(active.handle, { key: 'ArrowUp' })).toEqual({ handled: true, prevented: true })
-    expect(active.value()).toEqual({ text: '历史消息', mentions: [] })
-    expect(press(active.handle, { key: 'ArrowDown' })).toEqual({ handled: true, prevented: true })
-    expect(active.value()).toEqual(draft)
+    expect(press(multi, { key: 'ArrowUp' })).toEqual({ handled: false, prevented: false })
   })
 })

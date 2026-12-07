@@ -7,6 +7,7 @@ import { push, reset, useNavigation } from '../navigation'
 import { pairOverSsh, type SshPairStep } from '../session'
 import { listSshKeys, sshError, type SshKeyInfo } from '../ssh'
 import { DEFAULT_GATEWAY_PORT } from '../ssh-config'
+import { clearSshDraft, loadSshDraft, saveSshDraft } from '../ssh-draft'
 import { SshPairingError } from '../ssh-pairing'
 import { radius, space, type, useTheme } from '../theme'
 import {
@@ -45,7 +46,7 @@ export function SshPairScreen() {
   const theme = useTheme()
   const route = useNavigation((state) => state.stack.at(-1)?.name)
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(() => loadSshDraft('pair'))
   const [picking, setPicking] = useState<'endpoint' | 'jump' | null>(null)
   const [access, setAccess] = useState<'operate' | 'view'>('operate')
   const [busy, setBusy] = useState(false)
@@ -74,7 +75,17 @@ export function SshPairScreen() {
     })
   }, [keys])
 
-  if (!draft) return <Screen title={t('sshPairTitle')} onBack={() => push({ name: 'computers' })}><Muted>{t('connecting')}</Muted></Screen>
+  useEffect(() => {
+    if (draft) saveSshDraft('pair', draft)
+  }, [draft])
+
+  // The key manager is a screen on top of this one; the form survives it in ssh-draft. Back to
+  // the computer list ends the flow, so its draft goes.
+  const back = () => {
+    clearSshDraft('pair')
+    push({ name: 'computers' })
+  }
+  if (!draft) return <Screen title={t('sshPairTitle')} onBack={back}><Muted>{t('connecting')}</Muted></Screen>
   const update = (change: Partial<Draft>) => setDraft({ ...draft, ...change })
 
   const connect = async () => {
@@ -88,6 +99,7 @@ export function SshPairScreen() {
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
           await pairOverSsh(built.config, access, setStep)
+          clearSshDraft('pair')
           reset({ name: 'conversations' })
           return
         } catch (error) {
@@ -107,7 +119,7 @@ export function SshPairScreen() {
   }
 
   return (
-    <Screen title={t('sshPairTitle')} subtitle={t('sshPairSubtitle')} onBack={() => push({ name: 'computers' })}>
+    <Screen title={t('sshPairTitle')} subtitle={t('sshPairSubtitle')} onBack={back}>
       <View style={[styles.guide, { backgroundColor: theme.surface, borderColor: theme.border }]}>
         <Text style={[type.caption, styles.guideTitle, { color: theme.textMuted }]}>{t('sshPairPrepare')}</Text>
         {[t('sshPairGuideInstall'), t('sshPairGuideKey'), t('sshPairGuideHost'), t('sshPairGuidePort')].map((line) => (

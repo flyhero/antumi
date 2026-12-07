@@ -10,6 +10,7 @@ import {
   saveSshPassword, sshError, trustSshHostKey, type SshError, type SshKeyInfo
 } from '../ssh'
 import { validateSshConfig, type SshAuth, type SshConfig, type SshEndpoint } from '../ssh-config'
+import { clearSshDraft, loadSshDraft, saveSshDraft } from '../ssh-draft'
 import { computerLabel } from '../storage'
 import { radius, space, type, useTheme } from '../theme'
 
@@ -247,7 +248,7 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
   const computer = useSession((state) => state.computers.find((each) => each.key === computerKey))
   const route = useNavigation((state) => state.stack.at(-1)?.name)
   const [keys, setKeys] = useState<SshKeyInfo[]>([])
-  const [draft, setDraft] = useState<Draft | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(() => loadSshDraft(computerKey))
   const [picking, setPicking] = useState<'endpoint' | 'jump' | null>(null)
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -275,8 +276,17 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
     })
   }, [keys])
 
-  if (!computer) return <Screen title={t('sshConnection')} onBack={() => pop()}><Muted>{t('sshNotFound')}</Muted></Screen>
-  if (!draft) return <Screen title={t('sshConnection')} subtitle={computerLabel(computer)} onBack={() => pop()}><Muted>{t('connecting')}</Muted></Screen>
+  useEffect(() => {
+    if (draft) saveSshDraft(computerKey, draft)
+  }, [computerKey, draft])
+
+  // Back discards unsaved edits; the key manager is a screen on top and keeps the draft alive.
+  const back = () => {
+    clearSshDraft(computerKey)
+    pop()
+  }
+  if (!computer) return <Screen title={t('sshConnection')} onBack={back}><Muted>{t('sshNotFound')}</Muted></Screen>
+  if (!draft) return <Screen title={t('sshConnection')} subtitle={computerLabel(computer)} onBack={back}><Muted>{t('connecting')}</Muted></Screen>
 
   const update = (change: Partial<Draft>) => setDraft({ ...draft, ...change })
 
@@ -334,6 +344,7 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
         }
       }
       await setSshConfig(computer.key, config)
+      clearSshDraft(computer.key)
       setSshPasswords(computer.key, {
         endpoint: draft.endpoint.auth.kind === 'password' ? draft.endpoint.auth.password : undefined,
         jump: draft.jumpEnabled && draft.jump.auth.kind === 'password' ? draft.jump.auth.password : undefined
@@ -348,7 +359,7 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
   }
 
   return (
-    <Screen title={t('sshConnection')} subtitle={computerLabel(computer)} onBack={() => pop()}>
+    <Screen title={t('sshConnection')} subtitle={computerLabel(computer)} onBack={back}>
       <ListGroup>
         <ListRow leading={<Server size={18} color={theme.text} strokeWidth={1.9} />} title={t('sshEnabled')} chevron={false}
           trailing={<Switch value={draft.enabled} onValueChange={(enabled) => update({ enabled })}

@@ -110,7 +110,7 @@ contextBridge.exposeInMainWorld('antumi', {
   openWithApps: (): Promise<unknown> => ipcRenderer.invoke('antumi:open-with-apps'),
   openWith: (path: string, app: string): Promise<unknown> => ipcRenderer.invoke('antumi:open-with', path, app),
   notify: (notice: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:notify', notice),
-  setNotificationsWanted: (wanted: boolean): void => ipcRenderer.send('antumi:notifications-wanted', wanted),
+  watchedBackendEndpoint: (): Promise<unknown> => ipcRenderer.invoke('antumi:watched-backend-endpoint'),
   takePendingOpen: (): Promise<unknown> => ipcRenderer.invoke('antumi:take-pending-open'),
   setBadge: (count: number): Promise<unknown> => ipcRenderer.invoke('antumi:set-badge', count),
   onNotificationClick: (listener: (target: unknown) => void): (() => void) => {

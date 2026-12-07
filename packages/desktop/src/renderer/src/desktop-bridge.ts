@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { AgentKind, BookmarkFields, CoreEndpoint, type AgentPreviewRef, type PluginPageFiles } from '@antumi/protocol'
 import type { ActionableTarget, Notice } from './attention'
 import { ShortcutAction, type ShortcutSettings } from '../../shared/keyboard-shortcuts'
-import { BackendAccess, BackendLocation, BackendLocationState, SavedSshServer, type SaveBackendServer } from '../../shared/backend-location'
+import { BackendAccess, BackendLocation, BackendLocationState, SavedSshServer, SshStartupProgress, type SaveBackendServer } from '../../shared/backend-location'
 import { askServerFolder } from './server-folder-dialog'
 import type { PanelBrowserContext, PanelCommand, PanelDockPayload, PanelHandoff, PanelKind } from '../../shared/panel-window'
 

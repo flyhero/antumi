@@ -196,14 +196,15 @@ function QueuedMessages({ conversation, state, canInsert }: { conversation: Conv
 function OptionsSheet({ conversation, state, handoff, onClose }: { conversation: Conversation; state: StateItem | null; handoff: boolean; onClose: () => void }) {
   const { id, agent } = conversation
   const next = conversation.chatOptions
-  const running = conversation.sessionId !== null
+  // A session outlives its agent process: chat is there only while one is attached to answer.
+  const live = conversation.chat !== null
   const pendingOptions = useStartOptions(conversation.providerChangePending ? agent : null, { modelProvider: conversation.modelProvider ?? null })
   const models = conversation.providerChangePending ? pendingOptions?.models ?? [] : state?.models ?? []
-  // What the computer reports. Idle, that is the next start's choices, which it answers at once; a
-  // running agent reports them with its state, which takes a moment to come back.
-  const reportedPermissionMode = (running ? state?.permissionMode : next?.permissionMode ?? state?.permissionMode) ?? null
-  const reportedModelId = (conversation.providerChangePending ? next?.model : running ? state?.model : next?.model ?? state?.model) ?? null
-  const reportedEffort = (conversation.providerChangePending ? next?.effort : running ? state?.effort : next?.effort ?? (next?.model && next.model !== state?.model ? null : state?.effort)) ?? null
+  // What the computer reports. No live agent, that is the next start's choices, which it answers
+  // at once; a live one reports them with the state it sends, which takes a moment to come back.
+  const reportedPermissionMode = (live ? state?.permissionMode : next?.permissionMode ?? state?.permissionMode) ?? null
+  const reportedModelId = (conversation.providerChangePending ? next?.model : live ? state?.model : next?.model ?? state?.model) ?? null
+  const reportedEffort = (conversation.providerChangePending ? next?.effort : live ? state?.effort : next?.effort ?? (next?.model && next.model !== state?.model ? null : state?.effort)) ?? null
   // A pick shows at once, then gives way as soon as the computer reports a new value, so a slow
   // agent confirmation does not read as a missed tap.
   const [picked, setPicked] = useState<Partial<Record<ChatOption, string>>>({})
@@ -269,12 +270,12 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
   const empty = !text.trim() && images.length === 0 && files.length === 0
   const canSend = !empty && !uploading
   const picking = useRef(false)
-  // Before the agent runs, the toolbar shows what the next start will use, which the computer
-  // answers at once; while it runs, what it reports.
+  // Before an agent is live, the toolbar shows what the next start will use, which the computer
+  // answers at once; while one is, what it reports.
   const chosen = conversation.chatOptions
-  const started = conversation.sessionId !== null
-  const modelId = started ? state?.model : chosen?.model ?? state?.model
-  const permissionMode = started ? state?.permissionMode : chosen?.permissionMode ?? state?.permissionMode
+  const live = conversation.chat !== null
+  const modelId = live ? state?.model : chosen?.model ?? state?.model
+  const permissionMode = live ? state?.permissionMode : chosen?.permissionMode ?? state?.permissionMode
   const modelLabel = state && modelId ? state.models.find((each) => each.id === modelId)?.label ?? modelId : null
   const chip = [modelLabel, permissionMode ? modeName(conversation.agent, permissionMode) : null].filter(Boolean).join(' · ')
   const pickImage = async () => {

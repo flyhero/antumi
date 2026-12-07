@@ -63,10 +63,11 @@ export function SshPairScreen() {
   useEffect(() => {
     setDraft((current) => {
       if (!current || !keys[0]) return current
-      const endpoint = current.endpoint.auth.kind === 'key' && !current.endpoint.auth.keyId
+      const known = (keyId: string) => keys.some((key) => key.id === keyId)
+      const endpoint = current.endpoint.auth.kind === 'key' && !known(current.endpoint.auth.keyId)
         ? { ...current.endpoint, auth: { ...current.endpoint.auth, keyId: keys[0]!.id } }
         : current.endpoint
-      const jump = current.jumpEnabled && current.jump.auth.kind === 'key' && !current.jump.auth.keyId
+      const jump = current.jumpEnabled && current.jump.auth.kind === 'key' && !known(current.jump.auth.keyId)
         ? { ...current.jump, auth: { ...current.jump.auth, keyId: keys[0]!.id } }
         : current.jump
       return endpoint === current.endpoint && jump === current.jump ? current : { ...current, endpoint, jump }

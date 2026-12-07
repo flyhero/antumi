@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Alert, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Laptop, Plus, QrCode, Settings, Terminal } from 'lucide-react-native'
 import { QuotaCards, useNow } from '../components/quota'
 import { Sheet } from '../components/sheet'
 import { SwipeActions } from '../components/swipe-actions'
+import { TopRightMenu } from '../components/top-right-menu'
 import { UpdateBanner } from '../components/update-banner'
 import { Button, EmptyState, IconButton, ListGroup, ListRow, Muted, Screen, SectionLabel } from '../components/ui'
 import { ago, t } from '../i18n'
@@ -29,6 +31,7 @@ export function ComputersScreen() {
   const usage = useSession((s) => s.usage)
   const providers = useSession((s) => s.providers).filter((provider) => provider.newApiThreshold != null)
   const now = useNow()
+  const insets = useSafeAreaInsets()
   const [adding, setAdding] = useState(false)
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<Computer | null>(null)
@@ -37,16 +40,13 @@ export function ComputersScreen() {
   const settingsButton = <IconButton icon={Settings} label={t('settings')} onPress={() => push({ name: 'settings', app: true })} />
   // The one place a computer is added; another way to add one becomes another row here.
   const addButton = <IconButton icon={Plus} label={t('addComputer')} onPress={() => setAdding(true)} />
-  const addSheet = adding ? (
-    <Sheet title={t('addComputer')} onClose={() => setAdding(false)}>
-      <ListGroup>
-        <ListRow leading={<QrCode size={18} color={theme.text} strokeWidth={1.9} />} title={t('scanToPair')}
-          onPress={() => { setAdding(false); push({ name: 'pair' }) }} />
-        <ListRow leading={<Terminal size={18} color={theme.text} strokeWidth={1.9} />} title={t('addViaSsh')} subtitle={t('addViaSshHint')} subtitleLines={2}
-          onPress={() => { setAdding(false); push({ name: 'sshPair' }) }} />
-      </ListGroup>
-    </Sheet>
-  ) : null
+  const addMenu = (
+    <TopRightMenu visible={adding} top={insets.top + 60} onClose={() => setAdding(false)}
+      items={[
+        { label: t('scanToPair'), icon: QrCode, onPress: () => push({ name: 'pair' }) },
+        { label: t('addViaSsh'), icon: Terminal, onPress: () => push({ name: 'sshPair' }) }
+      ]} />
+  )
   const remove = (computer: Computer) => {
     Alert.alert(t('deleteComputer'), t('deleteComputerConfirm', { name: computerLabel(computer) }), [
       { text: t('back'), style: 'cancel' },
@@ -83,7 +83,7 @@ export function ComputersScreen() {
             )}
           />
         </Screen>
-        {addSheet}
+        {addMenu}
       </>
     )
   }
@@ -127,7 +127,7 @@ export function ComputersScreen() {
           </View>
         ) : null}
       </Screen>
-      {addSheet}
+      {addMenu}
       {renameSheet}
     </>
   )

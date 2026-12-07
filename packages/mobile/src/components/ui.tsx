@@ -337,7 +337,7 @@ function LinkBanner({ inset = false }: { inset?: boolean }) {
         {connecting ? <ActivityIndicator size="small" color={theme.textMuted} /> : <CloudOff size={18} color={status === 'revoked' ? theme.danger : theme.textMuted} />}
         <Text style={[type.secondary, styles.bannerTitle, { color: theme.text }]}>{text}</Text>
       </View>
-      {connecting ? <NetworkPermissionHelp /> : status === 'offline' ? (
+      {status === 'offline' ? (
         <>
           <Text style={[type.caption, { color: theme.textMuted }]}>{t('offlineHint')}</Text>
           <NetworkPermissionHelp />

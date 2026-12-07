@@ -79,12 +79,13 @@ vi.mock('./android-connection', () => ({
 }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 const sshNative = vi.hoisted(() => ({
-  openSshTunnel: vi.fn(), runSshHelper: vi.fn(), closeSshTunnel: vi.fn(async () => {}), sshError: vi.fn(() => null)
+  openSshTunnel: vi.fn(), runSshHelper: vi.fn(), closeSshTunnel: vi.fn(async () => {}), listSshKeys: vi.fn(async () => []), sshError: vi.fn(() => null)
 }))
 vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
+  CACHED_CHATS: 5,
   DEFAULT_CONVERSATION_LIST: { view: 'status', sort: 'recent', folded: [] },
-  phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
+  phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false, refreshChatsOnReconnect: true })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {})
 }))
@@ -776,6 +777,36 @@ it('starts the backend when an SSH reconnect finds no gateway', async () => {
   expect(sshNative.runSshHelper).toHaveBeenCalledWith('t1', 'start', undefined, 90_000)
   expect(transport).toHaveBeenCalledTimes(2)
   expect(session.useSession.getState().status).toBe('offline')
+})
+
+it('refreshes the chats it kept when reconnecting with the setting on', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+  const phone = link()
+  transport.mockResolvedValueOnce(phone.connection)
+  await session.connect(computer.key)
+  session.useSession.setState((state) => ({ chats: { ...state.chats, kept: { items: [], before: null, truncated: false } } }))
+
+  await session.refresh()
+
+  expect(phone.call).toHaveBeenCalledWith('conversations.watchChat', expect.objectContaining({ id: 'kept' }))
+})
+
+it('leaves the kept chats alone when refreshing on reconnect is off', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+  const phone = link()
+  transport.mockResolvedValueOnce(phone.connection)
+  await session.connect(computer.key)
+  session.useSession.setState((state) => ({
+    settings: { ...state.settings, refreshChatsOnReconnect: false },
+    chats: { ...state.chats, kept: { items: [], before: null, truncated: false } }
+  }))
+  phone.call.mockClear()
+
+  await session.refresh()
+
+  expect(phone.call).not.toHaveBeenCalledWith('conversations.watchChat', expect.anything())
 })
 
 it('renames a computer only on this phone', async () => {

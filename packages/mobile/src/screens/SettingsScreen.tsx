@@ -7,7 +7,7 @@ import { apkUpdatesAvailable, openApkUpdate } from '../apk-update'
 import { ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
 import { pop, push, reset, useNavigation } from '../navigation'
-import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
+import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setBackgroundConnection, setConversationAlerts, setLock, setOfflineAlerts, setOfflineRecovery, setRefreshChatsOnReconnect, startBackgroundConnection, useSession } from '../session'
 import { sshAvailable } from '../ssh'
 import { sshSummary } from '../ssh-config'
 import { computerLabel } from '../storage'
@@ -148,6 +148,10 @@ export function SettingsScreen({ app }: { app: boolean }) {
           ) : null}
         </ListGroup>
       ) : null}
+      <ListGroup>
+        <ListRow leading={<RowIcon icon={RefreshCw} />} title={t('refreshChatsOnReconnect')} subtitle={t('refreshChatsOnReconnectHint')} subtitleLines={2} chevron={false}
+          trailing={<Switch accessibilityLabel={t('refreshChatsOnReconnect')} value={settings.refreshChatsOnReconnect ?? true} onValueChange={(enabled) => void setRefreshChatsOnReconnect(enabled)} trackColor={{ true: theme.accent, false: theme.sunken }} />} />
+      </ListGroup>
       {androidNotices.available ? (
         <ListGroup>
           <ListRow leading={<RowIcon icon={Bell} />} title={t('conversationAlerts')}

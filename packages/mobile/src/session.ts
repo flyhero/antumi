@@ -55,7 +55,7 @@ import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
-import { computerLabel, dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
+import { CACHED_CHATS, computerLabel, dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
 import { closeSshTunnel, listSshKeys, openSshTunnel, runSshHelper, sshAvailable, sshError, type SshTunnelInfo } from './ssh'
 import type { SshConfig, SshEndpoint } from './ssh-config'
 import { computerUrls, connectWithSsh, tunnelUrl } from './ssh-connection'
@@ -673,6 +673,10 @@ export function startBackgroundConnection(): void {
   void backgroundService.start(owner).then((requested) => { if (!requested) fail() }, fail)
 }
 
+export async function setRefreshChatsOnReconnect(enabled: boolean): Promise<void> {
+  await updateSettings({ refreshChatsOnReconnect: enabled }).catch(() => say(t('settingsSaveFailed')))
+}
+
 export async function setBackgroundConnection(enabled: boolean): Promise<void> {
   const saved = updateSettings({ backgroundConnection: enabled })
   if (enabled) startBackgroundConnection()
@@ -1198,7 +1202,17 @@ export async function refresh(): Promise<void> {
     const byId = mergeTasks(tasks)
     useSession.setState({ tasks: byId })
     for (const task of Object.values(byId)) showTaskNotices(task)
-    await Promise.all([...watched].map((id) => loadChat(id)))
+    // The open chat always catches up. The chats kept for a quick open do too when the user wants
+    // the content they read offline to be current, newest first so a long list stays bounded.
+    const targets = new Set(watched)
+    if (useSession.getState().settings.refreshChatsOnReconnect ?? true) {
+      for (const id of opened.slice(-CACHED_CHATS)) targets.add(id)
+      for (const id of Object.keys(useSession.getState().chats)) {
+        if (targets.size >= CACHED_CHATS) break
+        targets.add(id)
+      }
+    }
+    await Promise.all([...targets].map((id) => loadChat(id).catch(() => {})))
     saveCacheSoon()
   } catch (error) {
     if (connection === link) say(failure(error))

@@ -51,6 +51,8 @@ const Settings = z.object({
   conversationLists: z.record(z.string(), ConversationListSettings.catch(DEFAULT_CONVERSATION_LIST)).optional().catch(undefined),
   lock: z.boolean().catch(false),
   backgroundConnection: z.boolean().catch(false),
+  // After a reconnect, fetch the latest page of the chats the phone kept, not only the open one.
+  refreshChatsOnReconnect: z.boolean().optional().catch(true),
   conversationAlerts: z.boolean().catch(false),
   defaultProviders: z.record(z.string(), z.record(z.string(), z.string().nullable())).optional()
 })
@@ -120,7 +122,7 @@ const Cache = z.object({
 })
 export type CachedChats = { conversations: Conversation[]; chats: Record<string, ChatItem[]> }
 
-const CACHED_CHATS = 5
+export const CACHED_CHATS = 5
 const CACHED_ITEMS = 100
 
 function cacheFile(computerKey: string): File {

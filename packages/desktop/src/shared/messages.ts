@@ -5003,6 +5003,10 @@ export const MESSAGES = {
     "zh": "创建时间",
     "en": "Created"
   },
+  "ConversationList.manualOrder": {
+    "zh": "手动排序",
+    "en": "Manual order"
+  },
   "ConversationList.title": {
     "zh": "标题",
     "en": "Title"

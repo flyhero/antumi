@@ -763,6 +763,19 @@ body.stacked-panel-resizing * {
 .conversation-group-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .conversation-group-fold:hover { background: var(--surface-muted); color: var(--text); }
 .conversation-group-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.conversation-list [data-sidebar-drop] { position: relative; }
+.conversation-list [data-sidebar-drop]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 4px;
+  z-index: 1;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.conversation-list [data-sidebar-drop="before"]::after { top: 0; }
+.conversation-list [data-sidebar-drop="after"]::after { bottom: 0; }
 .conversation-group-title svg { width: 12px; height: 12px; flex-shrink: 0; transition: transform 0.15s; }
 .conversation-group-fold[aria-expanded='false'] > svg { transform: rotate(-90deg); }
 /* A group as a folder: its mark in the rows' icon column, its name as large as theirs and lighter,

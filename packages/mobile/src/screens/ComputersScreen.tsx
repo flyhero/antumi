@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Alert, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Laptop, Plus, QrCode, Settings, Terminal } from 'lucide-react-native'
+import { Dialog } from '../components/dialog'
 import { QuotaCards, useNow } from '../components/quota'
-import { Sheet } from '../components/sheet'
 import { SwipeActions } from '../components/swipe-actions'
 import { TopRightMenu } from '../components/top-right-menu'
 import { UpdateBanner } from '../components/update-banner'
@@ -53,18 +53,21 @@ export function ComputersScreen() {
       { text: t('deleteComputer'), style: 'destructive', onPress: () => { void forget(computer.key) } }
     ])
   }
-  const renameSheet = renaming ? (
-    <Sheet title={t('renameComputer')} onClose={() => setRenaming(null)}>
+  const renameDialog = renaming ? (
+    <Dialog title={t('renameComputer')} onClose={() => setRenaming(null)}>
       <TextInput value={renameText} onChangeText={setRenameText} autoFocus
         style={[type.body, styles.rename, { color: theme.text, backgroundColor: theme.sunken }]}
         placeholder={renaming.name} placeholderTextColor={theme.text3} />
       <Muted>{t('renameComputerHint')}</Muted>
-      <Button label={t('save')} kind="primary" wide disabled={!renameText.trim()} onPress={() => {
-        const target = renaming
-        setRenaming(null)
-        void renameComputer(target.key, renameText)
-      }} />
-    </Sheet>
+      <View style={styles.dialogActions}>
+        <Button label={t('back')} onPress={() => setRenaming(null)} style={styles.dialogButton} />
+        <Button label={t('save')} kind="primary" disabled={!renameText.trim()} style={styles.dialogButton} onPress={() => {
+          const target = renaming
+          setRenaming(null)
+          void renameComputer(target.key, renameText)
+        }} />
+      </View>
+    </Dialog>
   ) : null
   if (computers.length === 0) {
     return (
@@ -128,7 +131,7 @@ export function ComputersScreen() {
         ) : null}
       </Screen>
       {addMenu}
-      {renameSheet}
+      {renameDialog}
     </>
   )
 }
@@ -138,5 +141,7 @@ const styles = StyleSheet.create({
   cta: { marginTop: 8, alignSelf: 'stretch' },
   actions: { alignSelf: 'stretch', gap: 2 },
   quota: { gap: space.sm },
-  rename: { borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: 44 }
+  rename: { borderRadius: radius.md, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: 44 },
+  dialogActions: { flexDirection: 'row', gap: space.sm },
+  dialogButton: { flex: 1 }
 })

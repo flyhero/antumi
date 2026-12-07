@@ -102,7 +102,8 @@ describe('approval choices', () => {
       [['/bin/zsh', '-lc', 'echo hi > out.txt'], 'echo hi > out.txt'],
       [['/bin/zsh', '-lc', 'for i in $(seq 1 5); do echo $i; done'], 'for i in $(seq 1 5); do echo $i; done'],
       [['/bin/zsh', '-lc', 'rm -rf build'], 'cat plan.md'],
-      [['git'], 'git add -A src/a.ts']
+      [['git'], 'git add -A src/a.ts'],
+      [['/bin/zsh', '-lc', 'ls'], 'cat plan.md']
     ]
     for (const [amendment, command] of cases) {
       const proposal = { acceptWithExecpolicyAmendment: { execpolicy_amendment: amendment } }

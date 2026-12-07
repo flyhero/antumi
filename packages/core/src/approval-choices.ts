@@ -113,8 +113,9 @@ export function codexChoices(
         const ours = { acceptWithExecpolicyAmendment: { execpolicy_amendment: prefix } }
         return [{ id: 'execpolicy', decision: 'allowForSession', grants: [{ kind: 'prefix', values: prefix, scope: 'agent', behavior: 'allow' }], raw: ours }]
       }
+      // Only the command on the card: the rule must be the one the user reads.
       const wrapped = wrappedShellScript(proposed)
-      if (wrapped && commandPrefixes(wrapped)) {
+      if (wrapped && wrapped === what.values[0] && commandPrefixes(wrapped)) {
         return [{ id: 'execpolicy', decision: 'allowForSession', grants: [{ kind: 'command', values: [wrapped], scope: 'agent', behavior: 'allow' }], raw }]
       }
       return []

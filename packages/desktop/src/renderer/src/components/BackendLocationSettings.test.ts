@@ -7,7 +7,8 @@ import { notStarted, sameLocation, useBackendLocation } from '../backend-locatio
 import { setLocale } from '../i18n'
 import { usePreferences } from '../preferences'
 import { BackendLocationNotice } from './BackendLocationNotice'
-import { backendLocationOptions, BackendLocationSettings, confirmSwitch, sshLocation } from './BackendLocationSettings'
+import { BackendLocationMenu } from './BackendLocationMenu'
+import { backendLocationOptions, BackendLocationSettings, confirmSwitch, locationOfOption, sshLocation } from './BackendLocationSettings'
 
 vi.mock('zustand', async (original) => {
   const actual = await original<typeof import('zustand')>()
@@ -152,21 +153,25 @@ const sshFailed = (problem: BackendProblem): BackendLocationState => ({ ...MAC, 
 
 describe('backend location on a server', () => {
   it('offers a server beside this machine where there is no WSL', () => {
-    expect(backendLocationOptions(MAC).map((option) => [option.value, option.label])).toEqual([['local', '本机'], ['ssh', '远程服务器（SSH）…']])
-    expect(backendLocationOptions({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh' }).at(-1)?.label).toBe('服务器 dev@box')
+    expect(backendLocationOptions(MAC).map((option) => [option.value, option.label])).toEqual([['local', '本机'], ['ssh', '连接新的服务器']])
+    const running = backendLocationOptions({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh' })
+    expect(running.find((option) => option.value === 'current:dev@box')).toMatchObject({ label: '服务器 dev@box', description: '尚未保存' })
     const html = settings(MAC)
     expect(html).toContain('SSH 免密码登录')
     expect(html).not.toContain('WSL 发行版')
   })
 
-  it('lists saved servers in the picker, leaving out the chosen one', () => {
+  it('lists saved servers right after this machine, the chosen one among them', () => {
     const options = backendLocationOptions({
       ...MAC,
       chosen: { kind: 'ssh', host: 'dev@box' },
       servers: [{ host: 'dev@box', allowSharedStorage: true }, { host: 'other@box' }]
     })
-    expect(options.some((option) => option.value === 'saved:dev@box')).toBe(false)
+    expect(options.slice(0, 3).map((option) => option.value)).toEqual(['local', 'saved:dev@box', 'saved:other@box'])
     expect(options.find((option) => option.value === 'saved:other@box')).toMatchObject({ label: '服务器 other@box', description: '已保存' })
+    const add = options.at(-1)
+    expect(add).toMatchObject({ value: 'ssh', label: '连接新的服务器', outlined: true })
+    expect(add?.leading).toBeTruthy()
   })
 
   it('shows the name given to a saved server, with its destination underneath', () => {
@@ -176,26 +181,19 @@ describe('backend location on a server', () => {
     }
     expect(backendLocationOptions(state).find((option) => option.value === 'saved:dev@box')).toMatchObject({ label: '生产机', description: 'dev@box' })
     const chosen = { ...state, chosen: { kind: 'ssh' as const, host: 'dev@box' } }
-    expect(backendLocationOptions(chosen).find((option) => option.value === 'ssh')).toMatchObject({ label: '生产机', description: 'dev@box' })
+    expect(backendLocationOptions(chosen).find((option) => option.value === 'saved:dev@box')).toMatchObject({ label: '生产机', description: 'dev@box' })
   })
 
-  it('offers to name the chosen server', () => {
+  it('keeps saving and naming in the new-server form, not on one already in use', () => {
     const html = settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh', servers: [{ host: 'dev@box', name: '生产机' }] })
-    expect(html).toContain('>名称<')
-    expect(html).toContain('value="生产机"')
-    expect(html).toContain('填写名称会自动保存这台服务器')
-  })
-
-  it('offers to keep the chosen server after a restart', () => {
-    const html = settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh', servers: [{ host: 'dev@box' }] })
-    expect(html).toContain('保存这台服务器')
-    expect(html).toContain('重启后仍会出现在下拉栏里')
+    expect(html).toContain('生产机')
+    expect(html).not.toContain('保存这台服务器')
+    expect(html).not.toContain('>名称<')
   })
 
   it('shows the server it runs on, with what it does not have yet', () => {
     const html = settings({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh' })
     expect(html).toContain('>服务器 dev@box</span>')
-    expect(html).toContain('value="dev@box"')
     expect(html).toContain('后端在服务器上时暂时没有')
   })
 
@@ -256,6 +254,40 @@ describe('backend location on a server', () => {
     askConfirmWithOption.mockResolvedValueOnce({ option: false })
     expect(await confirmSwitch({ kind: 'ssh', host: 'dev@box' })).toBe(true)
     expect(askConfirmWithOption).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringMatching(/^把后端换到服务器「dev@box」？ Antumi 会立即重启。/) }))
+  })
+})
+
+describe('backend location menu', () => {
+  const menu = (state: BackendLocationState | null) => {
+    useBackendLocation.setState({ state })
+    return renderToStaticMarkup(createElement(BackendLocationMenu))
+  }
+
+  it('puts the location the app runs on at the top of the main menu', () => {
+    const html = menu({ ...MAC, servers: [{ host: 'dev@box', name: '生产机' }] })
+    expect(html).toContain('aria-label="切换位置：本机"')
+    expect(html).toContain('aria-haspopup="menu"')
+  })
+
+  it('stays away while there is nowhere else to go', () => {
+    expect(menu(MAC)).toBe('')
+    expect(menu(null)).toBe('')
+    expect(menu({ ...MAC, ssh: false })).toBe('')
+    expect(menu({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh' })).not.toBe('')
+  })
+
+  it('shows the name given to the chosen server', () => {
+    const html = menu({ ...MAC, chosen: { kind: 'ssh', host: 'dev@box' }, running: 'ssh', servers: [{ host: 'dev@box', name: '生产机' }] })
+    expect(html).toContain('aria-label="切换位置：生产机"')
+    expect(html).toContain('生产机')
+  })
+
+  it('names the place a picker value stands for', () => {
+    const state: BackendLocationState = { ...MAC, servers: [{ host: 'other@box', allowSharedStorage: true }] }
+    expect(locationOfOption(state, 'local')).toEqual({ kind: 'local' })
+    expect(locationOfOption(state, 'saved:other@box')).toEqual({ kind: 'ssh', host: 'other@box', allowSharedStorage: true })
+    expect(locationOfOption({ ...state, chosen: { kind: 'ssh', host: 'other@box' } }, 'current:other@box')).toEqual({ kind: 'ssh', host: 'other@box' })
+    expect(locationOfOption(state, 'ssh')).toBeNull()
   })
 })
 

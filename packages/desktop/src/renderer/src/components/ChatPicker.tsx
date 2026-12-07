@@ -2,10 +2,10 @@ import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
 import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
-import { CheckIcon, ChevronDownIcon } from './icons'
+import { CheckIcon, ChevronDownIcon, TrashIcon } from './icons'
 
 // `icon`: a mark before the label, in the menu and on the button, as an agent's.
-export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode }
+export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode; leading?: ReactNode; outlined?: boolean; delete?: { label: string; onSelect: () => void } }
 export type PickerSize = 'large' | 'field'
 
 // What a model takes and what it costs, where its agent tells: "1M · 0.12x".
@@ -76,16 +76,19 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
   )
 }
 
-export function PickerItem({ option, checked, onSelect }: { option: PickerOption; checked: boolean; onSelect: () => void }) {
-  return (
+// With `checkAtStart`, every option keeps a lead slot: a check, tinted for the chosen one, or
+// `leading` for a row that is an action of its own. Labels line up either way.
+export function PickerItem({ option, checked, onSelect, checkAtStart = false }: { option: PickerOption; checked: boolean; onSelect: () => void; checkAtStart?: boolean }) {
+  const item = (
     <button
       type="button"
       role="menuitemradio"
       aria-checked={checked}
-      className="menu-item chat-picker-item"
+      className={`menu-item chat-picker-item${option.outlined ? ' chat-picker-item-outlined' : ''}`}
       disabled={option.disabled}
       onClick={onSelect}
     >
+      {checkAtStart && <span className="chat-picker-lead">{option.leading ?? <CheckIcon />}</span>}
       {option.icon && <span className="chat-picker-icon" aria-hidden="true">{option.icon}</span>}
       <span className="chat-picker-item-text">
         <span className="chat-picker-item-line">
@@ -94,13 +97,24 @@ export function PickerItem({ option, checked, onSelect }: { option: PickerOption
         </span>
         {option.description && <span className="chat-picker-item-description" title={option.description}>{option.description}</span>}
       </span>
-      {checked && <span className="menu-check"><CheckIcon /></span>}
+      {!checkAtStart && checked && <span className="menu-check"><CheckIcon /></span>}
     </button>
+  )
+  // Beside the choice rather than inside it, so pressing the bin removes the server instead of
+  // connecting to it.
+  if (!option.delete) return item
+  return (
+    <div className="menu-row chat-picker-row">
+      {item}
+      <button type="button" className="icon-button chat-picker-delete" aria-label={option.delete.label} title={option.delete.label} onClick={option.delete.onSelect}>
+        <TrashIcon />
+      </button>
+    </div>
   )
 }
 
 // One setting: its options listed with what each means, the current one checked.
-export function ChatPicker({ id, label, value, placeholder, options, onChange, disabled = false, title, tone, align = 'start', placement, size, iconOnly = false, search, footer }: {
+export function ChatPicker({ id, label, value, placeholder, options, onChange, disabled = false, title, tone, align = 'start', placement, size, iconOnly = false, search, checkAtStart = false, footer }: {
   id?: string
   label: string
   value: string | null
@@ -117,6 +131,9 @@ export function ChatPicker({ id, label, value, placeholder, options, onChange, d
   // Only the picked option's icon on the button; every option then needs one.
   iconOnly?: boolean
   search?: { label: string; empty: string }
+  // Marks the chosen option in a lead slot instead of at the row's end, for options that also
+  // carry a mark of their own there, as the runtime location's add row does.
+  checkAtStart?: boolean
   // What else the menu offers below the choices, as a folder picker beside recent projects.
   footer?: (close: () => void) => ReactNode
 }) {
@@ -128,7 +145,7 @@ export function ChatPicker({ id, label, value, placeholder, options, onChange, d
       {(close) => (
         <>
           <div className="chat-picker-heading">{label}</div>
-          <PickerChoices options={options} value={value} search={search} onSelect={(next) => {
+          <PickerChoices options={options} value={value} search={search} checkAtStart={checkAtStart} onSelect={(next) => {
             close()
             if (next !== value) onChange(next)
           }} />
@@ -139,10 +156,11 @@ export function ChatPicker({ id, label, value, placeholder, options, onChange, d
   )
 }
 
-function PickerChoices({ options, value, search, onSelect }: {
+function PickerChoices({ options, value, search, checkAtStart = false, onSelect }: {
   options: readonly PickerOption[]
   value: string | null
   search?: { label: string; empty: string }
+  checkAtStart?: boolean
   onSelect: (value: string) => void
 }) {
   const [query, setQuery] = useState('')
@@ -163,7 +181,7 @@ function PickerChoices({ options, value, search, onSelect }: {
         if (first) onSelect(first.value)
       }}
     />}
-    {shown.map((option) => <PickerItem key={option.value} option={option} checked={option.value === value} onSelect={() => onSelect(option.value)} />)}
+    {shown.map((option) => <PickerItem key={option.value} option={option} checked={option.value === value} checkAtStart={checkAtStart} onSelect={() => onSelect(option.value)} />)}
     {search && shown.length === 0 && <p className="menu-note">{search.empty}</p>}
   </>
 }

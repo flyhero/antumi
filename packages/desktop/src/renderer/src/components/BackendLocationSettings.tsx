@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
-import { BackendLocation, ptyNeedsNewerLibc, type BackendLocationState, type BackendProblem } from '../../../shared/backend-location'
+import { BackendLocation, ptyNeedsNewerLibc, type BackendLocationState, type BackendProblem, type SavedSshServer } from '../../../shared/backend-location'
 import { serverLabel, serverName, serverNameOrHost } from '../backend-location-labels'
 import { readBackendLocation, sameLocation, useBackendLocation, type RemoteLocation } from '../backend-location-state'
 import { askConfirm, askConfirmWithOption } from '../confirm-dialog'
@@ -9,7 +9,7 @@ import { t, tr } from '../i18n'
 import { setPreference, usePreferences } from '../preferences'
 import { ChatPicker, type PickerOption } from './ChatPicker'
 import { CopyButton } from './CopyButton'
-import { WarningIcon } from './icons'
+import { PlusIcon, WarningIcon } from './icons'
 import { SettingsRow, Toggle } from './SettingsControls'
 
 // 设置 → 工作区 → 运行位置. See docs/WSL.md and docs/REMOTE.md.
@@ -18,9 +18,16 @@ const LOCAL = 'local'
 const WSL_PREFIX = 'wsl:'
 const SSH = 'ssh'
 const SAVED_PREFIX = 'saved:'
+const CURRENT_PREFIX = 'current:'
 
-function valueOf(location: BackendLocation): string {
-  if (location.kind === 'ssh') return SSH
+// The picker value standing for where the app is now. An ssh server kept in the list is the
+// saved entry itself, so the check sits on the row the user recognises.
+function valueOf(state: BackendLocationState): string {
+  const location = state.chosen
+  if (location.kind === 'ssh') {
+    const saved = (state.servers ?? []).some((server) => server.host === location.host)
+    return saved ? `${SAVED_PREFIX}${location.host}` : `${CURRENT_PREFIX}${location.host}`
+  }
   return location.kind === 'local' ? LOCAL : `${WSL_PREFIX}${location.distro}`
 }
 
@@ -33,7 +40,8 @@ export function backendLocationOptions(state: BackendLocationState): PickerOptio
   const distros = state.wsl ? state.distros ?? [] : []
   const chosen = state.chosen.kind === 'wsl' ? state.chosen.distro : null
   const chosenSsh = state.chosen.kind === 'ssh' ? state.chosen : null
-  const chosenName = chosenSsh ? serverName(state, chosenSsh.host) : undefined
+  const servers = state.servers ?? []
+  const chosenSaved = chosenSsh !== null && servers.some((server) => server.host === chosenSsh.host)
   return [
     { value: LOCAL, label: t('BackendLocation.local'), description: t('BackendLocation.localDescription') },
     ...distros.map((distro) => ({
@@ -46,18 +54,22 @@ export function backendLocationOptions(state: BackendLocationState): PickerOptio
     ...(chosen !== null && !distros.some((distro) => distro.name === chosen)
       ? [{ value: `${WSL_PREFIX}${chosen}`, label: t('BackendLocation.wsl', { distro: chosen }), description: state.distros ? t('BackendLocation.distroMissing') : null, disabled: true }]
       : []),
-    ...(state.ssh || state.chosen.kind === 'ssh'
-      ? [{ value: SSH, label: state.chosen.kind === 'ssh' ? locationLabel(state.chosen, state) : t('BackendLocation.sshOption'), description: chosenName && chosenSsh ? chosenSsh.host : t('BackendLocation.sshOptionDescription') }]
+    // Kept servers, the chosen one included so the check finds it where the user left it. A named
+    // server keeps its destination underneath, so two names that look alike are still told apart.
+    ...servers.map((server) => ({
+      value: `${SAVED_PREFIX}${server.host}`,
+      label: server.name || t('BackendLocation.ssh', { host: server.host }),
+      description: server.name ? server.host : t('BackendLocation.savedServer')
+    })),
+    // Connected but not kept: shown among the servers, and marked as not yet saved.
+    ...(chosenSsh !== null && !chosenSaved
+      ? [{ value: `${CURRENT_PREFIX}${chosenSsh.host}`, label: locationLabel(chosenSsh, state), description: t('BackendLocation.unsavedServer') }]
       : []),
-    // Kept servers, the chosen one left out: the picker already names it. A named server keeps its
-    // destination underneath, so two names that look alike are still told apart.
-    ...(state.servers ?? [])
-      .filter((server) => !(state.chosen.kind === 'ssh' && server.host === state.chosen.host))
-      .map((server) => ({
-        value: `${SAVED_PREFIX}${server.host}`,
-        label: server.name || t('BackendLocation.ssh', { host: server.host }),
-        description: server.name ? server.host : t('BackendLocation.savedServer')
-      }))
+    // A server not met yet goes last, marked with a plus and a dashed box, as the board's
+    // quick-add row, apart from the places already kept.
+    ...(state.ssh || state.chosen.kind === 'ssh'
+      ? [{ value: SSH, label: t('BackendLocation.sshOption'), description: t('BackendLocation.sshOptionDescription'), leading: <PlusIcon />, outlined: true }]
+      : [])
   ]
 }
 
@@ -213,6 +225,22 @@ export function BackendLocationSettings(): ReactElement {
   return state && (state.wsl || state.ssh) ? <BackendLocationRows state={state} /> : <></>
 }
 
+// The place a picker value names; null for the entry that asks for a server to be typed in.
+export function locationOfOption(state: BackendLocationState, value: string): BackendLocation | null {
+  if (value === LOCAL) return { kind: 'local' }
+  if (value.startsWith(WSL_PREFIX)) return { kind: 'wsl', distro: value.slice(WSL_PREFIX.length) }
+  if (value.startsWith(CURRENT_PREFIX)) {
+    const host = value.slice(CURRENT_PREFIX.length)
+    return state.chosen.kind === 'ssh' && state.chosen.host === host ? state.chosen : null
+  }
+  if (value.startsWith(SAVED_PREFIX)) {
+    const host = value.slice(SAVED_PREFIX.length)
+    const server = (state.servers ?? []).find((saved) => saved.host === host)
+    return server ? { kind: 'ssh', host: server.host, allowSharedStorage: server.allowSharedStorage } : null
+  }
+  return null
+}
+
 // The server as typed: what ssh takes as a destination, or null with why not.
 export function sshLocation(typed: string): Extract<BackendLocation, { kind: 'ssh' }> | null {
   const parsed = BackendLocation.safeParse({ kind: 'ssh', host: typed.trim() })
@@ -225,14 +253,17 @@ function fellBackText(where: RemoteLocation, state: BackendLocationState): strin
 
 function BackendLocationRows({ state }: { state: BackendLocationState }) {
   const reading = useBackendLocation((s) => s.reading)
-  const askBeforeSwitch = usePreferences((s) => s.backendSwitchConfirm)
   const [switching, setSwitching] = useState(false)
   const [failed, setFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
-  // The server row shows once the user picks a server, or while one is chosen.
+  const [deleting, setDeleting] = useState(false)
+  const [deleteFailed, setDeleteFailed] = useState(false)
+  // A server not met yet: the form opens from the picker and closes when another place is chosen.
   const [askingHost, setAskingHost] = useState(false)
-  const [typedHost, setTypedHost] = useState(state.chosen.kind === 'ssh' ? state.chosen.host : '')
+  const [typedHost, setTypedHost] = useState('')
+  const [saveDraft, setSaveDraft] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
 
   const apply = async (location: BackendLocation) => {
     setSwitching(true)
@@ -242,8 +273,9 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
     setSwitching(false)
     setFailed(true)
   }
-  const switchTo = async (location: BackendLocation) => {
+  const switchTo = async (location: BackendLocation, prepare?: () => Promise<boolean>) => {
     if (switching || sameLocation(location, state.chosen) || !await confirmSwitch(location, state)) return
+    if (prepare && !await prepare()) return
     await apply(location)
   }
   const choose = async (value: string) => {
@@ -256,14 +288,25 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
     }
     if (value === SSH) {
       setAskingHost(true)
+      setFailed(false)
+      setSaveFailed(false)
       return
     }
     setAskingHost(false)
+    if (value.startsWith(CURRENT_PREFIX)) return
     await switchTo(value.startsWith(WSL_PREFIX) ? { kind: 'wsl', distro: value.slice(WSL_PREFIX.length) } : { kind: 'local' })
   }
-  // A saved server typed again keeps the consent it was saved with.
+  // A server typed again keeps the consent it was saved with, and offers its kept name.
   const typed = sshLocation(typedHost)
-  const server = typed && (state.servers ?? []).some((saved) => saved.host === typed.host && saved.allowSharedStorage === true) ? { ...typed, allowSharedStorage: true } : typed
+  const matchedServer = typed ? (state.servers ?? []).find((saved) => saved.host === typed.host) : undefined
+  const server = typed && matchedServer?.allowSharedStorage === true ? { ...typed, allowSharedStorage: true } : typed
+  // Opening the form for a host already kept starts from its name; typing on does not undo a
+  // choice the user has made since.
+  useEffect(() => {
+    if (!askingHost) return
+    setSaveDraft(matchedServer !== undefined)
+    setNameDraft(matchedServer?.name ?? '')
+  }, [askingHost])
   const chosenServer = state.chosen.kind === 'ssh' ? state.chosen : null
   // Accepting shared storage is part of the location: main saves it and restarts the app like any
   // other switch, and the next connection is let through.
@@ -274,55 +317,62 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
   }
   // Offered once a server reports shared storage, so others are not asked about it up front.
   const showsSharedStorage = chosenServer !== null && (chosenServer.allowSharedStorage === true || state.problem?.kind === 'ssh-shared-storage')
-  const savedServer = chosenServer !== null && (state.servers ?? []).some((server) => server.host === chosenServer.host)
-  const savedName = chosenServer ? (state.servers ?? []).find((server) => server.host === chosenServer.host)?.name ?? '' : ''
-  const [nameDraft, setNameDraft] = useState(savedName)
-  const [renaming, setRenaming] = useState(false)
-  const [renameFailed, setRenameFailed] = useState(false)
-  useEffect(() => { setNameDraft(savedName) }, [chosenServer?.host, savedName])
-  // A name also saves the server: a named server is one the user wants kept in the picker.
-  const saveName = async () => {
-    if (!chosenServer || renaming) return
-    const name = nameDraft.trim()
-    if (!name && !savedServer) return
-    if (name === savedName) return
-    setRenaming(true)
-    setRenameFailed(false)
+  // The save choice is made while connecting, so the kept list holds the name from the start.
+  const connect = async () => {
+    if (!server || switching || saving) return
+    await switchTo(server, async () => {
+      if (!saveDraft) return true
+      setSaving(true)
+      setSaveFailed(false)
+      try {
+        const servers = await saveBackendServer({ host: server.host, name: nameDraft.trim() || undefined, allowSharedStorage: server.allowSharedStorage, saved: true })
+        if (!servers) {
+          setSaveFailed(true)
+          return false
+        }
+        const current = useBackendLocation.getState().state
+        if (current) useBackendLocation.setState({ state: { ...current, servers } })
+        return true
+      } finally {
+        setSaving(false)
+      }
+    })
+  }
+  // Removing a kept server changes no connection; one in use stays where it is, now unkept.
+  const removeServer = async (saved: SavedSshServer) => {
+    if (deleting) return
+    if (!await askConfirm({ message: t('BackendLocation.confirmDeleteServer', { host: serverNameOrHost(state, saved.host) }), confirm: t('BackendLocation.deleteServer'), danger: true })) return
+    setDeleting(true)
+    setDeleteFailed(false)
     try {
-      const servers = await saveBackendServer({ host: chosenServer.host, allowSharedStorage: chosenServer.allowSharedStorage === true, name, saved: true })
+      const servers = await saveBackendServer({ host: saved.host, saved: false })
       if (!servers) {
-        setRenameFailed(true)
+        setDeleteFailed(true)
         return
       }
       const current = useBackendLocation.getState().state
       if (current) useBackendLocation.setState({ state: { ...current, servers } })
     } finally {
-      setRenaming(false)
+      setDeleting(false)
     }
   }
-  // Saving only writes the picker's list; the backend this app talks to does not move.
-  const setServerSaved = async (saved: boolean) => {
-    if (!chosenServer || saving) return
-    setSaving(true)
-    setSaveFailed(false)
-    try {
-      const servers = await saveBackendServer({ host: chosenServer.host, allowSharedStorage: chosenServer.allowSharedStorage === true, saved })
-      if (!servers) {
-        setSaveFailed(true)
-        return
+  const options = backendLocationOptions(state).map((option) => {
+    if (!option.value.startsWith(SAVED_PREFIX)) return option
+    const saved = (state.servers ?? []).find((server) => server.host === option.value.slice(SAVED_PREFIX.length))
+    return saved ? {
+      ...option,
+      delete: {
+        label: t('BackendLocation.deleteServerLabel', { host: serverNameOrHost(state, saved.host) }),
+        onSelect: () => void removeServer(saved)
       }
-      const current = useBackendLocation.getState().state
-      if (current) useBackendLocation.setState({ state: { ...current, servers } })
-    } finally {
-      setSaving(false)
-    }
-  }
+    } : option
+  })
 
   const chosen = state.chosen.kind === 'local' ? null : state.chosen
   const fellBack = chosen !== null && state.running === 'local'
   const problem = state.problem && chosen !== null ? problemContent(state.problem, chosen, state) : null
   const showsWsl = state.wsl && (state.chosen.kind !== 'ssh')
-  const showsHost = askingHost || chosenServer !== null
+  const showsHost = askingHost
   const recheck = (
     <button type="button" className="button" disabled={reading} onClick={() => void readBackendLocation()}>
       {reading ? t('BackendLocation.rechecking') : t('BackendLocation.recheck')}
@@ -346,10 +396,11 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
         control={() => (
           <ChatPicker
             label={t('BackendLocation.choose')}
-            value={askingHost ? SSH : valueOf(state.chosen)}
+            value={valueOf(state)}
             placeholder={locationLabel(state.chosen, state)}
-            options={backendLocationOptions(state)}
-            disabled={switching}
+            options={options}
+            checkAtStart
+            disabled={switching || deleting}
             size="large"
             placement="below"
             align="end"
@@ -357,25 +408,15 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
           />
         )}
       />
-      <SettingsRow
-        label={t('BackendLocation.confirmSwitch')}
-        description={t('BackendLocation.confirmSwitchDescription')}
-        control={(labelId) => (
-          <Toggle
-            labelId={labelId}
-            checked={askBeforeSwitch}
-            onChange={(next) => setPreference('backendSwitchConfirm', next)}
-          />
-        )}
-      />
+      {deleteFailed && <p className="backend-location-block" role="status" data-failed="true">{t('BackendLocation.deleteServerFailed')}</p>}
       {showsHost && (
-        <SettingsRow
-          label={t('BackendLocation.sshHost')}
-          description={typedHost.trim() && !server ? t('BackendLocation.sshHostInvalid') : t('BackendLocation.sshHostDescription')}
-          control={() => (
-            <form className="backend-location-host" onSubmit={(event) => { event.preventDefault(); if (server) void switchTo(server) }}>
+        <form className="backend-location-connect" onSubmit={(event) => { event.preventDefault(); void connect() }}>
+          <SettingsRow
+            label={t('BackendLocation.sshHost')}
+            description={typedHost.trim() && !server ? t('BackendLocation.sshHostInvalid') : t('BackendLocation.sshHostDescription')}
+            control={() => (
               <input
-                className="input mono"
+                className="input mono backend-location-connect-input"
                 aria-label={t('BackendLocation.sshHost')}
                 spellCheck={false}
                 autoCapitalize="off"
@@ -383,53 +424,44 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
                 placeholder="user@example.com"
                 maxLength={255}
                 value={typedHost}
-                disabled={switching}
+                disabled={switching || saving}
                 onChange={(event) => setTypedHost(event.target.value)}
               />
-              <button type="submit" className="button" disabled={switching || !server || sameLocation(server, state.chosen)}>{t('BackendLocation.sshConnect')}</button>
-            </form>
-          )}
-        />
-      )}
-      {chosenServer && (
-        <SettingsRow
-          label={t('BackendLocation.saveServer')}
-          description={t('BackendLocation.saveServerDescription')}
-          control={(labelId) => (
-            <Toggle
-              labelId={labelId}
-              checked={savedServer}
-              disabled={switching || saving}
-              onChange={(checked) => void setServerSaved(checked)}
+            )}
+          />
+          <SettingsRow
+            label={t('BackendLocation.saveServer')}
+            description={t('BackendLocation.saveServerDescription')}
+            control={(labelId) => (
+              <Toggle labelId={labelId} checked={saveDraft} disabled={switching || saving} onChange={setSaveDraft} />
+            )}
+          />
+          {saveDraft && (
+            <SettingsRow
+              label={t('BackendLocation.serverName')}
+              description={t('BackendLocation.serverNameDescription')}
+              control={() => (
+                <input
+                  className="input backend-location-connect-input"
+                  aria-label={t('BackendLocation.serverName')}
+                  spellCheck={false}
+                  maxLength={60}
+                  placeholder={typed?.host ?? ''}
+                  value={nameDraft}
+                  disabled={switching || saving}
+                  onChange={(event) => setNameDraft(event.target.value)}
+                />
+              )}
             />
           )}
-        />
-      )}
-      {chosenServer && (
-        <SettingsRow
-          label={t('BackendLocation.serverName')}
-          description={t('BackendLocation.serverNameDescription')}
-          control={() => (
-            <form className="backend-location-host" onSubmit={(event) => { event.preventDefault(); void saveName() }}>
-              <input
-                className="input"
-                aria-label={t('BackendLocation.serverName')}
-                spellCheck={false}
-                maxLength={60}
-                placeholder={chosenServer.host}
-                value={nameDraft}
-                disabled={switching || renaming}
-                onChange={(event) => setNameDraft(event.target.value)}
-              />
-              <button type="submit" className="button" disabled={switching || renaming || nameDraft.trim() === savedName || (!nameDraft.trim() && !savedServer)}>
-                {t('BackendLocation.saveName')}
-              </button>
-            </form>
-          )}
-        />
-      )}
-      {renameFailed && (
-        <p className="backend-location-block" role="status" data-failed="true">{t('BackendLocation.renameServerFailed')}</p>
+          <div className="backend-location-connect-actions">
+            <button type="button" className="button ghost" onClick={() => setAskingHost(false)}>{t('BackendLocation.cancel')}</button>
+            <button type="submit" className="button" disabled={switching || saving || !server || sameLocation(server, state.chosen)}>
+              {t('BackendLocation.sshConnect')}
+            </button>
+          </div>
+          {saveFailed && <p className="backend-location-connect-error" role="status">{t('BackendLocation.saveServerFailed')}</p>}
+        </form>
       )}
       {chosenServer && showsSharedStorage && (
         <SettingsRow
@@ -477,11 +509,6 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
       {(switching || failed) && (
         <p className="backend-location-block" role="status" data-failed={failed || undefined}>
           {failed ? t('BackendLocation.switchFailed') : t('BackendLocation.restarting')}{failed && <SupportActions error={t('BackendLocation.switchFailed')} />}
-        </p>
-      )}
-      {saveFailed && (
-        <p className="backend-location-block" role="status" data-failed="true">
-          {t('BackendLocation.saveServerFailed')}
         </p>
       )}
       <p className="backend-location-block">{state.chosen.kind === 'ssh' ? t('BackendLocation.notYetSsh') : t('BackendLocation.notYet')}</p>

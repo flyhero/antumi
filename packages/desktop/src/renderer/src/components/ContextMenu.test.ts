@@ -290,7 +290,7 @@ describe('menuItems', () => {
 
     expect(found).toEqual([item])
     expect(queries).toEqual([
-      ':scope > [role^="menuitem"]:not(:disabled), :scope > [data-menu-scroll] > [role^="menuitem"]:not(:disabled)'
+      ':scope > [role^="menuitem"]:not(:disabled), :scope > [data-menu-scroll] > [role^="menuitem"]:not(:disabled), :scope > .menu-row > [role^="menuitem"]:not(:disabled)'
     ])
   })
 })

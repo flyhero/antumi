@@ -883,7 +883,9 @@ function sshNotice(error: unknown): string | null {
     case 'auth': return t('sshErrorAuth')
     case 'forwarding': return t('sshErrorForwarding')
     case 'gateway': return t('sshErrorGateway')
-    default: return t('sshErrorInternal')
+    default: return failure.message
+      ? `${t('sshErrorInternal')}${t('sshErrorDetail', { code: failure.code, message: failure.message })}`
+      : t('sshErrorInternal')
   }
 }
 

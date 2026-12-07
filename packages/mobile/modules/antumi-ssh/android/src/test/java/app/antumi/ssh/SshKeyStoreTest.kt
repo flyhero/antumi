@@ -65,4 +65,34 @@ class SshKeyStoreTest {
         assertTrue(reloaded.list().isEmpty())
         assertTrue(SshKeyStore(InMemorySecretBox(), store).list().isEmpty())
     }
+
+    @Test
+    fun aReloadedKeyIsStillThePrivateKeyJschCanUse() {
+        val key = keys.generate()
+        val material = SshKeyStore(InMemorySecretBox(), store).material(key.id)
+        val pair = KeyPair.load(JSch(), material.privateContent, material.publicKey.toByteArray())
+        assertNotNull(pair.publicKeyBlob)
+    }
+
+    @Test
+    fun aReloadedEncryptedKeyKeepsItsPassphrase() {
+        val key = keys.import(TestKeys.OPENSSH_ED25519_ENCRYPTED, TestKeys.PASSPHRASE)
+        val material = SshKeyStore(InMemorySecretBox(), store).material(key.id)
+        assertEquals(TestKeys.PASSPHRASE, String(material.passphrase!!))
+        val pair = KeyPair.load(JSch(), material.privateContent, material.publicKey.toByteArray())
+        assertTrue(pair.decrypt(material.passphrase))
+    }
+
+    @Test
+    fun anUnreadableRecordIsSkippedInsteadOfFailingEveryKey() {
+        keys.generate()
+        val reloaded = SshKeyStore(object : SecretBox {
+            override fun seal(plain: ByteArray): ByteArray = plain
+            override fun open(sealed: ByteArray): ByteArray = throw IllegalStateException("keystore key is gone")
+        }, store)
+        assertTrue(reloaded.list().isEmpty())
+        // A later write keeps only what this install can read.
+        reloaded.import(TestKeys.OPENSSH_ED25519, null)
+        assertEquals(1, SshKeyStore(InMemorySecretBox(), store).list().size)
+    }
 }

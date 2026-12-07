@@ -93,12 +93,21 @@ class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
         store.read()?.lineSequence()?.filter { it.isNotBlank() }?.forEach { line ->
             val parts = line.split('\t')
             if (parts.size < 6) return@forEach
+            // The file holds what persist() sealed; a Keystore key that is gone (the app was
+            // reinstalled, or the screen lock changed) leaves the record unreadable, so skip it
+            // rather than letting every later SSH call fail on the ciphertext.
+            val privateContent = try {
+                box.open(Base64.decode(parts[3]))
+            } catch (_: Exception) {
+                return@forEach
+            }
+            val passphrase = try {
+                if (parts[4] == "-") null else box.open(Base64.decode(parts[4]))
+            } catch (_: Exception) {
+                return@forEach
+            }
             val info = SshKeyInfo(parts[0], parts[1], parts[2], parts[5])
-            records[info.id] = Record(
-                info,
-                Base64.decode(parts[3]),
-                if (parts[4] == "-") null else Base64.decode(parts[4])
-            )
+            records[info.id] = Record(info, privateContent, passphrase)
         }
     }
 

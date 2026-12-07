@@ -83,6 +83,10 @@ let pendingOpen: NoticeTarget | null = pendingTargetArgument(process.argv)
 // The backend the app left behind. Main keeps the tunnel and hands its endpoint to the window,
 // which decides what is worth a notification; nothing here reads its tasks.
 let watchedBackend: WatchedBackendRef | null = null
+// Settles once this start has read whether it left a backend behind, so the window's question gets
+// a final "nothing to watch" instead of asking again for the whole run.
+let watchedDecided: () => void = () => {}
+const watchedKnown = new Promise<void>((resolve) => { watchedDecided = resolve })
 let mainWindowInitialized = false
 const traySupported = supportsSystemTray(process.platform)
 const isTrayActive = (): boolean => tray !== null && !tray.isDestroyed()
@@ -445,8 +449,8 @@ async function switchBackend(location: BackendLocation, target?: NoticeTarget): 
 }
 
 // The app just started: watch the backend it was on before the switch, unless it came back to it.
-function startWatchedBackend(): void {
-  void takeWatchedBackend(watchedFile).then(async (location) => {
+function startWatchedBackend(): Promise<void> {
+  return takeWatchedBackend(watchedFile).then(async (location) => {
     if (!location || appQuitting) return
     const current = await backend.runningLocation()
     if (sameLocation(current, location)) return
@@ -1029,9 +1033,12 @@ ipcMain.handle('antumi:notify', (event, notice: unknown) => {
 
 // Where the backend left behind answers, for the window to connect to and judge by its own rules.
 // The tunnel stays here; the window only gets the local address and token while it is its main
-// window. Null while the backend cannot be reached, and asked again on the next reconnect.
+// window. Null while the backend cannot be reached, and asked again on the next reconnect; once this
+// start is known to have left nothing behind, it says so and the window stops asking.
 ipcMain.handle('antumi:watched-backend-endpoint', async (event) => {
-  if (event.sender !== mainWindow?.webContents || !watchedBackend || appQuitting) return null
+  if (event.sender !== mainWindow?.webContents) return null
+  await watchedKnown
+  if (!watchedBackend || appQuitting) return { watching: false }
   const endpoint = await watchedBackend.backend.endpoint().catch(() => null)
   return endpoint ? { location: watchedBackend.location, endpoint } : null
 })
@@ -1338,7 +1345,7 @@ void app.whenReady().then(async () => {
   ))
   // The place the app switched away from is still running; its requests and finished turns are
   // told of while this one is shown.
-  void backend.start().then(startWatchedBackend, () => {})
+  void backend.start().then(startWatchedBackend, () => {}).catch(() => {}).finally(watchedDecided)
   // A failed check is only logged: the next tick tries again.
   setInterval(
     () => {

@@ -326,11 +326,16 @@ export function notify(notice: Notice & { watched?: BackendLocation }): void {
 
 const WatchedEndpoint = z.object({ location: BackendLocation, endpoint: CoreEndpoint })
 
+const NothingWatched = z.object({ watching: z.literal(false) })
+
 // Where the backend left behind answers right now, for the window's own reader. Null while it
-// cannot be reached; asking again is the retry.
-export async function watchedBackendEndpoint(): Promise<z.infer<typeof WatchedEndpoint> | null> {
-  const value = await window.antumi?.watchedBackendEndpoint?.().catch(() => null)
-  if (value == null) return null
+// cannot be reached, so asking again is the retry; 'none' when this run left nothing behind, or
+// outside Electron, so there is nothing to ask again about.
+export async function watchedBackendEndpoint(): Promise<z.infer<typeof WatchedEndpoint> | 'none' | null> {
+  const ask = window.antumi?.watchedBackendEndpoint
+  if (!ask) return 'none'
+  const value = await ask().catch(() => null)
+  if (NothingWatched.safeParse(value).success) return 'none'
   const parsed = WatchedEndpoint.safeParse(value)
   return parsed.success ? parsed.data : null
 }

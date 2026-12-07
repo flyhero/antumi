@@ -45,10 +45,9 @@ export function watchedTaskNotice(before: Task | undefined, task: Task, where: s
 
 // A watcher that cannot reach the old backend starts by trying again this often, then waits
 // longer each time, up to the cap: a server that is off for the night costs no probe every ten
-// seconds. The first tries are quick: the window may load before main has read which backend it
-// left, and a switch should start its watch within a moment, not ten seconds.
+// seconds. Main answers only once it knows what this start left behind, so there is no race to
+// retry quickly for.
 const RETRY_MS = 10_000
-const FIRST_RETRY_MS = 1_000
 const RETRY_MAX_MS = 5 * 60_000
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -145,9 +144,11 @@ export function startWatchedNotifications(): void {
   const run = async (): Promise<void> => {
     // The names of saved servers, for the title: read once before the first connection.
     if (!useBackendLocation.getState().state) await readBackendLocation().catch(() => {})
-    let wait = FIRST_RETRY_MS
+    let wait = RETRY_MS
     while (!stopped) {
       const watched = await watchedBackendEndpoint().catch(() => null)
+      // Nothing was left behind this run: the usual start, which then costs nothing more.
+      if (watched === 'none') return
       if (!watched || stopped) {
         await sleep(wait)
         wait = retryDelay(wait)

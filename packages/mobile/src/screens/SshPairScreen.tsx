@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Alert, StyleSheet, Switch, View } from 'react-native'
+import { Alert, StyleSheet, Switch, Text, View } from 'react-native'
 import { Check, KeyRound, Server, Waypoints } from 'lucide-react-native'
 import { Button, ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
@@ -8,7 +8,7 @@ import { pairOverSsh, type SshPairStep } from '../session'
 import { listSshKeys, sshError, type SshKeyInfo } from '../ssh'
 import { DEFAULT_GATEWAY_PORT } from '../ssh-config'
 import { SshPairingError } from '../ssh-pairing'
-import { space, useTheme } from '../theme'
+import { radius, space, type, useTheme } from '../theme'
 import {
   AuthEditor, EndpointForm, Field, build, buildMessage, confirmHostKey, draftFrom, sshMessage,
   type Draft
@@ -107,7 +107,12 @@ export function SshPairScreen() {
 
   return (
     <Screen title={t('sshPairTitle')} subtitle={t('sshPairSubtitle')} onBack={() => push({ name: 'computers' })}>
-      <Muted>{t('sshPairHint')}</Muted>
+      <View style={[styles.guide, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+        <Text style={[type.caption, styles.guideTitle, { color: theme.textMuted }]}>{t('sshPairPrepare')}</Text>
+        {[t('sshPairGuideInstall'), t('sshPairGuideKey'), t('sshPairGuideHost'), t('sshPairGuidePort')].map((line) => (
+          <Text key={line} style={[type.secondary, styles.guideLine, { color: theme.textMuted }]}>• {line}</Text>
+        ))}
+      </View>
 
       <ListGroup title={t('sshTarget')}>
         <EndpointForm value={draft.endpoint} onChange={(endpoint) => update({ endpoint })} keys={keys}
@@ -151,5 +156,8 @@ export function SshPairScreen() {
 
 const styles = StyleSheet.create({
   form: { paddingVertical: space.sm, gap: space.sm },
-  hint: { paddingHorizontal: space.lg }
+  hint: { paddingHorizontal: space.lg },
+  guide: { borderRadius: radius.md, borderWidth: StyleSheet.hairlineWidth, padding: space.md, gap: space.xs },
+  guideTitle: { fontWeight: '600' },
+  guideLine: { lineHeight: 19 }
 })

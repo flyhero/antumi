@@ -9,6 +9,7 @@ import {
   ChatItem,
   Conversation,
   MAX_ATTACHMENT_BYTES,
+  MAX_CHAT_FILES,
   MAX_CHAT_IMAGES,
   RPC_ERROR,
   RpcError,
@@ -59,6 +60,7 @@ import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
+import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from './uploaded-files'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
 // reads everything again rather than catching up (docs/MOBILE.md, 断线恢复与冲突).
@@ -67,7 +69,7 @@ export type LinkStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'disconn
 export type ChatView = { items: ChatItem[]; before: string | null; truncated: boolean }
 // Images in a draft are already uploaded, so they belong to the computer they went to.
 export type DraftImage = { id: string; width: number; height: number }
-export type Draft = { text: string; images: DraftImage[]; references?: ChatReference[] }
+export type Draft = { text: string; images: DraftImage[]; files?: UploadedFile[]; references?: ChatReference[] }
 export const EMPTY_DRAFT: Draft = { text: '', images: [] }
 
 type State = {
@@ -1367,7 +1369,7 @@ export function setDraft(id: string, change: (draft: Draft) => Draft): void {
   useSession.setState((state) => {
     const next = change(state.drafts[id] ?? EMPTY_DRAFT)
     const drafts = { ...state.drafts }
-    if (next.text || next.images.length > 0) drafts[id] = next
+    if (next.text || next.images.length > 0 || (next.files?.length ?? 0) > 0) drafts[id] = next
     else delete drafts[id]
     return { drafts }
   })
@@ -1389,14 +1391,20 @@ export async function send(id: string, text: string, images: readonly string[] =
 const outgoing = new Map<string, Promise<void>>()
 export function submitDraft(id: string, expandedText?: string, steer = false): void {
   const draft = useSession.getState().drafts[id] ?? EMPTY_DRAFT
-  if (!draft.text.trim() && !draft.images.length) return
+  const files = draft.files ?? []
+  if (!draft.text.trim() && !draft.images.length && files.length === 0) return
   if (draft.images.length > MAX_CHAT_IMAGES) { say(t('draftImagesFull', { count: MAX_CHAT_IMAGES })); return }
+  if (files.length > MAX_CHAT_FILES) { say(t('draftFilesFull', { count: MAX_CHAT_FILES })); return }
   if (viewsOnly()) { say(t('viewOnly')); return }
-  const { current: origin, status } = useSession.getState()
+  const { current: origin, status, conversations } = useSession.getState()
+  const conversation = conversations[id]
+  if (files.length > 0 && !conversation) return
   const computer = computerOf()
-  const text = expandedText ?? draft.text.trim()
-  const references = expandedText === undefined ? chatReferencesIn(draft.text, text, draft.references) : shiftChatReferences(draft.text, text, draft.references ?? [])
-  const message: ChatDelivery = { ref: randomUUID(), text, images: [...draft.images], ...(references.length ? { references } : {}), at: Date.now(), phase: 'sending', error: null }
+  const written = expandedText ?? draft.text.trim()
+  const writtenReferences = expandedText === undefined ? chatReferencesIn(draft.text, written, draft.references) : shiftChatReferences(draft.text, written, draft.references ?? [])
+  const composed = files.length > 0 && conversation ? appendUploadedFiles(written, files, conversation.agent) : { text: written, references: [] }
+  const references = [...writtenReferences, ...composed.references]
+  const message: ChatDelivery = { ref: randomUUID(), text: composed.text, images: [...draft.images], ...(references.length ? { references } : {}), at: Date.now(), phase: 'sending', error: null }
   const submittedOn = connection
   useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: [...(state.deliveries[id] ?? []), message] } }))
   setDraft(id, () => EMPTY_DRAFT)
@@ -1454,12 +1462,15 @@ export function restoreDelivery(id: string, ref: string): void {
   const draft = drafts[id] ?? EMPTY_DRAFT
   const images = [...new Map([...draft.images, ...message.images].map((image) => [image.id, image])).values()]
   if (images.length > MAX_CHAT_IMAGES) { say(t('restoreImagesFull')); return }
-  const prefix = draft.text && message.text ? draft.text + '\n' : draft.text
-  const references = [...(draft.references ?? []), ...(message.references ?? []).map((reference) => ({
+  const files = [...new Map([...(draft.files ?? []), ...uploadedFiles(message.references)].map((file) => [file.path, file])).values()]
+  if (files.length > MAX_CHAT_FILES) { say(t('restoreFilesFull', { count: MAX_CHAT_FILES })); return }
+  const restoredText = textWithoutUploadedFiles(message.text, message.references)
+  const prefix = draft.text && restoredText ? draft.text + '\n' : draft.text
+  const references = [...(draft.references ?? []), ...(message.references ?? []).filter((reference) => reference.target.kind !== 'file' || !reference.target.uploaded).map((reference) => ({
     ...reference, start: reference.start + prefix.length, end: reference.end + prefix.length
   }))]
   useSession.setState({
-    drafts: { ...drafts, [id]: { text: prefix + message.text, images, ...(references.length ? { references } : {}) } },
+    drafts: { ...drafts, [id]: { text: prefix + restoredText, images, ...(files.length ? { files } : {}), ...(references.length ? { references } : {}) } },
     deliveries: { ...deliveries, [id]: pending.filter((each) => each.ref !== ref) }
   })
 }
@@ -1702,12 +1713,7 @@ export async function uploadImage(base64: string, computer = computerOf()): Prom
   if (link.welcome.access !== 'operate') { say(t('viewOnly')); return null }
   try {
     const bytes = fromBase64(base64)
-    const { uploadId } = await link.call('attachments.begin', { size: bytes.length })
-    // All chunks must belong to the connection that began the upload.
-    for (let offset = 0; offset < bytes.length; offset += ATTACHMENT_CHUNK_BYTES) {
-      const data = toBase64(bytes.subarray(offset, offset + ATTACHMENT_CHUNK_BYTES))
-      await link.call('attachments.append', { uploadId, offset, data })
-    }
+    const uploadId = await uploadChunks(link, bytes)
     const info = await link.call('attachments.commit', { uploadId })
     if (!isCurrentPairing(computer)) return null
     // Core may strip metadata. If it did, the preview and photo export need the stored bytes.
@@ -1718,6 +1724,37 @@ export async function uploadImage(base64: string, computer = computerOf()): Prom
     if (isCurrentPairing(computer)) say(failure(error))
     return null
   }
+}
+
+// A picked file into the conversation's folder on its computer, where its agent can read it.
+export async function uploadFile(bytes: Uint8Array, name: string, conversationId: string, computer = computerOf()): Promise<UploadedFile | null> {
+  if (!computer || !isCurrentPairing(computer)) return null
+  if (bytes.byteLength > MAX_ATTACHMENT_BYTES) { say(t('fileTooLarge', { size: `${MAX_ATTACHMENT_BYTES / 1024 / 1024} MB` })); return null }
+  const link = await waitForLink(computer)
+  if (!isCurrentPairing(computer)) return null
+  if (!link || connection !== link) { say(t('offline')); return null }
+  if (link.welcome.access !== 'operate') { say(t('viewOnly')); return null }
+  const keptName = name.trim().slice(0, 255) || t('file')
+  try {
+    const uploadId = await uploadChunks(link, bytes)
+    const info = await link.call('attachments.commitFile', { uploadId, conversationId, name: keptName })
+    if (!isCurrentPairing(computer)) return null
+    touchOnline(link)
+    return { path: info.path, name: keptName, size: info.size }
+  } catch (error) {
+    if (isCurrentPairing(computer)) say(failure(error))
+    return null
+  }
+}
+
+async function uploadChunks(link: MobileConnection, bytes: Uint8Array): Promise<string> {
+  const { uploadId } = await link.call('attachments.begin', { size: bytes.length })
+  // All chunks must belong to the connection that began the upload.
+  for (let offset = 0; offset < bytes.length; offset += ATTACHMENT_CHUNK_BYTES) {
+    const data = toBase64(bytes.subarray(offset, offset + ATTACHMENT_CHUNK_BYTES))
+    await link.call('attachments.append', { uploadId, offset, data })
+  }
+  return uploadId
 }
 
 // Keep completed images for this computer. An offline miss or an older link's download

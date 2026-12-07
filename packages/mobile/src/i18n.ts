@@ -439,6 +439,8 @@ const zh = {
   quotaExhausted: '{window}额度已用完',
   quotaExhaustedResets: '{window}额度已用完，{time} 重置',
   quotaUpdated: '{when}更新',
+  quotaKeyRejected: 'API Key 无效或已过期，请在电脑端更新',
+  quotaRefreshFailed: '额度刷新失败',
   error: '出错了：{message}'
 }
 
@@ -882,6 +884,8 @@ const en: Strings = {
   quotaExhausted: '{window} limit reached',
   quotaExhaustedResets: '{window} limit reached, resets {time}',
   quotaUpdated: 'updated {when}',
+  quotaKeyRejected: 'API key invalid or expired; update it on your computer',
+  quotaRefreshFailed: 'Failed to refresh quota',
   error: 'Something went wrong: {message}'
 }
 

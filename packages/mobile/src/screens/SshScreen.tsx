@@ -271,7 +271,9 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
     const config = built.config
     setTesting(true)
     try {
-      for (let attempt = 0; attempt < 2; attempt++) {
+      // Each of a jump host and a target presents its own key on a first connection: four
+      // attempts leave room for both, and for one changing.
+      for (let attempt = 0; attempt < 4; attempt++) {
         try {
           const tunnel = await openSshTunnel(config, passwords(draft))
           try {
@@ -283,7 +285,7 @@ export function SshScreen({ computerKey }: { computerKey: string }) {
           return
         } catch (error) {
           const failure = sshError(error)
-          if (failure?.layer === 'host-key' && failure.hostKey && attempt === 0) {
+          if (failure?.layer === 'host-key' && failure.hostKey) {
             if (await confirmHostKey(failure)) continue
             return
           }

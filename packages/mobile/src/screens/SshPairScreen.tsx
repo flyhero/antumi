@@ -82,14 +82,16 @@ export function SshPairScreen() {
     setBusy(true)
     setStep('opening')
     try {
-      for (let attempt = 0; attempt < 2; attempt++) {
+      // Each of a jump host and a target presents its own key on a first connection: four
+      // attempts leave room for both, and for one changing.
+      for (let attempt = 0; attempt < 4; attempt++) {
         try {
           await pairOverSsh(built.config, access, setStep)
           reset({ name: 'conversations' })
           return
         } catch (error) {
           const failure = sshError(error)
-          if (failure?.layer === 'host-key' && failure.hostKey && attempt === 0) {
+          if (failure?.layer === 'host-key' && failure.hostKey) {
             if (await confirmHostKey(failure)) continue
             return
           }

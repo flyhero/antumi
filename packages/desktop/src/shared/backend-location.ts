@@ -18,6 +18,13 @@ export const BackendLocation = z.discriminatedUnion('kind', [
 ])
 export type BackendLocation = z.infer<typeof BackendLocation>
 
+// Two names of the same place: this machine, one distro, or one ssh destination.
+export function sameLocation(a: BackendLocation, b: BackendLocation): boolean {
+  if (a.kind === 'local' || b.kind === 'local') return a.kind === b.kind
+  if (a.kind === 'ssh' || b.kind === 'ssh') return a.kind === 'ssh' && b.kind === 'ssh' && a.host === b.host
+  return a.distro === b.distro
+}
+
 // A server the user kept in the runtime location picker, with the shared-storage consent it was
 // last used with, so switching back to it needs no new prompt.
 export const SavedSshServer = z.object({

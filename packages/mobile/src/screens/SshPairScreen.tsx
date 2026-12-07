@@ -26,7 +26,7 @@ function errorText(error: unknown): string {
       case 'ERR_PAIRING_TIMEOUT': return t('sshPairTimeout')
       case 'ERR_PAIRING_GONE': return t('sshPairGone')
       case 'ERR_PAIRING_LINK': return t('sshPairBadLink')
-      case 'ERR_HELPER': return t('sshHelperMissing')
+      case 'ERR_HELPER': return error.message ? `${t('sshHelperFailed')} ${error.message}` : t('sshHelperMissing')
     }
   }
   return error instanceof Error ? error.message : t('sshPairFailed')

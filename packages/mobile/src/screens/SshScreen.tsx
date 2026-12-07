@@ -104,14 +104,26 @@ function passwords(draft: Draft) {
 }
 
 export function sshMessage(failure: SshError | null): string {
-  switch (failure?.layer) {
+  if (!failure) return t('sshErrorInternal')
+  // A helper that could not run or ran too long has a code of its own; the rest of its detail is
+  // only useful when the screen is diagnosing something the layers do not name.
+  switch (failure.code) {
+    case 'ERR_HELPER_TIMEOUT': return t('sshErrorHelperTimeout')
+    case 'ERR_HELPER': return `${t('sshErrorHelper')}${detail(failure)}`
+    case 'ERR_TUNNEL_GONE': return t('sshErrorTunnelGone')
+  }
+  switch (failure.layer) {
     case 'connect': return t('sshErrorConnect')
     case 'auth': return t('sshErrorAuth')
     case 'host-key': return t('sshErrorHostKey')
     case 'forwarding': return t('sshErrorForwarding')
     case 'gateway': return t('sshErrorGateway')
-    default: return t('sshErrorInternal')
+    default: return `${t('sshErrorInternal')}${detail(failure)}`
   }
+}
+
+function detail(failure: SshError): string {
+  return failure.message ? t('sshErrorDetail', { code: failure.code, message: failure.message }) : ''
 }
 
 export function confirmHostKey(failure: SshError): Promise<boolean> {

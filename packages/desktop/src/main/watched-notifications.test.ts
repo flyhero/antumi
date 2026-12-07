@@ -1,7 +1,7 @@
 import { Conversation, Task } from '@antumi/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import type { BackendLocation } from '../shared/backend-location'
-import { WatchedNotificationBridge, watchedNotice, watchedTaskNotice } from './watched-notifications'
+import { WatchedNotificationBridge, retryDelay, watchedNotice, watchedTaskNotice } from './watched-notifications'
 
 const text = (_en: string, zh: string) => zh
 const id = '11111111-1111-4111-8111-111111111111'
@@ -35,6 +35,14 @@ const task = Task.parse({
   conversationId: id,
   createdAt: 1,
   updatedAt: 1
+})
+
+describe('watched backend retries', () => {
+  it('doubles the wait from ten seconds up to five minutes', () => {
+    expect(retryDelay(10_000)).toBe(20_000)
+    expect(retryDelay(150_000)).toBe(300_000)
+    expect(retryDelay(300_000)).toBe(300_000)
+  })
 })
 
 describe('watched backend notices', () => {

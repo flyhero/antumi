@@ -276,10 +276,11 @@ export class AppBackend {
     return { kind: 'ssh', host: where.host, ...(consent ? { allowSharedStorage: true } : {}) }
   }
 
-  // A backend this app is not on, only to be watched: it is never installed or started here.
-  watch(location: BackendLocation): WatchedBackend {
+  // A backend this app is not on, only to be watched: it is never installed or started here. Null
+  // where there is nothing to watch yet, as inside WSL.
+  watch(location: BackendLocation): WatchedBackend | null {
     if (location.kind === 'local') return { endpoint: () => readCoreEndpoint(), stop: () => {} }
-    if (location.kind !== 'ssh') return { endpoint: async () => null, stop: () => {} }
+    if (location.kind !== 'ssh') return null
     const real = nodeSshHost(join(antumiPaths().home, 'ssh'))
     const config = this.options.packaged ? undefined : this.options.sshConfig
     const host = config ? { ...real, spawn: (file: string, args: string[], spawnOptions: SpawnOptions) => real.spawn(file, ['-F', config, ...args], spawnOptions) } : real

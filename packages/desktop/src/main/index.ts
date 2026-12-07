@@ -19,8 +19,8 @@ import type { BackendFileRead } from './linux-backend/backend-elsewhere'
 import { ShortcutAction, ShortcutSettings } from '../shared/keyboard-shortcuts'
 import { ensureBackend, stopBackendForInstall } from './backend'
 import { AppBackend } from './app-backend'
-import { BackendLocation, SaveBackendServer } from '../shared/backend-location'
-import { openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend, type NoticeTarget } from './watched-backends'
+import { BackendLocation, SaveBackendServer, sameLocation } from '../shared/backend-location'
+import { NoticeTarget, openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend } from './watched-backends'
 import { WatchedNotificationBridge, type WatchedBackendRef } from './watched-notifications'
 import { popupWindowOptions, RequestPopup } from './request-popup'
 import { defaultIslandMode, islandDisplay } from './popup-placement'
@@ -86,8 +86,9 @@ const watchedNotifications = new WatchedNotificationBridge({
   nameOf: (location) => location.kind === 'ssh' ? backend.serverName(location.host) : undefined,
   show: (location, notice) => {
     if (appQuitting || !notificationsWanted || !Notification.isSupported()) return
-    const notification = new Notification({ title: notice.title, body: notice.body })
-    notification.on('click', () => { void openWatchedTarget(location, notice.target) })
+    const hint = uiText('Click to switch back and restart Antumi', '点击切回并重启 Antumi')
+    const notification = new Notification({ title: notice.title, body: `${notice.body}\n${hint}` })
+    notification.on('click', () => revealWatchedNotification(location, notice.target))
     notification.show()
   }
 })
@@ -394,27 +395,32 @@ function loadRenderer(win: BrowserWindow, hash?: string): void {
   }
 }
 
-// Brings the main window up, on a page the renderer is told of when there is one.
-function revealMainWindow(target?: unknown): void {
-  if (appQuitting) return
+function bringMainWindowUp(): BrowserWindow | null {
+  if (appQuitting) return null
   if (!mainWindow || mainWindow.isDestroyed()) createWindow()
   const win = mainWindow
-  if (!win) return
+  if (!win) return null
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
-  if (target !== undefined) {
-    if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => win.webContents.send('antumi:notification-click', target))
-    else win.webContents.send('antumi:notification-click', target)
-  }
+  return win
 }
 
-function samePlace(a: BackendLocation, b: BackendLocation): boolean {
-  if (a.kind !== b.kind) return false
-  if (a.kind === 'local') return true
-  if (a.kind === 'wsl' && b.kind === 'wsl') return a.distro === b.distro
-  if (a.kind === 'ssh' && b.kind === 'ssh') return a.host === b.host
-  return false
+function sendWhenLoaded(win: BrowserWindow, channel: string, payload: unknown): void {
+  if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => win.webContents.send(channel, payload))
+  else win.webContents.send(channel, payload)
+}
+
+// Brings the main window up, on a page the renderer is told of when there is one.
+function revealMainWindow(target?: unknown): void {
+  const win = bringMainWindowUp()
+  if (win && target !== undefined) sendWhenLoaded(win, 'antumi:notification-click', target)
+}
+
+// A notification from the backend left behind: the window confirms the switch, as the picker does.
+function revealWatchedNotification(location: BackendLocation, target: NoticeTarget): void {
+  const win = bringMainWindowUp()
+  if (win) sendWhenLoaded(win, 'antumi:watched-notification-click', { location, target })
 }
 
 // The arguments of the relaunched instance: an older target is dropped, and the one wanted now
@@ -432,7 +438,7 @@ function relaunchArgs(target?: NoticeTarget): string[] {
 async function switchBackend(location: BackendLocation, target?: NoticeTarget): Promise<boolean> {
   try {
     const current = await backend.runningLocation()
-    if (samePlace(current, location)) {
+    if (sameLocation(current, location)) {
       if (target) revealMainWindow(target)
       return true
     }
@@ -447,18 +453,16 @@ async function switchBackend(location: BackendLocation, target?: NoticeTarget): 
   }
 }
 
-async function openWatchedTarget(location: BackendLocation, target: NoticeTarget): Promise<void> {
-  if (appQuitting) return
-  await switchBackend(location, target)
-}
-
 // The app just started: watch the backend it was on before the switch, unless it came back to it.
 function startWatchedBackend(): void {
   void takeWatchedBackend(watchedFile).then(async (location) => {
     if (!location || appQuitting) return
     const current = await backend.runningLocation()
-    if (samePlace(current, location)) return
-    watchedBackend = { key: JSON.stringify(location), location, backend: backend.watch(location) }
+    if (sameLocation(current, location)) return
+    const watched = backend.watch(location)
+    // WSL is not watched for now: the picker offers it, but nothing here can look inside.
+    if (!watched) return
+    watchedBackend = { key: JSON.stringify(location), location, backend: watched }
     watchedNotifications.sync([watchedBackend])
   })
 }
@@ -773,10 +777,12 @@ ipcMain.handle('antumi:backend-access', async () => {
   await backend.start()
   return backend.access()
 })
-ipcMain.handle('antumi:backend-location-set', async (_event, location: unknown) => {
+ipcMain.handle('antumi:backend-location-set', async (_event, location: unknown, target: unknown) => {
   const parsed = BackendLocation.safeParse(location)
   if (!parsed.success) return false
-  return switchBackend(parsed.data)
+  const wanted = target === undefined ? null : NoticeTarget.safeParse(target)
+  if (wanted && !wanted.success) return false
+  return switchBackend(parsed.data, wanted?.success ? wanted.data : undefined)
 })
 // Keep or forget a server in the runtime location picker; this restarts nothing.
 ipcMain.handle('antumi:backend-server-saved', async (_event, request: unknown) => {
@@ -1027,7 +1033,8 @@ ipcMain.on('antumi:notifications-wanted', (event, wanted: unknown) => {
 })
 
 // The chat a notification from the backend left behind asked for, once the window can open it.
-ipcMain.handle('antumi:take-pending-open', () => {
+ipcMain.handle('antumi:take-pending-open', (event) => {
+  if (event.sender !== mainWindow?.webContents) return null
   const target = pendingOpen
   pendingOpen = null
   return target

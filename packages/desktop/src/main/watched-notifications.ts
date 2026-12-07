@@ -69,10 +69,16 @@ export function watchedTaskNotice(before: Task | undefined, task: Task, where: s
   }
 }
 
-// A watcher that cannot reach the old backend tries again this often; the backend is never
-// started or installed on its account.
+// A watcher that cannot reach the old backend starts by trying again this often, then waits
+// longer each time, up to the cap: a server that is off for the night costs no probe every ten
+// seconds. The backend is never started or installed on its account.
 const RETRY_MS = 10_000
+const RETRY_MAX_MS = 5 * 60_000
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+export function retryDelay(previous: number): number {
+  return Math.min(previous * 2, RETRY_MAX_MS)
+}
 
 // One RPC client to one backend this window left. It keeps a reading of the tasks and chats, so a
 // change is told of once and only when it is a turn starting to wait on the user or ending.
@@ -107,23 +113,27 @@ export class WatchedBackendWatcher implements WatchedWatcher {
   }
 
   private async run(): Promise<void> {
+    let wait = RETRY_MS
     while (!this.stopped) {
       const endpoint: CoreEndpoint | null = await this.backend.endpoint().catch(() => null)
       if (!endpoint || this.stopped) {
-        await sleep(RETRY_MS)
+        await sleep(wait)
+        wait = retryDelay(wait)
         continue
       }
       let rpc: RpcConnection
       try {
         rpc = await connectRpc(coreUrl(endpoint))
       } catch {
-        await sleep(RETRY_MS)
+        await sleep(wait)
+        wait = retryDelay(wait)
         continue
       }
       if (this.stopped) {
         rpc.close()
         return
       }
+      wait = RETRY_MS
       this.rpc = rpc
       try {
         await this.watch(rpc)
@@ -131,7 +141,10 @@ export class WatchedBackendWatcher implements WatchedWatcher {
         rpc.close()
         if (this.rpc === rpc) this.rpc = null
       }
-      if (!this.stopped) await sleep(RETRY_MS)
+      if (!this.stopped) {
+        await sleep(wait)
+        wait = retryDelay(wait)
+      }
     }
   }
 
@@ -185,7 +198,7 @@ export class WatchedBackendWatcher implements WatchedWatcher {
         : failure.reason === 'credentials-invalid' ? this.options.text(' · credentials invalid', ' · 登录失效') : ''
       this.options.show(this.location, {
         title: `Antumi · ${this.where()}`,
-        body: `「${name}」${what}${why}`,
+        body: this.options.text(`“${name}”${what}${why}`, `「${name}」${what}${why}`),
         target: task ? { kind: 'task', id: task.id } : { kind: 'conversation', id: conversation.id }
       })
     })

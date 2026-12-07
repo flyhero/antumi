@@ -415,15 +415,13 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
     return () => { live = false }
   }, [])
   useEffect(() => {
-    if (installCode === null || !MobileBridgeAccessCode.safeParse(installCode).success || script?.code === installCode) return
+    if (installCode === null || !MobileBridgeAccessCode.safeParse(installCode).success) return
     let live = true
-    const timer = setTimeout(() => {
-      void perform((rpc) => rpc.call('mobile.bridgeInstallScript', { accessCode: installCode })).then((next) => {
-        if (live && next?.accessCode === installCode) setScript({ text: next.script, code: installCode })
-      })
-    }, 250)
-    return () => { live = false; clearTimeout(timer) }
-  }, [installCode, script?.code])
+    void perform((rpc) => rpc.call('mobile.bridgeInstallScript', { accessCode: installCode })).then((next) => {
+      if (live && next?.accessCode === installCode) setScript({ text: next.script, code: installCode })
+    })
+    return () => { live = false }
+  }, [installCode])
   const parsed = MobileBridgeAddress.safeParse(address)
   const codeValid = accessCode === '' || MobileBridgeAccessCode.safeParse(accessCode).success
   const installValid = installCode !== null && MobileBridgeAccessCode.safeParse(installCode).success

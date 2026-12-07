@@ -278,13 +278,13 @@ export class MobileService {
   }
 
   async bridgeInstallScript(value?: string): Promise<{ script: string; accessCode: string; savedAccessCode: string }> {
+    const accessCode = await this.bridge.installationAccessCode(value)
     let bundle: Uint8Array
     try {
       bundle = await readBridgeBundle()
     } catch {
       throw new Rejection('mobile-bridge-unbuilt', 'the bridge is not bundled: run pnpm build')
     }
-    const accessCode = await this.bridge.installationAccessCode(value)
     return { script: bridgeInstallScript(bundle, accessCode), accessCode, savedAccessCode: this.bridge.gatewayConfig()?.accessCode ?? '' }
   }
 

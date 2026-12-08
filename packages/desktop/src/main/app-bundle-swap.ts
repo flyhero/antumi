@@ -94,98 +94,30 @@ export async function leftovers(bundle: string): Promise<string[]> {
     .map((entry) => join(folder, entry))
 }
 
-const RELAUNCH_TIMEOUT_MS = 30_000
-const RELAUNCH_POLL_MS = 50
-const DEFAULT_OPEN_PATH = '/usr/bin/open'
-const DEFAULT_SHELL_PATH = '/bin/sh'
-
-// Waits for the old app process to exit before asking LaunchServices to open the replaced bundle.
-// Passing every value as a positional argument keeps special characters out of shell parsing and
-// leaves no dependency on files inside the old bundle.
+// After the swap the app must start through LaunchServices, not app.relaunch(): a process the old
+// one starts stays attributed (TCC) to the renamed, soon trashed, old bundle, and so would the core
+// it starts, asking for folder access under both names in turn. A detached shell outlives this
+// process, waits up to 30 s for it to exit (the single-instance lock), then opens the new bundle.
+// Every value is a positional argument, never part of the script.
 const RELAUNCH_SCRIPT = [
   'i=0',
   'while kill -0 "$1" 2>/dev/null; do',
-  '  [ "$i" -ge "$3" ] && exit 1',
+  '  [ "$i" -ge 600 ] && exit 1',
   '  i=$((i + 1))',
-  '  /bin/sleep "$4"',
+  '  /bin/sleep 0.05',
   'done',
-  'exec "$5" -n "$2"'
+  'exec "$3" -n "$2"'
 ].join('\n')
 
-export type RelaunchBundleOptions = {
-  pid?: number
-  timeoutMs?: number
-  pollMs?: number
-  openPath?: string
-  shellPath?: string
-}
-
-// Launches the replaced .app through LaunchServices after the running process exits, so macOS
-// resets TCC attribution to the new bundle instead of inheriting the renamed/trashed previous one
-// from app.relaunch(), and the new instance never races the old one's single-instance lock.
-export async function relaunchBundle(bundle: string, options: RelaunchBundleOptions = {}): Promise<void> {
-  const pid = options.pid ?? process.pid
-  const timeoutMs = options.timeoutMs ?? RELAUNCH_TIMEOUT_MS
-  const pollMs = options.pollMs ?? RELAUNCH_POLL_MS
-  const openPath = options.openPath ?? DEFAULT_OPEN_PATH
-  const shellPath = options.shellPath ?? DEFAULT_SHELL_PATH
-
-  if (!bundle.startsWith('/') || bundle.includes('\0')) throw new Error('invalid-bundle')
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error('invalid-pid')
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || !Number.isInteger(pollMs) || pollMs <= 0) {
-    throw new Error('invalid-wait')
-  }
-  if (!openPath || openPath.includes('\0')) throw new Error('invalid-open-path')
-  if (!shellPath || shellPath.includes('\0')) throw new Error('invalid-shell-path')
-
-  const maxSteps = Math.ceil(timeoutMs / pollMs)
-  const stepSeconds = (pollMs / 1000).toFixed(3)
-  const child = spawn(
-    shellPath,
-    ['-c', RELAUNCH_SCRIPT, '_', String(pid), bundle, String(maxSteps), stepSeconds, openPath],
-    { cwd: '/', detached: true, stdio: 'ignore' }
-  )
+export async function relaunchBundle(bundle: string, options: { pid?: number; open?: string } = {}): Promise<void> {
+  const child = spawn('/bin/sh', ['-c', RELAUNCH_SCRIPT, 'relaunch', String(options.pid ?? process.pid), bundle, options.open ?? '/usr/bin/open'], {
+    cwd: '/',
+    detached: true,
+    stdio: 'ignore'
+  })
   await new Promise<void>((resolve, reject) => {
-    const onSpawn = () => {
-      child.off('error', onError)
-      resolve()
-    }
-    const onError = (error: Error) => {
-      child.off('spawn', onSpawn)
-      reject(error)
-    }
-    child.once('spawn', onSpawn)
-    child.once('error', onError)
+    child.once('spawn', resolve)
+    child.once('error', reject)
   })
   child.unref()
-}
-
-export type ReplaceAndRelaunchDeps = {
-  stageFromDmg?: typeof stageFromDmg
-  swapInto?: typeof swapInto
-  relaunchBundle?: typeof relaunchBundle
-  fallbackRelaunch: () => void
-  quit: () => void
-  onFallback?: (error: unknown) => void
-}
-
-// Stages, swaps, and schedules a fresh LaunchServices relaunch for a macOS in-place update.
-// Once swapInto has put the new bundle in place, a helper spawn failure falls back to app.relaunch
-// so the old process never stays running from the renamed bundle.
-export async function replaceAndRelaunchBundle(
-  installer: string,
-  bundle: string | null,
-  version: string,
-  deps: ReplaceAndRelaunchDeps
-): Promise<void> {
-  if (!bundle) throw new Error('not-a-bundle')
-  const staged = await (deps.stageFromDmg ?? stageFromDmg)(installer, bundle, version)
-  await (deps.swapInto ?? swapInto)(bundle, staged)
-  try {
-    await (deps.relaunchBundle ?? relaunchBundle)(bundle)
-  } catch (error) {
-    deps.onFallback?.(error)
-    deps.fallbackRelaunch()
-  }
-  deps.quit()
 }

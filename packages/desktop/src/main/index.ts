@@ -32,7 +32,7 @@ import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPl
 import { defaultBrowserHomepage } from './browser/browser-homepage'
 import { installedApps, openWith, type InstalledApp } from './open-with'
 import { AppUpdater, InstallBlocked } from './app-update'
-import { bundleOf, leftovers, replaceAndRelaunchBundle, swapBlocked } from './app-bundle-swap'
+import { bundleOf, leftovers, relaunchBundle, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
 import { VisualizationPages } from './visualization-pages'
 import { AgentPreviewPages } from './agent-preview-pages'
@@ -1199,15 +1199,20 @@ const updater = app.isPackaged || updateApi ? new AppUpdater({
   install: async (installer, version, confirmed) => {
     if (process.platform === 'win32') return installOnWindows(installer, confirmed)
     if (process.platform === 'linux') return installAppImage(installer)
-    if (process.platform !== 'darwin') throw new Error('unsupported')
+    const bundle = bundleOf(app.getPath('exe'))
+    if (!bundle) throw new Error('not-a-bundle')
+    const staged = await stageFromDmg(installer, bundle, version)
+    await swapInto(bundle, staged)
     // The daemon and core outlive the app (backend.ts): agents keep running, and the new version
-    // takes core over when it starts. Relaunch goes through LaunchServices after this process
-    // exits so macOS resets TCC attribution to the replaced bundle.
-    await replaceAndRelaunchBundle(installer, bundleOf(app.getPath('exe')), version, {
-      fallbackRelaunch: () => app.relaunch(),
-      quit: () => app.quit(),
-      onFallback: (error) => console.error('[antumi] could not schedule macOS relaunch via LaunchServices; falling back to app.relaunch', error)
-    })
+    // takes core over when it starts.
+    try {
+      await relaunchBundle(bundle)
+    } catch (error) {
+      // The old bundle is already renamed: better a relaunch with the wrong attribution than none.
+      console.error('[antumi] could not relaunch through LaunchServices', error)
+      app.relaunch()
+    }
+    app.quit()
   },
   publish: (state) => mainWindow?.webContents.send('antumi:update', state)
 }) : null

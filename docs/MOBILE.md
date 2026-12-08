@@ -223,8 +223,8 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 用途 | 方法 / 通知 | 可操作 | 只读 |
 |---|---|---|---|
 | 读会话 | `conversations.list` `get` `watchChat` `unwatchChat` `chatItems` `messages` `search` `chatCatalog` `configuration` | ✓ | ✓ |
-| 读其他 | `attachments.stat` `read`、`tasks.list`、`usage.list`、`projects.recent`、`system.environment`、`todos.list`（会话的待办，core 说 `mobile-todos` 时才有） | ✓ | ✓ |
-| 查看委派 | `agentCalls.list`（不传 `read`）、`agentCalls.changed`，需 `mobile-agent-calls`；查看不消费待交回主会话的结果 | ✓ | ✓ |
+| 读其他 | `attachments.stat` `read`、`tasks.list`、`tasks.changes`（任务 worktree 的分支、提交与文件增删统计）、`usage.list`、`projects.recent`、`system.environment`、`todos.list`（会话的待办，core 说 `mobile-todos` 时才有） | ✓ | ✓ |
+| 查看委派 | `agentCalls.list`（不传 `read`）、`squadCalls.list`（不传 `read`）、`agentCalls.changed`、`squadCalls.changed`，需 `mobile-agent-calls` / `squad-calls`；查看不消费待交回主会话的结果 | ✓ | ✓ |
 | 查看智能体 | `agentProfiles.list` `work`、`agentProfiles.changed`；会话派出的任务 `taskCalls.list`（不传 `read`）、`taskCalls.changed`。需 `agent-mobile` | ✓ | ✓ |
 | 智能体的常驻会话和派出的活 | `agentProfiles.openHome`（只打开已有的，没有时拒绝 `agent-home-missing`）、`agentCalls.reply`（只以用户身份回答成员或派出的任务的提问）、`taskCalls.message`（只在验收卡片上带一句话打回：任务待验收、以用户身份）。需 `agent-mobile` | ✓ | |
 | 回答请求 | `conversations.respond`（全部参数，和电脑上一样） | ✓ | |
@@ -232,9 +232,10 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | @ 和 / | `conversations.searchFiles`（只搜这个会话自己的项目目录）、`agentCalls.targets` `squadCalls.targets`、`chatCommands.list`（需 `mobile-mentions`）；新会话通过 `mobile.draftCompletions` 查询手机可选项目里的候选（需 `mobile-draft-completions`） | ✓ | |
 | 会话控制 | `conversations.interrupt`（结束本轮）、`continue`、`setOption`、`handoff`（只限独立会话）、`create`、`projects.branches`（最近项目或共享目录内的项目）、`mobile.projectFolders`（浏览共享目录）、`translate`（用会话 Agent 的小模型翻译回复，core 说 `mobile-translate` 时才有）、`stopBackground`（单独停下一项后台工作，core 说 `mobile-background` 时才有）、`todos.check`（勾掉或改回一项待办，增删改留在电脑上） | ✓ | |
 | 会话管理 | `conversations.setArchived`、`delete`（任务会话仍由任务管理） | ✓ | |
-| 任务 | `tasks.create`（只能用最近项目）、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel` | ✓ | |
+| 任务 | `tasks.create`（最近项目或电脑共享的目录，不能带 `squadId`）、`update`、`redo`、`reopen`、`delete`、`handoff`、`submit`、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel`；需 core 声明 `mobile-task-management` | ✓ | |
+| 发起与干预委派 | `agentCalls.dispatch` `cancel` `resumeCheck` `resume` `redirect` `steer`、`taskCalls.dispatch` `cancel`、`taskCalls.message`（以用户身份，任务状态由 `checkTaskMessage` 裁决）、`squadCalls.dispatch` `cancel`；需 core 声明 `mobile-delegation-control` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
-| 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`taskCalls.changed` | ✓ | ✓ |
+| 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`taskCalls.changed`、`squadCalls.changed` | ✓ | ✓ |
 
 说明：
 
@@ -243,12 +244,18 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - 回答请求的选项照着请求里给出的画（`choices`，没有时按 `decisions`），执行计划时可以选它给出的权限模式（`runModes`）。问答卡按电脑上的方式回答（`allow` 加 `answers`）。
 - 在电脑的「设置 → 手机 → 手机可选项目目录」选择一个文件夹后，可操作的 Android 手机可以从「新建会话 → 项目 → 选择其他文件夹」浏览该目录，选中它或其子目录作为主项目。取消共享后，已用过的项目仍可从最近项目中选择。
 - 手机新建会话和查询分支时，core 检查每个项目是最近项目，或真实路径位于当前共享目录内；新建会话不能带 `helperOf` 和 `profileId`。
-- 智能体在手机上只能看和用，不能设：建、改、归档智能体，它的权限、工作方式、巡视和记忆，开或重开常驻会话，以智能体的身份新建会话，派委派、团队和任务，都只在电脑上。`openHome` 在电脑上没有常驻会话时会新建一条，手机连接调它只返回已有的那条（core 按连接判断），所以手机不会多出一条会话。手机回答提问时 core 不接受 `by: 'caller'`，打回任务时只接受 `by: 'user'`、任务待验收的那一种，手机不能冒充调用者的 Agent，也不能给在跑的任务追加要求。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
+- 智能体在手机上只能看和用，不能设：建、改、归档智能体，它的权限、工作方式、巡视和记忆，开或重开常驻会话，以智能体的身份新建会话，都只在电脑上。`openHome` 在电脑上没有常驻会话时会新建一条，手机连接调它只返回已有的那条（core 按连接判断），所以手机不会多出一条会话。手机回答提问或补充要求时 core 只认 `by: 'user'`，不能冒充调用者的 Agent；任务能不能接这条要求由 `checkTaskMessage` 决定，待验收时会记为一次打回。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
 - 新建会话、任务和移交的 Agent 列表共用加载与重试逻辑。环境清单里的未知 Agent 检查和安装建议会被跳过，已认识的 Agent 仍严格校验；加载失败不等同于没有可用 Agent，协议校验失败显示简短的兼容提示。
 - 新建会话页的模型和推理强度来自 `conversations.chatCatalog`，能选的权限模式和默认模式用 protocol 的 `startModes`、`defaultStartMode`，和电脑上的新会话一样；没选的模型和推理强度不传，由 Agent 用自己的默认。项目放在弹出的列表里选，最近项目再多也不会把发送按钮挤到下面；可以选多个，先选的是主项目（Agent 的工作目录），其他作为附加目录。开 worktree 时 core 给每个项目各建一个，所以选中的都是 Git 仓库才提供。新建任务同样可以选多个仓库，第一个是主仓库。
 - 「停下」按钮对应 `interrupt`，只结束本轮。
 - Android 会话里，正在执行的回合支持插话时，输入框和排队消息上有「立刻插入」。普通发送仍会排到回合结束。
-- 手机新建任务同样只能用最近项目，也不能带 `squadId`（小队连同它用的 Agent 配置都在电脑上设）。开始任务和电脑上从任务详情点开始一样：用任务保存的权限模式，没有就是规划，依赖的任务还没验收时也是规划（`mobile/src/task-start.ts`）；按钮文字也一样（开始规划、开始分析、直接执行）。开始后直接打开任务的会话，规划结果作为确认请求出现在那里。手动改状态只有到完成这一种（`manualMoves`），取消对应 `tasks.cancel`，重新打开、重做、删除留在电脑上。
+- 任务列表可按标题、详情、项目和执行者搜索，按状态、项目、执行者筛选，按最近更新、创建时间或标题排序，选择按配对电脑保存在本机。长按或左滑一张任务卡，或打开任务页，可做此刻允许的事：开始、打开会话、提交验收、验收完成、移交、打回重做（可写原因）、重新打开、取消和删除。删除前确认，聊天记录删除，worktree 和分支保留在磁盘上。任务开始后不能再改交给谁或换团队，执行中或已取消的任务不能改项目；这些和电脑上的规则一样，由 protocol 的 `checkStart`、`checkTaskHandoff`、`checkRedo`、`checkReopen`、`checkCancel`、`checkEditProjects` 判断。
+- 新建和编辑任务共用一个表单：可以交给可开发的已保存智能体，或直接外部 Agent，选启动配置、多个项目（第一个是主项目，已有会话时不能更换）、前置任务和「前置都验收后自动开始」。创建时 core 会校验自动开始（`checkAutoRun`），不能把没有前置任务的任务设为自动开始。
+- 任务页显示启动配置、各仓库的分支与起始点、前置与下游任务，以及 worktree 里的分支、提交和文件增删统计（`tasks.changes`，可展开，默认各列前 30 条，可再展开）。没有 worktree 的任务不显示这一块。
+- 手机新建任务只能用最近项目或电脑共享的目录，也不能带 `squadId`（小队连同它用的 Agent 配置都在电脑上设）。开始任务和电脑上从任务详情点开始一样：用任务保存的权限模式，没有就是规划，依赖的任务还没验收时也是规划（`mobile/src/task-start.ts`）；按钮文字也一样（开始规划、开始分析、直接执行）。开始后直接打开任务的会话，规划结果作为确认请求出现在那里。手动改状态只有到完成这一种（`manualMoves`）。
+- 委派页是发起方的委派中心：成员、派出的看板任务和团队在同一处按分类显示，可查看完整指令、结果和等待原因。可操作的手机可以对成员插话（它正在跑或等你时）、改向（`checkRedirectAgentCall` 允许时）、取消，以及失败或被取消后续跑——续跑前先 `agentCalls.resumeCheck`，显示停在第几次尝试和原因，并说明这是继续同一条会话。派出的任务可打开任务页、补充要求或打回（`taskCalls.message`，以用户身份）、验收和取消；团队可打开任务、跳到等你处理的成员会话、取消。
+- 「发起委派」从委派页右上角或智能体页进入：委派成员可选工作方式（共享目录或独立 worktree，只有恰好一个可写的 Git 项目时提供）、是否修改文件和权限模式；派看板任务选执行者、标题、说明、项目，可选先规划；委派团队选团队和指令。权限模式不会比当前会话更宽，成员、任务和团队的其它上限由 core 已有的校验决定。每次发起带一个 `ref`，同一份内容重发时复用，弱网下超时重试不会派出两份。
+- 派出的团队成员在等用户确认或回答时，显示在发起方会话的输入框上方（`team-calls-waiting`），点开就地处理；会话页右上角的委派图标在有未结束的成员、任务或团队时带一个小圆点。
 - 已有任务会话由 `tasks.resumeChat` 按任务状态和依赖恢复，再发消息。Android 连接不支持恢复的 core 时会保留草稿并提示从电脑任务页继续。任务回合的 `retryTurn` 也经过相同的任务规则，手机需要等 core 声明 `task-turn-retry` 才能调用。
 - 手机不调 `system.hello`：网关替它做，握手后把服务端版本、能力列表、电脑的主目录和当前地址放进欢迎消息。
 

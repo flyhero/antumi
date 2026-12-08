@@ -631,8 +631,9 @@ export class ConversationService {
   }
 
   // Task summaries are opt-in; older clients expect only free conversations. A group chat's members
-  // are never listed: a client that does not know group chats would show them as its own. Nor is
-  // one locked down for a chat platform's asker, which is not the user's to speak in.
+  // are listed only where asked for while they wait (includeWaitingMembers): a client that does not
+  // know group chats would show them as its own. One locked down for a chat platform's asker never
+  // is: it is not the user's to speak in.
   // includeWaitingMembers additionally returns non-archived squad, group chat or delegated members
   // currently waiting on the user, matching waitingCount without querying SQLite for idle history.
   list(includeTasks = false, includeSquads = false, includeDelegates = false, includeWaitingMembers = false): Conversation[] {

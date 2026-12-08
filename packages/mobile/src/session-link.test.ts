@@ -292,6 +292,34 @@ describe('waiting squad and group chat members on connect and live updates', () 
     expect(isListedMobileConversation(session.useSession.getState().conversations[askingDiscussion.id]!)).toBe(true)
   })
 
+  it('keeps an open member chat when a refresh no longer lists it, and reads it again', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    phone.connection.welcome.features.push('waiting-members')
+    const resumed: Conversation = { ...waitingSquad, chat: { turn: 'idle' } }
+    let snapshot: Conversation[] = [waitingSquad]
+    phone.call.mockImplementation(async (method) => method === 'conversations.list' ? snapshot
+      : method === 'conversations.get' ? resumed
+        : method === 'conversations.watchChat' ? { items: [], before: null } : [])
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    try {
+      await session.watch(waitingSquad.id)
+      // Answered, then idle: the snapshot drops it, with no further change to bring it back.
+      snapshot = []
+      await session.refresh()
+      await vi.waitFor(() => expect(session.useSession.getState().conversations[waitingSquad.id]).toEqual(resumed))
+      expect(phone.call).toHaveBeenCalledWith('conversations.get', { id: waitingSquad.id })
+      // Closed, it goes with the next refresh as any member that no longer waits.
+      session.unwatch(waitingSquad.id)
+      await session.refresh()
+      expect(session.useSession.getState().conversations[waitingSquad.id]).toBeUndefined()
+    } finally {
+      await session.disconnect()
+    }
+  })
+
   it('filters cached members offline and replaces stale waiting cache with the authoritative snapshot on reconnect', async () => {
     const { isListedMobileConversation } = await import('./listed-conversations')
     const runningSquad: Conversation = {

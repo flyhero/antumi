@@ -196,5 +196,3 @@ it('drops a copied routine effort its model no longer takes', () => {
   render(copyWith({ model: 'gpt-5', effort: 'high' }))
   expect(createdParams().target).not.toHaveProperty('effort')
 })
-
-

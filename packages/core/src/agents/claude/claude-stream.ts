@@ -205,6 +205,9 @@ const ControlRequest = z.looseObject({
     input: Input.optional(),
     tool_use_id: z.string().optional(),
     description: z.string().optional(),
+    // Set when the call is inside a subagent: the subagent's id, which for the Agent tool is its
+    // task id. Absent for the main thread.
+    agent_id: z.string().optional(),
     // Why Claude asks: the rule or check the call ran into.
     decision_reason: z.string().nullish().catch(null),
     permission_suggestions: z.array(z.unknown()).catch([]).optional()
@@ -251,6 +254,8 @@ type Pending = {
   toolItemId: string | null
   input: Record<string, unknown>
   suggestions: unknown[]
+  // The subagent the call runs in, when it runs in one; null on the main thread.
+  agentId: string | null
 }
 
 function modelRows(value: unknown): ModelRow[] {
@@ -557,9 +562,11 @@ export class ClaudeStream implements ChatDriver {
   activeTurnRef(): string | null { return this.turn?.ref ?? null }
 
   activity(): ChatTurnActivity {
-    if (this.antumi.pending > 0) return 'awaiting'
+    // A request the user has to answer holds the chat wherever it comes from: a subagent's work
+    // started in the background keeps asking after the turn that sent it has ended.
+    if (this.antumi.pending > 0 || this.pending.size > 0) return 'awaiting'
     if (!this.turn) return this.backgroundAgents() + this.backgroundCommands() > 0 ? 'running' : 'idle'
-    return this.pending.size > 0 ? 'awaiting' : 'running'
+    return 'running'
   }
 
   betweenTurns(): boolean {
@@ -637,10 +644,16 @@ export class ClaudeStream implements ChatDriver {
     return { ...answer, decision: choice.decision }
   }
 
+  // A request a subagent waits on while its work runs in the background: stopping the turn leaves
+  // it the user's to answer, as the CLI is told not to stop background work with the turn.
+  private backgroundAsk(pending: Pending): boolean {
+    return pending.agentId !== null && this.backgroundTasks.get(pending.agentId)?.kind === 'subagent'
+  }
+
   interrupt(): unknown[] {
     if (!this.turn) throw new Rejection('chat-idle', 'no turn is running')
     // A denial with interrupt set ends the turn at the tool the agent is waiting on.
-    const denials = [...this.pending].map(([requestId]) =>
+    const denials = [...this.pending].filter(([, pending]) => !this.backgroundAsk(pending)).map(([requestId]) =>
       this.reply(requestId, { behavior: 'deny', message: 'The user interrupted the turn.', interrupt: true })
     )
     const request = { type: 'control_request', request_id: `${INTERRUPT_PREFIX}${this.interrupts + 1}`, request: { subtype: 'interrupt' } }
@@ -1336,7 +1349,10 @@ export class ClaudeStream implements ChatDriver {
     this.stopping = false
     this.state.endTurn()
     this.queue.turnEnded(state)
-    for (const requestId of [...this.pending.keys()]) this.resolve(requestId, 'cancelled', null, at)
+    // What the turn waited on goes with it. A subagent's request does not: its work may still be
+    // out in the background, and the CLI waits for the answer after the turn. One the CLI drops is
+    // cancelled by its own control_cancel_request.
+    for (const [requestId, pending] of [...this.pending]) if (!pending.agentId) this.resolve(requestId, 'cancelled', null, at)
     const turn = this.turn
     const id = turn ? `turn:${turn.ref}` : `turn:result-${++this.results}`
     const liveRequests = !unseen && this.sawStreamEvents && this.requestDrafts.size > 0
@@ -1385,6 +1401,7 @@ export class ClaudeStream implements ChatDriver {
     const tool = request.tool_name ?? 'tool'
     const input = request.input ?? {}
     const toolItemId = request.tool_use_id ? `t:${request.tool_use_id}` : null
+    const agentId = request.agent_id?.trim() || null
     if (tool === 'AskUserQuestion') {
       const itemId = `q:${requestId}`
       const questions = Questions.parse(input.questions).map((question) => ({
@@ -1395,7 +1412,7 @@ export class ClaudeStream implements ChatDriver {
         multiSelect: question.multiSelect ?? false
       }))
       this.items.put({ id: itemId, kind: 'question', requestId, questions, answers: null, resolution: null }, at)
-      this.pending.set(requestId, { kind: 'question', tool, itemId, toolItemId, input, suggestions: [] })
+      this.pending.set(requestId, { kind: 'question', tool, itemId, toolItemId, input, suggestions: [], agentId })
       return
     }
     // A command is remembered by Antumi's short rules, the same as Codex's are; other tools by
@@ -1419,7 +1436,7 @@ export class ClaudeStream implements ChatDriver {
       ...(plan ? {} : { choices: claudeChoices(claudeGrants(suggestions, PERMISSION_MODES)), reason: reason || null }),
       resolution: null
     }, at)
-    this.pending.set(requestId, { kind: 'approval', tool, itemId, toolItemId, input, suggestions })
+    this.pending.set(requestId, { kind: 'approval', tool, itemId, toolItemId, input, suggestions, agentId })
   }
 
   private controlResponse(frame: unknown, at: number): void {

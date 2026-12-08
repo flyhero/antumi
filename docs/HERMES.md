@@ -14,6 +14,10 @@ Antumi 以 ACP（Agent Client Protocol）驱动 Hermes Agent：`hermes acp`，�
 - 不发送 `authenticate`：Hermes 以当前服务商命名认证方法，但 `session/new` 不要求先认证。用户没在 Antumi 里选服务商时，沿用 Hermes 自己配置的凭证。
 - 会话绑定启动目录；恢复走标准 `session/load`（会重放历史）；分叉走标准 `session/fork`（整段）。
 
+## 历史会话
+
+Antumi 的「导入外部会话」会读取 Hermes 自己的 `state.db`（默认 `~/.hermes/state.db`，设置了 `HERMES_HOME` 时用该目录），列出它保存的 CLI、桌面和网关会话；隐藏、归档和子代理会话不列出。旧版 CLI 会话没有记录工作目录时导入到用户主目录；导入后默认接着 Hermes 自己的会话继续，未选 Antumi 服务商时使用 Hermes 自己的凭证。
+
 ## 权限与边界
 
 Hermes 的 ACP 会话模式是它的编辑审批策略（configOptions 里的 `edit_approval_policy` 是同一设置的另一种写法，Antumi 不看它），经标准 `session/set_mode` 切换，映射到 Antumi：

@@ -5,6 +5,7 @@ import { hermesDialect } from './hermes-dialect'
 import { detectHermes, hermesCatalog, hermesHome, prepareHermesHistory, requireHermes } from './hermes-cli'
 import { prepareHermesHome } from './hermes-home'
 import { hermesProviderEnv, hermesProviderModels } from './hermes-provider'
+import { hermesTranscripts } from './hermes-transcripts'
 
 export const hermes: AgentAdapter = {
   kind: 'hermes',
@@ -27,6 +28,7 @@ export const hermes: AgentAdapter = {
   // Dangerous commands ask over ACP permission requests, which Antumi shows in the chat.
   mcpApproval: 'antumi',
   catalog: hermesCatalog,
+  transcripts: hermesTranscripts(),
   detect: detectHermes,
   launch: {
     mcp: (server) => server,

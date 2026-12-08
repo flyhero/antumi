@@ -68,14 +68,17 @@ export function TaskForm({ task, profileId }: { task?: Task; profileId?: string 
   const canArm = checkAutoRun({ status: task?.status ?? 'pending', repos, dependsOn, agent, squadId: task?.squadId,
     profileId: chosenProfile, conversationId: task?.conversationId ?? null, sourceInvestigationOnly: task?.sourceInvestigationOnly }) === null
   const autoRun = draft.autoRun ?? task?.autoRun ?? false
-  const valid = title.trim().length > 0 && !cycle && (task ? !draft.assignment || !chosenProfile || Boolean(saved && checkTaskProfile(saved) === null)
+  const valid = title.trim().length > 0 && !cycle && (task
+    ? !draft.assignment || !chosenProfile || Boolean(saved && checkTaskProfile(saved) === null)
     : repos.length > 0 && Boolean(agent) && (!chosenProfile || Boolean(saved && checkTaskProfile(saved) === null)))
   const assignee = chosenProfile ? saved?.name ?? t('taskProfileNotFound') : task?.squadId ? t('team') : agent ? agentName(agent) : t('chooseAssignee')
   const ready = online && valid && (!task || enhanced) && (!options?.loading || (task && !draft.assignment && !options.changed))
   const save = async () => {
     if (!ready || submitting.current) return
     const route = useNavigation.getState().stack.at(-1)
-    const launch = options ? { ...options.picked, permissionMode: options.mode } : undefined
+    // A saved agent runs in the mode the user holds it to unless one is picked here; an agent
+    // called as it is starts in the mode shown.
+    const launch = options ? { ...options.picked, ...(options.changed || !chosenProfile ? { permissionMode: options.mode } : {}) } : undefined
     submitting.current = true
     confirmTap()
     setBusy(true)
@@ -113,6 +116,7 @@ export function TaskForm({ task, profileId }: { task?: Task; profileId?: string 
         subtitleLines={2} onPress={!lockAssignment ? () => setPicking('assignee') : undefined} />
     </ListGroup>
     {agentsFailed && !chosenProfile && !lockAssignment ? <Button label={t('retry')} onPress={retryAgents} /> : null}
+    {chosenProfile ? <Muted>{t('taskUsesSavedOptions')}</Muted> : null}
     {agent && options ? <StartOptionsGroup agent={agent} options={options} /> : null}
     <ListGroup title={t('project')}>
       <ListRow leading={<Folder size={20} color={theme.textMuted} />} title={repos[0] ? folderName(repos[0]) : t('projects')}

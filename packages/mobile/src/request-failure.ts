@@ -10,6 +10,10 @@ export function requestFailure(error: unknown): string {
       case 'mobile-folder-unavailable': return t('folderUnavailable')
       case 'conversation-not-found': return t('noticeConversationGone')
       case 'chat-request-gone': return t('requestGone')
+      case 'agent-call-limit': return t('delegationLimit')
+      case 'agent-quota-exhausted': return t('delegationQuotaExhausted')
+      case 'worktree-not-git': return t('delegationNeedsGit')
+      case 'delegation-worktree-unavailable': return t('delegationWorktreeUnavailable')
       case 'task-conversation':
       case 'task-chat-needs-resume':
       case 'no-chat': return t('taskChatOpenFromTask')

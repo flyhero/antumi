@@ -81,7 +81,7 @@ export function AgentScreen({ id }: { id: string }) {
   const time = (at: number) => <Text style={[type.caption, { color: theme.text3 }]}>{ago(at)}</Text>
   const archive = async (archived: boolean) => {
     if (busy) return
-    if (!archived) {
+    if (archived) {
       const confirmed = await askConfirm({
         title: t('agentArchiveConfirmTitle'),
         message: t('agentArchiveConfirm', { name: profile.name }),

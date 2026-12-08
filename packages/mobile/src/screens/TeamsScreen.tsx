@@ -14,11 +14,11 @@ import { space, type, useTheme } from '../theme'
 const leaderOf = (squad: Squad) => squad.members.find((member) => member.id === squad.leaderId) ?? null
 
 function rosterText(squad: Squad): string {
-  const others = squad.members.filter((member) => member.id !== squad.leaderId)
+  const members = squad.members
   return t('teamRoster', {
-    count: others.length,
-    developers: others.filter((member) => member.capability === 'develop').length,
-    readers: others.filter((member) => member.capability === 'readOnly').length
+    count: members.length,
+    developers: members.filter((member) => member.capability === 'develop').length,
+    readers: members.filter((member) => member.capability === 'readOnly').length
   })
 }
 
@@ -83,7 +83,7 @@ export function TeamScreen({ id }: { id: string }) {
   const resolvedLeader = leader ? resolvedMember(leader, profileMap) : null
   const archive = async (archived: boolean) => {
     if (busy) return
-    if (!archived) {
+    if (archived) {
       const confirmed = await askConfirm({ title: t('teamArchiveConfirmTitle'), message: t('teamArchiveConfirm', { name: squad.name }), confirm: t('teamArchive') })
       if (!confirmed) return
     }

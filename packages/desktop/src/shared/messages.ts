@@ -1587,6 +1587,9 @@ export const MESSAGES = {
   "Pet.hudTitle": { "zh": "工作状态", "en": "Workspace status" },
   "Pet.hudActiveCount": { "zh": "{count} 活跃", "en": "{count} active" },
   "Pet.hudPendingCount": { "zh": "{count} 待处理", "en": "{count} pending" },
+  "Pet.hudFailedCount": { "zh": "{count} 异常", "en": "{count} failed" },
+  "Pet.hudDismissFailure": { "zh": "忽略异常提醒", "en": "Dismiss failure alert" },
+  "Pet.hudDismissFailureFor": { "zh": "忽略「{title}」的异常提醒", "en": "Dismiss failure alert for {title}" },
   "Pet.hudEmpty": { "zh": "当前没有进行中的 Agent 工作", "en": "No active Agent work right now" },
   "Pet.hudEmptyHint": { "zh": "可直接新建会话，或打开 Antumi 查看最近记录。", "en": "Start a new conversation or open Antumi to browse recent work." },
   "Pet.hudPendingBanner": { "zh": "{count} 项请求等待处理", "en": "{count} {count, plural, one {request waiting} other {requests waiting}}" },
@@ -4495,6 +4498,10 @@ export const MESSAGES = {
     "zh": "停止会话",
     "en": "Stop conversation"
   },
+  "ConversationActions.restartConversation": {
+    "zh": "重新启动",
+    "en": "Restart"
+  },
   "ConversationActions.archive": {
     "zh": "归档",
     "en": "Archive"
@@ -4714,6 +4721,14 @@ export const MESSAGES = {
   "ConversationChat.failed": {
     "zh": "{why}失败{took}{value3}",
     "en": "{why}failed{took}{value3}"
+  },
+  "ConversationChat.restarting": {
+    "zh": "正在启动…",
+    "en": "Restarting…"
+  },
+  "ConversationChat.dismissExitNotice": {
+    "zh": "忽略",
+    "en": "Dismiss"
   },
   "ConversationChat.ttfb": {
     "zh": "首字耗时 {value}",

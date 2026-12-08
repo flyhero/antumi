@@ -11995,6 +11995,10 @@ button.squad-member-main { cursor: pointer; }
 
 /* Lined up with the composer under it (.chat-dock). */
 .project-run-notice { margin: 8px max(16px, calc((100% - var(--chat-width)) / 2)) 0; }
+.chat-exit-notice { margin: 8px max(16px, calc((100% - var(--chat-width)) / 2)) 0; flex-wrap: wrap; }
+.chat-exit-notice-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.chat-exit-notice .button.ghost { padding: 4px 8px; }
+.chat-exit-notice .button.ghost:hover { background: var(--fill-2); }
 
 /* While the window rests (background-rest.ts), the loops that say work is under way hold their
    pose. Each is a cycle that reads the same stopped or running, so freezing one mid-turn and

@@ -9,6 +9,7 @@ import { useInitialMessages } from '../initial-messages'
 import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { ConversationChat } from './ConversationChat'
+import { dismissConversationFailure, useDismissedPetFailures } from '../pet-dismissed-failures'
 import { readOnlySurface } from './chat-surface'
 import { ManagedComposer } from './ManagedComposer'
 
@@ -39,6 +40,7 @@ beforeEach(() => {
   useChat.setState({ [conversation.id]: { items: [first, next], before: null } }, true)
   useInitialMessages.setState({}, true)
   useChatDeliveries.setState({}, true)
+  useDismissedPetFailures.setState({ keys: new Set() }, true)
 })
 
 describe('a conversation locked down for a chat platform', () => {
@@ -340,5 +342,47 @@ describe('turn performance metrics (TTFB & TPS)', () => {
     const html = render()
     expect(html).not.toContain('首字耗时')
     expect(html).not.toContain('输出速度')
+  })
+})
+
+describe('unexpected exit recovery notice', () => {
+  const crashed: Conversation = {
+    ...conversation,
+    source: undefined,
+    agent: 'workbuddy',
+    projectPaths: [],
+    managedWorkspace: true,
+    sessionId: null,
+    lastExit: { code: 1, at: 500 }
+  }
+
+  it('offers restart, archive and dismiss actions on a crashed conversation and hides once dismissed', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['conversation-archive'], close() {}, closed: Promise.resolve() }
+    useCore.setState({ rpc })
+
+    const html = render(crashed)
+    expect(html).toContain('chat-exit-notice')
+    expect(html).toContain('Agent 异常退出（code 1）')
+    expect(html).toContain('>重新启动</button>')
+    expect(html).toContain('>归档</button>')
+    expect(html).toContain('>忽略</button>')
+
+    dismissConversationFailure(crashed)
+    expect(render(crashed)).not.toContain('chat-exit-notice')
+
+    // A later crash with a newer exit timestamp shows the notice again.
+    expect(render({ ...crashed, lastExit: { code: 2, at: 900 } })).toContain('Agent 异常退出（code 2）')
+  })
+
+  it('stays hidden for normal exits, archived chats, compact helper views and locked channel chats', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['conversation-archive'], close() {}, closed: Promise.resolve() }
+    useCore.setState({ rpc })
+
+    expect(render({ ...crashed, lastExit: { code: 0, at: 500 } })).not.toContain('chat-exit-notice')
+    expect(render({ ...crashed, archivedAt: 600 })).not.toContain('chat-exit-notice')
+    expect(render({ ...crashed, discussionId: '33333333-3333-4333-8333-333333333333' })).not.toContain('chat-exit-notice')
+    expect(renderToStaticMarkup(createElement(ConversationChat, { conversation: crashed, variant: 'compact' }))).not.toContain('chat-exit-notice')
+    const locked = { ...crashed, channel: { channelId: '22222222-2222-4222-8222-222222222222', platform: 'feishu' as const, asker: 'ou_1', place: 'oc_1' } }
+    expect(renderToStaticMarkup(createElement(ConversationChat, { conversation: locked, surface: readOnlySurface(locked) }))).not.toContain('chat-exit-notice')
   })
 })

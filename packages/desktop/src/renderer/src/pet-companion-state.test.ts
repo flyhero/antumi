@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentProfile, Squad, SquadRun, Task, type Conversation } from '@antumi/protocol'
-import { companionMood, computeInAppOverlayBounds, deriveCompanionState, resolveEffectiveMiniEdge, selectDesktopPetPendingRequests, type CompanionSnapshot } from './pet-companion-state'
+import { companionMood, computeInAppOverlayBounds, deriveCompanionState, resolveEffectiveMiniEdge, selectDesktopPetPendingRequests, shouldClearFailedNotice, type CompanionSnapshot } from './pet-companion-state'
 import { popupKey } from './request-popup'
 
 const chat = (id: string, patch: Partial<Conversation> = {}): Conversation => ({
@@ -65,12 +65,13 @@ describe('companion state', () => {
     expect(deriveCompanionState(snapshot([tool]))).toMatchObject({ state: 'tool_running', sessions: [{ activityText: 'Build project', toolName: expect.any(String) }] })
     expect(deriveCompanionState(snapshot([chat('a')], { unseen: { a: true } }))).toMatchObject({ state: 'completed', unreadCount: 1 })
   })
-  it('prioritizes approval and actual questions over failures and running work', () => {
+  it('prioritizes approval and actual questions, then running work, then failures', () => {
     const running = chat('run', { chat: { turn: 'running' } })
     const failed = chat('fail', { sessionId: null, lastExit: { code: 7, at: 2 } })
     const approval = chat('approval', { chat: { turn: 'awaiting', request } })
     const question = chat('question', { chat: { turn: 'idle', request: { ...request, kind: 'question', async: true } } })
-    expect(deriveCompanionState(snapshot([running, failed])).state).toBe('failed')
+    expect(deriveCompanionState(snapshot([failed])).state).toBe('failed')
+    expect(deriveCompanionState(snapshot([running, failed]))).toMatchObject({ state: 'thinking', mood: 'running', activeCount: 1, failedCount: 1 })
     expect(deriveCompanionState(snapshot([running, failed, question])).state).toBe('awaiting_input')
     const s = snapshot([running, failed, question, approval])
     const result = deriveCompanionState(s)
@@ -78,6 +79,42 @@ describe('companion state', () => {
     expect(result.pendingQueue).toHaveLength(1)
     expect(deriveCompanionState(s, new Set([popupKey('approval', request)])).pendingQueue).toHaveLength(0)
     expect(deriveCompanionState(snapshot([chat('wait', { chat: { turn: 'awaiting' } })])).state).toBe('awaiting_input')
+  })
+  it('clears dismissed failures from pet alert state and alerts again on a newer crash or workFailure', () => {
+    const crashed = chat('fail', { sessionId: null, lastExit: { code: 1, at: 100 } })
+    const workFailure = { id: 'wf-1', conversationId: 'fail', kind: 'turn' as const }
+    const initial = deriveCompanionState(snapshot([crashed], { workFailure }))
+    expect(initial).toMatchObject({ state: 'failed', mood: 'failed', failedCount: 1 })
+    const keys = initial.sessions[0]?.failureKeys ?? []
+    expect(keys).toEqual(['crash:fail:100:1', 'work:wf-1'])
+
+    const dismissed = new Set(keys)
+    expect(deriveCompanionState(snapshot([crashed], { workFailure }), new Set(), dismissed)).toMatchObject({
+      state: 'idle', mood: 'idle', failedCount: 0, attention: null, sessions: [{ conversationId: 'fail', state: 'idle' }]
+    })
+    // Another conversation replacing workFailure must not resurrect the already-dismissed crash.
+    const otherWorkFailure = { id: 'wf-other', conversationId: 'missing', kind: 'turn' as const }
+    expect(deriveCompanionState(snapshot([crashed], { workFailure: otherWorkFailure }), new Set(), dismissed)).toMatchObject({
+      state: 'idle', failedCount: 0
+    })
+    // A subsequent crash of the same conversation gets a new timestamp and alerts again.
+    const crashedAgain = chat('fail', { sessionId: null, lastExit: { code: 1, at: 200 } })
+    expect(deriveCompanionState(snapshot([crashedAgain]), new Set(), dismissed)).toMatchObject({
+      state: 'failed', mood: 'failed', failedCount: 1, sessions: [{ conversationId: 'fail', state: 'failed', failureKeys: ['crash:fail:200:1'] }]
+    })
+    // A subsequent live workFailure with a new id also alerts again.
+    const nextWorkFailure = { id: 'wf-2', conversationId: 'fail', kind: 'turn' as const }
+    expect(deriveCompanionState(snapshot([crashed], { workFailure: nextWorkFailure }), new Set(), dismissed)).toMatchObject({
+      state: 'failed', mood: 'failed', failedCount: 1
+    })
+
+    // Failed event toast clears once that conversation leaves failed, while staying intact when another session starts running.
+    const notice = { kind: 'failed', conversationId: 'fail' }
+    const stillFailedWithRunning = deriveCompanionState(snapshot([crashed, chat('run', { chat: { turn: 'running' } })]))
+    expect(shouldClearFailedNotice(stillFailedWithRunning, notice)).toBe(false)
+    const dismissedSummary = deriveCompanionState(snapshot([crashed]), new Set(), new Set(['crash:fail:100:1']))
+    expect(shouldClearFailedNotice(dismissedSummary, notice)).toBe(true)
+    expect(shouldClearFailedNotice(dismissedSummary, { kind: 'completed', conversationId: 'fail' })).toBe(false)
   })
   it('handles live failures, zero exit codes, task awaiting input and task review honestly', () => {
     expect(deriveCompanionState(snapshot([chat('a', { sessionId: null, lastExit: { code: 0, at: 1 } })])).state).toBe('idle')
@@ -125,7 +162,7 @@ describe('companion state', () => {
       chat('child', { parentConversationId: 'parent' }), chat('archived', { archivedAt: 1, chat: { turn: 'running' } }),
       chat('helper', { helperOf: 'parent', chat: { turn: 'running' } })
     ], { unseen: { done: true } }))
-    expect(result.sessions.map((e) => e.conversationId)).toEqual(['new-question', 'old-question', 'fail', 'run', 'done', 'idle'])
+    expect(result.sessions.map((e) => e.conversationId)).toEqual(['new-question', 'old-question', 'run', 'fail', 'done', 'idle'])
     expect(deriveCompanionState(snapshot(Array.from({ length: 10 }, (_, i) => chat(String(i), { updatedAt: i })))).sessions.map((e) => e.conversationId)).toEqual(['9', '8', '7', '6'])
   })
   it('uses the saved profile name and project from real Core data', () => {

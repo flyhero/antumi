@@ -1,7 +1,8 @@
-import { conversationAsking, conversationCrashed, isHelper, isLocked, plainTeamMentions, type AgentKind, type AgentProfile, type Conversation, type WorkFailureNotice } from '@antumi/protocol'
+import { conversationAsking, isHelper, isLocked, plainTeamMentions, type AgentKind, type AgentProfile, type Conversation, type WorkFailureNotice } from '@antumi/protocol'
 import type { DesktopPetGeometry, PetEdge } from '../../shared/desktop-pet'
 import { actionableItems, named, waiting, working, type ActionableItem, type ActionableTarget, type Snapshot } from './attention'
 import { popupQueue, type PopupEntry } from './request-popup'
+import { crashFailureKey, workFailureKey } from './pet-dismissed-failures'
 import { petMood } from './pet-mood'
 import type { Mood } from './pet-brain'
 import { projectName } from './project-names'
@@ -14,6 +15,7 @@ export type CompanionSessionEntry = {
   profileId: string | null; projectPath: string | null; projectName: string | null; isTask: boolean
   isSquad: boolean; squadName: string | null; state: CompanionActivityState; activityText: string | null
   toolName: string | null; pendingCount: number; updatedAt: number; unread: boolean
+  failureKeys?: readonly string[]
 }
 export type CompanionSnapshot = Snapshot & {
   agentProfiles?: Readonly<Record<string, AgentProfile>>
@@ -25,7 +27,7 @@ export type CompanionSummary = {
   activeTool: string | null; sessions: CompanionSessionEntry[]; pendingQueue: PopupEntry[]
 }
 const EMPTY_SET: ReadonlySet<string> = new Set()
-const priority: Record<CompanionActivityState, number> = { awaiting_approval: 0, awaiting_input: 0, failed: 1, collaborating: 2, tool_running: 2, thinking: 2, completed: 3, idle: 4 }
+const priority: Record<CompanionActivityState, number> = { awaiting_approval: 0, awaiting_input: 0, collaborating: 1, tool_running: 1, thinking: 1, failed: 2, completed: 3, idle: 4 }
 const isClosedTask = (task: Snapshot['tasks'][string] | undefined) => task?.status === 'done' || task?.status === 'abandoned'
 const isCompanionConversation = (c: Conversation) =>
   c.archivedAt == null && !isHelper(c) && !c.discussionId && !isLocked(c) && !c.routineId
@@ -43,6 +45,14 @@ export function mergeDesktopPetUnseen(
   coreUnseen: Readonly<Record<string, true>>
 ): Readonly<Record<string, true>> {
   return mainAlive ? hostUnseen : { ...hostUnseen, ...coreUnseen }
+}
+
+export function shouldClearFailedNotice(
+  summary: Pick<CompanionSummary, 'sessions'> | null,
+  notice: { kind: string; conversationId: string | null } | null
+): boolean {
+  if (!summary || notice?.kind !== 'failed' || !notice.conversationId) return false
+  return !summary.sessions.some((entry) => entry.conversationId === notice.conversationId && entry.state === 'failed')
 }
 
 export function selectDesktopPetPendingRequests(pendingQueue: readonly PopupEntry[], viewing: ReadonlySet<string>) {
@@ -94,7 +104,11 @@ export function computeInAppOverlayBounds(
   return { left, top, maxHeight }
 }
 
-export function deriveCompanionState(snapshot: CompanionSnapshot, dismissedRequests: ReadonlySet<string> = EMPTY_SET): CompanionSummary {
+export function deriveCompanionState(
+  snapshot: CompanionSnapshot,
+  dismissedRequests: ReadonlySet<string> = EMPTY_SET,
+  dismissedFailures: ReadonlySet<string> = EMPTY_SET
+): CompanionSummary {
   const items = actionableItems(snapshot)
   const conversations = Object.values(snapshot.conversations).filter(isCompanionConversation)
   const runs = Object.values(snapshot.squadRuns ?? {})
@@ -127,10 +141,10 @@ export function deriveCompanionState(snapshot: CompanionSnapshot, dismissedReque
     const isWaiting = !settled && waiting(c)
     const isAsking = !settled && conversationAsking(c)
     const unread = !settled && !isSubagent && !isSquadMember && Boolean(snapshot.unseen[c.id])
-    const crashed = !settled && (
-      (!isSubagent && !c.squadRunId && !task?.squadId && conversationCrashed(c)) ||
-      c === failedConversation
-    )
+    const crashKey = !settled && !isSubagent && !c.squadRunId && !task?.squadId ? crashFailureKey(c) : null
+    const liveFailureKey = !settled && c === failedConversation ? workFailureKey(snapshot.workFailure, c.id) : null
+    const failureKeys = [crashKey, liveFailureKey].filter((key): key is string => key !== null)
+    const crashed = failureKeys.some((key) => !dismissedFailures.has(key))
     const isLeaderOfRunningSquad = Boolean(run && run.state === 'running' && run.leaderConversationId === c.id)
     const active = !settled && (working(c) || (c.delegation?.open ?? 0) > 0 || isLeaderOfRunningSquad)
     let state: CompanionActivityState = 'idle'
@@ -155,7 +169,8 @@ export function deriveCompanionState(snapshot: CompanionSnapshot, dismissedReque
       projectPath: path, projectName: path ? projectName(path) : null, isTask: Boolean(task), isSquad: Boolean(run || task?.squadId),
       squadName: run?.squad.name ?? null, state, activityText, toolName,
       pendingCount: request && (isWaiting || isAsking) ? request.open : 0,
-      updatedAt: c.updatedAt, unread
+      updatedAt: c.updatedAt, unread,
+      ...(state === 'failed' ? { failureKeys } : {})
     }
     return { c, run, task, settled, isSubagent, isSquadMember, active, entry }
   })
@@ -191,12 +206,12 @@ export function deriveCompanionState(snapshot: CompanionSnapshot, dismissedReque
   const tool = doingTool ? toolLabel(doingTool) : null
   const awaitingTask = awaitingTasks.size > 0
   const completed = enriched.some(({ entry }) => entry.unread) || items.some((i) => i.reasons.includes('review'))
-  const state: CompanionActivityState = approval ? 'awaiting_approval' : question ? 'awaiting_input' : failure ? 'failed'
-    : collaboration ? 'collaborating' : tool ? 'tool_running' : running.length ? 'thinking' : awaitingTask ? 'awaiting_input' : completed ? 'completed' : 'idle'
+  const state: CompanionActivityState = approval ? 'awaiting_approval' : question ? 'awaiting_input'
+    : collaboration ? 'collaborating' : tool ? 'tool_running' : running.length ? 'thinking' : failure ? 'failed' : awaitingTask ? 'awaiting_input' : completed ? 'completed' : 'idle'
   const activeCount = enriched.filter(({ active }) => active).length
   const waitingTargets = new Set(enriched.filter(({ entry }) => entry.state === 'awaiting_approval' || entry.state === 'awaiting_input').map(({ entry }) => `${entry.target.kind}:${entry.target.id}`))
   for (const taskId of awaitingTasks) waitingTargets.add(`task:${taskId}`)
-  return { state, mood: companionMood(state), attention: petMood(snapshot).attention,
+  return { state, mood: companionMood(state), attention: petMood(snapshot, dismissedFailures).attention,
     activeCount, waitingCount: waitingTargets.size, failedCount,
     unreadCount: enriched.filter(({ entry }) => entry.unread).length, collaboratingCount: collaboration ? activeCount : 0,
     activeTool: tool, sessions, pendingQueue: popupQueue(snapshot, dismissedRequests) }

@@ -46,6 +46,10 @@ export const AgentConcurrency = z.record(z.string(), z.unknown())
   .transform((limits) => Object.fromEntries(Object.entries(limits).filter(([kind]) => isAgentKind(kind))))
   .pipe(z.partialRecord(AgentKind, z.number().int().min(1).max(50)))
 
+// ChatSettings.disabledAgents as a phone is told it: kinds its build does not know are dropped, so a
+// computer with agents added later never makes its chat defaults unreadable.
+export const DisabledAgents = z.array(z.string()).transform((agents) => agents.filter(isAgentKind))
+
 // promptSuggestions: after each turn the agent predicts the user's next message (Claude Code only).
 // unattendedMode: see UnattendedMode; always bypass from a core that no longer keeps runs careful,
 // and left out by older cores.
@@ -274,7 +278,10 @@ export const ChatModelRequest = z.object({
   // Epoch ms when visible assistant body text finished streaming; null when not observed.
   streamEndedAt: z.number().nullable(),
   // Visible-text output tokens for this request; null when unavailable or inseparable from tool/thinking tokens.
-  outputTokens: z.number().int().nonnegative().nullable()
+  outputTokens: z.number().int().nonnegative().nullable(),
+  // The agent's output usage for this request, which may include tool calls or reasoning.
+  reportedOutputTokens: z.number().int().nonnegative().optional().catch(undefined),
+  tpsUnavailable: z.enum(['tool-only', 'mixed-with-tools', 'no-text-stream', 'no-stream-duration', 'no-text-tokens']).optional().catch(undefined)
 })
 export type ChatModelRequest = z.infer<typeof ChatModelRequest>
 

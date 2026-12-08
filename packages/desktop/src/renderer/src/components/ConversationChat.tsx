@@ -18,7 +18,7 @@ import { ChatDisclosureScope, ChatFindExpansion, setOpened, useDisclosure } from
 import { isCompaction, noticeSummary, readableNotice } from '../chat-notices'
 import { parseQuotes, withoutQuoteMarkers } from '../chat-quotes'
 import { formatTokens, isSubagent, thoughtFor, workedFor } from '../chat-tools'
-import { clearChatTodoReveal, perform, showConversationRules, showTaskRules, useCodingRulesEnabled, useConversationRuleSnapshots, useCore } from '../core-store'
+import { clearChatTodoReveal, perform, showConversationRules, showTaskRules, useCodingRulesEnabled, useConversationArchiveSupported, useConversationRuleSnapshots, useCore } from '../core-store'
 import { briefError, performStart } from '../start-report'
 import { stageSnapshotForDivider } from '../coding-rules-presentation'
 import { ChatStageRulesRow } from './ChatStageRulesRow'
@@ -27,7 +27,8 @@ import { findTodoChatTool } from '../todo-chat-locate'
 import { SourceTaskDraftButton, useSourceRepair } from './SourceTaskDraftButton'
 import { shownAccountName } from '../agent-accounts'
 import { ChatSurfaceContext, conversationSurface, useChatSurface, type ChatSurface } from './chat-surface'
-import { forkConversation } from './ConversationActions'
+import { archiveConversation, forkConversation } from './ConversationActions'
+import { conversationFailureKeys, crashFailureKey, dismissConversationFailure, dismissPetFailures, useDismissedPetFailures } from '../pet-dismissed-failures'
 import { editMessage, useMessageEdit } from '../message-edits'
 import { agentLabel, chatDayAndTime, dayAndTime, messageTime } from '../labels'
 import { usePreferences } from '../preferences'
@@ -767,6 +768,72 @@ function Block({ conversationId, block, task, replies, fresh }: { conversationId
   )
 }
 
+function ConversationExitNotice({ conversation }: { conversation: Conversation }) {
+  const surface = useChatSurface()
+  const rpc = useCore((state) => state.rpc)
+  const workFailure = useCore((state) => state.workFailure)
+  const taskStatus = useCore((state) => (conversation.taskId ? state.tasks[conversation.taskId]?.status : undefined))
+  const dismissedFailures = useDismissedPetFailures((state) => state.keys)
+  const archiveSupported = useConversationArchiveSupported()
+  const [busy, setBusy] = useState<'restart' | 'archive' | null>(null)
+  const crashKey = crashFailureKey(conversation)
+  const closedTask = taskStatus === 'done' || taskStatus === 'abandoned'
+  if (
+    !crashKey ||
+    closedTask ||
+    conversation.archivedAt != null ||
+    conversation.starting ||
+    conversation.preparing ||
+    conversation.discussionId ||
+    conversation.parentConversationId ||
+    conversation.squadRunId ||
+    isLocked(conversation) ||
+    dismissedFailures.has(crashKey)
+  ) return null
+  const canRestart = Boolean(rpc && !surface.sendBlocker)
+  const canArchive = archiveSupported && !conversation.taskId
+  const restart = async () => {
+    if (busy || !canRestart) return
+    const failureKeys = conversationFailureKeys(conversation, workFailure)
+    setBusy('restart')
+    try {
+      if (await surface.prepareSend(true) && failureKeys.length > 0) void dismissPetFailures(failureKeys)
+    } finally {
+      setBusy(null)
+    }
+  }
+  const archive = async () => {
+    if (busy || !canArchive) return
+    const failureKeys = conversationFailureKeys(conversation, workFailure)
+    setBusy('archive')
+    try {
+      if (await archiveConversation(conversation.id, true) && failureKeys.length > 0) void dismissPetFailures(failureKeys)
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <div className="chat-notice chat-notice-actionable chat-exit-notice" data-level="error" role="alert">
+      <span>{t('attention.agentExitedUnexpectedlyCodeSendAMessageTo', { value1: conversation.lastExit?.code })}</span>
+      <div className="chat-exit-notice-actions">
+        {canRestart && (
+          <button type="button" className="button chat-notice-action" disabled={busy !== null} onClick={() => void restart()}>
+            {busy === 'restart' ? t('ConversationChat.restarting') : t('ConversationActions.restartConversation')}
+          </button>
+        )}
+        {canArchive && (
+          <button type="button" className="button ghost" disabled={busy !== null} onClick={() => void archive()}>
+            {t('ConversationActions.archive')}
+          </button>
+        )}
+        <button type="button" className="button ghost" disabled={busy !== null} onClick={() => dismissConversationFailure(conversation, workFailure)}>
+          {t('ConversationChat.dismissExitNotice')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // A conversation whose latest stage runs in chat mode: every stage in order, then the composer.
 // What it does beyond itself comes from the surface it is shown on: a free conversation's own
 // unless another is given, as a task's chat does.
@@ -1255,6 +1322,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
         )}
       </div>
       <ProjectRunNotice conversationId={conversation.id} />
+      {variant !== 'compact' && <ConversationExitNotice conversation={conversation} />}
       <ChatDock compact={variant === 'compact'} conversation={conversation} state={state} pending={pending} tools={tools} finishedCalls={finishedCalls} onPrevious={previous} sent={sent} onJump={jump} onSendNow={followSentMessage} repairPermission={repair?.permission} waiting={<><TaskReviews conversation={conversation} /><DelegationRequests conversation={conversation} /></>} />
       {variant !== 'compact' && !isLocked(conversation) && <SelectionComment
         conversationId={id}

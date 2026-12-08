@@ -939,15 +939,31 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   server?.broadcast('system.chatSettingsChanged', { settings })
   const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
   const nextProjectColors = settings.projectColors ?? {}
-  if (nextDefaultPermissionMode !== lastDefaultPermissionMode || !sameProjectColors(nextProjectColors, lastProjectColors)) {
+  const nextDisabledAgents = settings.disabledAgents ?? []
+  if (
+    nextDefaultPermissionMode !== lastDefaultPermissionMode
+    || !sameProjectColors(nextProjectColors, lastProjectColors)
+    || !sameAgentList(nextDisabledAgents, lastDisabledAgents)
+  ) {
     lastDefaultPermissionMode = nextDefaultPermissionMode
     lastProjectColors = nextProjectColors
-    server?.broadcast('mobile.chatDefaultsChanged', { defaultPermissionMode: nextDefaultPermissionMode, projectColors: nextProjectColors })
+    lastDisabledAgents = nextDisabledAgents
+    server?.broadcast('mobile.chatDefaultsChanged', {
+      defaultPermissionMode: nextDefaultPermissionMode,
+      projectColors: nextProjectColors,
+      disabledAgents: nextDisabledAgents
+    })
   }
 }, (root) => worktreeRoots.check(root))
+const sameAgentList = (a: readonly AgentKind[], b: readonly AgentKind[]): boolean => {
+  const first = new Set(a)
+  const second = new Set(b)
+  return first.size === second.size && [...first].every((agent) => second.has(agent))
+}
 const initialChatSettings = await chatSettings.load(freshInstall)
 let lastDefaultPermissionMode = initialChatSettings.defaultPermissionMode ?? null
 let lastProjectColors = initialChatSettings.projectColors
+let lastDisabledAgents = initialChatSettings.disabledAgents
 await worktreeRoots.load()
 const agentProxy = new AgentProxyService(initialChatSettings.agentProxy)
 let agentProxySettingsKey = JSON.stringify(initialChatSettings.agentProxy)

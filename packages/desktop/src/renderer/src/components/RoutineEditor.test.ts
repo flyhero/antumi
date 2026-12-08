@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { AGENT_KINDS, agentDescriptor, createRpcClient, Routine, type ChatCatalog, type RpcConnection } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, createRpcClient, Routine, rpcSchemas, type ChatCatalog, type RpcConnection } from '@antumi/protocol'
 import { routineCopySeed } from '../configuration-copy'
 import { useCore } from '../core-store'
 import { usePreferences } from '../preferences'
@@ -91,7 +91,7 @@ function createdParams() {
   button.onClick()
   const request = sent.find((entry) => entry.method === 'routines.create')
   if (!request) throw new Error('no create request')
-  return request.params as { agent?: string; target: Record<string, unknown> }
+  return rpcSchemas['routines.create'].params.parse(request.params)
 }
 
 const copyWith = (fields: Record<string, unknown>) => {

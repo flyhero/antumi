@@ -138,15 +138,41 @@ export function receiveAllBrowserTabs(tabs: readonly BrowserTab[]): void {
 }
 
 export function selectBrowserTab(scope: string, tabId: string | null): void {
-  useBrowserTabs.setState((s) => ({ [scope]: { tabs: s[scope]?.tabs ?? [], selectedId: tabId } }))
+  useBrowserTabs.setState((s) => {
+    const next: Record<string, BrowserTabs> = { ...s, [scope]: { tabs: s[scope]?.tabs ?? [], selectedId: tabId } }
+    const personal = s[USER_TABS]
+    // The user's own tab picked in a chat is the one the next chat without tabs of its own shows.
+    if (tabId && scope !== USER_TABS && personal?.tabs.some((tab) => tab.id === tabId)) {
+      next[USER_TABS] = { tabs: personal.tabs, selectedId: tabId }
+    }
+    return next
+  })
 }
 
 const NO_TABS: BrowserTabs = { tabs: [], selectedId: null }
 
+// What the dock shows for a scope: the scope's own tabs, then the user's own. A chat with no tabs
+// of its own keeps showing a tab the user opened rather than an empty panel; a chat that has tabs
+// of its own shows those first.
+export function panelTabs(own: BrowserTabs | undefined, personal: BrowserTabs | undefined): BrowserTabs {
+  const mine = own ?? NO_TABS
+  const theirs = personal ?? NO_TABS
+  return {
+    tabs: [...mine.tabs, ...theirs.tabs],
+    selectedId: mine.selectedId
+      ?? mine.tabs.find((tab) => tab.active)?.id
+      ?? mine.tabs.at(-1)?.id
+      ?? theirs.selectedId
+      ?? theirs.tabs.find((tab) => tab.active)?.id
+      ?? theirs.tabs.at(-1)?.id
+      ?? null
+  }
+}
+
 export function useBrowserPanelTabs(scope: string): BrowserTabs {
-  const own = useBrowserTabs((s) => s[scope]) ?? NO_TABS
-  const personal = useBrowserTabs((s) => scope === ALL_TABS || scope === USER_TABS ? NO_TABS : s[USER_TABS] ?? NO_TABS)
-  return useMemo(() => ({ tabs: [...own.tabs, ...personal.tabs], selectedId: own.selectedId }), [own, personal])
+  const own = useBrowserTabs((s) => s[scope])
+  const personal = useBrowserTabs((s) => scope === ALL_TABS || scope === USER_TABS ? undefined : s[USER_TABS])
+  return useMemo(() => panelTabs(own, personal), [own, personal])
 }
 
 // What the panel should show once it knows the tabs: a conversation's own, or one tab by id,

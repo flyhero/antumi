@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Task, type BrowserTab } from '@antumi/protocol'
-import { ALL_TABS, browserPanelScope, dockScope, fileUrl, firstBrowserCall, focusBrowserTab, receiveAllBrowserTabs, receiveBrowserTabs, selectAfter, selectBrowserTab, useBrowserDetour, useBrowserTabs, USER_TABS } from './browser-state'
+import { ALL_TABS, browserPanelScope, dockScope, fileUrl, firstBrowserCall, focusBrowserTab, panelTabs, receiveAllBrowserTabs, receiveBrowserTabs, selectAfter, selectBrowserTab, useBrowserDetour, useBrowserTabs, USER_TABS } from './browser-state'
 import { openConversationDraft, selectConversation, selectTask, useCore } from './core-store'
 
 const tab = (id: string, active = false): BrowserTab => ({ id, conversationId: 'c', url: 'http://localhost/', title: '', loading: false, active, userDriving: false, agentActing: false, viewport: null, createdAt: 1 })
@@ -34,6 +34,11 @@ describe('the scope of every tab', () => {
 
 describe('the docked browser follows navigation', () => {
   const selectedTab = () => useBrowserTabs.getState()[browserPanelScope(useCore.getState())]?.selectedId ?? null
+  const panelSelectedTab = () => {
+    const scope = browserPanelScope(useCore.getState())
+    const personal = scope === ALL_TABS || scope === USER_TABS ? undefined : useBrowserTabs.getState()[USER_TABS]
+    return panelTabs(useBrowserTabs.getState()[scope], personal).selectedId
+  }
 
   it('restores the selected tab across conversation and development entries', () => {
     const task = Task.parse({ id: 'task', title: 'Task', details: '', status: 'running', agent: 'claude', repos: [], dependsOn: [], conversationId: 'task-chat', createdAt: 0, updatedAt: 0 })
@@ -56,17 +61,39 @@ describe('the docked browser follows navigation', () => {
     expect(selectedTab()).toBeNull()
   })
 
-  it('keeps a personal tab selected only where the user chose it', () => {
+  it('keeps a personal tab showing where a chat has none of its own', () => {
     selectConversation('c')
     focusBrowserTab('personal')
     receiveBrowserTabs(null, [{ ...tab('personal'), conversationId: null }])
-    expect(selectedTab()).toBe('personal')
+    expect(panelSelectedTab()).toBe('personal')
     selectConversation('other')
-    expect(selectedTab()).toBeNull()
+    expect(panelSelectedTab()).toBe('personal')
     selectConversation('c')
-    expect(selectedTab()).toBe('personal')
+    expect(panelSelectedTab()).toBe('personal')
     receiveBrowserTabs(null, [])
-    expect(selectedTab()).toBeNull()
+    expect(panelSelectedTab()).toBeNull()
+  })
+
+  it('shows a chat\'s own tab ahead of a personal one', () => {
+    receiveAllBrowserTabs([
+      { ...tab('personal', true), conversationId: null },
+      { ...tab('own', true), conversationId: 'c' }
+    ])
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('own')
+    selectConversation('empty')
+    expect(panelSelectedTab()).toBe('personal')
+  })
+
+  it('remembers the personal tab the user picked in a chat', () => {
+    receiveAllBrowserTabs([
+      { ...tab('p1', true), conversationId: null },
+      { ...tab('p2'), conversationId: null }
+    ])
+    selectConversation('c')
+    selectBrowserTab('c', 'p2')
+    selectConversation('other')
+    expect(panelSelectedTab()).toBe('p2')
   })
 
   it('applies a delayed tab selection to its owner even after the user switches away', () => {

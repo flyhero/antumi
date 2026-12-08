@@ -8562,6 +8562,10 @@ export const MESSAGES = {
     "zh": "已读",
     "en": "Read"
   },
+  "RoutinesSection.copy": {
+    "zh": "复制",
+    "en": "Copy"
+  },
   "RoutinesSection.earlier": {
     "zh": "更早的",
     "en": "Earlier"

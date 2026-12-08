@@ -1260,6 +1260,7 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 }
 .conversation-row:has(> .conversation-trailing) > .task-row-meta { grid-column: 2; grid-row: 2; }
 .conversation-trailing .chat-context { white-space: nowrap; }
+.conversation-trailing .chat-context[data-level='normal']:has(> .context-meter) { display: none; }
 .conversation-trailing .chat-context[data-level='warning'] { color: var(--warning); }
 /* How full the context is, as a small battery in the text's colour: amber, then red, as it fills. */
 .context-meter { position: relative; flex-shrink: 0; width: 16px; height: 7px; border-radius: 2px; box-shadow: inset 0 0 0 1px currentColor; }
@@ -1291,9 +1292,7 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 .task-row-meta[data-source] .conversation-agent { flex-shrink: 0; margin: 0; }
 .task-row-meta[data-source] .conversation-projects { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-row-meta[data-source] .conversation-live { flex-shrink: 0; min-width: 0; max-width: 36%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Compact: a row is its status, title and age on one line, with the context only once it nears full
-   (the composer's warning level), where it is worth a glance; the rest waits in the details on
-   hover. */
+/* Compact rows keep the age and any context warning on the same line. */
 :is(.conversation-list[data-density='compact'] .conversation-row, :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) { --row-pad: 5px; }
 :is(.conversation-list[data-density='compact'] .conversation-row, :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) .task-row-meta { display: none; }
 :is(.conversation-list[data-density='compact'], :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) .conversation-trailing { grid-row: 1; flex-direction: row-reverse; align-items: center; justify-content: flex-start; gap: 8px; }

@@ -190,11 +190,12 @@ export function answerRef(callId: string, attempt: number, number: number): stri
 }
 
 // What the task's agent is told the caller or the user adds: a follow-up, or the user sending the
-// result back at review.
-export function taskFollowUpMessage(text: string, by: 'caller' | 'user'): string {
-  return by === 'user'
+// result back at review (atReview). The user adding a requirement while it runs is not a send-back.
+export function taskFollowUpMessage(text: string, by: 'caller' | 'user', atReview = by === 'user'): string {
+  if (by === 'caller') return ['派出这个任务的会话补充了要求：', '', text.trim(), '', '按这个补充接着做。做完后运行相关检查和测试，在最后一条回复里总结做了什么、怎么验证的。'].join('\n')
+  return atReview
     ? ['用户验收时打回了这个任务，意见如下：', '', text.trim(), '', '按这个意见修改。做完后运行相关检查和测试，在最后一条回复里总结改了什么、怎么验证的。'].join('\n')
-    : ['派出这个任务的会话补充了要求：', '', text.trim(), '', '按这个补充接着做。做完后运行相关检查和测试，在最后一条回复里总结做了什么、怎么验证的。'].join('\n')
+    : ['用户补充了任务要求：', '', text.trim(), '', '按这个补充接着做。做完后运行相关检查和测试，在最后一条回复里总结做了什么、怎么验证的。'].join('\n')
 }
 
 // What the task's repos held when it was handed back, as the caller reads it after the summary.

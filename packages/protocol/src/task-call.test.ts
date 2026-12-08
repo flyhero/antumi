@@ -84,6 +84,13 @@ describe('a task a conversation handed out', () => {
     expect(taskFollowUpMessage('按钮颜色不对', 'user')).toContain('用户验收时打回了这个任务')
   })
 
+  it('says whether the user sent it back at review or added a requirement while it runs', () => {
+    expect(taskFollowUpMessage(' 也改注册页 ', 'user', true)).toContain('用户验收时打回了这个任务')
+    expect(taskFollowUpMessage(' 也改注册页 ', 'user', false)).toContain('用户补充了任务要求：\n\n也改注册页')
+    expect(taskFollowUpMessage(' 也改注册页 ', 'user', false)).not.toContain('打回')
+    expect(taskFollowUpMessage(' 也改注册页 ', 'caller', false)).toContain('派出这个任务的会话补充了要求')
+  })
+
   it('says what each repo holds when it comes back', () => {
     const outcome = { branch: 'antumi/fix-login', head: 'abc', commits: 2, changes: 1, error: null }
     expect(taskOutcomeText([{ path: '/work/app', branch: 'antumi/fix-login', base: 'def', outcome }])).toBe('（app：分支 `antumi/fix-login`，2 个提交，1 个未提交文件）')
@@ -126,14 +133,15 @@ describe('a task a conversation handed out', () => {
     expect(call().sentBack).toBeUndefined()
   })
 
-  it('is a feature of its own, on phones only to see and to send back (agent-mobile)', () => {
+  it('is a feature of its own, on phones to see, hand out and send back (agent-mobile)', () => {
     expect(CORE_FEATURES).toContain('task-calls')
     expect(CORE_FEATURES).toContain('agent-work-tools')
     const methods = Object.keys(rpcSchemas).filter((method) => method.startsWith('taskCalls.'))
     expect(methods.sort()).toEqual(['taskCalls.cancel', 'taskCalls.dispatch', 'taskCalls.list', 'taskCalls.message', 'taskCalls.ofConversation'])
     for (const method of methods) {
       expect(isRpcMethod(method), method).toBe(true)
-      expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(method === 'taskCalls.list' || method === 'taskCalls.message')
+      // What a task's own conversation asks of itself stays on the computer.
+      expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(method !== 'taskCalls.ofConversation')
     }
     expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(true)
   })

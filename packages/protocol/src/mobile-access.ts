@@ -19,6 +19,10 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'attachments.stat': 'view',
   'attachments.read': 'view',
   'tasks.list': 'view',
+  // What a task's worktree holds, as its page on the computer shows it.
+  'tasks.changes': 'view',
+  // The teams a conversation handed out, as its acceptance cards show them.
+  'squadCalls.list': 'view',
   'mobile.routines': 'view',
   'routines.runs': 'view',
   'usage.list': 'view',
@@ -83,6 +87,24 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   // Only ever to done (manualMoves).
   'tasks.move': 'operate',
   'tasks.cancel': 'operate',
+  // The rest of a task's life, as from its page on the computer.
+  'tasks.update': 'operate',
+  'tasks.redo': 'operate',
+  'tasks.reopen': 'operate',
+  'tasks.delete': 'operate',
+  'tasks.handoff': 'operate',
+  'tasks.submit': 'operate',
+  // Handing work out and steering it: a phone that operates drives its agents as the desktop does.
+  'agentCalls.dispatch': 'operate',
+  'agentCalls.cancel': 'operate',
+  'agentCalls.resumeCheck': 'operate',
+  'agentCalls.resume': 'operate',
+  'agentCalls.redirect': 'operate',
+  'agentCalls.steer': 'operate',
+  'taskCalls.dispatch': 'operate',
+  'taskCalls.cancel': 'operate',
+  'squadCalls.dispatch': 'operate',
+  'squadCalls.cancel': 'operate',
   'attachments.begin': 'operate',
   'attachments.append': 'operate',
   'attachments.commit': 'operate',
@@ -107,6 +129,7 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'agentProfiles.changed',
   'agentProfiles.deleted',
   'taskCalls.changed',
+  'squadCalls.changed',
   'todos.changed'
 ])
 

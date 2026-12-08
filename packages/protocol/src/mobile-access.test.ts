@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { MOBILE_METHODS, MOBILE_NOTIFICATIONS, mobileMayCall } from './mobile-access'
 import { decodeChatLink, decodePairingCode, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, MobileBridgeAddress, MobileExtraHost } from './mobile'
-import { isRpcMethod, isRpcNotificationName, rpcSchemas, type RpcMethod } from './rpc'
+import { CORE_FEATURES, isRpcMethod, isRpcNotificationName, rpcSchemas, type RpcMethod } from './rpc'
 
 describe('the phone allowlist', () => {
+  it('announces what a phone gets, so an older core hides what it lacks', () => {
+    expect(CORE_FEATURES).toContain('mobile-task-management')
+    expect(CORE_FEATURES).toContain('mobile-delegation-control')
+  })
+
   it('names only methods and notifications that exist', () => {
     for (const method of Object.keys(MOBILE_METHODS)) expect(isRpcMethod(method), method).toBe(true)
     for (const name of MOBILE_NOTIFICATIONS) expect(isRpcNotificationName(name), name).toBe(true)
@@ -35,9 +40,10 @@ describe('the phone allowlist', () => {
     expect(MOBILE_NOTIFICATIONS.has('mobile.chatDefaultsChanged')).toBe(true)
     expect(mobileMayCall('system.chatSettings', 'operate')).toBe(false)
     expect(mobileMayCall('system.setChatSettings', 'operate')).toBe(false)
-    for (const method of ['agentCalls.cancel', 'agentCalls.resume', 'agentCalls.redirect', 'agentCalls.steer'] as const) {
-      expect(mobileMayCall(method, 'view')).toBe(false)
-      expect(mobileMayCall(method, 'operate')).toBe(false)
+    // Handing work out, steering it and taking it back: only from a phone that operates.
+    for (const method of ['agentCalls.cancel', 'agentCalls.resumeCheck', 'agentCalls.resume', 'agentCalls.redirect', 'agentCalls.steer', 'agentCalls.dispatch'] as const) {
+      expect(mobileMayCall(method, 'view'), method).toBe(false)
+      expect(mobileMayCall(method, 'operate'), method).toBe(true)
     }
     expect(mobileMayCall('conversations.send', 'view')).toBe(false)
     expect(mobileMayCall('conversations.send', 'operate')).toBe(true)
@@ -54,9 +60,19 @@ describe('the phone allowlist', () => {
       expect(mobileMayCall(method, 'view'), method).toBe(false)
       expect(mobileMayCall(method, 'operate'), method).toBe(true)
     }
-    for (const method of ['projects.searchFiles', 'chatCommands.save', 'chatCommands.delete', 'agentCalls.dispatch', 'squadCalls.dispatch'] as const) {
+    for (const method of ['projects.searchFiles', 'chatCommands.save', 'chatCommands.delete'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
+    // Managing tasks in full, and handing out teams and board tasks: only from a phone that operates.
+    for (const method of ['tasks.update', 'tasks.redo', 'tasks.reopen', 'tasks.delete', 'tasks.handoff', 'tasks.submit', 'taskCalls.dispatch', 'taskCalls.cancel', 'squadCalls.dispatch', 'squadCalls.cancel'] as const) {
+      expect(mobileMayCall(method, 'view'), method).toBe(false)
+      expect(mobileMayCall(method, 'operate'), method).toBe(true)
+    }
+    // What a task's worktree holds, and the teams a conversation handed out, read by either phone.
+    expect(mobileMayCall('tasks.changes', 'view')).toBe(true)
+    expect(mobileMayCall('squadCalls.list', 'view')).toBe(true)
+    expect(mobileMayCall('squadCalls.list', 'operate')).toBe(true)
+    expect(MOBILE_NOTIFICATIONS.has('squadCalls.changed')).toBe(true)
     for (const method of ['conversations.setArchived', 'conversations.delete', 'mobile.projectFolders'] as const) {
       expect(mobileMayCall(method, 'view'), method).toBe(false)
       expect(mobileMayCall(method, 'operate'), method).toBe(true)
@@ -68,13 +84,13 @@ describe('the phone allowlist', () => {
       expect(mobileMayCall(method, 'view'), method).toBe(false)
       expect(mobileMayCall(method, 'operate'), method).toBe(true)
     }
-    for (const method of ['agentProfiles.save', 'agentProfiles.archive', 'agentProfiles.deleteCheck', 'agentProfiles.delete', 'agentProfiles.resetHome', 'agentProfiles.available', 'agentMemories.save', 'agentMemories.configure', 'taskCalls.dispatch', 'taskCalls.cancel', 'routines.create', 'routines.update'] as const) {
+    for (const method of ['agentProfiles.save', 'agentProfiles.archive', 'agentProfiles.deleteCheck', 'agentProfiles.delete', 'agentProfiles.resetHome', 'agentProfiles.available', 'agentMemories.save', 'agentMemories.configure', 'routines.create', 'routines.update'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.changed')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.deleted')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(true)
-    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch'] as const) {
+    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'mobile.setProjectRoot', 'accounts.list', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
   })

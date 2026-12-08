@@ -2555,6 +2555,7 @@ const other = { ...computer, key: otherKey, name: 'Other' }
       'expo-status-bar': 'StatusBar', 'react-native-safe-area-context': 'SafeAreaProvider',
       'react-native-keyboard-controller': 'KeyboardProvider', 'lucide-react-native': 'Fingerprint',
       './components/quota': 'QuotaScreen', './components/ui': 'Button', './components/apk-update-sheet': 'ApkUpdateSheet', './screens/ChatScreen': 'ChatScreen',
+      './native-navigation': 'NativeNavigator',
       './screens/ComputersScreen': 'ComputersScreen', './screens/ConversationsScreen': 'ConversationsScreen',
       './screens/DelegationsScreen': 'DelegationsScreen', './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
       './screens/PairScreen': 'PairScreen', './screens/RoutineScreen': 'RoutineScreen', './screens/SettingsScreen': 'SettingsScreen',

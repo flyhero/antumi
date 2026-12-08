@@ -144,7 +144,9 @@ let generation = 0
 let attempt = 0
 let cacheTimer: ReturnType<typeof setTimeout> | null = null
 let backgroundAt: number | null = null
-const watched = new Set<string>()
+// A conversation can be open in more than one place at once: a chat screen and the caller's
+// handed-out card. Only the last watcher may stop the server-side watch.
+const watched = new Map<string, number>()
 const opened: string[] = []
 let computerWrites = Promise.resolve()
 let settingWrites = Promise.resolve()
@@ -1119,7 +1121,7 @@ export async function refresh(): Promise<void> {
     const byId = mergeTasks(tasks)
     useSession.setState({ tasks: byId })
     for (const task of Object.values(byId)) showTaskNotices(task)
-    await Promise.all([...watched].map((id) => loadChat(id)))
+    await Promise.all([...watched.keys()].map((id) => loadChat(id)))
     saveCacheSoon()
   } catch (error) {
     if (connection === link) say(failure(error))
@@ -1281,7 +1283,7 @@ export async function openAgentCall(delegation: Pick<AgentCall, 'conversationId'
 }
 
 export async function watch(id: string): Promise<void> {
-  watched.add(id)
+  watched.set(id, (watched.get(id) ?? 0) + 1)
   const at = opened.indexOf(id)
   if (at >= 0) opened.splice(at, 1)
   opened.push(id)
@@ -1294,6 +1296,11 @@ export async function watch(id: string): Promise<void> {
 }
 
 export function unwatch(id: string): void {
+  const count = watched.get(id) ?? 0
+  if (count > 1) {
+    watched.set(id, count - 1)
+    return
+  }
   watched.delete(id)
   void connection?.call('conversations.unwatchChat', { id }).catch(() => {})
 }

@@ -1111,8 +1111,12 @@ export async function refresh(): Promise<void> {
       const providers = await link.call('modelProviders.list', {})
       if (connection === link) useSession.setState({ providers })
     }
-    // Delegated members too: one waiting on the user is answered here, as on the computer.
-    const list = await link.call('conversations.list', { includeTasks: true, includeDelegates: true })
+    // Delegated members and waiting squad/group chat members too, so pending requests stay reachable after reconnect.
+    const list = await link.call('conversations.list', {
+      includeTasks: true,
+      includeDelegates: true,
+      ...(link.welcome.features.includes('waiting-members') ? { includeWaitingMembers: true } : {})
+    })
     if (connection !== link || id !== refreshId) return
     useSession.setState({ conversations: merge(list) })
     const mergeTasks = taskUpdates.snapshot()

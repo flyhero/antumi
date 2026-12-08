@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { createRpcClient, type ModelProvider, type QuotaAlert, type RpcConnection } from '@antumi/protocol'
+import { createRpcClient, type ModelProvider, type RpcConnection } from '@antumi/protocol'
 import { refreshModelProviderQuota, useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
@@ -179,20 +179,19 @@ describe('ModelProviderSettings quota refresh', () => {
     expect(html).toMatch(/<button[^>]*provider-quota-refresh[^>]*disabled=""/)
   })
 
-  it('deduplicates concurrent clicks, renders loading accessibility state, and updates store on completion', async () => {
+  it('deduplicates concurrent clicks and shows the loading state until core answers', async () => {
     const provider = customProvider({ newApiQuota: { status: 'ok', key: 5_000, balance: 10_000 } })
-    const refreshed = customProvider({ newApiQuota: { status: 'ok', key: 120_000, balance: 200_000 } })
     const calls: number[] = []
     let finish!: () => void
     const rpc = makeRpc(['new-api-quota', 'new-api-quota-refresh'], (frame, client) => {
       if (frame.method !== 'modelProviders.refreshQuota') return
       calls.push(frame.id)
-      finish = () => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: refreshed }))
+      finish = () => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: provider }))
     })
     useCore.setState({ rpc, modelProviders: [provider] })
 
     const first = refreshModelProviderQuota(provider.id)
-    const duplicate = refreshModelProviderQuota(provider.id)
+    await refreshModelProviderQuota(provider.id)
     expect(calls).toHaveLength(1)
     expect(useCore.getState().refreshingProviderQuotas).toEqual([provider.id])
 
@@ -209,83 +208,15 @@ describe('ModelProviderSettings quota refresh', () => {
     expect(loadingEn).toContain('Refreshing…')
 
     finish()
-    expect(await first).toEqual(refreshed)
-    expect(await duplicate).toEqual(refreshed)
+    await first
     expect(useCore.getState().refreshingProviderQuotas).toEqual([])
-    expect(useCore.getState().modelProviders[0]?.newApiQuota).toEqual(refreshed.newApiQuota)
-
     const settled = renderSettings()
-    expect(settled).toContain('120,000')
     expect(settled).not.toContain('data-loading=')
     expect(settled).not.toContain('aria-busy=')
   })
 
-  it('avoids redundant state updates, preserves newer revisions and removals, and surfaces errors without getting stuck', async () => {
-    const provider = customProvider({ revision: 1 })
-    const alert: QuotaAlert = {
-      id: '11111111-1111-4111-8111-111111111111',
-      target: { kind: 'provider', id: provider.id },
-      subject: provider.name,
-      window: 'key',
-      model: null,
-      level: 'low',
-      resetsAt: null
-    }
-
-    // 1. Unchanged reading keeps modelProviders array reference intact.
-    useCore.setState({
-      rpc: makeRpc(['new-api-quota-refresh'], (frame, client) => {
-        client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: provider }))
-      }),
-      modelProviders: [provider],
-      providerQuotaAlerts: [alert]
-    })
-    const before = useCore.getState().modelProviders
-    await refreshModelProviderQuota(provider.id)
-    expect(useCore.getState().modelProviders).toBe(before)
-
-    // 2. When updated provider disables monitoring, stale provider quota alerts are pruned.
-    const unmonitored = customProvider({ revision: 1, newApiThreshold: null, newApiQuota: undefined })
-    useCore.setState({
-      rpc: makeRpc(['new-api-quota-refresh'], (frame, client) => {
-        client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: unmonitored }))
-      }),
-      modelProviders: [provider],
-      providerQuotaAlerts: [alert]
-    })
-    await refreshModelProviderQuota(provider.id)
-    expect(useCore.getState().providerQuotaAlerts).toEqual([])
-
-    // 3. Newer revision in store is never overwritten by a stale refresh response.
-    let finishStale!: () => void
-    useCore.setState({
-      rpc: makeRpc(['new-api-quota-refresh'], (frame, client) => {
-        finishStale = () => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: { ...provider, newApiQuota: { status: 'ok', key: 999, balance: null } } }))
-      }),
-      modelProviders: [provider]
-    })
-    const staleRefresh = refreshModelProviderQuota(provider.id)
-    const edited = customProvider({ revision: 2, name: 'Edited', newApiQuota: { status: 'ok', key: 50_000, balance: null } })
-    useCore.setState({ modelProviders: [edited] })
-    finishStale()
-    await staleRefresh
-    expect(useCore.getState().modelProviders).toEqual([edited])
-
-    // 4. Removed provider is never written back.
-    let finishRemoved!: () => void
-    useCore.setState({
-      rpc: makeRpc(['new-api-quota-refresh'], (frame, client) => {
-        finishRemoved = () => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: edited }))
-      }),
-      modelProviders: [edited]
-    })
-    const removedRefresh = refreshModelProviderQuota(edited.id)
-    useCore.setState({ modelProviders: [] })
-    finishRemoved()
-    await removedRefresh
-    expect(useCore.getState().modelProviders).toEqual([])
-
-    // 5. RPC rejection surfaces an error message and clears loading so retry remains possible.
+  it('surfaces a rejection and clears the loading state so a retry is possible', async () => {
+    const provider = customProvider()
     useCore.setState({
       rpc: makeRpc(['new-api-quota-refresh'], (frame, client) => {
         client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: -32000, message: '没有这个服务商', data: { reason: 'model-provider-unknown' } } }))
@@ -293,7 +224,7 @@ describe('ModelProviderSettings quota refresh', () => {
       modelProviders: [provider],
       error: null
     })
-    expect(await refreshModelProviderQuota(provider.id)).toBeNull()
+    await refreshModelProviderQuota(provider.id)
     expect(useCore.getState().error).toBe('没有这个服务商')
     expect(useCore.getState().refreshingProviderQuotas).toEqual([])
   })

@@ -16,7 +16,6 @@ import {
   type AgentProxyStatus,
   type AgentProxyTestResult,
   type AgentUsage,
-  type NewApiQuota,
   type QuotaAlert,
   type ResetCreditOutcome,
   type LoginNotice,
@@ -2095,39 +2094,15 @@ export function providerAlertsStillRelevant(alerts: QuotaAlert[], providers: rea
   return kept.length === alerts.length ? alerts : kept
 }
 
-function sameNewApiQuota(a: NewApiQuota | undefined, b: NewApiQuota | undefined): boolean {
-  if (a === b) return true
-  if (!a || !b || a.status !== b.status) return false
-  return a.status !== 'ok' || (b.status === 'ok' && a.key === b.key && a.balance === b.balance)
-}
-
-const providerQuotaRefreshes = new Map<string, Promise<ModelProvider | null>>()
-
-// Refreshes one monitored custom provider's New API quota on demand, keeping newer edits and deletions intact.
-export function refreshModelProviderQuota(id: string): Promise<ModelProvider | null> {
-  const existing = providerQuotaRefreshes.get(id)
-  if (existing) return existing
-  useCore.setState((s) => (s.refreshingProviderQuotas.includes(id) ? s : { refreshingProviderQuotas: [...s.refreshingProviderQuotas, id] }))
-  const task = (async () => {
-    const updated = await perform((rpc) => rpc.call('modelProviders.refreshQuota', { id }))
-    if (!updated) return null
-    useCore.setState((s) => {
-      const index = s.modelProviders.findIndex((entry) => entry.id === updated.id && entry.revision === updated.revision)
-      const current = index === -1 ? undefined : s.modelProviders[index]
-      if (!current || (current.newApiThreshold === updated.newApiThreshold && sameNewApiQuota(current.newApiQuota, updated.newApiQuota))) return s
-      const next = s.modelProviders.map((entry, i) => (i === index ? updated : entry))
-      return {
-        modelProviders: next,
-        providerQuotaAlerts: providerAlertsStillRelevant(s.providerQuotaAlerts, next)
-      }
-    })
-    return updated
-  })().finally(() => {
-    if (providerQuotaRefreshes.get(id) === task) providerQuotaRefreshes.delete(id)
-    useCore.setState((s) => (s.refreshingProviderQuotas.includes(id) ? { refreshingProviderQuotas: s.refreshingProviderQuotas.filter((entry) => entry !== id) } : s))
-  })
-  providerQuotaRefreshes.set(id, task)
-  return task
+// Re-reads one monitored provider's New API quota now; the reading itself arrives with modelProviders.changed.
+export async function refreshModelProviderQuota(id: string): Promise<void> {
+  if (useCore.getState().refreshingProviderQuotas.includes(id)) return
+  useCore.setState((s) => ({ refreshingProviderQuotas: [...s.refreshingProviderQuotas, id] }))
+  try {
+    await perform((rpc) => rpc.call('modelProviders.refreshQuota', { id }))
+  } finally {
+    useCore.setState((s) => ({ refreshingProviderQuotas: s.refreshingProviderQuotas.filter((entry) => entry !== id) }))
+  }
 }
 
 // Runs an RPC action and turns a rejection into a visible, localized message.

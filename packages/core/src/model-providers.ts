@@ -105,7 +105,8 @@ export class ModelProviderStore {
     const saved = this.require(id)
     if (monitoredThreshold(saved) == null) return this.shown(saved)
     await this.queryQuota(saved)
-    return this.shown(this.require(id))
+    // Removed while on the wire: the caller still gets an answer, and the list already dropped it.
+    return this.shown(this.providers.find((each) => each.id === id) ?? saved)
   }
 
   private refreshMonitoredQuota(saved: Saved): Promise<void> {

@@ -445,7 +445,7 @@ describe('ModelProviderStore', () => {
       expect(store.get(edited.id)?.newApiQuota).toBeUndefined()
       expect(alert).not.toHaveBeenCalled()
 
-      // Removal in flight: stale reply ignored and caller receives model-provider-unknown.
+      // Removal in flight: stale reply ignored, the caller still gets an answer.
       const removed = await store.save(custom({ newApiThreshold: 10 }))
       await vi.waitFor(() => expect(store.get(removed.id)?.newApiQuota).toEqual({ status: 'ok', key: 5, balance: null }))
       alert.mockClear()
@@ -453,7 +453,7 @@ describe('ModelProviderStore', () => {
       await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
       await store.remove(removed.id)
       finishRemove(ok(999))
-      await expect(removeRefresh).rejects.toMatchObject({ reason: 'model-provider-unknown' })
+      await expect(removeRefresh).resolves.toMatchObject({ id: removed.id })
       expect(store.get(removed.id)).toBeNull()
       expect(alert).not.toHaveBeenCalled()
 

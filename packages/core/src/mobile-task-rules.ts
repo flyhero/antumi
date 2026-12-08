@@ -6,7 +6,7 @@ import { Rejection } from './rejection'
 // never consumes the result, adds a requirement as the user rather than the caller's agent, and
 // sets up no squad.
 
-export async function phoneTaskRepos(facts: { mobile: boolean; current: readonly string[]; wanted: readonly string[] | undefined; resolve: (folder: string) => string | Promise<string> }): Promise<readonly string[] | undefined> {
+export async function phoneTaskRepos(facts: { mobile: boolean; current: readonly string[]; wanted: string[] | undefined; resolve: (folder: string) => string | Promise<string> }): Promise<string[] | undefined> {
   if (!facts.mobile || facts.wanted === undefined) return facts.wanted
   const kept = new Set(facts.current)
   return Promise.all(facts.wanted.map((folder) => (kept.has(folder) ? folder : facts.resolve(folder))))
@@ -20,6 +20,8 @@ export function refusePhoneCallerMessage(facts: { mobile: boolean; by: 'caller' 
   if (facts.mobile && facts.by !== 'user') throw new Rejection('mobile-not-allowed', 'a phone messages a handed-out task as the user')
 }
 
-export function refusePhoneSquad(facts: { mobile: boolean; squadId: string | null | undefined }): void {
-  if (facts.mobile && facts.squadId) throw new Rejection('mobile-not-allowed', 'squads are set up on the computer')
+export function refusePhoneSquad(facts: { mobile: boolean; squadId: string | null | undefined; currentSquadId?: string | null; profileId?: string | null }): void {
+  if (facts.mobile && (facts.squadId || (facts.currentSquadId && (facts.squadId === null || facts.profileId)))) {
+    throw new Rejection('mobile-not-allowed', 'squads are set up on the computer')
+  }
 }

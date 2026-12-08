@@ -88,7 +88,7 @@ const TaskFields = z.object({
   // task off any squad and sets its agent, and naming an agent or a squad takes it off this one.
   profileId: z.string().uuid().nullable().optional()
 })
-const CreateTaskFields = TaskFields.extend({ title: TaskTitle, launch: TaskLaunchOptions.optional(), images: z.array(ImageRef).max(MAX_TASK_IMAGES).optional() })
+const CreateTaskFields = TaskFields.extend({ title: TaskTitle, launch: TaskLaunchOptions.optional(), autoRun: z.boolean().optional(), images: z.array(ImageRef).max(MAX_TASK_IMAGES).optional() })
 const SessionRef = z.object({ sessionId: z.string().min(1) })
 const InstanceRef = z.object({ provider: SourceId, instance: SourceId })
 // Trimmed only: a provider may normalize its own keys (Jira upper-cases them) before core checks them.

@@ -75,26 +75,33 @@ export function AgentPicker({ title, agents, agent, onPick, failed = false, onRe
 
 // Recent projects in a sheet, several for one conversation or task: the first picked is the
 // primary, where the agent works; picking it away hands that to the next. The last one stays.
-export function ProjectsSheet({ projects, picked, onChange, onClose, browse = false }: { browse?: boolean; projects: readonly string[]; picked: readonly string[]; onChange: (picked: string[]) => void; onClose: () => void }) {
+export function ProjectsSheet({ projects, picked, onChange, onClose, browse = false, lockPrimary = false, limit = Infinity }: {
+  browse?: boolean; projects: readonly string[]; picked: readonly string[]; onChange: (picked: string[]) => void; onClose: () => void
+  lockPrimary?: boolean; limit?: number
+}) {
   const [trail, setTrail] = useState<string[] | null>(null)
   if (trail) return <Sheet title={t('otherFolder')} onClose={onClose}>
     <Button label={t('back')} onPress={() => setTrail(trail.length ? trail.slice(0, -1) : null)} />
     <FolderBrowser key={trail.at(-1) ?? ''} path={trail.at(-1)} onOpen={(path) => setTrail([...trail, path])}
-      onPick={(path) => {
-        onChange([path, ...picked.slice(1).filter((other) => other !== path)])
+      additional={lockPrimary} onPick={(path) => {
+        if (lockPrimary) {
+          if (picked.length < limit && !picked.includes(path)) onChange([...picked, path])
+        } else onChange([path, ...picked.slice(1).filter((other) => other !== path)])
         onClose()
       }} />
   </Sheet>
   const toggle = (path: string) => {
-    if (!picked.includes(path)) return onChange([...picked, path])
-    if (picked.length > 1) onChange(picked.filter((each) => each !== path))
+    if (!picked.includes(path)) {
+      if (picked.length < limit) onChange([...picked, path])
+    } else if (picked.length > 1 && (!lockPrimary || path !== picked[0])) onChange(picked.filter((each) => each !== path))
   }
   return (
     <Sheet title={t('projects')} onClose={onClose}>
-      {browse && <Button label={t('otherFolder')} onPress={() => setTrail([])} />}
-      {projects.length > 0 && <Muted>{t('projectsHint')}</Muted>}
+      {browse && <Button label={t('otherFolder')} disabled={lockPrimary && picked.length >= limit} onPress={() => setTrail([])} />}
+      {lockPrimary ? <Muted>{t('taskPrimaryFixed')}</Muted> : projects.length > 0 && <Muted>{t('projectsHint')}</Muted>}
       <ChoiceList
-        choices={[...new Set([...projects, ...picked])].map((path) => ({ value: path, label: path === picked[0] ? `${folderName(path)} · ${t('primaryProject')}` : folderName(path), detail: path }))}
+        choices={[...new Set([...picked, ...projects])].map((path) => ({ value: path, label: path === picked[0] ? `${folderName(path)} · ${t('primaryProject')}` : folderName(path), detail: path,
+          disabled: (lockPrimary && path === picked[0]) || (!picked.includes(path) && picked.length >= limit) }))}
         current={picked}
         onPick={toggle}
       />
@@ -102,8 +109,8 @@ export function ProjectsSheet({ projects, picked, onChange, onClose, browse = fa
   )
 }
 
-function FolderBrowser({ path, onOpen, onPick }: {
-  path?: string; onOpen: (path: string) => void; onPick: (path: string) => void
+function FolderBrowser({ path, onOpen, onPick, additional }: {
+  path?: string; onOpen: (path: string) => void; onPick: (path: string) => void; additional: boolean
 }) {
   const [listing, setListing] = useState<Awaited<ReturnType<typeof projectFolders>> | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -116,7 +123,7 @@ function FolderBrowser({ path, onOpen, onPick }: {
   if (!listing) return <Muted>…</Muted>
   return <>
     <Muted>{listing.path}</Muted>
-    <Button label={t('useAsPrimary')} onPress={() => onPick(listing.path)} />
+    <Button label={t(additional ? 'useAsAdditional' : 'useAsPrimary')} onPress={() => onPick(listing.path)} />
     <ChoiceList choices={listing.folders.map((value) => ({ value, label: folderName(value) }))} current={null} onPick={onOpen} />
   </>
 }
@@ -129,7 +136,10 @@ type StartPick = { model?: string; effort?: string; mode?: ChatPermissionMode }
 // picked, and an effort only once picked (the model's own otherwise). Picks are kept per agent, so
 // switching back finds them; a mode or effort the picked model does not take falls back. A handoff
 // passes the chat's provider, and its mode, which an agent offering it takes over in unless picked.
-export function useStartOptions(agent: AgentKind | null, from: { modelProvider?: string | null; mode?: string | null; defaultMode?: ChatPermissionMode | null; backend?: string | null } = {}) {
+export function useStartOptions(agent: AgentKind | null, from: {
+  modelProvider?: string | null; mode?: string | null; defaultMode?: ChatPermissionMode | null; backend?: string | null
+  model?: string | null; effort?: string | null; lockProvider?: boolean; lockMode?: ChatPermissionMode
+} = {}) {
   const defaults = useSession((state) => state.settings.defaultProviders?.[state.current ?? ''] ?? EMPTY_PROVIDER_DEFAULTS)
   const providers = useSession((state) => state.providers)
   const [providerPicks, setProviderPicks] = useState<Partial<Record<AgentKind, string | null>>>({})
@@ -148,8 +158,11 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   }, [agent, catalogs, providerId, key])
   if (!agent) return null
   const pick = picks[key] ?? {}
+  const fromProvider = providerId === from.modelProvider
+  const wantedModel = pick.model ?? (fromProvider ? from.model : null)
+  const wantedEffort = pick.effort ?? (fromProvider && pick.model === undefined ? from.effort : null)
   const models = catalogs[key]?.models ?? []
-  const model = models.find((each) => each.id === pick.model) ?? models.find((each) => each.isDefault) ?? models[0] ?? null
+  const model = models.find((each) => each.id === wantedModel) ?? models.find((each) => each.isDefault) ?? models[0] ?? null
   const onProvider = Boolean(selected && providerEndpoint(selected, agent))
   const modes = startModes(agent, model ?? undefined, from.backend, onProvider)
   const efforts = model?.efforts ?? []
@@ -168,17 +181,20 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   return {
     modelProvider: providerId ?? null,
     pickProvider: (value: string | null) => { setProviderPicks((current) => ({ ...current, [agent]: value })); void rememberProvider(agent, value) },
+    lockProvider: from.lockProvider ?? false,
+    lockMode: from.lockMode !== undefined,
+    changed: agent in providerPicks || key in picks,
     loading,
     models,
     model,
     modes,
-    mode: resolvedMode.mode,
-    defaultModeFallback: resolvedMode.fallbackFrom,
+    mode: from.lockMode ?? resolvedMode.mode,
+    defaultModeFallback: from.lockMode ? null : resolvedMode.fallbackFrom,
     efforts,
-    effort: pick.effort && efforts.includes(pick.effort) ? pick.effort : null,
-    // Sent only when picked: left out, the computer starts the agent's own.
-    picked: { modelProvider: providerId ?? null, model: pick.model && model?.id === pick.model ? pick.model : undefined, effort: pick.effort && efforts.includes(pick.effort) ? pick.effort : undefined },
-    pickModel: (id: string) => set({ model: id }),
+    effort: wantedEffort && efforts.includes(wantedEffort) ? wantedEffort : null,
+    // Keep an existing model/effort unless the user changed the model or provider.
+    picked: { modelProvider: providerId ?? null, model: wantedModel ?? undefined, effort: wantedEffort ?? undefined },
+    pickModel: (id: string) => set({ model: id, effort: undefined }),
     pickEffort: (effort: string) => set({ effort }),
     pickMode: (mode: ChatPermissionMode) => set({ mode })
   }
@@ -220,7 +236,7 @@ export function StartOptionsGroup({ agent, options }: { agent: AgentKind; option
   const modeTone = options.defaultModeFallback ? 'waiting' : options.mode === 'bypass' ? 'danger' : 'muted'
   return (
     <>
-      <ProviderChoice agent={agent} value={options.modelProvider} onChange={options.pickProvider} />
+      <ProviderChoice agent={agent} value={options.modelProvider} onChange={options.pickProvider} disabled={options.lockProvider} />
       <ListGroup title={t('options')}>
         <ListRow
           leading={<ShieldCheck size={20} color={options.mode === 'bypass' ? theme.danger : theme.textMuted} strokeWidth={1.8} />}
@@ -229,7 +245,7 @@ export function StartOptionsGroup({ agent, options }: { agent: AgentKind; option
           subtitleTone={modeTone}
           subtitleLines={3}
           trailing={value(modeName(agent, options.mode), options.mode === 'bypass' ? theme.danger : theme.textMuted)}
-          onPress={() => setPicking('mode')}
+          onPress={options.lockMode ? undefined : () => setPicking('mode')}
         />
         {options.loading || options.models.length > 0 ? (
           <ListRow leading={<Cpu size={20} color={theme.textMuted} strokeWidth={1.8} />} title={t('model')} trailing={value(options.model?.label ?? '…')}

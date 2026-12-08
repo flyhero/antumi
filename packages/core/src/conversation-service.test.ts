@@ -231,6 +231,41 @@ describe('ConversationService', () => {
     }
   })
 
+  it('keeps task projects within the phone’s approved folders and team assignment on the computer', async () => {
+    const outside = path.join(root, 'outside')
+    mkdirSync(path.join(root, 'shared'))
+    mkdirSync(outside)
+    const shared = realpathSync(path.join(root, 'shared'))
+    const mobileStore = new MobileStore(path.join(root, 'antumi.db'))
+    const mobile = new MobileService(mobileStore, { dir: path.join(root, 'phone'), connections: () => [], changed() {} })
+    try {
+      await mobile.setProjectRoot(shared)
+      await withLimits(async (limits) => {
+        const rpc = chatRpc(limits, undefined, undefined, mobile)
+        const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access: 'operate' } }
+        await expect(rpc['tasks.create']({ title: 'Outside', repos: [outside] }, phone)).rejects.toMatchObject({ reason: 'mobile-folder-not-shared' })
+        const task = await rpc['tasks.create']({ title: 'Draft', repos: [shared] }, phone)
+        expect(task.repos[0]?.path).toBe(realpathSync(shared))
+        const armed = await rpc['tasks.create']({ title: 'Build', repos: [shared], agent: 'codex', dependsOn: [task.id], autoRun: true }, phone)
+        expect(armed.autoRun).toBe(true)
+        await expect(rpc['tasks.create']({ title: 'No dependencies', repos: [shared], agent: 'codex', autoRun: true }, phone))
+          .rejects.toMatchObject({ reason: 'missing-dependencies' })
+        expect(tasks.list().some((entry) => entry.title === 'No dependencies')).toBe(false)
+        const existing = tasks.create('Existing', { repos: [{ path: outside, branch: null, worktreePath: null, startRef: null, start: null }] })
+        await expect(rpc['tasks.update']({ id: existing.id, repos: [outside, shared] }, phone)).resolves.toMatchObject({ repos: [{ path: outside }, { path: realpathSync(shared) }] })
+        await expect(rpc['tasks.update']({ id: task.id, repos: [outside] }, phone)).rejects.toMatchObject({ reason: 'mobile-folder-not-shared' })
+        const team = tasks.create('Team', { squadId: randomUUID() })
+        await expect(rpc['tasks.update']({ id: team.id, squadId: null }, phone)).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+        await expect(rpc['tasks.update']({ id: team.id, profileId: randomUUID() }, phone)).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+        expect(tasks.get(team.id)?.squadId).toBe(team.squadId)
+        expect(() => rpc['squadCalls.list']({ id: randomUUID(), read: true }, phone)).toThrow(expect.objectContaining({ reason: 'mobile-not-allowed' }))
+      })
+    } finally {
+      mobile.stop()
+      mobileStore.close()
+    }
+  })
+
   it('discovers commands without a project, conversation, stage or daemon process', async () => {
     const commands = [{ name: 'review', description: '', argumentHint: null, kind: 'skill' as const }]
     const probe = vi.spyOn(chatCatalog, 'probeChatCommands').mockResolvedValue(commands)

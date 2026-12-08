@@ -105,7 +105,7 @@ export const ScheduledRunList = z.array(z.unknown()).transform((runs) =>
 export type ScheduleTaskBlocker = StartBlocker | 'dependencies-unfinished' | 'squad-schedule-unsupported'
 
 // A task is scheduled to be carried out unattended: one that could only plan would wait on the user.
-export function checkScheduleTask(task: Task, dependencies: readonly Pick<Task, 'status'>[], profile?: Parameters<typeof checkStart>[2]): ScheduleTaskBlocker | null {
+export function checkScheduleTask(task: Parameters<typeof checkStart>[0], dependencies: readonly Pick<Task, 'status'>[], profile?: Parameters<typeof checkStart>[2]): ScheduleTaskBlocker | null {
   if (task.squadId) return 'squad-schedule-unsupported'
   const blocker = checkStart(task, dependencies, profile)
   if (blocker) return blocker
@@ -115,7 +115,7 @@ export function checkScheduleTask(task: Task, dependencies: readonly Pick<Task, 
 export type AutoRunBlocker = ScheduleTaskBlocker | 'missing-dependencies' | 'agent-unattended-unsupported'
 
 // Arming waits for unfinished dependencies; it must never turn a task with no dependencies loose.
-export function checkAutoRun(task: Task): AutoRunBlocker | null {
+export function checkAutoRun(task: Parameters<typeof checkStart>[0] & Pick<Task, 'dependsOn'>): AutoRunBlocker | null {
   if (task.dependsOn.length === 0) return 'missing-dependencies'
   const blocker = checkScheduleTask(task, [])
   if (blocker) return blocker

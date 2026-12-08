@@ -382,7 +382,7 @@ export class TaskService {
     return this.named(this.changed(task))
   }
 
-  create({ title, details, repos, dependsOn, agent, squadId, profileId, launch }: RpcParsedParams<'tasks.create'>, images?: TaskImage[], draft?: TaskDraftSource): Task {
+  create({ title, details, repos, dependsOn, agent, squadId, profileId, launch, autoRun }: RpcParsedParams<'tasks.create'>, images?: TaskImage[], draft?: TaskDraftSource): Task {
     // Validate before the row exists, so a bad repo path or id leaves nothing behind.
     const repoPaths = repos && [...new Set(repos.map(normalizeRepoPath))]
     const dependencyIds = dependsOn && this.resolveIds(dependsOn)
@@ -394,8 +394,12 @@ export class TaskService {
       return options ? { ...repo, startRef: options.startRef ?? null, reference: index > 0 && !!options.reference } : repo
     })
     draft?.check()
-    const fields = { details, squadId, profileId, agent: squadAgent ?? agent, repos: projects, dependsOn: dependencyIds, images,
+    const fields = { details, squadId, profileId, agent: squadAgent ?? agent, repos: projects, dependsOn: dependencyIds, images, autoRun,
       launch: squadId ? undefined : launch, source: draft?.source, sourceSnapshot: draft?.snapshot }
+    if (autoRun) {
+      const blocker = checkAutoRun({ ...fields, status: 'pending', agent: fields.agent ?? null, repos: projects ?? [], dependsOn: dependencyIds ?? [], conversationId: null })
+      if (blocker) throw new Rejection(blocker)
+    }
     const existing = draft?.link.investigationId ? this.store.taskForInvestigation(draft.link.investigationId) : null
     const task = existing?.sourceInvestigationOnly && draft
       ? this.configureInvestigation(existing, { title, ...fields }, draft.link)

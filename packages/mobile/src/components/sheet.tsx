@@ -19,7 +19,7 @@ export function Sheet({ title, onClose, children, animationType = 'slide' }: { t
           <Text style={[type.title, styles.flex, { color: theme.text }]}>{title}</Text>
           <IconButton icon={X} label={t('close')} onPress={onClose} />
         </View>
-        <ScrollView contentContainerStyle={styles.body}>{children}</ScrollView>
+        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">{children}</ScrollView>
         {/* The page's toast sits under this modal, so a notice raised here shows in the sheet. */}
         <NoticeToast />
       </View>
@@ -27,7 +27,7 @@ export function Sheet({ title, onClose, children, animationType = 'slide' }: { t
   )
 }
 
-export type Choice = { value: string; label: string; detail?: string | null }
+export type Choice = { value: string; label: string; detail?: string | null; disabled?: boolean }
 
 // One question of a sheet: its answers in a card, the current one (or several) checked.
 export function ChoiceList({ title, choices, current, onPick, detailLines = 1 }: { title?: string; choices: readonly Choice[]; current: string | readonly string[] | null; onPick: (value: string) => void; detailLines?: number }) {
@@ -38,10 +38,11 @@ export function ChoiceList({ title, choices, current, onPick, detailLines = 1 }:
     <View style={styles.group}>
       {title ? <Text style={[type.caption, styles.groupTitle, { color: theme.textMuted }]}>{title}</Text> : null}
       <View style={[styles.card, { backgroundColor: theme.raised }]}>
-        {choices.map(({ value, label, detail }, index) => (
-          <Pressable key={value} onPress={() => { tap(); onPick(value) }} style={[styles.row, index > 0 && { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
+        {choices.map(({ value, label, detail, disabled }, index) => (
+          <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: checked(value), disabled }} disabled={disabled}
+            onPress={() => { tap(); onPick(value) }} style={[styles.row, index > 0 && { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
             <View style={styles.flex}>
-              <Text style={[type.secondary, { color: theme.text, fontWeight: checked(value) ? '600' : '400' }]}>{label}</Text>
+              <Text style={[type.secondary, { color: disabled ? theme.textMuted : theme.text, fontWeight: checked(value) ? '600' : '400' }]}>{label}</Text>
               {detail ? <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={detailLines}>{detail}</Text> : null}
             </View>
             {checked(value) ? <Check size={18} color={theme.accent} /> : null}

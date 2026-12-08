@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Text } from 'react-native'
-import { Bot, MessageSquare } from 'lucide-react-native'
-import { conversationAsking, conversationWaiting, conversationWorking, type AgentWork, type Conversation } from '@antumi/protocol'
+import { Bot, ClipboardList, MessageSquare, Users } from 'lucide-react-native'
+import { canDelegate, checkTaskProfile, conversationAsking, conversationWaiting, conversationWorking, type AgentWork, type Conversation } from '@antumi/protocol'
 import { AgentAvatar, EmptyState, ListGroup, ListRow, Muted, Screen, type AvatarStatus } from '../components/ui'
 import { handedOutKey, handedOutTarget, workEmpty, workGroups, workHandedOutText, workHandedOutWaits, workRunText, workRunWaits } from '../agent-work'
 import { homeOf, listedAgents } from '../handed-out'
 import { ago, strings, t } from '../i18n'
 import { agentName } from '../labels'
 import { pop, push } from '../navigation'
-import { agentWork, canOperate, openAgentCall, openAgentHome, refresh, useSession } from '../session'
+import { agentWork, canOperate, openAgentCall, openAgentHome, refresh, supportsDelegationControl, supportsTaskManagement, useSession } from '../session'
 import { type, useTheme } from '../theme'
 
 function statusOf(conversation: Conversation | null): AvatarStatus {
@@ -67,6 +67,16 @@ export function AgentScreen({ id }: { id: string }) {
           : profile.homeConversationId && canOperate() && online ? <ListRow leading={<AgentAvatar agent={profile.agent} />} title={profile.name} onPress={() => void openAgentHome(profile.id)} />
           : <ListRow leading={<MessageSquare size={20} color={theme.textMuted} />} title={t('agentHomeMissing')} />}
       </ListGroup>
+      {online && canOperate() ? <ListGroup>
+        {supportsTaskManagement() && checkTaskProfile(profile) === null ? (
+          <ListRow leading={<ClipboardList size={20} color={theme.textMuted} strokeWidth={1.8} />} title={t('newTask')}
+            onPress={() => push({ name: 'newTask', profileId: profile.id })} />
+        ) : null}
+        {supportsDelegationControl() && home && canDelegate(home, false, profile) ? (
+          <ListRow leading={<Users size={20} color={theme.textMuted} strokeWidth={1.8} />} title={t('dispatchDelegation')}
+            onPress={() => push({ name: 'dispatchDelegation', id: home.id })} />
+        ) : null}
+      </ListGroup> : null}
       {work === null ? <Muted>{t('agentWorkUnavailable')}</Muted> : !groups || !work ? null : workEmpty(work) ? <Muted>{t('agentWorkEmpty')}</Muted> : <>
         {groups.open.length > 0 ? <ListGroup title={`${t('workTasks')} · ${groups.open.length}`}>
           {groups.open.map((task) => <ListRow key={task.id} title={task.title} subtitle={task.awaitingInput ? t('workAwaiting') : strings.status[task.status]}

@@ -8,7 +8,7 @@ import * as DocumentPicker from 'expo-document-picker'
 import { File as ExpoFile } from 'expo-file-system'
 import * as ImagePicker from 'expo-image-picker'
 import { ArrowUp, ChevronDown, MessageSquare, Plus, SlidersHorizontal, Square, Users, X } from 'lucide-react-native'
-import { MAX_ATTACHMENT_BYTES, MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
+import { MAX_ATTACHMENT_BYTES, MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentCallOpen, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, squadCallOpen, taskCallOpen, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
   ApprovalDock, AssistantText, ChatFileCard, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, TodosCard, ToolGroup, TurnEnd, TurnHead, UsageLimitLine, UserMessage,
   WorkingLine, type Tool
@@ -444,6 +444,8 @@ export function ChatScreen({ id }: { id: string }) {
   const canInsert = operate && status === 'online' && !caller && !conversation.squadRunId && state?.steerable === true &&
     (turn === 'running' || turn === 'awaiting') && !conversation.chat?.betweenTurns
   const handoff = canHandOff() && handOffable(conversation)
+  // Something handed out is still running or waits on the user: the way in says so.
+  const outstanding = handedOut.calls.some(agentCallOpen) || handedOut.tasks.some(taskCallOpen) || handedOut.teams.some(squadCallOpen)
   return (
     <Screen
       title={conversation.title || where(conversation)}
@@ -452,7 +454,9 @@ export function ChatScreen({ id }: { id: string }) {
       scroll={false}
       actions={<>
         {delegationsSupported && !caller && !conversation.discussionId && !conversation.squadRunId && !conversation.helperOf && !conversation.routineId
-          ? <IconButton icon={Users} label={t('delegations')} onPress={() => push({ name: 'delegations', id })} /> : null}
+          ? <View><IconButton icon={Users} label={t('delegations')} onPress={() => push({ name: 'delegations', id })} />
+            {outstanding ? <View pointerEvents="none" style={[styles.delegationDot, { backgroundColor: theme.accent, borderColor: theme.bg }]} /> : null}
+          </View> : null}
         {operate && !caller && (state || handoff) ? <IconButton icon={SlidersHorizontal} label={t('options')} onPress={() => setOptions(true)} /> : null}
       </>}
     >
@@ -530,5 +534,6 @@ const styles = StyleSheet.create({
   insert: { height: 36, justifyContent: 'center', borderRadius: radius.pill, paddingHorizontal: space.sm },
   send: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', marginLeft: 'auto' },
   viewOnly: { borderTopWidth: StyleSheet.hairlineWidth, padding: space.lg },
+  delegationDot: { position: 'absolute', top: 4, right: 4, width: 10, height: 10, borderRadius: radius.pill, borderWidth: 2 },
   link: { textAlign: 'center', fontWeight: '600' }
 })

@@ -234,7 +234,9 @@ export type StartBlocker = 'not-pending' | 'missing-repo' | 'missing-agent' | 'p
 
 // profile: the saved agent the task is given to, as it is now (null once it is gone). A caller
 // that does not have it leaves it out, and core asks again as it starts the task.
-export function checkStart(task: Task, dependencies: readonly Pick<Task, 'status'>[], profile?: TaskTaker | null): StartBlocker | null {
+type StartTask = Pick<Task, 'status' | 'sourceInvestigationOnly' | 'agent' | 'squadId' | 'conversationId' | 'profileId'> & { repos: readonly unknown[] }
+
+export function checkStart(task: StartTask, dependencies: readonly Pick<Task, 'status'>[], profile?: TaskTaker | null): StartBlocker | null {
   if (task.status !== 'pending') {
     return 'not-pending'
   }

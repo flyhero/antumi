@@ -1015,19 +1015,22 @@ export function createRpcHandlers(
     'tasks.list': ({ status }) => service.list(status),
     'tasks.get': ({ id }) => service.get(id),
     'tasks.create': async (params, connection) => {
+      if (!connection.mobile) return service.createTask(params)
       // A squad is set up on the computer, with the agent profiles it runs.
-      refusePhoneSquad({ mobile: Boolean(connection.mobile), squadId: params.squadId })
+      refusePhoneSquad({ mobile: true, squadId: params.squadId })
       const recent = projects.recent()
-      const repos = await phoneTaskRepos({ mobile: Boolean(connection.mobile), current: [], wanted: params.repos, resolve: (folder) => phoneProject(folder, recent) })
-      return service.createTask(repos === undefined ? params : { ...params, repos: [...repos] })
+      const repos = await phoneTaskRepos({ mobile: true, current: [], wanted: params.repos, resolve: (folder) => phoneProject(folder, recent) })
+      return service.createTask({ ...params, repos })
     },
-    'tasks.update': (params, connection) => userTask(params.id, async () => {
-      refusePhoneSquad({ mobile: Boolean(connection.mobile), squadId: params.squadId })
+    'tasks.update': async (params, connection) => {
+      if (!connection.mobile) return userTask(params.id, () => service.update(params))
       const task = service.get(params.id)
+      // Neither removing the squad nor replacing it with a saved agent belongs on the phone.
+      refusePhoneSquad({ mobile: true, squadId: params.squadId, currentSquadId: task.squadId, profileId: params.profileId })
       const recent = projects.recent()
-      const repos = await phoneTaskRepos({ mobile: Boolean(connection.mobile), current: task.repos.map((repo) => repo.path), wanted: params.repos, resolve: (folder) => phoneProject(folder, recent) })
-      return service.update(repos === undefined ? params : { ...params, repos: [...repos] })
-    }),
+      const repos = await phoneTaskRepos({ mobile: true, current: task.repos.map((repo) => repo.path), wanted: params.repos, resolve: (folder) => phoneProject(folder, recent) })
+      return userTask(params.id, () => service.update({ ...params, repos }))
+    },
     'tasks.startOptions': ({ id }) => service.startOptions(id),
     'tasks.move': async ({ id, status }) => {
       if (service.isLaunching(id)) throw new Rejection('run-in-progress')

@@ -12,12 +12,14 @@ export type Route =
   | { name: 'delegations'; id: string }
   | { name: 'agents' }
   | { name: 'agent'; id: string }
-  | { name: 'handoff'; id: string }
+  | { name: 'handoff'; id: string; kind?: 'conversation' | 'task' }
   | { name: 'new' }
   | { name: 'quota'; target: string }
   | { name: 'tasks' }
   | { name: 'task'; id: string }
-  | { name: 'newTask' }
+  | { name: 'newTask'; profileId?: string }
+  | { name: 'editTask'; id: string }
+  | { name: 'dispatchDelegation'; id: string; tab?: 'agent' | 'task' | 'team' }
   // app: opened from the computer list, so about the app alone, not the computer last connected.
   | { name: 'settings'; app?: boolean }
 
@@ -34,12 +36,14 @@ export type RootParamList = {
   delegations: { id: string }
   agents: undefined
   agent: { id: string }
-  handoff: { id: string }
+  handoff: { id: string; kind?: 'conversation' | 'task' }
   new: undefined
   quota: { target: string }
   tasks: undefined
   task: { id: string }
-  newTask: undefined
+  newTask: { profileId?: string } | undefined
+  editTask: { id: string }
+  dispatchDelegation: { id: string; tab?: 'agent' | 'task' | 'team' }
   settings: { app?: boolean } | undefined
 }
 

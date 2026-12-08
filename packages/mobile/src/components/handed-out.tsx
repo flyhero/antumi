@@ -2,12 +2,12 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
 import { useKeyboardState } from 'react-native-keyboard-controller'
 import { ChevronDown, ChevronRight, ClipboardCheck, Users } from 'lucide-react-native'
-import { taskCallsToReview, type AgentCall, type ChatItem, type TaskCall } from '@antumi/protocol'
+import { taskCallsToReview, type AgentCall, type ChatItem, type SquadCall, type TaskCall } from '@antumi/protocol'
 import { askedIn, openCallerQuestions, waitersOf, type AskedQuestion, type Waiter } from '../handed-out'
 import { t } from '../i18n'
 import { push } from '../navigation'
 import { openRequest } from '../open-request'
-import { canOperate, finishTask, replyToCaller, sendTaskBack, unwatch, useSession, viewsOnly, watch, watchAgentCalls, watchTaskCalls } from '../session'
+import { canOperate, finishTask, replyToCaller, sendTaskBack, unwatch, useSession, viewsOnly, watch, watchAgentCalls, watchSquadCalls, watchTaskCalls } from '../session'
 import { radius, space, type, useTheme } from '../theme'
 import { ApprovalDock, NoticeLine, ProjectRoots, QuestionDock } from './chat'
 import { Button, Muted, confirmTap, tap } from './ui'
@@ -15,17 +15,18 @@ import { Button, Muted, confirmTap, tap } from './ui'
 // What a conversation handed out, as its chat answers for it in place (docs/MOBILE.md): the
 // members and tasks waiting on the user, the questions they asked it, the tasks back for review.
 
-export type HandedOut = { calls: readonly AgentCall[]; tasks: readonly TaskCall[] }
-const NONE: HandedOut = { calls: [], tasks: [] }
+export type HandedOut = { calls: readonly AgentCall[]; tasks: readonly TaskCall[]; teams: readonly SquadCall[] }
+const NONE: HandedOut = { calls: [], tasks: [], teams: [] }
 export const HandedOutContext = createContext<HandedOut>(NONE)
 
-// Its members and handed-out tasks, followed while its chat is open; none where the computer
-// does not show them to phones, or for a chat that hands nothing out.
+// Its members, handed-out tasks and teams, followed while its chat is open; none where the
+// computer does not show them to phones, or for a chat that hands nothing out.
 export function useHandedOut(id: string, follows: boolean): HandedOut {
   const status = useSession((s) => s.status)
   const welcome = useSession((s) => s.welcome)
   const [calls, setCalls] = useState<AgentCall[]>([])
   const [tasks, setTasks] = useState<TaskCall[]>([])
+  const [teams, setTeams] = useState<SquadCall[]>([])
   const online = status === 'online'
   useEffect(() => {
     setCalls([])
@@ -37,7 +38,12 @@ export function useHandedOut(id: string, follows: boolean): HandedOut {
     if (!follows || !online) return
     return watchTaskCalls(id, setTasks)
   }, [id, follows, online, welcome])
-  return useMemo(() => (calls.length || tasks.length ? { calls, tasks } : NONE), [calls, tasks])
+  useEffect(() => {
+    setTeams([])
+    if (!follows || !online) return
+    return watchSquadCalls(id, setTeams)
+  }, [id, follows, online, welcome])
+  return useMemo(() => (calls.length || tasks.length || teams.length ? { calls, tasks, teams } : NONE), [calls, tasks, teams])
 }
 
 // Members and tasks waiting on the user, above the composer: the first answered right here with its
@@ -45,7 +51,7 @@ export function useHandedOut(id: string, follows: boolean): HandedOut {
 export function WaitersDock({ id, handedOut }: { id: string; handedOut: HandedOut }) {
   const theme = useTheme()
   const conversations = useSession((s) => s.conversations)
-  const waiters = useMemo(() => waitersOf(id, conversations, handedOut.calls, handedOut.tasks), [id, conversations, handedOut])
+  const waiters = useMemo(() => waitersOf(id, conversations, handedOut.calls, handedOut.tasks, handedOut.teams), [id, conversations, handedOut])
   const [picked, setPicked] = useState<string | null>(null)
   const shown = waiters.find((waiter) => waiter.conversation.id === picked) ?? waiters[0]
   if (!shown) return null

@@ -10,9 +10,11 @@ import { ChatScreen } from './screens/ChatScreen'
 import { ComputersScreen } from './screens/ComputersScreen'
 import { ConversationsScreen } from './screens/ConversationsScreen'
 import { DelegationsScreen } from './screens/DelegationsScreen'
+import { DispatchDelegationScreen } from './screens/DispatchDelegationScreen'
 import { HandoffScreen } from './screens/HandoffScreen'
 import { NewConversationScreen } from './screens/NewConversationScreen'
 import { NewTaskScreen } from './screens/NewTaskScreen'
+import { TaskEditScreen } from './screens/TaskEditScreen'
 import { PairScreen } from './screens/PairScreen'
 import { RoutineScreen } from './screens/RoutineScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
@@ -33,9 +35,14 @@ function RoutineRoute({ route }: Props<'routine'>) { return <RoutineScreen id={r
 function ChatRoute({ route }: Props<'chat'>) { return <ChatScreen id={route.params.id} /> }
 function DelegationsRoute({ route }: Props<'delegations'>) { return <DelegationsScreen id={route.params.id} /> }
 function AgentRoute({ route }: Props<'agent'>) { return <AgentScreen id={route.params.id} /> }
-function HandoffRoute({ route }: Props<'handoff'>) { return <HandoffScreen id={route.params.id} /> }
+function HandoffRoute({ route }: Props<'handoff'>) { return <HandoffScreen id={route.params.id} kind={route.params.kind} /> }
 function QuotaRoute({ route }: Props<'quota'>) { return <QuotaScreen target={route.params.target} /> }
 function TaskRoute({ route }: Props<'task'>) { return <TaskScreen id={route.params.id} /> }
+function NewTaskRoute({ route }: Props<'newTask'>) { return <NewTaskScreen profileId={route.params?.profileId} /> }
+function EditTaskRoute({ route }: Props<'editTask'>) { return <TaskEditScreen id={route.params.id} /> }
+function DispatchDelegationRoute({ route }: Props<'dispatchDelegation'>) {
+  return <DispatchDelegationScreen id={route.params.id} tab={route.params.tab ?? 'agent'} />
+}
 function SettingsRoute({ route }: Props<'settings'>) { return <SettingsScreen app={route.params?.app ?? false} /> }
 
 function sync(): void {
@@ -80,7 +87,9 @@ export function NativeNavigator() {
         <Stack.Screen name="quota" component={QuotaRoute} />
         <Stack.Screen name="tasks" component={TasksScreen} />
         <Stack.Screen name="task" component={TaskRoute} />
-        <Stack.Screen name="newTask" component={NewTaskScreen} />
+        <Stack.Screen name="newTask" component={NewTaskRoute} />
+        <Stack.Screen name="editTask" component={EditTaskRoute} />
+        <Stack.Screen name="dispatchDelegation" component={DispatchDelegationRoute} />
         <Stack.Screen name="settings" component={SettingsRoute} />
       </Stack.Navigator>
     </NavigationContainer>

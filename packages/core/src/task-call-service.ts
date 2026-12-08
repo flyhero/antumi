@@ -222,14 +222,16 @@ export class TaskCallService {
       const task = this.task(call.taskId)
       const blocker = checkTaskMessage(call, task)
       if (blocker || !task?.conversationId) throw new Rejection(`task-call-message-${blocker ?? 'not-started'}`, MESSAGE_BLOCKED[blocker ?? 'not-started'])
-      const reopened = call.state === 'review' || call.state === 'failed'
+      const atReview = call.state === 'review'
+      const reopened = atReview || call.state === 'failed'
       if (task.status === 'review' || !this.chats.get(task.conversationId).sessionId) await this.tasks.resumeChat(task.id, call.allowBypass)
       const conversation = this.chats.get(task.conversationId)
       const ref = `task-call:${call.id}#${call.steps + 1}`
-      await this.chats.send(conversation.id, taskFollowUpMessage(text, by), [], this.working(conversation), false, ref)
-      // The user sending it back is news to the caller, which is told what they said.
+      await this.chats.send(conversation.id, taskFollowUpMessage(text, by, atReview), [], this.working(conversation), false, ref)
+      // The user sending it back is news to the caller, which is told what they said; a requirement
+      // added while it runs is not.
       return this.patch(call.id, { step: ref, steps: call.steps + 1, state: 'running', error: null,
-        ...(reopened ? { attempt: call.attempt + 1, checkFailures: 0 } : {}), ...(reopened && by === 'user' ? { sentBack: withSendBack(call, text, Date.now()) } : {}) })
+        ...(reopened ? { attempt: call.attempt + 1, checkFailures: 0 } : {}), ...(atReview && by === 'user' ? { sentBack: withSendBack(call, text, Date.now()) } : {}) })
     })
   }
 

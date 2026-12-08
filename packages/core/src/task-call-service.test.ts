@@ -274,6 +274,29 @@ describe('a conversation handing a task out', () => {
     await waitFor(() => store.get(call.id).state === 'review')
   })
 
+  it('tells its agent a requirement the user adds while it runs, which is not a send-back', async () => {
+    const call = await dispatch()
+    const session = await started(call.id)
+    // A message to a working task waits for the turn to end, then goes as the user's own.
+    await calls.message(parentId, call.id, '顺便把文案改了', 'user')
+    complete(session, '第一版')
+    await waitFor(() => sent(session).some((text) => text.includes('用户补充了任务要求') && text.includes('顺便把文案改了')))
+    expect(sent(session).some((text) => text.includes('打回'))).toBe(false)
+    expect(store.get(call.id).sentBack).toBeUndefined()
+  })
+
+  it('does not take the user\'s follow-up after a failure as a send-back either', async () => {
+    const call = await dispatch()
+    const session = await started(call.id)
+    complete(session, '出错了', true)
+    await waitFor(() => store.get(call.id).state === 'failed')
+    await calls.message(parentId, call.id, '换个办法再试', 'user')
+    await waitFor(() => sent(taskSession(call.id)).some((text) => text.includes('用户补充了任务要求')))
+    expect(store.get(call.id).sentBack).toBeUndefined()
+    complete(taskSession(call.id), '好了')
+    await waitFor(() => store.get(call.id).state === 'review')
+  })
+
   it('stops sending a failing hand-in check back at the third failure, fails, and tells its caller so', async () => {
     let checks = 0
     taskService.setWorktreeSetup({ requireTrusted: async () => [], setUp: async () => [], check: async () => { checks++; return ['在 app 运行 `npm test` 失败（退出码 1）'] } })

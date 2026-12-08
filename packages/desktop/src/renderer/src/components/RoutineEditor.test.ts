@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { AGENT_KINDS, agentDescriptor, createRpcClient, Routine, type RpcConnection } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, createRpcClient, Routine, type ChatCatalog, type RpcConnection } from '@antumi/protocol'
 import { routineCopySeed } from '../configuration-copy'
 import { useCore } from '../core-store'
 import { usePreferences } from '../preferences'
@@ -10,6 +10,13 @@ import { ROUTINE_TEMPLATES } from '../routine-templates'
 import { RoutineEditor } from './RoutineEditor'
 
 const captured = vi.hoisted(() => ({ nodes: [] as { type: unknown; props: Record<string, unknown> }[] }))
+const catalogs = vi.hoisted(() => ({ value: undefined as ChatCatalog | null | undefined }))
+
+// The editor asks the agent for its models; a test hands back the catalog it wants, or none yet.
+vi.mock('../agent-models', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../agent-models')>()
+  return { ...actual, useProviderCatalog: () => catalogs.value }
+})
 
 vi.mock('react/jsx-runtime', async (importOriginal) => {
   const runtime = await importOriginal<typeof import('react/jsx-runtime')>()
@@ -61,7 +68,7 @@ let sent: Array<{ id: number; method: string; params: unknown }> = []
 function connect() {
   sent = []
   const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
-  const rpc: RpcConnection = { ...client, features: ['routines', 'routine-cron', 'routine-conversation-mode', 'provider-selection-v2'], close: () => {}, closed: new Promise(() => {}) }
+  const rpc: RpcConnection = { ...client, features: ['routines', 'routine-cron', 'routine-conversation-mode', 'provider-selection-v2', 'chat-options'], close: () => {}, closed: new Promise(() => {}) }
   useCore.setState({ rpc, connection: 'connected' })
 }
 
@@ -91,11 +98,15 @@ const copyWith = (fields: Record<string, unknown>) => {
   const source = Routine.parse({ ...cronRoutine, schedule: { kind: 'daily', time: '08:30' }, target: { ...cronRoutine.target, ...fields } })
   return routineCopySeed(source, [source])
 }
+const catalogWith = (...models: { id: string; efforts: string[] }[]): ChatCatalog => ({
+  models: models.map((model, index) => ({ ...model, label: model.id, description: null, isDefault: index === 0 }))
+})
 const firstInstalled = AGENT_KINDS.find((kind) => agentDescriptor(kind).capabilities.unattended) ?? 'claude'
 
 beforeEach(() => {
   useCore.setState(useCore.getInitialState(), true)
   usePreferences.setState({ defaultProviders: {} })
+  catalogs.value = undefined
   captured.nodes = []
   vi.spyOn(Date, 'now').mockReturnValue(now)
   connect()
@@ -162,3 +173,28 @@ it('keeps the provider the copied rule was saved with', () => {
   render(copyWith({ modelProvider: id(3) }))
   expect(createdParams().target).toMatchObject({ modelProvider: id(3) })
 })
+
+it('keeps a copied routine effort while the model catalog has yet to arrive', () => {
+  render(copyWith({ model: 'gpt-5', effort: 'high' }))
+  expect(createdParams().target).toMatchObject({ model: 'gpt-5', effort: 'high' })
+})
+
+it('keeps a copied routine effort when the model catalog could not be read', () => {
+  catalogs.value = null
+  render(copyWith({ model: 'gpt-5', effort: 'high' }))
+  expect(createdParams().target).toMatchObject({ model: 'gpt-5', effort: 'high' })
+})
+
+it('keeps a copied routine effort the catalog lists for its model', () => {
+  catalogs.value = catalogWith({ id: 'gpt-5', efforts: ['low', 'high'] })
+  render(copyWith({ model: 'gpt-5', effort: 'high' }))
+  expect(createdParams().target).toMatchObject({ model: 'gpt-5', effort: 'high' })
+})
+
+it('drops a copied routine effort its model no longer takes', () => {
+  catalogs.value = catalogWith({ id: 'gpt-5', efforts: ['low'] })
+  render(copyWith({ model: 'gpt-5', effort: 'high' }))
+  expect(createdParams().target).not.toHaveProperty('effort')
+})
+
+

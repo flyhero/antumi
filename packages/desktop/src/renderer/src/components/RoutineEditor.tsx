@@ -168,7 +168,10 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
     : null
   const modelId = model ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
   const efforts = catalog?.models.find((each) => each.id === modelId)?.efforts ?? []
-  const chosenEffort = effort && efforts.includes(effort) ? effort : null
+  // A saved effort outlives a catalog still on its way, or one that could not be read: the picker
+  // offers nothing then, and dropping it would silently change the rule. Once the catalog answers,
+  // an effort the model no longer takes is left out.
+  const chosenEffort = effort !== null && (!catalog || efforts.includes(effort)) ? effort : null
   const hasPrompt = text.trim() !== '' || attached.images.length > 0
   const validSchedule = kind === 'cron' ? cronSupported && Boolean(cronPreview?.times.length) : kind === 'manual' || next !== null
   // The agent a routine named may have gone since, or become one no routine can run.

@@ -416,6 +416,8 @@
 .provider-entry { padding: 8px 0 20px; border-bottom: 1px solid var(--border); }
 .provider-entry .plugin-actions { padding-bottom: 0; }
 .provider-entry .agent-row-head { flex-wrap: wrap; }
+.provider-quota-refresh svg { width: 14px; height: 14px; flex-shrink: 0; }
+.provider-quota-refresh[data-loading] svg { animation: spin 1s linear infinite; }
 
 @media (max-width: 760px) {
   .settings-empty-state { padding: 20px; gap: 12px; }
@@ -508,6 +510,7 @@
 .appearance-slider output { min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) {
   .appearance-preview-window::before, .appearance-preview-window::after { transition: none; }
+  .provider-quota-refresh[data-loading] svg { animation: none; }
 }
 
 /* 设置 → 代理: global proxy configuration, connection test, and per-CLI policies. */

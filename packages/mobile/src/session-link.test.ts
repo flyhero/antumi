@@ -4,6 +4,7 @@ import { AgentCall, AgentProfile, RpcError, base64Url, createRpcClient, encodeCh
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NetworkSnapshot } from './android-connection'
 import type { NotificationTarget } from './conversation-notifications'
+import { t } from './i18n'
 
 type ServiceEvent = { owner: number; type: 'started' | 'stopped' | 'network'; available?: boolean }
 const native = vi.hoisted(() => ({
@@ -273,6 +274,79 @@ describe('mobile routine history', () => {
   })
 })
 
+describe('starting a routine run by hand on the phone', () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+
+  async function online(
+    features: string[],
+    access: 'view' | 'operate',
+    call: (method?: string) => Promise<unknown> = async (method) => method === 'routines.runNow' ? { id: 'run' } : []
+  ) {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    phone.connection.welcome.features.push(...features)
+    phone.connection.welcome.access = access
+    phone.call.mockImplementation(call)
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    return phone
+  }
+
+  it('starts one run for a phone that operates', async () => {
+    const phone = await online(['mobile-routine-run'], 'operate')
+    expect(await session.runRoutineNow(id)).toBe(true)
+    expect(phone.call).toHaveBeenCalledWith('routines.runNow', { id })
+    expect(session.useSession.getState().notice).toBeNull()
+  })
+
+  it('starts one run of a paused routine too', async () => {
+    const phone = await online(['mobile-routine-run'], 'operate')
+    session.useSession.setState({ routines: [{ id, title: 'Paused', enabled: false, schedule: { kind: 'manual' }, nextRunAt: null, lastRun: null }] })
+    expect(await session.runRoutineNow(id)).toBe(true)
+    expect(phone.call).toHaveBeenCalledWith('routines.runNow', { id })
+  })
+
+  it('sends nothing from a phone that only views', async () => {
+    const phone = await online(['mobile-routine-run'], 'view')
+    expect(await session.runRoutineNow(id)).toBe(false)
+    expect(phone.call).not.toHaveBeenCalledWith('routines.runNow', { id })
+  })
+
+  it('offers nothing on a computer from before phones could start a run', async () => {
+    const phone = await online(['mobile-routines'], 'operate')
+    expect(await session.runRoutineNow(id)).toBe(false)
+    expect(phone.call).not.toHaveBeenCalledWith('routines.runNow', { id })
+  })
+
+  it('sends one request while the first is unanswered', async () => {
+    const pending = deferred<{ id: string }>()
+    const phone = await online(['mobile-routine-run'], 'operate', (method) => method === 'routines.runNow' ? pending.promise : Promise.resolve([]))
+    const first = session.runRoutineNow(id)
+    await vi.waitFor(() => expect(phone.call).toHaveBeenCalledWith('routines.runNow', { id }))
+    expect(await session.runRoutineNow(id)).toBe(false)
+    pending.resolve({ id: 'run' })
+    expect(await first).toBe(true)
+    expect(phone.call.mock.calls.filter(([method]) => method === 'routines.runNow')).toHaveLength(1)
+  })
+
+  it('tells why core refused a parallel run and lets a later tap through', async () => {
+    // The session was imported after the module reset above, so its RpcError is that instance too.
+    const { RpcError: CurrentRpcError } = await import('@antumi/protocol')
+    let attempts = 0
+    const phone = await online(['mobile-routine-run'], 'operate', async (method) => {
+      if (method !== 'routines.runNow') return []
+      attempts += 1
+      if (attempts === 1) throw new CurrentRpcError('the last run has not ended', -32000, 'previous-running')
+      return { id: 'run' }
+    })
+    expect(await session.runRoutineNow(id)).toBe(false)
+    expect(session.useSession.getState().notice).toBe(t('routineAlreadyRunning'))
+    expect(await session.runRoutineNow(id)).toBe(true)
+    expect(attempts).toBe(2)
+  })
+})
+
 describe('delegation progress on the phone', () => {
   const delegated = AgentCall.parse({
     id: '11111111-1111-4111-8111-111111111111', parentId: '22222222-2222-4222-8222-222222222222', conversationId: '33333333-3333-4333-8333-333333333333',
@@ -454,6 +528,10 @@ describe('saved agents on the phone', () => {
       await session.openAgentHome(profile.id)
       expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'agent', id: profile.id })
       expect(session.useSession.getState().notice).toBeTruthy()
+      const { RpcError: CurrentRpcError } = await import('@antumi/protocol')
+      phone.call.mockRejectedValueOnce(new CurrentRpcError('这个智能体已归档', -32000, 'profile-archived'))
+      await session.openAgentHome(profile.id)
+      expect(session.useSession.getState().notice).toBe(t('agentArchived'))
       await session.replyToCaller(home.id, profile.id, home.id, 'zod')
       expect(phone.call).toHaveBeenCalledWith('agentCalls.reply', { id: home.id, callId: profile.id, questionId: home.id, answer: 'zod', by: 'user' })
       await session.sendTaskBack(home.id, profile.id, '测试没过')

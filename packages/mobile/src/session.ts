@@ -1165,6 +1165,23 @@ export function routineRuns(routineId: string, before: number | null, limit: num
   )
 }
 
+// One run started by hand, as the computer's "run once": a paused routine starts too, and core
+// refuses it while the previous run is still at work. The phone keeps one request per routine in
+// flight, so a second tap while the first is unanswered changes nothing.
+const startingRoutines = new Set<string>()
+
+export async function runRoutineNow(routineId: string): Promise<boolean> {
+  const link = connection
+  if (!link || !canOperate() || !link.welcome.features.includes('mobile-routine-run')) return false
+  if (startingRoutines.has(routineId)) return false
+  startingRoutines.add(routineId)
+  try {
+    return (await call('routines.runNow', { id: routineId })) !== null
+  } finally {
+    startingRoutines.delete(routineId)
+  }
+}
+
 export async function openRoutineConversation(id: string): Promise<void> {
   const route = useNavigation.getState().stack.at(-1)
   if (!useSession.getState().conversations[id]) {

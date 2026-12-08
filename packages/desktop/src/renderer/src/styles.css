@@ -10832,6 +10832,8 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .routine-editor-every { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
 .routine-editor-every .input { width: auto; height: 32px; padding: 0 8px; }
 .routine-editor-every .routine-editor-minute { width: 64px; }
+.routine-editor-cron { width: 100%; display: grid; gap: 6px; }
+.routine-editor-cron ul { margin: 4px 0 0; padding-inline-start: 20px; }
 .routine-editor-note { font-size: 12px; }
 .routine-editor-mode { margin: -6px 0 0; font-size: 12px; }
 /* A routine's conversation says where it came from; it is not in the list to find again. */

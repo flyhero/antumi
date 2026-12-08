@@ -3,6 +3,7 @@ import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, St
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { useIsFocused } from '@react-navigation/native'
 import * as DocumentPicker from 'expo-document-picker'
 import { File as ExpoFile } from 'expo-file-system'
 import * as ImagePicker from 'expo-image-picker'
@@ -459,15 +460,20 @@ export function ChatScreen({ id }: { id: string }) {
   const chat = useSession((s) => s.chats[id])
   const status = useSession((s) => s.status)
   const delegationsSupported = useSession((s) => s.welcome?.features.includes('mobile-agent-calls') ?? false)
+  const focused = useIsFocused()
+  const locked = useSession((s) => s.locked)
   const [options, setOptions] = useState(false)
+  // A native stack keeps the screens below the top mounted; watch and report only while shown.
   useEffect(() => {
-    if (status === 'online') void watch(id)
+    if (!focused || locked || status !== 'online') return
+    void watch(id)
     return () => unwatch(id)
-  }, [id, status])
+  }, [focused, id, locked, status])
   useEffect(() => {
+    if (!focused || locked) return
     showingConversation(id)
     return () => showingConversation(null)
-  }, [id])
+  }, [focused, id, locked])
   const deliveries = useSession((s) => s.deliveries[id])
   const items = useMemo(() => withDeliveries(chat?.items ?? [], deliveries ?? []), [chat?.items, deliveries])
   const request = useMemo(() => openRequest(items), [items])

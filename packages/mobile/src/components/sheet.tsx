@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Check, X } from 'lucide-react-native'
-import { IconButton, tap } from './ui'
+import { IconButton, NoticeToast, tap } from './ui'
 import { t } from '../i18n'
 import { radius, space, type, useTheme } from '../theme'
 
@@ -20,6 +20,8 @@ export function Sheet({ title, onClose, children, animationType = 'slide' }: { t
           <IconButton icon={X} label={t('close')} onPress={onClose} />
         </View>
         <ScrollView contentContainerStyle={styles.body}>{children}</ScrollView>
+        {/* The page's toast sits under this modal, so a notice raised here shows in the sheet. */}
+        <NoticeToast />
       </View>
     </Modal>
   )

@@ -8307,6 +8307,34 @@ export const MESSAGES = {
     "zh": "每小时",
     "en": "Hourly"
   },
+  "RoutineEditor.cron": {
+    "zh": "Cron",
+    "en": "Cron"
+  },
+  "RoutineEditor.cronExpression": {
+    "zh": "Cron 表达式",
+    "en": "Cron expression"
+  },
+  "RoutineEditor.cronHint": {
+    "zh": "分 时 日 月 周。例：0 9 1 * * 每月 1 日 09:00 运行。",
+    "en": "Minute, hour, day of month, month, day of week. Example: 0 9 1 * * runs on the first of each month at 09:00."
+  },
+  "RoutineEditor.cronChecking": {
+    "zh": "正在计算触发时间…",
+    "en": "Checking run times…"
+  },
+  "RoutineEditor.cronUnavailable": {
+    "zh": "暂时无法预览，请重新输入表达式再试。",
+    "en": "Preview is unavailable. Edit the expression to try again."
+  },
+  "RoutineEditor.cronInvalid": {
+    "zh": "表达式无效或没有可触发的日期。",
+    "en": "The expression is invalid or does not match any dates."
+  },
+  "RoutineEditor.cronNextRuns": {
+    "zh": "接下来 5 次运行（{zone}）",
+    "en": "Next 5 runs ({zone})"
+  },
   "RoutineEditor.manual": {
     "zh": "手动",
     "en": "Manual"
@@ -15802,5 +15830,17 @@ export const MESSAGES = {
   "CodingRules.importWarnFallbackRaw": {"zh": "该 {format} 文件不是 Antumi 规则包格式，已按原文导入到规则正文。", "en": "This {format} file is not an Antumi rule bundle; imported verbatim into rule content."},
   "CodingRules.nativeFilterAll": {"zh": "全部 Agent（{count}）", "en": "All agents ({count})"},
   "CodingRules.nativeFilterCurrent": {"zh": "当前预览 Agent（{count}）", "en": "Selected agent ({count})"},
-  "CodingRules.nativeReadByCurrent": {"zh": "当前预览会读取", "en": "Read by previewed agent"}
+  "CodingRules.nativeReadByCurrent": {"zh": "当前预览会读取", "en": "Read by previewed agent"},
+  "CodingRules.trashNative": {"zh": "移入回收站", "en": "Move to Trash"},
+  "CodingRules.trashingNative": {"zh": "移入中…", "en": "Moving…"},
+  "CodingRules.trashNativeConfirmTitle": {"zh": "将原生规则文件移入回收站？", "en": "Move native rule file to Trash?"},
+  "CodingRules.trashNativeConfirmUser": {"zh": "路径：{path}\n\n文件将移入系统回收站（可随时还原），不会被永久删除。移除后，脱离 Antumi 直接在终端或 IDE 单独运行对应 Agent 时，将不再自动加载此文件。", "en": "Path: {path}\n\nThis file will be moved to the system Trash (recoverable) rather than permanently deleted. Running the agent outside Antumi will no longer load it automatically."},
+  "CodingRules.trashNativeConfirmProject": {"zh": "路径：{path}\n\n文件将移入系统回收站（可随时还原）。移除后，脱离 Antumi 单独运行对应 Agent 时将不再加载此文件；且此文件位于项目目录内，可能产生 Git 变更，团队协作仓库请谨慎操作。", "en": "Path: {path}\n\nThis file will be moved to the system Trash (recoverable). Running the agent outside Antumi will no longer load it, and removing a project file may create Git changes in a shared repository."},
+  "CodingRules.trashNativeConfirmButton": {"zh": "移入回收站", "en": "Move to Trash"},
+  "CodingRules.trashNativeSuccess": {"zh": "已将「{path}」移入系统回收站，如需恢复可在回收站还原。", "en": "Moved \"{path}\" to the system Trash. Restore it from Trash if needed."},
+  "CodingRules.trashNativeRemoteUnsupported": {"zh": "当前后端运行在 WSL 或远程服务器上，暂不支持通过本机回收站删除远端规则文件。", "en": "The backend is running on WSL or a remote server; moving remote rule files to the local Trash is not supported."},
+  "CodingRules.trashNativeNotFound": {"zh": "找不到该原生规则文件，或该文件不在允许操作的原生规则范围内。", "en": "This native rule file could not be found or is outside the allowed native rule locations."},
+  "CodingRules.trashNativeCoreUnavailable": {"zh": "暂时无法连接核心服务校验该文件，请稍后重试。", "en": "Could not verify the file with core. Try again in a moment."},
+  "CodingRules.trashNativeFailed": {"zh": "移入系统回收站失败：{detail}", "en": "Failed to move file to Trash: {detail}"},
+  "CodingRules.trashNativeFailedGeneric": {"zh": "移入系统回收站失败，请检查文件是否被其他程序占用后重试。", "en": "Failed to move file to Trash. Check whether another program is using it and try again."}
 } as const

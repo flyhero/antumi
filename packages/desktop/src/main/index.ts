@@ -42,6 +42,7 @@ import { VISUALIZATION_SCHEME } from '../shared/visualization-policy'
 import { previewHtml } from './preview-html'
 import { VoiceApiKeySaveRequest, VoiceApiPreset, VoiceDownloadRequest, VoiceQuotaQueryRequest, VoiceTestApiRequest, VoiceTranscribeRequest } from '../shared/voice'
 import { VoiceService, isMainVoicePermissionAllowed } from './voice/voice-service'
+import { trashNativeRuleFile } from './native-rule-trash'
 
 // The built-in browser: its tabs live here, in main, so a window closing or its renderer going
 // never touches a page an agent is on. The slot puts the one on show into the window that asked.
@@ -896,6 +897,19 @@ ipcMain.handle('antumi:open-file', async (_event, named: unknown) => {
   } catch {
     return uiText(`Cannot open file: ${file}`, `无法打开文件：${file}`)
   }
+})
+
+// Moves a core-verified native agent rule file to the local OS Recycle Bin / Trash on explicit user
+// request from Settings -> Coding Rules. Refuses subframes, remote/WSL backends, and arbitrary paths.
+ipcMain.handle('antumi:trash-native-rule-file', (event, payload: unknown) => {
+  if (!fromMain(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+    return { ok: false, reason: 'invalid-sender' }
+  }
+  return trashNativeRuleFile(payload, {
+    isLocalBackend: () => backend.access().where === null,
+    getCoreEndpoint: () => backend.coreEndpoint(),
+    trashItem: (filePath) => shell.trashItem(filePath)
+  })
 })
 
 // The editors and terminals installed here, looked for once a run: apps come and go rarely, and a

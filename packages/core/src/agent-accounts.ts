@@ -797,7 +797,7 @@ export class AgentAccountStore {
         // Only the name changes, into the record as it stands: a rename made meanwhile stays, and a
         // record removed meanwhile is not brought back.
         if (!latest || latest.email === email) return
-        await this.write(this.saved.map((each) => (each.agent === agent && each.id === id ? { ...each, email } : each)))
+        await this.write(this.upsert({ ...latest, email }))
       }).catch(() => {})
     } else if (changed) {
       this.deps.changed(this.list())

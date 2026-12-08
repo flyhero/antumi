@@ -900,7 +900,7 @@ export function createRpcHandlers(
     'mobile.setOfflineAlerts': (preferences, connection) => mobileService().setOfflineAlerts(connection, preferences),
     'mobile.chatDefaults': () => {
       const current = chatSettings.current()
-      return { defaultPermissionMode: current.defaultPermissionMode, projectColors: current.projectColors }
+      return { defaultPermissionMode: current.defaultPermissionMode, projectColors: current.projectColors, disabledAgents: current.disabledAgents }
     },
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
@@ -1305,6 +1305,10 @@ export function createRpcHandlers(
       return OK
     },
     'attachments.commit': ({ uploadId }, connection) => attachments.uploads.commit(connection, uploadId),
+    'attachments.commitFile': async ({ uploadId, conversationId, name }, connection) => {
+      conversations.get(conversationId)
+      return attachments.uploads.commitFile(connection, uploadId, conversationId, name)
+    },
     'attachments.commitText': async ({ uploadId, conversationId }, connection) => {
       conversations.get(conversationId)
       return { path: await attachments.uploads.commitText(connection, uploadId, conversationId) }
@@ -1489,6 +1493,7 @@ export function createRpcHandlers(
     'schedules.clear': () => { schedules.clear(); return OK },
     'mobile.routines': () => routines.list().map(routineSummary),
     'routines.list': () => routines.list(),
+    'routines.previewCron': ({ expression }) => routines.previewCron(expression),
     'routines.create': (fields) => routines.create(fields),
     'routines.update': ({ id, ...patch }) => routines.update(id, patch),
     'routines.delete': ({ id }) => { routines.delete(id); return OK },

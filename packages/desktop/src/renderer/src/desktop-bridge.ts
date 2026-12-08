@@ -10,6 +10,7 @@ import { ShortcutAction, type ShortcutSettings } from '../../shared/keyboard-sho
 import { BackendAccess, BackendLocation, BackendLocationState, SavedSshServer, SshStartupProgress, type SaveBackendServer } from '../../shared/backend-location'
 import { askServerFolder } from './server-folder-dialog'
 import type { PanelBrowserContext, PanelCommand, PanelDockPayload, PanelHandoff, PanelKind } from '../../shared/panel-window'
+import { NativeRuleTrashResult, type NativeRuleTrashRequest } from '../../shared/native-rule-trash'
 
 // What the Electron preload exposes; absent when the UI runs in a plain browser.
 declare global {
@@ -67,6 +68,7 @@ declare global {
       // Absent from a main older than the renderer.
       revealFile?(candidates: string[]): Promise<unknown>
       openFile?(path: string): Promise<unknown>
+      trashNativeRuleFile?(request: unknown): Promise<unknown>
       pathForFile?(file: File): string
       openWithApps?(): Promise<unknown>
       openWith?(path: string, app: string): Promise<unknown>
@@ -271,6 +273,20 @@ export function canRevealFile(): boolean {
 
 export function canOpenFile(): boolean {
   return window.antumi?.openFile !== undefined
+}
+
+// Trashing a native rule file uses the local OS Recycle Bin / Trash, so it is offered only when
+// core runs on this machine rather than over WSL or SSH.
+export function canTrashNativeRuleFile(): boolean {
+  return window.antumi?.trashNativeRuleFile !== undefined && knownAccess.where === null
+}
+
+export async function trashNativeRuleFile(request: NativeRuleTrashRequest): Promise<NativeRuleTrashResult> {
+  const trash = window.antumi?.trashNativeRuleFile
+  if (!trash) return { ok: false, reason: 'trash-failed' }
+  const answer = await trash(request).catch(() => null)
+  const parsed = NativeRuleTrashResult.safeParse(answer)
+  return parsed.success ? parsed.data : { ok: false, reason: 'trash-failed' }
 }
 
 export function canPathFiles(): boolean {

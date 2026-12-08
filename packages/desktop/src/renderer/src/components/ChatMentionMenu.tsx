@@ -5,7 +5,7 @@ import { forChannels, canDelegate, takesWork } from '@antumi/protocol'
 import type { AgentKind, AgentProfile, DelegationTarget, SquadCallTarget, ProjectFileMatch, RpcParams } from '@antumi/protocol'
 import { ALL_GROUPS, type GroupFilter } from '../agent-groups'
 import { useCore, useFileMentionsSupported } from '../core-store'
-import { fileTarget, insertMention, matchConversations, matchProjects, matchesMentionAgent, mentionAgentQuery, mentionQuery, partitionMentionAgents, placeMention, type MentionAgentItem, type MentionedText, type MentionTarget } from '../chat-mentions'
+import { fileTarget, insertMention, matchConversations, matchProjects, matchesMentionAgent, mentionAgentQuery, mentionGroupName, mentionQuery, partitionMentionAgents, placeMention, type MentionAgentItem, type MentionedText, type MentionTarget } from '../chat-mentions'
 import type { SetText } from './ChatMentionField'
 import { projectName } from './ProjectPicker'
 import { baseName } from '../file-tree-rows'
@@ -164,7 +164,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   )
   const groupedProfiles = baseProfileSections.some((section) => section.label !== null)
   const searchableGroupNames = useMemo(
-    () => baseProfileSections.flatMap((section) => section.label ? [section.label] : []),
+    () => baseProfileSections.flatMap((section) => mentionGroupName(section) ?? []),
     [baseProfileSections]
   )
   const range = supported
@@ -174,7 +174,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
           Math.min(caret, text.length),
           value.mentions,
           searchableGroupNames,
-          (candidate) => baseProfileSections.some((section) => section.items.some((entry) => matchesMentionAgent(entry.item.name, section.label, candidate)))
+          (candidate) => baseProfileSections.some((section) => section.items.some((entry) => matchesMentionAgent(entry.item.name, mentionGroupName(section), candidate)))
         )
       : mentionQuery(text, Math.min(caret, text.length), value.mentions))
     : null
@@ -261,7 +261,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
       id: section.id,
       label: section.label,
       items: section.items
-        .filter((entry) => matchesMentionAgent(entry.item.name, section.label, query))
+        .filter((entry) => matchesMentionAgent(entry.item.name, mentionGroupName(section), query))
         .map((entry) => toEntry(entry, section.label))
     }))
   }, [baseProfileSections, query, targets, display, now, getLocale()])

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { caretOutside, ENGINE_GROUP, fileTarget, insertMention, markedRuns, matchConversations, matchProjects, matchesMentionAgent, mentionAgentQuery, mentionBeside, mentionLabel, mentionQuery, mentionText, partitionMentionAgents, pathTarget, placeMention, placeTargets, shiftMentions, writeMentions, writeMentionedText, messageReferences, readMentionedText, type Mention, type MentionTarget } from './chat-mentions'
+import { caretOutside, ENGINE_GROUP, fileTarget, insertMention, markedRuns, matchConversations, matchProjects, matchesMentionAgent, mentionAgentQuery, mentionBeside, mentionGroupName, mentionLabel, mentionQuery, mentionText, partitionMentionAgents, pathTarget, placeMention, placeTargets, shiftMentions, writeMentions, writeMentionedText, messageReferences, readMentionedText, type Mention, type MentionTarget } from './chat-mentions'
 import { conversationReference, type AgentGroup, type Conversation } from '@antumi/protocol'
 import { UNGROUPED } from './agent-groups'
 
@@ -324,6 +324,15 @@ describe('partitionMentionAgents', () => {
       items: direct.map((item) => ({ kind: 'direct' as const, item }))
     }])
     expect(partitionMentionAgents([], [], [front], labels)).toEqual([])
+    const loose = [{ id: 'p5', name: '通用助手', groupId: null }]
+    expect(partitionMentionAgents(loose, direct, [front], labels)).toEqual([{
+      id: UNGROUPED,
+      label: null,
+      items: [
+        ...loose.map((item) => ({ kind: 'profile' as const, item })),
+        ...direct.map((item) => ({ kind: 'direct' as const, item }))
+      ]
+    }])
   })
 
   it('orders saved agents by sorted groups, puts ungrouped after named groups, and external agents last', () => {
@@ -334,6 +343,14 @@ describe('partitionMentionAgents', () => {
       [UNGROUPED, '未分组', ['通用助手', '孤立助手']],
       [ENGINE_GROUP, '外部智能体', ['Claude Code']]
     ])
+  })
+})
+
+describe('mentionGroupName', () => {
+  it('searches real groups by name, never the ungrouped or external headings', () => {
+    expect(mentionGroupName({ id: 'g-front', label: '前端' })).toBe('前端')
+    expect(mentionGroupName({ id: UNGROUPED, label: 'Ungrouped' })).toBeNull()
+    expect(mentionGroupName({ id: ENGINE_GROUP, label: 'External agent' })).toBeNull()
   })
 })
 

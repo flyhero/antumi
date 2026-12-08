@@ -251,27 +251,23 @@ export type MentionAgentSection<T> = {
 }
 
 // Group saved agents under their groups (sorted by name, ungrouped last) and external agents
-// under their own section. When there are no groups, or no saved agents to group, return one
-// flat section with no heading so the menu stays identical to before.
+// under their own section. When none of the saved agents is in a group, return one flat section
+// with no heading so the menu stays identical to before.
 export function partitionMentionAgents<P extends { groupId?: string | null }, D>(
   profiles: readonly P[],
   direct: readonly D[],
   groups: readonly AgentGroup[],
   labels: { ungrouped: string; engine: string }
 ): MentionAgentSection<MentionAgentItem<P, D>>[] {
-  if (groups.length === 0 || profiles.length === 0) {
+  const grouped = groupSections(profiles, (profile) => profile.groupId, groups, labels.ungrouped)
+  if (!grouped.some((section) => section.id !== UNGROUPED)) {
     const items: MentionAgentItem<P, D>[] = [
       ...profiles.map((item): MentionAgentItem<P, D> => ({ kind: 'profile', item })),
       ...direct.map((item): MentionAgentItem<P, D> => ({ kind: 'direct', item }))
     ]
     return items.length > 0 ? [{ id: UNGROUPED, label: null, items }] : []
   }
-  const sections: MentionAgentSection<MentionAgentItem<P, D>>[] = groupSections(
-    profiles,
-    (profile) => profile.groupId,
-    groups,
-    labels.ungrouped
-  ).map((section) => ({
+  const sections: MentionAgentSection<MentionAgentItem<P, D>>[] = grouped.map((section) => ({
     id: section.id,
     label: section.label,
     items: section.items.map((item): MentionAgentItem<P, D> => ({ kind: 'profile', item }))
@@ -284,6 +280,12 @@ export function partitionMentionAgents<P extends { groupId?: string | null }, D>
     })
   }
   return sections
+}
+
+// The name a section is searched by: a real group's, never the ungrouped or external headings,
+// which would match nearly every row on a single letter.
+export function mentionGroupName(section: Pick<MentionAgentSection<unknown>, 'id' | 'label'>): string | null {
+  return section.id === UNGROUPED || section.id === ENGINE_GROUP ? null : section.label
 }
 
 // Match an agent by its name, its group's name, or both separated by space, -, / or :

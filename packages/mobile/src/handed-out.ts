@@ -1,6 +1,6 @@
 import {
-  agentQuestionCallIds, conversationAsking, conversationWaiting, deliveredQuestions, forChannels, isHome, openQuestion, taskCallsWaitingOnUser,
-  type AgentCall, type AgentKind, type AgentProfile, type ChatItem, type Conversation, type TaskCall
+  agentQuestionCallIds, conversationAsking, conversationWaiting, deliveredQuestions, forChannels, isHome, openQuestion, taskCallsWaitingOnUser, teamCallsWaitingOnUser,
+  type AgentCall, type AgentKind, type AgentProfile, type ChatItem, type Conversation, type SquadCall, type TaskCall
 } from '@antumi/protocol'
 
 // What a conversation handed out, as the phone answers for it in the caller's own chat: the
@@ -11,7 +11,7 @@ import {
 // of its agent's own, answered in the caller's chat with that conversation's request.
 export type Waiter = { conversation: Conversation; name: string; agent: AgentKind }
 
-export function waitersOf(id: string, conversations: Readonly<Record<string, Conversation>>, calls: readonly AgentCall[], tasks: readonly TaskCall[]): Waiter[] {
+export function waitersOf(id: string, conversations: Readonly<Record<string, Conversation>>, calls: readonly AgentCall[], tasks: readonly TaskCall[], squads: readonly SquadCall[] = []): Waiter[] {
   const waits = (conversation: Conversation | undefined): conversation is Conversation =>
     Boolean(conversation && conversation.archivedAt == null && (conversationWaiting(conversation) || conversationAsking(conversation)))
   const members = Object.values(conversations).filter((conversation) => conversation.parentConversationId === id && waits(conversation))
@@ -20,7 +20,13 @@ export function waitersOf(id: string, conversations: Readonly<Record<string, Con
     const conversation = conversations[call.conversationId]
     return waits(conversation) && !members.some((member) => member.conversation.id === conversation.id) ? [{ conversation, name: call.name, agent: call.agent }] : []
   })
-  return [...members, ...handed].sort((a, b) => a.conversation.updatedAt - b.conversation.updatedAt)
+  // The members of teams the caller called, waiting on the user in their own conversations.
+  const teams = teamCallsWaitingOnUser(squads).flatMap(({ conversationId, member }) => {
+    const conversation = conversations[conversationId]
+    const seen = [...members, ...handed].some((waiter) => waiter.conversation.id === conversationId)
+    return waits(conversation) && !seen ? [{ conversation, name: member.name, agent: member.agent }] : []
+  })
+  return [...members, ...handed, ...teams].sort((a, b) => a.conversation.updatedAt - b.conversation.updatedAt)
 }
 
 // A question a member or task asked its caller, as the message handing it over says it. open: the

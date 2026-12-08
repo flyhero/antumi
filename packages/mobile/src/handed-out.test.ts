@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AgentCall, AgentProfile, CallerQuestion, Conversation, TaskCall, type ChatItem } from '@antumi/protocol'
+import { AgentCall, AgentProfile, CallerQuestion, Conversation, Squad, SquadCall, TaskCall, type ChatItem } from '@antumi/protocol'
 import { askedIn, homeOf, listedAgents, openCallerQuestions, waitersOf } from './handed-out'
 
 const CALLER = '11111111-1111-4111-8111-111111111111'
@@ -45,6 +45,29 @@ describe('waitersOf', () => {
     ['a task whose chat the phone has not got', {}, [task({ state: 'awaiting' })], []]
   ])('leaves out %s', (_name, conversations, tasks, expected) => {
     expect(waitersOf(CALLER, conversations, [], tasks)).toEqual(expected)
+  })
+
+  it('lists the members of teams the caller called that wait on the user', () => {
+    const TEAM_CHAT = '77777777-7777-4777-8777-777777777777'
+    const LEADER = '88888888-8888-4888-8888-888888888888'
+    const DEV = '99999999-9999-4999-8999-999999999999'
+    const SQUAD = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const TEAM_CALL = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const squad = Squad.parse({
+      id: SQUAD, name: 'Squad', archivedAt: null, createdAt: 1, updatedAt: 1, leaderId: LEADER,
+      members: [
+        { id: LEADER, name: '队长', agent: 'claude', capability: 'readOnly' },
+        { id: DEV, name: '开发', agent: 'claude', capability: 'develop' }
+      ]
+    })
+    const call = SquadCall.parse({
+      id: TEAM_CALL, parentId: CALLER, taskId: 't2', ref: 'r2', squad, instruction: '做', images: [], sources: [],
+      permissionMode: 'acceptEdits', allowBypass: false, runId: null, state: 'awaiting', result: null, error: null,
+      version: 0, deliveredVersion: 0, outcomes: [], createdAt: 1, updatedAt: 1, waiting: [{ conversationId: TEAM_CHAT, memberId: LEADER }]
+    })
+    const conversations = { [TEAM_CHAT]: waiting(TEAM_CHAT) }
+    expect(waitersOf(CALLER, conversations, [], [], [call]).map((each) => [each.conversation.id, each.name, each.agent])).toEqual([[TEAM_CHAT, '队长', 'claude']])
+    expect(waitersOf(CALLER, {}, [], [], [call])).toEqual([])
   })
 })
 

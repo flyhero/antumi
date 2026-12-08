@@ -27,9 +27,14 @@ import {
   replaceChatStage,
   shiftChatReferences,
   type AgentCall,
+  type AgentCallResumeCheck,
   type AgentProfile,
   type AgentWork,
   type AttachmentInfo,
+  type DelegationTarget,
+  type RepoChanges,
+  type SquadCall,
+  type SquadCallTarget,
   type ChatCatalog,
   type ChatDecision,
   type ChatOption,
@@ -60,7 +65,7 @@ import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaProviders } from './quota-text'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
-import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
+import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, type TaskListSettings, DEFAULT_CONVERSATION_LIST, DEFAULT_TASK_LIST } from './storage'
 import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from './uploaded-files'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
@@ -436,6 +441,15 @@ export async function setConversationList(change: Partial<ConversationListSettin
   if (!current) return
   const lists = settings.conversationLists ?? {}
   await updateSettings({ conversationLists: { ...lists, [current]: { ...DEFAULT_CONVERSATION_LIST, ...lists[current], ...change } } })
+    .catch(() => say(t('settingsSaveFailed')))
+}
+
+// The task board's filters, kept per computer as the conversation list's are.
+export async function setTaskList(change: Partial<TaskListSettings>): Promise<void> {
+  const { current, settings } = useSession.getState()
+  if (!current) return
+  const lists = settings.taskLists ?? {}
+  await updateSettings({ taskLists: { ...lists, [current]: { ...DEFAULT_TASK_LIST, ...lists[current], ...change } } })
     .catch(() => say(t('settingsSaveFailed')))
 }
 
@@ -1214,10 +1228,28 @@ export function watchAgentCalls(id: string, receive: (calls: AgentCall[]) => voi
   return () => { active = false; off() }
 }
 
+// What the connected computer offers beyond the protocol's baseline: a phone hides what an older
+// core lacks rather than offering buttons that fail.
+export function supportsTaskManagement(state: State = useSession.getState()): boolean {
+  return state.welcome?.features.includes('mobile-task-management') ?? false
+}
+
+export function supportsDelegationControl(state: State = useSession.getState()): boolean {
+  return state.welcome?.features.includes('mobile-delegation-control') ?? false
+}
+
+export function supportsTaskCalls(state: State = useSession.getState()): boolean {
+  return state.welcome?.features.includes('task-calls') ?? false
+}
+
+export function supportsSquadCalls(state: State = useSession.getState()): boolean {
+  return state.welcome?.features.includes('squad-calls') ?? false
+}
+
 // The tasks a conversation handed out, followed as watchAgentCalls follows its members.
 export function watchTaskCalls(id: string, receive: (calls: TaskCall[]) => void): () => void {
   const link = connection
-  if (!link || !link.welcome.features.includes('agent-mobile')) return () => {}
+  if (!link || !supportsTaskCalls()) return () => {}
   let active = true
   const updates = new LiveListUpdates<TaskCall>()
   const merge = updates.snapshot()
@@ -1235,6 +1267,32 @@ export function watchTaskCalls(id: string, receive: (calls: TaskCall[]) => void)
       receive(latest)
     }
   }).catch(() => {})
+  return () => { active = false; off() }
+}
+
+// The teams a conversation called, followed as its members and handed-out tasks are.
+export function watchSquadCalls(id: string, receive: (calls: SquadCall[]) => void, failed: (message: string) => void = () => {}): () => void {
+  const link = connection
+  if (!link || !supportsSquadCalls()) return () => {}
+  let active = true
+  const updates = new LiveListUpdates<SquadCall>()
+  const merge = updates.snapshot()
+  let latest: SquadCall[] = []
+  const off = link.on('squadCalls.changed', ({ call }) => {
+    if (!active || connection !== link || call.parentId !== id) return
+    updates.changed(call)
+    if (!updates.hasSnapshot) return
+    latest = [...latest.filter((entry) => entry.id !== call.id), call]
+    receive(latest)
+  })
+  void link.call('squadCalls.list', { id }).then((calls) => {
+    if (active && connection === link) {
+      latest = Object.values(merge(calls))
+      receive(latest)
+    }
+  }).catch((error: unknown) => {
+    if (active && connection === link) failed(failure(error))
+  })
   return () => { active = false; off() }
 }
 
@@ -1264,6 +1322,60 @@ export async function replyToCaller(parentId: string, callId: string, questionId
 // A handed-out task sent back from its acceptance card, with the user's word to its conversation.
 export async function sendTaskBack(parentId: string, callId: string, text: string): Promise<boolean> {
   return Boolean(await call('taskCalls.message', { id: parentId, callId, text, by: 'user' }))
+}
+
+export async function delegationTargets(id: string): Promise<DelegationTarget[] | null> {
+  return call('agentCalls.targets', { id })
+}
+
+export async function teamTargets(id: string): Promise<SquadCallTarget[] | null> {
+  return call('squadCalls.targets', { id })
+}
+
+// The form owns ref for a dispatch, so retrying after a lost response does not queue it twice.
+export async function dispatchAgentCall(id: string, input: Omit<RpcParams<'agentCalls.dispatch'>, 'id'> & { ref: string }): Promise<AgentCall | null> {
+  return call('agentCalls.dispatch', { ...input, id })
+}
+
+export async function dispatchTaskCall(id: string, input: Omit<RpcParams<'taskCalls.dispatch'>, 'id'>): Promise<TaskCall | null> {
+  return call('taskCalls.dispatch', { ...input, id })
+}
+
+export async function dispatchSquadCall(id: string, input: Omit<RpcParams<'squadCalls.dispatch'>, 'id'>): Promise<SquadCall | null> {
+  return call('squadCalls.dispatch', { ...input, id })
+}
+
+export async function steerAgentCall(parentId: string, callId: string, text: string): Promise<boolean> {
+  return (await call('agentCalls.steer', { id: parentId, callId, text })) !== null
+}
+
+export async function redirectAgentCall(parentId: string, callId: string, note: string): Promise<AgentCall | null> {
+  return call('agentCalls.redirect', { id: parentId, callId, note })
+}
+
+export async function checkResumeAgentCall(parentId: string, callId: string): Promise<AgentCallResumeCheck | null> {
+  return call('agentCalls.resumeCheck', { id: parentId, callId })
+}
+
+export async function resumeAgentCall(parentId: string, callId: string, note?: string): Promise<AgentCall | null> {
+  return call('agentCalls.resume', { id: parentId, callId, ...(note ? { note } : {}) })
+}
+
+export async function cancelAgentCall(parentId: string, callId: string): Promise<AgentCall | null> {
+  return call('agentCalls.cancel', { id: parentId, callId })
+}
+
+// A requirement added to a handed-out task while it runs, or the word that sends it back at review.
+export async function messageTaskCall(parentId: string, callId: string, text: string): Promise<TaskCall | null> {
+  return call('taskCalls.message', { id: parentId, callId, text, by: 'user' })
+}
+
+export async function cancelTaskCall(parentId: string, callId: string): Promise<TaskCall | null> {
+  return call('taskCalls.cancel', { id: parentId, callId })
+}
+
+export async function cancelSquadCall(parentId: string, callId: string): Promise<SquadCall | null> {
+  return call('squadCalls.cancel', { id: parentId, callId })
 }
 
 export async function openAgentCall(delegation: Pick<AgentCall, 'conversationId'>): Promise<void> {
@@ -1584,16 +1696,86 @@ function keepTask(task: Task): void {
   useSession.setState((state) => ({ tasks: { ...state.tasks, [task.id]: task } }))
 }
 
-// A task in recent projects, the first its primary, for the computer's agent to plan or carry out once started.
-export async function createTask(options: { title: string; details: string; repos: readonly string[]; agent: AgentKind; modelProvider?: string | null; model?: string; effort?: string }): Promise<Task | null> {
-  const task = await call('tasks.create', { title: options.title, ...(options.details ? { details: options.details } : {}), repos: [...options.repos], agent: options.agent, launch: { modelProvider: options.modelProvider ?? null, model: options.model ?? null, effort: options.effort ?? null } })
+// A task in recent projects, the first its primary, for the computer's agent to plan or carry out
+// once started; given to a saved agent (profileId) it runs as that agent is saved.
+export async function createTask(options: {
+  title: string; details: string; repos: readonly string[]; agent: AgentKind | null; profileId?: string | null
+  modelProvider?: string | null; model?: string; effort?: string; permissionMode?: ChatPermissionMode
+  dependsOn?: readonly string[]; autoRun?: boolean
+}): Promise<Task | null> {
+  const task = await call('tasks.create', {
+    title: options.title,
+    ...(options.details ? { details: options.details } : {}),
+    repos: [...options.repos],
+    ...(options.profileId ? { profileId: options.profileId } : { agent: options.agent }),
+    ...(options.dependsOn?.length ? { dependsOn: [...options.dependsOn] } : {}),
+    ...(options.autoRun ? { autoRun: true } : {}),
+    launch: {
+      modelProvider: options.modelProvider ?? null, model: options.model ?? null, effort: options.effort ?? null,
+      ...(options.permissionMode ? { permissionMode: options.permissionMode } : {})
+    }
+  })
   if (task) keepTask(task)
   return task
 }
 
+// What a task's page may change, as the computer's editor does; left-out fields keep theirs.
+export async function updateTask(input: RpcParams<'tasks.update'>): Promise<Task | null> {
+  const task = await call('tasks.update', input)
+  if (task) keepTask(task)
+  return task
+}
+
+export async function redoTask(id: string, reason?: string): Promise<Task | null> {
+  const task = await call('tasks.redo', { id, ...(reason ? { reason } : {}) })
+  if (task) keepTask(task)
+  return task
+}
+
+export async function reopenTask(id: string): Promise<Task | null> {
+  const task = await call('tasks.reopen', { id })
+  if (task) keepTask(task)
+  return task
+}
+
+export async function submitTask(id: string): Promise<Task | null> {
+  const task = await call('tasks.submit', { id })
+  if (task) keepTask(task)
+  return task
+}
+
+// The task's chat goes on with another agent, handed what was said and the note.
+export async function handOffTask(id: string, options: {
+  agent: AgentKind; note: string; permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null
+}): Promise<Task | null> {
+  const task = await call('tasks.handoff', {
+    id, agent: options.agent, note: options.note, allowBypass: true, permissionMode: options.permissionMode,
+    model: options.model ?? null, effort: options.effort ?? null, ...(options.modelProvider !== undefined ? { modelProvider: options.modelProvider } : {})
+  })
+  if (task) keepTask(task)
+  return task
+}
+
+// What the agent changed in each of the task's worktrees, read on every call.
+export async function taskChanges(id: string): Promise<RepoChanges[] | null> {
+  return call('tasks.changes', { id })
+}
+
+export async function deleteTask(id: string): Promise<boolean> {
+  const done = await call('tasks.delete', { id })
+  if (done) {
+    taskUpdates.deleted(id)
+    useSession.setState((state) => {
+      const { [id]: _gone, ...tasks } = state.tasks
+      return { tasks }
+    })
+  }
+  return done !== null
+}
+
 // allowBypass as from the computer: a task kept in that mode was set so there.
-export async function startTask(task: Task, mode: ChatPermissionMode): Promise<Task | null> {
-  const started = await call('tasks.start', { id: task.id, allowBypass: true, permissionMode: mode })
+export async function startTask(task: Task, mode?: ChatPermissionMode): Promise<Task | null> {
+  const started = await call('tasks.start', { id: task.id, allowBypass: true, ...(mode ? { permissionMode: mode } : {}) })
   if (started) keepTask(started)
   return started
 }
@@ -1604,8 +1786,8 @@ export async function finishTask(id: string): Promise<boolean> {
   return task !== null
 }
 
-export async function cancelTask(id: string): Promise<boolean> {
-  const task = await call('tasks.cancel', { id })
+export async function cancelTask(id: string, reason?: string): Promise<boolean> {
+  const task = await call('tasks.cancel', { id, ...(reason ? { reason } : {}) })
   if (task) keepTask(task)
   return task !== null
 }

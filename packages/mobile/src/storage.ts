@@ -39,8 +39,18 @@ export const ConversationListSettings = z.object({
 export type ConversationListSettings = z.infer<typeof ConversationListSettings>
 export const DEFAULT_CONVERSATION_LIST: ConversationListSettings = ConversationListSettings.parse({})
 
+export const TaskListSettings = z.object({
+  status: z.enum(['all', 'pending', 'running', 'review', 'done', 'abandoned']).catch('all'),
+  project: z.string().nullable().catch(null),
+  assignee: z.string().nullable().catch(null),
+  sort: z.enum(['updated', 'created', 'title']).catch('updated')
+})
+export type TaskListSettings = z.infer<typeof TaskListSettings>
+export const DEFAULT_TASK_LIST: TaskListSettings = TaskListSettings.parse({})
+
 const Settings = z.object({
   conversationLists: z.record(z.string(), ConversationListSettings.catch(DEFAULT_CONVERSATION_LIST)).optional().catch(undefined),
+  taskLists: z.record(z.string(), TaskListSettings.catch(DEFAULT_TASK_LIST)).optional().catch(undefined),
   lock: z.boolean().catch(false),
   backgroundConnection: z.boolean().catch(false),
   conversationAlerts: z.boolean().catch(false),

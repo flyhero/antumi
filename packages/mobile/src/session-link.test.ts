@@ -81,6 +81,7 @@ vi.mock('./android-connection', () => ({
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 vi.mock('./storage', () => ({
   DEFAULT_CONVERSATION_LIST: { view: 'status', sort: 'recent', folded: [] },
+  DEFAULT_TASK_LIST: { status: 'all', sort: 'updated', project: null, assignee: null },
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {})
@@ -160,6 +161,33 @@ it('keeps the phone project view and folded paths separate for each paired compu
     [otherKey]: { view: 'status', sort: 'recent', folded: [] }
   })
   expect(saveSettings).toHaveBeenLastCalledWith(session.useSession.getState().settings)
+})
+
+it('keeps task filters separate for each paired computer', async () => {
+  session.useSession.setState({ current: computer.key })
+  await session.setTaskList({ status: 'review', project: '/app' })
+  session.useSession.setState({ current: otherKey })
+  await session.setTaskList({ sort: 'title' })
+  expect(session.useSession.getState().settings.taskLists).toEqual({
+    [computer.key]: { status: 'review', sort: 'updated', project: '/app', assignee: null },
+    [otherKey]: { status: 'all', sort: 'title', project: null, assignee: null }
+  })
+  expect(saveSettings).toHaveBeenLastCalledWith(session.useSession.getState().settings)
+})
+
+it('sends the task’s launch mode and automatic start with creation', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+  const phone = link()
+  phone.connection.welcome.access = 'operate'
+  phone.connection.welcome.features.push('mobile-task-management')
+  transport.mockResolvedValueOnce(phone.connection)
+  await session.connect(computer.key)
+  await session.createTask({ title: 'Build', details: '', repos: ['/app'], agent: 'claude', permissionMode: 'ask', dependsOn: ['first'], autoRun: true })
+  expect(phone.call).toHaveBeenCalledWith('tasks.create', expect.objectContaining({
+    title: 'Build', repos: ['/app'], agent: 'claude', dependsOn: ['first'], autoRun: true,
+    launch: expect.objectContaining({ permissionMode: 'ask' })
+  }))
 })
 
 it('probes an open link on iOS when the app comes back', async () => {

@@ -85,7 +85,7 @@ describe('the phone allowlist', () => {
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.changed')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.deleted')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(true)
-    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch'] as const) {
+    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch', 'modelProviders.refreshQuota'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
   })

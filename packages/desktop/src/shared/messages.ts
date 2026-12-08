@@ -4486,6 +4486,10 @@ export const MESSAGES = {
     "zh": "重命名",
     "en": "Rename"
   },
+  "ConversationActions.copyConversationId": {
+    "zh": "复制会话 id",
+    "en": "Copy conversation ID"
+  },
   "ConversationActions.newWithSameConfiguration": {
     "zh": "沿用配置开新会话",
     "en": "New conversation with same settings"
@@ -14085,6 +14089,11 @@ export const MESSAGES = {
   "ModelProviderSettings.unverifiedHint": { "zh": "「未验证」的预设按各家文档填好，还没在 Antumi 里用真 Key 实测过。", "en": "Unverified presets follow each vendor's docs and have not been tried with a real key in Antumi yet." },
   "ModelProviderSettings.newApiMonitor": { "zh": "监控 New API 额度", "en": "Monitor New API quota" },
   "ModelProviderSettings.newApiThreshold": { "zh": "低额度阈值（站点额度单位）", "en": "Low quota threshold (site quota units)" },
+  "ModelProviderSettings.refreshQuota": { "zh": "刷新额度", "en": "Refresh quota" },
+  "ModelProviderSettings.refreshingQuota": { "zh": "刷新中…", "en": "Refreshing…" },
+  "ModelProviderSettings.refreshQuotaTitle": { "zh": "立即刷新 New API 额度", "en": "Refresh New API quota now" },
+  "ModelProviderSettings.refreshQuotaAria": { "zh": "刷新 {value1} 的 New API 额度", "en": "Refresh New API quota for {value1}" },
+  "ModelProviderSettings.refreshingQuotaAria": { "zh": "正在刷新 {value1} 的 New API 额度", "en": "Refreshing New API quota for {value1}" },
   "ModelProviderSettings.keyHint": { "zh": "只存在本机的 Antumi 里，不进 Agent 的配置、命令行和日志。", "en": "Kept only in Antumi on this machine, never in an agent's configuration, command line or logs." },
   "ModelProviderSettings.smallJobs": { "zh": "标题、翻译、提交说明", "en": "Titles, translations and commit messages" },
   "ModelProviderSettings.smallJobsProvider": { "zh": "用服务商的小模型", "en": "On the provider's small model" },

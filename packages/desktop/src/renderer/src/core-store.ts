@@ -305,6 +305,8 @@ export type CoreState = {
   mcpServers: McpServer[]
   // The user's model providers (Settings → 服务商), on a core that keeps them.
   modelProviders: ModelProvider[]
+  // Model provider ids currently running an on-demand New API quota refresh.
+  refreshingProviderQuotas: string[]
   login: LoginState | null
 }
 
@@ -423,6 +425,7 @@ export const useCore = create<CoreState>()(() => ({
   skillRepos: [],
   mcpServers: [],
   modelProviders: [],
+  refreshingProviderQuotas: [],
   login: null
 }))
 
@@ -2089,6 +2092,17 @@ export function providerAlertsStillRelevant(alerts: QuotaAlert[], providers: rea
   const kept = alerts.filter(({ target }) =>
     target.kind === 'provider' && providers.some((provider) => provider.id === target.id && provider.newApiThreshold != null))
   return kept.length === alerts.length ? alerts : kept
+}
+
+// Re-reads one monitored provider's New API quota now; the reading itself arrives with modelProviders.changed.
+export async function refreshModelProviderQuota(id: string): Promise<void> {
+  if (useCore.getState().refreshingProviderQuotas.includes(id)) return
+  useCore.setState((s) => ({ refreshingProviderQuotas: [...s.refreshingProviderQuotas, id] }))
+  try {
+    await perform((rpc) => rpc.call('modelProviders.refreshQuota', { id }))
+  } finally {
+    useCore.setState((s) => ({ refreshingProviderQuotas: s.refreshingProviderQuotas.filter((entry) => entry !== id) }))
+  }
 }
 
 // Runs an RPC action and turns a rejection into a visible, localized message.

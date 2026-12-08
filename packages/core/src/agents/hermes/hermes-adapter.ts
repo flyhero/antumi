@@ -3,6 +3,8 @@ import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { hermesDialect } from './hermes-dialect'
 import { detectHermes, hermesCatalog, hermesHome, prepareHermesHistory, requireHermes } from './hermes-cli'
+import { prepareHermesHome } from './hermes-home'
+import { hermesProviderEnv, hermesProviderModels } from './hermes-provider'
 
 export const hermes: AgentAdapter = {
   kind: 'hermes',
@@ -14,7 +16,8 @@ export const hermes: AgentAdapter = {
     ]
   },
   createDriver: (stageId, options) => new AcpDriver(hermesDialect, stageId, options),
-  command: () => ({ command: 'hermes', args: ['acp'] }),
+  command: (launch) => ({ command: 'hermes', args: ['acp'], ...(launch.provider ? { env: hermesProviderEnv(launch.provider) } : {}) }),
+  providerModels: hermesProviderModels,
   permissionModes: Object.keys(hermesDialect.modes),
   fallbackMode: 'ask',
   // A session belongs to the folder it started in; its ACP fork takes a session whole (session/fork).
@@ -27,8 +30,18 @@ export const hermes: AgentAdapter = {
   detect: detectHermes,
   launch: {
     mcp: (server) => server,
+    // On a provider, the conversation gets a home of its own: its gateway inherits the provider
+    // Antumi starts it with, and the user's home and gateway stay as they are. That home already
+    // keeps its sessions out of the user's client, so isolated history needs nothing more.
     prepare: async (stage, _mcp, launch) => {
       const command = await requireHermes()
+      if (launch.provider) {
+        const { home } = await prepareHermesHome(stage, undefined, launch.provider)
+        // Without this Hermes finishes its source-update tail in this borrowing home and republishes
+        // the shared launcher with the private home's interpreter, breaking the user's `hermes` once
+        // the conversation goes. The runtimes it needs are shared, so the lazy installs are not.
+        return { command, env: { HERMES_HOME: home, HERMES_DISABLE_LAZY_INSTALLS: '1' } }
+      }
       return { command, ...(launch.isolatedHistory ? { env: await prepareHermesHistory(stage.sessionsRoot) } : {}) }
     },
     ready: async () => {}

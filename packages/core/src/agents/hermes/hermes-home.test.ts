@@ -1,0 +1,125 @@
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
+import type { ProviderModel, ProviderWire } from '@antumi/protocol'
+import type { ProviderLaunch } from '../../provider-launch'
+import { prepareHermesHome } from './hermes-home'
+
+const made: string[] = []
+const temp = async (): Promise<string> => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'antumi-hermes-home-'))
+  made.push(dir)
+  return dir
+}
+
+const models: ProviderModel[] = [{ id: 'deepseek-v4.1-flash', label: null, contextWindow: null, maxOutput: null, efforts: [] }]
+const provider = (baseUrl: string, wire: ProviderWire = 'openai-chat'): ProviderLaunch => ({
+  providerId: 'antumi-provider', endpoint: { wire, baseUrl, anthropic: null }, models,
+  defaultModel: 'deepseek-v4.1-flash', smallModel: 'deepseek-v4.1-flash', headers: {}, apiKey: 'sk-go'
+})
+
+afterEach(async () => {
+  await Promise.all(made.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+})
+
+describe('a conversation on an Antumi provider', () => {
+  it('gets a home of its own from the user’s, without the secrets Antumi sets at launch', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    await writeFile(path.join(user, 'config.yaml'), 'model:\n  default: user-model\ntelegram:\n  token: bot\ngateway:\n  multiplex_profiles: true\n')
+    await writeFile(path.join(user, '.env'), 'USER_KEY=1\nOPENAI_API_KEY=user\nHERMES_HOME=/elsewhere\nexport ANTHROPIC_BASE_URL=https://elsewhere\nTELEGRAM_BOT_TOKEN=bot\n')
+    await writeFile(path.join(user, 'SOUL.md'), 'soul')
+    await writeFile(path.join(user, 'auth.json'), '{}')
+    await mkdir(path.join(user, 'memories'))
+    await mkdir(path.join(user, 'skills'))
+    await mkdir(path.join(user, 'installs'))
+    await writeFile(path.join(user, 'models_dev_cache.json'), '{}')
+
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const { home } = await prepareHermesHome(stage, user)
+
+    expect(home).toBe(path.join(sessions, 'c1', 'hermes-home'))
+    const config = await readFile(path.join(home, 'config.yaml'), 'utf8')
+    expect(config).toContain('user-model')
+    expect(config).not.toContain('telegram')
+    expect(config).not.toContain('multiplex_profiles')
+    expect(await readFile(path.join(home, '.env'), 'utf8')).toBe('USER_KEY=1\n')
+    expect(await readFile(path.join(home, 'SOUL.md'), 'utf8')).toBe('soul')
+    expect(Number((await stat(path.join(home, '.env'))).mode & 0o777)).toBe(0o600)
+    expect((await lstat(path.join(home, 'memories'))).isSymbolicLink()).toBe(true)
+    expect((await lstat(path.join(home, 'skills'))).isSymbolicLink()).toBe(true)
+    // Runtimes and model catalogs are borrowed, not copied: reinstalling or refetching them per
+    // conversation would cost gigabytes and about a minute.
+    expect((await lstat(path.join(home, 'installs'))).isSymbolicLink()).toBe(true)
+    expect((await lstat(path.join(home, 'models_dev_cache.json'))).isSymbolicLink()).toBe(true)
+  })
+
+  it('is refreshed in place when the conversation starts again', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    await mkdir(path.join(user, 'memories'))
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    await prepareHermesHome(stage, user)
+    await writeFile(path.join(user, 'config.yaml'), 'model:\n  default: changed\n')
+    const { home } = await prepareHermesHome(stage, user)
+    expect(await readFile(path.join(home, 'config.yaml'), 'utf8')).toContain('changed')
+    expect(await readFile(path.join(home, 'config.yaml'), 'utf8')).not.toContain('user-model')
+  })
+
+  it('names the provider Antumi chose over the user’s own config', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    await writeFile(path.join(user, 'config.yaml'), [
+      'model:',
+      '  provider: openai-api',
+      '  default: user-model',
+      '  base_url: https://elsewhere.example/v1',
+      '  api_key: sk-user',
+      '  api_mode: codex_responses',
+      '  aliases:',
+      '    local: local/model',
+      'telegram:',
+      '  token: bot'
+    ].join('\n') + '\n')
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const { home } = await prepareHermesHome(stage, user, provider('https://opencode.ai/zen/go/v1'))
+
+    const parsed = parseYaml(await readFile(path.join(home, 'config.yaml'), 'utf8'))
+    expect(parsed).toMatchObject({
+      model: {
+        provider: 'opencode-go',
+        default: 'deepseek-v4.1-flash',
+        aliases: { local: 'local/model' }
+      }
+    })
+    expect(parsed).not.toHaveProperty('model.base_url')
+    expect(parsed).not.toHaveProperty('model.api_key')
+    expect(parsed).not.toHaveProperty('model.api_mode')
+    expect(parsed).not.toHaveProperty('telegram')
+  })
+
+  it('writes a config naming the provider for a user who has none', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const { home } = await prepareHermesHome(stage, user, provider('https://opencode.ai/zen/go/v1'))
+
+    expect(parseYaml(await readFile(path.join(home, 'config.yaml'), 'utf8'))).toMatchObject({
+      model: { provider: 'opencode-go', default: 'deepseek-v4.1-flash' }
+    })
+  })
+
+  it('asks for chat completions on a plain OpenAI Chat endpoint', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    await writeFile(path.join(user, 'config.yaml'), 'model:\n  provider: openai-api\n  default: user-model\n')
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const { home } = await prepareHermesHome(stage, user, provider('https://open.bigmodel.cn/api/coding/paas/v4'))
+
+    expect(parseYaml(await readFile(path.join(home, 'config.yaml'), 'utf8'))).toMatchObject({
+      model: { provider: 'openai-api', default: 'deepseek-v4.1-flash', api_mode: 'chat_completions' }
+    })
+  })
+})

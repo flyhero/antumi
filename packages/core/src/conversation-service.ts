@@ -2524,7 +2524,10 @@ export class ConversationService {
     const restartModes: readonly string[] = adapter.restartForModes?.(stage.backend) ?? []
     if (!allowBypass && permissionMode === 'bypass' && restartModes.includes('bypass')) permissionMode = fallbackMode ?? 'ask'
     if (fallbackMode && (!permissionMode || !permissionModes.includes(permissionMode))) permissionMode = fallbackMode
-    const onProvider = stage.route ? providerModels?.(stage.route) ?? [] : undefined
+    const onProvider = stage.route ? providerModels?.({
+      providerId: stage.route.providerId, models: stage.route.models, defaultModel: stage.route.defaultModel,
+      endpoint: { wire: stage.route.wire, baseUrl: stage.route.baseUrl }
+    }) ?? [] : undefined
     const remembered = this.rememberedOnProvider(chosen[stage.agent], onProvider, adapter)
     // Auto only where the model on this route takes it (a run nobody watches chose it by the
     // agent's own catalog, not knowing the route): the next mode such a run would take instead.
@@ -2827,7 +2830,8 @@ export class ConversationService {
   chatCatalog(agent: AgentKind, providerId?: string, refresh = false): Promise<ChatCatalog | null> {
     if (providerId !== undefined) {
       const provider = this.providers?.get(providerId)
-      const offered = provider && providerEndpoint(provider, agent) ? adapterOf(agent).providerModels?.({ ...provider, providerId }) : undefined
+      const endpoint = provider ? providerEndpoint(provider, agent) : null
+      const offered = provider && endpoint ? adapterOf(agent).providerModels?.({ ...provider, providerId, endpoint }) : undefined
       if (!provider || !offered) return Promise.resolve(null)
       if (adapterOf(agent).providerCatalog) return this.ownLevelsOnProvider(agent, provider, offered)
       const known = offered.some((model) => model.efforts.length === 0) ? this.knownEfforts(agent) : null
@@ -4044,6 +4048,7 @@ export class ConversationService {
       await rm(this.previewRoot(id).path, { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })
       await rm(path.join(directory, 'antigravity-provider'), { recursive: true, force: true })
+      await rm(path.join(directory, 'hermes-home'), { recursive: true, force: true })
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove
       // their parent; a Windows sweep cannot tell that this known process has finished.

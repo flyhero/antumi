@@ -1,0 +1,129 @@
+import { chmod, copyFile, readFile, rename, stat, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV, type ProviderLaunch } from '../../provider-launch'
+import { privateDir } from '../../stage-launch'
+import type { AgentStage } from '../agent-adapter'
+import { hermesProviderConfig } from './hermes-provider'
+
+// Hermes 0.23's `acp` is a viewer over a gateway that owns the agent, and the gateway reads the
+// profile's own home. A home private to this conversation gives it a gateway of its own, which
+// inherits the provider Antumi starts it with; the user's home and gateway stay untouched.
+const HOME = 'hermes-home'
+
+// The user's files the private home carries: what the gateway reads at start, and the identity
+// (SOUL, memories) and skills/plugins that make it run as the user's Hermes.
+const FILES = [
+  ['config.yaml', 0o600],
+  ['.env', 0o600],
+  ['SOUL.md', 0o600],
+  ['AGENTS.md', 0o600],
+  ['auth.json', 0o600]
+] as const
+// The identity and skills, plus the runtimes Hermes installs under its root: a private home that
+// copied those would reinstall gigabytes (Python environments, browser, Node) per conversation.
+const DIRS = ['installs', 'bin', 'tools', 'node', 'bootstrap-cache', 'plugin-update-checks', 'memories', 'skills', 'plugins', 'hooks', 'optional-mcps'] as const
+// Model catalogs and the skill snapshot: without them Hermes fetches models.dev on every
+// conversation's first handshake, which takes about a minute on a cold network.
+const LINKS = [
+  'models_dev_cache.json', 'models_dev_cache.etag', 'provider_models_cache.json',
+  'provider_models_cache.json.lock', 'models.json', '.skills_prompt_snapshot.json'
+] as const
+
+// Hermes loads the home's .env over the process environment, so the names Antumi sets at launch
+// (and the flags that would move the process out of its home) must be left out of the copy.
+const INJECTED = new Set([
+  PROVIDER_MARK_ENV, PROVIDER_KEY_ENV,
+  'OPENAI_API_KEY', 'OPENAI_BASE_URL',
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+  'OPENCODE_GO_API_KEY', 'OPENCODE_GO_BASE_URL',
+  'OPENCODE_ZEN_API_KEY', 'OPENCODE_ZEN_BASE_URL',
+  'GOOGLE_API_KEY', 'GEMINI_API_KEY', 'GEMINI_BASE_URL',
+  'HERMES_INFERENCE_PROVIDER', 'HERMES_INFERENCE_MODEL', 'HERMES_MODEL',
+  'HERMES_HOME', 'HERMES_PROFILE', 'HERMES_CONFIG', 'HERMES_ENV'
+])
+
+// A second gateway on the same bot token fights the user's own; the private home runs none.
+const CHANNELS = new Set([
+  'telegram', 'discord', 'slack', 'whatsapp', 'whatsapp_cloud', 'weixin', 'wechat',
+  'matrix', 'mattermost', 'homeassistant', 'api_server', 'signal', 'line', 'messenger',
+  'teams', 'qqbot', 'platforms', 'gateway'
+])
+const CHANNEL_ENV = /^(TELEGRAM|DISCORD|SLACK|WEIXIN|WECHAT|MATRIX|MATTERMOST|HOMEASSISTANT|API_SERVER|WHATSAPP|SIGNAL|LINE|MESSENGER|TEAMS|QQ|GATEWAY|RELAY)_/
+
+const withoutInjected = (text: string): string => text.split(/\r?\n/).filter((line) => {
+  const name = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1]
+  return name === undefined || (!INJECTED.has(name) && !CHANNEL_ENV.test(name))
+}).join('\n')
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+// Hermes gives its config's provider priority over the environment, so on an Antumi provider the
+// copy names that provider, its default model and (for a plain OpenAI Chat endpoint) the wire it
+// speaks; the key and address stay in the environment.
+const hermesConfig = (text: string, provider?: ProviderLaunch): string => {
+  let config: unknown
+  try {
+    config = parseYaml(text)
+  } catch {
+    return text
+  }
+  if (config === null && provider) config = {}
+  if (!isRecord(config)) return text
+  const kept = Object.fromEntries(Object.entries(config).filter(([key]) => !CHANNELS.has(key)))
+  if (!provider) return stringifyYaml(kept)
+  const { provider: id, model: defaultModel, apiMode } = hermesProviderConfig(provider)
+  const model = isRecord(kept.model) ? kept.model : typeof kept.model === 'string' ? { default: kept.model } : {}
+  // The user's own endpoint and key would outrank the provider Antumi starts it with.
+  delete model.base_url
+  delete model.api_key
+  delete model.api_mode
+  model.provider = id
+  model.default = defaultModel
+  if (apiMode) model.api_mode = apiMode
+  return stringifyYaml({ ...kept, model })
+}
+
+const exists = async (file: string): Promise<boolean> => stat(file).then(() => true, () => false)
+
+// A gateway may read while the next stage refreshes its config; never let it see half a file.
+async function replacePrivateFile(file: string, text: string, mode: number): Promise<void> {
+  const temp = `${file}.${process.pid}.tmp`
+  await writeFile(temp, text, { mode })
+  await chmod(temp, mode)
+  await rename(temp, file)
+}
+
+// The conversation's private home, made from the user's the first time and refreshed from their
+// config and secrets each start: Hermes persists model changes into the copy, never their file.
+export async function prepareHermesHome(stage: AgentStage, userHome = path.join(os.homedir(), '.hermes'), provider?: ProviderLaunch): Promise<{ home: string }> {
+  const home = path.join(stage.sessionsRoot, stage.conversationId, HOME)
+  await privateDir(home)
+  for (const [name, mode] of FILES) {
+    const text = await readFile(path.join(userHome, name), 'utf8').catch(() => null)
+    // A user who never configured Hermes has no config; the conversation still gets one naming
+    // the provider Antumi runs it on.
+    if (text === null && !(name === 'config.yaml' && provider)) continue
+    const body = name === '.env' ? withoutInjected(text ?? '') : name === 'config.yaml' ? hermesConfig(text ?? '', provider) : text ?? ''
+    await replacePrivateFile(path.join(home, name), body, mode)
+  }
+  for (const name of DIRS) {
+    const from = path.join(userHome, name)
+    if (!(await exists(from))) continue
+    await symlink(from, path.join(home, name), process.platform === 'win32' ? 'junction' : 'dir').catch((error: unknown) => {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error
+    })
+  }
+  for (const name of LINKS) {
+    const from = path.join(userHome, name)
+    if (!(await exists(from))) continue
+    // Windows may refuse a file symlink without developer mode; a copy keeps the cache usable.
+    await symlink(from, path.join(home, name), process.platform === 'win32' ? 'file' : undefined).catch(async (error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return
+      await copyFile(from, path.join(home, name))
+    })
+  }
+  return { home }
+}

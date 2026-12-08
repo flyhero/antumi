@@ -3,7 +3,7 @@ import type { AccountAuthCommand, AgentCommand, AgentMcpServer, McpServer } from
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
 import type { QuickAnswer } from '../model-metering'
-import type { ProviderLaunch } from '../provider-launch'
+import type { ProviderLaunch, ProviderModelsLaunch } from '../provider-launch'
 import type { TranscriptSource } from '../agent-transcripts'
 import type { Rejection } from '../rejection'
 
@@ -236,7 +236,7 @@ export interface AgentAdapter {
   mcpToolName?(tool: string): string
   // A model provider's models under the ids it takes them by, for an agent that can run on one
   // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
-  providerModels?(provider: Pick<ProviderLaunch, 'providerId' | 'models' | 'defaultModel'>): ChatModel[]
+  providerModels?(provider: ProviderModelsLaunch): ChatModel[]
   // For an agent that sets each model's reasoning levels itself on a model provider (ZCode's own
   // per-model levels), not as the provider lists them: the levels it reports for a provider's model
   // are the ones offered, and this reads them without a chat. Anything it writes goes in the

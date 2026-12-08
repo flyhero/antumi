@@ -5,7 +5,7 @@ import { useReducedMotion } from 'react-native-reanimated'
 import type { AgentCall } from '@antumi/protocol'
 import { Sheet } from '../components/sheet'
 import { Markdown } from '../components/markdown'
-import { AgentAvatar, Button, EmptyState, IconButton, Muted, Screen, tap } from '../components/ui'
+import { Button, EmptyState, IconButton, Muted, ProfileAvatar, Screen, tap } from '../components/ui'
 import { strings, t } from '../i18n'
 import { pop } from '../navigation'
 import { openAgentCall, useSession, watchAgentCalls } from '../session'
@@ -38,7 +38,7 @@ function DelegationRow({ call, online, reducedMotion }: { call: AgentCall; onlin
       disabled={opening || (!online && !starting)}
       onPress={() => { tap(); if (starting) setDetails(true); else void open() }}
       style={({ pressed }) => [styles.member, { backgroundColor: pressed ? theme.raised : 'transparent' }]}>
-      <AgentAvatar agent={call.profile.agent} size={32} />
+      <ProfileAvatar profile={call.profile} size={32} />
       <View style={styles.content}>
         <View style={styles.head}>
           <Text style={[type.secondary, styles.name, { color: theme.text }]} numberOfLines={2}>{call.profile.name}</Text>

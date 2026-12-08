@@ -467,7 +467,7 @@ export function ChatScreen({ id }: { id: string }) {
           ListEmptyComponent={chat ? <View style={styles.flipped}><EmptyState icon={MessageSquare} title={t('noMessages')} /></View> : undefined}
           renderItem={({ item: row }) => (
             <View style={styles.rowGap}>
-              {row.kind === 'turn' ? <TurnHead agent={conversation.agent} />
+              {row.kind === 'turn' ? <TurnHead agent={conversation.agent} profile={conversation.profile} />
                 : row.kind === 'tools' ? <ToolGroup tools={row.tools} />
                 : row.kind === 'working' ? <WorkingLine doing={conversation.chat?.doing?.title ?? null} />
                 : <ItemView item={row.item} conversation={conversation} />}

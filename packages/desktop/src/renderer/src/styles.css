@@ -546,7 +546,7 @@ body.stacked-panel-resizing * {
 
 /* A tab an agent runs a command in: its icon before the command, and once it ends, a mark. */
 .terminal-tab-agent { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 4px; vertical-align: 1px; }
-.terminal-tab-agent svg { width: 12px; height: 12px; }
+.terminal-tab-agent svg, .terminal-tab-agent .agent-avatar { width: 12px; height: 12px; }
 .terminal-tab-exit { margin-right: 4px; color: var(--status-done); font-size: 11px; }
 .terminal-tab-exit[data-failed] { color: var(--danger); font-family: var(--mono); }
 /* Beside an agent's terminal run in the chat, on its header's line: the way to the tab it opened.
@@ -5797,7 +5797,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .session-import-folder input, .session-import-row > input[type='checkbox'], .session-import-list-actions > input[type='checkbox'] { accent-color: var(--accent); }
 .session-import-row { gap: 8px; padding: 8px 0 8px 24px; }
 .session-import-agent { display: inline-flex; flex-shrink: 0; }
-.session-import-agent .agent-mark { width: 14px; height: 14px; }
+.session-import-agent .agent-mark, .session-import-agent .agent-avatar { width: 14px; height: 14px; }
 .session-import-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-import-time { flex-shrink: 0; font-size: 12px; white-space: nowrap; }
 .session-import-badge { flex-shrink: 0; padding: 0 6px; border-radius: var(--radius-xs); background: var(--fill-2); color: var(--text-muted); font-size: 11px; line-height: 18px; white-space: nowrap; }
@@ -8680,7 +8680,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A group chat's @ list: each member's agent mark, or an @ for everyone, before its name. */
 .discussion-mention-option { align-items: center; }
 .discussion-mention-mark { display: grid; place-items: center; flex-shrink: 0; width: 16px; height: 16px; font-size: 13px; font-weight: 600; color: var(--accent); }
-.discussion-mention-mark .agent-mark { width: 14px; height: 14px; }
+.discussion-mention-mark .agent-mark, .discussion-mention-mark .agent-avatar { width: 14px; height: 14px; }
 
 /* Windows uses the static working border to avoid repainting a full-width mask each frame. */
 .chat-input-card[data-working] { border-color: color-mix(in srgb, var(--status-running) 45%, var(--border)); }
@@ -9774,7 +9774,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   background: var(--accent-bg);
   color: var(--accent);
 }
-.chat-turn-head-icon svg { width: 1.17em; height: 1.17em; }
+.chat-turn-head-icon svg, .chat-turn-head-icon .agent-avatar { width: 1.17em; height: 1.17em; }
 /* While its turn runs, a ring of light turns around the agent's icon; waiting on the user, it
    holds still in the request's colour. */
 @property --chat-halo { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
@@ -10189,7 +10189,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .browser-tab [role='tab'] { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 2px 0 8px; border: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
 .browser-tab-close { flex-shrink: 0; }
 .browser-tab-icon { display: inline-flex; flex-shrink: 0; color: var(--text-3); }
-.browser-tab-icon svg { width: 14px; height: 14px; }
+.browser-tab-icon svg, .browser-tab-icon .agent-avatar { width: 14px; height: 14px; }
 /* An agent's logo in its own colours, as in the conversation list; one drawn in the text's colour is not greyed like the globe. */
 .browser-tab-icon:has(.agent-mark) { color: var(--text); }
 .browser-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -11303,7 +11303,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .request-popup-label svg { width: 16px; height: 16px; }
 .request-popup-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .request-popup-agent { flex-shrink: 0; display: grid; place-items: center; color: var(--text-3); }
-.request-popup-agent .agent-mark { width: 16px; height: 16px; }
+.request-popup-agent .agent-mark, .request-popup-agent .agent-avatar { width: 16px; height: 16px; }
 .request-popup-spacer { flex: 1; }
 .request-popup-pager { display: flex; flex-shrink: 0; align-items: center; gap: 4px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .request-popup-step,
@@ -11515,7 +11515,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .agent-requests { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
 .agent-requests-head { display: flex; align-items: center; gap: 6px; font-size: var(--chat-font-small); color: var(--text-muted); }
 .agent-requests-who, .agent-requests-tab { display: inline-flex; align-items: center; gap: 4px; }
-.agent-requests-who .agent-mark, .agent-requests-tab .agent-mark { width: 14px; height: 14px; }
+.agent-requests-who .agent-mark, .agent-requests-tab .agent-mark, .agent-requests-who .agent-avatar, .agent-requests-tab .agent-avatar { width: 14px; height: 14px; }
 .agent-requests-tabs { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius); background: var(--surface-muted); }
 .agent-requests-tab { height: 24px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; cursor: pointer; }
 .agent-requests-tab[aria-selected='true'] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
@@ -11701,7 +11701,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .squad-member-lines > li + li { border-top: 1px solid var(--border); }
 .squad-member-line { display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-width: 0; }
 .squad-member-icon { display: grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0; }
-.squad-member-icon svg { width: 18px; height: 18px; }
+.squad-member-icon svg, .squad-member-icon .agent-avatar { width: 18px; height: 18px; }
 .squad-member-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; }
 button.squad-member-main { cursor: pointer; }
 .squad-member-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
@@ -11747,7 +11747,7 @@ button.squad-member-main { cursor: pointer; }
 .squad-member:hover:not(:disabled) { background: var(--fill); }
 .squad-member:disabled { cursor: default; }
 .squad-member:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.squad-member > svg { width: 18px; height: 18px; }
+.squad-member > svg, .squad-member > .agent-avatar { width: 18px; height: 18px; }
 .squad-member[data-state='queued'] { opacity: 0.6; }
 .squad-member-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .squad-member-name .muted { font-size: 12px; }
@@ -11770,7 +11770,7 @@ button.squad-member-main { cursor: pointer; }
 .squad-work-row { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 10px 0 0; }
 .squad-work-row:hover, .squad-work[data-open] > .squad-work-row { background: var(--fill); }
 .squad-work-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 0 0 10px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.squad-work-toggle > svg { width: 14px; height: 14px; flex-shrink: 0; }
+.squad-work-toggle > svg, .squad-work-toggle > .agent-avatar { width: 14px; height: 14px; flex-shrink: 0; }
 .squad-work-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .squad-work-text .muted { margin-right: 6px; }
 .squad-work-status { display: inline-flex; align-items: center; gap: 6px; }

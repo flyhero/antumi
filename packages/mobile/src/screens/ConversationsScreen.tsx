@@ -11,7 +11,7 @@ import { DEFAULT_CONVERSATION_LIST } from '../storage'
 import { ChoiceList, Sheet } from '../components/sheet'
 import { QuotaStrip } from '../components/quota'
 import { UpdateBanner } from '../components/update-banner'
-import { AgentAvatar, Button, EmptyState, FloatingButton, IconButton, ListGroup, ListRow, SectionLabel, Screen, StatusPill, confirmTap, tap } from '../components/ui'
+import { AgentAvatar, Button, EmptyState, FloatingButton, IconButton, ListGroup, ListRow, ProfileAvatar, SectionLabel, Screen, StatusPill, confirmTap, tap } from '../components/ui'
 import { ago, locale, strings, t } from '../i18n'
 import { folderName, isCommandRequest, relativePath, where } from '../labels'
 import { pop, push } from '../navigation'
@@ -42,7 +42,7 @@ function WaitingCard({ conversation, snippet, onActions }: { conversation: Conve
   return (
     <Pressable onLongPress={onActions} onPress={() => { tap(); push({ name: 'chat', id: conversation.id }) }} style={({ pressed }) => [styles.waiting, { backgroundColor: theme.surface, borderColor: theme.border, opacity: pressed ? 0.85 : 1 }]}>
       <View style={styles.waitingHead}>
-        <AgentAvatar agent={conversation.agent} size={34} status="waiting" />
+        {conversation.profile ? <ProfileAvatar profile={conversation.profile} size={34} status="waiting" /> : <AgentAvatar agent={conversation.agent} size={34} status="waiting" />}
         <View style={styles.flex}>
           <Text style={[type.rowTitle, { color: theme.text }]} numberOfLines={1}>{conversation.title || t('untitled')}</Text>
           <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>{context} · {ago(conversation.updatedAt)}</Text>
@@ -232,7 +232,7 @@ export function ConversationsScreen() {
           <ListGroup title={t('running')}>
             {groups.running.map((conversation) => (
               <ConversationSwipe key={conversation.id} onActions={actionsFor(conversation)}>
-                <ListRow onLongPress={actionsFor(conversation)} leading={<AgentAvatar agent={conversation.agent} status="running" />} title={conversation.title || t('untitled')}
+                <ListRow onLongPress={actionsFor(conversation)} leading={conversation.profile ? <ProfileAvatar profile={conversation.profile} status="running" /> : <AgentAvatar agent={conversation.agent} status="running" />} title={conversation.title || t('untitled')}
                   subtitle={snippets?.get(conversation.id) ?? conversation.chat?.doing?.title ?? where(conversation)} subtitleLines={snippets?.has(conversation.id) ? 2 : 1}
                   subtitleTone={snippets?.has(conversation.id) ? 'muted' : 'running'} chevron={false} onPress={() => open(conversation)} />
               </ConversationSwipe>
@@ -243,7 +243,7 @@ export function ConversationsScreen() {
           <ListGroup title={t('recent')}>
             {groups.recent.slice(0, recentShown).map((conversation) => (
               <ConversationSwipe key={conversation.id} onActions={actionsFor(conversation)}>
-                <ListRow onLongPress={actionsFor(conversation)} leading={<AgentAvatar agent={conversation.agent} status={conversationCrashed(conversation) ? 'failed' : null} />} title={conversation.title || t('untitled')}
+                <ListRow onLongPress={actionsFor(conversation)} leading={conversation.profile ? <ProfileAvatar profile={conversation.profile} status={conversationCrashed(conversation) ? 'failed' : null} /> : <AgentAvatar agent={conversation.agent} status={conversationCrashed(conversation) ? 'failed' : null} />} title={conversation.title || t('untitled')}
                   subtitle={snippets?.get(conversation.id) ?? where(conversation)} subtitleLines={snippets?.has(conversation.id) ? 2 : 1} chevron={false} onPress={() => open(conversation)}
                   trailing={<Text style={[type.caption, { color: theme.text3 }]}>{ago(conversation.updatedAt)}</Text>} />
               </ConversationSwipe>

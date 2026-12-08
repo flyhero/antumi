@@ -7,7 +7,7 @@ import {
 import {
   CONTEXT_COMPACTED, agentDescriptor, agentResultCallIds, browserToolKind, commandExitCode, deliveredResults, diffCounts, formatTokens, isCommandTool, isPlanApproval, isPreviewTool, isSubagent,
   isTerminalRunTool, parseHandoffMessage, parseQuotes, shouldShowTurnPerformance, subagentBrief, terminalToolKind, toolDisplayStatus, toolRunStatus, withoutMessageNotes,
-  type AgentKind, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
+  type AgentKind, type AgentProfile, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
 } from '@antumi/protocol'
 import { readableNotice, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from '../chat-text'
 import { parseDiffLines } from '../diff-lines'
@@ -19,7 +19,7 @@ import { mono, radius, space, type, useTheme } from '../theme'
 import { AgentMark } from './agent-mark'
 import { ImageViewer } from './image-viewer'
 import { Markdown } from './markdown'
-import { Button, confirmTap } from './ui'
+import { Button, ProfileAvatar, confirmTap } from './ui'
 import { fileSizeLabel, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from '../uploaded-files'
 
 // The conversation's project folders, so paths in the chat read from there.
@@ -149,12 +149,12 @@ function DelegationResults({ item }: { item: Extract<ChatItem, { kind: 'user' }>
   )
 }
 
-export function TurnHead({ agent }: { agent: AgentKind }) {
+export function TurnHead({ agent, profile }: { agent: AgentKind; profile?: AgentProfile | null }) {
   const theme = useTheme()
   return (
     <View style={styles.turnHead}>
-      <View style={[styles.turnMark, { backgroundColor: theme.raised }]}><AgentMark agent={agent} size={13} color={theme.text} /></View>
-      <Text style={[type.caption, styles.turnName, { color: theme.textMuted }]}>{agentName(agent)}</Text>
+      {profile ? <ProfileAvatar profile={profile} size={22} /> : <View style={[styles.turnMark, { backgroundColor: theme.raised }]}><AgentMark agent={agent} size={13} color={theme.text} /></View>}
+      <Text style={[type.caption, styles.turnName, { color: theme.textMuted }]}>{profile?.name ?? agentName(agent)}</Text>
     </View>
   )
 }

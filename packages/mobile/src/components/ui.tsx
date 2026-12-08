@@ -2,9 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Image, Linking, Platform, Pressable, RefreshControl, StyleSheet, Text, View, type ImageSourcePropType, type StyleProp, type ViewStyle } from 'react-native'
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { SvgXml } from 'react-native-svg'
 import * as Haptics from 'expo-haptics'
 import { ChevronDown, ChevronLeft, ChevronRight, CloudOff, type LucideIcon } from 'lucide-react-native'
-import type { AgentKind } from '@antumi/protocol'
+import { agentAvatarSvg, type AgentKind, type AgentProfileAvatar } from '@antumi/protocol'
 import { ago, t } from '../i18n'
 import { push } from '../navigation'
 import { computerOf, connect, dismissNotice, useSession } from '../session'
@@ -297,6 +298,28 @@ export function AgentAvatar({ agent, size = 40, status = null }: { agent: AgentK
       {badge ? <View style={[styles.badge, { backgroundColor: badge, borderColor: theme.surface }]} /> : null}
     </View>
   )
+}
+
+// A saved agent's own face, drawn from its profile and transparent, so it stands without a disc.
+export function MascotAvatar({ id, avatar, size = 40, status = null }: { id: string; avatar?: AgentProfileAvatar; size?: number; status?: AvatarStatus }) {
+  const theme = useTheme()
+  const badge = status === 'waiting' ? theme.waiting : status === 'running' ? theme.running : status === 'failed' ? theme.danger : null
+  return (
+    <View style={{ width: size, height: size }}>
+      <SvgXml xml={agentAvatarSvg(id, avatar)} width={size} height={size} />
+      {badge ? <View style={[styles.badge, { backgroundColor: badge, borderColor: theme.surface }]} /> : null}
+    </View>
+  )
+}
+
+export function useSavedAgentProfile(id: string | undefined) {
+  return useSession((s) => (id ? s.agents?.find((each) => each.id === id) ?? null : null))
+}
+
+// A saved agent's face; one called as it is has no face of its own and keeps its agent's mark.
+export function ProfileAvatar({ profile, size = 40, status = null }: { profile: { id: string; agent: AgentKind; avatar?: AgentProfileAvatar }; size?: number; status?: AvatarStatus }) {
+  const saved = useSavedAgentProfile(profile.id)
+  return saved ? <MascotAvatar id={profile.id} avatar={saved.avatar} size={size} status={status} /> : <AgentAvatar agent={profile.agent} size={size} status={status} />
 }
 
 export function StatusPill({ label, tone }: { label: string; tone: 'waiting' | 'running' | 'success' | 'neutral' }) {

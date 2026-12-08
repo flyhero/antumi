@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Text } from 'react-native'
 import { Bot, MessageSquare } from 'lucide-react-native'
 import { conversationAsking, conversationWaiting, conversationWorking, type AgentWork, type Conversation } from '@antumi/protocol'
-import { AgentAvatar, EmptyState, ListGroup, ListRow, Muted, Screen, type AvatarStatus } from '../components/ui'
+import { EmptyState, ListGroup, ListRow, Muted, ProfileAvatar, Screen, type AvatarStatus } from '../components/ui'
 import { handedOutKey, handedOutTarget, workEmpty, workGroups, workHandedOutText, workHandedOutWaits, workRunText, workRunWaits } from '../agent-work'
 import { homeOf, listedAgents } from '../handed-out'
 import { ago, strings, t } from '../i18n'
@@ -28,7 +28,7 @@ export function AgentsScreen() {
       {agents === null ? <Muted>{t('loadingAgents')}</Muted> : listed.length === 0 ? <EmptyState icon={Bot} title={t('noSavedAgents')} /> : (
         <ListGroup>
           {listed.map((profile) => (
-            <ListRow key={profile.id} leading={<AgentAvatar agent={profile.agent} status={statusOf(homeOf(profile, conversations))} />}
+            <ListRow key={profile.id} leading={<ProfileAvatar profile={profile} status={statusOf(homeOf(profile, conversations))} />}
               title={profile.name} subtitle={profile.description?.trim() || agentName(profile.agent)} onPress={() => push({ name: 'agent', id: profile.id })} />
           ))}
         </ListGroup>
@@ -62,9 +62,9 @@ export function AgentScreen({ id }: { id: string }) {
   return (
     <Screen title={profile.name} subtitle={agentName(profile.agent)} onBack={() => pop()} onRefresh={online ? async () => { await refresh(); await load() } : undefined}>
       <ListGroup title={t('agentHome')}>
-        {home ? <ListRow leading={<AgentAvatar agent={home.agent} status={statusOf(home)} />} title={home.title || profile.name}
+        {home ? <ListRow leading={<ProfileAvatar profile={profile} status={statusOf(home)} />} title={home.title || profile.name}
           subtitle={home.chat?.doing?.title ?? null} subtitleTone="running" onPress={() => push({ name: 'chat', id: home.id })} />
-          : profile.homeConversationId && canOperate() && online ? <ListRow leading={<AgentAvatar agent={profile.agent} />} title={profile.name} onPress={() => void openAgentHome(profile.id)} />
+          : profile.homeConversationId && canOperate() && online ? <ListRow leading={<ProfileAvatar profile={profile} />} title={profile.name} onPress={() => void openAgentHome(profile.id)} />
           : <ListRow leading={<MessageSquare size={20} color={theme.textMuted} />} title={t('agentHomeMissing')} />}
       </ListGroup>
       {work === null ? <Muted>{t('agentWorkUnavailable')}</Muted> : !groups || !work ? null : workEmpty(work) ? <Muted>{t('agentWorkEmpty')}</Muted> : <>

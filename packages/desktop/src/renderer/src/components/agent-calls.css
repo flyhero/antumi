@@ -50,7 +50,7 @@
 /* Results back: a row as a call's is, each agent by its mark and its state in its colour after the
    word; opened, a section each under the row's text, as a subagent's result reads. */
 .delegation-delivery-agent { display: inline-flex; align-items: center; gap: 4px; }
-.delegation-delivery-agent > svg { width: 14px; height: 14px; flex-shrink: 0; }
+.delegation-delivery-agent > svg, .delegation-delivery-agent > .agent-avatar { width: 14px; height: 14px; flex-shrink: 0; }
 .delegation-delivery-state[data-state='completed'] { color: var(--status-done); }
 .delegation-delivery-state[data-state='failed'] { color: var(--danger); }
 .delegation-delivery-body { display: flex; flex-direction: column; gap: 12px; margin: 2px 0 8px 22px; animation: chat-entry-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both; }

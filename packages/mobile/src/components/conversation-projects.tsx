@@ -7,7 +7,7 @@ import { ago, t } from '../i18n'
 import { where } from '../labels'
 import { space, type, useTheme } from '../theme'
 import { ConversationSwipe } from './conversation-swipe'
-import { AgentAvatar, ListRow, tap } from './ui'
+import { AgentAvatar, ListRow, ProfileAvatar, tap } from './ui'
 
 const PAGE_SIZE = 50
 
@@ -51,7 +51,7 @@ export function ProjectConversations({ group, color, duplicateName, folded, sear
         const subtitle = waiting ? conversation.chat?.request?.title ?? t('waitingShort') : failed ? t('noticeCrashed') : running ? conversation.chat?.doing?.title ?? t('working') : where(conversation)
         const snippet = snippets?.get(conversation.id)
         return <ConversationSwipe key={conversation.id} onActions={actionsFor(conversation)}>
-          <ListRow leading={<AgentAvatar agent={conversation.agent} size={32} status={waiting ? 'waiting' : failed ? 'failed' : running ? 'running' : null} />}
+          <ListRow leading={conversation.profile ? <ProfileAvatar profile={conversation.profile} size={32} status={waiting ? 'waiting' : failed ? 'failed' : running ? 'running' : null} /> : <AgentAvatar agent={conversation.agent} size={32} status={waiting ? 'waiting' : failed ? 'failed' : running ? 'running' : null} />}
             title={conversation.title || t('untitled')} subtitle={snippet ?? subtitle} subtitleLines={snippet ? 2 : 1}
             subtitleTone={snippet ? 'muted' : waiting ? 'waiting' : failed ? 'danger' : running ? 'running' : 'muted'}
             trailing={<Text style={[type.caption, { color: theme.text3 }]}>{ago(sort === 'created' ? conversation.createdAt : conversation.updatedAt)}</Text>}

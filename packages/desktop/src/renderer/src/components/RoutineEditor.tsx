@@ -99,7 +99,11 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   const [projectPaths, setProjectPaths] = useState<string[]>(baseline?.target.projectPaths ?? [])
   const [model, setModel] = useState<string | null>(bare?.model ?? null)
   const [effort, setEffort] = useState<string | null>(bare?.effort ?? null)
-  const [modelProvider, setModelProvider] = useState<string | null>(bare?.modelProvider ?? (agent !== 'auto' ? usePreferences.getState().defaultProviders[agent] : null) ?? null)
+  // A new routine starts on this device's default provider. A saved one, or a copy of it, keeps
+  // what it was saved with, where none means the agent's own configuration.
+  const [modelProvider, setModelProvider] = useState<string | null>(
+    baseline === null && agent !== 'auto' ? usePreferences.getState().defaultProviders[agent] ?? null : bare?.modelProvider ?? null
+  )
   const catalog = useProviderCatalog(profileId || agent === 'auto' ? null : agent, modelProvider)
   const given = baseline?.schedule ?? template?.schedule
   const [kind, setKind] = useState<Kind>(given?.kind ?? 'daily')

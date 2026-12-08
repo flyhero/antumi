@@ -2,9 +2,11 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { createRpcClient, Routine, type RpcConnection } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, createRpcClient, Routine, type RpcConnection } from '@antumi/protocol'
 import { routineCopySeed } from '../configuration-copy'
 import { useCore } from '../core-store'
+import { usePreferences } from '../preferences'
+import { ROUTINE_TEMPLATES } from '../routine-templates'
 import { RoutineEditor } from './RoutineEditor'
 
 const captured = vi.hoisted(() => ({ nodes: [] as { type: unknown; props: Record<string, unknown> }[] }))
@@ -59,7 +61,7 @@ let sent: Array<{ id: number; method: string; params: unknown }> = []
 function connect() {
   sent = []
   const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
-  const rpc: RpcConnection = { ...client, features: ['routines', 'routine-cron', 'routine-conversation-mode'], close: () => {}, closed: new Promise(() => {}) }
+  const rpc: RpcConnection = { ...client, features: ['routines', 'routine-cron', 'routine-conversation-mode', 'provider-selection-v2'], close: () => {}, closed: new Promise(() => {}) }
   useCore.setState({ rpc, connection: 'connected' })
 }
 
@@ -76,8 +78,24 @@ function node(predicate: (props: Record<string, unknown>) => boolean) {
 
 const field = (label: string) => node((props) => props['aria-label'] === label)
 
+function createdParams() {
+  const button = node((props) => props.className === 'button primary modal-submit')
+  if (typeof button.onClick !== 'function') throw new Error('create button has no click handler')
+  button.onClick()
+  const request = sent.find((entry) => entry.method === 'routines.create')
+  if (!request) throw new Error('no create request')
+  return request.params as { agent?: string; target: Record<string, unknown> }
+}
+
+const copyWith = (fields: Record<string, unknown>) => {
+  const source = Routine.parse({ ...cronRoutine, schedule: { kind: 'daily', time: '08:30' }, target: { ...cronRoutine.target, ...fields } })
+  return routineCopySeed(source, [source])
+}
+const firstInstalled = AGENT_KINDS.find((kind) => agentDescriptor(kind).capabilities.unattended) ?? 'claude'
+
 beforeEach(() => {
   useCore.setState(useCore.getInitialState(), true)
+  usePreferences.setState({ defaultProviders: {} })
   captured.nodes = []
   vi.spyOn(Date, 'now').mockReturnValue(now)
   connect()
@@ -124,4 +142,23 @@ it('closes a copy without creating it', () => {
 
   expect(onClose).toHaveBeenCalledOnce()
   expect(sent).toEqual([])
+})
+
+it('keeps a copied routine on the local provider when the device default changed', () => {
+  usePreferences.setState({ defaultProviders: { codex: id(2) } })
+  render(copyWith({}))
+  expect(createdParams().target).not.toHaveProperty('modelProvider')
+})
+
+it('still starts a new routine from a template on the device default provider', () => {
+  usePreferences.setState({ defaultProviders: { [firstInstalled]: id(2) } })
+  captured.nodes = []
+  renderToStaticMarkup(createElement(RoutineEditor, { routine: null, seed: null, template: ROUTINE_TEMPLATES[0], onClose: vi.fn() }))
+  expect(createdParams().target).toMatchObject({ agent: firstInstalled, modelProvider: id(2) })
+})
+
+it('keeps the provider the copied rule was saved with', () => {
+  usePreferences.setState({ defaultProviders: { codex: id(2) } })
+  render(copyWith({ modelProvider: id(3) }))
+  expect(createdParams().target).toMatchObject({ modelProvider: id(3) })
 })

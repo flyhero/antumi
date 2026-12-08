@@ -141,6 +141,23 @@ describe('companion state', () => {
     expect(shouldClearFailedNotice(runningSquadSnap, new Set(['work:member-1']), memberNotice)).toBe(true)
     expect(shouldClearFailedNotice(snapshot([runningLeader], { tasks: { task: { ...squadTask, status: 'done' } }, squadRuns: { [run.id]: run } }), new Set(), memberNotice)).toBe(true)
   })
+  it('keeps a failed turn visible while its delegated work continues', () => {
+    const conversation = chat('a', {
+      delegation: { open: 1, awaiting: 0, writing: false },
+      lastTurn: { stageId: 'stage', id: 'turn', state: 'failed' }
+    })
+    const workFailure = { id: 'failure', conversationId: 'a', kind: 'turn' as const }
+    const notice = { kind: 'failed', conversationId: 'a', failureKey: 'work:failure', failureKind: 'turn' as const }
+    const failed = snapshot([conversation], { workFailure })
+    expect(shouldClearFailedNotice(failed, new Set(), notice)).toBe(false)
+    expect(deriveCompanionState(failed)).toMatchObject({
+      state: 'collaborating', failedCount: 1, sessions: [{ state: 'failed', failureKeys: ['work:failure'] }]
+    })
+
+    const dismissed = new Set(['work:failure'])
+    expect(shouldClearFailedNotice(failed, dismissed, notice)).toBe(true)
+    expect(deriveCompanionState(failed, new Set(), dismissed).failedCount).toBe(0)
+  })
   it('handles live failures, zero exit codes, task awaiting input and task review honestly', () => {
     expect(deriveCompanionState(snapshot([chat('a', { sessionId: null, lastExit: { code: 0, at: 1 } })])).state).toBe('idle')
     expect(deriveCompanionState(snapshot([chat('a')], { workFailure: { id: 'f', conversationId: 'a', kind: 'turn' } }))).toMatchObject({ state: 'failed', failedCount: 1 })

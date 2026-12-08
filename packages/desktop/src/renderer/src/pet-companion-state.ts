@@ -56,6 +56,12 @@ function isSettledConversation(c: Conversation, snapshot: Pick<CompanionSnapshot
   return isClosedTask(task)
 }
 
+// A delegated job can outlive the turn that started it.
+function turnFailureRecovered(conversation: Conversation): boolean {
+  return conversation.chat?.turn === 'running' || waiting(conversation) ||
+    conversationAsking(conversation) || conversation.lastTurn?.state === 'completed'
+}
+
 export function shouldClearFailedNotice(
   snapshot: CompanionSnapshot,
   dismissedFailures: ReadonlySet<string>,
@@ -77,10 +83,7 @@ export function shouldClearFailedNotice(
     return crashFailureKey(conversation) !== notice.failureKey
   }
   if (notice.failureKind === 'turn') {
-    return Boolean(
-      conversation &&
-      (working(conversation) || waiting(conversation) || conversationAsking(conversation) || conversation.lastTurn?.state === 'completed')
-    )
+    return Boolean(conversation && turnFailureRecovered(conversation))
   }
   // Squad member failures are announced on the leader conversation while the leader may keep running;
   // keep the toast visible until that failure key is dismissed or the leader/task settles.
@@ -157,7 +160,8 @@ export function deriveCompanionState(
   const failedConversation = conversations.find((c) => {
     if (c.id !== snapshot.workFailure?.conversationId || c.parentConversationId) return false
     const { settled } = resolveContext(c)
-    return !settled && !working(c) && !waiting(c) && !conversationAsking(c) && c.lastTurn?.state !== 'completed'
+    return !settled && !turnFailureRecovered(c) &&
+      !(snapshot.workFailure?.kind === 'member' && working(c))
   })
   const awaitingTasks = new Set(Object.values(snapshot.tasks).filter((task) => task.awaitingInput && !isClosedTask(task)).map((task) => task.id))
   const leaderPresentByRun = new Set(

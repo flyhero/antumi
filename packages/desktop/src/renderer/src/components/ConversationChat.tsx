@@ -28,7 +28,7 @@ import { SourceTaskDraftButton, useSourceRepair } from './SourceTaskDraftButton'
 import { shownAccountName } from '../agent-accounts'
 import { ChatSurfaceContext, conversationSurface, useChatSurface, type ChatSurface } from './chat-surface'
 import { archiveConversation, forkConversation } from './ConversationActions'
-import { crashFailureKey, dismissConversationFailure, useDismissedPetFailures } from '../pet-dismissed-failures'
+import { conversationFailureKeys, crashFailureKey, dismissConversationFailure, dismissPetFailures, useDismissedPetFailures } from '../pet-dismissed-failures'
 import { editMessage, useMessageEdit } from '../message-edits'
 import { agentLabel, chatDayAndTime, dayAndTime, messageTime } from '../labels'
 import { usePreferences } from '../preferences'
@@ -794,18 +794,20 @@ function ConversationExitNotice({ conversation }: { conversation: Conversation }
   const canArchive = archiveSupported && !conversation.taskId
   const restart = async () => {
     if (busy || !canRestart) return
+    const failureKeys = conversationFailureKeys(conversation, workFailure)
     setBusy('restart')
     try {
-      if (await surface.prepareSend(true)) dismissConversationFailure(conversation, workFailure)
+      if (await surface.prepareSend(true) && failureKeys.length > 0) void dismissPetFailures(failureKeys)
     } finally {
       setBusy(null)
     }
   }
   const archive = async () => {
     if (busy || !canArchive) return
+    const failureKeys = conversationFailureKeys(conversation, workFailure)
     setBusy('archive')
     try {
-      if (await archiveConversation(conversation.id, true)) dismissConversationFailure(conversation, workFailure)
+      if (await archiveConversation(conversation.id, true) && failureKeys.length > 0) void dismissPetFailures(failureKeys)
     } finally {
       setBusy(null)
     }

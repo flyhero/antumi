@@ -47,12 +47,44 @@ export function mergeDesktopPetUnseen(
   return mainAlive ? hostUnseen : { ...hostUnseen, ...coreUnseen }
 }
 
+function isSettledConversation(c: Conversation, snapshot: Pick<CompanionSnapshot, 'tasks' | 'squadRuns'>): boolean {
+  const run = (c.squadRunId ? snapshot.squadRuns?.[c.squadRunId] : undefined)
+    ?? Object.values(snapshot.squadRuns ?? {}).find((r) => r.leaderConversationId === c.id)
+  const task = (c.taskId ? snapshot.tasks[c.taskId] : undefined)
+    ?? (run ? snapshot.tasks[run.taskId] : undefined)
+    ?? Object.values(snapshot.tasks).find((t) => t.conversationId === c.id)
+  return isClosedTask(task)
+}
+
 export function shouldClearFailedNotice(
-  summary: Pick<CompanionSummary, 'sessions'> | null,
-  notice: { kind: string; conversationId: string | null } | null
+  snapshot: CompanionSnapshot,
+  dismissedFailures: ReadonlySet<string>,
+  notice: {
+    kind: string
+    conversationId: string | null
+    failureKey?: string
+    failureKind?: 'crash' | WorkFailureNotice['kind']
+  } | null
 ): boolean {
-  if (!summary || notice?.kind !== 'failed' || !notice.conversationId) return false
-  return !summary.sessions.some((entry) => entry.conversationId === notice.conversationId && entry.state === 'failed')
+  if (!notice || notice.kind !== 'failed') return false
+  if (notice.failureKey && dismissedFailures.has(notice.failureKey)) return true
+  const conversation = notice.conversationId ? snapshot.conversations[notice.conversationId] : undefined
+  if (conversation && (conversation.archivedAt != null || isHelper(conversation) || isSettledConversation(conversation, snapshot))) {
+    return true
+  }
+  if (notice.failureKind === 'crash') {
+    if (!conversation) return true
+    return crashFailureKey(conversation) !== notice.failureKey
+  }
+  if (notice.failureKind === 'turn') {
+    return Boolean(
+      conversation &&
+      (working(conversation) || waiting(conversation) || conversationAsking(conversation) || conversation.lastTurn?.state === 'completed')
+    )
+  }
+  // Squad member failures are announced on the leader conversation while the leader may keep running;
+  // keep the toast visible until that failure key is dismissed or the leader/task settles.
+  return false
 }
 
 export function selectDesktopPetPendingRequests(pendingQueue: readonly PopupEntry[], viewing: ReadonlySet<string>) {

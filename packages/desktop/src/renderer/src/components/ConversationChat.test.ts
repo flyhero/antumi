@@ -9,7 +9,7 @@ import { useInitialMessages } from '../initial-messages'
 import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { ConversationChat } from './ConversationChat'
-import { dismissConversationFailure, useDismissedPetFailures } from '../pet-dismissed-failures'
+import { dismissConversationFailure, resetDismissedPetFailures } from '../pet-dismissed-failures'
 import { readOnlySurface } from './chat-surface'
 import { ManagedComposer } from './ManagedComposer'
 
@@ -40,7 +40,7 @@ beforeEach(() => {
   useChat.setState({ [conversation.id]: { items: [first, next], before: null } }, true)
   useInitialMessages.setState({}, true)
   useChatDeliveries.setState({}, true)
-  useDismissedPetFailures.setState({ keys: new Set() }, true)
+  resetDismissedPetFailures()
 })
 
 describe('a conversation locked down for a chat platform', () => {

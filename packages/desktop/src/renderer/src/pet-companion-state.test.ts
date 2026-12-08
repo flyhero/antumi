@@ -108,13 +108,38 @@ describe('companion state', () => {
       state: 'failed', mood: 'failed', failedCount: 1
     })
 
-    // Failed event toast clears once that conversation leaves failed, while staying intact when another session starts running.
-    const notice = { kind: 'failed', conversationId: 'fail' }
-    const stillFailedWithRunning = deriveCompanionState(snapshot([crashed, chat('run', { chat: { turn: 'running' } })]))
-    expect(shouldClearFailedNotice(stillFailedWithRunning, notice)).toBe(false)
-    const dismissedSummary = deriveCompanionState(snapshot([crashed]), new Set(), new Set(['crash:fail:100:1']))
-    expect(shouldClearFailedNotice(dismissedSummary, notice)).toBe(true)
-    expect(shouldClearFailedNotice(dismissedSummary, { kind: 'completed', conversationId: 'fail' })).toBe(false)
+    // Failed event toast is evaluated by its own failure event, not only whether the HUD row is failed.
+    const crashNotice = { kind: 'failed', conversationId: 'fail', failureKey: 'crash:fail:100:1', failureKind: 'crash' as const }
+    const stillFailedWithRunning = snapshot([crashed, chat('run', { chat: { turn: 'running' } })])
+    expect(shouldClearFailedNotice(stillFailedWithRunning, new Set(), crashNotice)).toBe(false)
+    expect(shouldClearFailedNotice(stillFailedWithRunning, new Set(['crash:fail:100:1']), crashNotice)).toBe(true)
+    expect(shouldClearFailedNotice(snapshot([chat('fail', { sessionId: 'restarted' })]), new Set(), crashNotice)).toBe(true)
+    expect(shouldClearFailedNotice(snapshot([]), new Set(), crashNotice)).toBe(true)
+    expect(shouldClearFailedNotice(snapshot([crashed]), new Set(['crash:fail:100:1']), { kind: 'completed', conversationId: 'fail' })).toBe(false)
+
+    // Turn workFailure toast clears once that conversation resumes, finishes, or is dismissed.
+    const turnNotice = { kind: 'failed', conversationId: 'fail', failureKey: 'work:wf-1', failureKind: 'turn' as const }
+    expect(shouldClearFailedNotice(snapshot([chat('fail')]), new Set(), turnNotice)).toBe(false)
+    expect(shouldClearFailedNotice(snapshot([chat('fail', { chat: { turn: 'running' } })]), new Set(), turnNotice)).toBe(true)
+    expect(shouldClearFailedNotice(snapshot([chat('fail', { lastTurn: { stageId: 's', id: 't', state: 'completed' } })]), new Set(), turnNotice)).toBe(true)
+    expect(shouldClearFailedNotice(snapshot([chat('fail')]), new Set(['work:wf-1']), turnNotice)).toBe(true)
+
+    // Squad member failure routed to a running leader must NOT be cleared while the leader keeps running.
+    const squadTask = Task.parse({ id: 'task', title: 'Release', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', squadId: squad.id, conversationId: id(5), createdAt: 1, updatedAt: 1 })
+    const runningLeader = chat(id(5), { taskId: 'task', squadRunId: run.id, chat: { turn: 'running' } })
+    const idleCompletedLeader = chat(id(5), { taskId: 'task', squadRunId: run.id, lastTurn: { stageId: 's', id: 't', state: 'completed' } })
+    const memberNotice = { kind: 'failed', conversationId: id(5), failureKey: 'work:member-1', failureKind: 'member' as const }
+    const runningSquadSnap = snapshot([runningLeader], {
+      tasks: { task: squadTask },
+      squadRuns: { [run.id]: run },
+      workFailure: { id: 'member-1', conversationId: id(5), kind: 'member' }
+    })
+    expect(deriveCompanionState(runningSquadSnap).sessions[0]?.state).toBe('collaborating')
+    expect(shouldClearFailedNotice(runningSquadSnap, new Set(), memberNotice)).toBe(false)
+    expect(shouldClearFailedNotice(snapshot([idleCompletedLeader], { tasks: { task: squadTask }, squadRuns: { [run.id]: run } }), new Set(), memberNotice)).toBe(false)
+    // Clearing happens only once that specific member failure is dismissed or the squad task settles.
+    expect(shouldClearFailedNotice(runningSquadSnap, new Set(['work:member-1']), memberNotice)).toBe(true)
+    expect(shouldClearFailedNotice(snapshot([runningLeader], { tasks: { task: { ...squadTask, status: 'done' } }, squadRuns: { [run.id]: run } }), new Set(), memberNotice)).toBe(true)
   })
   it('handles live failures, zero exit codes, task awaiting input and task review honestly', () => {
     expect(deriveCompanionState(snapshot([chat('a', { sessionId: null, lastExit: { code: 0, at: 1 } })])).state).toBe('idle')

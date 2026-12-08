@@ -232,8 +232,8 @@ export function DesktopPetWindow() {
 
   // Clear a failed toast once its failure has been dismissed or resolved in this or another window.
   useEffect(() => {
-    if (shouldClearFailedNotice(summary, notice)) setNotice(null)
-  }, [summary, notice])
+    if (shouldClearFailedNotice(snapshot, dismissedFailures, notice)) setNotice(null)
+  }, [snapshot, dismissedFailures, notice])
 
   // Gentle idle sit/nap rhythm (paused under DND or reduced motion).
   useEffect(() => {
@@ -520,8 +520,13 @@ export function DesktopPetWindow() {
   }, [activePermissionQueue.length])
 
   const dismissFailureEntry = useCallback((conversationId: string, failureKeys: readonly string[]) => {
-    dismissPetFailures(failureKeys)
-    setNotice((current) => (current?.kind === 'failed' && current.conversationId === conversationId ? null : current))
+    void dismissPetFailures(failureKeys)
+    setNotice((current) => (
+      current?.kind === 'failed' &&
+      (current.failureKey ? failureKeys.includes(current.failureKey) : current.conversationId === conversationId)
+        ? null
+        : current
+    ))
   }, [])
 
   const handlePetClick = useCallback(() => {

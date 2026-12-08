@@ -29,6 +29,7 @@ import { useTaskHandoff } from './TaskHandoff'
 import { useTodosShown } from '../conversation-todos'
 import { WorkingSummary } from './WorkingSummary'
 import { useTaskActivity } from '../work-activity'
+import { conversationFailureKeys, dismissPetFailures } from '../pet-dismissed-failures'
 
 // What the task kept of a plan in its chat: saved for when it can run. An approved one reads as its
 // answer already does, so it needs no word.
@@ -65,9 +66,15 @@ function taskSurface(task: Task, dependencies: readonly Task[], planOnly: boolea
     changesHint: t('TaskChat.uncommittedTaskWorktreeChangesClickToViewIn'),
     prepareSend: async (stopped) => {
       if (!stopped && task.status === 'running') return true
+      const state = useCore.getState()
+      const beforeId = state.tasks[task.id]?.conversationId ?? task.conversationId
+      const before = beforeId ? state.conversations[beforeId] : undefined
+      const failureKeys = before ? conversationFailureKeys(before, state.workFailure) : []
       if (stopped && task.agent && !await confirmQuota(task.agent)) return false
       const allowBypass = bypassable ? { allowBypass: true } : {}
-      return Boolean(await performStart(() => useCore.getState().tasks[task.id]?.conversationId, (rpc) => rpc.call('tasks.resumeChat', { id: task.id, ...allowBypass })))
+      const resumed = Boolean(await performStart(() => useCore.getState().tasks[task.id]?.conversationId, (rpc) => rpc.call('tasks.resumeChat', { id: task.id, ...allowBypass })))
+      if (resumed && failureKeys.length > 0) void dismissPetFailures(failureKeys)
+      return resumed
     },
     sendBlocker: blocker && reasonText(blocker, blocker),
     handoffPlan: !task.squadId && useCore.getState().rpc?.features.includes('squads') ? (item) => useCore.setState({ taskLaunchId: task.id, squadPlan: { stageId: item.stageId, requestId: item.requestId } }) : undefined,

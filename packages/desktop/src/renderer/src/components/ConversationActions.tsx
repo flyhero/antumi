@@ -10,7 +10,7 @@ import { saidText } from '../chat-state'
 import { confirmQuota } from './AgentQuota'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { ArchiveIcon, ArrowUpIcon, ContinueIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, SquadIcon, StopIcon, TrashIcon } from './icons'
-import { dismissConversationFailure } from '../pet-dismissed-failures'
+import { conversationFailureKeys, dismissPetFailures } from '../pet-dismissed-failures'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
@@ -139,10 +139,12 @@ export function startOptions(): { allowBypass?: boolean } {
 }
 
 export async function continueConversation(id: string) {
-  const before = useCore.getState().conversations[id]
+  const state = useCore.getState()
+  const before = state.conversations[id]
+  const failureKeys = before ? conversationFailureKeys(before, state.workFailure) : []
   if (before && !await confirmQuota(before.agent)) return null
   const started = await performStart(() => id, (rpc) => rpc.call('conversations.continue', { id, ...startOptions() }))
-  if (started && before) dismissConversationFailure(before, useCore.getState().workFailure)
+  if (started && failureKeys.length > 0) void dismissPetFailures(failureKeys)
   return started
 }
 

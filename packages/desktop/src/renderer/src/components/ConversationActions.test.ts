@@ -6,7 +6,7 @@ import { agentDescriptor, AgentProfile, createRpcClient, type AgentAccounts, typ
 import { conversationDraftKey, openConversationDraft, useCore } from '../core-store'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { useInitialMessages } from '../initial-messages'
-import { useDismissedPetFailures } from '../pet-dismissed-failures'
+import { resetDismissedPetFailures, useDismissedPetFailures } from '../pet-dismissed-failures'
 import { continueConversation, ConversationContextMenu, newConversationFrom, sendToNewConversation } from './ConversationActions'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationView } from './ConversationView'
@@ -55,7 +55,7 @@ function connect(features = ['conversation-configuration', 'chat-options']) {
 
 beforeEach(() => {
   useCore.setState(useCore.getInitialState(), true)
-  useDismissedPetFailures.setState({ keys: new Set() }, true)
+  resetDismissedPetFailures()
 })
 afterEach(() => {
   useInitialMessages.setState({}, true)
@@ -317,7 +317,7 @@ describe('send to a new conversation', () => {
     expect(renderMenu({ ...crashed, discussionId: '66666666-6666-4666-8666-666666666666' })).not.toContain('重新启动')
   })
 
-  it('dismisses stale crash and workFailure notices once continueConversation succeeds', async () => {
+  it('dismisses only the failures captured before continueConversation started, keeping newer workFailures alive', async () => {
     const crashed: Conversation = { ...source, sessionId: null, chat: { turn: 'idle' }, lastExit: { code: 1, at: 55 } }
     const { rpc, sent } = connect(['chat-options'])
     useCore.setState({
@@ -334,9 +334,12 @@ describe('send to a new conversation', () => {
     const restarted: Conversation = { ...crashed, sessionId: 'restarted-session' }
     const okAttempt = continueConversation(crashed.id)
     await vi.waitFor(() => expect(sent).toHaveLength(2))
+    // A brand-new failure arrives on the same conversation while continueConversation is in flight.
+    useCore.setState({ workFailure: { id: 'wf-99', conversationId: crashed.id, kind: 'turn' } })
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: restarted }))
     expect(await okAttempt).toEqual(restarted)
     expect([...useDismissedPetFailures.getState().keys]).toEqual([`crash:${crashed.id}:55:1`, 'work:wf-55'])
+    expect(useDismissedPetFailures.getState().keys.has('work:wf-99')).toBe(false)
   })
 
 })

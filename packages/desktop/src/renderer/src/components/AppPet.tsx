@@ -246,8 +246,8 @@ export function AppPet() {
   }, [permissionVisible, notice, activePermissionQueue])
 
   useEffect(() => {
-    if (shouldClearFailedNotice(summary, notice)) setNotice(null)
-  }, [summary, notice])
+    if (shouldClearFailedNotice(snapshot, dismissedFailures, notice)) setNotice(null)
+  }, [snapshot, dismissedFailures, notice])
 
   const clearHoverTimers = useCallback(() => {
     if (hoverOpenTimer.current) { clearTimeout(hoverOpenTimer.current); hoverOpenTimer.current = null }
@@ -304,8 +304,13 @@ export function AppPet() {
   }, [activePermissionQueue.length])
 
   const dismissFailureEntry = useCallback((conversationId: string, failureKeys: readonly string[]) => {
-    dismissPetFailures(failureKeys)
-    setNotice((current) => (current?.kind === 'failed' && current.conversationId === conversationId ? null : current))
+    void dismissPetFailures(failureKeys)
+    setNotice((current) => (
+      current?.kind === 'failed' &&
+      (current.failureKey ? failureKeys.includes(current.failureKey) : current.conversationId === conversationId)
+        ? null
+        : current
+    ))
   }, [])
 
   const switchMode = useCallback((nextMode: PetMode) => {

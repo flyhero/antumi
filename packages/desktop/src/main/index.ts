@@ -32,7 +32,7 @@ import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPl
 import { defaultBrowserHomepage } from './browser/browser-homepage'
 import { installedApps, openWith, type InstalledApp } from './open-with'
 import { AppUpdater, InstallBlocked } from './app-update'
-import { bundleOf, leftovers, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
+import { bundleOf, leftovers, replaceAndRelaunchBundle, swapBlocked } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
 import { VisualizationPages } from './visualization-pages'
 import { AgentPreviewPages } from './agent-preview-pages'
@@ -1199,14 +1199,15 @@ const updater = app.isPackaged || updateApi ? new AppUpdater({
   install: async (installer, version, confirmed) => {
     if (process.platform === 'win32') return installOnWindows(installer, confirmed)
     if (process.platform === 'linux') return installAppImage(installer)
-    const bundle = bundleOf(app.getPath('exe'))
-    if (!bundle) throw new Error('not-a-bundle')
-    const staged = await stageFromDmg(installer, bundle, version)
-    await swapInto(bundle, staged)
+    if (process.platform !== 'darwin') throw new Error('unsupported')
     // The daemon and core outlive the app (backend.ts): agents keep running, and the new version
-    // takes core over when it starts.
-    app.relaunch()
-    app.quit()
+    // takes core over when it starts. Relaunch goes through LaunchServices after this process
+    // exits so macOS resets TCC attribution to the replaced bundle.
+    await replaceAndRelaunchBundle(installer, bundleOf(app.getPath('exe')), version, {
+      fallbackRelaunch: () => app.relaunch(),
+      quit: () => app.quit(),
+      onFallback: (error) => console.error('[antumi] could not schedule macOS relaunch via LaunchServices; falling back to app.relaunch', error)
+    })
   },
   publish: (state) => mainWindow?.webContents.send('antumi:update', state)
 }) : null

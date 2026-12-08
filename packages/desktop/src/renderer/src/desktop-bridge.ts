@@ -4,12 +4,13 @@ import { CloseBehavior, CloseBehaviorState, CloseConfirmResponse, DEFAULT_CLOSE_
 import { t } from './i18n'
 import { MAX_WALLPAPER_BYTES, WallpaperAsset, WallpaperResult } from '../../shared/wallpaper'
 import { z } from 'zod'
-import { AgentKind, BookmarkFields, type AgentPreviewRef, type PluginPageFiles } from '@antumi/protocol'
+import { AgentKind, BookmarkFields, CoreEndpoint, type AgentPreviewRef, type PluginPageFiles } from '@antumi/protocol'
 import type { ActionableTarget, Notice } from './attention'
 import { ShortcutAction, type ShortcutSettings } from '../../shared/keyboard-shortcuts'
-import { BackendAccess, BackendLocationState, SavedSshServer, SshStartupProgress, type BackendLocation, type SaveBackendServer } from '../../shared/backend-location'
+import { BackendAccess, BackendLocation, BackendLocationState, SavedSshServer, SshStartupProgress, type SaveBackendServer } from '../../shared/backend-location'
 import { askServerFolder } from './server-folder-dialog'
 import type { PanelBrowserContext, PanelCommand, PanelDockPayload, PanelHandoff, PanelKind } from '../../shared/panel-window'
+import { NativeRuleTrashResult, type NativeRuleTrashRequest } from '../../shared/native-rule-trash'
 
 // What the Electron preload exposes; absent when the UI runs in a plain browser.
 declare global {
@@ -67,12 +68,16 @@ declare global {
       // Absent from a main older than the renderer.
       revealFile?(candidates: string[]): Promise<unknown>
       openFile?(path: string): Promise<unknown>
+      trashNativeRuleFile?(request: unknown): Promise<unknown>
       pathForFile?(file: File): string
       openWithApps?(): Promise<unknown>
       openWith?(path: string, app: string): Promise<unknown>
       notify?(notice: unknown): Promise<unknown>
+      watchedBackendEndpoint?(): Promise<unknown>
+      takePendingOpen?(): Promise<unknown>
       setBadge?(count: number): Promise<unknown>
       onNotificationClick?(listener: (target: unknown) => void): () => void
+      onWatchedNotificationClick?(listener: (click: unknown) => void): () => void
       requestPopup?(wanted: boolean): Promise<unknown>
       requestPopupDefaultMode?(): Promise<unknown>
       requestPopupMode?(mode: 'requests' | 'always'): Promise<unknown>
@@ -129,7 +134,7 @@ declare global {
       backendAccess?(): Promise<unknown>
       localPathForFile?(file: File): string
       putDropped?(path: string): Promise<unknown>
-      setBackendLocation?(location: unknown): Promise<unknown>
+      setBackendLocation?(location: unknown, target?: unknown): Promise<unknown>
       setBackendServerSaved?(request: unknown): Promise<unknown>
       // Built-in voice input (main/voice); absent from a main older than the renderer.
       voiceInstallState?(customModelDir?: string | null): Promise<unknown>
@@ -237,8 +242,8 @@ export function putDropped(file: File): Promise<z.infer<typeof Dropped>> | null 
 }
 
 // Saves the choice and restarts the app, so a true answer is seldom seen.
-export async function setBackendLocation(location: BackendLocation): Promise<boolean> {
-  const done = await window.antumi?.setBackendLocation?.(location).catch(() => false)
+export async function setBackendLocation(location: BackendLocation, target?: Notice['target']): Promise<boolean> {
+  const done = await window.antumi?.setBackendLocation?.(location, target).catch(() => false)
   return done === true
 }
 
@@ -268,6 +273,20 @@ export function canRevealFile(): boolean {
 
 export function canOpenFile(): boolean {
   return window.antumi?.openFile !== undefined
+}
+
+// Trashing a native rule file uses the local OS Recycle Bin / Trash, so it is offered only when
+// core runs on this machine rather than over WSL or SSH.
+export function canTrashNativeRuleFile(): boolean {
+  return window.antumi?.trashNativeRuleFile !== undefined && knownAccess.where === null
+}
+
+export async function trashNativeRuleFile(request: NativeRuleTrashRequest): Promise<NativeRuleTrashResult> {
+  const trash = window.antumi?.trashNativeRuleFile
+  if (!trash) return { ok: false, reason: 'trash-failed' }
+  const answer = await trash(request).catch(() => null)
+  const parsed = NativeRuleTrashResult.safeParse(answer)
+  return parsed.success ? parsed.data : { ok: false, reason: 'trash-failed' }
 }
 
 export function canPathFiles(): boolean {
@@ -315,8 +334,26 @@ export function canNotify(): boolean {
   return window.antumi?.notify !== undefined && window.antumi.setBadge !== undefined && window.antumi.onNotificationClick !== undefined
 }
 
-export function notify(notice: Notice): void {
+// A notice from the backend left behind carries its location, so its click goes through the switch
+// confirmation rather than straight to a task this window cannot show.
+export function notify(notice: Notice & { watched?: BackendLocation }): void {
   void window.antumi?.notify?.(notice).catch(() => {})
+}
+
+const WatchedEndpoint = z.object({ location: BackendLocation, endpoint: CoreEndpoint })
+
+const NothingWatched = z.object({ watching: z.literal(false) })
+
+// Where the backend left behind answers right now, for the window's own reader. Null while it
+// cannot be reached, so asking again is the retry; 'none' when this run left nothing behind, or
+// outside Electron, so there is nothing to ask again about.
+export async function watchedBackendEndpoint(): Promise<z.infer<typeof WatchedEndpoint> | 'none' | null> {
+  const ask = window.antumi?.watchedBackendEndpoint
+  if (!ask) return 'none'
+  const value = await ask().catch(() => null)
+  if (NothingWatched.safeParse(value).success) return 'none'
+  const parsed = WatchedEndpoint.safeParse(value)
+  return parsed.success ? parsed.data : null
 }
 
 export function setBadge(count: number): void {
@@ -332,11 +369,32 @@ const Target = z.union([
   z.object({ kind: z.literal('pullRequest'), taskId: z.string() })
 ])
 
+// A notification from a backend this window was not on left what it wants opened; taken once the
+// window is on that backend and its core has answered.
+export async function takePendingOpen(): Promise<Notice['target'] | null> {
+  const found = await window.antumi?.takePendingOpen?.().catch(() => null)
+  const parsed = Target.safeParse(found)
+  return parsed.success ? parsed.data : null
+}
+
 // Main hands back the target the renderer gave it; only a well-formed one is acted on.
 export function onNotificationClick(listener: (target: Notice['target']) => void): () => void {
   return (
     window.antumi?.onNotificationClick?.((target) => {
       const parsed = Target.safeParse(target)
+      if (parsed.success) listener(parsed.data)
+    }) ?? (() => {})
+  )
+}
+
+const WatchedClick = z.object({ location: BackendLocation, target: Target })
+
+// A notification from the backend left behind: where it wants the window to go, and what to open
+// once there. The switch itself is confirmed here, as from the picker.
+export function onWatchedNotificationClick(listener: (click: { location: BackendLocation; target: Notice['target'] }) => void): () => void {
+  return (
+    window.antumi?.onWatchedNotificationClick?.((click) => {
+      const parsed = WatchedClick.safeParse(click)
       if (parsed.success) listener(parsed.data)
     }) ?? (() => {})
   )

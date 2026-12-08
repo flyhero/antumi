@@ -1587,6 +1587,9 @@ export const MESSAGES = {
   "Pet.hudTitle": { "zh": "工作状态", "en": "Workspace status" },
   "Pet.hudActiveCount": { "zh": "{count} 活跃", "en": "{count} active" },
   "Pet.hudPendingCount": { "zh": "{count} 待处理", "en": "{count} pending" },
+  "Pet.hudFailedCount": { "zh": "{count} 异常", "en": "{count} failed" },
+  "Pet.hudDismissFailure": { "zh": "忽略异常提醒", "en": "Dismiss failure alert" },
+  "Pet.hudDismissFailureFor": { "zh": "忽略「{title}」的异常提醒", "en": "Dismiss failure alert for {title}" },
   "Pet.hudEmpty": { "zh": "当前没有进行中的 Agent 工作", "en": "No active Agent work right now" },
   "Pet.hudEmptyHint": { "zh": "可直接新建会话，或打开 Antumi 查看最近记录。", "en": "Start a new conversation or open Antumi to browse recent work." },
   "Pet.hudPendingBanner": { "zh": "{count} 项请求等待处理", "en": "{count} {count, plural, one {request waiting} other {requests waiting}}" },
@@ -1955,6 +1958,58 @@ export const MESSAGES = {
   "attention.agentFinishedThisTurn": {
     "zh": "Agent 这一轮做完了",
     "en": "Agent finished this turn"
+  },
+  "WatchedNotifications.needsAttention": {
+    "zh": "「{name}」需要你的授权或回答",
+    "en": "“{name}” needs your approval or answer"
+  },
+  "WatchedNotifications.finishedAsking": {
+    "zh": "「{name}」完成了这一轮，并且有问题",
+    "en": "“{name}” finished this turn and has a question"
+  },
+  "WatchedNotifications.finished": {
+    "zh": "「{name}」完成了这一轮",
+    "en": "“{name}” finished this turn"
+  },
+  "WatchedNotifications.exited": {
+    "zh": "「{name}」的智能体意外退出（代码 {code}）",
+    "en": "“{name}” exited unexpectedly (code {code})"
+  },
+  "WatchedNotifications.unknownCode": {
+    "zh": "未知",
+    "en": "unknown"
+  },
+  "WatchedNotifications.deliveredForReview": {
+    "zh": "「{name}」已交付，等待验收",
+    "en": "“{name}” was delivered for review"
+  },
+  "WatchedNotifications.failure": {
+    "zh": "「{name}」{what}{why}",
+    "en": "“{name}”{what}{why}"
+  },
+  "WatchedNotifications.memberFailed": {
+    "zh": "团队成员工作失败",
+    "en": "a team member’s work failed"
+  },
+  "WatchedNotifications.agentFailed": {
+    "zh": "智能体工作失败",
+    "en": "the agent’s work failed"
+  },
+  "WatchedNotifications.modelUnavailable": {
+    "zh": " · 模型服务不可用",
+    "en": " · model unavailable"
+  },
+  "WatchedNotifications.credentialsInvalid": {
+    "zh": " · 登录失效",
+    "en": " · credentials invalid"
+  },
+  "WatchedNotifications.untitled": {
+    "zh": "未命名",
+    "en": "Untitled"
+  },
+  "WatchedNotifications.clickToSwitch": {
+    "zh": "点击切回并重启 Antumi",
+    "en": "Click to switch back and restart Antumi"
   },
   "browserActivity.openingPage": {
     "zh": "正在打开页面…",
@@ -4443,6 +4498,10 @@ export const MESSAGES = {
     "zh": "停止会话",
     "en": "Stop conversation"
   },
+  "ConversationActions.restartConversation": {
+    "zh": "重新启动",
+    "en": "Restart"
+  },
   "ConversationActions.archive": {
     "zh": "归档",
     "en": "Archive"
@@ -4662,6 +4721,14 @@ export const MESSAGES = {
   "ConversationChat.failed": {
     "zh": "{why}失败{took}{value3}",
     "en": "{why}failed{took}{value3}"
+  },
+  "ConversationChat.restarting": {
+    "zh": "正在启动…",
+    "en": "Restarting…"
+  },
+  "ConversationChat.dismissExitNotice": {
+    "zh": "忽略",
+    "en": "Dismiss"
   },
   "ConversationChat.ttfb": {
     "zh": "首字耗时 {value}",
@@ -5006,6 +5073,10 @@ export const MESSAGES = {
   "ConversationList.created": {
     "zh": "创建时间",
     "en": "Created"
+  },
+  "ConversationList.manualOrder": {
+    "zh": "手动排序",
+    "en": "Manual order"
   },
   "ConversationList.title": {
     "zh": "标题",
@@ -15042,6 +15113,7 @@ export const MESSAGES = {
   "BackendLocation.title": {"zh": "运行位置", "en": "Runtime location"},
   "BackendLocation.description": {"zh": "切换位置后，Antumi 会重启，并显示所选环境中的项目、任务和会话。", "en": "When you switch locations, Antumi restarts and shows the projects, tasks, and conversations in the selected environment."},
   "BackendLocation.choose": {"zh": "切换位置", "en": "Switch location"},
+  "BackendLocation.manageServers": {"zh": "管理服务器…", "en": "Manage servers…"},
   "BackendLocation.chooseDescription": {"zh": "WSL 发行版里需要装好要用的 Agent。没有 Node 24 时，Antumi 会自动安装。", "en": "Install the Agents you use in the WSL distro. Antumi installs Node 24 there if needed."},
   "BackendLocation.local": {"zh": "本机", "en": "This machine"},
   "BackendLocation.localDescription": {"zh": "这台电脑上的项目和 Agent", "en": "Projects and Agents on this computer"},
@@ -15057,6 +15129,7 @@ export const MESSAGES = {
   "BackendLocation.rechecking": {"zh": "正在检测…", "en": "Checking…"},
   "BackendLocation.confirmLocal": {"zh": "把后端换到本机？", "en": "Move the backend to this machine?"},
   "BackendLocation.confirmWsl": {"zh": "把后端换到 WSL 里的「{distro}」？", "en": "Move the backend to {distro} in WSL?"},
+  "BackendLocation.doNotAskAgain": {"zh": "不再提醒", "en": "Don't ask again"},
   "BackendLocation.confirmBody": {"zh": "Antumi 会立即重启。那边有自己的一份任务、会话和设置，和现在看到的互不相通；切回来时，这边的都还在。", "en": "Antumi restarts right away. That place has its own tasks, conversations and settings, separate from the ones you see now; switching back brings these back."},
   "BackendLocation.confirmAction": {"zh": "切换并重启", "en": "Switch and restart"},
   "BackendLocation.restarting": {"zh": "正在重启…", "en": "Restarting…"},
@@ -15095,12 +15168,13 @@ export const MESSAGES = {
   "BackendLocation.problemStartFix": {"zh": "完整日志在发行版里的 {log}。", "en": "The full log is in {log} inside the distro."},
   "BackendLocation.chooseDescriptionSsh": {"zh": "远程服务器需要运行 Linux、装好要用的 Agent，并支持 SSH 免密码登录。没有 Node 24 时，Antumi 会自动安装。", "en": "The server must run Linux, have the Agents you use installed, and allow SSH login without a password prompt. Antumi installs Node 24 there if needed."},
   "BackendLocation.ssh": {"zh": "服务器 {host}", "en": "{host} over SSH"},
-  "BackendLocation.sshOption": {"zh": "远程服务器（SSH）…", "en": "Remote server (SSH)…"},
+  "BackendLocation.sshOption": {"zh": "连接新的服务器", "en": "Connect a new server"},
   "BackendLocation.sshOptionDescription": {"zh": "在一台 Linux 服务器上运行，用 ssh 连接", "en": "Run on a Linux server, reached with ssh"},
   "BackendLocation.sshHost": {"zh": "服务器", "en": "Server"},
   "BackendLocation.sshHostDescription": {"zh": "ssh 认得的目标：user@host，或 ~/.ssh/config 里的别名。", "en": "What ssh connects to: user@host, or an alias from ~/.ssh/config."},
   "BackendLocation.sshHostInvalid": {"zh": "不能有空格，也不能以 - 开头。", "en": "No spaces, and it cannot start with -."},
   "BackendLocation.sshConnect": {"zh": "连接并重启", "en": "Connect and restart"},
+  "BackendLocation.cancel": {"zh": "取消", "en": "Cancel"},
   "BackendLocation.confirmSsh": {"zh": "把后端换到服务器「{host}」？", "en": "Move the backend to the server {host}?"},
   "BackendLocation.fellBackSsh": {"zh": "服务器「{host}」上的后端没能启动，这次先用本机的，看到的是本机的任务和会话。", "en": "The backend on {host} did not start, so this machine's is in use for now, with this machine's tasks and conversations."},
   "BackendLocation.noticeSsh": {"zh": "服务器「{host}」上的后端没能启动，现在显示的是本机的任务和会话。", "en": "The backend on {host} did not start; this machine's tasks and conversations are shown instead."},
@@ -15117,9 +15191,23 @@ export const MESSAGES = {
   "BackendLocation.problemSshSharedStorageFix": {"zh": "把数据目录移到这台服务器的本地磁盘后重启；或固定连接这一台服务器并接受共享存储，数据库仍在共享盘上，可靠性低于本地磁盘。", "en": "Move the data folder to this server’s local disk and restart, or pin the connection to this one server and accept shared storage; the database then stays on the shared disk, which is less reliable than local storage."},
   "BackendLocation.acceptSharedStorage": {"zh": "接受共享存储并重启", "en": "Accept shared storage and restart"},
   "BackendLocation.saveServer": {"zh": "保存这台服务器", "en": "Save this server"},
-  "BackendLocation.saveServerDescription": {"zh": "重启后仍会出现在下拉栏里，可直接切换；保存不会改变当前连接。", "en": "Keeps this server in the dropdown after a restart so you can switch back to it. Saving does not change the current connection."},
+  "BackendLocation.saveServerDescription": {"zh": "重启后仍会出现在下拉栏里，可直接切换。", "en": "Keeps this server in the dropdown after a restart so you can switch back to it."},
+  "BackendLocation.serverName": {"zh": "名称", "en": "Name"},
+  "BackendLocation.serverNameDescription": {"zh": "给这台服务器起一个名字，下拉栏和切换提示用它显示，下面附 ssh 目标。", "en": "A name for this server, shown in the dropdown and switch prompt with its ssh destination underneath."},
   "BackendLocation.saveServerFailed": {"zh": "没能保存服务器列表，请再试一次。", "en": "Could not save the server list. Try again."},
   "BackendLocation.savedServer": {"zh": "已保存", "en": "Saved"},
+  "BackendLocation.unsavedServer": {"zh": "尚未保存", "en": "Not saved"},
+  "BackendLocation.deleteServerLabel": {"zh": "删除服务器「{host}」", "en": "Remove server {host}"},
+  "BackendLocation.confirmDeleteServer": {"zh": "删除保存的服务器「{host}」？不会断开当前连接。", "en": "Remove the saved server {host}? The current connection stays."},
+  "BackendLocation.deleteServer": {"zh": "删除", "en": "Remove"},
+  "BackendLocation.deleteServerFailed": {"zh": "没能删除服务器，请再试一次。", "en": "Could not remove the server. Try again."},
+  "BackendLocation.save": {"zh": "保存", "en": "Save"},
+  "BackendLocation.saveCurrentServerDescription": {"zh": "当前连接的服务器还没有保存。给它起个名字，保存后不用重启就能在下拉栏里找到它。", "en": "The server you are on is not saved yet. Name it to find it in the dropdown without restarting."},
+  "BackendLocation.renameServerLabel": {"zh": "重命名服务器「{host}」", "en": "Rename server {host}"},
+  "BackendLocation.renameServerFailed": {"zh": "没能改名，请再试一次。", "en": "Could not rename the server. Try again."},
+  "BackendLocation.switchConfirmOff": {"zh": "切换前不再询问", "en": "No confirmation before switching"},
+  "BackendLocation.switchConfirmOffDescription": {"zh": "勾选过「不再提醒」。恢复后，切换位置会再次先确认。", "en": "You chose Don't ask again. Restore it to confirm before switching again."},
+  "BackendLocation.restoreSwitchConfirm": {"zh": "恢复询问", "en": "Ask again"},
   "BackendLocation.allowSharedStorage": {"zh": "允许共享数据目录", "en": "Allow a shared data folder"},
   "BackendLocation.allowSharedStorageDescription": {"zh": "「{host}」上的 Antumi 数据位于共享文件系统时仍允许连接。只应固定连接这一台服务器；更改后 Antumi 会重启。", "en": "Allow connecting when Antumi's data on {host} is on a shared filesystem. Keep the backend on this one server; the app restarts after a change."},
   "BackendLocation.confirmSharedStorage": {"zh": "「{host}」上的 Antumi 数据位于共享文件系统。接受后请只在这一台服务器上运行后端；数据库仍在共享盘上，可靠性低于本地磁盘。", "en": "Antumi data on {host} is on a shared filesystem. After accepting, run the backend on this one server only; the database stays on the shared disk, which is less reliable than local storage."},

@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { createElement, isValidElement, type ComponentProps, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
@@ -6,7 +6,8 @@ import { agentDescriptor, AgentProfile, createRpcClient, type AgentAccounts, typ
 import { conversationDraftKey, openConversationDraft, useCore } from '../core-store'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { useInitialMessages } from '../initial-messages'
-import { newConversationFrom, sendToNewConversation } from './ConversationActions'
+import { resetDismissedPetFailures, useDismissedPetFailures } from '../pet-dismissed-failures'
+import { continueConversation, ConversationContextMenu, newConversationFrom, sendToNewConversation } from './ConversationActions'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationView } from './ConversationView'
 
@@ -52,7 +53,10 @@ function connect(features = ['conversation-configuration', 'chat-options']) {
   return { rpc, sent }
 }
 
-beforeEach(() => useCore.setState(useCore.getInitialState(), true))
+beforeEach(() => {
+  useCore.setState(useCore.getInitialState(), true)
+  resetDismissedPetFailures()
+})
 afterEach(() => {
   useInitialMessages.setState({}, true)
   saveComposerDraft(source.id, EMPTY_DRAFT)
@@ -293,6 +297,49 @@ describe('send to a new conversation', () => {
     expect(await sending).toBe(false)
     expect(sent).toHaveLength(1)
     expect(useCore.getState().selectedConversationId).toBe(source.id)
+  })
+
+  it('offers restart in the context menu only when a conversation exited unexpectedly', () => {
+    function InlineMenu(props: ComponentProps<typeof ConversationContextMenu>) {
+      const tree = ConversationContextMenu(props)
+      return isValidElement<{ children?: ReactNode }>(tree) ? createElement('div', null, tree.props.children) : null
+    }
+    const renderMenu = (conversation: Conversation) =>
+      renderToStaticMarkup(createElement(InlineMenu, { conversation, at: { x: 0, y: 0 }, onClose: () => {}, onRename: () => {}, onHandoff: () => {} }))
+
+    connect(['conversation-archive'])
+    const crashed: Conversation = { ...source, sessionId: null, chat: { turn: 'idle' }, lastExit: { code: 1, at: 5 } }
+    expect(renderMenu(crashed)).toContain('重新启动')
+    expect(renderMenu(crashed)).toContain('归档')
+    expect(renderMenu(source)).not.toContain('重新启动')
+    expect(renderMenu({ ...crashed, preparing: { step: 'issue', error: null } })).not.toContain('重新启动')
+    expect(renderMenu({ ...crashed, squadRunId: '55555555-5555-4555-8555-555555555555' })).not.toContain('重新启动')
+    expect(renderMenu({ ...crashed, discussionId: '66666666-6666-4666-8666-666666666666' })).not.toContain('重新启动')
+  })
+
+  it('dismisses only the failures captured before continueConversation started, keeping newer workFailures alive', async () => {
+    const crashed: Conversation = { ...source, sessionId: null, chat: { turn: 'idle' }, lastExit: { code: 1, at: 55 } }
+    const { rpc, sent } = connect(['chat-options'])
+    useCore.setState({
+      conversations: { [crashed.id]: crashed },
+      workFailure: { id: 'wf-55', conversationId: crashed.id, kind: 'turn' }
+    })
+
+    const failedAttempt = continueConversation(crashed.id)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, error: { code: -32000, message: 'spawn failed' } }))
+    expect(await failedAttempt).toBeNull()
+    expect(useDismissedPetFailures.getState().keys.size).toBe(0)
+
+    const restarted: Conversation = { ...crashed, sessionId: 'restarted-session' }
+    const okAttempt = continueConversation(crashed.id)
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    // A brand-new failure arrives on the same conversation while continueConversation is in flight.
+    useCore.setState({ workFailure: { id: 'wf-99', conversationId: crashed.id, kind: 'turn' } })
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: restarted }))
+    expect(await okAttempt).toEqual(restarted)
+    expect([...useDismissedPetFailures.getState().keys]).toEqual([`crash:${crashed.id}:55:1`, 'work:wf-55'])
+    expect(useDismissedPetFailures.getState().keys.has('work:wf-99')).toBe(false)
   })
 
 })

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Platform } from 'react-native'
-import { AgentCall, AgentProfile, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type ChatPermissionMode, type Conversation, type RoutineSummary, type Task } from '@antumi/protocol'
+import { AgentCall, AgentProfile, RpcError, Squad, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type ChatPermissionMode, type Conversation, type RoutineSummary, type Task } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NetworkSnapshot } from './android-connection'
 import type { NotificationTarget } from './conversation-notifications'
@@ -108,9 +108,10 @@ function link() {
   const close = vi.fn()
   const call = vi.fn(async (_method?: string): Promise<unknown> => [])
   const ended = deferred<string>()
+  const rpc = createRpcClient(() => {})
   const connection: MobileConnection = {
     welcome: { type: 'welcome', computer: computer.name, deviceId: 'phone', access: 'view', serverVersion: '0.1', features: [] },
-    url: 'ws://localhost:8000/', close, startReceiving: vi.fn(), closed: ended.promise, on: () => () => {}, call: call as MobileConnection['call'], receive: vi.fn(), failAll: vi.fn()
+    url: 'ws://localhost:8000/', close, startReceiving: vi.fn(), closed: ended.promise, on: rpc.on, call: call as MobileConnection['call'], receive: rpc.receive, failAll: rpc.failAll
   }
   return { connection, call, close, ended }
 }
@@ -632,17 +633,30 @@ describe('saved agents on the phone', () => {
     expect(older.call).not.toHaveBeenCalledWith('agentProfiles.list', {})
     expect(session.useSession.getState().agents).toBeNull()
     expect(session.agentsSupported()).toBe(false)
+    expect(session.agentManagementSupported()).toBe(false)
     expect(session.watchTaskCalls(home.id, vi.fn())).toBeTypeOf('function')
     expect(older.call).not.toHaveBeenCalledWith('taskCalls.list', expect.anything())
     await session.disconnect()
     const newer = link()
-    newer.connection.welcome.features.push('agent-mobile')
-    newer.call.mockImplementation(async (method) => method === 'agentProfiles.list' ? [profile] : [])
+    newer.connection.welcome.features.push('agent-mobile', 'mobile-agent-management')
+    newer.call.mockImplementation(async (method) => {
+      if (method === 'agentProfiles.list') return [profile]
+      if (method === 'agentProfiles.archive') return { ...profile, archivedAt: 2 }
+      if (method === 'agentProfiles.deleteCheck' || method === 'agentProfiles.delete') return []
+      return []
+    })
     transport.mockResolvedValueOnce(newer.connection)
     await session.connect(computer.key)
     try {
       await vi.waitFor(() => expect(session.useSession.getState().agents).toEqual([profile]))
       expect(session.agentsSupported()).toBe(true)
+      expect(session.agentManagementSupported()).toBe(true)
+      await session.archiveAgentProfile(profile.id, true)
+      expect(newer.call).toHaveBeenCalledWith('agentProfiles.archive', { id: profile.id, archived: true })
+      expect(session.useSession.getState().agents?.[0]?.archivedAt).toBe(2)
+      await session.deleteAgentProfile(profile.id)
+      expect(newer.call).toHaveBeenCalledWith('agentProfiles.delete', { id: profile.id })
+      expect(session.useSession.getState().agents).toEqual([])
     } finally {
       await session.disconnect()
     }
@@ -675,6 +689,56 @@ describe('saved agents on the phone', () => {
       expect(phone.call).toHaveBeenCalledWith('agentCalls.reply', { id: home.id, callId: profile.id, questionId: home.id, answer: 'zod', by: 'user' })
       await session.sendTaskBack(home.id, profile.id, '测试没过')
       expect(phone.call).toHaveBeenCalledWith('taskCalls.message', { id: home.id, callId: profile.id, text: '测试没过', by: 'user' })
+    } finally {
+      await session.disconnect()
+    }
+  })
+})
+
+describe('teams on the phone', () => {
+  const team = Squad.parse({
+    id: '77777777-7777-4777-8777-777777777777', name: 'Delivery', description: 'Ships work', instructions: '',
+    leaderId: '88888888-8888-4888-8888-888888888888', archivedAt: null, createdAt: 1, updatedAt: 1,
+    members: [
+      { id: '88888888-8888-4888-8888-888888888888', name: 'Lead', agent: 'claude', capability: 'readOnly' },
+      { id: '99999999-9999-4999-8999-999999999999', name: 'Build', agent: 'codex', capability: 'develop' }
+    ]
+  })
+
+  it('reads teams only from a computer that supports phone management, then creates and updates one', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const older = link()
+    transport.mockResolvedValueOnce(older.connection)
+    await session.connect(computer.key)
+    expect(older.call).not.toHaveBeenCalledWith('squads.list', {})
+    expect(session.useSession.getState().squads).toBeNull()
+    expect(session.teamsSupported()).toBe(false)
+    await session.disconnect()
+
+    const newer = link()
+    newer.connection.welcome.features.push('mobile-team-management', 'squads')
+    newer.call.mockImplementation(async (method) => {
+      if (method === 'squads.list') return [team]
+      if (method === 'squads.create' || method === 'squads.update') return team
+      if (method === 'squads.archive') return { ...team, archivedAt: 2 }
+      return []
+    })
+    transport.mockResolvedValueOnce(newer.connection)
+    await session.connect(computer.key)
+    try {
+      await vi.waitFor(() => expect(session.useSession.getState().squads).toEqual([team]))
+      expect(session.teamsSupported()).toBe(true)
+      const fields = { name: team.name, description: team.description, instructions: team.instructions, leaderId: team.leaderId, members: team.members }
+      await session.saveSquad(fields)
+      expect(newer.call).toHaveBeenCalledWith('squads.create', fields)
+      await session.saveSquad(fields, team.id)
+      expect(newer.call).toHaveBeenCalledWith('squads.update', { id: team.id, ...fields })
+      await session.archiveSquad(team.id, true)
+      expect(newer.call).toHaveBeenCalledWith('squads.archive', { id: team.id, archived: true })
+      expect(session.useSession.getState().squads?.[0]?.archivedAt).toBe(2)
+      newer.connection.receive(JSON.stringify({ jsonrpc: '2.0', method: 'squads.changed', params: { squad: { ...team, name: 'Changed' } } }))
+      await vi.waitFor(() => expect(session.useSession.getState().squads?.[0]?.name).toBe('Changed'))
     } finally {
       await session.disconnect()
     }

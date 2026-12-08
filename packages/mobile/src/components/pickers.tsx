@@ -133,10 +133,12 @@ const EMPTY_PROVIDER_DEFAULTS: Record<string, string | null> = {}
 type StartPick = { model?: string; effort?: string; mode?: ChatPermissionMode }
 
 // What a new chat starts with, as on the computer: the agent's default model and mode unless one is
-// picked, and an effort only once picked (the model's own otherwise). Picks are kept per agent, so
-// switching back finds them; a mode or effort the picked model does not take falls back. A handoff
-// passes the chat's provider, and its mode, which an agent offering it takes over in unless picked.
-export function useStartOptions(agent: AgentKind | null, from: { modelProvider?: string | null; mode?: string | null; defaultMode?: ChatPermissionMode | null; backend?: string | null } = {}) {
+// picked, and an effort only once picked (the model's own otherwise). from may name the model and
+// effort a saved agent already has. Picks are kept per agent, so switching back finds them; a mode
+// or effort the picked model does not take falls back. A handoff passes the chat's provider, and
+// its mode, which an agent offering it takes over in unless picked. remember false keeps a pick
+// off the phone's default for new conversations, as a saved agent's own provider is.
+export function useStartOptions(agent: AgentKind | null, from: { modelProvider?: string | null; model?: string | null; effort?: string | null; mode?: string | null; defaultMode?: ChatPermissionMode | null; backend?: string | null } = {}, remember = true) {
   const defaults = useSession((state) => state.settings.defaultProviders?.[state.current ?? ''] ?? EMPTY_PROVIDER_DEFAULTS)
   const providers = useSession((state) => state.providers)
   const [providerPicks, setProviderPicks] = useState<Partial<Record<AgentKind, string | null>>>({})
@@ -156,11 +158,14 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   if (!agent) return null
   const pick = picks[key] ?? {}
   const models = catalogs[key]?.models ?? []
-  const model = models.find((each) => each.id === pick.model) ?? models.find((each) => each.isDefault) ?? models[0] ?? null
+  const wanted = pick.model ?? from.model ?? null
+  const model = models.find((each) => each.id === wanted) ?? models.find((each) => each.isDefault) ?? models[0] ?? null
   const onProvider = Boolean(selected && providerEndpoint(selected, agent))
   const modes = startModes(agent, model ?? undefined, from.backend, onProvider)
   const efforts = model?.efforts ?? []
   const loading = !(key in catalogs)
+  const effort = pick.effort && efforts.includes(pick.effort) ? pick.effort
+    : from.effort && efforts.includes(from.effort) ? from.effort : null
   const resolvedMode = resolveStartPermissionMode({
     agent,
     offeredModes: modes,
@@ -174,7 +179,11 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   const set = (next: StartPick) => setPicks((current) => ({ ...current, [key]: { ...current[key], ...next } }))
   return {
     modelProvider: providerId ?? null,
-    pickProvider: (value: string | null) => { setProviderPicks((current) => ({ ...current, [agent]: value })); void rememberProvider(agent, value) },
+    pickProvider: (value: string | null) => {
+      setProviderPicks((current) => ({ ...current, [agent]: value }))
+      // A saved agent's own provider is not this phone's choice for new conversations.
+      if (remember) void rememberProvider(agent, value)
+    },
     loading,
     models,
     model,
@@ -182,7 +191,7 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
     mode: resolvedMode.mode,
     defaultModeFallback: resolvedMode.fallbackFrom,
     efforts,
-    effort: pick.effort && efforts.includes(pick.effort) ? pick.effort : null,
+    effort,
     // Sent only when picked: left out, the computer starts the agent's own.
     picked: { modelProvider: providerId ?? null, model: pick.model && model?.id === pick.model ? pick.model : undefined, effort: pick.effort && efforts.includes(pick.effort) ? pick.effort : undefined },
     pickModel: (id: string) => set({ model: id }),
@@ -210,8 +219,9 @@ export function ProviderChoice({ agent, value, onChange, disabled = false }: { a
 
 type StartOptions = NonNullable<ReturnType<typeof useStartOptions>>
 
-// The mode, model and effort an agent starts in, each row opening its choices in a sheet.
-export function StartOptionsGroup({ agent, options }: { agent: AgentKind; options: StartOptions }) {
+// The mode, model and effort an agent starts in, each row opening its choices in a sheet. showMode
+// false leaves the mode out where the page sets it itself (a saved agent's own configuration).
+export function StartOptionsGroup({ agent, options, showMode = true }: { agent: AgentKind; options: StartOptions; showMode?: boolean }) {
   const theme = useTheme()
   const [picking, setPicking] = useState<'mode' | 'model' | 'effort' | null>(null)
   const value = (label: string, color = theme.textMuted) => <Text style={[type.secondary, styles.value, { color }]} numberOfLines={1}>{label}</Text>
@@ -229,15 +239,17 @@ export function StartOptionsGroup({ agent, options }: { agent: AgentKind; option
     <>
       <ProviderChoice agent={agent} value={options.modelProvider} onChange={options.pickProvider} />
       <ListGroup title={t('options')}>
-        <ListRow
-          leading={<ShieldCheck size={20} color={options.mode === 'bypass' ? theme.danger : theme.textMuted} strokeWidth={1.8} />}
-          title={t('permissionMode')}
-          subtitle={modeNote}
-          subtitleTone={modeTone}
-          subtitleLines={3}
-          trailing={value(modeName(agent, options.mode), options.mode === 'bypass' ? theme.danger : theme.textMuted)}
-          onPress={() => setPicking('mode')}
-        />
+        {showMode ? (
+          <ListRow
+            leading={<ShieldCheck size={20} color={options.mode === 'bypass' ? theme.danger : theme.textMuted} strokeWidth={1.8} />}
+            title={t('permissionMode')}
+            subtitle={modeNote}
+            subtitleTone={modeTone}
+            subtitleLines={3}
+            trailing={value(modeName(agent, options.mode), options.mode === 'bypass' ? theme.danger : theme.textMuted)}
+            onPress={() => setPicking('mode')}
+          />
+        ) : null}
         {options.loading || options.models.length > 0 ? (
           <ListRow leading={<Cpu size={20} color={theme.textMuted} strokeWidth={1.8} />} title={t('model')} trailing={value(options.model?.label ?? '…')}
             {...(options.models.length > 0 ? { onPress: () => setPicking('model') } : {})} />

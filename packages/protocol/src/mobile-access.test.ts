@@ -72,18 +72,37 @@ describe('the phone allowlist', () => {
       expect(mobileMayCall(method, 'view'), method).toBe(false)
       expect(mobileMayCall(method, 'operate'), method).toBe(true)
     }
-    // Saved agents (agent-mobile): seen by any phone; their home, a member's question and a task
-    // sent back by one that operates; setting them up, and making or resetting a home, by neither.
+    // Saved agents (agent-mobile): seen by any phone; their home, a member's question, a task sent
+    // back, and setting them up (mobile-agent-management) by one that operates; making or resetting
+    // a home by neither.
     for (const method of ['agentProfiles.list', 'agentProfiles.work', 'taskCalls.list'] as const) expect(mobileMayCall(method, 'view'), method).toBe(true)
     for (const method of ['agentProfiles.openHome', 'agentCalls.reply', 'taskCalls.message'] as const) {
       expect(mobileMayCall(method, 'view'), method).toBe(false)
       expect(mobileMayCall(method, 'operate'), method).toBe(true)
     }
-    for (const method of ['agentProfiles.save', 'agentProfiles.archive', 'agentProfiles.deleteCheck', 'agentProfiles.delete', 'agentProfiles.resetHome', 'agentProfiles.available', 'agentMemories.save', 'agentMemories.configure', 'taskCalls.dispatch', 'taskCalls.cancel', 'routines.create', 'routines.update'] as const) {
+    expect(CORE_FEATURES).toContain('mobile-agent-management')
+    for (const method of ['agentProfiles.save', 'agentProfiles.archive', 'agentProfiles.deleteCheck', 'agentProfiles.delete'] as const) {
+      expect(mobileMayCall(method, 'view'), method).toBe(false)
+      expect(mobileMayCall(method, 'operate'), method).toBe(true)
+    }
+    for (const method of ['agentProfiles.resetHome', 'agentProfiles.available', 'agentMemories.save', 'agentMemories.configure', 'taskCalls.dispatch', 'taskCalls.cancel', 'routines.create', 'routines.update'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.changed')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.deleted')).toBe(true)
+    // Teams (mobile-team-management): listed by any phone; changed by one that operates; starting
+    // or controlling a run stays on the computer.
+    expect(CORE_FEATURES).toContain('mobile-team-management')
+    expect(mobileMayCall('squads.list', 'view')).toBe(true)
+    expect(mobileMayCall('squads.list', 'operate')).toBe(true)
+    for (const method of ['squads.create', 'squads.update', 'squads.archive'] as const) {
+      expect(mobileMayCall(method, 'view'), method).toBe(false)
+      expect(mobileMayCall(method, 'operate'), method).toBe(true)
+    }
+    for (const method of ['squads.start', 'squads.control', 'squads.setPermissionMode', 'squads.retry'] as const) {
+      expect(mobileMayCall(method, 'operate'), method).toBe(false)
+    }
+    expect(MOBILE_NOTIFICATIONS.has('squads.changed')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(true)
     for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)

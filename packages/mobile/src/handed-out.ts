@@ -65,6 +65,11 @@ export function listedAgents(profiles: readonly AgentProfile[]): AgentProfile[] 
   return profiles.filter((profile) => profile.archivedAt === null && !forChannels(profile)).sort((a, b) => a.name.localeCompare(b.name))
 }
 
+// The user's own agents put away, where the phone can bring one back or delete it.
+export function archivedAgents(profiles: readonly AgentProfile[]): AgentProfile[] {
+  return profiles.filter((profile) => profile.archivedAt !== null && !forChannels(profile)).sort((a, b) => a.name.localeCompare(b.name))
+}
+
 // Its home conversation, where the phone has it and it is still its home (isHome): one archived,
 // or opened while the agent ran otherwise, is not, and only the computer opens another.
 export function homeOf(profile: AgentProfile, conversations: Readonly<Record<string, Conversation>>): Conversation | null {

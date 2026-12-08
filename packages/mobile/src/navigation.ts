@@ -12,6 +12,12 @@ export type Route =
   | { name: 'delegations'; id: string }
   | { name: 'agents' }
   | { name: 'agent'; id: string }
+  // id left out makes a new one.
+  | { name: 'agentForm'; id?: string }
+  | { name: 'teams' }
+  | { name: 'team'; id: string }
+  // id left out makes a new one.
+  | { name: 'teamForm'; id?: string }
   | { name: 'handoff'; id: string }
   | { name: 'new' }
   | { name: 'quota'; target: string }
@@ -34,6 +40,10 @@ export type RootParamList = {
   delegations: { id: string }
   agents: undefined
   agent: { id: string }
+  agentForm: { id?: string } | undefined
+  teams: undefined
+  team: { id: string }
+  teamForm: { id?: string } | undefined
   handoff: { id: string }
   new: undefined
   quota: { target: string }

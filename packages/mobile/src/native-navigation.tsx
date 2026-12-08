@@ -5,6 +5,7 @@ import { useColorScheme } from 'react-native'
 import { setNavigationAdapter, syncNativeRoutes, useNavigation, type RootParamList, type RouteName } from './navigation'
 import { useTheme } from './theme'
 import { QuotaScreen } from './components/quota'
+import { AgentFormScreen } from './screens/AgentFormScreen'
 import { AgentScreen, AgentsScreen } from './screens/AgentsScreen'
 import { ChatScreen } from './screens/ChatScreen'
 import { ComputersScreen } from './screens/ComputersScreen'
@@ -16,6 +17,8 @@ import { NewTaskScreen } from './screens/NewTaskScreen'
 import { PairScreen } from './screens/PairScreen'
 import { RoutineScreen } from './screens/RoutineScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
+import { TeamFormScreen } from './screens/TeamFormScreen'
+import { TeamScreen, TeamsScreen } from './screens/TeamsScreen'
 import { TaskScreen } from './screens/TaskScreen'
 import { TasksScreen } from './screens/TasksScreen'
 
@@ -33,6 +36,9 @@ function RoutineRoute({ route }: Props<'routine'>) { return <RoutineScreen id={r
 function ChatRoute({ route }: Props<'chat'>) { return <ChatScreen id={route.params.id} /> }
 function DelegationsRoute({ route }: Props<'delegations'>) { return <DelegationsScreen id={route.params.id} /> }
 function AgentRoute({ route }: Props<'agent'>) { return <AgentScreen id={route.params.id} /> }
+function AgentFormRoute({ route }: Props<'agentForm'>) { return <AgentFormScreen id={route.params?.id} /> }
+function TeamRoute({ route }: Props<'team'>) { return <TeamScreen id={route.params.id} /> }
+function TeamFormRoute({ route }: Props<'teamForm'>) { return <TeamFormScreen id={route.params?.id} /> }
 function HandoffRoute({ route }: Props<'handoff'>) { return <HandoffScreen id={route.params.id} /> }
 function QuotaRoute({ route }: Props<'quota'>) { return <QuotaScreen target={route.params.target} /> }
 function TaskRoute({ route }: Props<'task'>) { return <TaskScreen id={route.params.id} /> }
@@ -75,6 +81,10 @@ export function NativeNavigator() {
         <Stack.Screen name="delegations" component={DelegationsRoute} />
         <Stack.Screen name="agents" component={AgentsScreen} />
         <Stack.Screen name="agent" component={AgentRoute} />
+        <Stack.Screen name="agentForm" component={AgentFormRoute} />
+        <Stack.Screen name="teams" component={TeamsScreen} />
+        <Stack.Screen name="team" component={TeamRoute} />
+        <Stack.Screen name="teamForm" component={TeamFormRoute} />
         <Stack.Screen name="handoff" component={HandoffRoute} />
         <Stack.Screen name="new" component={NewConversationScreen} />
         <Stack.Screen name="quota" component={QuotaRoute} />

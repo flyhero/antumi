@@ -2,7 +2,7 @@
 
 > 状态：阶段一和阶段二已实现；原计划的阶段三（公共中转服务）不做，改为经用户自己服务器上的 Antumi 中转或 WireGuard（见「网络与发现」）。已在 GitHub Releases 发布正式签名的 APK（`mobile-v0.1.x`），见文末「实现状态与验证」。
 
-手机端是 Antumi 的又一个客户端，用来离开电脑时跟进会话：看 Agent 在做什么、回答它的确认和提问、发一句话让它继续、必要时打断它。写代码、看 diff、管理 Git 和设置仍在电脑上做。
+手机端是 Antumi 的又一个客户端，用来离开电脑时跟进会话：看 Agent 在做什么、回答它的确认和提问、发一句话让它继续、必要时打断它。写代码、看 diff、管理 Git 和大多数设置仍在电脑上做；Android 和 iOS 版可以新建、编辑、归档和删除智能体，也可以查看、新建、编辑、归档和恢复团队。鸿蒙版暂不支持智能体和团队管理。
 
 目前有 Android 版和鸿蒙原生版，都不上应用商店，在 GitHub Releases 提供安装包：Android 版是 APK，鸿蒙版是未签名的 HAP，要用自己的华为账号签名后安装（见「鸿蒙原生版」）；iOS 见「分发」。
 
@@ -226,6 +226,9 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 读其他 | `attachments.stat` `read`、`tasks.list`、`usage.list`、`projects.recent`、`system.environment`、`todos.list`（会话的待办，core 说 `mobile-todos` 时才有） | ✓ | ✓ |
 | 查看委派 | `agentCalls.list`（不传 `read`）、`agentCalls.changed`，需 `mobile-agent-calls`；查看不消费待交回主会话的结果 | ✓ | ✓ |
 | 查看智能体 | `agentProfiles.list` `work`、`agentProfiles.changed`；会话派出的任务 `taskCalls.list`（不传 `read`）、`taskCalls.changed`。需 `agent-mobile` | ✓ | ✓ |
+| 管理智能体 | `agentProfiles.save` `archive` `deleteCheck` `delete`，需 `mobile-agent-management` | ✓ | |
+| 查看团队 | `squads.list`、`squads.changed`，需 `mobile-team-management` 和 `squads` | ✓ | ✓ |
+| 管理团队 | `squads.create` `update` `archive`，需 `mobile-team-management` 和 `squads` | ✓ | |
 | 智能体的常驻会话和派出的活 | `agentProfiles.openHome`（只打开已有的，没有时拒绝 `agent-home-missing`）、`agentCalls.reply`（只以用户身份回答成员或派出的任务的提问）、`taskCalls.message`（只在验收卡片上带一句话打回：任务待验收、以用户身份）。需 `agent-mobile` | ✓ | |
 | 回答请求 | `conversations.respond`（全部参数，和电脑上一样） | ✓ | |
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
@@ -234,7 +237,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 会话管理 | `conversations.setArchived`、`delete`（任务会话仍由任务管理） | ✓ | |
 | 任务 | `tasks.create`（只能用最近项目）、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
-| 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`taskCalls.changed` | ✓ | ✓ |
+| 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`squads.changed`、`taskCalls.changed` | ✓ | ✓ |
 
 说明：
 
@@ -243,7 +246,8 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - 回答请求的选项照着请求里给出的画（`choices`，没有时按 `decisions`），执行计划时可以选它给出的权限模式（`runModes`）。问答卡按电脑上的方式回答（`allow` 加 `answers`）。
 - 在电脑的「设置 → 手机 → 手机可选项目目录」选择一个文件夹后，可操作的 Android 手机可以从「新建会话 → 项目 → 选择其他文件夹」浏览该目录，选中它或其子目录作为主项目。取消共享后，已用过的项目仍可从最近项目中选择。
 - 手机新建会话和查询分支时，core 检查每个项目是最近项目，或真实路径位于当前共享目录内；新建会话不能带 `helperOf` 和 `profileId`。
-- 智能体在手机上只能看和用，不能设：建、改、归档智能体，它的权限、工作方式、巡视和记忆，开或重开常驻会话，以智能体的身份新建会话，派委派、团队和任务，都只在电脑上。`openHome` 在电脑上没有常驻会话时会新建一条，手机连接调它只返回已有的那条（core 按连接判断），所以手机不会多出一条会话。手机回答提问时 core 不接受 `by: 'caller'`，打回任务时只接受 `by: 'user'`、任务待验收的那一种，手机不能冒充调用者的 Agent，也不能给在跑的任务追加要求。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
+- 智能体在手机上可以看、用，也可以在「智能体」页新建、编辑、归档和删除：新建和编辑能改名称、简介、工作指令、外部智能体、只读/开发、被委派时的权限模式，以及服务商、模型和推理强度；详情页能归档或恢复，已归档的可以永久删除（有会话、委派、任务、团队、定时任务、来源或聊天平台接入占用时，`agentProfiles.deleteCheck` 会列出他们，不能删除）。技能、MCP、可调用的智能体和团队、常驻项目、头像、巡视、记忆、常驻会话的开或重开和聊天平台接入仍在电脑上设置；手机保存时把这些字段原样带回。`openHome` 在电脑上没有常驻会话时会新建一条，手机连接调它只返回已有的那条（core 按连接判断），所以手机不会多出一条会话。手机回答提问时 core 不接受 `by: 'caller'`，打回任务时只接受 `by: 'user'`、任务待验收的那一种，手机不能冒充调用者的 Agent，也不能给在跑的任务追加要求。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
+- 团队在手机上可以看，也可以在「智能体 → 团队」新建、编辑、归档和恢复：能改团队名称、简介、队长指令、成员名称、职责、只读/开发能力、外部智能体、服务商、模型、推理强度和开发成员的权限模式；成员可以引用已保存的智能体，保存后继续跟随它在电脑上的配置。队长必须是只读成员，至少有一名开发成员，成员名称不能重复；这些规则与电脑端共用 `SquadFields`。运行中的团队沿用启动时的配置，手机修改从下一次交给团队起生效；开始、停止、恢复运行和临时切换运行权限仍在电脑上。电脑声明 `mobile-team-management` 且手机可操作时才提供新建、编辑和归档；只读配对可以查看团队，旧版 core 不显示团队入口。
 - 新建会话、任务和移交的 Agent 列表共用加载与重试逻辑。环境清单里的未知 Agent 检查和安装建议会被跳过，已认识的 Agent 仍严格校验；加载失败不等同于没有可用 Agent，协议校验失败显示简短的兼容提示。
 - 新建会话页的模型和推理强度来自 `conversations.chatCatalog`，能选的权限模式和默认模式用 protocol 的 `startModes`、`defaultStartMode`，和电脑上的新会话一样；没选的模型和推理强度不传，由 Agent 用自己的默认。项目放在弹出的列表里选，最近项目再多也不会把发送按钮挤到下面；可以选多个，先选的是主项目（Agent 的工作目录），其他作为附加目录。开 worktree 时 core 给每个项目各建一个，所以选中的都是 Git 仓库才提供。新建任务同样可以选多个仓库，第一个是主仓库。
 - 「停下」按钮对应 `interrupt`，只结束本轮。
@@ -298,7 +302,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - 委派进度：电脑声明 `mobile-agent-calls` 时，Android 主会话右上角可打开「委派」，列表显示成员名称、任务摘要及状态，点成员直接进入已启动的子会话查看实时输出和工具执行，「详情」面板可阅读完整任务和结果。名单先订阅更新再读快照，重连后重新读取。只读手机也能查看，确认和答复仍要求可操作权限。
 - 委派出去的子会话：会话列表连同它们一起拉（`includeDelegates`），但只在它等你确认或回答时列进「等你」，卡片上写由哪个会话委派。发起委派的会话的聊天页在输入框上方就地回答它们（`components/handed-out.tsx`）：等你的第一个成员或派出的任务（电脑声明 `agent-mobile` 时，按 `taskCalls.list` 找到任务的会话）直接显示它自己会话里的确认卡或问答卡，答案经 `conversations.respond` 发给那条会话；另外几个各一行，点一下换到它；「打开会话」才进子会话。子会话这时被临时 `watchChat`，离开就取消。子会话由发起方驱动，和电脑上一样不显示输入框和选项，只给一个回到发起方的链接。
 - 派出的活回到发起方（`agent-mobile`）：成员或任务问发起方的问题（`agent-question:` 消息）显示成一行「收到委派成员的提问」，展开是谁问了什么；还没人答的那个可以替发起方回答（选项或自己写，`agentCalls.reply`，core 只认用户身份）。交回的结果和电脑上一样是一行「收到委派结果」，任务的结果写「待验收」。任务到了待验收，输入框上方出现验收卡片：「接受」就是把任务移到完成（`tasks.move`，按任务自己的规则），「打回」写一句话发给任务的会话（`taskCalls.message`，`by: 'user'`）。规则和电脑共用 protocol 的 `taskCallsWaitingOnUser`、`taskCallsToReview`、`deliveredQuestions`，手机这一层在 `src/handed-out.ts`。
-- 智能体（`agent-mobile`）：会话列表右上角的机器人图标打开「智能体」，列出电脑上自己用的智能体（不含归档的和只接聊天平台的），点进去是它的常驻会话和「工作」。常驻会话在手机会话列表里就直接打开；没有就提示到电脑上的智能体页打开，手机不新建（core 对手机连接的 `openHome` 只返回已有的）。「工作」和电脑上智能体页的「工作」「定时任务」一样分组（任务、聊天平台上的对话、进行中的委派、定时任务最近的运行、已完成的任务），只读，点一行打开对应的任务或会话，任务有变化时重新读。权限、工作方式、巡视、记忆和新建智能体会话都只在电脑上。这样只和常驻会话说话就能把一件代码活从提出到验收办完：派出的任务要确认的、问的、交回待验收的，都在常驻会话里处理。
+- 智能体（`agent-mobile` / `mobile-agent-management`）：会话列表右上角的机器人图标打开「智能体」，列出电脑上自己用的智能体（不含只接聊天平台的），归档的另列一节，点进去是它的常驻会话和「工作」。常驻会话在手机会话列表里就直接打开；没有就提示到电脑上的智能体页打开，手机不新建（core 对手机连接的 `openHome` 只返回已有的）。「工作」和电脑上智能体页的「工作」「定时任务」一样分组（任务、聊天平台上的对话、进行中的委派、定时任务最近的运行、已完成的任务），只读，点一行打开对应的任务或会话，任务有变化时重新读。电脑声明 `mobile-agent-management` 且手机可操作时，列表的「新建」和详情页的「编辑」可以改名称、简介、工作指令、外部智能体、能力、被委派时的权限模式和服务商/模型/推理强度；详情页底部可以归档、恢复和删除（删除仅限已归档，先经 `deleteCheck` 列出占用者）。权限、工作方式、巡视、记忆、常驻项目、聊天平台接入和新建常驻会话仍在电脑上。这样只和常驻会话说话就能把一件代码活从提出到验收办完：派出的任务要确认的、问的、交回待验收的，都在常驻会话里处理。
 - 额度：连上后读一次 `usage.list`（四种窗口都要），之后跟 `usage.changed` 更新；电脑没给手机这个权限时就不显示。会话列表在「已连接」下给每个 Agent 一个标签（最紧的窗口，判断用 protocol 的 `quotaVerdict`），点开是各窗口的明细；电脑列表下面是当前电脑的明细卡片；新会话页在选中的 Agent（按所选模型）用满时提示何时重置。没登录、还没读到的 Agent 不显示。文字在 `src/quota-text.ts`。
 - 聊天页照电脑上的样子显示消息流：工具调用用电脑上的名字（命令、编辑、MCP 服务 · 工具、Antumi 自己的工具），连续的几次调用合成一行（「读取 3 个文件，运行 2 个命令」），改了文件的调用显示 +/− 和 diff，子 Agent 显示类型、用量、指令和结果，命令显示非零退出码和后台状态；用户消息里的引用显示成卡片，移交和切换分支的附注去掉；上下文压缩显示成分隔线，可重试的通知带重试按钮，额度用完说明何时恢复，每个回合结束显示用时和 tokens。这些判断和电脑共用 protocol 里的 `tool-calls.ts`、`chat-quotes.ts`、`delegation-delivery.ts`，文字在手机端自己的 `tool-labels.ts`、`chat-text.ts`。
 - 最近打开的 5 个会话（各最近 100 条）缓存在 App 沙盒，离线时可以翻看；取消配对或被撤销时清掉。

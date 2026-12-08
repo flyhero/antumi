@@ -45,7 +45,7 @@
 | `packages/core` | 独立的任务与会话存储及业务逻辑；任务创建 git worktree；通过 daemon 启动 Agent CLI；另有给 Agent 用的 MCP 服务（`mcp-main.ts`，预览和浏览器工具），由 Agent 作为独立进程启动 |
 | `packages/daemon` | 进程宿主，独立进程：Agent 跑在 stdio 管道上，终端面板的 shell 跑在 PTY 里；缓存最近输出，供重新连接时回放 |
 | `packages/desktop` | Electron 桌面端：看板、详情编辑、聊天界面、终端面板；主进程还持有内置浏览器的标签页，并用 playwright-core 替 Agent 驱动它们 |
-| `packages/mobile` | Android 手机端（React Native + Expo）：配对后查看会话、回答确认、发消息；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) |
+| `packages/mobile` | Android 手机端（React Native + Expo）：配对后查看会话、回答确认、发消息、管理智能体和团队；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) |
 | `packages/harmony` | 鸿蒙原生版手机端（ArkTS）：功能同 Android 版；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) 的「鸿蒙原生版」 |
 
 运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`（新建的 worktree 可在设置里改放到别处，见「存放位置」）、`sessions/`、`browser/`（`host.json`，桌面端写的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
@@ -140,7 +140,7 @@ GitLab 的凭据按序是 GitLab 来源插件（来源 ID `gitlab`）每个实�
 
 侧栏「智能体」分为「我的智能体」和「团队」。智能体保存名称、擅长的工作与调用时机、工作指令、外部智能体、模型与思考级别、服务商、只读或开发能力、技能与 MCP 选择，以及允许调用的智能体。技能与 MCP 可沿用外部智能体的设置，也可独立选择；MCP 仍受全局启用和外部智能体适用范围约束。智能体按需运行，创建智能体不启动进程；归档后不能用于新会话和新委派，已有运行的配置快照保留。普通会话右键可「保存为智能体」。
 
-**删除**（core 声明 `agent-profile-deletion`）：桌面端在已归档卡片的「⋯」中提供「永久删除」。core 在预览和删除时检查进行中的工作，以及仍引用它的团队、定时任务、来源自动化、群聊配置和平台接入。没有依赖时，在同一事务中删除配置和记忆，并从其他智能体的「允许调用」名单移除。原名可以重新使用，会话、任务和委派记录里的快照保留。core 广播 `agentProfiles.deleted`，手机只接收通知，不开放删除操作。
+**删除**（core 声明 `agent-profile-deletion`）：桌面端在已归档卡片的「⋯」中提供「永久删除」。core 在预览和删除时检查进行中的工作，以及仍引用它的团队、定时任务、来源自动化、群聊配置和平台接入。没有依赖时，在同一事务中删除配置和记忆，并从其他智能体的「允许调用」名单移除。原名可以重新使用，会话、任务和委派记录里的快照保留。core 广播 `agentProfiles.deleted`；手机在电脑声明 `mobile-agent-management` 且设备可操作时也能删除已归档的智能体，先经 `agentProfiles.deleteCheck` 列出占用者。
 
 **分组**（core 声明 `agent-groups`）只用来在列表里整理智能体，像归档一样是列表上的操作，编辑器里没有分组字段。分组是独立的记录（`AgentGroup`：名称 1–40 字，不分大小写不能重名），存在 core 的 `agent_groups` 表，按名称排序（中文按拼音，数字按大小），不能手动排序；智能体在自己的数据里记 `groupId`，最多属于一个分组，旧数据没有这个字段即未分组，升级不改写任何记录。`AgentProfileFields` 不含 `groupId`，所以编辑器保存、Markdown 导入导出、模板和 MCP 工具都碰不到它，保存已有智能体时分组不变，归档也不变；只有 `agentProfiles.setGroup`（一次移动多个，`groupId: null` 移出分组）和新建时 `agentProfiles.save` 带的 `groupId` 会设置它。`agentGroups.save` 新建或改名，`agentGroups.delete` 删除分组并在同一个事务里把其中的智能体改回未分组；分组变动广播 `agentGroups.changed`（全部分组），被移动的智能体各发一次 `agentProfiles.changed`。这几个方法不开放给手机。
 

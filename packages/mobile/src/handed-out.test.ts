@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentCall, AgentProfile, CallerQuestion, Conversation, TaskCall, type ChatItem } from '@antumi/protocol'
-import { askedIn, homeOf, listedAgents, openCallerQuestions, waitersOf } from './handed-out'
+import { archivedAgents, askedIn, homeOf, listedAgents, openCallerQuestions, waitersOf } from './handed-out'
 
 const CALLER = '11111111-1111-4111-8111-111111111111'
 const MEMBER_CHAT = '22222222-2222-4222-8222-222222222222'
@@ -84,6 +84,12 @@ describe('the agents a phone shows', () => {
     const named = (name: string, fields: Record<string, unknown> = {}) => AgentProfile.parse({ id: crypto.randomUUID(), name, agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1, ...fields })
     expect(listedAgents([named('乙'), named('甲'), named('丙', { archivedAt: 2 }), named('丁', { audience: 'channels' }), named('戊', { audience: 'both' })]).map((each) => each.name))
       .toEqual(['乙', '戊', '甲'].sort((a, b) => a.localeCompare(b)))
+  })
+
+  it('lists the archived ones apart, without those only for chat platforms', () => {
+    const named = (name: string, fields: Record<string, unknown> = {}) => AgentProfile.parse({ id: crypto.randomUUID(), name, agent: 'claude', archivedAt: 2, createdAt: 1, updatedAt: 1, ...fields })
+    expect(archivedAgents([named('乙'), named('甲'), named('丙', { archivedAt: null }), named('丁', { audience: 'channels' })]).map((each) => each.name))
+      .toEqual(['乙', '甲'].sort((a, b) => a.localeCompare(b)))
   })
 
   it('finds its home where it is still its home', () => {

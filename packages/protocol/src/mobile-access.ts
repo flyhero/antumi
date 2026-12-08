@@ -30,8 +30,9 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   // A conversation's to-dos, as its inspector shows them on the computer.
   'todos.list': 'view',
   'agentCalls.list': 'view',
-  // Saved agents and what they have on their hands (agent-mobile); setting them up stays on the
-  // computer. The tasks a conversation handed out, as its acceptance cards show them.
+  // Saved agents and what they have on their hands (agent-mobile). A phone that operates may also
+  // set them up (mobile-agent-management): make, edit, archive and delete one, as on the computer.
+  // The tasks a conversation handed out, as its acceptance cards show them.
   'agentProfiles.list': 'view',
   'agentProfiles.work': 'view',
   'taskCalls.list': 'view',
@@ -43,6 +44,19 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'conversations.respond': 'operate',
   // An agent's home conversation, only where it has one: opening one anew stays on the computer.
   'agentProfiles.openHome': 'operate',
+  // Making, editing, archiving and deleting a saved agent (mobile-agent-management). The computer
+  // keeps doing what the phone does not: its home, groups, memories and chat platform connections.
+  'agentProfiles.save': 'operate',
+  'agentProfiles.archive': 'operate',
+  'agentProfiles.deleteCheck': 'operate',
+  'agentProfiles.delete': 'operate',
+  // Teams (mobile-team-management). A viewing phone sees which teams exist; one that operates
+  // makes, edits, archives and restores them as on the computer. Running or starting a team stays
+  // on the computer.
+  'squads.list': 'view',
+  'squads.create': 'operate',
+  'squads.update': 'operate',
+  'squads.archive': 'operate',
   // The user answering a member's or handed-out task's question in its caller's place, and
   // sending a handed-out task back from its acceptance card; core takes neither as the caller.
   'agentCalls.reply': 'operate',
@@ -109,6 +123,7 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'agentCalls.changed',
   'agentProfiles.changed',
   'agentProfiles.deleted',
+  'squads.changed',
   'taskCalls.changed',
   'todos.changed'
 ])

@@ -28,6 +28,8 @@ import {
   shiftChatReferences,
   type AgentCall,
   type AgentProfile,
+  type AgentProfileDeletionBlocker,
+  type AgentProfileFields,
   type AgentWork,
   type AttachmentInfo,
   type ChatCatalog,
@@ -43,6 +45,8 @@ import {
   type RpcMethod,
   type RpcParams,
   type RpcResult,
+  type Squad,
+  type SquadFields,
   type Task,
   type TaskCall,
   type ModelProvider,
@@ -97,6 +101,8 @@ type State = {
   usage: AgentUsage[] | null
   // The computer's saved agents (agent-mobile); null until it says, or where it cannot.
   agents: AgentProfile[] | null
+  // The computer's teams (mobile-team-management); null until it says, or where it cannot.
+  squads: Squad[] | null
   // What the user wrote in a chat and has not sent, by conversation, while the app runs.
   drafts: Record<string, Draft>
   deliveries: Record<string, ChatDelivery[]>
@@ -123,6 +129,7 @@ export const useSession = create<State>()(() => ({
   disabledAgents: undefined,
   usage: null,
   agents: null,
+  squads: null,
   drafts: {},
   deliveries: {},
   notice: null
@@ -158,6 +165,7 @@ let refreshId = 0
 // A refresh must leave any setting change received while its snapshot was in flight intact.
 let chatDefaultsRevision = 0
 let agentsRevision = 0
+let squadsRevision = 0
 let routeTarget: NotificationTarget | null = null
 let pushRevocation = 0
 let resolvingTarget: NotificationTarget | null = null
@@ -837,7 +845,7 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
     watched.clear()
     opened.length = 0
   }
-  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, disabledAgents: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], projectColors: {}, usage: null, agents: null, drafts: {}, deliveries: {} } : {}) })
+  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, disabledAgents: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], projectColors: {}, usage: null, agents: null, squads: null, drafts: {}, deliveries: {} } : {}) })
   if (switching || explicit) startBackgroundConnection()
   // The stored choice applies while the handshake runs too, so a cold start during the same outage
   // neither counts down for a notice that was already shown nor for one that is turned off.
@@ -877,7 +885,7 @@ function revoked(computerKey: string): void {
   clearImages()
   dropCache(computerKey)
   forgetPush(computerKey)
-  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
+  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, squads: null, drafts: {}, deliveries: {} })
   void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
 }
 
@@ -961,6 +969,11 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     if (connection !== link) return
     agentsRevision++
     useSession.setState((state) => ({ agents: state.agents?.filter((each) => each.id !== id) ?? null }))
+  })
+  if (welcome.features.includes('mobile-team-management') && welcome.features.includes('squads')) link.on('squads.changed', ({ squad }) => {
+    if (connection !== link) return
+    squadsRevision++
+    useSession.setState((state) => ({ squads: state.squads ? [...state.squads.filter((each) => each.id !== squad.id), squad] : state.squads }))
   })
   const hasDefaultMode = welcome.features.includes('default-permission-mode')
   const hasProjectColors = welcome.features.includes('project-colors')
@@ -1146,7 +1159,7 @@ export async function refresh(): Promise<void> {
     if (connection === link) say(failure(error))
   }
   await Promise.all([loadUsage(link), loadRoutines(link, id)])
-  await loadAgents(link)
+  await Promise.all([loadAgents(link), loadSquads(link)])
 }
 
 // Apart from the rest too: the list of conversations does not wait on the agents.
@@ -1159,6 +1172,21 @@ async function loadAgents(link: MobileConnection): Promise<void> {
       if (connection !== link) return
       if (revision !== agentsRevision) continue
       useSession.setState({ agents })
+      return
+    }
+  } catch {}
+}
+
+// Apart from the rest too: a phone that may see teams reads them as it reads saved agents.
+async function loadSquads(link: MobileConnection): Promise<void> {
+  if (!link.welcome.features.includes('mobile-team-management') || !link.welcome.features.includes('squads')) return
+  try {
+    while (connection === link) {
+      const revision = squadsRevision
+      const squads = await link.call('squads.list', {})
+      if (connection !== link) return
+      if (revision !== squadsRevision) continue
+      useSession.setState({ squads })
       return
     }
   } catch {}
@@ -1286,9 +1314,70 @@ export function agentsSupported(state: State = useSession.getState()): boolean {
   return state.welcome?.features.includes('agent-mobile') ?? false
 }
 
+// Whether this computer lets a phone make, edit, archive and delete saved agents.
+export function agentManagementSupported(state: State = useSession.getState()): boolean {
+  return state.welcome?.features.includes('mobile-agent-management') ?? false
+}
+
+// Whether this computer lets a phone list and manage teams. Core advertises the feature from
+// mobile-team-management; squads is the existing feature that says it has the service at all.
+export function teamsSupported(state: State = useSession.getState()): boolean {
+  return Boolean(state.welcome?.features.includes('mobile-team-management') && state.welcome.features.includes('squads'))
+}
+
 // What a saved agent has on its hands; null where the computer cannot say.
 export function agentWork(id: string): Promise<AgentWork | null> {
   return call('agentProfiles.work', { id })
+}
+
+function keepAgent(profile: AgentProfile): void {
+  useSession.setState((state) => ({
+    agents: state.agents ? [...state.agents.filter((each) => each.id !== profile.id), profile] : state.agents
+  }))
+}
+
+export async function saveAgentProfile(fields: AgentProfileFields, id?: string): Promise<AgentProfile | null> {
+  const profile = await call('agentProfiles.save', { ...fields, ...(id ? { id } : {}) })
+  if (profile) keepAgent(profile)
+  return profile
+}
+
+export async function archiveAgentProfile(id: string, archived: boolean): Promise<AgentProfile | null> {
+  const profile = await call('agentProfiles.archive', { id, archived })
+  if (profile) keepAgent(profile)
+  return profile
+}
+
+// What still keeps it from being deleted; null where the computer could not say.
+export function agentProfileDeletionBlockers(id: string): Promise<AgentProfileDeletionBlocker[] | null> {
+  return call('agentProfiles.deleteCheck', { id })
+}
+
+// What still keeps it from being deleted; empty once it is gone.
+export async function deleteAgentProfile(id: string): Promise<AgentProfileDeletionBlocker[] | null> {
+  const remaining = await call('agentProfiles.delete', { id })
+  if (remaining?.length === 0) {
+    useSession.setState((state) => ({ agents: state.agents?.filter((each) => each.id !== id) ?? null }))
+  }
+  return remaining
+}
+
+function keepSquad(squad: Squad): void {
+  useSession.setState((state) => ({
+    squads: state.squads ? [...state.squads.filter((each) => each.id !== squad.id), squad] : state.squads
+  }))
+}
+
+export async function saveSquad(fields: SquadFields, id?: string): Promise<Squad | null> {
+  const squad = id ? await call('squads.update', { id, ...fields }) : await call('squads.create', fields)
+  if (squad) keepSquad(squad)
+  return squad
+}
+
+export async function archiveSquad(id: string, archived: boolean): Promise<Squad | null> {
+  const squad = await call('squads.archive', { id, archived })
+  if (squad) keepSquad(squad)
+  return squad
 }
 
 // Its home conversation: the one it has; the computer makes one, never a phone.
@@ -1913,7 +2002,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0
-    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, squads: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
     else {
@@ -1962,7 +2051,7 @@ export async function forget(computerKey: string): Promise<void> {
       clearOfflineTimer()
       stopBackground()
       clearImages()
-      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
+      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, squads: null, drafts: {}, deliveries: {} })
     }
     const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
     try {

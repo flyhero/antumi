@@ -1087,6 +1087,15 @@ export async function pushTurnedOff(): Promise<void> {
 }
 
 // Everything again, from scratch: the list, the tasks, and each chat being looked at.
+// What an open chat's conversation is now, where the list no longer carries it. One that cannot be
+// read keeps the copy the page already shows.
+async function rereadOpen(link: MobileConnection, id: string): Promise<void> {
+  try {
+    const conversation = await link.call('conversations.get', { id })
+    if (connection === link && watched.has(id)) useSession.setState((state) => ({ conversations: { ...state.conversations, [id]: conversation } }))
+  } catch {}
+}
+
 export async function refresh(): Promise<void> {
   const link = connection
   if (!link) return
@@ -1111,10 +1120,20 @@ export async function refresh(): Promise<void> {
       const providers = await link.call('modelProviders.list', {})
       if (connection === link) useSession.setState({ providers })
     }
-    // Delegated members too: one waiting on the user is answered here, as on the computer.
-    const list = await link.call('conversations.list', { includeTasks: true, includeDelegates: true })
+    // Delegated members and waiting squad/group chat members too, so pending requests stay reachable after reconnect.
+    const list = await link.call('conversations.list', {
+      includeTasks: true,
+      includeDelegates: true,
+      ...(link.welcome.features.includes('waiting-members') ? { includeWaitingMembers: true } : {})
+    })
     if (connection !== link || id !== refreshId) return
-    useSession.setState({ conversations: merge(list) })
+    const listed = merge(list)
+    // An open chat stays while its page shows it: a member's leaves the snapshot once it no longer
+    // waits, and the page would go blank. It is read again for what it is now.
+    const current = useSession.getState().conversations
+    const open = [...watched.keys()].flatMap((each) => { const kept = current[each]; return kept && !listed[each] ? [kept] : [] })
+    useSession.setState({ conversations: open.length ? { ...Object.fromEntries(open.map((each) => [each.id, each])), ...listed } : listed })
+    for (const each of open) void rereadOpen(link, each.id)
     const mergeTasks = taskUpdates.snapshot()
     const tasks = await link.call('tasks.list', {})
     if (connection !== link || id !== refreshId) return

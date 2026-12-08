@@ -25,7 +25,7 @@ import { pop, push, useNavigation } from '../navigation'
 import { canHandOff, canOperate, cancelQueued, computerOf, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadFile, uploadImage, useSession, viewsOnly, watch } from '../session'
 import { withDeliveries } from '../chat-deliveries'
 import { composerBusy, turnRunning } from '../conversation-actions'
-import { offeredPermissionModes, optionLocks } from '../conversation-options'
+import { memberModeSwitchable, offeredPermissionModes, optionLocks } from '../conversation-options'
 import { openRequest } from '../open-request'
 import { showingConversation } from '../push'
 import { radius, space, type, useTheme } from '../theme'
@@ -228,8 +228,9 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
   const model = models.find((each) => each.id === modelId)
   // What the computer refuses (a task or team sets them) or would only take later.
   const switching = saving > 0
-  const locks = optionLocks(conversation, live, switching)
-  const modes = offeredPermissionModes(conversation, state?.permissionModes ?? [])
+  const memberMode = useSession((s) => memberModeSwitchable(conversation, s.welcome?.features ?? []))
+  const locks = optionLocks(conversation, live, switching, memberMode)
+  const modes = offeredPermissionModes(conversation, state?.permissionModes ?? [], memberMode)
   const note = locks.note ? t(locks.note) : null
   const pick = (option: ChatOption) => (value: string) => {
     setPicked((current) => ({ ...current, [option]: value }))

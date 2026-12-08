@@ -53,6 +53,7 @@ const zh = {
   defaultPermissionFallback: '默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」',
   defaultPermissionFallbackWithDescription: '默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」：{description}',
   optionsManaged: '权限模式、模型和推理强度由它所属的任务或团队决定。',
+  optionsTeamModel: '模型和推理强度由团队决定；这里换的权限模式只对它这次运行生效。',
   optionsUpdating: '正在更新…',
   optionsAfterTurn: '模型和推理强度在回合结束后才能更改。',
   permissionModeNames: {
@@ -514,6 +515,7 @@ const en: Strings = {
   defaultPermissionFallback: 'Default “{requested}” is not supported by {agent}; using “{actual}”',
   defaultPermissionFallbackWithDescription: 'Default “{requested}” is not supported by {agent}; using “{actual}”: {description}',
   optionsManaged: "Its task or team sets the mode, model and reasoning effort.",
+  optionsTeamModel: 'Its team sets the model and reasoning effort; a mode picked here holds for this run.',
   optionsUpdating: 'Updating…',
   optionsAfterTurn: 'Change the model and reasoning effort after this turn.',
   permissionModeNames: {

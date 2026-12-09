@@ -11,6 +11,7 @@ import { Spinner } from './Spinner'
 import { BrowserCaptureButton, BrowserDeveloperButton, BrowserShareButton } from './BrowserActions'
 import { BrowserDownloadsButton, useBrowserDownloads } from './BrowserDownloads'
 import { ADDRESS_SUGGESTIONS, AddressSuggestions, FrequentPages, useBrowserHistory } from './BrowserHistory'
+import { useTabStripScroll } from './tab-strip-scroll'
 
 // The hostname a tab shows in its strip, or what it has while it has no page.
 function tabName(tab: BrowserTab): string {
@@ -32,12 +33,7 @@ type BrowserPanelTabs = { scope: string; tabs: readonly BrowserTab[]; selectedId
 export function BrowserTabStrip({ scope, tabs, selectedId }: BrowserPanelTabs) {
   const ownerName = useConversationNames()
   const ownerAgent = useConversationAgents()
-  const strip = useRef<HTMLDivElement>(null)
-  // The shown tab is scrolled into the strip when there are more than fit.
-  useEffect(() => {
-    if (!selectedId) return
-    strip.current?.querySelector<HTMLElement>(`[data-tab-id="${selectedId}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [selectedId, tabs.length])
+  const strip = useTabStripScroll(selectedId, tabs.length)
   return (
     <div className="browser-tab-strip">
     <div className="browser-tabs" role="tablist" aria-label={t('chatTools.tabs')} ref={strip}>

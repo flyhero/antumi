@@ -19,6 +19,7 @@ import { Segmented } from './SettingsControls'
 import { ChatIcon, CheckIcon, CloseIcon, MoreIcon, RefreshIcon, SearchIcon, SidebarIcon } from './icons'
 import { askConfirm } from '../confirm-dialog'
 import { MarkdownThemePicker } from './MarkdownThemePicker'
+import { useTabStripScroll } from './tab-strip-scroll'
 
 const REASON: Record<Extract<FileRead, { kind: 'unavailable' }>['reason'], string> = localized(() => ({
   'not-found': t('FileEditor.fileDoesNotExistItMayHaveBeen'),
@@ -113,6 +114,7 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
   const [refreshCount, setRefreshCount] = useState(0)
   const refresh = `${focus}:${updatedAt}:${refreshCount}`
   const active = state.tabs.find((tab) => tab.file.path === state.active)
+  const tabsRef = useTabStripScroll(active ? `${key}\0${active.file.path}\0${active.reveal}` : null, state.tabs.length)
   const markdown = active && isMarkdownPath(active.file.path)
   const svg = active && /\.svg$/i.test(active.file.path)
   const image = active && isImagePath(active.file.path)
@@ -147,7 +149,7 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
   }}>
     <div className="file-editor-bar">
       {browsable && <button type="button" className="tool-button" aria-label={state.tree ? t('FileEditor.collapseFileTree') : t('FileEditor.openFileTree')} aria-pressed={state.tree} title={state.tree ? t('FileEditor.collapseFileTree') : t('FileEditor.openFileTree')} onClick={() => updateFileTabs(key, (state) => ({ ...state, tree: !state.tree }))}><SidebarIcon /></button>}
-      <div className="file-editor-tabs" role="tablist" aria-label={t('FileEditor.openFiles')}>
+      <div className="file-editor-tabs" role="tablist" aria-label={t('FileEditor.openFiles')} ref={tabsRef}>
         {state.tabs.map((tab) => <div className="file-editor-tab" key={tab.file.path} data-active={tab.file.path === state.active || undefined} data-dirty={tab.dirty || undefined}>
           <FileMenu scope={scope} file={tab.file} inPanel>
             <button type="button" role="tab" aria-selected={tab.file.path === state.active} title={tab.dirty ? t('FileEditor.unsaved', { value1: tab.file.path }) : tab.file.path} onClick={() => updateFileTabs(key, (state) => ({ ...state, active: tab.file.path }))}>

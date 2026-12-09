@@ -7,6 +7,7 @@ import { hideThisPanel, quoteFromPanel, thisPanelKind } from '../panel-window-pa
 import { AgentIcon, CloseIcon, MaximizeIcon, PlusIcon, QuoteIcon, RestoreIcon } from './icons'
 import { PanelWindowButton } from './PanelWindowButton'
 import { SessionTerminal } from './SessionTerminal'
+import { useTabStripScroll } from './tab-strip-scroll'
 import { TerminalCommandsButton } from './TerminalCommandsMenu'
 import { terminalSelection } from './terminal-surface'
 import { usePanelShortcut } from '../panel-shortcuts'
@@ -116,11 +117,12 @@ export function TerminalPanel({ windowed = false }: { windowed?: boolean }) {
   const maximized = useCore((s) => s.terminalMaximized)
   const commandsSupported = useTerminalCommandsSupported()
   const active = terminals.find((terminal) => terminal.id === activeId) ?? terminals.at(-1)
+  const tabsRef = useTabStripScroll(active?.id, terminals.length)
   return (
     <aside className="side-panel terminal-panel" aria-label={t('SettingsPage.terminal')} data-maximized={maximized || undefined}>
       <header className="terminal-panel-header">
         <div className="terminal-tab-strip">
-          <div className="terminal-tabs" role="tablist" aria-label={t('SettingsPage.terminal')}>
+          <div className="terminal-tabs" role="tablist" aria-label={t('SettingsPage.terminal')} ref={tabsRef}>
             {terminals.map((terminal) => (
               <TerminalTab key={terminal.id} terminal={terminal} active={terminal.id === active?.id} />
             ))}

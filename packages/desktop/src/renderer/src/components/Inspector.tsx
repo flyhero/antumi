@@ -11,6 +11,7 @@ import { CommentableDiff, DiffCommentConversation } from './DiffComments'
 import { DiffLines } from './DiffLines'
 import { ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, BranchIcon, CheckIcon, ChevronRightIcon, CloseIcon, CodeIcon, DocumentIcon, FileChangesIcon, HandoffIcon, InboxIcon, ListIcon, MergeIcon, RefreshIcon, RulesIcon, SparkIcon, SquadIcon, TreeIcon } from './icons'
 import { PanelSeparator } from './PanelSeparator'
+import { useTabStripScroll } from './tab-strip-scroll'
 import { ownsDiffNavigation, typingTarget, type DiffFileNavigation } from '../diff-file-navigation'
 import { isShortcut, useShortcutHint } from '../keyboard-shortcuts'
 import { modalOverlayOpen } from '../panel-shortcuts'
@@ -141,6 +142,7 @@ export function InspectorPanel({ label, pullRequestsOnGitLab = false, ratio, onR
   onClose: () => void
   children: ReactNode
 }) {
+  const tabsRef = useTabStripScroll(tab, tabs.length)
   return (
     <>
       {!maximized && <PanelSeparator panelName={t('ConversationView.inspector')} ratio={ratio} onRatioChange={onRatioChange} />}
@@ -152,7 +154,7 @@ export function InspectorPanel({ label, pullRequestsOnGitLab = false, ratio, onR
       >
         {owner && <div className="inspector-owner">{owner}</div>}
         <header className="inspector-header">
-          <div className="inspector-tabs" role="tablist" aria-label={t('ConversationView.inspector')}>
+          <div className="inspector-tabs" role="tablist" aria-label={t('ConversationView.inspector')} ref={tabsRef}>
             {tabs.map((each) => {
               const Icon = TAB_ICON[each]
               const tabLabel = each === 'pullRequest' && pullRequestsOnGitLab ? t('PullRequest.tabMr') : TAB_LABEL[each]

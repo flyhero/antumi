@@ -5183,6 +5183,26 @@ describe('ConversationService', () => {
         expect(lastSpawn().env?.ANTHROPIC_BASE_URL).toContain('4002')
       })
 
+      it('refuses a route switch a gateway it cannot answer about is still serving on', async () => {
+        const onHost = (name: string, port: string, apiKey: string) => gateway({
+          name, agents: ['hermes'], apiKey,
+          anthropic: { baseUrl: `http://127.0.0.1:${port}`, auth: 'auth_token', env: {} }
+        })
+        const a = await providers.save(onHost('Gateway A', '4001', 'sk-a'))
+        const b = await providers.save(onHost('Gateway B', '4002', 'sk-b'))
+        const chat = await on(a)
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockRejectedValue(new Error('probe failed'))
+        const before = daemon.spawns.length
+
+        // An ask that cannot be answered tells nothing of whether the gateway went, and a gateway still serving on
+        // A's key is not something B may start over: the user retries once the ask could be answered.
+        await expect(service.setModelProvider(chat.id, b.id)).rejects.toMatchObject({ reason: 'provider-route-busy' })
+
+        expect(service.get(chat.id).modelProvider).toBe(a.id)
+        expect(daemon.spawns).toHaveLength(before)
+        expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id }), 'route')
+      })
+
       it('stops only the private gateways of the conversations a changed key is no longer theirs', async () => {
         const rotated = await keyed()
         const first = await rotated.save(gateway({ name: 'Gateway A', agents: ['hermes'] }))

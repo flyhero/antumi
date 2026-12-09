@@ -512,7 +512,8 @@ export class ConversationService {
 
   // What the agent started beside its own process on this home, asked to go before the home itself does:
   // a gateway left running keeps serving on the key the conversation started it with. An agent that starts
-  // nothing of its own has nothing to ask, and one whose ask goes wrong is no reason to keep a conversation.
+  // nothing of its own has nothing to ask, and an ask that cannot be answered goes unmet rather than holding
+  // the conversation; only a route switch, where what starts next has to know, takes the refusal.
   private async releaseLaunchHome(agent: AgentKind, conversationId: string, stage: ConversationStage | null, reason: 'delete' | 'credentials' | 'route'): Promise<boolean> {
     const cleanup = adapterOf(agent).launch?.cleanup
     if (!cleanup) return true
@@ -520,7 +521,9 @@ export class ConversationService {
       return await cleanup({ sessionsRoot: this.sessionsRoot, conversationId, stageId: stage?.id ?? '', planOnly: Boolean(stage?.planOnly) }, reason)
     } catch (error) {
       console.error(`[antumi-core] stopping what ${agent} started for this conversation failed:`, error instanceof Error ? error.message : error)
-      return true
+      // An ask the agent could not answer says nothing of whether the gateway went, so a new route may not start
+      // over a home one may still be serving on. A delete and a key rotation go on either way.
+      return reason !== 'route'
     }
   }
 

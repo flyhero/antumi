@@ -5264,6 +5264,53 @@ describe('ConversationService', () => {
         expect(reopened.sessionId).not.toBeNull()
         expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: 'sk-gateway-rotated' })
       })
+
+      it('stops the ACP process before the gateway when a key rotates', async () => {
+        // Its CLI is answered the way Hermes answers an ACP client: the handshake, then the session.
+        const order: string[] = []
+        const request = daemon.request
+        vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+          if (method === 'kill') order.push('stop')
+          const result = await request(method, params)
+          const write = method === 'write' ? daemon.writes.at(-1) : undefined
+          if (!write?.frame || typeof write.frame !== 'object') return result
+          const id = Reflect.get(write.frame, 'id')
+          const call = Reflect.get(write.frame, 'method')
+          if (call === 'initialize') {
+            daemon.emit(write.sessionId, { id, result: { protocolVersion: 1, authMethods: [], agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } })
+          }
+          if (call === 'authenticate' || call === 'session/set_mode' || call === 'session/set_config_option') daemon.emit(write.sessionId, { id, result: {} })
+          if (call === 'session/new' || call === 'session/load' || call === 'session/resume') {
+            daemon.emit(write.sessionId, { id, result: { sessionId: 'thread', modes: { currentModeId: 'default', availableModes: ['default', 'accept_edits', 'dont_ask'].map((each) => ({ id: each, name: each })) } } })
+          }
+          if (call === 'session/prompt') daemon.emit(write.sessionId, { id, result: { stopReason: 'end_turn' } })
+          return result
+        })
+        vi.spyOn(hermes.launch!, 'prepare').mockImplementation(async (_stage, _mcp, launch) => ({
+          command: 'hermes', args: ['acp'], ...(launch.provider ? { env: hermesProviderEnv(launch.provider) } : {})
+        }))
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockImplementation(async () => { order.push('cleanup'); return true })
+        const rotated = await keyed()
+        const saved = await rotated.save(gateway({ agents: ['hermes'], apiKey: KEY }))
+        const chat = await service.create('hermes', [root], true, { permissionMode: 'auto', modelProvider: saved.id })
+        const oldSessionId = service.get(chat.id).sessionId
+        expect(oldSessionId).not.toBeNull()
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: KEY })
+        order.length = 0
+
+        await rotated.save(gateway({ id: saved.id, agents: ['hermes'], apiKey: 'sk-rotated' }))
+
+        // The process on the old key goes first: one still alive would reconnect and start the gateway again
+        // from its own environment, which still holds the key just rotated away.
+        expect(order).toEqual(['stop', 'cleanup'])
+        expect(daemon.killed.some((each) => each.sessionId === oldSessionId)).toBe(true)
+        expect(service.get(chat.id).sessionId).toBeNull()
+        expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id }), 'credentials')
+
+        const reopened = await service.continue(chat.id)
+        expect(reopened.sessionId).not.toBeNull()
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: 'sk-rotated' })
+      })
     })
   })
 

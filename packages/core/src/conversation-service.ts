@@ -538,6 +538,15 @@ export class ConversationService {
         const ranOn = stage?.route?.providerId === providerId
         const runsOn = conversation.modelProvider === providerId && conversation.agent === agent
         if (!ranOn && !runsOn) continue
+        // A live ACP process reconnects and starts a gateway from its own environment, which still
+        // holds the key just rotated away; a gateway stopped under it would only come back on that
+        // key. The conversation goes first, and its gateway only once the process is confirmed gone.
+        try {
+          await this.stop(conversation.id)
+        } catch (error) {
+          console.error(`[antumi-core] stopping conversation ${conversation.id} for a key rotation failed:`, error instanceof Error ? error.message : error)
+          continue
+        }
         await this.releaseLaunchHome(agent, conversation.id, stage, 'credentials')
       }
     }

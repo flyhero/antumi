@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Task, type BrowserTab } from '@antumi/protocol'
-import { ALL_TABS, browserPanelScope, dockScope, fileUrl, firstBrowserCall, focusBrowserTab, panelTabs, receiveAllBrowserTabs, receiveBrowserTabs, selectAfter, selectBrowserTab, useBrowserDetour, useBrowserTabs, USER_TABS } from './browser-state'
+import { ALL_TABS, browserPanelScope, dockScope, dockTabs, fileUrl, firstBrowserCall, focusBrowserTab, receiveAllBrowserTabs, receiveBrowserTabs, selectAfter, selectBrowserTab, useBrowserDetour, useBrowserTabs, USER_TABS } from './browser-state'
 import { openConversationDraft, selectConversation, selectTask, useCore } from './core-store'
 
 const tab = (id: string, active = false): BrowserTab => ({ id, conversationId: 'c', url: 'http://localhost/', title: '', loading: false, active, userDriving: false, agentActing: false, viewport: null, createdAt: 1 })
@@ -34,11 +34,7 @@ describe('the scope of every tab', () => {
 
 describe('the docked browser follows navigation', () => {
   const selectedTab = () => useBrowserTabs.getState()[browserPanelScope(useCore.getState())]?.selectedId ?? null
-  const panelSelectedTab = () => {
-    const scope = browserPanelScope(useCore.getState())
-    const personal = scope === ALL_TABS || scope === USER_TABS ? undefined : useBrowserTabs.getState()[USER_TABS]
-    return panelTabs(useBrowserTabs.getState()[scope], personal).selectedId
-  }
+  const panelSelectedTab = () => dockTabs(useBrowserTabs.getState(), browserPanelScope(useCore.getState())).selectedId
 
   it('restores the selected tab across conversation and development entries', () => {
     const task = Task.parse({ id: 'task', title: 'Task', details: '', status: 'running', agent: 'claude', repos: [], dependsOn: [], conversationId: 'task-chat', createdAt: 0, updatedAt: 0 })

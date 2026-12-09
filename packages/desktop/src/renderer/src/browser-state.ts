@@ -151,28 +151,26 @@ export function selectBrowserTab(scope: string, tabId: string | null): void {
 
 const NO_TABS: BrowserTabs = { tabs: [], selectedId: null }
 
-// What the dock shows for a scope: the scope's own tabs, then the user's own. A chat with no tabs
-// of its own keeps showing a tab the user opened rather than an empty panel; a chat that has tabs
-// of its own shows those first.
-export function panelTabs(own: BrowserTabs | undefined, personal: BrowserTabs | undefined): BrowserTabs {
-  const mine = own ?? NO_TABS
-  const theirs = personal ?? NO_TABS
+// What the dock shows for a scope: its own tabs, then the user's own. A chat without tabs of
+// its own keeps showing one the user opened; ALL_TABS and USER_TABS already hold every tab.
+export function dockTabs(state: Record<string, BrowserTabs>, scope: string): BrowserTabs {
+  const own = state[scope] ?? NO_TABS
+  const personal = scope === ALL_TABS || scope === USER_TABS ? NO_TABS : state[USER_TABS] ?? NO_TABS
   return {
-    tabs: [...mine.tabs, ...theirs.tabs],
-    selectedId: mine.selectedId
-      ?? mine.tabs.find((tab) => tab.active)?.id
-      ?? mine.tabs.at(-1)?.id
-      ?? theirs.selectedId
-      ?? theirs.tabs.find((tab) => tab.active)?.id
-      ?? theirs.tabs.at(-1)?.id
+    tabs: [...own.tabs, ...personal.tabs],
+    selectedId: own.selectedId
+      ?? own.tabs.find((tab) => tab.active)?.id
+      ?? own.tabs.at(-1)?.id
+      ?? personal.selectedId
+      ?? personal.tabs.find((tab) => tab.active)?.id
+      ?? personal.tabs.at(-1)?.id
       ?? null
   }
 }
 
 export function useBrowserPanelTabs(scope: string): BrowserTabs {
-  const own = useBrowserTabs((s) => s[scope])
-  const personal = useBrowserTabs((s) => scope === ALL_TABS || scope === USER_TABS ? undefined : s[USER_TABS])
-  return useMemo(() => panelTabs(own, personal), [own, personal])
+  const state = useBrowserTabs()
+  return useMemo(() => dockTabs(state, scope), [state, scope])
 }
 
 // What the panel should show once it knows the tabs: a conversation's own, or one tab by id,

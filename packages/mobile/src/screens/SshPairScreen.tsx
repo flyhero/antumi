@@ -11,7 +11,7 @@ import { clearSshDraft, loadSshDraft, saveSshDraft } from '../ssh-draft'
 import { SshPairingError } from '../ssh-pairing'
 import { radius, space, type, useTheme } from '../theme'
 import {
-  AuthEditor, EndpointForm, Field, build, buildMessage, confirmHostKey, draftFrom, sshMessage,
+  AuthEditor, EndpointForm, Field, build, buildMessage, confirmHostKey, draftFrom, passwords, sshMessage,
   type Draft
 } from './SshScreen'
 
@@ -98,7 +98,7 @@ export function SshPairScreen() {
       // attempts leave room for both, and for one changing.
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
-          await pairOverSsh(built.config, access, setStep)
+          await pairOverSsh(built.config, access, passwords(draft), setStep)
           clearSshDraft('pair')
           reset({ name: 'conversations' })
           return

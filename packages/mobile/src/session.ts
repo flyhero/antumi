@@ -60,7 +60,7 @@ import { requestFailure as failure } from './request-failure'
 import { quotaProviders } from './quota-text'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { CACHED_CHATS, computerLabel, dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
-import { closeSshTunnel, listSshKeys, openSshTunnel, runSshHelper, sshAvailable, sshError, type SshTunnelInfo } from './ssh'
+import { closeSshTunnel, forgetSshPassword, listSshKeys, openSshTunnel, runSshHelper, saveSshPassword, sshAvailable, sshError, type SshTunnelInfo } from './ssh'
 import type { SshConfig, SshEndpoint } from './ssh-config'
 import { computerUrls, connectWithSsh, tunnelUrl } from './ssh-connection'
 import { helperEvents, helperFailure, pairingUri, SshPairingError } from './ssh-pairing'
@@ -1982,7 +1982,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
 // confirms it from a detached process while the phone finishes the Noise handshake on the tunnel.
 export type SshPairStep = 'opening' | 'helper' | 'pairing'
 
-export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view', onStep?: (step: SshPairStep) => void): Promise<void> {
+export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view', passwords: { endpoint?: string; jump?: string } = {}, onStep?: (step: SshPairStep) => void): Promise<void> {
   const staticKey = key
   if (!staticKey) throw new SshPairingError('ERR_NO_KEY', 'This phone has no key yet')
   sshPairing = true
@@ -1993,7 +1993,7 @@ export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view',
   let kept = false
   try {
     onStep?.('opening')
-    sshTunnel = await openSshTunnel(config)
+    sshTunnel = await openSshTunnel(config, passwords)
     if (generation !== owner) throw new SshPairingError('ERR_CANCELLED', 'connection cancelled')
     onStep?.('helper')
     const result = await runSshHelper(sshTunnel.id, 'pair', access, 90_000)
@@ -2048,6 +2048,23 @@ export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view',
       // Core's pairing link names the port its gateway actually listens on.
       ssh: { ...config, gatewayPort: code.port }
     }
+    // The typed password serves this process's reconnects; when the form asked to save it, the
+    // native store keeps it too. A blank field leaves an already saved password alone.
+    if (config.endpoint.auth.kind === 'password') {
+      if (config.endpoint.auth.save) {
+        if (passwords.endpoint) await saveSshPassword(config.endpoint, passwords.endpoint).catch(() => {})
+      } else {
+        await forgetSshPassword(config.endpoint).catch(() => {})
+      }
+    }
+    if (config.jump?.auth.kind === 'password') {
+      if (config.jump.auth.save) {
+        if (passwords.jump) await saveSshPassword(config.jump, passwords.jump).catch(() => {})
+      } else {
+        await forgetSshPassword(config.jump).catch(() => {})
+      }
+    }
+    setSshPasswords(code.key, { endpoint: passwords.endpoint || undefined, jump: passwords.jump || undefined })
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0

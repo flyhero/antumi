@@ -80,7 +80,8 @@ vi.mock('./android-connection', () => ({
 }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 const sshNative = vi.hoisted(() => ({
-  openSshTunnel: vi.fn(), runSshHelper: vi.fn(), closeSshTunnel: vi.fn(async () => {}), listSshKeys: vi.fn(async () => []), sshError: vi.fn(() => null)
+  openSshTunnel: vi.fn(), runSshHelper: vi.fn(), closeSshTunnel: vi.fn(async () => {}), listSshKeys: vi.fn(async () => []), sshError: vi.fn(() => null),
+  saveSshPassword: vi.fn(async () => {}), forgetSshPassword: vi.fn(async () => {})
 }))
 vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
@@ -830,12 +831,33 @@ it('adds a computer over SSH and pairs through the tunnel', async () => {
   }
   await session.pairOverSsh(config, 'operate')
 
-  expect(sshNative.openSshTunnel).toHaveBeenCalledWith(config)
+  expect(sshNative.openSshTunnel).toHaveBeenCalledWith(config, {})
   expect(sshNative.runSshHelper).toHaveBeenCalledWith('t1', 'pair', 'operate', 90_000)
   expect(transport).toHaveBeenCalledWith(expect.objectContaining({
     urls: ['ws://127.0.0.1:4599/'], mode: 'pair', pairing: { id: 'pair', psk: base64Url.decode(computer.key) }
   }))
   expect(session.useSession.getState().computers.find((each) => each.key === computer.key)?.ssh?.endpoint.host).toBe('srv')
+})
+
+it('uses the password typed for an SSH pairing, and saves it when asked', async () => {
+  await session.boot()
+  const pairing = encodePairingCode({
+    v: MOBILE_PROTOCOL_VERSION, name: 'Server', key: computer.key, pairing: 'pair', psk: computer.key,
+    port: 8000, hosts: []
+  })
+  sshNative.openSshTunnel.mockResolvedValue({ id: 't1', localPort: 4599 })
+  sshNative.runSshHelper.mockResolvedValue({ stdout: `${JSON.stringify({ event: 'pairing', id: 'pair', uri: pairing })}\n`, stderr: '', code: 0 })
+  const phone = link()
+  transport.mockResolvedValueOnce(phone.connection)
+
+  const config = {
+    enabled: true, mode: 'auto' as const, gatewayPort: 7820,
+    endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'password' as const, save: true } }
+  }
+  await session.pairOverSsh(config, 'operate', { endpoint: 'secret' })
+
+  expect(sshNative.openSshTunnel).toHaveBeenCalledWith(config, { endpoint: 'secret' })
+  expect(sshNative.saveSshPassword).toHaveBeenCalledWith(config.endpoint, 'secret')
 })
 
 it('starts the backend when an SSH reconnect finds no gateway', async () => {

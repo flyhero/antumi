@@ -97,11 +97,11 @@ export function buildMessage(error: 'required' | 'port'): string {
   return error === 'port' ? t('sshInvalidPort') : t('sshRequired')
 }
 
-function passwords(draft: Draft) {
-  return {
-    endpoint: draft.endpoint.auth.kind === 'password' ? draft.endpoint.auth.password : undefined,
-    jump: draft.jumpEnabled && draft.jump.auth.kind === 'password' ? draft.jump.auth.password : undefined
-  }
+export function passwords(draft: Draft) {
+  const endpoint = draft.endpoint.auth.kind === 'password' ? draft.endpoint.auth.password : ''
+  const jump = draft.jumpEnabled && draft.jump.auth.kind === 'password' ? draft.jump.auth.password : ''
+  // A blank field lets the native store use the password saved for this login.
+  return { endpoint: endpoint || undefined, jump: jump || undefined }
 }
 
 export function sshMessage(failure: SshError | null): string {

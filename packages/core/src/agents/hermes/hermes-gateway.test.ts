@@ -260,12 +260,21 @@ describe('stopping the gateway of one private home', () => {
     expect(answer.signals).toEqual([])
   })
 
-  it('leaves a PID alone once the clock that tells it apart has stopped answering', async () => {
+  it('keeps the home once the clock that tells the PID apart has stopped answering', async () => {
     // No reading is not an exit: the process behind the PID may still be serving on the key it started with, so
-    // nothing is signalled and the home stays the gateway's.
+    // nothing is signalled and the private home stays rather than being read as a home that runs no gateway.
     const dir = await home()
     const answer = table(dir, { clock: [null] })
-    expect(await stopPrivateGateway(dir, { ops: answer.ops })).toBe('absent')
+    expect(await stopPrivateGateway(dir, { ops: answer.ops })).toBe('kept')
+    expect(answer.signals).toEqual([])
+  })
+
+  it('keeps the home when no record in it can be told apart', async () => {
+    // A home holding a PID record and a lock, both naming a process whose clock has stopped answering: the second
+    // record is no better evidence than the first, so the home stays instead of being read as one that runs none.
+    const dir = await home({}, { 'gateway.lock': { pid: 4242, start_time: 1_700_000_000_000, kind: 'hermes-gateway', argv: ['hermes', 'gateway', 'run'] } })
+    const answer = table(dir, { clock: [null, null] })
+    expect(await stopPrivateGateway(dir, { ops: answer.ops })).toBe('kept')
     expect(answer.signals).toEqual([])
   })
 

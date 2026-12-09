@@ -162,16 +162,26 @@ const liveness = async (record: GatewayRecord, ops: GatewayProcessOps): Promise<
   return startTimesAgree(record.started, live) ? 'same' : 'reused'
 }
 
-// Whether the record and the live process agree on being this home's gateway, on every count Hermes' own
-// owner probe insists on. Any one of them unproven is a reason to leave the process alone.
-const proved = async (record: GatewayRecord, home: string, ops: GatewayProcessOps): Promise<boolean> => {
-  if ((await liveness(record, ops)) !== 'same') return false
-  if ((await canonical(record.home)) !== (await canonical(home))) return false
+// Whether the record and the live process are one and the same gateway, and what to make of a count no reading
+// can answer.
+type Ownership = 'same' | 'other' | 'unknown'
+
+// Whether the record and the live process agree on being this home's gateway, on every count Hermes' own owner
+// probe insists on. A count that proves they are not the same is a reason to leave the process alone; a count that
+// will not answer names neither one gateway nor the other, and that is no verdict rather than a verdict against.
+const ownership = async (record: GatewayRecord, home: string, ops: GatewayProcessOps): Promise<Ownership> => {
+  // A record naming another home describes a gateway this stop has no business touching, whatever the PID is.
+  if ((await canonical(record.home)) !== (await canonical(home))) return 'other'
+  const state = await liveness(record, ops)
+  // A clock that has stopped answering rules out nothing: the process it would have told apart may still be
+  // standing in this home, and a home is removed only once that process is proved gone or another's.
+  if (state === 'unknown') return 'unknown'
+  if (state !== 'same') return 'other'
   const command = await ops.commandLine(record.pid)
-  if (command !== null) return looksLikeHermesGateway(command)
+  if (command !== null) return looksLikeHermesGateway(command) ? 'same' : 'other'
   // Where the process table will not answer -- a Windows service across the elevation boundary -- the record's
   // own word is all there is, so its kind and its argv have to name a gateway on their own.
-  return record.kind === KIND && record.argv.length > 0 && looksLikeHermesGateway(record.argv.join(' '))
+  return record.kind === KIND && record.argv.length > 0 && looksLikeHermesGateway(record.argv.join(' ')) ? 'same' : 'other'
 }
 
 // Whether the process this stop came for is out of the way, or what holds its PID is no longer that process. An
@@ -212,9 +222,12 @@ const setAside = (name: string, what: string): null => {
   return null
 }
 
+// A record this stop has an answer for, and whether the process behind it can be told apart at all.
+type Claim = { record: GatewayRecord; uncertain: boolean }
+
 // The record's PID once it is proved to be that record's process and nothing else's. A record Antumi cannot
 // prove describes no gateway it may touch, and the next record is read instead.
-async function owner(name: string, home: string, ops: GatewayProcessOps): Promise<GatewayRecord | null> {
+async function owner(name: string, home: string, ops: GatewayProcessOps): Promise<Claim | null> {
   const text = await readFile(path.join(home, name), 'utf8').catch(() => null)
   if (text === null) return null
   // Hermes reads a bare integer where it expects its record, as the PID alone.
@@ -237,7 +250,11 @@ async function owner(name: string, home: string, ops: GatewayProcessOps): Promis
   if (typeof started !== 'number' || !Number.isInteger(started)) return setAside(name, 'it names no start time')
   if (typeof listed !== 'string' || listed === '') return setAside(name, 'it names no home')
   const record: GatewayRecord = { pid, started, home: listed, kind: found.kind, argv }
-  if (await proved(record, home, ops)) return record
+  const state = await ownership(record, home, ops)
+  // A clock that will not answer proves neither that this is the gateway nor that it is another process, so the
+  // home stays and no second signal is sent on a PID that may still be serving on the key it started with.
+  if (state === 'unknown') return { record, uncertain: true }
+  if (state === 'same') return { record, uncertain: false }
   // The record is there and the process it names is not its own, so the home stays the conversation's: saying
   // so by the file it came from keeps a stale record from reading as a gateway that was never there.
   console.error(`[antumi-core] leaving Hermes gateway PID ${pid} alone: ${name} does not match the live process`)
@@ -281,9 +298,12 @@ export async function stopPrivateGateway(home: string, options: { ops?: GatewayP
   const ops = options.ops ?? system
   const grace = { term: options.termGraceMs ?? TERM_GRACE_MS, force: options.killGraceMs ?? FORCE_GRACE_MS, poll: options.pollMs ?? POLL_MS }
   for (const name of ['gateway.pid', 'gateway.lock']) {
-    const record = await owner(name, home, ops)
-    if (record === null) continue
-    return await settle(record, grace, ops)
+    const claim = await owner(name, home, ops)
+    if (claim === null) continue
+    // A record whose process cannot be told apart is no record of a gateway that is gone, so the next record is
+    // not read and the home stays: nothing here is a proof the process is out of the way.
+    if (claim.uncertain) return unreadable(claim.record)
+    return await settle(claim.record, grace, ops)
   }
   return 'absent'
 }

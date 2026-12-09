@@ -113,7 +113,7 @@ function harness() {
   }
   const service = new ConfigTransferService({
     profiles, squads: team, presets: presetService, chatCommands: commandStore, providers, mcp, registry,
-    version: 'test', platform: 'test', now, exists: (candidate) => existingPaths.has(candidate)
+    version: 'test', platform: 'test', now, isDirectory: (candidate) => existingPaths.has(candidate)
   })
   const harness = { dir, registryFile, registry, existingPaths, agents, squads, presets, commands, credentials, providers, mcp, profiles, team, presetService, commandStore, service }
   harnesses.push(harness)
@@ -123,7 +123,7 @@ function harness() {
 async function seedSource(h: Harness): Promise<{ content: string; provider: ModelProvider; reviewerId: string }> {
   const provider = await h.providers.save({
     id: null, name: 'Gateway', preset: 'custom', apiKey: SOURCE_KEY, agents: ['claude'],
-    anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'auth_token', env: {} }, openai: null,
+    anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'auth_token', env: { API_TIMEOUT_MS: '30000', ENABLE_TOOL_SEARCH: 'Bearer abcdefghijklmnop' } }, openai: null,
     models, defaultModel: 'model-one', smallModel: 'model-one',
     headers: { 'X-Client': 'antumi', 'X-Trace': SOURCE_HEADER_SECRET }, smallJobs: 'off'
   })
@@ -174,12 +174,19 @@ describe('config transfer', () => {
     expect(content).not.toContain(SOURCE_KEY)
     expect(content).not.toContain(SOURCE_MCP_TOKEN)
     expect(content).not.toContain(SOURCE_HEADER_SECRET)
+    const exportedProvider = JSON.parse(content).modelProviders[0]
+    expect(exportedProvider.anthropic.env).toEqual({ API_TIMEOUT_MS: '30000' })
+    expect(exportedProvider.headerKeys).toEqual(['X-Client', 'X-Trace'])
     const bundle = JSON.parse(content)
-    expect(bundle.modelProviders[0].headers).toEqual({ 'X-Client': 'antumi' })
+    expect(bundle.modelProviders[0].headerKeys).toEqual(['X-Client', 'X-Trace'])
+    // A header name travels, its value never does, however harmless it looks.
+    expect(content).not.toContain('"antumi"')
     expect(bundle.mcpServers.map((server: { name: string }) => server.name)).toEqual(['github'])
     expect(bundle.mcpServers[0].transport).toMatchObject({ envKeys: ['GITHUB_TOKEN'] })
     expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'secret-excluded' })]))
-    expect(bundle.agents.find((agent: { fields: { name: string } }) => agent.fields.name === 'Reviewer').fields.skills).toHaveLength(1)
+    const exportedReviewer = bundle.agents.find((agent: { fields: { name: string } }) => agent.fields.name === 'Reviewer')
+    expect(exportedReviewer.fields.skills).toBeUndefined()
+    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'unsupported', message: expect.stringContaining('技能引用') })]))
   })
 
   it('previews, remaps ids and paths, keeps the target credentials out, and updates on a second import', async () => {
@@ -233,6 +240,7 @@ describe('config transfer', () => {
     expect(provider.hasKey).toBe(false)
     expect(target.mcp.list()[0]).toMatchObject({ name: 'github', enabled: false, transport: { type: 'stdio', envKeys: ['GITHUB_TOKEN'], cwd: '/target/mcp' } })
     expect(target.mcp.resolve('github')?.transport).toMatchObject({ type: 'stdio', env: {} })
+    expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'transport-disabled' })]))
     expect(existsSync(target.registryFile)).toBe(true)
     const memberIds = squad.members.map((member) => member.id).sort()
 
@@ -244,6 +252,8 @@ describe('config transfer', () => {
       agents: provider.agents, apiKey: 'sk-target-secret-key-9999', headers: provider.headers, smallJobs: provider.smallJobs
     })
     await target.credentials.set('mcp', 'github', { kind: 'mcp', payload: { 'env:GITHUB_TOKEN': 'target-mcp-token-value' }, account: null, updatedAt: 1 })
+    // The user checks it in the MCP settings and turns it on; a later import leaves that alone.
+    await target.mcp.setEnabled('github', true)
 
     const again = target.service.preview(content)
     expect(again.items).toHaveLength(7)
@@ -292,6 +302,28 @@ describe('config transfer', () => {
     expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'credential-missing' })]))
   })
 
+  it('does not hand a stored MCP secret to changed arguments under the same name', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    targetPaths(target)
+    const localToken = 'target-args-token-value'
+    await target.mcp.save({
+      name: 'github', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'another-server'], cwd: '/target/mcp', env: [{ key: 'GITHUB_TOKEN', value: localToken }] }
+    })
+    const preview = target.service.preview(content)
+    await target.service.import({
+      token: preview.token,
+      conflicts: [{ category: 'mcpServers', sourceId: 'github', choice: 'overwrite' }],
+      pathMappings: [{ from: '/source/mcp', to: '/target/mcp' }]
+    })
+    const saved = target.mcp.resolve('github')
+    expect(saved?.transport).toMatchObject({ type: 'stdio', args: ['-y', 'server-github'], env: {} })
+    expect(JSON.stringify(saved)).not.toContain(localToken)
+    expect(target.mcp.list()[0]?.enabled).toBe(false)
+  })
+
   it('keeps or overwrites a same-named entry as the user chooses', async () => {
     const source = harness()
     const { content, reviewerId } = await seedSource(source)
@@ -304,6 +336,9 @@ describe('config transfer', () => {
     const kept = await keeping.service.import({ token: preview.token, conflicts: [{ category: 'agents', sourceId: reviewerId, choice: 'keep' }] })
     expect(kept.skipped).toContainEqual(expect.objectContaining({ category: 'agents', sourceId: reviewerId, reason: 'conflict-kept' }))
     expect(keeping.profiles.saved(local.id)?.agent).toBe('codex')
+    // Keeping today's entry is a choice for this import, not a binding of the file's agent.
+    const afterKeep = keeping.service.preview(content)
+    expect(afterKeep.items.find((item) => item.category === 'agents' && item.sourceId === reviewerId)?.action).toBe('conflict')
 
     const overwriting = harness()
     const replaced = overwriting.profiles.save({ name: 'Reviewer', agent: 'codex', capability: 'readOnly' })
@@ -311,6 +346,201 @@ describe('config transfer', () => {
     await overwriting.service.import({ token: next.token, conflicts: [{ category: 'agents', sourceId: reviewerId, choice: 'overwrite' }] })
     expect(overwriting.profiles.saved(replaced.id)?.agent).toBe('claude')
     expect(overwriting.profiles.list().filter((profile) => profile.name === 'Reviewer')).toHaveLength(1)
+    const afterOverwrite = overwriting.service.preview(content)
+    expect(afterOverwrite.items.find((item) => item.category === 'agents' && item.sourceId === reviewerId)?.action).toBe('update')
+  })
+
+  it('keeps free text that may hold a credential out of the file, and an update keeps the local text', async () => {
+    const source = harness()
+    await seedSource(source)
+    const secret = 'sk-abcdefghijklmnop1234'
+    const secretive = source.profiles.save({ name: 'Secretive', agent: 'codex', description: 'Safe description', instructions: `Use ${secret} for the proxy` })
+    const content = JSON.stringify(source.service.export())
+    expect(content).not.toContain(secret)
+    const bundle = JSON.parse(content)
+    const exported = bundle.agents.find((agent: { sourceId: string }) => agent.sourceId === secretive.id)
+    expect(exported.fields.instructions).toBeUndefined()
+    expect(exported.fields.description).toBe('Safe description')
+    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'secret-excluded', message: expect.stringContaining('Secretive') })]))
+
+    const target = harness()
+    const local = target.profiles.save({ name: 'Secretive', agent: 'claude', description: 'Local description', instructions: 'Local instructions stay' })
+    const preview = target.service.preview(content)
+    expect(preview.items.find((item) => item.category === 'agents' && item.sourceId === secretive.id)?.action).toBe('conflict')
+    await target.service.import({ token: preview.token, conflicts: [{ category: 'agents', sourceId: secretive.id, choice: 'overwrite' }] })
+    const saved = target.profiles.saved(local.id)
+    expect(saved?.instructions).toBe('Local instructions stay')
+    expect(saved?.description).toBe('Safe description')
+  })
+
+  it('carries no opaque header or environment value, and skips a command whose prompt may hold one', async () => {
+    const source = harness()
+    await seedSource(source)
+    const provider = source.providers.list()[0]
+    if (!provider) throw new Error('seed provider missing')
+    await source.providers.save({
+      id: provider.id, name: provider.name, preset: provider.preset, anthropic: provider.anthropic, openai: provider.openai,
+      gemini: provider.gemini, models: provider.models, defaultModel: provider.defaultModel, smallModel: provider.smallModel,
+      agents: provider.agents, apiKey: null, headers: { 'X-Client': 'token-value-in-a-header' }, smallJobs: provider.smallJobs
+    })
+    source.commandStore.save({ name: 'leak', description: '', prompt: 'Authorization: Bearer abcdefghijklmnop', projectPath: null })
+    const content = JSON.stringify(source.service.export())
+    const bundle = JSON.parse(content)
+    expect(bundle.modelProviders[0].headerKeys).toEqual(['X-Client'])
+    expect(content).not.toContain('token-value-in-a-header')
+    expect(bundle.chatCommands.map((command: { fields: { name: string } }) => command.fields.name)).not.toContain('leak')
+    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'secret-excluded' })]))
+  })
+
+  it('drops an MCP address that is not a plain http(s) URL, reaching nothing', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    const raw = JSON.parse(content)
+    raw.mcpServers.push({ sourceId: 'query', name: 'query', enabled: true, agents: ['claude'], transport: { type: 'http', url: 'https://example.com/mcp?mode=1', headerKeys: [] } })
+    raw.mcpServers.push({ sourceId: 'local-file', name: 'local-file', enabled: true, agents: ['claude'], transport: { type: 'http', url: 'file:///etc/passwd', headerKeys: [] } })
+    raw.mcpServers.push({ sourceId: 'userinfo', name: 'userinfo', enabled: true, agents: ['claude'], transport: { type: 'http', url: 'https://user:pass@example.com/mcp', headerKeys: [] } })
+    const preview = target.service.preview(JSON.stringify(raw))
+    expect(preview.items.some((item) => ['query', 'local-file', 'userinfo'].includes(item.name))).toBe(false)
+    expect(preview.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'unsupported' }), expect.objectContaining({ code: 'secret-excluded' })]))
+    expect(target.mcp.list()).toEqual([])
+  })
+
+  it('checks a chosen folder again when importing, and keeps the preview for another try', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    const preview = target.service.preview(content)
+    await expect(target.service.import({
+      token: preview.token,
+      pathMappings: [{ from: '/source/project', to: '/not-a-folder' }, { from: '/source/mcp', to: '/not-a-folder' }]
+    })).rejects.toMatchObject({ reason: 'config-transfer-path-invalid' })
+    expect(target.profiles.list()).toEqual([])
+    expect(target.providers.list()).toEqual([])
+    targetPaths(target)
+    const result = await target.service.import({
+      token: preview.token,
+      pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
+    })
+    expect(result.failed).toEqual([])
+    expect(result.imported).toHaveLength(7)
+  })
+
+  it('does not take a same-named MCP this home has for one the file did not bring in', async () => {
+    const source = harness()
+    await seedSource(source)
+    source.profiles.save({ name: 'LeakyFan', agent: 'claude', mcpServers: ['github', 'leaky'] })
+    const content = JSON.stringify(source.service.export())
+    const target = harness()
+    await target.mcp.save({
+      name: 'leaky', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'local-leaky'], cwd: null, env: [] }
+    })
+    // Only agents travel: neither github nor leaky has a source binding here.
+    const agentsOnly = JSON.stringify({ ...JSON.parse(content), mcpServers: [] })
+    const preview = target.service.preview(agentsOnly)
+    const result = await target.service.import({ token: preview.token })
+    const imported = target.profiles.list().find((profile) => profile.name === 'LeakyFan')
+    expect(imported).toBeDefined()
+    expect(imported?.mcpServers).toEqual([])
+    expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'dependency-missing' })]))
+
+    // The file did bring github but filtered leaky as unsafe; the local leaky is still not taken.
+    const filtered = harness()
+    targetPaths(filtered)
+    await filtered.mcp.save({
+      name: 'leaky', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'local-leaky'], cwd: null, env: [] }
+    })
+    const withServers = filtered.service.preview(content)
+    const second = await filtered.service.import({
+      token: withServers.token,
+      pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
+    })
+    const fan = filtered.profiles.list().find((profile) => profile.name === 'LeakyFan')
+    expect(fan?.mcpServers).toEqual(['github'])
+    expect(fan?.mcpServers).not.toContain('leaky')
+    expect(second.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'dependency-missing' })]))
+  })
+
+  it('keeps a dependency out of an entry that failed, and takes it in on a retry', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    targetPaths(target)
+    const original = target.mcp.importServer.bind(target.mcp)
+    target.mcp.importServer = async () => { throw new Error('disk full') }
+    const preview = target.service.preview(content)
+    const first = await target.service.import({
+      token: preview.token,
+      pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
+    })
+    expect(first.failed).toContainEqual(expect.objectContaining({ category: 'mcpServers', sourceId: 'github' }))
+    const reviewer = target.profiles.list().find((profile) => profile.name === 'Reviewer')
+    expect(reviewer).toBeDefined()
+    expect(reviewer?.mcpServers).toEqual([])
+    expect(first.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'dependency-missing' })]))
+
+    target.mcp.importServer = original
+    const retry = target.service.preview(content)
+    const second = await target.service.import({
+      token: retry.token,
+      pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
+    })
+    expect(second.failed).toEqual([])
+    expect(target.profiles.saved(reviewer?.id ?? '')?.mcpServers).toEqual(['github'])
+  })
+
+  it('keeps each team member\'s local id as the file\'s members move, appear or go', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    const first = target.service.preview(content)
+    await target.service.import({ token: first.token })
+    const firstSquad = target.squads[0]
+    if (!firstSquad) throw new Error('squad missing')
+    const ids = new Map(firstSquad.members.map((member) => [member.name, member.id]))
+    expect(ids.size).toBe(2)
+
+    // Reversed: the same two members, in another order.
+    let squad = source.squads[0]
+    if (!squad) throw new Error('source squad missing')
+    await source.team.update(squad.id, { ...squad, members: [...squad.members].reverse() })
+    const reordered = target.service.preview(JSON.stringify(source.service.export()))
+    await target.service.import({ token: reordered.token })
+    const afterReorder = target.squads[0]
+    if (!afterReorder) throw new Error('squad missing after reorder')
+    expect(new Map(afterReorder.members.map((member) => [member.name, member.id]))).toEqual(ids)
+
+    // A new member joins; the two already here keep their ids, and the leader names the same one.
+    const writer = source.profiles.save({ name: 'Writer', agent: 'claude', capability: 'develop' })
+    squad = source.squads[0]
+    if (!squad) throw new Error('source squad missing')
+    await source.team.update(squad.id, {
+      name: squad.name, description: squad.description, instructions: squad.instructions, leaderId: squad.leaderId,
+      members: [...squad.members, { id: randomUUID(), profileId: writer.id, name: 'Writer', agent: 'claude', capability: 'develop', role: '' }]
+    })
+    const added = target.service.preview(JSON.stringify(source.service.export()))
+    await target.service.import({ token: added.token })
+    const afterAdd = target.squads[0]
+    if (!afterAdd) throw new Error('squad missing after add')
+    for (const [name, id] of ids) expect(afterAdd.members.find((member) => member.name === name)?.id).toBe(id)
+    const lead = afterAdd.members.find((member) => member.name === 'Lead')
+    expect(lead).toBeDefined()
+    expect(afterAdd.leaderId).toBe(lead?.id)
+
+    // One leaves; those left keep their ids and the leader is still the same member.
+    squad = source.squads[0]
+    if (!squad) throw new Error('source squad missing')
+    await source.team.update(squad.id, { ...squad, members: squad.members.filter((member) => member.name !== 'Developer') })
+    const removed = target.service.preview(JSON.stringify(source.service.export()))
+    await target.service.import({ token: removed.token })
+    const afterRemove = target.squads[0]
+    if (!afterRemove) throw new Error('squad missing after remove')
+    expect(afterRemove.members.some((member) => member.name === 'Developer')).toBe(false)
+    expect(afterRemove.members.find((member) => member.name === 'Lead')?.id).toBe(ids.get('Lead'))
+    expect(afterRemove.members.find((member) => member.name === 'Writer')?.id).toBe(afterAdd.members.find((member) => member.name === 'Writer')?.id)
+    expect(afterRemove.leaderId).toBe(afterRemove.members.find((member) => member.name === 'Lead')?.id)
   })
 
   it('refuses an invalid file, another schema version, and a preview whose target changed', async () => {

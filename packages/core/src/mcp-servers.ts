@@ -163,16 +163,19 @@ export class McpServerStore {
 
   // Takes in a server from a configuration file, which names its keys but never their values: the
   // ones this home already holds under the same names are kept, and one missing any is saved
-  // disabled for the user to fill in. Nothing is reached or run.
+  // disabled for the user to fill in. A new or changed transport is saved disabled too: the file's
+  // own enabled flag never starts one. Nothing is reached or run.
   importServer(input: Pick<McpServer, 'name' | 'enabled' | 'agents' | 'transport'>): Promise<{ server: McpServer; missing: string[] }> {
     return this.serially(async () => {
       const previous = this.servers.find((each) => each.name === input.name) ?? null
       const given = input.transport
+      // A file is not trusted with a scheme, credentials, query or fragment this home cannot reach.
+      const url = given.type === 'http' ? transferUrl(given.url) : null
       // Secrets are kept only where they were saved to go: a file must not redirect them by naming
-      // another command, argument list or address under a name this home already holds.
+      // another command, argument list, folder or address under a name this home already holds.
       const sameDestination = previous !== null && (given.type === 'stdio'
-        ? previous.transport.type === 'stdio' && previous.transport.command === given.command && sameArgs(previous.transport.args, given.args)
-        : previous.transport.type === 'http' && previous.transport.url === checkUrl(given.url))
+        ? previous.transport.type === 'stdio' && previous.transport.command === given.command && sameArgs(previous.transport.args, given.args) && previous.transport.cwd === (given.cwd || null)
+        : previous.transport.type === 'http' && previous.transport.url === url)
       const stored = sameDestination && previous ? this.credentials.get(PROVIDER, previous.name)?.payload ?? {} : {}
       const secrets: Record<string, string> = {}
       const missing: string[] = []
@@ -184,13 +187,14 @@ export class McpServerStore {
       })
       const transport: McpTransport = given.type === 'stdio'
         ? { type: 'stdio', command: given.command, args: given.args, cwd: given.cwd || null, envKeys: keep(given.envKeys, envKey) }
-        : { type: 'http', url: checkUrl(given.url), headerKeys: keep(given.headerKeys, headerKey) }
+        : { type: 'http', url: url ?? checkUrl(given.url), headerKeys: keep(given.headerKeys, headerKey) }
       if (transport.type === 'stdio' && transport.cwd !== null && !path.isAbsolute(transport.cwd)) {
         throw new Rejection('mcp-relative-cwd', '工作目录要写绝对路径')
       }
       const now = Date.now()
       const server: McpServer = {
-        name: input.name, enabled: input.enabled && missing.length === 0, agents: [...new Set(input.agents)], transport,
+        // Unchanged, it stays as this home left it (on or off); changed or new, it waits disabled.
+        name: input.name, enabled: sameDestination && previous?.enabled === true && missing.length === 0, agents: [...new Set(input.agents)], transport,
         createdAt: previous?.createdAt ?? now, updatedAt: now
       }
       if (Object.keys(secrets).length > 0) {
@@ -231,4 +235,14 @@ function checkUrl(url: string): string {
 
 function sameArgs(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((arg, index) => arg === right[index])
+}
+
+// A configuration file may only name a plain http(s) address: a file or another scheme is not
+// reachable here, and credentials, a query or a fragment would travel where they were not saved for.
+function transferUrl(text: string): string {
+  const parsed = new URL(text)
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Rejection('mcp-bad-url', '地址要以 http:// 或 https:// 开头')
+  if (parsed.username || parsed.password) throw new Rejection('mcp-bad-url', '地址里不能带用户名或密码')
+  if (parsed.search || parsed.hash) throw new Rejection('mcp-bad-url', '地址里不能带 ? 参数或 # 片段')
+  return parsed.href
 }

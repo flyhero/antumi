@@ -14522,8 +14522,8 @@ export const MESSAGES = {
     "en": "Export settings"
   },
   "ConfigTransfer.exportHint": {
-    "zh": "选择要带走的类别，导出文件里不含 API Key、登录令牌、MCP 环境变量和请求头的值。",
-    "en": "Choose what to carry over. The file never includes API keys, sign-in tokens, or the values of MCP environment variables and headers."
+    "zh": "选择要带走的类别。导出文件不含 API Key、登录令牌、MCP 环境变量和请求头的值；含凭据的说明、指令、要求或聊天命令会留在这台电脑上，导入后请补齐。",
+    "en": "Choose what to carry over. The file never includes API keys, sign-in tokens, or MCP environment variable and header values. Notes, instructions, requirements or commands that may hold a credential stay on this computer, to fill in after importing."
   },
   "ConfigTransfer.categoryAgents": { "zh": "智能体", "en": "Agents" },
   "ConfigTransfer.categorySquads": { "zh": "团队", "en": "Teams" },
@@ -14539,8 +14539,8 @@ export const MESSAGES = {
     "en": "Import settings"
   },
   "ConfigTransfer.importHint": {
-    "zh": "先在预览里确认会新增、更新或冲突的条目，再决定如何导入。预览不会运行 MCP 命令、打开链接或写入任何配置。",
-    "en": "Preview what would be added, updated or in conflict before importing. Previewing never runs an MCP command, opens a link or writes anything."
+    "zh": "先在预览里确认会新增、更新或冲突的条目，再决定如何导入。预览不会运行 MCP 命令、打开链接或写入任何配置；新增或改动的 MCP 会先停用，检查后再启用。",
+    "en": "Preview what would be added, updated or in conflict before importing. Previewing never runs an MCP command, opens a link or writes anything. A new or changed MCP server starts disabled: check it, then turn it on."
   },
   "ConfigTransfer.chooseFile": { "zh": "选择配置文件", "en": "Choose a file" },
   "ConfigTransfer.reading": { "zh": "正在读取…", "en": "Reading…" },

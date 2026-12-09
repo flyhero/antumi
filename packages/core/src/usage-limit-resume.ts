@@ -98,11 +98,12 @@ export class UsageLimitResumes {
     const limit = { stageId, itemId }
     const run = this.schedules.runForLimit(limit)
     if (!run || run.status === 'starting') throw new Rejection('usage-limit-busy', 'this usage limit is already being retried or settled')
-    // An unticked or stopped card still offers to go on: a resume made for this try alone.
-    const unticked = run.status === 'cancelled' && (run.error === AUTO_CONTINUE_OFF || run.error === AUTO_CONTINUE_STOPPED)
-    if (!unticked && run.status !== 'waiting') throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
-    if (unticked) this.streaks.delete(conversationId)
-    const id = unticked ? this.schedules.createResume(conversationId, limit, run.resetsAt, { held: true }).id : run.id
+    // An unticked, stopped or failed card still offers to go on: a resume made for this try alone.
+    const reopen = run.status === 'failed'
+      || (run.status === 'cancelled' && (run.error === AUTO_CONTINUE_OFF || run.error === AUTO_CONTINUE_STOPPED))
+    if (!reopen && run.status !== 'waiting') throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
+    if (reopen) this.streaks.delete(conversationId)
+    const id = reopen ? this.schedules.createResume(conversationId, limit, run.resetsAt, { held: true }).id : run.id
     try {
       await this.schedules.runNow(id)
     } catch (error) {

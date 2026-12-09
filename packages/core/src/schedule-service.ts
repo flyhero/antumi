@@ -237,20 +237,23 @@ export class ScheduleService {
   // limit lifts; without it the next pass asks the usage reading. switchedTo: the account the agent
   // was moved to, which has quota, so the run goes on at once.
   // switchedTo: the account it goes on on; stopped: why core will not send it itself, kept settled
-  // for the card to say so; held: left for the caller to start with runNow.
+  // for the card to say so; held: a standalone resume left for the caller to start with runNow,
+  // never folded into a conversation run the user scheduled separately.
   createResume(conversationId: string, limit: LimitRef, resetsAt: number | null, { switchedTo, stopped, held = false }: { switchedTo?: string; stopped?: string; held?: boolean } = {}): ScheduledRun {
     const target: ScheduledTarget = { kind: 'resume', conversationId, ...limit, ...(switchedTo ? { switchedTo } : {}) }
     const { title, agent } = this.describe(target)
     checkUnattended(agent)
     const open = this.openFor(conversationId)
-    const user = open.find((run) => run.target.kind === 'conversation')
-    if (user) {
-      this.settle(user, { target: JSON.stringify({ ...user.target, resumes: limit }) })
-      this.limitChanged(user)
-      return publicRun(this.found(user.id))
+    if (!held) {
+      const user = open.find((run) => run.target.kind === 'conversation')
+      if (user) {
+        this.settle(user, { target: JSON.stringify({ ...user.target, resumes: limit }) })
+        this.limitChanged(user)
+        return publicRun(this.found(user.id))
+      }
     }
     // A newer limit is the conversation's limit now.
-    for (const earlier of open) if (earlier.status === 'waiting') this.settle(earlier, { status: 'cancelled', error: 'superseded', settled_at: this.now() }, false)
+    for (const earlier of open) if (earlier.target.kind === 'resume' && earlier.status === 'waiting') this.settle(earlier, { status: 'cancelled', error: 'superseded', settled_at: this.now() }, false)
     // The limit may land before the resume that ran into it has even been marked started.
     const relimited = this.rows("WHERE status = 'starting' OR (status = 'started' AND settled_at > ?)", this.now() - RELIMIT_MS)
       .some((run) => run.target.kind === 'resume' && run.target.conversationId === conversationId)

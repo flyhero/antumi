@@ -110,13 +110,17 @@
 
 ### Pull Request
 
-执行过的任务在头部有「创建 PR」（core 声明 `pull-requests`），把任务分支在 github.com 上开成 pull request；origin 在 GitLab 上（gitlab.com 或自建实例，core 声明 `pull-requests-gitlab`）时开的是 merge request，界面上叫 MR，流程相同。所有托管访问都在 core（`pull-request-service.ts`），渲染进程只看 `PullRequestLink`。服务只认 `PullRequestHost` 接口（`pull-request-host.ts`：凭据是否在手、默认分支、读/按分支找/创建、检查、评审、评论、任务日志、合并），按 `PullRequestRepo.host` 选 `GitHubClient`（`github-client.ts`）或 `GitLabClient`（`gitlab-client.ts`）；token 不出 RPC。
+执行过的任务在头部有「创建 PR」（core 声明 `pull-requests`），把任务分支在 github.com 上开成 pull request；origin 在 GitLab 上（gitlab.com 或自建实例，core 声明 `pull-requests-gitlab`）时开的是 merge request，界面上叫 MR，流程相同。所有托管访问都在 core（`pull-request-service.ts`），渲染进程只看 `PullRequestLink`。服务只认 `PullRequestHost` 接口（`pull-request-host.ts`：凭据是否在手、默认分支、读/按分支找/创建、检查、评审、评论、任务日志、合并），按 `PullRequestRepo.host` 选 `GitHubClient`（`github-client.ts`）、`GitLabClient`（`gitlab-client.ts`）或 `CnbClient`（`cnb-client.ts`）；token 不出 RPC。
 
 GitHub 的凭据是 gh 登录的每一个账号（`gh auth status --json hosts` 列出，`gh auth token --user` 取，活跃的排前面），再加 GitHub 来源插件存的 token；每个仓库用第一个对它有推送权限的（和 owner 同名的账号先试），都没有就用第一个能读的，选定后缓存一小时。这样同时登录公司和个人账号时，个人仓库不会用只能读的公司账号去开 PR。请求固定发往 `api.github.com`，不跟随重定向，15 秒超时；小时额度剩不到 50 次时停止读取，直到窗口重置。
 
 GitLab 的凭据按序是 GitLab 来源插件（来源 ID `gitlab`）每个实例存的 token（`{kind:'token', payload:{token}}`，实例设置 `baseUrl` 规范成 `scheme://host[:port][/子路径]`，默认 `https://gitlab.com`；core 用 `SourceService.instanceSettings` 读它），然后是 glab 对这个主机的配置（`glab config get token|api_protocol|api_host --host <主机>`；调用时去掉 `GITLAB_TOKEN` 等环境变量，免得 glab 把一个通用 token 当成任意主机的）。token 只发往配置它的实例：请求一律是 `<实例>/api/v4/…`，不跟随重定向，15 秒超时；每个项目用第一个有 Developer（`access_level` ≥ 30）以上权限的，没有就用能读的。`RateLimit-Remaining` 低于 50 或窗口的十分之一时停读到 `RateLimit-Reset`，429 按 `Retry-After` 等。`PullRequestRepo` 对 GitLab 的 `owner` 是可嵌套的命名空间（`group/sub`），`origin` 是 gitlab.com 以外的实例地址。
 
-**托管的识别**（`pull-request-remote.ts`）：读 `remote.origin.url`（`insteadOf` 改写之前的），接受 `git@host:路径`、`ssh://`、`http(s)://` 带端口和任意层级路径；ssh 主机别名（`git@github-personal:o/r`）用 `ssh -G` 解析出真实 hostname。github.com 按原来的规则；gitlab.com 直接认；其他主机只有在某个插件实例的 `baseUrl` 与之同主机（https 还要同端口、路径以实例子路径开头，去掉后才是项目路径；ssh 只比主机）或 glab 有这个主机的 token 时才算 GitLab。陌生主机一律不认，从不拿 token 去试。
+CNB 仓库（core 声明 `pull-requests-cnb`）同样可从任务创建、发现并跟踪 PR。需先安装 CNB 来源插件（来源 ID `cnb`），登录相应站点；使用插件凭据中绑定的 `baseUrl` / `apiBaseUrl`，每次使用前都与实例当前设置比较。旧的仅含 token 的凭据只用于公有云 `https://cnb.cool` / `https://api.cnb.cool`。更改站点或 API 地址后须重新登录；选择有 Developer/Master/Owner 角色的凭据，失败时仍可用能读的凭据查看状态。令牌还需 `repo-basic-info:r`、`repo-code:r`、`repo-pr:r`、`repo-pr:rw`、`repo-notes:r`，私有仓库需授权资源；Git 推送仍使用用户已有的 Git 认证。默认分支取 `/-/git/head`，PR 按仓库完整路径和 head 分支匹配并排除 fork。请求固定发往绑定的 API，不跟随重定向，15 秒超时、单次响应上限 5 MiB；429 按 `Retry-After` 退避。分页最多读取 1000 条，超限时报错，不把未完整读取当成没有 PR。
+
+CNB 检查来自确切 head SHA 的 `/-/git/commit-statuses/{sha}`，未知状态保持待检查；评审及普通、行内评论来自 PR 的 reviews/comments 接口。失败检查交回时附上检查链接，暂不抓取构建日志。CNB OpenAPI 的创建表单没有草稿字段，界面只提供普通 PR，core 在推送前拒绝草稿请求。合并表单没有预期 head SHA 参数，无法保证合并的正是用户确认的提交，因此 `mergeMethodsFor('cnb')` 返回空数组，界面引导到 CNB 页面合并；在 CNB 合并后仍会跟踪状态、支持任务验收。
+
+**托管的识别**（`pull-request-remote.ts`）：读 `remote.origin.url`（`insteadOf` 改写之前的），接受 `git@host:路径`、`ssh://`、`http(s)://` 带端口和任意层级路径；ssh 主机别名（`git@github-personal:o/r`）用 `ssh -G` 解析出真实 hostname。github.com 按原来的规则；gitlab.com、cnb.cool 直接认；优先匹配已登录 CNB 站点（https 同协议、端口和路径前缀），再尝试 GitLab。其他主机只有在某个插件实例的 `baseUrl` 与之同主机（https 还要同端口、路径以实例子路径开头，去掉后才是项目路径；ssh 只比主机）或 glab 有这个主机的 token 时才算 GitLab。陌生主机一律不认，从不拿 token 去试。
 
 **创建**（`pullRequests.check` → `draft` → `create`）：先按序检查 origin 是否在支持的托管上（blocker 仍叫 `not-github`）、是否检出分支、有没有该托管的凭据、分支是否就是默认分支、分支是否已有 PR、有没有未提交的改动、有没有新提交、起点分支在不在远端（依赖任务的分支没推送时改为合入默认分支并说明）。base 取任务分支的起点（`TaskRepo.start.ref` 去掉 `origin/`），项目的 `.antumi/project.json` 可用 `pullRequest.base`、`pullRequest.draft` 改默认值（不算进信任哈希）。标题和说明由小模型拟（`pull-request-draft.ts`，用量记为 `pullRequest`）：读分支提交、diffstat、任务标题/详情/方案、`.github/pull_request_template.md`（GitLab 先找 `.gitlab/merge_request_templates/Default.md`）和 AGENTS/CONTRIBUTING 里关于 PR/MR 的一节，全部围在标签里当作要描述的内容而不是指令；从同一仓库的 GitHub issue 导入的任务，说明末尾加 `Fixes owner/repo#n`，同一项目的 GitLab issue（键是 `<项目完整路径>#<iid>`）加 `Closes group/project#n`。GitLab 的草稿是标题前加 `Draft: `。创建前远端没有分支的提交就先推送（走 `pushBranch`，带仓库锁和 Agent 空闲检查），对话框里看到的分支和当前不符会拒绝（`git-branch-changed`）。多项目任务每个仓库各开一个，说明里互相链接。
 
@@ -132,7 +136,7 @@ GitLab 的凭据按序是 GitLab 来源插件（来源 ID `gitlab`）每个实�
 
 **Agent 的工具**：`antumi_pull_request_status`（只读）和 `antumi_pull_request_create`（`repoPath` 可以是项目路径或它的 worktree，按真实路径比较；创建时的推送不等 Agent 空闲，因为发起的正是这一轮的 Agent）；创建走 `pullRequests.agentCreate`，不自己询问 MCP 权限的 Agent（`mcpApproval === 'antumi'`）由 Antumi 在聊天里先问（`AgentPullRequests`，和终端命令的确认一样，20 秒没答复返回「等待用户确认」，之后再调一次即可）。两个工具名不变，GitLab 上同样可用。
 
-**新旧客户端**：旧客户端的 schema 不认 `host: 'gitlab'`，一条这样的链接会让它整个 `pullRequests.listAll` 解析失败、丢掉全部链接。所以客户端在 `system.hello` 里用 `reads` 声明读得懂什么（`CLIENT_READS`，现在是 `pull-requests-gitlab`；旧 core 会忽略这个字段），core 记在连接上，`pull-request-readers.ts` 据此过滤：没声明的连接收不到 GitLab 的链接（`list`、`listAll`、`refresh`、`pullRequests.changed` 按连接分别发），`check` 对它把 GitLab 仓库报成 `not-github`，`create` 在推送之前就拒绝。不升 `PROTOCOL_VERSION`；手机不调用这些方法，不受影响。
+**新旧客户端**：旧客户端的 schema 不认 `host: 'gitlab'`，一条这样的链接会让它整个 `pullRequests.listAll` 解析失败、丢掉全部链接。所以客户端在 `system.hello` 里用 `reads` 声明读得懂什么（`CLIENT_READS`，现在是 `pull-requests-gitlab` 和 `pull-requests-cnb`，两者独立声明；旧 core 会忽略这个字段），core 记在连接上，`pull-request-readers.ts` 据此过滤：没声明的连接收不到 GitLab 的链接（`list`、`listAll`、`refresh`、`pullRequests.changed` 按连接分别发），`check` 对它把 GitLab 仓库报成 `not-github`，`create` 在推送之前就拒绝。CNB 同样按独立声明过滤，能读 GitLab 的旧客户端仍收不到 CNB 链接。不升 `PROTOCOL_VERSION`；手机不调用这些方法，不受影响。
 
 **已知的限制**：GitLab 的外部提交状态（不在流水线 job 里的 commit status）不算进检查；子路径安装的实例要靠插件的 `baseUrl` 才认得出 https remote 的子路径，glab 只按主机认；glab 把 token 放在系统钥匙串时 `glab config get token` 可能取不到；GitLab 的 token 没有登录名，`accountFor` 为空。
 

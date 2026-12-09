@@ -1,4 +1,4 @@
-import type { AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
+import type { AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatModelRequest, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
 import type { AccountAuthCommand, AgentCommand, AgentMcpServer, McpServer } from '../agent-command'
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
@@ -141,6 +141,19 @@ export type SessionRewind = {
 export type AgentStage = { sessionsRoot: string; conversationId: string; stageId: string; planOnly: boolean }
 // leadingArgs go before the command's own (the script a runtime runs), args after them.
 type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
+
+// Context passed when enriching a finished turn's request metrics from agent-local storage.
+export type TurnRequestContext = {
+  sessionsRoot: string
+  conversationId: string
+  backend?: string | null
+  accountHome?: string
+  route?: { providerId: string; baseUrl: string } | null
+  providerSessionId: string
+  turnStartedAt: number | null
+  turnEndedAt: number
+  requests: readonly ChatModelRequest[]
+}
 
 // Everything core knows of one agent beyond its descriptor: how to start it, speak to it, find it
 // and read its limits. Core asks the adapter rather than the agent's name, so an agent is added by
@@ -308,6 +321,9 @@ export interface AgentAdapter {
     command(prompt: string, model: string | null, outputFile: string): QuickCommand | Promise<QuickCommand>
     parse(printed: string, model: string | null): QuickAnswer
   }
+  // Enriches a finished turn's request metrics asynchronously from agent-local session storage
+  // when the wire protocol lacks per-request breakdowns. Returning null keeps the driver's own metrics.
+  turnRequests?(context: TurnRequestContext): Promise<ChatModelRequest[] | null> | ChatModelRequest[] | null
   // For an agent with no quick command: a one-off request may run as one turn over its chat driver
   // (driver-quick.ts). Declared only where the session that turn leaves in the agent's own history
   // can be removed after (cleanup), so it never shows among the user's conversations. models: its

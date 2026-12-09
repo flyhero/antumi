@@ -333,6 +333,11 @@ export class TaskService {
     return this.store.list(status)
   }
 
+  // By its full id only; null once it is deleted.
+  find(id: string): Task | null {
+    return this.store.get(id)
+  }
+
   // Accepts a full id or a short prefix of one.
   get(idOrPrefix: string): Task {
     const exact = this.store.get(idOrPrefix)

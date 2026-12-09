@@ -2364,6 +2364,18 @@ export const MESSAGES = {
     "zh": "不在当前模型列表中，仍按这个名字启动",
     "en": "Not in the agent's model list; it still starts under this name"
   },
+  "AgentModelPicker.refreshModels": {
+    "zh": "刷新模型列表",
+    "en": "Refresh models"
+  },
+  "AgentModelPicker.refreshFailed": {
+    "zh": "没能刷新模型列表，点击重试",
+    "en": "Couldn't refresh models; click to retry"
+  },
+  "AgentModelPicker.refreshingModels": {
+    "zh": "正在刷新模型列表…",
+    "en": "Refreshing models…"
+  },
   "AgentPicker.chooseAgent": {
     "zh": "选择 Agent",
     "en": "Choose Agent"

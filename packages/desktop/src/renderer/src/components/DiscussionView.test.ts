@@ -777,6 +777,17 @@ describe('DiscussionView typing performance and reactivity', () => {
     expect(domEnv.copyButtonCalls.length).toBe(initialCopyCount + 1)
   })
 
+  it('shows the model and effort from each reply, with the member model for older posts', () => {
+    const posts = makeMultiRoundPosts(DISC_1, 2).filter((post) => post.memberId === MEMBER_2)
+    useDiscussionPosts.setState({ [DISC_1]: [posts[0]!, { ...posts[1]!, modelSettings: { model: 'gpt-6', effort: 'high' } }] }, true)
+    const host = mount(createElement(DiscussionView, { id: DISC_1 }))
+    const [first, second] = [...host.querySelectorAll('.discussion-msg-head')].map((head) => head.textContent)
+    expect(first).toContain('gpt-5')
+    expect(second).toContain('gpt-6')
+    expect(second).toContain(t('ChatOptionsBar.high'))
+    expect(second).not.toContain('gpt-5')
+  })
+
   it('still updates on member awaiting status, side-by-side preference, markdown theme, and locale switches', () => {
     const posts = makeMultiRoundPosts(DISC_1, 2)
     const pending = DiscussionPost.parse({

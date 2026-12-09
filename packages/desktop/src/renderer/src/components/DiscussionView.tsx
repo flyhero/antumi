@@ -8,6 +8,7 @@ import { useDiscussionComposer } from '../discussion-composer-drafts'
 import { messageTime, reasonText } from '../labels'
 import { setPreference, usePreferences } from '../preferences'
 import { ChatMarkdown } from './ChatMarkdown'
+import { effortLabel } from './ChatOptionsBar'
 import { DiscussionComposer, type DiscussionComposerHandle } from './DiscussionComposer'
 import { DiscussionDot } from './DiscussionActions'
 import { DiscussionRequests, openMember } from './AgentRequests'
@@ -153,6 +154,8 @@ function MemberFace({ member, letter }: { member: DiscussionMember | undefined; 
 // chair: what to call the chair here, author in a review; null for anyone else. A free chat's posts
 // are all answers, so only one to the user's @ says what it is.
 function PostHead({ post, member, chair, left, free = false }: { post: DiscussionPost; member: DiscussionMember | undefined; chair: string | null; left: boolean; free?: boolean }) {
+  const model = post.modelSettings ? post.modelSettings.model : post.state === 'done' ? member?.model : null
+  const effort = post.modelSettings?.effort
   return (
     <div className="discussion-msg-head">
       <span className="discussion-msg-name">{member ? member.name : t('DiscussionView.removedMember')}</span>
@@ -161,7 +164,8 @@ function PostHead({ post, member, chair, left, free = false }: { post: Discussio
       {post.stage === 'split' || post.stage === 'research' ? <span className="discussion-tag">{RESEARCH_STAGE[post.stage]}</span>
         : post.stage && post.stage !== 'final' ? <span className="discussion-tag">{STAGE_LABEL[post.stage](post.version ?? 1)}</span>
         : KIND_LABEL[post.kind] && post.kind !== 'summary' && !(free && post.kind === 'rebuttal') && <span className="discussion-tag">{KIND_LABEL[post.kind]}</span>}
-      {member?.model && <span>{member.model}</span>}
+      {model && <span>{model}</span>}
+      {model && effort && <span title={t('ConversationChat.reasoningEffort', { value1: effortLabel(effort) })}>{effortLabel(effort)}</span>}
       <span className="discussion-msg-time">{messageTime(post.createdAt)}</span>
     </div>
   )

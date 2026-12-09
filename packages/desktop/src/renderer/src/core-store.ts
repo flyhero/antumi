@@ -59,7 +59,12 @@ import {
   type SquadRun,
   type SquadPlanRef,
   type PullRequestLink,
-  type PluginInfo
+  type PluginInfo,
+  type ConfigTransferBundle,
+  type ConfigTransferCategory,
+  type ConfigTransferImportRequest,
+  type ConfigTransferImportResult,
+  type ConfigTransferPreview
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
 import { forgetPluginPageFiles } from './plugin-page-files'
@@ -1910,6 +1915,22 @@ export function testAgentProxy(params: RpcParams<'system.testAgentProxy'> = {}):
 
 export function useModelProvidersSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('model-providers') ?? false)
+}
+
+export function useConfigTransferSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('config-transfer') ?? false)
+}
+
+export function exportConfigTransfer(categories?: ConfigTransferCategory[]): Promise<ConfigTransferBundle | null> {
+  return perform((rpc) => rpc.call('config.export', categories ? { categories } : {}))
+}
+
+export function previewConfigTransfer(content: string): Promise<ConfigTransferPreview | null> {
+  return perform((rpc) => rpc.call('config.previewImport', { content }))
+}
+
+export function importConfigTransfer(params: ConfigTransferImportRequest): Promise<ConfigTransferImportResult | null> {
+  return perform((rpc) => rpc.call('config.import', params))
 }
 
 export function useSessionImportSupported(): boolean {

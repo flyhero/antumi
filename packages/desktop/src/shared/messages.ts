@@ -14509,6 +14509,68 @@ export const MESSAGES = {
     "zh": "导入本机外部 Agent 和 Cursor 桌面的会话，在 Antumi 里接着聊",
     "en": "Import local Agent and Cursor desktop sessions and continue them in Antumi"
   },
+  "SettingsPage.configTransfer": {
+    "zh": "配置迁移",
+    "en": "Transfer settings"
+  },
+  "SettingsPage.configTransferDescription": {
+    "zh": "把智能体、团队、群聊配置、聊天命令、模型服务商和 MCP 导出成文件，在另一台电脑上导入",
+    "en": "Export agents, teams, group chat presets, chat commands, model providers and MCP servers to a file, then import it on another computer"
+  },
+  "ConfigTransfer.exportTitle": {
+    "zh": "导出配置",
+    "en": "Export settings"
+  },
+  "ConfigTransfer.exportHint": {
+    "zh": "选择要带走的类别，导出文件里不含 API Key、登录令牌、MCP 环境变量和请求头的值。",
+    "en": "Choose what to carry over. The file never includes API keys, sign-in tokens, or the values of MCP environment variables and headers."
+  },
+  "ConfigTransfer.categoryAgents": { "zh": "智能体", "en": "Agents" },
+  "ConfigTransfer.categorySquads": { "zh": "团队", "en": "Teams" },
+  "ConfigTransfer.categoryDiscussionPresets": { "zh": "群聊配置", "en": "Group chat presets" },
+  "ConfigTransfer.categoryChatCommands": { "zh": "聊天命令", "en": "Chat commands" },
+  "ConfigTransfer.categoryModelProviders": { "zh": "模型服务商", "en": "Model providers" },
+  "ConfigTransfer.categoryMcpServers": { "zh": "MCP", "en": "MCP servers" },
+  "ConfigTransfer.exportAction": { "zh": "导出文件", "en": "Export file" },
+  "ConfigTransfer.exporting": { "zh": "正在导出…", "en": "Exporting…" },
+  "ConfigTransfer.exported": { "zh": "已导出，请把文件带到另一台电脑。", "en": "Exported. Carry the file to the other computer." },
+  "ConfigTransfer.importTitle": {
+    "zh": "导入配置",
+    "en": "Import settings"
+  },
+  "ConfigTransfer.importHint": {
+    "zh": "先在预览里确认会新增、更新或冲突的条目，再决定如何导入。预览不会运行 MCP 命令、打开链接或写入任何配置。",
+    "en": "Preview what would be added, updated or in conflict before importing. Previewing never runs an MCP command, opens a link or writes anything."
+  },
+  "ConfigTransfer.chooseFile": { "zh": "选择配置文件", "en": "Choose a file" },
+  "ConfigTransfer.reading": { "zh": "正在读取…", "en": "Reading…" },
+  "ConfigTransfer.tooLarge": { "zh": "配置文件过大，无法导入。", "en": "The settings file is too large to import." },
+  "ConfigTransfer.previewSummary": {
+    "zh": "将新增 {create} 项、更新 {update} 项，另有 {conflict} 项冲突。",
+    "en": "{create} to add, {update} to update, {conflict} in conflict."
+  },
+  "ConfigTransfer.noItems": { "zh": "文件里没有可导入的条目。", "en": "The file has nothing to import." },
+  "ConfigTransfer.actionCreate": { "zh": "新增", "en": "Add" },
+  "ConfigTransfer.actionUpdate": { "zh": "更新", "en": "Update" },
+  "ConfigTransfer.actionConflict": { "zh": "冲突", "en": "Conflict" },
+  "ConfigTransfer.keepLocal": { "zh": "保留本机", "en": "Keep this computer's" },
+  "ConfigTransfer.overwrite": { "zh": "导入覆盖", "en": "Overwrite with import" },
+  "ConfigTransfer.pathsTitle": {
+    "zh": "这些路径在这台电脑上可能不同，可重新选择；留空则去掉或改为默认位置。",
+    "en": "These paths may differ on this computer. Choose them again, or leave a field empty to drop it or use the default."
+  },
+  "ConfigTransfer.pathExists": { "zh": "已在本机找到", "en": "Found here" },
+  "ConfigTransfer.pathMissing": { "zh": "本机没有这个路径", "en": "Not found here" },
+  "ConfigTransfer.pathPlaceholder": { "zh": "选择或填写本机路径", "en": "Choose or enter a path here" },
+  "ConfigTransfer.chooseFolder": { "zh": "选择目录", "en": "Choose folder" },
+  "ConfigTransfer.confirmImport": { "zh": "确认导入", "en": "Import" },
+  "ConfigTransfer.importing": { "zh": "正在导入…", "en": "Importing…" },
+  "ConfigTransfer.importSummary": {
+    "zh": "导入完成：新增或更新 {imported} 项，跳过 {skipped} 项，失败 {failed} 项。",
+    "en": "Import finished: {imported} added or updated, {skipped} skipped, {failed} failed."
+  },
+  "ConfigTransfer.cancel": { "zh": "取消", "en": "Cancel" },
+  "ConfigTransfer.close": { "zh": "关闭", "en": "Close" },
   "SessionImportSettings.note": {
     "zh": "仅列出近 30 天有活动且未归档的会话。导入后保留之前的对话。发消息时优先恢复原会话；标有「历史移交」的会话会把历史交给新的 Agent 会话。外部会话有更新时可再次导入，补齐新的内容；导入后也可以切换 Agent。",
     "en": "Only unarchived sessions active in the last 30 days are listed. Imported sessions keep their history. Your next message resumes the original session when supported. History handoff passes the history to a new Agent session. Import again to bring in updates, or switch Agents after importing."

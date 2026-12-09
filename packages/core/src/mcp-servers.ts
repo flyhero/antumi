@@ -161,6 +161,49 @@ export class McpServerStore {
     })
   }
 
+  // Takes in a server from a configuration file, which names its keys but never their values: the
+  // ones this home already holds under the same names are kept, and one missing any is saved
+  // disabled for the user to fill in. Nothing is reached or run.
+  importServer(input: Pick<McpServer, 'name' | 'enabled' | 'agents' | 'transport'>): Promise<{ server: McpServer; missing: string[] }> {
+    return this.serially(async () => {
+      const previous = this.servers.find((each) => each.name === input.name) ?? null
+      const given = input.transport
+      // Secrets are kept only where they were saved to go: a file must not redirect them by naming
+      // another command, argument list or address under a name this home already holds.
+      const sameDestination = previous !== null && (given.type === 'stdio'
+        ? previous.transport.type === 'stdio' && previous.transport.command === given.command && sameArgs(previous.transport.args, given.args)
+        : previous.transport.type === 'http' && previous.transport.url === checkUrl(given.url))
+      const stored = sameDestination && previous ? this.credentials.get(PROVIDER, previous.name)?.payload ?? {} : {}
+      const secrets: Record<string, string> = {}
+      const missing: string[] = []
+      const keep = (keys: readonly string[], key: (name: string) => string): string[] => keys.map((name) => {
+        const value = stored[key(name)]
+        if (value === undefined) missing.push(name)
+        else secrets[key(name)] = value
+        return name
+      })
+      const transport: McpTransport = given.type === 'stdio'
+        ? { type: 'stdio', command: given.command, args: given.args, cwd: given.cwd || null, envKeys: keep(given.envKeys, envKey) }
+        : { type: 'http', url: checkUrl(given.url), headerKeys: keep(given.headerKeys, headerKey) }
+      if (transport.type === 'stdio' && transport.cwd !== null && !path.isAbsolute(transport.cwd)) {
+        throw new Rejection('mcp-relative-cwd', '工作目录要写绝对路径')
+      }
+      const now = Date.now()
+      const server: McpServer = {
+        name: input.name, enabled: input.enabled && missing.length === 0, agents: [...new Set(input.agents)], transport,
+        createdAt: previous?.createdAt ?? now, updatedAt: now
+      }
+      if (Object.keys(secrets).length > 0) {
+        await this.credentials.set(PROVIDER, server.name, { kind: 'mcp', payload: secrets, account: null, updatedAt: now })
+      } else if (this.credentials.get(PROVIDER, server.name)) {
+        await this.credentials.delete(PROVIDER, server.name)
+      }
+      const servers = previous ? this.servers.map((each) => each.name === previous.name ? server : each) : [...this.servers, server]
+      await this.write(servers)
+      return { server, missing }
+    })
+  }
+
   setEnabled(name: string, enabled: boolean): Promise<McpServer> {
     return this.serially(async () => {
       const server = { ...this.require(name), enabled, updatedAt: Date.now() }
@@ -184,4 +227,8 @@ function checkUrl(url: string): string {
   const parsed = new URL(url)
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Rejection('mcp-bad-url', '地址要以 http:// 或 https:// 开头')
   return parsed.href
+}
+
+function sameArgs(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((arg, index) => arg === right[index])
 }

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { isAgentKind, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
@@ -40,6 +40,7 @@ import { resolveStart } from './task-start'
 import { commitAll, commitAndPush, pushBranch } from './project-commit'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
+import { isolatedHistoryHome } from './agents/isolated-history'
 import type { UsageReport } from './usage-source'
 import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree } from './workspace'
 import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
@@ -149,7 +150,7 @@ type GitPreparation = <T>(dirs: readonly string[], run: () => Promise<T>, option
 // neither null means a session the agent can fork, else the fork starts afresh.
 // latest: the point is the last the agent's session holds, so the session forked whole is the same.
 // routeKey: the route that session was opened on (ProviderRoute.key), null on the agent's own account.
-type ForkPoint = { providerSessionId: string | null; at: string | null; latest: boolean; routeKey: string | null }
+type ForkPoint = { providerSessionId: string | null; at: string | null; latest: boolean; routeKey: string | null; account: string | null; isolatedHistory: boolean; newConversation?: boolean }
 // Where a chat is cut for a fork (cutPoint): the stages through the cut one, what of it is kept,
 // and the agent whose session the fork goes on from.
 type ForkCut = { stages: ConversationStage[]; index: number; cutStage: ConversationStage; kept: ChatItem[]; fork: ForkPoint; agent: AgentKind }
@@ -166,6 +167,21 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
 }
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
 type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void> }
+type CatalogCacheEntry = {
+  promise: Promise<ChatCatalog | null>
+  // Timestamp (ms) of the probe or stage start that produced this catalog, compared against config mtime.
+  observedAt: number
+}
+
+// Latest mtime (ms) among an agent's user-level config files, or null when none exist or are readable.
+async function latestCatalogConfigMtime(files: readonly string[]): Promise<number | null> {
+  let latest: number | null = null
+  await Promise.all(files.map(async (file) => {
+    const info = await stat(file).catch(() => null)
+    if (info?.isFile() && (latest === null || info.mtimeMs > latest)) latest = info.mtimeMs
+  }))
+  return latest
+}
 
 // A chat page stops adding older stages once it holds this many items.
 const CHAT_PAGE_ITEMS = 1000
@@ -243,6 +259,7 @@ export class ConversationService {
   private promptSuggestions = false
   private userBrowser: boolean | undefined
   private userTodos = true
+  private isolatedHistory: Record<string, boolean> = {}
   private knowledgeBase: KnowledgeBase | null = null
   private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
@@ -290,7 +307,7 @@ export class ConversationService {
 
   private capacityReleased: (() => void) | null = null
   private readonly freshCatalogs = new Set<AgentKind>()
-  private readonly catalogs = new Map<AgentKind, Promise<ChatCatalog | null>>()
+  private readonly catalogs = new Map<AgentKind, CatalogCacheEntry>()
   // Command reads by environment, each kept a while so typing / again starts no agent.
   private readonly commandReads = new Map<string, { at: number; read: Promise<ChatCommand[] | null> }>()
   private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string }>()
@@ -440,6 +457,13 @@ export class ConversationService {
 
   setUserTodos(enabled: boolean): void {
     this.userTodos = enabled
+  }
+
+  setIsolatedHistory(enabled: Record<string, boolean>): void {
+    for (const agent of Object.keys({ ...this.isolatedHistory, ...enabled })) {
+      if (isAgentKind(agent) && Boolean(this.isolatedHistory[agent]) !== Boolean(enabled[agent])) this.invalidateCli(agent)
+    }
+    this.isolatedHistory = enabled
   }
 
   setTitleNaming(mode: NonNullable<ChatSettings['titleNaming']>): void { this.titles.setMode(mode) }
@@ -1095,6 +1119,9 @@ export class ConversationService {
     const projectPaths = [cwd, ...extraDirs]
     const referencePaths = await Promise.all((launch.referenceDirs ?? []).map((dir) => realpath(dir)))
     const images = await this.chatImages(launch.images ?? [])
+    // A new one is listed with its repository from the start, as any conversation is, not only once
+    // a restart places it.
+    const group = this.store.byTask(task.id) ? null : await projectGroupPath(cwd) ?? null
     const existing = this.store.byTask(task.id)
     if (existing && this.configurationChanges.has(existing.id)) throw new Rejection('chat-busy')
     // The provider is settled with the conversation: a later start may only name the same one,
@@ -1105,7 +1132,7 @@ export class ConversationService {
     const rerouted = launch.handoffProvider !== undefined
     const provider = rerouted ? launch.handoffProvider ?? null : existing ? undefined : launch.modelProvider ?? null
     if (provider) this.requireProvider(provider, task.agent)
-    const conversation = existing ?? this.store.create(task.agent, cwd, projectPaths, randomUUID(), {}, { id: task.id, title: task.title })
+    const conversation = existing ?? this.store.create(task.agent, cwd, projectPaths, randomUUID(), {}, { id: task.id, title: task.title }, null, null, null, null, group)
     if (!existing && provider) this.store.setModelProvider(conversation.id, provider)
     const { id } = conversation
     if (this.launching.has(id)) throw new Rejection('conversation-running')
@@ -1566,7 +1593,8 @@ export class ConversationService {
     const said = (each: readonly ChatItem[]) => each.some((item) => item.kind === 'user')
     const latest = !before && turn !== undefined && providerSessionId !== null && !said(items.slice(kept.length)) &&
       stages.slice(index + 1).every((stage) => stage.providerSessionId !== providerSessionId || !said(this.chats.items(this.chatStage(source, stage))))
-    const fork: ForkPoint = { providerSessionId, at: earlier?.kind === 'turn' ? earlier.providerRef ?? null : null, latest, routeKey: sessionStage?.route?.key ?? null }
+    const historyStage = sessionStage ?? (cutStage.agent === agent ? cutStage : undefined)
+    const fork: ForkPoint = { providerSessionId, at: earlier?.kind === 'turn' ? earlier.providerRef ?? null : null, latest, routeKey: sessionStage?.route?.key ?? null, account: sessionStage?.account ?? null, isolatedHistory: Boolean(historyStage?.isolatedHistory) }
     return { stages, index, cutStage, items, kept, before, fork, agent, earlier }
   }
 
@@ -1585,7 +1613,9 @@ export class ConversationService {
   // it starts, rather than taking the source's session over: on the route the fork would run.
   private forkHandoff(source: Conversation, point: ForkCut): boolean {
     const previous = point.stages.slice(0, point.index + 1).findLast((stage) => stage.agent === point.agent) ?? null
-    return forkTakeover(point.agent, point.fork, this.routeFor(source, point.agent, false, previous)) === null && this.forkMessages(source, point).length > 0
+    const decision = this.routeFor(source, point.agent, false, previous)
+    const account = decision.kind === 'provider' ? null : this.keptAccount(source.id, point.agent) ?? this.accounts?.activeOf(point.agent) ?? null
+    return this.forkMode(point.agent, point.fork, decision, point.fork.isolatedHistory || this.newIsolatedHistory(source, point.agent), account) === null && this.forkMessages(source, point).length > 0
   }
 
   async fork(sourceId: string, stageId: string, itemId: string): Promise<Conversation> {
@@ -1614,7 +1644,7 @@ export class ConversationService {
     // of the new conversation that has ended, with the messages those turns recorded.
     for (const stage of stages.slice(0, index + 1)) {
       const copyId = randomUUID()
-      this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null, stage.workspacePath ?? null)
+      this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null, stage.workspacePath ?? null, stage.isolatedHistory)
       this.codingRules?.copySnapshot({ conversationId: sourceId, stageId: stage.id }, { conversationId: id, stageId: copyId })
       const { records } = ChatLog.of(this.sessionsRoot, sourceId, stage.id).read()
       const last = stage.id === cutStage.id ? kept.at(-1) : undefined
@@ -1631,7 +1661,7 @@ export class ConversationService {
     }
     this.emit({ type: 'forked', id, sourceId })
     this.changed(created)
-    await this.start(id, agent, '', false, { fork })
+    await this.start(id, agent, '', false, { fork: { ...fork, newConversation: true } })
     return this.withChat(this.store.get(id)!)
   }
 
@@ -1665,7 +1695,7 @@ export class ConversationService {
     const inPlace = reason === null && rewind ? { target, files: rewind.files } : null
     // Taken back from outside its process: the session, where it ran.
     const outside = inPlace && rewind?.outside && cutStage.providerSessionId !== null
-      ? { rewind: rewind.outside, at: { providerSessionId: cutStage.providerSessionId, cwd: cutStage.workspacePath ?? conversation.workspacePath } }
+      ? { rewind: rewind.outside, at: { providerSessionId: cutStage.providerSessionId, cwd: cutStage.workspacePath ?? conversation.workspacePath, ...(cutStage.isolatedHistory ? { historyHome: isolatedHistoryHome(this.sessionsRoot, cutStage.agent) } : {}) } }
       : null
     return { ...point, conversation, before, reason, checkpoint, inPlace, outside }
   }
@@ -1949,7 +1979,9 @@ export class ConversationService {
     const decision = this.routeFor(current, agent, launch.rerouted)
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
     const route = decision.kind === 'provider' ? decision.route : null
-    const previous = launch.fresh ? null : this.store.latestStage(id, agent)
+    const latest = this.store.latestStage(id, agent)
+    const previous = launch.fresh ? null : latest
+    const isolatedHistory = latest ? Boolean(latest.isolatedHistory) : this.newIsolatedHistory(current, agent)
     // A session named before launch may never have been saved, one bound to its folder is left
     // behind by a move, and one opened on another route would reach another account: in each case
     // the agent starts afresh from a handoff.
@@ -1967,7 +1999,7 @@ export class ConversationService {
       : this.keptAccount(current.id, agent)
     const account = route ? null : await this.accounts?.launch(agent, accountChoice) ?? null
     const sameBackend = !previous || prevBackend === nextBackend
-    const sameAccount = !previous || !adapter.accountScopedSessions?.(nextBackend) || (previous.account ?? null) === (account?.id ?? null)
+    const sameAccount = !previous || (!(isolatedHistory && agentDescriptor(agent).capabilities.isolatedHistory === 'account') && !adapter.accountScopedSessions?.(nextBackend)) || (previous.account ?? null) === (account?.id ?? null)
     const movedWorkspace = previous?.workspacePath != null && previous.workspacePath !== current.workspacePath
     const renewed = this.renewedHomes.has(id)
     const resumable = session.nativeResume !== false && !renewed && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
@@ -2001,7 +2033,7 @@ export class ConversationService {
     if (launch.brief) handoffPath = launch.brief
     if (renewalWaits && handoffPath) this.renewalHandoffs.set(id, handoffPath)
     const stageId = randomUUID()
-    const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null, backend)
+    const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null, backend, null, isolatedHistory)
     if (saved) await this.importHooks?.before(id, agent, saved)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
     const transfer = handoffPath === null || renewalWaits ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, deferred: launch.deferOpening }
@@ -2012,6 +2044,15 @@ export class ConversationService {
     if (launch.profile) this.store.setProfile(id, launch.profile)
     if (renewed) this.renewedHomes.delete(id)
     return { ...started, ...(launch.profile ? { profile: launch.profile, parentConversationId: null, agentCallId: null } : {}), starting: false }
+  }
+
+  private newIsolatedHistory(current: Conversation, agent: AgentKind): boolean {
+    return Boolean(this.isolatedHistory[agent] && !isLocked(current) && agentDescriptor(agent).capabilities.isolatedHistory)
+  }
+
+  private forkMode(agent: AgentKind, fork: ForkPoint, decision: RouteDecision, isolatedHistory: boolean, account: string | null): 'whole' | 'at' | null {
+    if (fork.isolatedHistory !== isolatedHistory || (isolatedHistory && agentDescriptor(agent).capabilities.isolatedHistory === 'account' && fork.account !== account)) return null
+    return forkTakeover(agent, fork, decision)
   }
 
   // The first stage of a fork: the source's session taken over through the fork point, where the
@@ -2025,7 +2066,9 @@ export class ConversationService {
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
     const route = decision.kind === 'provider' ? decision.route : null
     const backend = (await adapter.resolveBackend?.(decision.kind === 'provider')) ?? null
-    const takeover = forkTakeover(agent, fork, decision)
+    const account = route ? null : await this.accounts?.launch(agent, this.keptAccount(current.id, agent)) ?? null
+    const isolatedHistory = fork.isolatedHistory || Boolean(fork.newConversation && this.newIsolatedHistory(current, agent))
+    const takeover = this.forkMode(agent, fork, decision, isolatedHistory, account?.id ?? null)
     const whole = takeover === 'whole'
     const native = takeover !== null
     const providerSessionId = native ? fork.providerSessionId : session.preassignedId ? randomUUID() : null
@@ -2038,8 +2081,7 @@ export class ConversationService {
       handoffPath = path.join(directory, `${randomUUID()}.md`)
       await writeFile(handoffPath, buildHandoff(current, messages, '', agent, agent), { mode: 0o600 })
     }
-    const account = route ? null : await this.accounts?.launch(agent, this.keptAccount(current.id, agent)) ?? null
-    const stage = this.store.startStage(current.id, agent, providerSessionId, this.store.maxSequence(current.id), randomUUID(), false, route, account?.id ?? null, backend)
+    const stage = this.store.startStage(current.id, agent, providerSessionId, this.store.maxSequence(current.id), randomUUID(), false, route, account?.id ?? null, backend, null, isolatedHistory)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
     return this.startChat(current, stage, native, handoffPath === null ? null : { path: handoffPath, note: '' }, [], whole ? WHOLE_SESSION_FORK : native ? fork.at : null, provider, account)
   }
@@ -2149,6 +2191,7 @@ export class ConversationService {
       todos: this.userTodos && !current.discussionId && !current.parentConversationId,
       // Delegated sub-conversations still show their own step progress, while group panelists only chat.
       stepProgress: !current.discussionId,
+      ...(stage.isolatedHistory ? { isolatedHistory: true } : {}),
       ...(knowledgeBase ? { knowledgeBase } : {}),
       ...(skills ? { skills } : {}),
       ...nativeMemory,
@@ -2269,7 +2312,7 @@ export class ConversationService {
       if (pending) pending.opening = null
     }
     if (retry) {
-      const replacement = this.store.startStage(id, agent, stage.providerSessionId, stage.receivedSequence, randomUUID(), stage.planOnly, stage.route, stage.account, stage.backend, stage.workspacePath)
+      const replacement = this.store.startStage(id, agent, stage.providerSessionId, stage.receivedSequence, randomUUID(), stage.planOnly, stage.route, stage.account, stage.backend, stage.workspacePath, stage.isolatedHistory)
       return this.startChat(current, replacement, resume, handoff, readable, forkAt, provider, account, beforeStart, retry)
     }
     // Only move queued messages after startup can no longer delete the new stage on rollback.
@@ -2488,12 +2531,15 @@ export class ConversationService {
       const offered = startModes(stage.agent, onProvider.find((each) => remembered.preferred.model ? each.id === remembered.preferred.model : each.isDefault), stage.backend, true)
       if (!offered.includes('auto')) permissionMode = unattendedPermission(stage.agent, 'acceptEdits', offered) ?? fallbackMode ?? 'ask'
     }
+    const accountHome = !stage.route && stage.account ? this.accounts?.home?.(stage.agent, stage.account) : undefined
     return {
       conversationId: conversation.id,
       stageId: stage.id,
       agent: stage.agent,
       ended: stage.endedAt != null,
       cutAt: stage.rewoundAt ?? null,
+      ...(accountHome ? { accountHome } : {}),
+      ...(stage.route ? { route: { providerId: stage.route.providerId, baseUrl: stage.route.baseUrl } } : {}),
       options: {
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(locked ? { lockdown: true } : {}),
@@ -2770,8 +2816,8 @@ export class ConversationService {
 
   // What a new chat can pick from before its agent starts: the models the agent listed last,
   // kept as each chat stage reports them, read back from the newest stage after a restart, and
-  // asked of the CLI only when it never ran a chat. On a provider, the provider's models; null
-  // where it does not serve the agent.
+  // asked of the CLI only when it never ran a chat or its tracked config files changed. On a
+  // provider, the provider's models; null where it does not serve the agent.
   chatCatalog(agent: AgentKind, providerId?: string, refresh = false): Promise<ChatCatalog | null> {
     if (providerId !== undefined) {
       const provider = this.providers?.get(providerId)
@@ -2785,10 +2831,25 @@ export class ConversationService {
       return Promise.resolve({ models })
     }
     if (refresh) this.invalidateCli(agent)
-    const known = this.catalogs.get(agent)
-    if (known) return known
     const adapter = adapterOf(agent)
-    const found = this.freshCatalogs.has(agent) || adapter.partialStageCatalog ? null : this.catalogFromStages(agent)
+    const configFiles = adapter.catalogConfigFiles?.(process.env)
+    return configFiles?.length
+      ? latestCatalogConfigMtime(configFiles).then((modifiedAt) => this.resolveNativeCatalog(agent, adapter, modifiedAt, refresh))
+      : this.resolveNativeCatalog(agent, adapter, null, refresh)
+  }
+
+  private resolveNativeCatalog(agent: AgentKind, adapter: AgentAdapter, configModifiedAt: number | null, refresh: boolean): Promise<ChatCatalog | null> {
+    if (refresh) {
+      // Re-invalidate after awaiting stat so an interleaved non-refresh probe cannot hijack an explicit refresh.
+      this.invalidateCli(agent)
+    } else {
+      const known = this.catalogs.get(agent)
+      if (known) {
+        if (configModifiedAt === null || configModifiedAt < known.observedAt) return known.promise
+        this.invalidateCli(agent)
+      }
+    }
+    const found = this.freshCatalogs.has(agent) || adapter.partialStageCatalog ? null : this.catalogFromStages(agent, configModifiedAt)
     const activeAccountCtx = async () => {
       if (!this.accounts) return undefined
       const launched = await this.accounts.launch(agent)
@@ -2796,21 +2857,28 @@ export class ConversationService {
       const home = this.accounts.home?.(agent, launched.id) ?? launched.env?.GEMINI_HOME
       return { id: launched.id, ...(home ? { home } : {}), ...(launched.env ? { env: launched.env } : {}) }
     }
-    const catalog = found ? Promise.resolve(found) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx()) : this.probeCatalog(agent)).then((result) => {
-      if (this.catalogs.get(agent) === catalog) this.catalogProblems.delete(agent)
+    const probedAt = Date.now()
+    const entry: CatalogCacheEntry = {
+      promise: Promise.resolve(null),
+      // Advance past configModifiedAt on probes so same-ms edits or ahead-of-clock mtimes reuse the probe instead of looping.
+      observedAt: found ? found.startedAt : configModifiedAt !== null ? Math.max(probedAt, configModifiedAt + 1) : probedAt
+    }
+    const catalog = found ? Promise.resolve(found.catalog) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent)).then((result) => {
+      if (this.catalogs.get(agent) === entry) this.catalogProblems.delete(agent)
       if (result) this.noteEfforts(agent, result.models)
       return result
     }, (error: unknown) => {
-      if (this.catalogs.get(agent) === catalog) {
+      if (this.catalogs.get(agent) === entry) {
         if (error instanceof Rejection) this.catalogProblems.set(agent, { reason: error.reason, message: error.message })
         else this.catalogProblems.delete(agent)
       }
       return null
     })
-    this.catalogs.set(agent, catalog)
+    entry.promise = catalog
+    this.catalogs.set(agent, entry)
     // A probe that failed is tried again next time rather than remembered.
     void catalog.then((result) => {
-      if (this.catalogs.get(agent) !== catalog) return
+      if (this.catalogs.get(agent) !== entry) return
       if (result) this.freshCatalogs.delete(agent)
       else this.catalogs.delete(agent)
     })
@@ -2934,10 +3002,13 @@ export class ConversationService {
     )
   }
 
-  private catalogFromStages(agent: AgentKind): ChatCatalog | null {
-    const stage = this.store.latestChatStage(agent)
-    const conversation = stage ? this.store.get(stage.conversationId) : null
-    return stage && conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
+  private catalogFromStages(agent: AgentKind, configModifiedAt: number | null = null): { catalog: ChatCatalog; startedAt: number } | null {
+    const stage = this.store.latestChatStage(agent, Boolean(this.isolatedHistory[agent]))
+    if (!stage) return null
+    if (configModifiedAt !== null && configModifiedAt >= stage.startedAt) return null
+    const conversation = this.store.get(stage.conversationId)
+    const catalog = conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
+    return catalog ? { catalog, startedAt: stage.startedAt } : null
   }
 
   private noteEfforts(agent: AgentKind, models: readonly ChatModel[]): void {
@@ -2967,9 +3038,12 @@ export class ConversationService {
     const agent = this.store.get(conversationId)?.agent
     if (!catalog || !agent) return
     this.noteEfforts(agent, catalog.models)
-    if (!this.store.activeStage(conversationId)?.route && !adapterOf(agent).partialStageCatalog) {
-      this.catalogs.set(agent, Promise.resolve(catalog))
-    }
+    const active = this.store.activeStage(conversationId)
+    if (!active || active.route || Boolean(active.isolatedHistory) !== Boolean(this.isolatedHistory[agent]) || adapterOf(agent).partialStageCatalog) return
+    const existing = this.catalogs.get(agent)
+    // Do not let an older running stage overwrite a fresher probe or newer stage's catalog.
+    if (existing && existing.observedAt > active.startedAt) return
+    this.catalogs.set(agent, { promise: Promise.resolve(catalog), observedAt: active.startedAt })
   }
 
   // Lists read a small saved summary instead of replaying every conversation's chat log.
@@ -3273,7 +3347,6 @@ export class ConversationService {
     const conversation = this.store.get(id)
     const stage = conversation ? this.store.stages(id).find((each) => each.id === stageId) : undefined
     const items = conversation && stage ? this.chats.items(this.chatStage(conversation, stage)) : []
-    this.rememberContext(id, items)
     return items
   }
 
@@ -3818,8 +3891,9 @@ export class ConversationService {
   }
 
   // The newest chat stages' items, oldest first; `before` pages further back. With a limit, only
-  // the newest that many (limitChatPage).
-  chatPage(id: string, before?: string, limit?: number): { items: ChatItem[]; before: string | null; truncated?: boolean } {
+  // the newest that many (limitChatPage). beforeItem: stage `before` up to that item comes first,
+  // where a page cut that stage short goes on (resume).
+  chatPage(id: string, before?: string, limit?: number, beforeItem?: string): { items: ChatItem[]; before: string | null; truncated?: boolean; resume?: { stage: string; item: string } } {
     const conversation = this.get(id)
     const stages = this.store.stages(id)
     const until = before === undefined ? stages.length : stages.findIndex((stage) => stage.id === before)
@@ -3828,16 +3902,25 @@ export class ConversationService {
     const most = Math.min(limit ?? CHAT_PAGE_ITEMS, CHAT_PAGE_ITEMS)
     let count = 0
     let index = until
+    if (beforeItem !== undefined && index < stages.length) {
+      const items = this.chats.items(this.chatStage(conversation, stages[index]!))
+      const at = items.findIndex((item) => item.id === beforeItem)
+      if (at < 0) throw new Rejection('chat-item-not-found', `no chat item ${beforeItem} in stage ${before}`)
+      pages.push(items.slice(0, at))
+      count = at
+    }
     while (index > 0 && (pages.length === 0 || count < most)) {
       index--
       const items = this.chats.items(this.chatStage(conversation, stages[index]!))
-      this.rememberContext(id, items)
       pages.unshift(items)
       count += items.length
     }
     if (limit === undefined || count <= limit) return { items: pages.flat(), before: index > 0 ? stages[index]!.id : null }
     const cut = limitChatPage(pages, index, limit, (item) => item.kind === 'state')
-    return { items: cut.items, before: cut.first > 0 ? stages[cut.first]!.id : null, ...(cut.truncated ? { truncated: true } : {}) }
+    return {
+      items: cut.items, before: cut.first > 0 ? stages[cut.first]!.id : null,
+      ...(cut.resume ? { truncated: true, resume: { stage: stages[cut.first]!.id, item: cut.resume.id } } : {})
+    }
   }
 
   async stop(id: string): Promise<Conversation> {
@@ -4096,6 +4179,7 @@ export class ConversationService {
     for (const stage of this.store.missingContextStages()) {
       try {
         const items = this.stageChatItems(stage.conversationId, stage.id)
+        this.rememberContext(stage.conversationId, items)
         if (!items.some((item) => item.kind === 'state')) this.store.setStageContext(stage.id, null)
       } catch (error) {
         console.error(`[antumi-core] restoring context of stage ${stage.id} failed`, error)
@@ -4198,7 +4282,8 @@ export class ConversationService {
     const suggestion = turn === 'idle' && this.promptSuggestions ? this.chats.suggestion(conversation.id) : null
     const request = turn ? this.chats.request(conversation.id) : null
     const doing = turn === 'running' ? this.chats.doing(conversation.id) : null
-    const betweenTurns = turn === 'running' && this.chats.betweenTurns(conversation.id)
+    // Also while it awaits: a background subagent may ask after the turn that sent it has ended.
+    const betweenTurns = (turn === 'running' || turn === 'awaiting') && this.chats.betweenTurns(conversation.id)
     const starting = this.launching.has(conversation.id) || this.configurationChanges.has(conversation.id)
     const activeKey = turn && turn !== 'idle' && !betweenTurns && !starting ? this.chats.interruptTurnKey(conversation.id) : null
     // Managed calls, teams and startup cancellation keep their existing stop workflows.

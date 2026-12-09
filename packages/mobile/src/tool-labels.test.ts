@@ -27,7 +27,7 @@ describe('naming tool calls as the computer does', () => {
     const run = [{ name: 'Read' }, { name: 'Bash' }, { name: 'Read' }, { name: 'Grep' }, { name: 'TodoWrite' }]
     expect(runSummary(run)).toBe([
       fill(strings.runReadFiles, { count: 2 }), fill(strings.runCommands, { count: 1 }), fill(strings.runSearched, { count: 1 }),
-      fill(strings.runTimes, { label: strings.toolNames.toDos, count: 1 })
+      fill(strings.runTimes, { label: strings.toolNames.updateSteps, count: 1 })
     ].join(strings.listSeparator))
   })
 })

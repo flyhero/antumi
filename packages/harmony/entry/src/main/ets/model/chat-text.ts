@@ -122,6 +122,21 @@ export function formatTokens(count: number): string {
   return `${(count / 1000000).toFixed(1)}M`
 }
 
+// How full the context is, as the chat's title says it: by share of the window, or only the tokens
+// where the agent reports no window; tinted as it nears full, at the desktop's thresholds.
+export interface ContextUse {
+  text: string
+  // quiet, warning or danger
+  tone: string
+}
+
+export function contextUse(used: number | null, window: number | null): ContextUse | null {
+  if (used === null) return null
+  if (window === null || window <= 0) return { text: say('context_use_value', formatTokens(used)), tone: 'quiet' }
+  const ratio = Math.min(1, used / window)
+  return { text: say('context_use_value', `${Math.round(ratio * 100)}%`), tone: ratio < 0.6 ? 'quiet' : ratio < 0.85 ? 'warning' : 'danger' }
+}
+
 export function workedFor(durationMs: number): string {
   const seconds = Math.max(1, Math.round(durationMs / 1000))
   if (seconds < 60) return say('duration_seconds', seconds)
@@ -195,4 +210,9 @@ export const CONTEXT_COMPACTED = '对话上下文已压缩'
 // A mode the agent names that Antumi has no name for shows as the agent says it.
 export function modeName(agent: string, mode: string): string {
   return sayIfKnown(`mode_${resourceKey(agent)}_${resourceKey(mode)}`) ?? mode
+}
+
+// What the mode lets the agent do, as its descriptor says; null for a mode without one.
+export function modeDescription(agent: string, mode: string): string | null {
+  return sayIfKnown(`mode_desc_${resourceKey(agent)}_${resourceKey(mode)}`)
 }

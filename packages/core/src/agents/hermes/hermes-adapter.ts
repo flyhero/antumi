@@ -1,14 +1,13 @@
-import os from 'node:os'
 import path from 'node:path'
 import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { hermesDialect } from './hermes-dialect'
-import { detectHermes, hermesCatalog, requireHermes } from './hermes-cli'
+import { detectHermes, hermesCatalog, hermesHome, prepareHermesHistory, requireHermes } from './hermes-cli'
 
 export const hermes: AgentAdapter = {
   kind: 'hermes',
   nativeRuleFiles: (env) => {
-    const root = env.HERMES_HOME || path.join(os.homedir(), '.hermes')
+    const root = hermesHome(env)
     return [
       { path: path.join(root, 'SOUL.md'), kind: 'SOUL.md' },
       { path: path.join(root, 'AGENTS.md'), kind: 'AGENTS.md' }
@@ -28,7 +27,10 @@ export const hermes: AgentAdapter = {
   detect: detectHermes,
   launch: {
     mcp: (server) => server,
-    prepare: async () => ({ command: await requireHermes() }),
+    prepare: async (stage, _mcp, launch) => {
+      const command = await requireHermes()
+      return { command, ...(launch.isolatedHistory ? { env: await prepareHermesHistory(stage.sessionsRoot) } : {}) }
+    },
     ready: async () => {}
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },

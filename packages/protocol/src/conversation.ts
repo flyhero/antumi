@@ -180,6 +180,7 @@ export const ConversationStage = z.object({
   backend: z.string().nullable().optional(),
   // Former working directory when the conversation moved out of its scratch folder.
   workspacePath: z.string().nullable().optional(),
+  isolatedHistory: z.boolean().optional(),
   providerSessionId: z.string().nullable(),
   sessionId: z.string().nullable(),
   receivedSequence: z.number().int().nonnegative(),

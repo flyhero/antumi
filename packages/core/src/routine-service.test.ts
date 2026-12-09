@@ -185,6 +185,10 @@ describe('RoutineService', () => {
     const routine = routines.create({ title: '月报', schedule, target: { kind: 'new', agent: 'claude', projectPaths: [], text: '写月报' } })
     expect(routine).toMatchObject({ schedule, nextRunAt: dueAt })
     expect(routineSummary(routine)).toMatchObject({ id: routine.id, schedule: { kind: 'manual' }, nextRunAt: dueAt })
+    // A phone is told which saved agent a routine runs as, not what it is told to do.
+    expect(routineSummary(routine)).toMatchObject({ profileId: null })
+    expect(routineSummary({ ...routine, target: { kind: 'profile', profileId: '6f1f8a3e-58a2-4d0c-9a57-1f0a3a4f6b11', into: 'new', projectPaths: [], text: '看一圈' } })).toMatchObject({ profileId: '6f1f8a3e-58a2-4d0c-9a57-1f0a3a4f6b11' })
+    expect(routineSummary(routine)).not.toHaveProperty('target')
     clock = dueAt
     await tick()
     expect(runs(routine.id)).toMatchObject([{ dueAt }])

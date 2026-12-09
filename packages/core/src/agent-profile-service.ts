@@ -177,9 +177,8 @@ export class AgentProfileService {
   // goes on without starting it again. One the user archived or deleted, or opened while the agent
   // ran on another agent or could do more or less than it can now (homeFollows), is no longer its
   // home: another is opened.
-  // make: false only returns the one it has (a phone's), refusing where there is none.
-  openHome(id: string, make = true): Promise<Conversation> {
-    return this.homes(id, () => this.home(id, make))
+  openHome(id: string): Promise<Conversation> {
+    return this.homes(id, () => this.home(id))
   }
   // Puts its home conversation away, where its history stays to read, and opens another: for a
   // conversation grown too long, or one whose agent keeps instructions it was given long ago.
@@ -195,11 +194,10 @@ export class AgentProfileService {
       return this.home(id)
     })
   }
-  private async home(id: string, make = true): Promise<Conversation> {
+  private async home(id: string): Promise<Conversation> {
     const profile = this.get(id)
     const current = profile.homeConversationId ? this.found(profile.homeConversationId) : null
     if (current && homeFollows(current, profile)) return current
-    if (!make) throw new Rejection('agent-home-missing', '这个智能体还没有常驻会话，请在电脑上打开')
     // One that only reads is told so, not fenced: it starts in its agent's read-only mode where it
     // has one, as a conversation the user opens does, and the user may switch it.
     const reading = profile.capability !== 'develop' && agentSupportsReadOnly(profile.agent) ? agentDescriptor(profile.agent).readOnlyMode : undefined
@@ -333,8 +331,8 @@ export class AgentProfileService {
       })),
       acknowledge: (entries) => { for (const entry of entries) { const call = this.store.call(entry.key); if (call.attempt === entry.version && !call.delivered) this.patch(call.id, { delivered: true }) } },
       active: (id) => this.store.calls(id).some((call) => ['queued', 'starting', 'running'].includes(call.state)),
-      // A member in the scope the caller set it lets results through, with the note (guard).
-      writing: (id) => this.store.calls(id).some((call) => !call.readOnly && underway(call) && call.workspace !== 'worktree' && !call.scope)
+      writing: (id) => this.store.calls(id).some((call) =>
+        !call.readOnly && underway(call) && call.workspace === 'shared' && !this.allowsCallerTurn(call))
     }
   }
   // A member's open question, handed to its caller after the caller's turn, as a result is, but in
@@ -534,8 +532,8 @@ export class AgentProfileService {
   // to edit the same files with nobody deciding it. The user's own message goes, as it would from
   // another conversation in the same project, and what comes back is who edits where, for a note
   // that tells its agent to keep its hands off (delegationWritingMessage); null with no one editing.
-  // So does anything of a caller's whose own members alone edit there, each in the scope the caller
-  // set it: it decided where they edit, and is told again.
+  // Its own scoped members or members paused for its answer let it go on with that note. They
+  // still hold their directories against another writer.
   guard(conversation: Conversation, byUser = false): string[] | null {
     if (this.closed) throw new Rejection('core-stopping')
     if (conversation.agentCallId) {
@@ -546,9 +544,16 @@ export class AgentProfileService {
     const writers = this.writersOver(conversation)
     if (!writers.length) return null
     const where = writers.map(({ call, roots }) => `${call.profile.name} 在 ${roots.join('、')}`)
-    const scopedByIt = writers.every(({ call }) => call.parentId === conversation.id && call.scope)
-    if (!byUser && !scopedByIt) throw new Rejection('agent-call-writing', `委派的成员正在修改文件（${where.join('；')}），完成后才能继续当前会话`)
+    if (!byUser && !writers.every(({ call }) => call.parentId === conversation.id && this.allowsCallerTurn(call))) {
+      throw new Rejection('agent-call-writing', `委派的成员正在修改文件（${where.join('；')}），完成后才能继续当前会话`)
+    }
     return where
+  }
+  private allowsCallerTurn(call: AgentCall): boolean {
+    if (call.scope) return true
+    if (call.workspace !== 'shared' || !openQuestion(call)) return false
+    const child = this.lookup(call.conversationId)
+    return child !== null && !child.chat?.request && !this.working(child)
   }
   // The members editing directories that lie in, or hold, one of the conversation's, with where each edits.
   private writersOver(conversation: Conversation): { call: AgentCall; roots: string[] }[] {

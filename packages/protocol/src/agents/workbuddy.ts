@@ -47,7 +47,7 @@ export const workbuddy: AgentDescriptor = {
   readOnlyMode: 'plan',
   // Its reviewer settles what would ask, so nothing waits on a person.
   unattendedModes: ['auto'],
-  capabilities: { readOnly: false, unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, modelProviders: [], accounts: true, managedSteer: true },
+  capabilities: { isolatedHistory: 'account', readOnly: false, unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, modelProviders: [], accounts: true, managedSteer: true },
   environment: {
     role: '聊天界面以 `codebuddy --acp` 运行它，用的是你登录的 WorkBuddy 账号（国内版 workbuddy.cn 或国际版 workbuddy.ai），花的是这个账号的积分。',
     install: 'npm install -g @tencent-ai/codebuddy-code',

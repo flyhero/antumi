@@ -8,17 +8,25 @@ import { codebuddy } from '../codebuddy/codebuddy-adapter'
 import { requireCodebuddy } from '../codebuddy/codebuddy-cli'
 import { codebuddyAccounts } from '../codebuddy/codebuddy-account'
 import { codebuddyHome } from '../codebuddy/codebuddy-transcripts'
+import { Rejection } from '../../rejection'
+import { prepareCodebuddyHistory } from '../codebuddy/codebuddy-history'
 import { prepareWorkbuddyHome } from './workbuddy-account-home'
 import { workbuddyHomes, workbuddyTranscripts } from './workbuddy-transcripts'
 import { workbuddyDialect } from './workbuddy-dialect'
 import { workbuddyOrigin } from './workbuddy-credits'
 import { renewalDue, sessionEnded } from './workbuddy-signin'
 
+async function workbuddyHistoryEnv(sessionsRoot: string, account?: { id: string; env?: Record<string, string> }): Promise<Record<string, string>> {
+  if (!account?.env) throw new Rejection('account-missing', '请先为 WorkBuddy 选择账号')
+  return prepareCodebuddyHistory(sessionsRoot, 'workbuddy', account.env.CODEBUDDY_CONFIG_DIR ?? codebuddyHome(), account.id)
+}
+
 // Session creation lists its models, each with the credits it costs, without sending anything to the model.
 // The models are the account's: asked as the account the agent runs as (its folder, its login or key, its site), since the CLI lists
 // none for one it is not signed in as.
-export async function workbuddyCatalog(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }): Promise<ChatCatalog | null> {
-  return probeChatCatalog(new AcpDriver(workbuddyDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command: await requireCodebuddy(), args: ['--acp'], ...(account?.env ? { env: account.env } : {}) }, cwd, undefined, 'workbuddy')
+export async function workbuddyCatalog(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }, isolatedHistory = false): Promise<ChatCatalog | null> {
+  const env = isolatedHistory ? { ...account?.env, ...await workbuddyHistoryEnv(cwd, account) } : account?.env
+  return probeChatCatalog(new AcpDriver(workbuddyDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command: await requireCodebuddy(), args: ['--acp'], ...(env ? { env } : {}) }, cwd, undefined, 'workbuddy')
 }
 
 // The published CodeBuddy Code CLI, on npm for macOS, Linux and Windows alike (it needs Node.js 18 or later). The WorkBuddy
@@ -89,7 +97,8 @@ export const workbuddy: AgentAdapter = {
     ...shared.launch!,
     // Its installed plugins, as plugin folders; none for a locked-down start, and none when the store cannot say.
     prepare: async (stage, mcp, launch) => {
-      const base = await shared.launch!.prepare(stage, mcp, launch)
+      let base = await shared.launch!.prepare(stage, mcp, launch)
+      if (launch.isolatedHistory) base = { ...base, env: await workbuddyHistoryEnv(stage.sessionsRoot, launch.account) }
       const dirs = launch.lockdown || !plugins ? [] : await plugins.dirs().catch(() => [])
       return dirs.length ? { ...base, args: [...(base.args ?? []), ...dirs.flatMap((dir) => ['--plugin-dir', dir])] } : base
     }

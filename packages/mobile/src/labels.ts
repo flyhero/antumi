@@ -1,4 +1,4 @@
-import { agentDescriptor, agentModeText, type AgentKind, type ChatPermissionMode, type Conversation, type Task } from '@antumi/protocol'
+import { agentDescriptor, agentModeText, type AgentKind, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
 import { locale, strings } from './i18n'
 
 export function agentName(agent: AgentKind): string {
@@ -41,10 +41,6 @@ export function isCommandRequest(tool: string | null | undefined): boolean {
 
 export function folderName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
-}
-
-export function taskWhere(task: Task): string {
-  return [task.agent ? agentName(task.agent) : null, ...task.repos.map((repo) => folderName(repo.path))].filter(Boolean).join(' · ')
 }
 
 export function where(conversation: Conversation): string {

@@ -75,6 +75,10 @@ export class ChatItems {
       if (references) body = { ...body, references: validChatReferences(body.text, references) }
     }
     const previous = this.items.get(body.id)
+    if (body.kind === 'turn' && !previous) {
+      const state = this.items.get('state')
+      if (state?.kind === 'state') body = { ...body, modelSettings: { model: state.model, effort: state.effort } }
+    }
     const item: ChatItem = { ...body, stageId: this.stageId, revision: (previous?.revision ?? 0) + 1, at: previous?.at ?? at }
     if (!previous) {
       this.order.push(body.id)

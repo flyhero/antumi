@@ -58,7 +58,7 @@ const network = vi.hoisted(() => ({
 }))
 const networkNow = vi.hoisted(() => vi.fn(async (): Promise<boolean | null> => true))
 const transport = vi.hoisted(() => vi.fn<(options: MobileConnectOptions) => Promise<MobileConnection>>())
-vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
+vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' }, Appearance: { setColorScheme: vi.fn() } }))
 vi.mock('expo', () => ({ requireOptionalNativeModule: (name: string) => name === 'AntumiPush' ? pushNative : null }))
 vi.mock('expo-application', () => ({ nativeApplicationVersion: '0.1' }))
 vi.mock('expo-device', () => ({ deviceName: 'Phone' }))
@@ -81,7 +81,6 @@ vi.mock('./android-connection', () => ({
 }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 vi.mock('./storage', () => ({
-  DEFAULT_CONVERSATION_LIST: { view: 'status', sort: 'recent', folded: [] },
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {})
@@ -148,20 +147,6 @@ beforeEach(async () => {
 
 // A reconnect timer of one test's session must not fire in the next and take its queued links.
 afterEach(async () => { await session.disconnect() })
-
-it('keeps the phone project view and folded paths separate for each paired computer', async () => {
-  await session.boot()
-  session.useSession.setState({ current: computer.key })
-  await session.setConversationList({ view: 'project' })
-  await session.setConversationList({ sort: 'title', folded: ['project:/one/app'] })
-  session.useSession.setState({ current: otherKey })
-  await session.setConversationList({ view: 'status' })
-  expect(session.useSession.getState().settings.conversationLists).toEqual({
-    [computer.key]: { view: 'project', sort: 'title', folded: ['project:/one/app'] },
-    [otherKey]: { view: 'status', sort: 'recent', folded: [] }
-  })
-  expect(saveSettings).toHaveBeenLastCalledWith(session.useSession.getState().settings)
-})
 
 it('probes an open link on iOS when the app comes back', async () => {
   ;(Platform as { OS: string }).OS = 'ios'

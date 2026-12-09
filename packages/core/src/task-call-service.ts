@@ -19,7 +19,7 @@ import type { TaskCallStore } from './task-call-store'
 import type { TaskService } from './task-service'
 import { gitTopLevel } from './workspace'
 
-type Tasks = Pick<TaskService, 'list' | 'createLinkedTask' | 'start' | 'submitChecked' | 'cancel' | 'resumeChat'>
+type Tasks = Pick<TaskService, 'find' | 'createLinkedTask' | 'start' | 'submitChecked' | 'cancel' | 'resumeChat'>
 type Chats = Pick<ConversationService, 'get' | 'chatPage' | 'messages' | 'capacityAvailable' | 'allowsBypass' | 'send' | 'turnOver' | 'steerUnsettled' | 'waitingPlanRequest' | 'setOption' | 'validateStartOptions'>
 type Profiles = Pick<AgentProfileService, 'mayDelegate' | 'available' | 'directAgents' | 'saved'>
 type Options = {
@@ -47,6 +47,10 @@ const checksFailed = (count: number, error: unknown) => {
   const output = failure(error)
   return `项目检查连续 ${count} 次没有通过，没有再退回给任务修改${output && output !== 'check-failed' ? `。最后一次：\n\n${output.slice(0, 4000)}` : ''}`
 }
+// Nothing can change it again: a done or cancelled call, or a failed one whose task is gone (a
+// failed one whose task is there goes on when the user sets that task going), its caller told.
+const settled = (call: TaskCall, task: Task | null) => call.version <= call.deliveredVersion && openQuestion(call)?.question.delivered !== false
+  && (call.state === 'done' || call.state === 'cancelled' || (call.state === 'failed' && !task))
 const sameProject = (a: string, b: string) => path.resolve(a) === path.resolve(b)
 
 // A conversation's board tasks (feature task-calls): it hands a task out, the task runs as any
@@ -282,7 +286,7 @@ export class TaskCallService {
   // What came back, failed or was cancelled, after the caller's turn, as any result is.
   deliverySource(): DelegationResultSource {
     return {
-      name: 'task', parents: () => [...new Set(this.store.list().filter((call) => taskCallOpen(call) || call.version > call.deliveredVersion).map((call) => call.parentId))],
+      name: 'task', parents: () => [...new Set(this.store.unsettled().filter((call) => taskCallOpen(call) || call.version > call.deliveredVersion).map((call) => call.parentId))],
       pending: (id) => this.store.list(id).filter((call) => call.version > call.deliveredVersion).map((call) => ({
         source: 'task', key: call.id, version: call.version,
         body: { kind: 'task', callId: call.id, name: call.name, title: call.title, state: call.state, result: call.result?.slice(0, 20000) ?? null, error: call.error, taskId: call.taskId,
@@ -300,7 +304,7 @@ export class TaskCallService {
       return asked && !asked.question.delivered ? [{ call, ...asked }] : []
     })
     return {
-      name: 'task-question', parents: () => [...new Set(asking(this.store.list()).map(({ call }) => call.parentId))],
+      name: 'task-question', parents: () => [...new Set(asking(this.store.unsettled()).map(({ call }) => call.parentId))],
       pending: (id) => asking(this.store.list(id)).map(({ call, question, number }) => ({
         source: 'agent-question', key: call.id, version: number,
         body: { kind: 'agent-question', callId: call.id, name: `${call.name}（任务「${call.title}」）`, questionId: question.id, number, question: question.text, options: question.options }
@@ -330,11 +334,11 @@ export class TaskCallService {
   async close(): Promise<void> { if (this.closed) return; this.closed = true; await this.chain.catch(() => {}); this.store.close() }
 
   private async advance(): Promise<void> {
-    const tasks = new Map(this.tasks.list().map((task) => [task.id, task]))
-    for (const call of this.store.list()) {
+    for (const call of this.store.unsettled()) {
       if (this.closed) return
-      const task = tasks.get(call.taskId) ?? null
+      const task = this.task(call.taskId)
       const step = taskCallStep(call, this.facts(call, task))
+      if (step.kind === 'none' && settled(call, task)) { this.store.settle(call.id); continue }
       try { await this.take(call, task, step) } catch (error) {
         console.error('[antumi-core] a handed-out task\'s step failed', call.id, error)
       }
@@ -484,7 +488,7 @@ export class TaskCallService {
   private working(conversation: Conversation): boolean {
     return Boolean(conversation.starting) || ((conversation.chat?.turn === 'running' || conversation.chat?.turn === 'awaiting') && !this.chats.turnOver(conversation.id))
   }
-  private task(id: string): Task | null { return this.tasks.list().find((task) => task.id === id) ?? null }
+  private task(id: string): Task | null { return this.tasks.find(id) }
   private own(parentId: string, callId: string): TaskCall {
     const call = this.store.get(callId)
     if (call.parentId !== parentId) throw new Rejection('task-call-forbidden', '这个任务不是当前会话派出的')

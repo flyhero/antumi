@@ -92,6 +92,74 @@ describe('the docked browser follows navigation', () => {
     expect(panelSelectedTab()).toBe('p2')
   })
 
+  it('keeps the user\'s own tab in view when the chat\'s first tab arrives', () => {
+    receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('personal')
+    receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }])
+    expect(panelSelectedTab()).toBe('personal')
+    expect(dockTabs(useBrowserTabs.getState(), 'c').tabs.map((each) => each.id)).toEqual(['agent', 'personal'])
+  })
+
+  it('follows the chat\'s own tab once the user picks it', () => {
+    receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
+    selectConversation('c')
+    receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }])
+    selectBrowserTab('c', 'agent')
+    expect(panelSelectedTab()).toBe('agent')
+    receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }, { ...tab('agent-2', true), conversationId: 'c' }])
+    expect(panelSelectedTab()).toBe('agent')
+  })
+
+  it('falls back to the chat\'s tab once the personal tab closes', () => {
+    receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
+    selectConversation('c')
+    receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }])
+    receiveBrowserTabs(null, [])
+    expect(panelSelectedTab()).toBe('agent')
+  })
+
+  it('shows the active tab among the user\'s own with no chat selected', () => {
+    receiveBrowserTabs(null, [{ ...tab('p1'), conversationId: null }, { ...tab('p2', true), conversationId: null }])
+    expect(dockTabs(useBrowserTabs.getState(), USER_TABS).selectedId).toBe('p2')
+    expect(dockTabs(useBrowserTabs.getState(), USER_TABS).tabs.map((each) => each.id)).toEqual(['p1', 'p2'])
+  })
+
+  it('follows a background chat\'s own first tab', () => {
+    receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('personal')
+    receiveBrowserTabs('other', [{ ...tab('agent-other', true), conversationId: 'other' }])
+    expect(useBrowserTabs.getState()['other']?.selectedId).toBe('agent-other')
+    selectConversation('other')
+    expect(panelSelectedTab()).toBe('agent-other')
+  })
+
+  it('keeps the shown tab when the full watch answers again', () => {
+    receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('personal')
+    receiveAllBrowserTabs([{ ...tab('agent', true), conversationId: 'c' }, { ...tab('personal', true), conversationId: null }])
+    expect(panelSelectedTab()).toBe('personal')
+  })
+
+  it('keeps the personal tab picked in a chat that has its own', () => {
+    receiveAllBrowserTabs([
+      { ...tab('own', true), conversationId: 'c' },
+      { ...tab('personal', true), conversationId: null }
+    ])
+    selectConversation('c')
+    selectBrowserTab('c', 'personal')
+    receiveBrowserTabs('c', [{ ...tab('own', true), conversationId: 'c' }, { ...tab('own-2', true), conversationId: 'c' }])
+    expect(panelSelectedTab()).toBe('personal')
+  })
+
+  it('does not merge the user\'s tabs into their own or all scope', () => {
+    receiveAllBrowserTabs([{ ...tab('a'), conversationId: 'c1' }, { ...tab('u'), conversationId: null }])
+    expect(dockTabs(useBrowserTabs.getState(), USER_TABS).tabs.map((each) => each.id)).toEqual(['u'])
+    expect(dockTabs(useBrowserTabs.getState(), ALL_TABS).tabs.map((each) => each.id)).toEqual(['a', 'u'])
+  })
+
   it('applies a delayed tab selection to its owner even after the user switches away', () => {
     selectConversation('c')
     focusBrowserTab('requested')

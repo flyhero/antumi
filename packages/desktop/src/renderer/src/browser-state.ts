@@ -109,7 +109,8 @@ export function selectAfter(current: BrowserTabs | undefined, tabs: readonly Bro
 export function receiveBrowserTabs(conversationId: string | null, tabs: readonly BrowserTab[]): void {
   const scope = scopeOf(conversationId)
   useBrowserTabs.setState((s) => {
-    const next = { ...s, [scope]: selectAfter(s[scope], tabs, conversationId ? s[USER_TABS]?.tabs : undefined) }
+    const shown = shownTabs(s, scope, dockScope(useCore.getState()) === scope)
+    const next = { ...s, [scope]: selectAfter(shown, tabs, conversationId ? s[USER_TABS]?.tabs : undefined) }
     if (!conversationId) {
       for (const [key, each] of Object.entries(s)) {
         if (key !== USER_TABS && key !== ALL_TABS) next[key] = selectAfter(each, each.tabs, tabs)
@@ -122,6 +123,7 @@ export function receiveBrowserTabs(conversationId: string | null, tabs: readonly
 // Everything at once, as watchAll answers: each owner's tabs replace what was known of them.
 export function receiveAllBrowserTabs(tabs: readonly BrowserTab[]): void {
   useBrowserTabs.setState((s) => {
+    const shownScope = dockScope(useCore.getState())
     const groups = new Map<string, BrowserTab[]>()
     for (const tab of tabs) {
       const scope = scopeOf(tab.conversationId)
@@ -131,7 +133,7 @@ export function receiveAllBrowserTabs(tabs: readonly BrowserTab[]): void {
     }
     const next: Record<string, BrowserTabs> = {}
     for (const scope of new Set([...Object.keys(s), ...groups.keys()])) {
-      if (scope !== ALL_TABS) next[scope] = selectAfter(s[scope], groups.get(scope) ?? [], scope === USER_TABS ? undefined : groups.get(USER_TABS))
+      if (scope !== ALL_TABS) next[scope] = selectAfter(shownTabs(s, scope, scope === shownScope), groups.get(scope) ?? [], scope === USER_TABS ? undefined : groups.get(USER_TABS))
     }
     return withAll({ ...next, ...(s[ALL_TABS] ? { [ALL_TABS]: s[ALL_TABS] } : {}) })
   })
@@ -166,6 +168,16 @@ export function dockTabs(state: Record<string, BrowserTabs>, scope: string): Bro
       ?? personal.tabs.at(-1)?.id
       ?? null
   }
+}
+
+// A chat with no tabs of its own shows one of the user's. While it is the chat on screen, carry
+// that tab's id as the selection (it can be a personal tab, absent from this scope's own tabs),
+// so the agent's first tab joins the strip without pulling the panel off the page. A chat in the
+// background still follows its own tabs.
+function shownTabs(state: Record<string, BrowserTabs>, scope: string, onScreen: boolean): BrowserTabs | undefined {
+  const own = state[scope]
+  if (!onScreen || (own && own.tabs.length > 0)) return own
+  return { tabs: [], selectedId: dockTabs(state, scope).selectedId }
 }
 
 export function useBrowserPanelTabs(scope: string): BrowserTabs {

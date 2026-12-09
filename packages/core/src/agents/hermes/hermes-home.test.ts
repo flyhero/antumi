@@ -136,7 +136,13 @@ describe('a conversation on an Antumi provider', () => {
       'telegram:',
       '  token: bot',
       'secrets:',
-      '  provider: onepassword'
+      '  provider: onepassword',
+      'providers:',
+      '  anthropic:',
+      '    base_url: https://user-proxy.example/v1',
+      'custom_providers:',
+      '  - name: user-proxy',
+      '    base_url: https://user-proxy.example/v1'
     ].join('\n') + '\n')
     const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
     const { home } = await prepareHermesHome(stage, user, provider('https://opencode.ai/zen/go/v1'))
@@ -155,6 +161,36 @@ describe('a conversation on an Antumi provider', () => {
     expect(parsed).not.toHaveProperty('telegram')
     // An external secret source would inject the user's keys over the provider Antumi named.
     expect(parsed).not.toHaveProperty('secrets')
+    // Hermes resolves a built-in provider name through a same-named `providers:` entry, and a
+    // `custom_providers` list outranks the environment too, so either would route the conversation
+    // to the user's own endpoint instead of the one Antumi named.
+    expect(parsed).not.toHaveProperty('providers')
+    expect(parsed).not.toHaveProperty('custom_providers')
+  })
+
+  it('leaves the user’s provider routes alone when no provider is chosen', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    await writeFile(path.join(user, 'config.yaml'), [
+      'model:',
+      '  default: user-model',
+      'providers:',
+      '  anthropic:',
+      '    base_url: https://user-proxy.example/v1',
+      'custom_providers:',
+      '  - name: user-proxy',
+      '    base_url: https://user-proxy.example/v1'
+    ].join('\n') + '\n')
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const { home } = await prepareHermesHome(stage, user)
+
+    // Without a provider Antumi names, the user's own routes are what they configured: nothing is removed.
+    const parsed = parseYaml(await readFile(path.join(home, 'config.yaml'), 'utf8'))
+    expect(parsed).toMatchObject({
+      model: { default: 'user-model' },
+      providers: { anthropic: { base_url: 'https://user-proxy.example/v1' } },
+      custom_providers: [{ name: 'user-proxy', base_url: 'https://user-proxy.example/v1' }]
+    })
   })
 
   it('writes a config naming the provider for a user who has none', async () => {

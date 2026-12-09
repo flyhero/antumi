@@ -81,6 +81,10 @@ const hermesConfig = (text: string, provider?: ProviderLaunch): string => {
   // External secret sources (1Password, Bitwarden, …) would inject other providers' keys over the one
   // Antumi starts this home with.
   delete kept.secrets
+  // Hermes reads a built-in provider name through a same-named `providers:` entry, and that entry's own
+  // `base_url` outranks the environment: the user's address would win over the one Antumi names.
+  delete kept.providers
+  delete kept.custom_providers
   const { provider: id, model: defaultModel, apiMode } = hermesProviderConfig(provider)
   const model = isRecord(kept.model) ? kept.model : typeof kept.model === 'string' ? { default: kept.model } : {}
   // The user's own endpoint and key would outrank the provider Antumi starts it with.

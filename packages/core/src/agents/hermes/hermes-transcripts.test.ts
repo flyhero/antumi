@@ -58,6 +58,33 @@ async function database(): Promise<string> {
   return file
 }
 
+// A state database from before Hermes recorded withdrawals: no active/compacted columns.
+async function legacyDatabase(): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'antumi-hermes-legacy-'))
+  made.push(dir)
+  const file = path.join(dir, 'state.db')
+  const db = new DatabaseSync(file)
+  db.exec(`
+    CREATE TABLE sessions (
+      id TEXT PRIMARY KEY, source TEXT, cwd TEXT, title TEXT, title_source TEXT,
+      started_at REAL NOT NULL, last_activity_at REAL, message_count INTEGER DEFAULT 0,
+      hidden INTEGER DEFAULT 0, archived INTEGER DEFAULT 0, parent_session_id TEXT
+    );
+    CREATE TABLE messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT,
+      api_content TEXT, tool_call_id TEXT, tool_calls TEXT, tool_name TEXT,
+      timestamp REAL NOT NULL, reasoning TEXT, reasoning_content TEXT,
+      display_kind TEXT, message_uid TEXT
+    );
+    INSERT INTO sessions VALUES ('old1', 'cli', '/work', 'Old session', NULL, 1690000000, 1690000100, 2, 0, 0, NULL);
+    INSERT INTO messages (session_id, role, content, timestamp, message_uid) VALUES
+      ('old1', 'user', 'Old prompt', 1690000001, 'u1'),
+      ('old1', 'assistant', 'Old reply', 1690000002, 'a1');
+  `)
+  db.close()
+  return file
+}
+
 describe('Hermes transcripts', () => {
   it('lists the sessions it ran, with their first prompt and the folders they ran in', async () => {
     const file = await database()
@@ -105,6 +132,17 @@ describe('Hermes transcripts', () => {
       ['user', 'Live prompt'], ['assistant', 'Live reply']
     ])
     expect(taken.messages.some((message) => message.text === 'Taken back prompt' || message.text === 'Taken back reply')).toBe(false)
+  })
+
+  it('reads a state database from before Hermes recorded withdrawals', async () => {
+    const file = await legacyDatabase()
+    const source = hermesTranscripts(() => file)
+    const found = await source.scan()
+    expect(found.map((summary) => [summary.sessionId, summary.firstPrompt])).toEqual([['old1', 'Old prompt']])
+    const transcript = await source.read(found[0]!.file)
+    expect(transcript.messages.map((message) => [message.role, message.text])).toEqual([
+      ['user', 'Old prompt'], ['assistant', 'Old reply']
+    ])
   })
 
   it('offers nothing when Hermes has no state database', async () => {

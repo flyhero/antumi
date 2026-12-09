@@ -18,8 +18,12 @@ const atMs = (value: unknown, fallback = 0): number => (number(value) ?? fallbac
 
 // A message the user took back — a withdrawal, an edit, a regenerate — stays on disk marked
 // active = 0 and compacted = 0; a message compression archived is marked active = 0 and compacted = 1.
-// Hermes shows neither in the live view, so an import reads the rows the user actually saw.
-const visible = (alias = '') => `(${alias}active = 1 OR ${alias}compacted = 1)`
+// Hermes shows neither in the live view, so an import reads the rows the user actually saw. A
+// database written before those columns existed kept only what the user saw, so every row counts.
+const messageColumns = (db: DatabaseSync): Set<string> =>
+  new Set(db.prepare('PRAGMA table_info(messages)').all().map((row) => string(object(row).name)))
+const visible = (columns: Set<string>, alias = ''): string =>
+  columns.has('active') && columns.has('compacted') ? `(${alias}active = 1 OR ${alias}compacted = 1)` : '1'
 
 const SOURCE: Record<string, 'cli' | 'desktop'> = {
   desktop: 'desktop', local: 'desktop', acp: 'desktop',
@@ -27,10 +31,11 @@ const SOURCE: Record<string, 'cli' | 'desktop'> = {
 }
 
 function summaries(db: DatabaseSync, file: string): TranscriptSummary[] {
+  const columns = messageColumns(db)
   const rows = db.prepare(`
     SELECT s.id, s.cwd, s.title, s.title_source, s.source, s.started_at, s.last_activity_at,
       (SELECT m.content FROM messages m
-        WHERE m.session_id = s.id AND m.role = 'user' AND ${visible('m.')}
+        WHERE m.session_id = s.id AND m.role = 'user' AND ${visible(columns, 'm.')}
           AND (m.display_kind IS NULL OR m.display_kind <> 'hidden')
         ORDER BY m.timestamp, m.id LIMIT 1) AS first_prompt
     FROM sessions s
@@ -67,10 +72,11 @@ async function readSession(db: DatabaseSync, id: string, attachments?: Attachmen
   const fallback = atMs(session.started_at)
   const builder = new TranscriptBuilder()
   const callIds = new Set<string>()
+  const columns = messageColumns(db)
   const messages = db.prepare(`
     SELECT id, role, content, api_content, tool_call_id, tool_calls, tool_name, timestamp,
       reasoning, reasoning_content, display_kind, message_uid
-    FROM messages WHERE ${visible()} AND session_id = ? ORDER BY timestamp, id
+    FROM messages WHERE ${visible(columns)} AND session_id = ? ORDER BY timestamp, id
   `).all(id)
   for (const row of messages) {
     if (string(row.display_kind) === 'hidden') continue

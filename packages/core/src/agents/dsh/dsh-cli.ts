@@ -2,8 +2,9 @@ import { refreshActiveAgentProxy, buildActiveAgentChildEnv } from '../../agent-p
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import path from 'node:path'
+import { copyHistorySettings, prepareIsolatedHistoryHome } from '../isolated-history'
+import { dshHome } from './dsh-transcripts'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
@@ -121,7 +122,7 @@ export function bundledDsh(): string {
   return existsSync(packaged) ? packaged : fileURLToPath(new URL('../../../../dsh-runtime/dist/runtime.tgz', import.meta.url))
 }
 
-export async function prepareDshProfile(command: string, bundle = bundledDsh(), home = process.env.DSH_HOME || path.join(homedir(), '.dsh')): Promise<void> {
+export async function prepareDshProfile(command: string, bundle = bundledDsh(), home = dshHome()): Promise<void> {
   const hash = createHash('sha256').update(await readFile(bundle).catch(() => { throw new Rejection('dsh-runtime-missing', 'DeepSeek Harness 运行时插件缺失，请重新构建或安装 Antumi') })).digest('hex')
   const key = `${home}:${hash}`
   const pending = prepares.get(key)
@@ -164,19 +165,27 @@ export function dshOverlay(useAntumiProvider: boolean): string {
   return useAntumiProvider ? DSH_SKILLS_OVERLAY + DSH_PROVIDER_OVERLAY : DSH_SKILLS_OVERLAY
 }
 
-export async function prepareDsh(stage: AgentStage, useAntumiProvider: boolean): Promise<{ command: string; args: string[] }> {
+async function prepareDshHistory(sessionsRoot: string): Promise<string> {
+  const home = await prepareIsolatedHistoryHome(sessionsRoot, 'dsh')
+  await copyHistorySettings(dshHome(), home, ['.credentials.yaml', '.env', 'cordis.patch.yml', 'AGENTS.md'])
+  return home
+}
+
+export async function prepareDsh(stage: AgentStage, useAntumiProvider: boolean, isolatedHistory = false) {
   const command = await requireDsh()
-  await prepareDshProfile(command)
+  const home = isolatedHistory ? await prepareDshHistory(stage.sessionsRoot) : undefined
+  await prepareDshProfile(command, undefined, home)
   const directory = path.join(stage.sessionsRoot, stage.conversationId, 'dsh')
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const overlay = path.join(directory, `overlay-${stage.stageId}.yml`)
   await writeFile(overlay, dshOverlay(useAntumiProvider), { mode: 0o600 })
-  return { command, args: ['--patch', overlay] }
+  return { command, args: ['--patch', overlay], ...(home ? { env: { DSH_HOME: home } } : {}) }
 }
 
-export async function dshCatalog(cwd: string): Promise<ChatCatalog | null> {
+export async function dshCatalog(cwd: string, _account?: unknown, isolatedHistory = false): Promise<ChatCatalog | null> {
   const command = await requireDsh()
-  await prepareDshProfile(command)
+  const home = isolatedHistory ? await prepareDshHistory(cwd) : undefined
+  await prepareDshProfile(command, undefined, home)
   const launch = dshCommand({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] })
-  return probeChatCatalog(new AcpDriver(dshDialect, 'catalog', { cwd, extraDirs: [], resume: null }, true), { ...launch, command }, cwd, undefined, 'dsh')
+  return probeChatCatalog(new AcpDriver(dshDialect, 'catalog', { cwd, extraDirs: [], resume: null }, true), { ...launch, command, env: { ...launch.env, ...(home ? { DSH_HOME: home } : {}) } }, cwd, undefined, 'dsh')
 }

@@ -5,7 +5,8 @@ import { chatRows } from '../entry/src/main/ets/model/chat-rows'
 import { diffCounts, modeName, runSummary, toolLabel, toolStatus, turnText, usageLimitText } from '../entry/src/main/ets/model/chat-text'
 import { backgroundCount, backgroundLabel, backgroundWork, bareCommand, canStop, limitText } from '../entry/src/main/ets/model/background'
 import { checklistDone, checklistOpen, currentStep, doneTodoCount, openTodoCount, parseTodoGroups, todoGroupDone, todoView } from '../entry/src/main/ets/model/todos'
-import { listed, parseCachedConversation, parseConversation, waitingCount, where } from '../entry/src/main/ets/model/conversation'
+import { parseCachedConversation, parseConversation, where } from '../entry/src/main/ets/model/conversation'
+import { listed, waitingCount } from '../entry/src/main/ets/model/listed-conversations'
 import { parseJson } from '../entry/src/main/ets/link/json'
 import type { JsonRecord } from '../entry/src/main/ets/link/json'
 import { useResourceWords } from './words'
@@ -161,11 +162,20 @@ describe('the HarmonyOS chat model', () => {
       { ...base, id: id(5), parentConversationId: id(1), chat: { turn: 'awaiting', request: question('c') } },
       { ...base, id: id(6), helperOf: id(1), chat: { turn: 'awaiting', request: question('d') } },
       { ...base, id: id(7), archivedAt: 3, chat: { turn: 'awaiting', request: question('e') } },
-      { ...base, id: id(8), sessionId: null, chat: { turn: 'awaiting', request: question('f') } }
+      { ...base, id: id(8), sessionId: null, chat: { turn: 'awaiting', request: question('f') } },
+      // A team's and a group chat's member waiting count; a locked chat platform conversation does
+      // not, one the agent opened does.
+      { ...base, id: id(9), squadRunId: id(1), chat: { turn: 'awaiting', request: question('g') } },
+      { ...base, id: `a${id(1).slice(1)}`, discussionId: id(1), chat: { turn: 'idle', request: question('h', true) } },
+      { ...base, id: `b${id(1).slice(1)}`, channel: { channelId: id(2), platform: 'slack', asker: 'U1', place: 'C1' }, chat: { turn: 'awaiting', request: question('i') } },
+      { ...base, id: `c${id(1).slice(1)}`, channel: { channelId: id(2), platform: 'slack', asker: 'U1', place: 'C1', open: true }, chat: { turn: 'awaiting', request: question('j') } }
     ]
     const phone = all.map((each) => parseConversation(each)!)
-    expect(waitingCount(phone)).toBe(3)
-    expect(waitingCount(phone)).toBe(protocolWaitingCount(all.map((each) => ProtocolConversation.parse(each))))
+    expect(waitingCount(phone, new Map())).toBe(6)
+    expect(waitingCount(phone, new Map())).toBe(protocolWaitingCount(all.map((each) => ProtocolConversation.parse(each))))
+    // Through the offline cache, the same.
+    const cached = phone.map((each) => parseCachedConversation(JSON.parse(JSON.stringify(each)))!)
+    expect(waitingCount(cached, new Map())).toBe(6)
   })
 
   it('shows the options a stopped agent starts with next, as the desktop does', () => {
@@ -212,8 +222,13 @@ describe('the HarmonyOS chat model', () => {
       starting: true,
       providerChangePending: true,
       taskId: 'task-1',
-      chatOptions: { permissionMode: 'plan', model: 'opus', effort: 'high' }
+      chatOptions: { permissionMode: 'plan', model: 'opus', effort: 'high' },
+      discussionId: 'discussion-1',
+      channel: { channelId: 'channel-1', platform: 'slack', asker: 'U1', place: 'C1' },
+      projectGroupPath: '/repo',
+      routineId: 'routine-1'
     })!
+    expect(fullConversation).toMatchObject({ discussionId: 'discussion-1', locked: true, projectGroupPath: '/repo', routineId: 'routine-1' })
     expect(parseCachedConversation(roundTrip(fullConversation))).toEqual(fullConversation)
 
     // Minimal conversation from an older cache gets safe defaults for all newer fields.
@@ -242,7 +257,18 @@ describe('the HarmonyOS chat model', () => {
       taskId: null,
       permissionMode: null,
       nextModel: null,
-      nextEffort: null
+      nextEffort: null,
+      turnStartedAt: null,
+      lastTurnState: null,
+      profileId: null,
+      workspaceReadOnly: false,
+      referencesOnly: false,
+      squadRunId: null,
+      readOnlyByInstruction: false,
+      discussionId: null,
+      locked: false,
+      projectGroupPath: null,
+      routineId: null
     })
     expect(parseCachedConversation({ id: 'no-agent' })).toBeNull()
     expect(parseCachedConversation({ agent: 'claude' })).toBeNull()

@@ -83,6 +83,9 @@ export const ChatSettings = z.object({
   // Whether agents get the tools that read the user's conversations, tasks and group chats in
   // Antumi (see HISTORY_TOOLS), from their next start. Older cores omit it.
   readHistory: z.boolean().optional(),
+  // The original Codex setting, mirrored for clients released before per-agent settings.
+  isolatedHistory: z.boolean().optional(),
+  isolatedHistoryByAgent: z.record(z.string(), z.boolean()).optional(),
   // Whether agents note down what is left for the user as the conversation's to-dos (TODO_TOOLS),
   // from their next start, and clients show them. Older cores omit it.
   userTodos: z.boolean().optional(),
@@ -270,6 +273,8 @@ export type UsageLimitStatus = (typeof USAGE_LIMIT_STATUSES)[number]
 // Every item has a stable id; a newer revision of it replaces the one the client holds.
 const Base = z.object({ id: z.string(), stageId: z.string(), revision: z.number().int(), at: z.number() })
 
+export const ChatModelSettings = z.object({ model: z.string().nullable(), effort: z.string().nullable() })
+
 export const ChatModelRequest = z.object({
   // Epoch ms when the model request was sent; null when unknown.
   startedAt: z.number().nullable(),
@@ -367,6 +372,8 @@ export const ChatItem = z.discriminatedUnion('kind', [
   Base.extend({
     kind: z.literal('turn'),
     state: ChatTurnState.catch('completed'),
+    // The stage's model and effort when the turn ended, where the agent reported them.
+    modelSettings: ChatModelSettings.optional(),
     failureReason: WorkFailureReason.optional().catch(undefined),
     error: z.string().nullable(),
     durationMs: z.number().nullable(),

@@ -5,6 +5,7 @@ import { codebuddyDialect } from './codebuddy-dialect'
 import { codebuddyCatalog, codebuddyInstallation, detectCodebuddy, requireCodebuddy } from './codebuddy-cli'
 import { codebuddyHome, codebuddyTranscripts } from './codebuddy-transcripts'
 import { codebuddyAccounts, codebuddySignedIn } from './codebuddy-account'
+import { prepareCodebuddyHistory } from './codebuddy-history'
 
 // Its auto memory off (AgentLaunch.nativeMemory), as WorkBuddy's, which runs this command: the
 // variable it reads before its settings, so the user's memory folder is neither put in the prompt
@@ -51,7 +52,12 @@ export const codebuddy: AgentAdapter = {
   installWithoutApplication: true,
   launch: {
     mcp: (server) => server,
-    prepare: async () => ({ command: await requireCodebuddy() }),
+    prepare: async (stage, _mcp, launch) => {
+      const command = await requireCodebuddy()
+      if (!launch.isolatedHistory) return { command }
+      const source = launch.account?.env.CODEBUDDY_CONFIG_DIR ?? codebuddyHome()
+      return { command, env: await prepareCodebuddyHistory(stage.sessionsRoot, 'codebuddy', source, launch.account?.id ?? 'default') }
+    },
     ready: async () => {}
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },

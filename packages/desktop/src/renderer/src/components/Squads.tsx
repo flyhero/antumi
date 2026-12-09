@@ -12,7 +12,7 @@ import { AgentIcon, AgentsIcon, ChevronRightIcon, CopyIcon, PencilIcon, PlusIcon
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { usePreferences } from '../preferences'
 import { ProviderPicker } from './ProviderPicker'
-import { resolveModel, useProviderCatalog } from '../agent-models'
+import { resolveModel, useProviderCatalogState } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { AgentModelPicker } from './AgentModelPicker'
 import { effortLabel } from './ChatOptionsBar'
@@ -217,7 +217,7 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
   const effectiveModel = profile ? profile.model : member.model
   const effectiveEffort = profile ? profile.effort : member.effort
   const modelProvider = profile ? profile.modelProvider : member.modelProvider ?? null
-  const catalog = useProviderCatalog(effectiveAgent, modelProvider, open)
+  const { catalog, refreshing, refreshFailed, refresh } = useProviderCatalogState(effectiveAgent, modelProvider, open)
   const provider = useCore((state) => providerFor(state.modelProviders, modelProvider, effectiveAgent))
   const modesSupported = useSquadMemberModesSupported()
   const byInstruction = useReadsByInstruction()
@@ -281,7 +281,8 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
                 }} />
             </div>
             {providersSupported && <div className="squad-field">{t('ProviderPicker.provider')}<ProviderPicker agent={effectiveAgent} value={modelProvider} disabled={Boolean(profile)} size="field" placement="below" onChange={(value) => onChange({ ...member, modelProvider: value, model: null, effort: null })} /></div>}
-            <div className="squad-field">{tr('Squads.model', { value1: <AgentModelPicker catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} size="field" disabled={Boolean(profile)}
+            <div className="squad-field">{tr('Squads.model', { value1: <AgentModelPicker catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} size="field" disabled={Boolean(profile) || disabled}
+                onRefresh={profile || disabled ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
                 onChange={(next) => onChange({ ...member, model: next.model ?? null, effort: next.effort ?? null })} /> })}</div>
             {!leader && <div className="squad-field">{tr('Squads.capability', { value1: <ChatPicker label={t('Squads.capability_1905')} disabled={Boolean(profile && profile.capability !== 'develop')} value={member.capability} placeholder={t('Squads.readOnlyAnalysisReview')} size="field" placement="below"
                 options={[

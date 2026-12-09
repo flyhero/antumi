@@ -121,6 +121,13 @@ setTimeout(() => process.exit(0), 8000)
     const catalog = await workbuddy.catalog?.(dir, { id: 'acct', home: path.join(dir, 'home'), env })
     expect(catalog?.models.map((model) => [model.id, model.costRate])).toEqual([['hy3', 'x0.00']])
     expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ token: 'acc-1', headers: 'X-IDE-Type: WorkBuddy', site: 'internal', config: path.join(dir, 'home') })
+    const sessions = path.join(dir, 'sessions')
+    mkdirSync(sessions)
+    const isolated = await workbuddy.catalog?.(sessions, { id: 'acct', env }, true)
+    expect(isolated?.models.map((model) => model.id)).toEqual(['hy3'])
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toMatchObject({
+      token: 'acc-1', config: path.join(dir, 'agent-homes', 'workbuddy', 'acct')
+    })
     // With no account given (core has none to run as), the same CLI lists nothing: the variables are what make the difference.
     expect(await workbuddy.catalog?.(dir)).toBeNull()
   }, 60_000)

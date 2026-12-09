@@ -58,10 +58,12 @@ const URL_PROBLEM: Record<'invalid' | 'credentials' | 'query', string> = {
 export class ModelProviderStore {
   private readonly quotas = new Map<string, NewApiQuota>()
   private readonly planUsage = new Map<string, ProviderPlanUsage>()
-  private readonly querying = new Set<Saved>()
+  private readonly querying = new Map<Saved, Promise<void>>()
   private quotaTimer?: NodeJS.Timeout
   private quotaAlerts?: QuotaAlerts
   private providers: Saved[] = []
+  // The file is there but could not be read: neither it nor the keys it names are touched until it is fixed.
+  private unreadable = false
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -72,15 +74,26 @@ export class ModelProviderStore {
   ) {}
 
   async load(): Promise<void> {
+    this.unreadable = true
     try {
       const raw = await readJsonIfExists(this.file)
-      const parsed = raw === undefined ? null : SavedFile.safeParse(raw)
-      if (parsed && !parsed.success) console.error(`[antumi-core] ${this.file} is not a list of model providers; ignoring it until one is saved`)
-      this.providers = parsed?.success ? parsed.data.providers : []
+      if (raw === undefined) {
+        this.providers = []
+      } else {
+        const parsed = SavedFile.safeParse(raw)
+        if (!parsed.success) {
+          console.error(`[antumi-core] ${this.file} is not a list of model providers; leaving it and its keys alone until it is fixed`)
+          this.providers = []
+          return
+        }
+        this.providers = parsed.data.providers
+      }
     } catch (error) {
       console.error(`[antumi-core] cannot read ${this.file}:`, error instanceof Error ? error.message : error)
       this.providers = []
+      return
     }
+    this.unreadable = false
     // Keys an edit wrote but never got to name, or failed to drop.
     const named = new Set(this.providers.map((provider) => provider.keyRef))
     for (const ref of this.credentials.instances(CREDENTIALS)) {
@@ -90,7 +103,7 @@ export class ModelProviderStore {
 
   startQuotaMonitoring(alerts: QuotaAlerts): void {
     this.quotaAlerts = alerts
-    const refresh = () => { for (const saved of this.providers) void this.refreshQuota(saved) }
+    const refresh = () => { for (const saved of this.providers) void this.refreshMonitoredQuota(saved) }
     refresh()
     this.quotaTimer = setInterval(refresh, 5 * 60_000)
     this.quotaTimer.unref()
@@ -101,22 +114,42 @@ export class ModelProviderStore {
     this.quotaAlerts = undefined
   }
 
-  private async refreshQuota(saved: Saved): Promise<void> {
-    if (!this.quotaAlerts || monitoredThreshold(saved) == null || this.querying.has(saved)) return
-    this.querying.add(saved)
-    try {
-      const provider = this.shown(saved)
-      const key = this.keyOf(saved)
-      const quota = key ? await readNewApiQuota(provider, key) : { status: 'no-key' } as const
-      // An edit or removal while the request was on the wire owns the next reading.
-      if (!this.quotaAlerts || !this.providers.includes(saved)) return
-      this.quotaAlerts.provider(provider, quota, Date.now())
-      if (JSON.stringify(this.quotas.get(saved.id)) !== JSON.stringify(quota)) {
-        this.quotas.set(saved.id, quota)
-        this.changed(this.list())
-      }
-    } finally {
-      this.querying.delete(saved)
+  async refreshQuota(id: string): Promise<ModelProvider> {
+    const saved = this.require(id)
+    if (monitoredThreshold(saved) == null) return this.shown(saved)
+    await this.queryQuota(saved)
+    // Removed while on the wire: the caller still gets an answer, and the list already dropped it.
+    return this.shown(this.providers.find((each) => each.id === id) ?? saved)
+  }
+
+  private refreshMonitoredQuota(saved: Saved): Promise<void> {
+    if (!this.quotaAlerts) return Promise.resolve()
+    return this.queryQuota(saved)
+  }
+
+  private queryQuota(saved: Saved): Promise<void> {
+    if (monitoredThreshold(saved) == null) return Promise.resolve()
+    const pending = this.querying.get(saved)
+    if (pending) return pending
+    // Clean up in a microtask so even a synchronous no-key path never leaks an entry.
+    const task = this.runQuotaQuery(saved).finally(() => {
+      if (this.querying.get(saved) === task) this.querying.delete(saved)
+    })
+    this.querying.set(saved, task)
+    return task
+  }
+
+  private async runQuotaQuery(saved: Saved): Promise<void> {
+    const alerts = this.quotaAlerts
+    const provider = this.shown(saved)
+    const key = this.keyOf(saved)
+    const quota = key ? await readNewApiQuota(provider, key) : { status: 'no-key' } as const
+    // An edit, removal or monitoring stop while the request was on the wire owns the next reading.
+    if ((alerts && this.quotaAlerts !== alerts) || !this.providers.includes(saved)) return
+    this.quotaAlerts?.provider(provider, quota, Date.now())
+    if (JSON.stringify(this.quotas.get(saved.id)) !== JSON.stringify(quota)) {
+      this.quotas.set(saved.id, quota)
+      this.changed(this.list())
     }
   }
 
@@ -173,6 +206,8 @@ export class ModelProviderStore {
 
   save(input: ModelProviderInput): Promise<ModelProvider> {
     return this.serially(async () => {
+      // Saving would write the file over with what was read of it, nothing: the providers in it, and their keys, gone.
+      if (this.unreadable) throw new Rejection('model-providers-unreadable', `读不了服务商配置文件 ${this.file}，为了不覆盖里面的服务商，暂时不能保存。修好或删除这个文件后重启 Antumi 再试`)
       const previous = input.id === null ? null : this.require(input.id)
       const endpoints = endpointsOf(input)
       checkEndpoints(endpoints)
@@ -297,7 +332,7 @@ export class ModelProviderStore {
         this.quotas.delete(saved.id)
         this.quotaAlerts?.resetProvider(saved.id, monitored)
       }
-      void this.refreshQuota(saved)
+      void this.refreshMonitoredQuota(saved)
     }
     this.changed(this.list())
   }

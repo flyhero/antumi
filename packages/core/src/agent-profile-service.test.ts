@@ -669,6 +669,39 @@ describe('reusable agent roles and delegated work', () => {
   })
   describe('a member asking its caller', () => {
     const questionsBack = () => chats.chatPage(parentId).items.filter((item) => item.kind === 'user' && item.id.startsWith('u:agent-question:')).map((item) => item.id)
+
+    it('lets a shared developer hand its question back between turns and resume after the answer', async () => {
+      const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+      const other = await chats.create('claude', chats.get(parentId).projectPaths, false, { deferStart: true })
+      await chats.send(parentId, 'Delegate a small change')
+      const call = await profiles.dispatch(parentId, developer.id, 'Change the theme color')
+      complete(chats.get(parentId).sessionId!, 'Delegated')
+      await waitFor(() => store.call(call.id).state === 'running')
+      await chats.stop(parentId)
+      const child = chats.get(call.conversationId)
+      await profiles.ask(child.id, 'Blue or green?', ['Blue', 'Green'])
+
+      await expect(chats.continue(parentId)).rejects.toMatchObject({ reason: 'agent-call-writing' })
+      complete(child.sessionId!, 'Asked the caller')
+      await expect.poll(questionsBack, { timeout: 2000 }).toEqual([`u:agent-question:${call.id}#1`])
+      await waitFor(() => store.call(call.id).questions?.[0]?.delivered === true)
+      expect(store.call(call.id).state).toBe('awaiting')
+      const repo = chats.get(parentId).projectPaths[0]!
+      const parentSession = chats.get(parentId).sessionId!
+      expect(sent(parentSession).at(-1)).toContain(delegationWritingMessage([`Developer 在 ${repo}`], ''))
+      await expect(chats.continue(other.id)).rejects.toMatchObject({ reason: 'agent-call-writing' })
+
+      await profiles.reply(parentId, call.id, 'Blue', 'caller')
+      await waitFor(() => store.call(call.id).waiting === 'parent')
+      expect(store.call(call.id).state).toBe('queued')
+      complete(parentSession, 'Answered the question')
+      await waitFor(() => store.call(call.id).state === 'running')
+      expect(sent(chats.get(child.id).sessionId!).at(-1)).toContain('回答：Blue')
+      complete(chats.get(child.id).sessionId!, 'Set the color')
+      await waitFor(() => store.call(call.id).delivered)
+      expect(store.call(call.id).state).toBe('completed')
+    })
+
     const asking = async () => {
       await chats.send(parentId, 'Get the module reviewed')
       const call = await profiles.dispatch(parentId, reviewer.id, 'Review the module')

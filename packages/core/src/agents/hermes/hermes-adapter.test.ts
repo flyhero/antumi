@@ -83,7 +83,7 @@ describe('stopping a conversation’s gateway', () => {
     expect(gateway.homes).toEqual(['/sessions/c1/hermes-home'])
   })
 
-  it('asks the same of a gateway that could not be told apart', async () => {
+  it('reports a home no gateway ever ran in as gone', async () => {
     gateway.outcome = 'absent'
     expect(await hermes.launch?.cleanup?.(stage, 'credentials')).toBe(true)
   })

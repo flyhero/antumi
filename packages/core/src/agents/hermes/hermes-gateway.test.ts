@@ -278,6 +278,36 @@ describe('stopping the gateway of one private home', () => {
     expect(answer.signals).toEqual([])
   })
 
+  it('keeps the home when an earlier record is another’s and a later one cannot be told apart', async () => {
+    const dir = await home({ hermes_home: '/Users/someone/.hermes' }, {
+      'gateway.lock': { pid: 4243, start_time: 1_700_000_000_000, kind: 'hermes-gateway', argv: ['hermes', 'gateway', 'run'] }
+    })
+    const answer = table(dir, { clock: [null] })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // gateway.pid names another home, so the stop moves on; gateway.lock is alive but its clock will not
+      // answer, and that is no proof the process is gone. The home stays and nothing is signalled.
+      expect(await stopPrivateGateway(dir, { ops: answer.ops })).toBe('kept')
+      expect(answer.signals).toEqual([])
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  it('keeps the home when the record after a dead one cannot be told apart', async () => {
+    const dir = await home({}, {
+      'gateway.lock': { pid: 4243, start_time: 1_700_000_000_000, kind: 'hermes-gateway', argv: ['hermes', 'gateway', 'run'] }
+    })
+    const answer = table(dir, { dead: [4242], clock: [null] })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      expect(await stopPrivateGateway(dir, { ops: answer.ops })).toBe('kept')
+      expect(answer.signals).toEqual([])
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
   it('leaves a PID that is already gone alone', async () => {
     const dir = await home()
     const answer = table(dir, { dead: [4242] })

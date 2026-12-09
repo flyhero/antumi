@@ -111,7 +111,7 @@ export function TaskForm({ task, profileId }: { task?: Task; profileId?: string 
         placeholder={t('taskDetailsPlaceholder')} placeholderTextColor={theme.text3} value={details} onChangeText={(details) => patch({ details })} maxLength={MAX_DETAILS_LENGTH} multiline />
     </View>
     <ListGroup title={t('assignee')}>
-      <ListRow leading={<UserRound size={20} color={theme.textMuted} />} title={assignee}
+      <ListRow accessibilityLabel={t('assignee')} leading={<UserRound size={20} color={theme.textMuted} />} title={assignee}
         subtitle={lockAssignment ? t(task?.squadId ? 'taskTeamFixed' : 'profileLocked') : chosenProfile ? t('taskUsesSavedOptions') : null}
         subtitleLines={2} onPress={!lockAssignment ? () => setPicking('assignee') : undefined} />
     </ListGroup>
@@ -119,12 +119,12 @@ export function TaskForm({ task, profileId }: { task?: Task; profileId?: string 
     {chosenProfile ? <Muted>{t('taskUsesSavedOptions')}</Muted> : null}
     {agent && options ? <StartOptionsGroup agent={agent} options={options} /> : null}
     <ListGroup title={t('project')}>
-      <ListRow leading={<Folder size={20} color={theme.textMuted} />} title={repos[0] ? folderName(repos[0]) : t('projects')}
+      <ListRow accessibilityLabel={t('project')} leading={<Folder size={20} color={theme.textMuted} />} title={repos[0] ? folderName(repos[0]) : t('projects')}
         subtitle={lockProjects ? t('taskEditLocked') : repos.length > 1 ? repos.slice(1).map(folderName).join(' · ') : repos[0] ?? null}
         onPress={!lockProjects && projects !== null ? () => setPicking('projects') : undefined} />
     </ListGroup>
     {enhanced ? <ListGroup title={t('dependencies')}>
-      <ListRow title={dependsOn.length ? dependsOn.map((id) => tasks[id]?.title ?? id.slice(0, 8)).join(' · ') : t('noDependencies')}
+      <ListRow accessibilityLabel={t('dependencies')} title={dependsOn.length ? dependsOn.map((id) => tasks[id]?.title ?? id.slice(0, 8)).join(' · ') : t('noDependencies')}
         onPress={() => setPicking('dependencies')} />
       {(!task || task.status === 'pending' || autoRun) && !task?.squadId ? <ListRow title={t('autoRun')} subtitle={t('autoRunHint')} subtitleLines={2}
         trailing={<Switch accessibilityLabel={t('autoRun')} value={autoRun} disabled={!canArm && !autoRun}

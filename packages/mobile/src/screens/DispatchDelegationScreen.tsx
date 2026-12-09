@@ -127,7 +127,7 @@ function DispatchForm({ conversation, initial }: { conversation: Conversation; i
     disabled: busy || each.quota.state === 'exhausted' }))
   return <>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
-      {tabs.map((each) => <Pressable key={each} accessibilityRole="tab" accessibilityState={{ selected: tab === each, disabled: busy }} disabled={busy}
+      {tabs.map((each) => <Pressable key={each} accessibilityRole="tab" accessibilityLabel={t(TAB_LABEL[each])} accessibilityState={{ selected: tab === each, disabled: busy }} disabled={busy}
         onPress={() => setTab(each)} style={[styles.tab, { backgroundColor: tab === each ? theme.accentSoft : theme.raised }]}>
         <Text style={[type.caption, { color: tab === each ? theme.accent : theme.textMuted }]}>{t(TAB_LABEL[each])}</Text>
       </Pressable>)}

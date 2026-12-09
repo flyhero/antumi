@@ -39,7 +39,7 @@ export function ChoiceList({ title, choices, current, onPick, detailLines = 1 }:
       {title ? <Text style={[type.caption, styles.groupTitle, { color: theme.textMuted }]}>{title}</Text> : null}
       <View style={[styles.card, { backgroundColor: theme.raised }]}>
         {choices.map(({ value, label, detail, disabled }, index) => (
-          <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: checked(value), disabled }} disabled={disabled}
+          <Pressable key={value} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: checked(value), disabled }} disabled={disabled}
             onPress={() => { tap(); onPick(value) }} style={[styles.row, index > 0 && { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
             <View style={styles.flex}>
               <Text style={[type.secondary, { color: disabled ? theme.textMuted : theme.text, fontWeight: checked(value) ? '600' : '400' }]}>{label}</Text>

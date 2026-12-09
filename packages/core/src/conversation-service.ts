@@ -533,20 +533,28 @@ export class ConversationService {
       // would take down the gateway of one that moved on.
       const agents = new Set<AgentKind>(this.store.stages(conversation.id).map((stage) => stage.agent))
       if (conversation.modelProvider === providerId) agents.add(conversation.agent)
-      for (const agent of agents) {
+      const affected = [...agents].flatMap((agent) => {
         const stage = this.store.latestStage(conversation.id, agent)
         const ranOn = stage?.route?.providerId === providerId
         const runsOn = conversation.modelProvider === providerId && conversation.agent === agent
-        if (!ranOn && !runsOn) continue
-        // A live ACP process reconnects and starts a gateway from its own environment, which still
-        // holds the key just rotated away; a gateway stopped under it would only come back on that
-        // key. The conversation goes first, and its gateway only once the process is confirmed gone.
+        return ranOn || runsOn ? [{ agent, stage, runsOn }] : []
+      })
+      if (affected.length === 0) continue
+      // A live ACP process reconnects and starts a gateway from its own environment, which still
+      // holds the key just rotated away; a gateway stopped under it would only come back on that
+      // key. The conversation goes first, and its gateway only once the process is confirmed gone.
+      // An older stage that ran on this provider left a gateway behind, but stopping the conversation
+      // would take down the route it has moved to: only a live route on this provider has a process
+      // to stop before its gateway.
+      if (affected.some(({ runsOn }) => runsOn)) {
         try {
           await this.stop(conversation.id)
         } catch (error) {
           console.error(`[antumi-core] stopping conversation ${conversation.id} for a key rotation failed:`, error instanceof Error ? error.message : error)
           continue
         }
+      }
+      for (const { agent, stage } of affected) {
         await this.releaseLaunchHome(agent, conversation.id, stage, 'credentials')
       }
     }

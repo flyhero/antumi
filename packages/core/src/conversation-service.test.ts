@@ -5147,6 +5147,8 @@ describe('ConversationService', () => {
         expect(service.get(chat.id).modelProvider).toBe(a.id)
         expect(daemon.spawns).toHaveLength(before)
         expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id }), 'route')
+        // A refused switch picks nothing: the conversation goes on running on the provider it stayed on.
+        expect(store.chatOptions(chat.id).providerExplicit ?? false).toBe(false)
 
         // Its CLI is answered the way Hermes answers an ACP client: the handshake, then the session.
         const order: string[] = []
@@ -5227,6 +5229,104 @@ describe('ConversationService', () => {
           expect.objectContaining({ conversationId: chat.id, stageId: store.latestStage(chat.id, 'hermes')!.id }),
           'credentials'
         )
+      })
+
+      it('does not stop a conversation a key rotation would have taken down with it', async () => {
+        const rotated = await keyed()
+        const onHost = (name: string, port: string, apiKey: string, id: string | null = null) => gateway({
+          id, name, agents: ['hermes', 'zcode'], apiKey,
+          anthropic: { baseUrl: `http://127.0.0.1:${port}`, auth: 'auth_token', env: {} }
+        })
+        const a = await rotated.save(onHost('Gateway A', '4001', 'sk-a'))
+        const b = await rotated.save(onHost('Gateway B', '4002', 'sk-b'))
+        // The conversation opened on A under Hermes, and has since been handed off: the stage on A keeps that
+        // provider on record, while ZCode is what runs here now, on B.
+        const chat = await on(a)
+        store.update(chat.id, { agent: 'zcode' })
+        store.startStage(chat.id, 'zcode', null, 1, undefined, false, providerRoute(b, providerEndpoint(b, 'zcode')!))
+        store.setModelProvider(chat.id, b.id)
+        const stop = vi.spyOn(service, 'stop')
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
+
+        // Rotating A's key has to leave the conversation running on B alone: the stage on A is a stage a switch
+        // away left behind, and the gateway the conversation would reopen on runs on B's key.
+        await rotated.save(onHost('Gateway A', '4001', 'sk-a2', a.id))
+
+        expect(stop).not.toHaveBeenCalled()
+        expect(cleanup).toHaveBeenCalledWith(
+          expect.objectContaining({ conversationId: chat.id, stageId: store.latestStage(chat.id, 'hermes')!.id }),
+          'credentials'
+        )
+        expect(cleanup).toHaveBeenCalledTimes(1)
+        // Only the stage on A's key is released, and the conversation on B keeps running on its own key.
+        expect(service.get(chat.id)).toMatchObject({ agent: 'zcode', modelProvider: b.id })
+        expect(store.latestStage(chat.id, 'zcode')?.route?.providerId).toBe(b.id)
+      })
+
+      it('leaves the gateway alone when the conversation cannot be stopped', async () => {
+        const rotated = await keyed()
+        const saved = await rotated.save(gateway({ agents: ['hermes'] }))
+        const chat = await on(saved)
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
+        vi.spyOn(service, 'stop')
+          .mockRejectedValue(new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试'))
+
+        await expect(rotated.save(gateway({ id: saved.id, name: 'Gateway', agents: ['hermes'], apiKey: 'sk-rotated' }))).resolves.toBeDefined()
+
+        // Nothing the gateway holds goes down before the process on the old key is confirmed gone: a gateway
+        // left running on that key is left alone rather than restarted under it.
+        expect(cleanup).not.toHaveBeenCalled()
+      })
+
+      it('stops the live ACP before the gateway when the provider changes', async () => {
+        const onHost = (name: string, port: string, apiKey: string) => gateway({
+          name, agents: ['hermes'], apiKey,
+          anthropic: { baseUrl: `http://127.0.0.1:${port}`, auth: 'auth_token', env: {} }
+        })
+        const a = await providers.save(onHost('Gateway A', '4001', 'sk-a'))
+        const b = await providers.save(onHost('Gateway B', '4002', 'sk-b'))
+        // Its CLI is answered the way Hermes answers an ACP client: the handshake, then the session.
+        const order: string[] = []
+        const request = daemon.request
+        vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+          if (method === 'kill') order.push('stop')
+          if (method.startsWith('spawn')) order.push('spawn')
+          const result = await request(method, params)
+          const write = method === 'write' ? daemon.writes.at(-1) : undefined
+          if (!write?.frame || typeof write.frame !== 'object') return result
+          const id = Reflect.get(write.frame, 'id')
+          const call = Reflect.get(write.frame, 'method')
+          if (call === 'initialize') {
+            daemon.emit(write.sessionId, { id, result: { protocolVersion: 1, authMethods: [], agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } })
+          }
+          if (call === 'authenticate' || call === 'session/set_mode' || call === 'session/set_config_option') daemon.emit(write.sessionId, { id, result: {} })
+          if (call === 'session/new' || call === 'session/load' || call === 'session/resume') {
+            daemon.emit(write.sessionId, { id, result: { sessionId: 'thread', modes: { currentModeId: 'default', availableModes: ['default', 'accept_edits', 'dont_ask'].map((each) => ({ id: each, name: each })) } } })
+          }
+          if (call === 'session/prompt') daemon.emit(write.sessionId, { id, result: { stopReason: 'end_turn' } })
+          return result
+        })
+        vi.spyOn(hermes.launch!, 'prepare').mockImplementation(async (_stage, _mcp, launch) => ({
+          command: 'hermes', args: ['acp'], ...(launch.provider ? { env: hermesProviderEnv(launch.provider) } : {})
+        }))
+        vi.spyOn(hermes.launch!, 'cleanup').mockImplementation(async () => { order.push('cleanup'); return true })
+        const chat = await service.create('hermes', [root], true, { permissionMode: 'auto', modelProvider: a.id })
+        const oldSessionId = service.get(chat.id).sessionId
+        expect(oldSessionId).not.toBeNull()
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: 'sk-a' })
+        order.length = 0
+
+        await service.setModelProvider(chat.id, b.id)
+
+        // A process still running on the old key would reconnect and start its gateway again from an environment
+        // that still holds it, so the process goes before the gateway, and the gateway before the new route.
+        expect(order).toEqual(['stop', 'cleanup', 'spawn'])
+        expect(daemon.killed.some((each) => each.sessionId === oldSessionId)).toBe(true)
+        const moved = service.get(chat.id)
+        expect(moved).toMatchObject({ modelProvider: b.id })
+        expect(moved.sessionId).not.toBe(oldSessionId)
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: 'sk-b' })
+        expect(lastSpawn().env?.ANTHROPIC_BASE_URL).toContain('4002')
       })
 
       it('reopens on the key just saved, not on one the old gateway still held', async () => {

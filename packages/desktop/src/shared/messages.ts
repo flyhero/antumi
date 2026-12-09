@@ -14549,15 +14549,36 @@ export const MESSAGES = {
     "zh": "将新增 {create} 项、更新 {update} 项，另有 {conflict} 项冲突。",
     "en": "{create} to add, {update} to update, {conflict} in conflict."
   },
+  "ConfigTransfer.previewSkip": {
+    "zh": "另有 {skip} 项会跳过（聊天命令未填写提示词）。",
+    "en": "{skip} more will be skipped (chat commands with no prompt)."
+  },
   "ConfigTransfer.noItems": { "zh": "文件里没有可导入的条目。", "en": "The file has nothing to import." },
   "ConfigTransfer.actionCreate": { "zh": "新增", "en": "Add" },
   "ConfigTransfer.actionUpdate": { "zh": "更新", "en": "Update" },
   "ConfigTransfer.actionConflict": { "zh": "冲突", "en": "Conflict" },
+  "ConfigTransfer.actionSkip": { "zh": "将跳过", "en": "Will skip" },
+  "ConfigTransfer.commandPromptLabel": {
+    "zh": "提示词（只保存在这台电脑上；留空则跳过这条命令）",
+    "en": "Prompt (kept on this computer only; leave empty to skip this command)"
+  },
+  "ConfigTransfer.commandPromptPlaceholder": {
+    "zh": "输入 /命令 要发送的提示词",
+    "en": "Enter the prompt this command sends"
+  },
+  "ConfigTransfer.commandPromptSkip": {
+    "zh": "还没有填写提示词，确认导入时这条命令会跳过。",
+    "en": "No prompt yet; this command will be skipped when you confirm."
+  },
+  "ConfigTransfer.skipConflictKept": { "zh": "保留了本机条目", "en": "Kept this computer's entry" },
+  "ConfigTransfer.skipNeedsCompletion": { "zh": "缺少需要在本机补全的内容", "en": "Needs information filled in here" },
+  "ConfigTransfer.skipPathMissing": { "zh": "路径无法使用", "en": "Path unusable" },
+  "ConfigTransfer.skipOther": { "zh": "已跳过", "en": "Skipped" },
   "ConfigTransfer.keepLocal": { "zh": "保留本机", "en": "Keep this computer's" },
   "ConfigTransfer.overwrite": { "zh": "导入覆盖", "en": "Overwrite with import" },
   "ConfigTransfer.pathsTitle": {
-    "zh": "这些路径在这台电脑上可能不同，可重新选择；留空则去掉或改为默认位置。",
-    "en": "These paths may differ on this computer. Choose them again, or leave a field empty to drop it or use the default."
+    "zh": "这些路径在这台电脑上可能不同，可重新选择；留空时按每项下面的说明处理。",
+    "en": "These paths may differ on this computer. Choose them again, or leave a field empty and the note under it says what happens."
   },
   "ConfigTransfer.pathExists": { "zh": "已在本机找到", "en": "Found here" },
   "ConfigTransfer.pathMissing": { "zh": "本机没有这个路径", "en": "Not found here" },

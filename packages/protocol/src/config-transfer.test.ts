@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { CONFIG_TRANSFER_SCHEMA_VERSION, CORE_FEATURES, ConfigTransferBundle, ConfigTransferImportRequest, ConfigTransferPreview } from './index'
 
 const empty = { schemaVersion: 1, kind: 'antumi-config', createdAt: 1 }
+const command = (sourceId: string, name: string, projectPath: string | null = null) => ({ sourceId, fields: { name, projectPath } })
+const agent = (sourceId: string, name: string) => ({ sourceId, fields: { name, agent: 'claude' } })
 
 describe('config transfer protocol', () => {
   it('keeps the schema version and refuses a file from another shape', () => {
@@ -15,7 +18,27 @@ describe('config transfer protocol', () => {
     const preview = ConfigTransferPreview.parse({ token: 't', schemaVersion: 1, createdAt: 1, items: [], paths: [], notes: [] })
     expect(preview.token).toBe('t')
     const request = ConfigTransferImportRequest.parse({ token: preview.token })
-    expect(request).toMatchObject({ token: 't', conflicts: [], pathMappings: [] })
+    expect(request).toMatchObject({ token: 't', conflicts: [], pathMappings: [], completions: [] })
+  })
+
+  it('refuses two entries a home would match as one target', () => {
+    const id = randomUUID()
+    // The same source id twice: a repeated import could update one and skip the other.
+    expect(ConfigTransferBundle.safeParse({ ...empty, agents: [agent(id, 'Reviewer'), agent(id, 'Dev')] }).success).toBe(false)
+    // The same name twice, compared as the stores compare names.
+    expect(ConfigTransferBundle.safeParse({ ...empty, agents: [agent(randomUUID(), 'Reviewer'), agent(randomUUID(), ' reviewer ')] }).success).toBe(false)
+    // A command's project is part of its identity: the same name in two projects is two commands.
+    expect(ConfigTransferBundle.safeParse({ ...empty, chatCommands: [command(randomUUID(), 'review', '/a'), command(randomUUID(), 'review', '/b')] }).success).toBe(true)
+    // The same name in one project is one command, however many entries the file holds.
+    expect(ConfigTransferBundle.safeParse({ ...empty, chatCommands: [command(randomUUID(), 'review', '/a'), command(randomUUID(), 'Review', '/a')] }).success).toBe(false)
+  })
+
+  it('keeps a prompt typed for an import out of the file’s own fields', () => {
+    const parsed = ConfigTransferImportRequest.parse({ token: 't', completions: [{ sourceId: 's', prompt: '  Review $ARGUMENTS  ' }] })
+    expect(parsed.completions).toEqual([{ sourceId: 's', prompt: 'Review $ARGUMENTS' }])
+    // A blank prompt is not a completion, and no command field can carry one.
+    expect(ConfigTransferImportRequest.safeParse({ token: 't', completions: [{ sourceId: 's', prompt: '   ' }] }).success).toBe(false)
+    expect(ConfigTransferBundle.safeParse({ ...empty, chatCommands: [command(randomUUID(), 'review')] }).success).toBe(true)
   })
 
   it('is a feature and an RPC a client can find', () => {

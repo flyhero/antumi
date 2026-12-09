@@ -8,6 +8,7 @@ import {
   AgentProfile,
   AgentProfileFields,
   ChatCommandFields,
+  ConfigTransferBundle,
   DiscussionPreset,
   DiscussionPresetFields,
   SavedChatCommand,
@@ -721,5 +722,289 @@ describe('config transfer', () => {
     const result = await target.service.import({ token: preview.token })
     expect(JSON.stringify(result)).not.toContain(INERT)
     expect(target.providers.list()[0]?.anthropic?.baseUrl).toBe('https://api.deepseek.com/anthropic')
+  })
+
+  it('asks for a new chat command’s prompt here, skips it blank, and keeps the typed one on a later import', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    targetPaths(target)
+    const preview = target.service.preview(content)
+    const item = preview.items.find((each) => each.category === 'chatCommands')
+    if (!item) throw new Error('command missing from the preview')
+    expect(item).toMatchObject({ action: 'create', needsPrompt: true })
+    // The source prompt never travels, and neither does a prompt typed after the preview.
+    expect(JSON.stringify(preview)).not.toContain('Review $ARGUMENTS')
+    const pathMappings = [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
+
+    const blank = await target.service.import({
+      token: preview.token,
+      pathMappings,
+      // A completion naming another source cannot attach here; a blank one is no prompt at all.
+      completions: [{ sourceId: randomUUID(), prompt: 'Elsewhere' }, { sourceId: item.sourceId, prompt: '   ' }]
+    })
+    expect(blank.skipped).toContainEqual(expect.objectContaining({ category: 'chatCommands', sourceId: item.sourceId, reason: 'needs-completion' }))
+    expect(target.commands).toHaveLength(0)
+
+    const typed = 'Review the working tree on this computer'
+    const filledPreview = target.service.preview(content)
+    const filled = await target.service.import({
+      token: filledPreview.token,
+      pathMappings,
+      completions: [{ sourceId: item.sourceId, prompt: typed }]
+    })
+    expect(filled.failed).toEqual([])
+    expect(target.commands).toHaveLength(1)
+    expect(target.commands[0]).toMatchObject({ name: 'review', prompt: typed, projectPath: '/target/project' })
+
+    // The same file again finds this command here and updates it; the typed prompt stands.
+    const again = target.service.preview(content)
+    expect(again.items.find((each) => each.category === 'chatCommands')).toMatchObject({ action: 'update', needsPrompt: false })
+    const second = await target.service.import({
+      token: again.token,
+      pathMappings,
+      completions: [{ sourceId: item.sourceId, prompt: 'Something else entirely' }]
+    })
+    expect(second.imported).toContainEqual(expect.objectContaining({ category: 'chatCommands', action: 'updated' }))
+    expect(target.commands).toHaveLength(1)
+    expect(target.commands[0]?.prompt).toBe(typed)
+  })
+
+  it('refuses repeated entries without writing anything or echoing a value from the file', async () => {
+    const source = harness()
+    await seedSource(source)
+    const provider = (name: string, key: string) => source.providers.save({
+      id: null, name, preset: 'custom', apiKey: key, agents: ['claude'],
+      anthropic: { baseUrl: 'https://same.example', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    // Two local providers of one name are allowed; a file can hold only one, so the export keeps
+    // the first and says how many it left behind.
+    await provider('Same', 'sk-first-key-12345678')
+    await provider('same', 'sk-second-key-12345678')
+    // A command's project is part of its identity: the same name in two projects both travel.
+    source.commandStore.save({ name: 'twin', description: '', prompt: 'One', projectPath: '/one' })
+    source.commandStore.save({ name: 'twin', description: '', prompt: 'Two', projectPath: '/two' })
+    const bundle = source.service.export()
+    expect(bundle.modelProviders.filter((entry) => entry.name.toLowerCase() === 'same')).toHaveLength(1)
+    expect(bundle.chatCommands.filter((entry) => entry.fields.name === 'twin')).toHaveLength(2)
+    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'unsupported', message: expect.stringContaining('同名') })]))
+    const content = JSON.stringify(bundle)
+    // Its own export always comes back in, or a home would write a file it cannot preview.
+    expect(ConfigTransferBundle.safeParse(JSON.parse(content)).success).toBe(true)
+
+    const target = harness()
+    const rejection = (text: string): Error => {
+      try { target.service.preview(text) } catch (error) { return error as Error }
+      throw new Error('the file was accepted')
+    }
+    const repeated = JSON.parse(content)
+    repeated.chatCommands = [repeated.chatCommands[0], { ...repeated.chatCommands[0] }]
+    expect(rejection(JSON.stringify(repeated))).toMatchObject({ reason: 'config-transfer-duplicate' })
+
+    const secretId = 'sk-live-abcdefghijklmnop1234'
+    const repeatedSecret = JSON.parse(content)
+    repeatedSecret.agents = [
+      { sourceId: randomUUID(), fields: { ...repeatedSecret.agents[0].fields, name: secretId } },
+      { sourceId: randomUUID(), fields: { ...repeatedSecret.agents[0].fields, name: secretId } }
+    ]
+    const nameError = rejection(JSON.stringify(repeatedSecret))
+    expect(nameError).toMatchObject({ reason: 'config-transfer-duplicate' })
+    expect(JSON.stringify({ message: nameError.message, reason: (nameError as { reason?: string }).reason })).not.toContain(secretId)
+
+    // A schema failure is reported by category only, never by the value that failed it.
+    const broken = JSON.parse(content)
+    broken.agents[0].sourceId = secretId
+    const schemaError = rejection(JSON.stringify(broken))
+    expect(schemaError).toMatchObject({ reason: 'config-transfer-invalid' })
+    expect(JSON.stringify({ message: schemaError.message, reason: (schemaError as { reason?: string }).reason })).not.toContain(secretId)
+
+    // Nothing was written while every one of these files was refused.
+    expect(target.profiles.list()).toEqual([])
+    expect(target.squads).toEqual([])
+    expect(target.presets).toEqual([])
+    expect(target.commands).toEqual([])
+    expect(target.providers.list()).toEqual([])
+    expect(target.mcp.list()).toEqual([])
+  })
+
+  it('keeps each group-chat member’s role with its identity as members move, join or leave', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    const first = target.service.preview(content)
+    await target.service.import({ token: first.token })
+    const initial = target.presets[0]
+    if (!initial) throw new Error('preset missing after the first import')
+    const presetId = initial.id
+    const rolesOf = () => Object.fromEntries((target.presets.find((preset) => preset.id === presetId)?.members ?? []).map((member) => [member.name, member.role]))
+    const namesOf = () => target.presets.find((preset) => preset.id === presetId)?.members.map((member) => member.name)
+    const saveRoles = (roles: Record<string, string>) => {
+      const current = target.presets.find((preset) => preset.id === presetId)
+      if (!current) throw new Error('preset missing')
+      target.presetService.save({
+        ...current, description: 'Local text', requirements: 'Local requirements',
+        members: current.members.map((member) => ({ ...member, role: roles[member.name] ?? '' }))
+      }, presetId)
+    }
+    const importSource = async () => {
+      const preview = target.service.preview(JSON.stringify(source.service.export()))
+      return target.service.import({ token: preview.token })
+    }
+    saveRoles({ Lead: 'Lead role', Developer: 'Dev role' })
+
+    // Reordered: roles follow the members, not their places.
+    let preset = source.presets[0]
+    if (!preset) throw new Error('source preset missing')
+    source.presetService.save({ ...preset, members: [...preset.members].reverse() }, preset.id)
+    await importSource()
+    expect(namesOf()).toEqual(['Developer', 'Lead'])
+    expect(rolesOf()).toEqual({ Lead: 'Lead role', Developer: 'Dev role' })
+
+    // A member joins with no role here; the others keep theirs.
+    const writer = source.profiles.save({ name: 'Writer', agent: 'claude', capability: 'develop' })
+    preset = source.presets[0]
+    if (!preset) throw new Error('source preset missing')
+    source.presetService.save({ ...preset, members: [...preset.members, { profileId: writer.id, agent: 'claude', name: 'Writer', role: '' }] }, preset.id)
+    const joined = await importSource()
+    expect(rolesOf()).toEqual({ Lead: 'Lead role', Developer: 'Dev role', Writer: '' })
+    expect(joined.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('角色') })]))
+    saveRoles({ Lead: 'Lead role', Developer: 'Dev role', Writer: 'Writer role' })
+
+    // One leaves: the survivors keep their roles.
+    preset = source.presets[0]
+    if (!preset) throw new Error('source preset missing')
+    source.presetService.save({ ...preset, members: preset.members.filter((member) => member.name !== 'Developer') }, preset.id)
+    await importSource()
+    expect(namesOf()).toEqual(['Lead', 'Writer'])
+    expect(rolesOf()).toEqual({ Lead: 'Lead role', Writer: 'Writer role' })
+  })
+
+  it('leaves a role empty when an existing member cannot be told apart', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    const first = target.service.preview(content)
+    await target.service.import({ token: first.token })
+    const preset = target.presets[0]
+    if (!preset) throw new Error('preset missing after the first import')
+    // Two members here share the name the file's member has: neither is the one it means.
+    target.presetService.save({
+      ...preset,
+      members: [
+        { agent: 'claude', name: 'Twin', role: 'First role' },
+        { agent: 'claude', name: 'Twin', role: 'Second role' }
+      ]
+    }, preset.id)
+    const sourcePreset = source.presets[0]
+    if (!sourcePreset) throw new Error('source preset missing')
+    source.presetService.save({
+      ...sourcePreset,
+      members: [
+        { agent: 'claude', name: 'Twin', role: '' },
+        { agent: 'claude', name: 'Solo', role: '' }
+      ]
+    }, sourcePreset.id)
+    const preview = target.service.preview(JSON.stringify(source.service.export()))
+    const result = await target.service.import({ token: preview.token })
+    const saved = target.presets.find((entry) => entry.id === preset.id)
+    expect(saved?.members.map((member) => member.role)).toEqual(['', ''])
+    expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('角色') })]))
+  })
+
+  it('keeps a credential-looking display name out of the file and every diagnostic', async () => {
+    const source = harness()
+    const names = {
+      agent: 'ghp_abcdefghijklmnop1234',
+      provider: 'Bearer abcdefghijklmnop',
+      group: 'api_key=Ea7Rt0pLmW4xYb2N',
+      mcp: 'sk-abcdefghijklmnop1234',
+      command: 'sk-abcdefghijklmnop1234'
+    }
+    const group = source.profiles.saveGroup(names.group)
+    source.profiles.save({ name: 'Grouped', agent: 'claude' }, undefined, group.id)
+    source.profiles.save({ name: names.agent, agent: 'claude' })
+    await source.providers.save({
+      id: null, name: names.provider, preset: 'custom', apiKey: 'sk-safe-key-12345678', agents: ['claude'],
+      anthropic: { baseUrl: 'https://named.example', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    await source.mcp.save({
+      name: names.mcp, previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: [], cwd: null, env: [] }
+    })
+    source.commandStore.save({ name: names.command, description: '', prompt: 'safe', projectPath: null })
+    const lead = source.profiles.save({ name: 'Lead', agent: 'claude', capability: 'readOnly' })
+    const dev = source.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop' })
+    await source.team.create({
+      name: 'Team', description: '', instructions: '', leaderId: LEAD,
+      members: [
+        { id: LEAD, profileId: lead.id, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '' },
+        { id: DEV, profileId: dev.id, name: names.agent, agent: 'claude', capability: 'develop', role: '' }
+      ]
+    })
+    source.presetService.save({
+      name: 'Preset', description: '', chair: 0,
+      members: [
+        { profileId: lead.id, agent: 'claude', name: 'Lead' },
+        { profileId: dev.id, agent: 'claude', name: names.provider }
+      ]
+    })
+
+    const bundle = source.service.export()
+    const content = JSON.stringify(bundle)
+    for (const name of Object.values(names)) expect(content).not.toContain(name)
+    expect(JSON.stringify(bundle.notes)).not.toContain(names.agent)
+    expect(JSON.stringify(bundle.notes)).not.toContain(names.provider)
+    expect(bundle.agents.map((entry) => entry.fields.name)).toEqual(['Grouped', 'Lead', 'Dev'])
+    expect(bundle.squads).toEqual([])
+    expect(bundle.discussionPresets).toEqual([])
+    expect(bundle.chatCommands).toEqual([])
+    expect(bundle.modelProviders).toEqual([])
+    expect(bundle.mcpServers).toEqual([])
+    expect(bundle.notes.filter((note) => note.code === 'secret-excluded').length).toBeGreaterThanOrEqual(5)
+
+    // A hand-edited file is treated the same way on the way in.
+    const clean = harness()
+    const { content: cleanContent } = await seedSource(clean)
+    const raw = JSON.parse(cleanContent)
+    raw.agents[0].fields.name = names.agent
+    const target = harness()
+    const preview = target.service.preview(JSON.stringify(raw))
+    expect(JSON.stringify(preview)).not.toContain(names.agent)
+    expect(preview.items.some((item) => item.name === names.agent)).toBe(false)
+    const result = await target.service.import({ token: preview.token })
+    expect(JSON.stringify(result)).not.toContain(names.agent)
+    expect(target.profiles.list().some((profile) => profile.name === names.agent)).toBe(false)
+  })
+
+  it('says what an empty path does and never widens a command to every conversation', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    targetPaths(target)
+    const preview = target.service.preview(content)
+    const commandPath = preview.paths.find((path) => path.category === 'chatCommands')
+    expect(commandPath?.blankEffect).toContain('跳过')
+    const agentPath = preview.paths.find((path) => path.category === 'agents')
+    expect(agentPath?.blankEffect).toContain('已有')
+    const mcpPath = preview.paths.find((path) => path.category === 'mcpServers')
+    expect(mcpPath?.blankEffect).toContain('停用')
+
+    // Only the MCP's folder is mapped: the command's is not, so the command is skipped rather than
+    // becoming one for every conversation.
+    const item = preview.items.find((entry) => entry.category === 'chatCommands')
+    if (!item) throw new Error('command missing from the preview')
+    const result = await target.service.import({
+      token: preview.token,
+      pathMappings: [{ from: '/source/mcp', to: '/target/mcp' }]
+    })
+    expect(result.skipped).toContainEqual(expect.objectContaining({ category: 'chatCommands', sourceId: item.sourceId, reason: 'path-missing' }))
+    expect(target.commands).toEqual([])
+    // A missing agent folder is dropped with a note, and the new agent still is not created with
+    // the source machine's path; the MCP waits disabled on the folder that was mapped.
+    expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'path-missing' })]))
+    expect(target.profiles.list().find((profile) => profile.name === 'Reviewer')?.projectPaths).toEqual([])
+    expect(target.mcp.list()[0]).toMatchObject({ name: 'github', enabled: false, transport: { type: 'stdio', cwd: '/target/mcp' } })
   })
 })

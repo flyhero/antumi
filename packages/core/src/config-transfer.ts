@@ -14,6 +14,8 @@ import {
   CONFIG_TRANSFER_MAX_BYTES,
   CONFIG_TRANSFER_SCHEMA_VERSION,
   DEFAULT_DISCUSSION_REQUIREMENTS,
+  configTransferCommandKey,
+  configTransferNameKey,
   DiscussionPresetFields,
   MODEL_PROVIDER_PRESETS,
   PROVIDER_CLAUDE_ENV,
@@ -84,6 +86,11 @@ const PROVIDER_ENV_VALUE: Readonly<Record<(typeof PROVIDER_CLAUDE_ENV)[number], 
 function looksSecret(value: string): boolean {
   return SECRET_TEXT.some((pattern) => pattern.test(value))
 }
+
+// A display name is kept as it is unless it plainly carries a credential: the name is what a person
+// recognizes an entry by, so the default is to keep it. This is a heuristic with a known boundary,
+// not a promise that every string is classified: an unrecognized secret can still look like a name.
+const safeName = (name: string): boolean => !looksSecret(name)
 
 type TransportProblem = 'secret' | 'unsafe' | null
 
@@ -183,8 +190,24 @@ const ImportFile = z.object({ version: z.literal(1), entries: z.record(z.string(
 type Entry = z.infer<typeof Entry>
 
 const entryKey = (category: string, sourceId: string) => `${category}:${sourceId}`
-const sameName = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase()
+const sameName = (left: string, right: string) => configTransferNameKey(left) === configTransferNameKey(right)
 const detail = (text: string) => text.length > 480 ? `${text.slice(0, 477)}…` : text
+
+// A bundle holds at most one entry per name a receiving home would match as one target. Two local
+// entries may share a name (the provider and team stores have no such rule), so an export keeps the
+// first and says how many it left behind rather than writing a file it could not import.
+function uniqueBy<T>(items: readonly T[], keyOf: (item: T) => string): { kept: T[]; dropped: number } {
+  const seen = new Set<string>()
+  const kept: T[] = []
+  let dropped = 0
+  for (const item of items) {
+    const key = keyOf(item)
+    if (seen.has(key)) { dropped += 1; continue }
+    seen.add(key)
+    kept.push(item)
+  }
+  return { kept, dropped }
+}
 
 // Which source entry became which target one, kept across imports so a second import of the same
 // file updates what the first brought in instead of making a copy.
@@ -229,7 +252,9 @@ export type ConfigTransferDeps = {
 type Match<T> = { action: ConfigTransferAction; target: T | null }
 type Pending = { at: number; bundle: Bundle; notes: ConfigTransferNote[]; signature: string }
 
-const failure = (error: unknown) => error instanceof Rejection ? error.message : error instanceof Error ? error.message : String(error)
+// A store's message may quote a value from the file. Failures are reported by their stable reason
+// only, so a diagnostic cannot repeat a name or a secret the file carried.
+const failure = (error: unknown) => error instanceof Rejection ? error.reason : 'unexpected'
 
 // Carries settings between two Antumi homes. Export projects only safe fields; preview parses and
 // compares without running anything; import keeps the target's credentials and rewrites ids so one
@@ -274,16 +299,48 @@ export class ConfigTransferService {
     const wanted = new Set(categories ?? ['agents', 'squads', 'discussionPresets', 'chatCommands', 'modelProviders', 'mcpServers'])
     const notes: ConfigTransferNote[] = []
     const groups = new Map(this.deps.profiles.groups().map((group) => [group.id, group.name]))
-    const agents = wanted.has('agents') ? this.deps.profiles.list().filter((profile) => profile.archivedAt === null).map((profile): ConfigTransferAgent => {
+    // Notes speak of a count and a category, never of a name that was just judged unsafe.
+    const namesExcluded = (count: number, label: string) => {
+      if (count > 0) notes.push({ code: 'secret-excluded', message: `有 ${count} 个${label}的名称疑似包含凭据，未写入导出文件。` })
+    }
+    const duplicatesSkipped = (count: number, label: string) => {
+      if (count > 0) notes.push({ code: 'unsupported', message: `有 ${count} 个${label}与本机另一个同名，只导出了其中一个；请先改名后再迁移其余。` })
+    }
+    const agentCandidates = wanted.has('agents') ? this.deps.profiles.list().filter((profile) => profile.archivedAt === null) : []
+    const namedAgents = agentCandidates.filter((profile) => safeName(profile.name))
+    namesExcluded(agentCandidates.length - namedAgents.length, '智能体')
+    const distinctAgents = uniqueBy(namedAgents, (profile) => configTransferNameKey(profile.name))
+    duplicatesSkipped(distinctAgents.dropped, '智能体')
+    const agents = distinctAgents.kept.map((profile): ConfigTransferAgent => {
       const groupName = profile.groupId ? groups.get(profile.groupId) ?? null : null
       const safeGroup = groupName && looksSecret(groupName) ? null : groupName
       if (groupName && !safeGroup) notes.push({ code: 'secret-excluded', message: `智能体「${profile.name}」的分组名疑似包含凭据，未写入导出文件。` })
       return { sourceId: profile.id, groupName: safeGroup, fields: safeAgentFields(profile, notes) }
-    }) : []
-    const squads = wanted.has('squads') ? this.deps.squads.list().filter((squad) => squad.archivedAt === null).map((squad): ConfigTransferSquad => ({ sourceId: squad.id, fields: safeSquadFields(squad, notes) })) : []
-    const discussionPresets = wanted.has('discussionPresets') ? this.deps.presets.list().map((preset): ConfigTransferDiscussionPreset => ({ sourceId: preset.id, fields: safePresetFields(preset, notes) })) : []
-    const chatCommands = wanted.has('chatCommands') ? this.deps.chatCommands.list().map((command): ConfigTransferChatCommand => ({ sourceId: command.id, fields: safeCommandFields(command, notes) })) : []
-    const modelProviders = wanted.has('modelProviders') ? this.deps.providers.list().map((provider): ConfigTransferModelProvider => {
+    })
+    const squadCandidates = wanted.has('squads') ? this.deps.squads.list().filter((squad) => squad.archivedAt === null) : []
+    const namedSquads = squadCandidates.filter((squad) => safeName(squad.name) && squad.members.every((member) => safeName(member.name)))
+    namesExcluded(squadCandidates.length - namedSquads.length, '团队')
+    const distinctSquads = uniqueBy(namedSquads, (squad) => configTransferNameKey(squad.name))
+    duplicatesSkipped(distinctSquads.dropped, '团队')
+    const squads = distinctSquads.kept.map((squad): ConfigTransferSquad => ({ sourceId: squad.id, fields: safeSquadFields(squad, notes) }))
+    const presetCandidates = wanted.has('discussionPresets') ? this.deps.presets.list() : []
+    const namedPresets = presetCandidates.filter((preset) => safeName(preset.name) && preset.members.every((member) => safeName(member.name)))
+    namesExcluded(presetCandidates.length - namedPresets.length, '群聊配置')
+    const distinctPresets = uniqueBy(namedPresets, (preset) => configTransferNameKey(preset.name))
+    duplicatesSkipped(distinctPresets.dropped, '群聊配置')
+    const discussionPresets = distinctPresets.kept.map((preset): ConfigTransferDiscussionPreset => ({ sourceId: preset.id, fields: safePresetFields(preset, notes) }))
+    const commandCandidates = wanted.has('chatCommands') ? this.deps.chatCommands.list() : []
+    const namedCommands = commandCandidates.filter((command) => safeName(command.name))
+    namesExcluded(commandCandidates.length - namedCommands.length, '聊天命令')
+    const distinctCommands = uniqueBy(namedCommands, (command) => configTransferCommandKey(command.name, command.projectPath))
+    duplicatesSkipped(distinctCommands.dropped, '聊天命令')
+    const chatCommands = distinctCommands.kept.map((command): ConfigTransferChatCommand => ({ sourceId: command.id, fields: safeCommandFields(command, notes) }))
+    const providerCandidates = wanted.has('modelProviders') ? this.deps.providers.list() : []
+    const namedProviders = providerCandidates.filter((provider) => safeName(provider.name))
+    namesExcluded(providerCandidates.length - namedProviders.length, '模型服务商')
+    const distinctProviders = uniqueBy(namedProviders, (provider) => configTransferNameKey(provider.name))
+    duplicatesSkipped(distinctProviders.dropped, '模型服务商')
+    const modelProviders = distinctProviders.kept.map((provider): ConfigTransferModelProvider => {
       const endpoints = projectProviderEndpoints(provider)
       if (endpoints.dropped) notes.push({ code: 'needs-completion', message: `服务商「${provider.name}」的接口地址路径是自由文本，不会写入文件；导入后请在这台电脑上补全地址。` })
       return {
@@ -304,8 +361,13 @@ export class ConfigTransferService {
         newApiThreshold: provider.newApiThreshold,
         needsCompletion: endpoints.dropped
       }
-    }) : []
-    const mcpServers = wanted.has('mcpServers') ? this.deps.mcp.list().flatMap((server): ConfigTransferMcpServer[] => {
+    })
+    const mcpCandidates = wanted.has('mcpServers') ? this.deps.mcp.list() : []
+    const namedServers = mcpCandidates.filter((server) => safeName(server.name))
+    namesExcluded(mcpCandidates.length - namedServers.length, 'MCP')
+    const distinctServers = uniqueBy(namedServers, (server) => server.name)
+    duplicatesSkipped(distinctServers.dropped, 'MCP')
+    const mcpServers = distinctServers.kept.flatMap((server): ConfigTransferMcpServer[] => {
       const problem = transportProblem(server.transport)
       if (problem) {
         notes.push({ code: problem === 'secret' ? 'secret-excluded' : 'unsupported', message: problem === 'secret' ? `MCP 服务器「${server.name}」的命令或地址里疑似带凭据，整条未导出。` : `MCP 服务器「${server.name}」的地址不是可迁移的 http(s) 地址，整条未导出。` })
@@ -314,7 +376,7 @@ export class ConfigTransferService {
       const projected = projectTransport(server.transport)
       if (projected.dropped) notes.push({ code: 'needs-completion', message: `MCP 服务器「${server.name}」的启动参数或地址路径是自由文本，不会写入文件；导入后请在这台电脑上补全再启用。` })
       return [{ sourceId: server.name, name: server.name, enabled: server.enabled, agents: server.agents, transport: projected.transport, needsCompletion: projected.dropped }]
-    }) : []
+    })
     // A skill reference names a repository this home installed; another home may not have it.
     const bundle = ConfigTransferBundle.parse({
       schemaVersion: CONFIG_TRANSFER_SCHEMA_VERSION,
@@ -341,7 +403,12 @@ export class ConfigTransferService {
     const parsedVersion = z.object({ schemaVersion: z.number() }).safeParse(raw)
     if (parsedVersion.success && parsedVersion.data.schemaVersion !== CONFIG_TRANSFER_SCHEMA_VERSION) throw new Rejection('config-transfer-version', '这个配置文件来自不同的 Antumi 版本，无法导入')
     const parsed = ConfigTransferBundle.safeParse(raw)
-    if (!parsed.success) throw new Rejection('config-transfer-invalid', '配置文件内容不完整或已损坏')
+    if (!parsed.success) {
+      // Said by category only: an issue path names a field, never a value from the file.
+      const duplicate = parsed.error.issues.some((issue) => issue.code === 'custom' && issue.params?.reason === 'config-transfer-duplicate')
+      if (duplicate) throw new Rejection('config-transfer-duplicate', '配置文件里同一类别有重复的条目，无法导入')
+      throw new Rejection('config-transfer-invalid', '配置文件内容不完整或已损坏')
+    }
     const sanitized = this.sanitize(parsed.data)
     const bundle = sanitized.bundle
     const items: ConfigTransferPreviewItem[] = []
@@ -351,7 +418,9 @@ export class ConfigTransferService {
     for (const category of ['modelProviders', 'mcpServers', 'agents', 'squads', 'discussionPresets', 'chatCommands'] as const) {
       for (const item of this.itemsOf(bundle, category)) {
         const match = this.match(bundle, category, item.sourceId, item.name)
-        items.push({ category, sourceId: item.sourceId, name: item.name, action: match.action, targetId: match.targetId, notes: this.actionNotes(bundle, category, item, match) })
+        // A new command has no prompt to carry; it is added only once the user types one here.
+        const needsPrompt = category === 'chatCommands' && match.action === 'create'
+        items.push({ category, sourceId: item.sourceId, name: item.name, action: match.action, targetId: match.targetId, needsPrompt, notes: this.actionNotes(bundle, category, item, match) })
       }
     }
     const paths = this.pathsOf(bundle)
@@ -365,7 +434,7 @@ export class ConfigTransferService {
     }
   }
 
-  async import(request: { token: string; conflicts?: ConfigTransferConflictResolution[]; pathMappings?: ConfigTransferPathMapping[] }): Promise<ConfigTransferImportResult> {
+  async import(request: { token: string; conflicts?: ConfigTransferConflictResolution[]; pathMappings?: ConfigTransferPathMapping[]; completions?: Array<{ sourceId: string; prompt: string }> }): Promise<ConfigTransferImportResult> {
     const pending = this.pending.get(request.token)
     if (!pending) throw new Rejection('config-transfer-preview-gone', '预览已过期，请重新选择配置文件')
     if (this.now() - pending.at > TTL) { this.pending.delete(request.token); throw new Rejection('config-transfer-preview-gone', '预览已过期，请重新选择配置文件') }
@@ -377,10 +446,14 @@ export class ConfigTransferService {
     const knownPaths = new Set(this.pathsOf(bundle).map((entry) => entry.path))
     for (const [from, to] of mappings) {
       if (!knownPaths.has(from)) continue
-      if (!this.isDirectory(to)) throw new Rejection('config-transfer-path-invalid', `「${to}」不是这台电脑上的文件夹，请重新选择`)
+      // The target is the user's own pick, but a diagnostic need not repeat it.
+      if (!this.isDirectory(to)) throw new Rejection('config-transfer-path-invalid', '所选目录不是这台电脑上的文件夹，请重新选择')
     }
     this.pending.delete(request.token)
     const choices = new Map((request.conflicts ?? []).map((entry) => [entryKey(entry.category, entry.sourceId), entry.choice]))
+    // Prompts the user typed here travel with this confirmation only. A completion for a sourceId the
+    // bundle does not hold is ignored: it cannot name a command this file brought.
+    const prompts = new Map((request.completions ?? []).map((entry) => [entry.sourceId, entry.prompt]))
     const result: ConfigTransferImportResult = { imported: [], skipped: [], failed: [], notes: [...this.completionNotes(bundle), ...pending.notes] }
     const note = (code: ConfigTransferNote['code'], message: string) => { if (result.notes.length < 500) result.notes.push({ code, message }) }
     const move = (path: string): string | null => mappings.get(path) ?? (this.isDirectory(path) ? path : null)
@@ -393,7 +466,7 @@ export class ConfigTransferService {
       const match = this.providerMatch(provider)
       const choice = choices.get(entryKey('modelProviders', provider.sourceId))
       if (match.action === 'conflict' && choice !== 'overwrite') {
-        result.skipped.push({ category: 'modelProviders', sourceId: provider.sourceId, reason: 'conflict-kept' })
+        result.skipped.push({ category: 'modelProviders', sourceId: provider.sourceId, name: provider.name, reason: 'conflict-kept' })
         // Only for this import's references: keeping a same-named local entry is not a binding of
         // the file's entry, so a later import must ask again.
         if (match.target) providerMap.set(provider.sourceId, match.target.id)
@@ -402,7 +475,7 @@ export class ConfigTransferService {
       if (provider.needsCompletion && match.target) {
         // An omitted path is not the address this computer's key was saved to go to. Rewriting the
         // provider would drop that key, so the local entry stands and the user completes it here.
-        result.skipped.push({ category: 'modelProviders', sourceId: provider.sourceId, reason: 'needs-completion' })
+        result.skipped.push({ category: 'modelProviders', sourceId: provider.sourceId, name: provider.name, reason: 'needs-completion' })
         providerMap.set(provider.sourceId, match.target.id)
         note('needs-completion', `服务商「${match.target.name}」的接口地址路径无法安全迁移，已保留这台电脑上的设置；请在这里补全地址。`)
         continue
@@ -420,7 +493,7 @@ export class ConfigTransferService {
         const missingHeaders = provider.headerKeys.filter((name) => !localHeaders.some((each) => each.toLowerCase() === name.toLowerCase()))
         if (missingHeaders.length) note('credential-missing', `服务商「${saved.name}」的请求头 ${missingHeaders.join('、')} 需要在这台电脑上填写。`)
       } catch (error) {
-        result.failed.push({ category: 'modelProviders', sourceId: provider.sourceId, error: failure(error) })
+        result.failed.push({ category: 'modelProviders', sourceId: provider.sourceId, name: provider.name, error: failure(error) })
       }
     }
 
@@ -428,25 +501,34 @@ export class ConfigTransferService {
       const match = this.mcpMatch(server)
       const choice = choices.get(entryKey('mcpServers', server.sourceId))
       if (match.action === 'conflict' && choice !== 'overwrite') {
-        result.skipped.push({ category: 'mcpServers', sourceId: server.sourceId, reason: 'conflict-kept' })
+        result.skipped.push({ category: 'mcpServers', sourceId: server.sourceId, name: server.name, reason: 'conflict-kept' })
         if (match.target) mcpMap.set(server.sourceId, match.target.name)
         continue
       }
       if (server.needsCompletion && match.target) {
         // The file omits the command's arguments or the address's path. Rewriting the local server
         // would drop the secrets saved for the destination it has, so the local one stands.
-        result.skipped.push({ category: 'mcpServers', sourceId: server.sourceId, reason: 'needs-completion' })
+        result.skipped.push({ category: 'mcpServers', sourceId: server.sourceId, name: server.name, reason: 'needs-completion' })
         mcpMap.set(server.sourceId, match.target.name)
         note('needs-completion', `MCP 服务器「${match.target.name}」的启动参数或地址路径无法安全迁移，已保留这台电脑上的设置；请在这里补全。`)
         continue
       }
       try {
         const targetName = match.target?.name ?? server.name
-        const transport = server.transport.type === 'stdio'
-          ? { ...server.transport, cwd: server.transport.cwd === null ? null : move(server.transport.cwd) }
-          : server.transport
-        if (server.transport.type === 'stdio' && server.transport.cwd !== null && transport.type === 'stdio' && transport.cwd === null) {
-          note('path-missing', `MCP 服务器「${server.name}」的工作目录没有映射，已改为不指定。`)
+        let transport = server.transport
+        if (server.transport.type === 'stdio' && server.transport.cwd !== null) {
+          const resolved = move(server.transport.cwd)
+          const targetCwd = match.target?.transport.type === 'stdio' ? match.target.transport.cwd : null
+          const sameCommand = match.target?.transport.type === 'stdio' && match.target.transport.command === server.transport.command && sameArgs(match.target.transport.args, server.transport.args)
+          if (resolved) transport = { ...server.transport, cwd: resolved }
+          // An applicable folder this computer already uses stands rather than becoming none.
+          else if (targetCwd && sameCommand && this.isDirectory(targetCwd)) {
+            transport = { ...server.transport, cwd: targetCwd }
+            note('path-missing', `MCP 服务器「${server.name}」的工作目录没有映射，已沿用这台电脑上已有的目录。`)
+          } else {
+            transport = { ...server.transport, cwd: null }
+            note('path-missing', `MCP 服务器「${server.name}」的工作目录没有映射，已改为不指定，服务器会先停用。`)
+          }
         }
         // The file's own enabled flag never turns a server on: a new or changed one waits, disabled,
         // for the user to check it in the MCP settings. An incomplete transport also never inherits
@@ -460,7 +542,7 @@ export class ConfigTransferService {
         else if (match.target && saved.server.enabled) note('credential-preserved', `MCP 服务器「${saved.server.name}」沿用这台电脑上已保存的环境变量或请求头。`)
         if (!saved.server.enabled) note('transport-disabled', `MCP 服务器「${saved.server.name}」导入后先停用，请在这台电脑的 MCP 设置里检查并启用。`)
       } catch (error) {
-        result.failed.push({ category: 'mcpServers', sourceId: server.sourceId, error: failure(error) })
+        result.failed.push({ category: 'mcpServers', sourceId: server.sourceId, name: server.name, error: failure(error) })
       }
     }
 
@@ -469,7 +551,7 @@ export class ConfigTransferService {
       const match = this.agentMatch(agent)
       const choice = choices.get(entryKey('agents', agent.sourceId))
       if (match.action === 'conflict' && choice !== 'overwrite') {
-        result.skipped.push({ category: 'agents', sourceId: agent.sourceId, reason: 'conflict-kept' })
+        result.skipped.push({ category: 'agents', sourceId: agent.sourceId, name: agent.fields.name, reason: 'conflict-kept' })
         if (match.target) agentMap.set(agent.sourceId, match.target.id)
         continue
       }
@@ -483,7 +565,7 @@ export class ConfigTransferService {
         result.imported.push({ category: 'agents', sourceId: agent.sourceId, targetId: saved.id, action: targetId ? 'updated' : 'created' })
         createdAgents.push({ source: agent, targetId: saved.id, fields })
       } catch (error) {
-        result.failed.push({ category: 'agents', sourceId: agent.sourceId, error: failure(error) })
+        result.failed.push({ category: 'agents', sourceId: agent.sourceId, name: agent.fields.name, error: failure(error) })
       }
     }
 
@@ -491,7 +573,7 @@ export class ConfigTransferService {
       const match = this.squadMatch(squad)
       const choice = choices.get(entryKey('squads', squad.sourceId))
       if (match.action === 'conflict' && choice !== 'overwrite') {
-        result.skipped.push({ category: 'squads', sourceId: squad.sourceId, reason: 'conflict-kept' })
+        result.skipped.push({ category: 'squads', sourceId: squad.sourceId, name: squad.fields.name, reason: 'conflict-kept' })
         if (match.target) squadMap.set(squad.sourceId, match.target.id)
         continue
       }
@@ -504,7 +586,7 @@ export class ConfigTransferService {
         for (const [sourceMemberId, targetMemberId] of memberIds) this.deps.registry.set('squadMembers', `${squad.sourceId}:${sourceMemberId}`, targetMemberId, squad.fields.name)
         result.imported.push({ category: 'squads', sourceId: squad.sourceId, targetId: saved.id, action: match.target ? 'updated' : 'created' })
       } catch (error) {
-        result.failed.push({ category: 'squads', sourceId: squad.sourceId, error: failure(error) })
+        result.failed.push({ category: 'squads', sourceId: squad.sourceId, name: squad.fields.name, error: failure(error) })
       }
     }
 
@@ -517,7 +599,7 @@ export class ConfigTransferService {
       try {
         this.deps.profiles.save({ ...fields, callableProfiles: callableProfiles.ids, callableSquads: callableSquads.ids }, targetId)
       } catch (error) {
-        result.failed.push({ category: 'agents', sourceId: source.sourceId, error: failure(error) })
+        result.failed.push({ category: 'agents', sourceId: source.sourceId, name: source.fields.name, error: failure(error) })
       }
     }
 
@@ -525,7 +607,7 @@ export class ConfigTransferService {
       const match = this.presetMatch(preset)
       const choice = choices.get(entryKey('discussionPresets', preset.sourceId))
       if (match.action === 'conflict' && choice !== 'overwrite') {
-        result.skipped.push({ category: 'discussionPresets', sourceId: preset.sourceId, reason: 'conflict-kept' })
+        result.skipped.push({ category: 'discussionPresets', sourceId: preset.sourceId, name: preset.fields.name, reason: 'conflict-kept' })
         continue
       }
       try {
@@ -534,40 +616,67 @@ export class ConfigTransferService {
         this.deps.registry.set('discussionPresets', preset.sourceId, saved.id, saved.name)
         result.imported.push({ category: 'discussionPresets', sourceId: preset.sourceId, targetId: saved.id, action: match.target ? 'updated' : 'created' })
       } catch (error) {
-        result.failed.push({ category: 'discussionPresets', sourceId: preset.sourceId, error: failure(error) })
+        result.failed.push({ category: 'discussionPresets', sourceId: preset.sourceId, name: preset.fields.name, error: failure(error) })
       }
     }
 
     for (const command of bundle.chatCommands) {
       const match = this.commandMatch(command)
+      const target = match.target
       const choice = choices.get(entryKey('chatCommands', command.sourceId))
       if (match.action === 'conflict' && choice !== 'overwrite') {
-        result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, reason: 'conflict-kept' })
+        result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'conflict-kept' })
         continue
       }
-      if (!match.target) {
-        // A prompt is required to run a command, and free text never travels. Creating one without
-        // its prompt would look saved and do nothing, so the user creates it here instead.
-        result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, reason: 'needs-completion' })
-        note('needs-completion', `聊天命令 /${command.fields.name} 的提示词不会随文件迁移，请在这台电脑上重新创建。`)
+      // A command limited to a folder never becomes one for every conversation because its folder
+      // could not be found: the local folder stands, or the entry is skipped.
+      let projectPath: string | null = null
+      if (command.fields.projectPath !== null) {
+        const resolved = move(command.fields.projectPath)
+        if (resolved) projectPath = resolved
+        else if (target?.projectPath && this.isDirectory(target.projectPath)) {
+          projectPath = target.projectPath
+          note('path-missing', `聊天命令 /${command.fields.name} 的项目目录没有映射，已沿用这台电脑上已有的项目目录。`)
+        } else {
+          result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'path-missing' })
+          note('path-missing', `聊天命令 /${command.fields.name} 的项目目录没有映射，已跳过这条命令，不会变成所有会话可用。`)
+          continue
+        }
+      }
+      if (!target) {
+        // The file never carries a prompt. A prompt the user types here is the only thing that can
+        // make a new command runnable; without one nothing is written.
+        const prompt = prompts.get(command.sourceId)?.trim()
+        if (!prompt) {
+          result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'needs-completion' })
+          note('needs-completion', `聊天命令 /${command.fields.name} 还没有在这台电脑上填写提示词，已跳过。`)
+          continue
+        }
+        try {
+          // The command's own rules still apply to what is created here.
+          const fields = ChatCommandFields.parse({ name: command.fields.name, description: '', prompt, projectPath })
+          const saved: SavedChatCommand = this.deps.chatCommands.save(fields)
+          this.deps.registry.set('chatCommands', command.sourceId, saved.id, saved.name)
+          result.imported.push({ category: 'chatCommands', sourceId: command.sourceId, targetId: saved.id, action: 'created' })
+        } catch (error) {
+          result.failed.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, error: failure(error) })
+        }
         continue
       }
-      const projectPath = command.fields.projectPath === null ? null : move(command.fields.projectPath)
-      if (command.fields.projectPath !== null && projectPath === null) note('path-missing', `聊天命令 /${command.fields.name} 的项目目录没有映射，已改为在所有会话可用。`)
       try {
         const fields: CommandFieldValues & { id?: string } = {
           name: command.fields.name,
           // The prompt and description are free text the file never carries; this home's stand.
-          description: match.target.description,
-          prompt: match.target.prompt,
+          description: target.description,
+          prompt: target.prompt,
           projectPath,
-          id: match.target.id
+          id: target.id
         }
         const saved: SavedChatCommand = this.deps.chatCommands.save(fields)
         this.deps.registry.set('chatCommands', command.sourceId, saved.id, saved.name)
-        result.imported.push({ category: 'chatCommands', sourceId: command.sourceId, targetId: saved.id, action: match.target ? 'updated' : 'created' })
+        result.imported.push({ category: 'chatCommands', sourceId: command.sourceId, targetId: saved.id, action: 'updated' })
       } catch (error) {
-        result.failed.push({ category: 'chatCommands', sourceId: command.sourceId, error: failure(error) })
+        result.failed.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, error: failure(error) })
       }
     }
 
@@ -579,7 +688,13 @@ export class ConfigTransferService {
   // already absent from the schema, and a transport's opaque parts are dropped here as on export.
   private sanitize(bundle: Bundle): { bundle: Bundle; notes: ConfigTransferNote[] } {
     const notes: ConfigTransferNote[] = []
-    const modelProviders = bundle.modelProviders.map((provider): ConfigTransferModelProvider => {
+    const namesExcluded = (count: number, label: string) => {
+      if (count > 0) notes.push({ code: 'secret-excluded', message: `有 ${count} 个${label}的名称疑似包含凭据，已跳过。` })
+    }
+    const providerCandidates = bundle.modelProviders
+    const namedProviders = providerCandidates.filter((provider) => safeName(provider.name))
+    namesExcluded(providerCandidates.length - namedProviders.length, '模型服务商')
+    const modelProviders = namedProviders.map((provider): ConfigTransferModelProvider => {
       const endpoints = projectProviderEndpoints(provider)
       return {
         ...provider,
@@ -589,12 +704,23 @@ export class ConfigTransferService {
         needsCompletion: provider.needsCompletion || endpoints.dropped
       }
     })
-    const agents = bundle.agents.map((agent): ConfigTransferAgent => {
+    const agentCandidates = bundle.agents
+    const namedAgents = agentCandidates.filter((agent) => safeName(agent.fields.name))
+    namesExcluded(agentCandidates.length - namedAgents.length, '智能体')
+    const agents = namedAgents.map((agent): ConfigTransferAgent => {
       const groupName = agent.groupName && looksSecret(agent.groupName) ? null : agent.groupName
       if (agent.groupName && !groupName) notes.push({ code: 'secret-excluded', message: `智能体「${agent.fields.name}」的分组名疑似包含凭据，已不导入。` })
       return { ...agent, groupName }
     })
-    const mcpServers = bundle.mcpServers.flatMap((server): ConfigTransferMcpServer[] => {
+    const squads = bundle.squads.filter((squad) => safeName(squad.fields.name) && squad.fields.members.every((member) => safeName(member.name)))
+    namesExcluded(bundle.squads.length - squads.length, '团队')
+    const discussionPresets = bundle.discussionPresets.filter((preset) => safeName(preset.fields.name) && preset.fields.members.every((member) => safeName(member.name)))
+    namesExcluded(bundle.discussionPresets.length - discussionPresets.length, '群聊配置')
+    const chatCommands = bundle.chatCommands.filter((command) => safeName(command.fields.name))
+    namesExcluded(bundle.chatCommands.length - chatCommands.length, '聊天命令')
+    const serverCandidates = bundle.mcpServers.filter((server) => safeName(server.name) && safeName(server.sourceId))
+    namesExcluded(bundle.mcpServers.length - serverCandidates.length, 'MCP')
+    const mcpServers = serverCandidates.flatMap((server): ConfigTransferMcpServer[] => {
       const problem = transportProblem(server.transport)
       if (problem) {
         notes.push({ code: problem === 'secret' ? 'secret-excluded' : 'unsupported', message: problem === 'secret' ? `MCP 服务器「${server.name}」的命令或地址里疑似带凭据，已跳过。` : `MCP 服务器「${server.name}」的地址不是可迁移的 http(s) 地址，已跳过。` })
@@ -605,7 +731,7 @@ export class ConfigTransferService {
     })
     // A file is untrusted even where it speaks of itself: its notes are free text and never shown,
     // and only a version and platform this app knows are repeated back.
-    return { bundle: { ...bundle, source: safeSource(bundle.source), agents, modelProviders, mcpServers, notes: [] }, notes }
+    return { bundle: { ...bundle, source: safeSource(bundle.source), agents, squads, discussionPresets, chatCommands, modelProviders, mcpServers, notes: [] }, notes }
   }
 
   // What the default format leaves out, said from the bundle's structure alone.
@@ -614,7 +740,7 @@ export class ConfigTransferService {
     if (bundle.agents.length) notes.push({ code: 'needs-completion', message: '智能体的说明和指令不会写入文件；导入后请在这台电脑上补全。' })
     if (bundle.squads.length) notes.push({ code: 'needs-completion', message: '团队的说明、指令和成员角色不会写入文件；导入后请在这台电脑上补全。' })
     if (bundle.discussionPresets.length) notes.push({ code: 'needs-completion', message: '群聊配置的说明、要求和成员角色不会写入文件；导入后请在这台电脑上补全。' })
-    if (bundle.chatCommands.length) notes.push({ code: 'needs-completion', message: '聊天命令的提示词不会写入文件；新命令需在这台电脑上重新创建，已有命令沿用本机提示词。' })
+    if (bundle.chatCommands.length) notes.push({ code: 'needs-completion', message: '聊天命令的提示词不会写入文件；新命令可在预览里填写提示词后导入，未填写会跳过，已有命令沿用本机提示词。' })
     if (bundle.modelProviders.some((provider) => provider.needsCompletion)) notes.push({ code: 'needs-completion', message: '部分服务商的接口地址路径不会写入文件；导入后请在这台电脑上补全地址。' })
     if (bundle.mcpServers.some((server) => server.needsCompletion)) notes.push({ code: 'needs-completion', message: '部分 MCP 的启动参数或地址路径不会写入文件；导入后请补全后再启用。' })
     return notes
@@ -741,6 +867,12 @@ export class ConfigTransferService {
       // The file omitted the arguments or path, so an existing local server stands with its values.
       const keepLocal = Boolean(server.needsCompletion && target)
       if (server.needsCompletion) notes.push({ code: 'needs-completion', message: keepLocal ? '启动参数或地址路径无法安全迁移，导入时会保留这台电脑上的 MCP 及其已保存的值；请在这里补全后再启用。' : '启动参数或地址路径不会随文件迁移，导入后会先停用，请补全后再启用。' })
+      if (server.transport.type === 'stdio' && server.transport.cwd) {
+        const targetCwd = target?.transport.type === 'stdio' ? target.transport.cwd : null
+        if (this.isDirectory(server.transport.cwd)) notes.push({ code: 'path-missing', message: '工作目录在这台电脑上也存在，留空会直接使用它。' })
+        else if (targetCwd && this.isDirectory(targetCwd)) notes.push({ code: 'path-missing', message: '工作目录没有映射时会沿用这台电脑上已有的目录。' })
+        else notes.push({ code: 'path-missing', message: '工作目录没有映射时会改为不指定，服务器会先停用。' })
+      }
       if (keepLocal) return notes
       const kept = target ? this.deps.mcp.resolve(target.name) : null
       const unchanged = target != null && sameTransport(target.transport, server.transport)
@@ -760,15 +892,34 @@ export class ConfigTransferService {
         ...(agent.fields.mcpServers ?? [])
       ]
       if (referenced.length) notes.push({ code: 'dependency-missing', message: '导入时会检查它引用的服务商、智能体、团队和 MCP；缺失的引用会去掉。' })
-      if (agent.fields.projectPaths?.length) notes.push({ code: 'path-missing', message: '它常用的项目目录可能需要在这台电脑上重新选择。' })
+      if (agent.fields.projectPaths?.length) {
+        const allMissing = agent.fields.projectPaths.every((path) => !this.isDirectory(path))
+        const target = match.targetId ? this.deps.profiles.saved(match.targetId) : null
+        const keepsLocal = allMissing && Boolean(target?.projectPaths?.length)
+        notes.push({ code: 'path-missing', message: keepsLocal ? '项目目录没有映射时会沿用这台电脑上已有的项目目录。' : '没有重新选择的项目目录不会导入；新建的智能体会少一个目录。' })
+      }
     }
     if (category === 'squads' || category === 'discussionPresets') {
       notes.push({ code: 'needs-completion', message: '说明、要求和成员角色不会随文件迁移，导入后请在这台电脑上补全。' })
       notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
     }
     if (category === 'chatCommands') {
-      notes.push({ code: 'needs-completion', message: '提示词不会随文件迁移：新增命令会跳过，已有命令沿用本机提示词。' })
-      notes.push({ code: 'path-missing', message: '若命令只在一个项目里出现，可在这台电脑上重新选择项目。' })
+      const command = bundle.chatCommands.find((entry) => entry.sourceId === item.sourceId)
+      const target = match.targetId ? this.deps.chatCommands.list().find((entry) => entry.id === match.targetId) : null
+      if (match.action === 'create') notes.push({ code: 'needs-completion', message: '提示词不会随文件迁移；请在这里填写，未填写时这条命令会跳过。' })
+      else notes.push({ code: 'needs-completion', message: '提示词不会随文件迁移；会沿用这台电脑上这条命令已有的提示词。' })
+      const path = command?.fields.projectPath
+      if (path) {
+        const keepsLocal = Boolean(target?.projectPath && this.isDirectory(target.projectPath))
+        notes.push({
+          code: 'path-missing',
+          message: this.isDirectory(path)
+            ? '项目目录在这台电脑上也存在，留空会直接使用它。'
+            : keepsLocal
+              ? '项目目录没有映射时会沿用这台电脑上已有的项目目录。'
+              : '项目目录没有映射时会跳过这条命令，不会变成所有会话可用。'
+        })
+      }
     }
     return notes
   }
@@ -777,7 +928,17 @@ export class ConfigTransferService {
     const paths: ConfigTransferPreview['paths'] = []
     const add = (path: string, kind: 'project' | 'working-directory', category: ConfigTransferCategory, sourceId: string, ownerName: string) => {
       if (paths.some((entry) => entry.path === path && entry.category === category && entry.sourceId === sourceId)) return
-      paths.push({ path, kind, category, sourceId, ownerName, exists: this.isDirectory(path) })
+      const exists = this.isDirectory(path)
+      if (exists) {
+        paths.push({ path, kind, category, sourceId, ownerName, exists, blankEffect: '留空会直接使用这个路径。' })
+        return
+      }
+      const blankEffect = category === 'chatCommands'
+        ? '留空时这条命令会跳过，不会变成所有会话可用。'
+        : category === 'mcpServers'
+          ? '留空时这个 MCP 会不指定工作目录导入，并先停用。'
+          : '留空时这个项目目录不会导入；已有的智能体可能保留本机路径。'
+      paths.push({ path, kind, category, sourceId, ownerName, exists, blankEffect })
     }
     for (const agent of bundle.agents) for (const path of agent.fields.projectPaths ?? []) add(path, 'project', 'agents', agent.sourceId, agent.fields.name)
     for (const command of bundle.chatCommands) if (command.fields.projectPath) add(command.fields.projectPath, 'project', 'chatCommands', command.sourceId, command.fields.name)
@@ -810,8 +971,15 @@ export class ConfigTransferService {
     let projectPaths = source.projectPaths
     if (projectPaths?.length) {
       const kept = projectPaths.flatMap((path) => { const target = move(path); return target ? [target] : [] })
-      if (kept.length !== projectPaths.length) note('path-missing', `智能体「${source.name}」的部分项目目录没有映射，已去掉。`)
-      projectPaths = kept
+      if (kept.length !== projectPaths.length && kept.length === 0 && previous?.projectPaths?.length) {
+        // None of the file's folders is usable here, so an update keeps the folders this computer
+        // already has rather than wiping them because a path could not be mapped.
+        projectPaths = previous.projectPaths
+        note('path-missing', `智能体「${source.name}」的项目目录没有映射，已保留这台电脑上已有的项目目录。`)
+      } else {
+        if (kept.length !== projectPaths.length) note('path-missing', `智能体「${source.name}」的部分项目目录没有映射，已去掉。`)
+        projectPaths = kept
+      }
     }
     // Skills name this home's repositories; an update keeps the ones it already chose.
     const skills = previous?.skills ?? null
@@ -877,18 +1045,42 @@ export class ConfigTransferService {
   }
 
   private presetFields(preset: ConfigTransferDiscussionPreset, previous: DiscussionPreset | null, agents: Map<string, string>, providers: Map<string, string>, note: (code: ConfigTransferNote['code'], message: string) => void): PresetFieldValues {
-    const members = preset.fields.members.map((member, index) => {
+    // A role follows its member: through reordering, insertion and deletion, an existing member is
+    // found by the identity this computer can verify (a mapped saved agent, else its name), never by
+    // its place in the list. Missing or ambiguous identity leaves the safe default, no role.
+    type PreviousMember = DiscussionPreset['members'][number]
+    const byProfile = new Map<string, PreviousMember[]>()
+    const byName = new Map<string, PreviousMember[]>()
+    const add = (map: Map<string, PreviousMember[]>, key: string, member: PreviousMember) => {
+      const found = map.get(key)
+      if (found) found.push(member)
+      else map.set(key, [member])
+    }
+    for (const member of previous?.members ?? []) {
+      if (member.profileId) add(byProfile, member.profileId, member)
+      add(byName, configTransferNameKey(member.name), member)
+    }
+    const used = new Set<PreviousMember>()
+    let unmatched = 0
+    const members = preset.fields.members.map((member) => {
       const profileId = member.profileId ? agents.get(member.profileId) : undefined
       if (member.profileId && !profileId) note('dependency-missing', `群聊配置「${preset.fields.name}」的成员没有对应智能体，已改为独立成员。`)
       const modelProvider = member.modelProvider ? providers.get(member.modelProvider) : undefined
       if (member.modelProvider && !modelProvider) note('dependency-missing', `群聊配置「${preset.fields.name}」的成员服务商没有对应条目，已改为自带账号。`)
+      const profileCandidates = (profileId ? byProfile.get(profileId) : undefined)?.filter((each) => !used.has(each)) ?? []
+      const nameCandidates = (byName.get(configTransferNameKey(member.name)) ?? []).filter((each) => !used.has(each))
+      let before = profileCandidates.length === 1 ? profileCandidates[0] : undefined
+      if (!before && nameCandidates.length === 1) before = nameCandidates[0]
+      if (before) used.add(before)
+      else if (previous) unmatched += 1
       return {
         ...member,
-        role: previous?.members[index]?.role ?? '',
+        role: before?.role ?? '',
         ...(profileId ? { profileId } : { profileId: undefined }),
         ...(modelProvider ? { modelProvider } : { modelProvider: undefined })
       }
     })
+    if (unmatched > 0) note('needs-completion', `群聊配置「${preset.fields.name}」有成员没有唯一对应到这台电脑上已有的成员，角色已留空；请在这里补全。`)
     return {
       ...preset.fields,
       description: previous?.description ?? '',
@@ -970,7 +1162,7 @@ function safePresetFields(preset: DiscussionPreset, notes: ConfigTransferNote[])
 }
 
 function safeCommandFields(command: SavedChatCommand, notes: ConfigTransferNote[]): ConfigTransferChatCommand['fields'] {
-  notes.push({ code: 'needs-completion', message: `聊天命令 /${command.name} 的提示词是自由文本，不会写入文件；导入到新电脑后请重新填写。` })
+  notes.push({ code: 'needs-completion', message: `聊天命令 /${command.name} 的提示词是自由文本，不会写入文件；在新电脑的预览里填写后才能导入。` })
   if (command.description?.trim()) notes.push({ code: 'needs-completion', message: `聊天命令 /${command.name} 的说明是自由文本，不会写入文件。` })
   return { name: command.name, projectPath: command.projectPath }
 }

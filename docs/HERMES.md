@@ -6,10 +6,10 @@ Antumi 以 ACP（Agent Client Protocol）驱动 Hermes Agent：`hermes acp`，�
 
 - Hermes Agent 0.23 以上（自带 `hermes acp` 子命令）。
 - 默认沿用 Hermes 自己的配置（`hermes model` 配置的 provider）。
-- 在 Antumi 里给会话、任务或例程选服务商时，这个会话会有一个私有的 Hermes 主目录：从用户的主目录复制 `config.yaml`、`.env`、`SOUL.md`、`AGENTS.md`、`auth.json` 和 `memories`（会话写入的记忆留在会话里），并链接 `skills`、`plugins`、`hooks`、`optional-mcps`，以及 Hermes 安装的运行时（`installs`、`bin`、`tools`、`node`、`bootstrap-cache`、插件更新检查）和模型目录缓存。Hermes 0.23 的 `acp` 只是网关的客户端，网关从自己主目录的配置和环境启动；私有主目录让它继承 Antumi 的服务商环境，同时不改动用户自己的配置。
-  - 复制出的 `config.yaml` 会改写 `model.provider` 和 `model.default` 为 Antumi 选的服务商与默认模型，并去掉用户自己的 `model.base_url`、`model.api_key`、`model.api_mode`，避免它们盖过 Antumi 注入的 key 和地址；OpenAI Chat 兼容端点会写成 `api_mode: chat_completions`。`.env` 里 Antumi 注入的变量和聊天渠道配置也会去掉。
+- 在 Antumi 里给会话、任务或例程选服务商时，这个会话会有一个私有的 Hermes 主目录：从用户的主目录复制 `config.yaml`、`.env`、`SOUL.md`、`AGENTS.md` 和 `memories`（只在第一次搬运，会话写入的记忆留在会话里），并链接 `skills`、`plugins`、`hooks`、`optional-mcps`，以及 Hermes 安装的运行时（`installs`、`bin`、`tools`、`node`、`bootstrap-cache`、插件更新检查）和模型目录缓存。`auth.json` 不复制：Hermes 会先解析其中的凭证池，用户的凭证可能盖过 Antumi 选的 key。Hermes 0.23 的 `acp` 只是网关的客户端，网关从自己主目录的配置和环境启动；私有主目录让它继承 Antumi 的服务商环境，同时不改动用户自己的配置。
+  - 复制出的 `config.yaml` 会改写 `model.provider` 和 `model.default` 为 Antumi 选的服务商与默认模型，并去掉用户自己的 `model.base_url`、`model.api_key`、`model.api_mode`、外部密钥源 `secrets`，避免它们盖过 Antumi 注入的 key 和地址；OpenAI Chat 兼容端点会写成 `api_mode: chat_completions`。`.env` 里 Antumi 注入的变量、编号凭证（`*_2` 等）和聊天渠道配置也会去掉。
   - 支持 OpenCode Go / Zen（Hermes 按模型选择接口）、Anthropic Messages（x-api-key）和 OpenAI Chat 兼容端点。只有 OpenAI Responses 的端点、需要自定义请求头的网关，以及只接受 Bearer 认证的 Anthropic 端点暂不支持。
-  - 目录权限为 0700，复制出的 `.env`、`auth.json` 为 0600。每个会话的网关是独立进程，同时开多个 Hermes 会话时会有多个网关。删除会话时先按私有主目录停掉它启动的网关，确认退出后再删目录；停不下来时保留 `hermes-home`，继续删会话其余部分。
+  - 目录权限为 0700，复制出的文件为 0600（`memories` 目录 0700、文件 0600）。每个会话的网关是独立进程，同时开多个 Hermes 会话时会有多个网关。删除会话时先按私有主目录停掉它启动的网关，确认退出后再删目录；停不下来时保留 `hermes-home`，继续删会话其余部分。
   - 私有主目录启动时设置 `HERMES_DISABLE_LAZY_INSTALLS=1`：否则 Hermes 会把它当成独立安装，在懒安装收尾时重写用户共享的 `hermes` 启动器，把它指向私有主目录。运行时目录已经从用户主目录链接，不需要懒安装。
 - 不发送 `authenticate`：Hermes 以当前服务商命名认证方法，但 `session/new` 不要求先认证。用户没在 Antumi 里选服务商时，沿用 Hermes 自己配置的凭证。
 - 会话绑定启动目录；恢复走标准 `session/load`（会重放历史）；分叉走标准 `session/fork`（整段）。

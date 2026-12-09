@@ -56,7 +56,7 @@ const DISCUSSION_SELECT = `SELECT id, title, topic, format, requirements, projec
 const MEMBER_SELECT = `SELECT id, discussion_id AS discussionId, conversation_id AS conversationId, agent, model_provider AS modelProvider, model, effort,
   permission_mode AS permissionMode, profile_id AS profileId, name, role, position, removed_at AS removedAt FROM discussion_members`
 const POST_SELECT = `SELECT id, discussion_id AS discussionId, sequence, round, member_id AS memberId, kind, text, mentions,
-  topic, initial, attachments, delivery, reply_to AS replyTo, delivered, state, model_settings AS modelSettings, skipped, error, stage, version, verdict,
+  topic, initial, attachments, delivery, reply_to AS replyTo, delivered, state, model_settings, skipped, error, stage, version, verdict,
   created_at AS createdAt, updated_at AS updatedAt FROM discussion_posts`
 
 type PostAttachments = Pick<DiscussionPost, 'images' | 'files'>
@@ -86,7 +86,7 @@ export type DiscussionEvents = {
 
 export type DiscussionDeps = {
   conversations: Pick<ConversationService,
-    'create' | 'get' | 'continue' | 'send' | 'messages' | 'chatPage' | 'stageChatState' | 'replyOf' | 'interrupt' | 'respond' | 'delete' | 'stop' | 'validateStartOptions' | 'capacityAvailable' | 'setAdditionalProjects' | 'delegationReceipt' | 'supportsImageInput' | 'unattendedStartMode'>
+    'create' | 'get' | 'continue' | 'send' | 'messages' | 'chatPage' | 'replyOf' | 'interrupt' | 'respond' | 'delete' | 'stop' | 'validateStartOptions' | 'capacityAvailable' | 'setAdditionalProjects' | 'delegationReceipt' | 'supportsImageInput' | 'unattendedStartMode'>
   attachments: AttachmentStore
   sweeper?: AttachmentSweeper
   events: DiscussionEvents
@@ -530,7 +530,6 @@ export class DiscussionService {
     for (const item of items) {
       const postId = turnPostId(item)
       if (!postId || item.kind !== 'turn') continue
-      const modelSettings = this.modelSettings(conversationId, item.stageId)
       this.later(() => {
         const post = this.findPost(postId)
         if (!post || post.state !== 'pending') return
@@ -539,7 +538,7 @@ export class DiscussionService {
           if (current?.state !== 'pending' || item.id !== `turn:${deliveryRef(current.id, current.delivery)}`) return
           const member = this.memberOf(conversationId)
           if (member?.id !== current.memberId) return
-          await this.finishAsk(current, member, item, modelSettings)
+          await this.finishAsk(current, member, item)
           await this.advance(post.discussionId)
           this.announce(post.discussionId)
         })
@@ -581,7 +580,7 @@ export class DiscussionService {
           const ref = deliveryRef(post.id, post.delivery)
           const ended = conversation ? this.deps.conversations.chatPage(conversation.id).items.findLast((item) => item.id === `turn:${ref}`) : undefined
           if (ended?.kind === 'turn' && member) {
-            await this.finishAsk(post, member, ended, this.modelSettings(member.conversationId, ended.stageId))
+            await this.finishAsk(post, member, ended)
             continue
           }
           if (member && conversation && post.delivery) {
@@ -835,12 +834,7 @@ export class DiscussionService {
     })
   }
 
-  private modelSettings(conversationId: string, stageId: string): DiscussionPost['modelSettings'] {
-    const state = this.deps.conversations.stageChatState(conversationId, stageId)
-    if (state) return { model: state.model, effort: state.effort }
-  }
-
-  private async finishAsk(post: StoredPost, member: DiscussionMember, turn: Extract<ChatItem, { kind: 'turn' }>, modelSettings: DiscussionPost['modelSettings']): Promise<void> {
+  private async finishAsk(post: StoredPost, member: DiscussionMember, turn: Extract<ChatItem, { kind: 'turn' }>): Promise<void> {
     const { state, error } = turn
     const delivery = post.delivery
     if (state === 'failed' && error && UNSUPPORTED_IMAGES.test(error) && delivery && !delivery.textOnly
@@ -848,7 +842,7 @@ export class DiscussionService {
       await this.deliver(publicPost(post), member, delivery, true)
       return
     }
-    this.settle(post.id, member.conversationId, state === 'completed' ? null : error ?? state, modelSettings)
+    this.settle(post.id, member.conversationId, state === 'completed' ? null : error ?? state, turn.modelSettings)
   }
 
   private async resolveAttachments(input: DiscussionAttachmentInput): Promise<PostAttachments> {
@@ -1051,10 +1045,10 @@ export class DiscussionService {
     return publicPost(found)
   }
 
-  private parsePost({ modelSettings, ...row }: Record<string, unknown>): StoredPost {
+  private parsePost(row: Record<string, unknown>): StoredPost {
     const post = DiscussionPost.parse({
       ...row, ...(row.attachments ? JSON.parse(String(row.attachments)) : {}), mentions: JSON.parse(String(row.mentions)),
-      ...(modelSettings === null ? {} : { modelSettings: JSON.parse(String(modelSettings)) }),
+      ...(row.model_settings ? { modelSettings: JSON.parse(String(row.model_settings)) } : {}),
       topic: Boolean(row.topic), skipped: Boolean(row.skipped)
     })
     return { ...post, delivered: JSON.parse(String(row.delivered)), delivery: row.delivery ? JSON.parse(String(row.delivery)) : null,

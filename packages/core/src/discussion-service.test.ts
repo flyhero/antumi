@@ -174,12 +174,10 @@ describe('DiscussionService', () => {
     using _launch = vi.spyOn(trae.launch, 'prepare').mockResolvedValue({})
     const models = ['first', 'second'].map((id) => ({ id, label: id, description: null, isDefault: id === 'first', efforts: ['low', 'high'] }))
     using _catalog = vi.spyOn(conversations, 'chatCatalog').mockResolvedValue({ models })
-    const options = [
-      { id: 'mode', category: 'mode', currentValue: 'default', values: ['default'] },
-      { id: 'model', category: 'model', currentValue: 'first', values: ['first', 'second'] },
-      { id: 'effort', category: 'thought_level', currentValue: 'low', values: ['low', 'high'] }
-    ]
-    const settings = () => ({ model: options[1]!.currentValue, effort: options[2]!.currentValue })
+    const model = { id: 'model', category: 'model', currentValue: 'first', values: ['first', 'second'] }
+    const effort = { id: 'effort', category: 'thought_level', currentValue: 'low', values: ['low', 'high'] }
+    const options = [{ id: 'mode', category: 'mode', currentValue: 'default', values: ['default'] }, model, effort]
+    const settings = () => ({ model: model.currentValue, effort: effort.currentValue })
     const configOptions = () => options.map(({ id, category, currentValue, values }) => ({
       id, name: id, category, currentValue, type: 'select', options: values.map((value) => ({ value, name: value }))
     }))
@@ -216,14 +214,24 @@ describe('DiscussionService', () => {
       }
       return result
     })
+    // Core misses the opening's completion. Its log still holds the turn when the member changes settings.
+    const observe = discussions.observe.bind(discussions)
+    vi.spyOn(discussions, 'observe').mockImplementation((id, items) => {
+      if (conversations.get(id).agent !== 'trae') observe(id, items)
+    })
     const discussion = await discussions.create(fields({
       members: [{ agent: 'trae', name: 'Ann', permissionMode: 'acceptEdits', model: 'first', effort: 'low' }, { agent: 'claude', name: 'Bob' }],
       chair: 1, maxRounds: 1
     }))
-    await until(() => state(discussion.id) === 'done')
     const ann = by(discussion, 'Ann')
+    await until(() => used.length === 1 && conversations.get(ann.conversationId).chat?.turn === 'idle')
     await conversations.setOption(ann.conversationId, 'model', 'second')
     await conversations.setOption(ann.conversationId, 'effort', 'high')
+    discussions.close()
+    serve()
+    await conversations.reconcile((await daemon.request('list', {})).sessions)
+    await discussions.reconcile()
+    await until(() => state(discussion.id) === 'done')
     await discussions.control(discussion.id, 'nextRound')
     await until(() => state(discussion.id) === 'done')
 

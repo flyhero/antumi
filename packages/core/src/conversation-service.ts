@@ -3305,19 +3305,13 @@ export class ConversationService {
     return items
   }
 
-  stageChatState(id: string, stageId: string): Extract<ChatItem, { kind: 'state' }> | undefined {
-    const conversation = this.store.get(id)
-    const stage = this.store.stage(stageId)
-    if (conversation && stage?.conversationId === id) return this.chats.state(this.chatStage(conversation, stage))
-  }
-
   // Who ran a chat stage, for what, and on which model as its state item last said; null once gone.
   stageFacts(id: string, stageId: string): { taskId: string | null; agent: AgentKind; model: string | null } | null {
     const conversation = this.store.get(id)
     const stage = conversation ? this.store.stages(id).find((each) => each.id === stageId) : undefined
     if (!conversation || !stage) return null
-    const state = this.chats.state(this.chatStage(conversation, stage))
-    return { taskId: conversation.taskId ?? null, agent: stage.agent, model: state?.model ?? null }
+    const state = this.stageChatItems(id, stageId).findLast((item) => item.kind === 'state')
+    return { taskId: conversation.taskId ?? null, agent: stage.agent, model: state?.kind === 'state' ? state.model : null }
   }
 
   costBaseline(id: string): CostBaseline {

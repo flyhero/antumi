@@ -167,6 +167,21 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
 }
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
 type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void> }
+type CatalogCacheEntry = {
+  promise: Promise<ChatCatalog | null>
+  // Timestamp (ms) of the probe or stage start that produced this catalog, compared against config mtime.
+  observedAt: number
+}
+
+// Latest mtime (ms) among an agent's user-level config files, or null when none exist or are readable.
+async function latestCatalogConfigMtime(files: readonly string[]): Promise<number | null> {
+  let latest: number | null = null
+  await Promise.all(files.map(async (file) => {
+    const info = await stat(file).catch(() => null)
+    if (info?.isFile() && (latest === null || info.mtimeMs > latest)) latest = info.mtimeMs
+  }))
+  return latest
+}
 
 // A chat page stops adding older stages once it holds this many items.
 const CHAT_PAGE_ITEMS = 1000
@@ -292,7 +307,7 @@ export class ConversationService {
 
   private capacityReleased: (() => void) | null = null
   private readonly freshCatalogs = new Set<AgentKind>()
-  private readonly catalogs = new Map<AgentKind, Promise<ChatCatalog | null>>()
+  private readonly catalogs = new Map<AgentKind, CatalogCacheEntry>()
   // Command reads by environment, each kept a while so typing / again starts no agent.
   private readonly commandReads = new Map<string, { at: number; read: Promise<ChatCommand[] | null> }>()
   private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string }>()
@@ -2798,8 +2813,8 @@ export class ConversationService {
 
   // What a new chat can pick from before its agent starts: the models the agent listed last,
   // kept as each chat stage reports them, read back from the newest stage after a restart, and
-  // asked of the CLI only when it never ran a chat. On a provider, the provider's models; null
-  // where it does not serve the agent.
+  // asked of the CLI only when it never ran a chat or its tracked config files changed. On a
+  // provider, the provider's models; null where it does not serve the agent.
   chatCatalog(agent: AgentKind, providerId?: string, refresh = false): Promise<ChatCatalog | null> {
     if (providerId !== undefined) {
       const provider = this.providers?.get(providerId)
@@ -2813,10 +2828,25 @@ export class ConversationService {
       return Promise.resolve({ models })
     }
     if (refresh) this.invalidateCli(agent)
-    const known = this.catalogs.get(agent)
-    if (known) return known
     const adapter = adapterOf(agent)
-    const found = this.freshCatalogs.has(agent) || adapter.partialStageCatalog ? null : this.catalogFromStages(agent)
+    const configFiles = adapter.catalogConfigFiles?.(process.env)
+    return configFiles?.length
+      ? latestCatalogConfigMtime(configFiles).then((modifiedAt) => this.resolveNativeCatalog(agent, adapter, modifiedAt, refresh))
+      : this.resolveNativeCatalog(agent, adapter, null, refresh)
+  }
+
+  private resolveNativeCatalog(agent: AgentKind, adapter: AgentAdapter, configModifiedAt: number | null, refresh: boolean): Promise<ChatCatalog | null> {
+    if (refresh) {
+      // Re-invalidate after awaiting stat so an interleaved non-refresh probe cannot hijack an explicit refresh.
+      this.invalidateCli(agent)
+    } else {
+      const known = this.catalogs.get(agent)
+      if (known) {
+        if (configModifiedAt === null || configModifiedAt < known.observedAt) return known.promise
+        this.invalidateCli(agent)
+      }
+    }
+    const found = this.freshCatalogs.has(agent) || adapter.partialStageCatalog ? null : this.catalogFromStages(agent, configModifiedAt)
     const activeAccountCtx = async () => {
       if (!this.accounts) return undefined
       const launched = await this.accounts.launch(agent)
@@ -2824,21 +2854,28 @@ export class ConversationService {
       const home = this.accounts.home?.(agent, launched.id) ?? launched.env?.GEMINI_HOME
       return { id: launched.id, ...(home ? { home } : {}), ...(launched.env ? { env: launched.env } : {}) }
     }
-    const catalog = found ? Promise.resolve(found) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent)).then((result) => {
-      if (this.catalogs.get(agent) === catalog) this.catalogProblems.delete(agent)
+    const probedAt = Date.now()
+    const entry: CatalogCacheEntry = {
+      promise: Promise.resolve(null),
+      // Advance past configModifiedAt on probes so same-ms edits or ahead-of-clock mtimes reuse the probe instead of looping.
+      observedAt: found ? found.startedAt : configModifiedAt !== null ? Math.max(probedAt, configModifiedAt + 1) : probedAt
+    }
+    const catalog = found ? Promise.resolve(found.catalog) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent)).then((result) => {
+      if (this.catalogs.get(agent) === entry) this.catalogProblems.delete(agent)
       if (result) this.noteEfforts(agent, result.models)
       return result
     }, (error: unknown) => {
-      if (this.catalogs.get(agent) === catalog) {
+      if (this.catalogs.get(agent) === entry) {
         if (error instanceof Rejection) this.catalogProblems.set(agent, { reason: error.reason, message: error.message })
         else this.catalogProblems.delete(agent)
       }
       return null
     })
-    this.catalogs.set(agent, catalog)
+    entry.promise = catalog
+    this.catalogs.set(agent, entry)
     // A probe that failed is tried again next time rather than remembered.
     void catalog.then((result) => {
-      if (this.catalogs.get(agent) !== catalog) return
+      if (this.catalogs.get(agent) !== entry) return
       if (result) this.freshCatalogs.delete(agent)
       else this.catalogs.delete(agent)
     })
@@ -2962,10 +2999,13 @@ export class ConversationService {
     )
   }
 
-  private catalogFromStages(agent: AgentKind): ChatCatalog | null {
+  private catalogFromStages(agent: AgentKind, configModifiedAt: number | null = null): { catalog: ChatCatalog; startedAt: number } | null {
     const stage = this.store.latestChatStage(agent, Boolean(this.isolatedHistory[agent]))
-    const conversation = stage ? this.store.get(stage.conversationId) : null
-    return stage && conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
+    if (!stage) return null
+    if (configModifiedAt !== null && configModifiedAt >= stage.startedAt) return null
+    const conversation = this.store.get(stage.conversationId)
+    const catalog = conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
+    return catalog ? { catalog, startedAt: stage.startedAt } : null
   }
 
   private noteEfforts(agent: AgentKind, models: readonly ChatModel[]): void {
@@ -2995,10 +3035,12 @@ export class ConversationService {
     const agent = this.store.get(conversationId)?.agent
     if (!catalog || !agent) return
     this.noteEfforts(agent, catalog.models)
-    const stage = this.store.activeStage(conversationId)
-    if (stage && !stage.route && Boolean(stage.isolatedHistory) === Boolean(this.isolatedHistory[agent]) && !adapterOf(agent).partialStageCatalog) {
-      this.catalogs.set(agent, Promise.resolve(catalog))
-    }
+    const active = this.store.activeStage(conversationId)
+    if (!active || active.route || Boolean(active.isolatedHistory) !== Boolean(this.isolatedHistory[agent]) || adapterOf(agent).partialStageCatalog) return
+    const existing = this.catalogs.get(agent)
+    // Do not let an older running stage overwrite a fresher probe or newer stage's catalog.
+    if (existing && existing.observedAt > active.startedAt) return
+    this.catalogs.set(agent, { promise: Promise.resolve(catalog), observedAt: active.startedAt })
   }
 
   // Lists read a small saved summary instead of replaying every conversation's chat log.

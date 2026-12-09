@@ -9,16 +9,21 @@ export type ModelChoice = { model?: string; effort?: string }
 export type AgentCatalogState = {
   catalog: ChatCatalog | null | undefined
   refreshing: boolean
+  // The last manual refresh found no models, so the list shown is the one from before it.
+  refreshFailed: boolean
   refresh?: () => void
 }
 
 // The models an agent offers, or a model provider offers it: re-asked whenever the caller opens,
 // switches agent/provider or reconnects while keeping the last known list visible. Native agents
 // on cores with `chat-catalog-refresh` also expose a manual refresh that probes the CLI directly.
+// A native agent answers null when its CLI could not be asked, so that keeps the list it had; a
+// provider's null means it no longer serves the agent.
 export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, selected?: string | null): AgentCatalogState {
   const rpc = useCore((s) => s.rpc)
   const [catalogs, setCatalogs] = useState<Record<string, ChatCatalog | null>>({})
   const [refreshing, setRefreshing] = useState(false)
+  const [refreshFailed, setRefreshFailed] = useState(false)
   const refreshingRef = useRef(false)
   const seqRef = useRef(0)
   const providerId = selected === undefined ? provider?.id : selected
@@ -29,16 +34,18 @@ export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, 
     if (!agent || !key || !rpc || !enabled) return
     if (forceRefresh && (!canRefresh || refreshingRef.current)) return
     const seq = ++seqRef.current
+    setRefreshFailed(false)
     if (forceRefresh) {
       refreshingRef.current = true
       setRefreshing(true)
     }
     const settle = (catalog: ChatCatalog | null) => {
       if (seqRef.current !== seq) return
-      setCatalogs((known) => ({ ...known, [key]: catalog }))
+      setCatalogs((known) => (catalog === null && !providerId && known[key] ? known : { ...known, [key]: catalog }))
       if (forceRefresh) {
         refreshingRef.current = false
         setRefreshing(false)
+        setRefreshFailed(catalog === null)
       }
     }
     rpc.call('conversations.chatCatalog', {
@@ -52,6 +59,7 @@ export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, 
     seqRef.current += 1
     refreshingRef.current = false
     setRefreshing(false)
+    setRefreshFailed(false)
     if (!agent || !key || !rpc || !enabled) return
     requestCatalog(false)
     return () => {
@@ -64,6 +72,7 @@ export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, 
   return {
     catalog: key ? catalogs[key] : null,
     refreshing,
+    refreshFailed,
     refresh: canRefresh ? refresh : undefined
   }
 }

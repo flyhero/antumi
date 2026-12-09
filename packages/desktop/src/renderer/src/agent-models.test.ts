@@ -266,7 +266,7 @@ describe('useProviderCatalogState', () => {
     expect(latest?.catalog?.models.map((each) => each.id)).toEqual(['local/v1', 'local/fresh'])
     expect(oldCore.requests.map((each) => each.params)).toEqual([{ agent: 'opencode' }])
 
-    // Manual refresh failure settles cleanly back to refreshing: false without throwing.
+    // A failed manual refresh settles back to refreshing: false and keeps the list it had.
     const failing = makeRpc(['chat-catalog-refresh'])
     act(() => { useCore.setState({ rpc: failing.rpc }) })
     failing.requests[0]!.resolve(catalogOf('local/v1'))
@@ -276,6 +276,54 @@ describe('useProviderCatalogState', () => {
     failing.requests[1]!.reject('probe failed')
     await flush()
     expect(latest?.refreshing).toBe(false)
+    expect(latest?.refreshFailed).toBe(true)
+    expect(latest?.catalog?.models.map((each) => each.id)).toEqual(['local/v1'])
+  })
+
+  it('keeps a native list when its CLI answers nothing, and clears the failure on the next answer', async () => {
+    const { rpc, requests } = makeRpc(['chat-catalog-refresh'])
+    useCore.setState({ rpc })
+
+    // Nothing known yet: null is the answer, shown as the agent's default.
+    renderHarness({ agent: 'opencode', selected: null, enabled: true })
+    requests[0]!.resolve(null)
+    await flush()
+    expect(latest?.catalog).toBeNull()
+    expect(latest?.refreshFailed).toBe(false)
+
+    act(() => { latest?.refresh?.() })
+    requests[1]!.resolve(catalogOf('local/v1'))
+    await flush()
+    expect(latest?.catalog?.models.map((each) => each.id)).toEqual(['local/v1'])
+
+    act(() => { latest?.refresh?.() })
+    requests[2]!.resolve(null)
+    await flush()
+    expect(latest?.refreshFailed).toBe(true)
+    expect(latest?.catalog?.models.map((each) => each.id)).toEqual(['local/v1'])
+
+    // A re-opened editor whose probe fails (say, a config edit broke it) keeps the list too.
+    renderHarness({ agent: 'opencode', selected: null, enabled: false })
+    renderHarness({ agent: 'opencode', selected: null, enabled: true })
+    expect(latest?.refreshFailed).toBe(false)
+    requests[3]!.resolve(null)
+    await flush()
+    expect(latest?.catalog?.models.map((each) => each.id)).toEqual(['local/v1'])
+
+    act(() => { latest?.refresh?.() })
+    requests[4]!.resolve(catalogOf('local/v1', 'local/v2'))
+    await flush()
+    expect(latest?.refreshFailed).toBe(false)
+    expect(latest?.catalog?.models.map((each) => each.id)).toEqual(['local/v1', 'local/v2'])
+
+    // A provider that answers null no longer serves the agent: that empties its list.
+    renderHarness({ agent: 'opencode', selected: 'gw', enabled: true })
+    requests[5]!.resolve(catalogOf('antumi-gw/gw-model'))
+    await flush()
+    renderHarness({ agent: 'opencode', selected: 'gw', enabled: false })
+    renderHarness({ agent: 'opencode', selected: 'gw', enabled: true })
+    requests[6]!.resolve(null)
+    await flush()
     expect(latest?.catalog).toBeNull()
   })
 

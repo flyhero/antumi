@@ -100,5 +100,10 @@ describe('Antigravity model choices', () => {
     expect(refreshingEmptyHtml).toContain('正在读取模型…')
     expect(refreshingEmptyHtml).toContain('aria-busy="true"')
     expect(refreshingEmptyHtml).toContain('aria-label="正在刷新模型列表…"')
+
+    const failedHtml = renderToStaticMarkup(AgentModelPicker({ catalog, choice: { model: 'flash' }, onChange: () => {}, size: 'field', onRefresh, refreshFailed: true }))
+    expect(failedHtml).toContain('aria-label="没能刷新模型列表，点击重试"')
+    expect(failedHtml).toContain('data-tone="warning"')
+    expect(renderToStaticMarkup(AgentModelPicker({ catalog, choice: { model: 'flash' }, onChange: () => {}, onRefresh, refreshFailed: true, refreshing: true }))).not.toContain('data-tone="warning"')
   })
 })

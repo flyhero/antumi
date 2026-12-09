@@ -8,7 +8,7 @@ import { RefreshIcon } from './icons'
 // An agent's model and effort, picked the way the composer picks them: one picker for both, the
 // default model shown by name so it always says what will run. While the agent's models are on
 // their way, or it lists none, it says so and takes nothing.
-export function AgentModelPicker({ catalog, choice, onChange, size, placement = 'below', align = 'start', disabled = false, onRefresh, refreshing = false }: {
+export function AgentModelPicker({ catalog, choice, onChange, size, placement = 'below', align = 'start', disabled = false, onRefresh, refreshing = false, refreshFailed = false }: {
   catalog: ChatCatalog | null | undefined
   choice: ModelChoice
   onChange: (next: ModelChoice) => void
@@ -18,6 +18,7 @@ export function AgentModelPicker({ catalog, choice, onChange, size, placement = 
   disabled?: boolean
   onRefresh?: () => void
   refreshing?: boolean
+  refreshFailed?: boolean
 }) {
   const { defaultModel, modelId, effort } = resolveModel(catalog, choice)
   const picker = !catalog?.models.length
@@ -47,7 +48,7 @@ export function AgentModelPicker({ catalog, choice, onChange, size, placement = 
       )
     })()
   if (!onRefresh || disabled) return picker
-  const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : 'AgentModelPicker.refreshModels')
+  const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : refreshFailed ? 'AgentModelPicker.refreshFailed' : 'AgentModelPicker.refreshModels')
   return (
     <div className="agent-model-picker-row">
       {picker}
@@ -56,6 +57,7 @@ export function AgentModelPicker({ catalog, choice, onChange, size, placement = 
         className="tool-button"
         disabled={refreshing}
         aria-busy={refreshing || undefined}
+        data-tone={refreshFailed && !refreshing ? 'warning' : undefined}
         aria-label={refreshLabel}
         title={refreshLabel}
         onClick={onRefresh}

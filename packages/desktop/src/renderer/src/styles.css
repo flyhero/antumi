@@ -9265,6 +9265,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .agent-model-picker-row > .chat-picker[data-size='field'] { flex: 1; min-width: 0; width: auto; }
 .agent-model-picker-row > .tool-button { flex-shrink: 0; width: 28px; height: 28px; border-radius: var(--radius-sm); }
 .agent-model-picker-row > .tool-button svg { width: 15px; height: 15px; }
+.agent-model-picker-row > .tool-button[data-tone='warning'] { color: var(--warning); }
 @media (prefers-reduced-motion: reduce) {
   .agent-model-picker-row > .tool-button[aria-busy='true'] svg { animation: none; color: var(--status-running); }
 }

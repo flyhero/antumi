@@ -9,6 +9,12 @@ export function targetCanReceiveTask(target: Pick<DelegationTarget, 'capability'
   return target.capability !== 'readOnly'
 }
 
+// Which projects a task may use: one the computer could not answer for counts as Git, as the new
+// conversation page treats it; only a definite no drops it.
+export function gitProjectPaths(paths: readonly string[], answers: readonly (boolean | null)[]): string[] {
+  return paths.filter((_path, index) => answers[index] !== false)
+}
+
 export function extraModes(mode: string | null | undefined) {
   // Core knows if the conversation can actually bypass; a client cannot grant it that permission.
   return DELEGATION_MODES.filter((each) => checkCallerMode(each, mode, mode === 'bypass') === null)

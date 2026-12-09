@@ -257,6 +257,7 @@ describe('ConversationService', () => {
         const team = tasks.create('Team', { squadId: randomUUID() })
         await expect(rpc['tasks.update']({ id: team.id, squadId: null }, phone)).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
         await expect(rpc['tasks.update']({ id: team.id, profileId: randomUUID() }, phone)).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+        await expect(rpc['tasks.update']({ id: team.id, agent: 'codex' }, phone)).rejects.toMatchObject({ reason: 'squad-managed' })
         expect(tasks.get(team.id)?.squadId).toBe(team.squadId)
         expect(() => rpc['squadCalls.list']({ id: randomUUID(), read: true }, phone)).toThrow(expect.objectContaining({ reason: 'mobile-not-allowed' }))
       })

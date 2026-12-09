@@ -226,13 +226,13 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 读其他 | `attachments.stat` `read`、`tasks.list`、`tasks.changes`（任务 worktree 的分支、提交与文件增删统计）、`usage.list`、`projects.recent`、`system.environment`、`todos.list`（会话的待办，core 说 `mobile-todos` 时才有） | ✓ | ✓ |
 | 查看委派 | `agentCalls.list`（不传 `read`）、`squadCalls.list`（不传 `read`）、`agentCalls.changed`、`squadCalls.changed`，需 `mobile-agent-calls` / `squad-calls`；查看不消费待交回主会话的结果 | ✓ | ✓ |
 | 查看智能体 | `agentProfiles.list` `work`、`agentProfiles.changed`；会话派出的任务 `taskCalls.list`（不传 `read`）、`taskCalls.changed`。需 `agent-mobile` | ✓ | ✓ |
-| 智能体的常驻会话和派出的活 | `agentProfiles.openHome`（只打开已有的，没有时拒绝 `agent-home-missing`）、`agentCalls.reply`（只以用户身份回答成员或派出的任务的提问）、`taskCalls.message`（只在验收卡片上带一句话打回：任务待验收、以用户身份）。需 `agent-mobile` | ✓ | |
+| 智能体的常驻会话和派出的活 | `agentProfiles.openHome`（只打开已有的，没有时拒绝 `agent-home-missing`）、`agentCalls.reply`（只以用户身份回答成员或派出的任务的提问）、`taskCalls.message`（以用户身份补充要求；任务待验收时这段话记为一次打回，能不能接由 `checkTaskMessage` 决定）。需 `agent-mobile` 或 `mobile-delegation-control` | ✓ | |
 | 回答请求 | `conversations.respond`（全部参数，和电脑上一样） | ✓ | |
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
 | @ 和 / | `conversations.searchFiles`（只搜这个会话自己的项目目录）、`agentCalls.targets` `squadCalls.targets`、`chatCommands.list`（需 `mobile-mentions`）；新会话通过 `mobile.draftCompletions` 查询手机可选项目里的候选（需 `mobile-draft-completions`） | ✓ | |
 | 会话控制 | `conversations.interrupt`（结束本轮）、`continue`、`setOption`、`handoff`（只限独立会话）、`create`、`projects.branches`（最近项目或共享目录内的项目）、`mobile.projectFolders`（浏览共享目录）、`translate`（用会话 Agent 的小模型翻译回复，core 说 `mobile-translate` 时才有）、`stopBackground`（单独停下一项后台工作，core 说 `mobile-background` 时才有）、`todos.check`（勾掉或改回一项待办，增删改留在电脑上） | ✓ | |
 | 会话管理 | `conversations.setArchived`、`delete`（任务会话仍由任务管理） | ✓ | |
-| 任务 | `tasks.create`（最近项目或电脑共享的目录，不能带 `squadId`）、`update`、`redo`、`reopen`、`delete`、`handoff`、`submit`、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel`；需 core 声明 `mobile-task-management` | ✓ | |
+| 任务 | `tasks.create`（最近项目或电脑共享的目录，不能带 `squadId`）、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel`；以及需 core 声明 `mobile-task-management` 的 `update`、`redo`、`reopen`、`delete`、`handoff`、`submit` | ✓ | |
 | 发起与干预委派 | `agentCalls.dispatch` `cancel` `resumeCheck` `resume` `redirect` `steer`、`taskCalls.dispatch` `cancel`、`taskCalls.message`（以用户身份，任务状态由 `checkTaskMessage` 裁决）、`squadCalls.dispatch` `cancel`；需 core 声明 `mobile-delegation-control` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
 | 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`taskCalls.changed`、`squadCalls.changed` | ✓ | ✓ |

@@ -57,6 +57,8 @@ export function AgentScreen({ id }: { id: string }) {
   }, [online, load, tasks, members])
   if (!profile) return <Screen title={t('agents')} onBack={() => pop()}><EmptyState icon={Bot} title={t('noSavedAgents')} /></Screen>
   const home = homeOf(profile, conversations)
+  const canAssign = supportsTaskManagement() && checkTaskProfile(profile) === null
+  const canDispatch = supportsDelegationControl() && Boolean(home && canDelegate(home, false, profile))
   const groups = work ? workGroups(work) : null
   const time = (at: number) => <Text style={[type.caption, { color: theme.text3 }]}>{ago(at)}</Text>
   return (
@@ -67,15 +69,11 @@ export function AgentScreen({ id }: { id: string }) {
           : profile.homeConversationId && canOperate() && online ? <ListRow leading={<AgentAvatar agent={profile.agent} />} title={profile.name} onPress={() => void openAgentHome(profile.id)} />
           : <ListRow leading={<MessageSquare size={20} color={theme.textMuted} />} title={t('agentHomeMissing')} />}
       </ListGroup>
-      {online && canOperate() ? <ListGroup>
-        {supportsTaskManagement() && checkTaskProfile(profile) === null ? (
-          <ListRow leading={<ClipboardList size={20} color={theme.textMuted} strokeWidth={1.8} />} title={t('newTask')}
-            onPress={() => push({ name: 'newTask', profileId: profile.id })} />
-        ) : null}
-        {supportsDelegationControl() && home && canDelegate(home, false, profile) ? (
-          <ListRow leading={<Users size={20} color={theme.textMuted} strokeWidth={1.8} />} title={t('dispatchDelegation')}
-            onPress={() => push({ name: 'dispatchDelegation', id: home.id })} />
-        ) : null}
+      {online && canOperate() && (canAssign || canDispatch) ? <ListGroup>
+        {canAssign ? <ListRow leading={<ClipboardList size={20} color={theme.textMuted} strokeWidth={1.8} />} title={t('newTask')}
+          onPress={() => push({ name: 'newTask', profileId: profile.id })} /> : null}
+        {canDispatch && home ? <ListRow leading={<Users size={20} color={theme.textMuted} strokeWidth={1.8} />} title={t('dispatchDelegation')}
+          onPress={() => push({ name: 'dispatchDelegation', id: home.id })} /> : null}
       </ListGroup> : null}
       {work === null ? <Muted>{t('agentWorkUnavailable')}</Muted> : !groups || !work ? null : workEmpty(work) ? <Muted>{t('agentWorkEmpty')}</Muted> : <>
         {groups.open.length > 0 ? <ListGroup title={`${t('workTasks')} · ${groups.open.length}`}>

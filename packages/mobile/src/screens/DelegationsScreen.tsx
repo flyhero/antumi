@@ -3,7 +3,7 @@ import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, Text
 import { ChevronRight, MessageSquare, Plus, RefreshCw, Users } from 'lucide-react-native'
 import { useReducedMotion } from 'react-native-reanimated'
 import {
-  agentCallOpen, canDelegate, checkRedirectAgentCall, checkTaskMessage, callerReadOnly, squadCallOpen, taskCallOpen, taskCallsToReview, teamCallsWaitingOnUser,
+  agentCallOpen, canDelegate, checkMove, checkRedirectAgentCall, checkTaskMessage, callerReadOnly, openQuestion, squadCallOpen, taskCallOpen, taskCallsToReview, teamCallsWaitingOnUser,
   type AgentCall, type AgentCallResumeCheck, type SquadCall, type Task, type TaskCall
 } from '@antumi/protocol'
 import { Sheet } from '../components/sheet'
@@ -12,7 +12,7 @@ import { AgentAvatar, Button, EmptyState, IconButton, ListGroup, ListRow, Muted,
 import { strings, t } from '../i18n'
 import { pop, push } from '../navigation'
 import {
-  cancelAgentCall, cancelSquadCall, cancelTaskCall, checkResumeAgentCall, finishTask, messageTaskCall, openAgentCall, redirectAgentCall,
+  cancelAgentCall, cancelSquadCall, cancelTaskCall, checkResumeAgentCall, finishTask, messageTaskCall, openAgentCall, redirectAgentCall, replyToCaller,
   resumeAgentCall, steerAgentCall, supportsDelegationControl, supportsSquadCalls, supportsTaskCalls, supportsTaskManagement, useSession,
   watchAgentCalls, watchSquadCalls, watchTaskCalls
 } from '../session'
@@ -83,9 +83,10 @@ export function DelegationsScreen({ id }: { id: string }) {
   useEffect(() => {
     setResume(null)
     setText('')
-    if (!agent || !control || !online || (agent.state !== 'failed' && agent.state !== 'cancelled')) return
+    // Resume is an operating phone's to ask about; a viewing one only reads the call.
+    if (!agent || !control || !operates || !online || (agent.state !== 'failed' && agent.state !== 'cancelled')) return
     void checkResumeAgentCall(id, agent.id).then(setResume)
-  }, [agent?.id, agent?.state, control, online, id])
+  }, [agent?.id, agent?.state, control, operates, online, id])
   const run = async (key: string, action: () => Promise<unknown>) => {
     setBusy(key)
     await action()
@@ -151,10 +152,27 @@ export function DelegationsScreen({ id }: { id: string }) {
         <View style={styles.section}><Muted>{t('delegationTask')}</Muted><Text selectable style={[type.secondary, { color: theme.text }]}>{agent.instruction}</Text></View>
         {agent.error ? <Text selectable style={[type.secondary, { color: theme.danger }]}>{agent.error}</Text> : null}
         {agent.result ? <View style={styles.section}><Muted>{t('delegationResult')}</Muted><Markdown text={agent.result} /></View> : null}
+        {(() => {
+          // The member's own question, answerable here in its caller's place, as the chat dock does.
+          const asked = openQuestion(agent)?.question
+          return asked ? <View style={styles.section}>
+            <Muted>{t('waiterQuestion', { name: agent.profile.name })}</Muted>
+            <Text selectable style={[type.secondary, { color: theme.text }]}>{asked.text}</Text>
+            {asked.options.length ? <View style={styles.actions}>{asked.options.map((option) => (
+              <Button key={option} label={option} busy={busy === `answer:${option}`} disabled={!operates || busy !== null}
+                onPress={() => void run(`answer:${option}`, () => replyToCaller(id, agent.id, asked.id, option))} style={styles.action} />
+            ))}</View> : null}
+          </View> : null
+        })()}
         {operates && control ? <>
           {(agent.state === 'running' || agent.state === 'awaiting' || agent.state === 'failed' || agent.state === 'cancelled') ? <TextInput value={text} onChangeText={setText} editable={busy === null} multiline maxLength={4000}
             placeholder={t(agent.state === 'failed' || agent.state === 'cancelled' ? 'resumeNotePlaceholder' : 'steerPlaceholder')} placeholderTextColor={theme.text3}
             style={[type.secondary, styles.input, { color: theme.text, backgroundColor: theme.raised, borderColor: theme.border }]} /> : null}
+          {openQuestion(agent)?.question ? <Button label={t('submitAnswer')} busy={busy === 'answer'} disabled={!text.trim() || busy !== null}
+            onPress={() => {
+              const question = openQuestion(agent)?.question
+              if (question) void run('answer', () => replyToCaller(id, agent.id, question.id, text.trim()))
+            }} /> : null}
           {agentCallOpen(agent) ? <View style={styles.actions}>
             {agent.state === 'running' || agent.state === 'awaiting' ? <Button label={t('steer')} busy={busy === 'steer'} disabled={!text.trim()}
               onPress={() => void run('steer', () => steerAgentCall(id, agent.id, text.trim()))} style={styles.action} /> : null}
@@ -162,7 +180,12 @@ export function DelegationsScreen({ id }: { id: string }) {
               ? <Button label={t('redirect')} busy={busy === 'redirect'} disabled={!text.trim()} onPress={() => void run('redirect', () => redirectAgentCall(id, agent.id, text.trim()))} style={styles.action} /> : null}
           </View> : null}
           {agent.state === 'failed' || agent.state === 'cancelled' ? <>
-            {resume ? <Muted>{t('resumeHint', { attempt: agent.attempt, error: agent.error ?? '' })}</Muted> : null}
+            {resume ? <>
+              <Muted>{t('resumeHint', { attempt: agent.attempt, error: agent.error ?? '' })}</Muted>
+              {resume.turnsSince > 0 || resume.redoneBy ? <Muted>{t('resumeRisk', {
+                turns: resume.turnsSince, redone: resume.redoneBy ? t('resumeRedone') : t('resumeNotRedone')
+              })}</Muted> : null}
+            </> : null}
             <Button label={t('resume')} kind="primary" busy={busy === 'resume'} disabled={!resume || resume.blocker !== null}
               onPress={() => void run('resume', () => resumeAgentCall(id, agent.id, text.trim() || undefined))} />
           </> : null}
@@ -184,13 +207,18 @@ export function DelegationsScreen({ id }: { id: string }) {
           {call.error ? <Text selectable style={[type.secondary, { color: theme.danger }]}>{call.error}</Text> : null}
           {call.result ? <View style={styles.section}><Muted>{t('delegationResult')}</Muted><Markdown text={call.result} /></View> : null}
           <Button label={t('openTask')} onPress={() => openTask(call.taskId)} />
+          {linked?.conversationId ? <Button label={t('openConversation')} icon={MessageSquare}
+            onPress={() => {
+              const conversationId = linked?.conversationId
+              if (conversationId) { setSelected(null); push({ name: 'chat', id: conversationId }) }
+            }} /> : null}
           {messageable ? <>
             <TextInput value={text} onChangeText={setText} editable={busy === null} multiline maxLength={4000}
               placeholder={t('messageTaskPlaceholder')} placeholderTextColor={theme.text3}
               style={[type.secondary, styles.input, { color: theme.text, backgroundColor: theme.raised, borderColor: theme.border }]} />
             <Button label={t('messageTask')} busy={busy === 'message'} disabled={!text.trim()} onPress={() => void run('message', () => messageTaskCall(id, call.id, text.trim()))} />
           </> : null}
-          {review ? <Button label={t('accept')} kind="primary" busy={busy === 'accept'} disabled={!review.acceptable} onPress={() => void run('accept', () => finishTask(call.taskId))} /> : null}
+          {review && operates ? <Button label={t('accept')} kind="primary" busy={busy === 'accept'} disabled={!review.acceptable} onPress={() => void run('accept', () => finishTask(call.taskId))} /> : null}
           {operates && control && enhanced && taskCallOpen(call) ? <Button label={t('cancelTask')} kind="danger" busy={busy === 'cancelTask'}
             onPress={() => Alert.alert(t('cancelTask'), t('cancelTaskConfirm', { title: call.title, stops: '' }), [
               { text: t('back'), style: 'cancel' },
@@ -209,6 +237,11 @@ export function DelegationsScreen({ id }: { id: string }) {
           ))}
         </ListGroup> : null}
         <Button label={t('openTask')} onPress={() => openTask(team.taskId)} />
+        {operates && (() => {
+          const linked = taskOf(team.taskId)
+          return linked?.status === 'review' && checkMove(linked, 'done') === null
+            ? <Button label={t('accept')} kind="primary" busy={busy === 'acceptTeam'} onPress={() => void run('acceptTeam', () => finishTask(team.taskId))} /> : null
+        })()}
         {operates && control && squadCallOpen(team) ? <Button label={t('cancelSquadCall')} kind="danger" busy={busy === 'cancelTeam'}
           onPress={() => Alert.alert(t('cancelSquadCall'), t('cancelSquadCallConfirm', { name: team.squad.name }), [
             { text: t('back'), style: 'cancel' },

@@ -45,8 +45,8 @@ export function HandoffScreen({ id, kind = 'conversation' }: { id: string; kind?
   const exhausted = options?.modelProvider
     ? exhaustedText(providers.find((each) => each.id === options.modelProvider)?.planUsage, modelText(options.model), now)
     : agent ? exhaustedText(usage?.find((each) => each.agent === agent), modelText(options?.model), now) : null
-  const allowed = task ? enhanced && !task.profileId && !task.squadId
-    && checkTaskHandoff(task, dependenciesOf(task, tasks), conversation?.chat?.turn ?? null) === null
+  const blocker = task ? checkTaskHandoff(task, dependenciesOf(task, tasks), conversation?.chat?.turn ?? null) : null
+  const allowed = task ? enhanced && !task.profileId && !task.squadId && blocker === null
     : conversation && canHandOff() && handOffable(conversation)
   const ready = operates && Boolean(allowed && agent && options && !options.loading && (!planning || options.modes.includes('plan'))) && !busy
   const go = async (stopRunning: boolean) => {
@@ -101,7 +101,8 @@ export function HandoffScreen({ id, kind = 'conversation' }: { id: string; kind?
         </View>
       </View>
       {kind === 'task' && !allowed
-        ? <Muted>{t(task?.profileId || task?.squadId ? 'handoffUnavailable' : 'taskHandoffNeedsChat')}</Muted>
+        ? <Muted>{t(task?.profileId || task?.squadId ? 'handoffUnavailable' : !enhanced ? 'handoffVersion'
+          : blocker === 'chat-busy' ? 'handoffBusy' : blocker === 'no-chat' ? 'taskHandoffNeedsChat' : 'handoffBlocked')}</Muted>
         : <Muted>{kind === 'task' && task?.status === 'pending' ? t('planningWaits') : t('handoffHint', { agent: from ? agentName(from) : '' })}</Muted>}
       <AgentPicker title={t('handOffTo')} agents={agents} agent={agent} onPick={setAgent} failed={agentsFailed} onRetry={retryAgents} empty={t('noOtherAgents')} />
       {exhausted ? <QuotaWarning text={exhausted} /> : null}

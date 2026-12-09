@@ -190,6 +190,36 @@ it('sends the task’s launch mode and automatic start with creation', async () 
   }))
 })
 
+it('does not watch teams on an older core whose allowlist has no squadCalls.list', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+  const older = link()
+  older.connection.welcome.features.push('squad-calls')
+  transport.mockResolvedValueOnce(older.connection)
+  await session.connect(computer.key)
+  const receive = vi.fn(), failed = vi.fn()
+  const stop = session.watchSquadCalls('parent', receive, failed)
+  expect(older.call).not.toHaveBeenCalledWith('squadCalls.list', expect.anything())
+  expect(receive).not.toHaveBeenCalled()
+  // An older core is not an error the screen should report: it simply has no teams to show.
+  expect(failed).not.toHaveBeenCalled()
+  stop()
+})
+
+it('watches teams once the core lists them to phones', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+  const current = link()
+  current.connection.welcome.features.push('squad-calls', 'mobile-task-management')
+  transport.mockResolvedValueOnce(current.connection)
+  await session.connect(computer.key)
+  const calls = vi.fn()
+  const stop = session.watchSquadCalls('parent', calls, () => {})
+  await vi.waitFor(() => expect(calls).toHaveBeenCalledWith([]))
+  expect(current.call).toHaveBeenCalledWith('squadCalls.list', { id: 'parent' })
+  stop()
+})
+
 it('probes an open link on iOS when the app comes back', async () => {
   ;(Platform as { OS: string }).OS = 'ios'
   try {

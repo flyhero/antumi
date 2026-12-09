@@ -34,6 +34,8 @@ function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
     },
     'conversations.list': () => [],
     'agentCalls.list': () => [CALL],
+    'tasks.changes': () => [],
+    'squadCalls.list': () => [],
     'projects.recent': () => BIG,
     'conversations.messages': ({ id }) => [{
       sequence: 1, conversationId: id, stageId: '00000000-0000-4000-8000-000000000001',
@@ -220,6 +222,17 @@ describe('the phone link', () => {
     await until(() => changes.length ? true : undefined)
     expect(changes).toEqual(['completed'])
     await expect(connection.call('agentCalls.cancel', { id: CALL.parentId, callId: CALL.id })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+  })
+
+  it('lets a viewing phone read a task\'s changes and the teams handed out, and manage neither', async () => {
+    const { connection } = await pair(generateKeyPair())
+    const id = '00000000-0000-4000-8000-000000000000'
+    expect(await connection.call('tasks.changes', { id })).toEqual([])
+    expect(await connection.call('squadCalls.list', { id })).toEqual([])
+    await expect(connection.call('tasks.update', { id, title: 'Renamed' })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+    await expect(connection.call('tasks.delete', { id })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+    await expect(connection.call('agentCalls.steer', { id, callId: CALL.id, text: 'Go on' })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+    await expect(connection.call('squadCalls.dispatch', { id, squadId: CALL.id, instruction: 'Do it', ref: 'once' })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
   })
 
   it('does not wait out an address that never answers before trying the next', async () => {

@@ -7,7 +7,7 @@ import {
 } from '@antumi/protocol'
 import { ChoiceList } from '../components/sheet'
 import { Button, ListRow, Muted, Screen, confirmTap } from '../components/ui'
-import { extraModes, retryableDispatch, targetCanReceiveTask, writableProjects } from '../delegation-draft'
+import { extraModes, gitProjectPaths, retryableDispatch, targetCanReceiveTask, writableProjects } from '../delegation-draft'
 import { strings, t } from '../i18n'
 import { folderName, globalPermissionModeName } from '../labels'
 import { pop, useNavigation } from '../navigation'
@@ -79,7 +79,7 @@ function DispatchForm({ conversation, initial }: { conversation: Conversation; i
     let live = true
     const paths = projectKey.split('\0')
     void Promise.all(paths.map(isGitProject)).then((valid) => {
-      if (live) setGit({ key: projectKey, paths: paths.filter((_path, index) => valid[index] === true) })
+      if (live) setGit({ key: projectKey, paths: gitProjectPaths(paths, valid) })
     })
     return () => { live = false }
   }, [online, reads, welcome, projectKey, retry])

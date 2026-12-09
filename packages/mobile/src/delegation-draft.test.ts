@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { extraModes, retryableDispatch, targetCanReceiveTask, writableProjects } from './delegation-draft'
+import { extraModes, gitProjectPaths, retryableDispatch, targetCanReceiveTask, writableProjects } from './delegation-draft'
 
 it('keeps one reference for an identical dispatch after a response is lost', () => {
   let n = 0
@@ -15,6 +15,10 @@ it('does not offer any mode wider than the caller’s current mode', () => {
   expect(extraModes('ask')).toEqual(['ask'])
   expect(extraModes('acceptEdits')).toEqual(['ask', 'acceptEdits'])
   expect(extraModes('readOnly')).toEqual([])
+})
+
+it('keeps a project the computer could not answer for, and drops only a definite no', () => {
+  expect(gitProjectPaths(['/git', '/plain', '/unknown'], [true, false, null])).toEqual(['/git', '/unknown'])
 })
 
 it('offers writable projects only and excludes read-only saved targets from task dispatch', () => {

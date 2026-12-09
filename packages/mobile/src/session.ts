@@ -1242,8 +1242,11 @@ export function supportsTaskCalls(state: State = useSession.getState()): boolean
   return state.welcome?.features.includes('task-calls') ?? false
 }
 
+// `squad-calls` alone is not enough: a core from before phones could list teams would refuse
+// squadCalls.list. mobile-task-management marks the version whose phone allowlist has it.
 export function supportsSquadCalls(state: State = useSession.getState()): boolean {
-  return state.welcome?.features.includes('squad-calls') ?? false
+  const features = state.welcome?.features
+  return Boolean(features?.includes('squad-calls') && features.includes('mobile-task-management'))
 }
 
 // The tasks a conversation handed out, followed as watchAgentCalls follows its members.

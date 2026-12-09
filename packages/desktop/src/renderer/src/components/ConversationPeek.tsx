@@ -118,7 +118,7 @@ export function ConversationPeek({ conversation, row }: { conversation: Conversa
         <dt>{t('ConversationPeek.agent')}</dt>
         <dd className="conversation-peek-agent">
           {conversation.profile ? <ProfileAvatar profile={conversation.profile} /> : <AgentIcon agent={conversation.agent} />}
-          <span>{[conversation.profile?.name ?? agentLabel(conversation.agent), model].filter(Boolean).join(' · ')}</span>
+          <span>{[agentLabel(conversation.agent), conversation.profile?.name, model].filter(Boolean).join(' · ')}</span>
         </dd>
         <dt>{t('ConversationPeek.status')}</dt>
         <dd className="conversation-live" data-state={activity?.state}>{state}</dd>

@@ -42,16 +42,19 @@ function row(html: string, attribute: string, value: string): string {
 }
 
 describe('an agent\'s face in the conversation list', () => {
-  it('draws a saved agent\'s own face instead of its agent\'s logo, in a chat and in a task', () => {
+  it('draws a saved agent\'s own face, and still says which agent it runs on', () => {
     useCore.setState({
       conversations: { [id(1)]: chat(1, '审查会话'), [id(2)]: chat(2, '审查任务') },
       tasks: { [id(2)]: task(2) }
     })
     const html = renderToStaticMarkup(createElement(ConversationList))
-    for (const [attribute, value] of [['data-conversation-id', id(1)], ['data-task-id', id(2)]] as const) {
-      const line = row(html, attribute, value)
-      expect(line).toContain('class="agent-avatar"')
-      expect(line).not.toContain('agent-mark-claude')
-    }
+    // A chat's row leads with the face, its meta line names the agent.
+    const chatRow = row(html, 'data-conversation-id', id(1))
+    expect(chatRow).toContain('class="agent-avatar"')
+    expect(chatRow).toContain('agent-mark-claude')
+    // A task's row leads with the board's icon, so its meta line shows the face.
+    const taskRow = row(html, 'data-task-id', id(2))
+    expect(taskRow).toContain('class="agent-avatar"')
+    expect(taskRow).not.toContain('agent-mark-claude')
   })
 })

@@ -225,8 +225,8 @@ const setAside = (name: string, what: string): null => {
 // A record this stop has an answer for, and whether the process behind it can be told apart at all.
 type Claim = { record: GatewayRecord; uncertain: boolean }
 
-// The record's PID once it is proved to be that record's process and nothing else's. A record Antumi cannot
-// prove describes no gateway it may touch, and the next record is read instead.
+// The record and whether its process can be told apart at all. A record proved to name another process or
+// another home describes no gateway this may touch, and the next record is read instead.
 async function owner(name: string, home: string, ops: GatewayProcessOps): Promise<Claim | null> {
   const text = await readFile(path.join(home, name), 'utf8').catch(() => null)
   if (text === null) return null
@@ -252,7 +252,7 @@ async function owner(name: string, home: string, ops: GatewayProcessOps): Promis
   const record: GatewayRecord = { pid, started, home: listed, kind: found.kind, argv }
   const state = await ownership(record, home, ops)
   // A clock that will not answer proves neither that this is the gateway nor that it is another process, so the
-  // home stays and no second signal is sent on a PID that may still be serving on the key it started with.
+  // home stays and the PID is not signalled on a PID that may still be serving on the key it started with.
   if (state === 'unknown') return { record, uncertain: true }
   if (state === 'same') return { record, uncertain: false }
   // The record is there and the process it names is not its own, so the home stays the conversation's: saying

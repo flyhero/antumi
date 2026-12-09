@@ -55,7 +55,7 @@ export const hermes: AgentAdapter = {
       // The home its gateway ran in, spelled the way prepareHermesHome spells it: the record and the key
       // both live in it, and so does whatever is still running out of it.
       const outcome = await stopPrivateGateway(path.join(stage.sessionsRoot, stage.conversationId, 'hermes-home'))
-      // What the caller asks, on either count, the same way: the gateway is not down, so the home it ran in
+      // What the caller asks, whatever the reason, the same way: the gateway is not down, so the home it ran in
       // has not gone. A key that came back out of that home is the old one still being served.
       return outcome !== 'kept'
     }

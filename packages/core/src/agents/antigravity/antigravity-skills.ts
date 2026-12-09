@@ -1,8 +1,7 @@
 import path from 'node:path'
 import { readdir, realpath } from 'node:fs/promises'
-import { skillCommandKey } from '../../agent-commands'
 import type { ChatStage } from '../../chat-host'
-import { skillsIn } from '../../skill-manifest'
+import { skillFilesIn } from '../../skill-manifest'
 import { gitTopLevel } from '../../workspace'
 import { backendDataDir, effectiveGeminiHome } from './antigravity-backend'
 import { antigravityProviderHome } from './antigravity-provider'
@@ -32,18 +31,13 @@ export async function antigravityInlineSkillFiles(stage: ChatStage, sessionsRoot
   const config = path.join(home, 'config')
   const data = backendDataDir('agy-cli', home)
   dirs.push(path.join(config, 'skills'), path.join(home, 'skills'), path.join(home, 'antigravity-cli', 'skills'), path.join(data, 'builtin', 'skills'))
-  const files = new Map<string, string>()
-  const read = async (dir: string, prefix = '') =>
-    (await skillsIn(dir)).map(skill => [skillCommandKey(prefix + skill.name, skill.description), path.join(skill.dir, 'SKILL.md')] as const)
   const plugins = path.join(config, 'plugins')
   const pluginNames = await readdir(plugins).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error.code === 'EACCES') return []
     throw error
   })
-  const lists = await Promise.all([
-    ...[...new Set(dirs)].map(dir => read(dir)),
-    ...pluginNames.map(name => read(path.join(plugins, name, 'skills'), name + ':'))
+  return skillFilesIn([
+    ...[...new Set(dirs)].map(dir => ({ dir })),
+    ...pluginNames.map(name => ({ dir: path.join(plugins, name, 'skills'), prefix: name + ':' }))
   ])
-  for (const list of lists) for (const [key, file] of list) if (!files.has(key)) files.set(key, file)
-  return files
 }

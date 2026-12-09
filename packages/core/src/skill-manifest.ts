@@ -1,3 +1,4 @@
+import { skillCommandKey } from './agent-commands'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { SkillName, type LocalSkill, type SkillEntry } from '@antumi/protocol'
@@ -181,12 +182,24 @@ export async function skillsIn(dir: string, descriptionLimit = Infinity): Promis
     if (name.startsWith('.') || found.length >= LOCAL_SKILL_LIMIT) continue
     const folder = path.join(dir, name)
     // Followed: a skill linked in from elsewhere is as much the agent's.
-    if (!(await stat(folder).catch(() => null))?.isDirectory()) continue
-    const text = await readFile(path.join(folder, 'SKILL.md')).then(decodeSkillText, () => null)
+    const manifest = path.join(folder, 'SKILL.md')
+    if (!(await stat(manifest).catch(() => null))?.isFile()) continue
+    const text = await readFile(manifest).then(decodeSkillText, () => null)
     if (text === null) continue
     const fields = parseSkillFrontmatter(text)
     const description = (fields?.description ?? '').replace(/\s+/g, ' ').trim()
     found.push({ name: fields?.name?.trim() || name, description: description.length > descriptionLimit ? `${description.slice(0, descriptionLimit)}…` : description, dir: folder })
   }
   return found
+}
+
+// The first matching manifest wins in the agent's search order; a plugin can namespace its names.
+export async function skillFilesIn(dirs: readonly { dir: string; prefix?: string }[]): Promise<Map<string, string>> {
+  const lists = await Promise.all(dirs.map(async ({ dir, prefix = '' }) =>
+    (await skillsIn(dir)).map(skill => [skillCommandKey(prefix + skill.name, skill.description), path.join(skill.dir, 'SKILL.md')] as const)))
+  const files = new Map<string, string>()
+  for (const list of lists) {
+    for (const [key, file] of list) if (!files.has(key)) files.set(key, file)
+  }
+  return files
 }

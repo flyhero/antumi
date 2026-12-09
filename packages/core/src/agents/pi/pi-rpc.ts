@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { addedPatch, browserToolKind, CONTEXT_COMPACTED, editPatch, takeImageMarkers, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatTurnActivity, type ChatTurnState, type ModelTokens } from '@antumi/protocol'
+import { addedPatch, browserToolKind, CONTEXT_COMPACTED, editPatch, takeImageMarkers, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatReference, type ChatTurnActivity, type ChatTurnState, type ModelTokens } from '@antumi/protocol'
 import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
-import { offeredCommand } from '../../agent-commands'
+import { offeredCommand, skillPrompt } from '../../agent-commands'
 import { AntumiRequests } from '../../antumi-requests'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { withoutCost } from '../../model-metering'
@@ -185,7 +185,7 @@ export class PiRpc implements ChatDriver {
 
   constructor(private readonly stageId: string, private readonly options: ChatStageOptions, private readonly catalogOnly = false) {
     this.items = new ChatItems(stageId)
-    this.state = new StageState(this.items)
+    this.state = new StageState(this.items, !this.options.lockdown)
     this.antumi = new AntumiRequests(this.items)
     this.mode = piStartMode(options)
   }
@@ -254,25 +254,25 @@ export class PiRpc implements ChatDriver {
 
   supportsImageInput(): boolean { return this.model?.input?.includes('image') ?? false }
 
-  send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', 'Pi 尚未就绪')
     if (this.turn) throw new Rejection('chat-busy', 'Pi 正在处理上一条消息')
     if (this.changing()) throw new Rejection('chat-option-changing', '请等待 Pi 确认配置变更')
-    return this.prompt(this.next('prompt'), text, images)
+    return this.prompt(this.next('prompt'), text, images, references)
   }
 
   // Into the running turn: Pi takes it after the tools now running, before its next model call.
-  steer(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  steer(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
     if (!this.canSteer()) throw new Rejection('chat-no-steer', '没有可以追加消息的回合')
-    return this.prompt(this.next('steer'), text, images, 'steer')
+    return this.prompt(this.next('steer'), text, images, references, 'steer')
   }
 
-  private prompt(id: string, message: string, images: readonly ChatImageFile[], streamingBehavior?: 'steer'): ChatOutgoing {
+  private prompt(id: string, message: string, images: readonly ChatImageFile[], references?: readonly ChatReference[], streamingBehavior?: 'steer'): ChatOutgoing {
     if (images.length && !this.model?.input?.includes('image')) throw new Rejection('chat-images-unsupported', '当前 Pi 模型不支持图片输入')
     const logged = { id, type: 'prompt', message, ...(streamingBehavior ? { streamingBehavior } : {}) }
     const note = this.mode === 'plan' && !streamingBehavior ? `${PLAN_NOTE}\n\n` : ''
     // Pi executes extension slash commands before tool guards; platform text must stay literal.
-    const wire = { ...logged, message: this.options.lockdown ? `来自聊天平台的提问：\n\n${message}` : `${note}${message}`, ...(images.length ? { images: images.map((image) => ({ type: 'image', data: Buffer.from(image.read()).toString('base64'), mimeType: image.mime })) } : {}) }
+    const wire = { ...logged, message: this.options.lockdown ? `来自聊天平台的提问：\n\n${message}` : skillPrompt(message, this.state.current.commands, references, { note }), ...(images.length ? { images: images.map((image) => ({ type: 'image', data: Buffer.from(image.read()).toString('base64'), mimeType: image.mime })) } : {}) }
     return { wire, logged }
   }
 

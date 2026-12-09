@@ -110,13 +110,13 @@ describe('CodeArts bridge', () => {
     mkdirSync(path.join(root, 'compact'))
     writeFileSync(path.join(root, 'compact', 'SKILL.md'), '---\nname: compact\ndescription: Never offered\n---\n')
     try {
-      const { bridge, calls, updates, event } = server([], [{ name: 'compact', description: 'Compact the chat', template: 'Compact: $ARGUMENTS' }], PROVIDERS, [root])
+      const { bridge, calls, updates, event, sent } = server([], [{ name: 'compact', description: 'Compact the chat', template: 'Compact: $ARGUMENTS' }], PROVIDERS, [root])
       await bridge.receive(newSession())
       expect(updates().find((update) => update.sessionUpdate === 'available_commands_update')).toEqual({
         sessionUpdate: 'available_commands_update',
         availableCommands: [
           { name: 'compact', description: 'Compact the chat' },
-          { name: 'demo', description: 'Demo skill', kind: 'skill' }
+          { name: 'demo', description: 'Demo skill', kind: 'skill', skillPath: path.join(root, 'demo', 'SKILL.md') }
         ]
       })
       const first = bridge.receive(prompt('/compact now'))
@@ -129,6 +129,26 @@ describe('CodeArts bridge', () => {
       expect(calls.filter((call) => call.path === '/session/ses_1/prompt_async').at(-1)?.body).toMatchObject({ parts: [{ text: `请使用技能「demo」，说明在 ${path.join(root, 'demo', 'SKILL.md')}。go` }] })
       await event('session.idle', { sessionID: 'ses_1' })
       await second
+
+      sent.length = 0
+      const driver = new AcpDriver(codeartsDialect, 'stage', { cwd: '/work', extraDirs: [], resume: null })
+      for (let phase = 0; phase < 2; phase++) {
+        for (const frame of driver.due()) {
+          driver.apply({ dir: 'out', at: phase, frame })
+          await bridge.receive(frame)
+          for (const reply of sent.splice(0)) driver.apply({ dir: 'in', at: phase, frame: reply })
+        }
+      }
+      const text = '帮我使用 /demo 请检查'
+      const message = driver.send(text)
+      expect(message.logged).toMatchObject({ params: { prompt: [{ text }] } })
+      const running = bridge.receive(message.wire)
+      await flush()
+      const part = calls.findLast(call => call.path === '/session/ses_1/prompt_async')?.body
+      await event('session.idle', { sessionID: 'ses_1' })
+      await running
+      expect(part).toMatchObject({ parts: [{ text: expect.stringContaining(text + '\n\nRead and use') }] })
+      expect(part).toMatchObject({ parts: [{ text: expect.stringContaining(JSON.stringify(path.join(root, 'demo', 'SKILL.md'))) }] })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

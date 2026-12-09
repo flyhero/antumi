@@ -245,7 +245,7 @@ export class CodeartsBridge {
   private announce(session: SessionState): void {
     const availableCommands = [
       ...this.commands.map((command) => ({ name: command.name, description: command.description })),
-      ...this.skills.map((skill) => ({ name: skill.name, description: skill.description, kind: 'skill' }))
+      ...this.skills.map((skill) => ({ name: skill.name, description: skill.description, kind: 'skill', skillPath: skill.path }))
     ]
     if (availableCommands.length) this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: session.id, update: { sessionUpdate: 'available_commands_update', availableCommands } } })
   }

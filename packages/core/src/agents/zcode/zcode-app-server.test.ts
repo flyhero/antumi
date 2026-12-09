@@ -42,7 +42,7 @@ const snapshot = (session: string, rows: unknown[] = [], config: object = { prov
 const settings = { model: { available: [{ ref: { providerId: 'zai', modelId: 'glm-5.3' }, label: 'GLM-5.3', providerLabel: 'Z.ai', reasoning: { levels: [{ value: 'disabled' }, { value: 'enabled' }] }, properties: { inputFormat: { supportsImage: false } } }, { ref: { providerId: 'zai', modelId: 'glm-5.3-flash' }, label: 'GLM-5.3-Flash', reasoning: { levels: [] } }], current: { providerId: 'zai', modelId: 'glm-5.3' } } }
 
 // A driver past its handshake on a new session, its models what session/resume answered.
-function opened(options: ChatStageOptions = OPTIONS, resumed: object = settings): ZCodeAppServer {
+function opened(options: ChatStageOptions = OPTIONS, resumed: object = settings, slashCommands: object[] = [{ name: 'compact', description: 'Compact the conversation', inputHint: '/compact [instructions]' }]): ZCodeAppServer {
   const driver = new ZCodeAppServer('stage', options)
   const [create] = driver.due()
   out(driver, create)
@@ -50,7 +50,7 @@ function opened(options: ChatStageOptions = OPTIONS, resumed: object = settings)
   for (const frame of driver.due()) out(driver, frame)
   receive(driver, { id: 'zcode-subscribe', result: { ack: { subscriptionId: 's', mode: 'snapshot', logEpoch: 'e' } } })
   receive(driver, snapshot('sess_1'))
-  receive(driver, { id: 'zcode-resume', result: { settings: resumed, slashCommands: [{ name: 'compact', description: 'Compact the conversation', inputHint: '/compact [instructions]' }] } })
+  receive(driver, { id: 'zcode-resume', result: { settings: resumed, slashCommands } })
   return driver
 }
 
@@ -74,6 +74,16 @@ const permission = (requestId: string, toolName: string, input: object) => ({
 })
 
 describe('ZCode over its app-server', () => {
+  it('retains the source of a skill in the resumed catalog and invokes it inside a message', () => {
+    const driver = opened(OPTIONS, settings, [{ name: 'inspect', source: 'skill' }, { name: 'compact', source: 'builtin' }])
+    const text = '帮我使用 $inspect 请检查'
+    expect(driver.items.get('state')).toMatchObject({ commands: [{ name: 'inspect', inline: true }, { name: 'compact' }] })
+    expect(driver.send(text)).toMatchObject({
+      wire: { params: { payload: { text: expect.stringMatching(/^\/inspect [\s\S]*请检查$/) } } },
+      logged: { params: { payload: { text } } }
+    })
+  })
+
   it.each<[string, ChatStageOptions]>([
     ['zcode-session', OPTIONS],
     ['zcode-resume', { ...OPTIONS, resume: SESSION, preferred: { permissionMode: 'ask' } }],

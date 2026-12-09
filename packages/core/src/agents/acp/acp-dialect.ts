@@ -29,6 +29,7 @@ export interface AcpDialect {
   readonly name: string
   // Some agents mark skills with this input hint and expand $name in ordinary text.
   readonly dollarSkillHint?: string
+  isSkill?(command: { description: string; _meta?: unknown }): boolean | undefined
   // Starts the id of every request Antumi sends. Logs keep the ids and replay matches on them, so
   // an agent's prefix never changes.
   readonly idPrefix: string

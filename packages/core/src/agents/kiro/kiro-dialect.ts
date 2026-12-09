@@ -3,6 +3,7 @@ import type { ChatContextUse } from '@antumi/protocol'
 import { readOnlyCommand } from '../../command-rules'
 import type { AcpDialect } from '../acp/acp-dialect'
 
+const KiroCommandResource = z.object({ kiro: z.object({ resource: z.object({ resourceType: z.string() }) }) })
 const AT_MCP = /^@([^/\s]+)\/(.+)$/
 const DOUBLE_MCP = /^mcp__(.+?)__(.+)$/
 const SINGLE_MCP = /^mcp_(.+)$/
@@ -150,6 +151,10 @@ export function createKiroDialect(mcpServers: readonly string[] = []): AcpDialec
   return {
     name: 'Kiro CLI',
     idPrefix: 'kiro',
+    isSkill: command => {
+      const resource = KiroCommandResource.safeParse(command._meta).data
+      return resource && resource.kiro.resource.resourceType === 'skill'
+    },
     permissionConfigId: 'autopilot',
     modes: { ask: 'off', acceptEdits: 'on' },
     readOnlyMode: 'ask',

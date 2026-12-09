@@ -570,7 +570,7 @@ export class CodexAppServer implements ChatDriver {
   constructor(stageId: string, private readonly options: ChatStageOptions) {
     this.items = new ChatItems(stageId)
     this.antumi = new AntumiRequests(this.items)
-    this.state = new StageState(this.items)
+    this.state = new StageState(this.items, !this.options.lockdown)
     // A stage that only plans runs every turn in plan mode, whatever was remembered.
     this.chosen = { ...options.preferred, ...(options.lockdown ? { permissionMode: 'readOnly' } : options.planOnly ? { permissionMode: PLAN_MODE } : options.readOnly ? { permissionMode: 'readOnly' } : {}) }
     // On a provider, its models stand in for what model/list offers, which knows only OpenAI's.

@@ -6,7 +6,7 @@
 
 ### 修复
 
-- TRAE、Antigravity（agy CLI）和 Codex 可在正文的空格后输入 `/` 或 `$` 选择技能，保留前后文字（感谢 @songzhuozhu 贡献）。
+- 会话里可在正文空格后输入 `/` 或 `$` 选择当前 Agent 提供的技能，补全时保留前后文字（感谢 @songzhuozhu 贡献）。
 
 ## 0.23.1-beta.2 — 2026-12-09
 

@@ -2271,7 +2271,7 @@ export class ConversationService {
       const opened = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
       if (pending) pending.opening = opening
       try {
-        await this.chats.open(opened, sessionId, 0, true)
+        await this.chats.open(opened, sessionId, 0, true, skills?.dir)
         checkingReady = true
         await launch?.ready(agentStage, opening.abort.signal)
         checkingReady = false

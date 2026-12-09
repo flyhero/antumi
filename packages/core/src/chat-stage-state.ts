@@ -34,13 +34,19 @@ export class StageState {
   private fields: StageStateFields = INITIAL
   private published: StageStateFields | null = null
 
-  constructor(private readonly items: ChatItems) {}
+  constructor(private readonly items: ChatItems, private readonly allowSkills = true) {}
 
   get current(): StageStateFields {
     return this.fields
   }
 
   set(patch: Partial<StageStateFields>): void {
+    // The core advertises inline support so older clients can use it too. An explicit opt-out wins.
+    if (patch.commands?.length) {
+      const commands = patch.commands.map(command =>
+        command.kind === 'skill' && command.inline !== false ? { ...command, inline: this.allowSkills } : command)
+      patch = { ...patch, commands }
+    }
     this.fields = { ...this.fields, ...patch }
   }
 

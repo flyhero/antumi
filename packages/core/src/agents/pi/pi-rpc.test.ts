@@ -49,6 +49,15 @@ function opened(options: ChatStageOptions = OPTIONS, model: object = MODEL): PiR
   return driver
 }
 
+it('offers a reported skill inside a message and invokes its native command on the wire', () => {
+  const driver = opened()
+  const text = '帮我使用 /skill:review 请检查'
+  expect(driver.items.get('state')).toMatchObject({ commands: [{ name: 'skill:review', inline: true }] })
+  expect(driver.send(text)).toMatchObject({ wire: { message: '/skill:review ' + text }, logged: { message: text } })
+  const attached = '帮我使用/skill:review 请检查'
+  expect(driver.send(attached).wire).toMatchObject({ message: attached })
+})
+
 function openedPair(options: ChatStageOptions = OPTIONS) {
   const live = opened(options)
   const replayed = opened(options)
@@ -93,7 +102,7 @@ describe('Pi over RPC', () => {
   })
 
   it('lists its commands but Antumi own mode switch', () => {
-    expect(state(opened(OPTIONS))?.commands).toEqual([{ name: 'skill:review', description: 'Review a diff', argumentHint: null, kind: 'skill' }])
+    expect(state(opened(OPTIONS))?.commands).toEqual([{ name: 'skill:review', description: 'Review a diff', argumentHint: null, kind: 'skill', inline: true }])
   })
 
   it('shows a turn with a command, two messages sent into it, and what it cost, the same rebuilt from its log', () => {

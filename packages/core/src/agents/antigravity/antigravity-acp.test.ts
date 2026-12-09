@@ -82,18 +82,24 @@ describe('Antigravity inline skills', () => {
 
   it('offers only reported skills backed by files and attaches the selected file on the wire', () => {
     const file = '/project/.agents/skills/inspect/SKILL.md'
-    const { driver, receive } = start({ inlineSkillFiles: new Map([[skillCommandKey('inspect', 'Review code'), file], [skillCommandKey('disabled', ''), '/unused']]) }, antigravityAgyCliDialect)
-    receive({ method: 'session/update', params: { sessionId: opened.sessionId, update: {
+    const { driver, receive } = start({}, antigravityAgyCliDialect)
+    driver.setSkillFiles(new Map([[skillCommandKey('inspect', 'Review code'), file], [skillCommandKey('disabled', ''), '/unused']]))
+    const catalog = { method: 'session/update', params: { sessionId: opened.sessionId, update: {
       sessionUpdate: 'available_commands_update', availableCommands: [
         { name: 'inspect', description: 'Built-in command' }, { name: 'inspect', description: 'Review code' }, { name: 'compact', description: 'Compact context' }
       ]
-    } } })
+    } } }
+    receive(catalog)
     expect(items(driver, 'state').at(-1)?.commands).toMatchObject([{ name: 'inspect', kind: 'command' }, { name: 'inspect', kind: 'skill', inline: true }, { name: 'compact', kind: 'command' }])
     const text = '帮我使用 /inspect 请检查'
     const result = driver.send(text)
     expect(result.wire).toMatchObject({ params: { prompt: [{ text: expect.stringContaining(file) }] } })
     expect(result.logged).toMatchObject({ params: { prompt: [{ text }] } })
     expect(JSON.stringify(driver.send('帮我使用 $inspect 请检查').wire)).toContain(file)
+    const restored = start({}, antigravityAgyCliDialect)
+    restored.receive(driver.logged(catalog))
+    restored.receive(catalog)
+    expect(JSON.stringify(restored.driver.send(text).wire)).toContain(file)
     expect(JSON.stringify(driver.send('帮我使用/inspect 请检查').wire)).not.toContain(file)
     expect(JSON.stringify(driver.send('请阅读 /inspect', [], [{ start: 4, end: 12, target: { kind: 'file', path: '/inspect', relative: null } }]).wire)).not.toContain(file)
     expect(JSON.stringify(driver.send('<!-- quote 1 -->\n> /inspect 是什么？\n\n\n请回答').wire)).not.toContain(file)

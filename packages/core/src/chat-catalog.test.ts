@@ -125,7 +125,7 @@ describe('probeChatCatalog', () => {
     }`)
     const driver = new AcpDriver(antigravityDialect, 'commands', { cwd: root, extraDirs: [], resume: null })
     expect(await probeChatCommands(driver, { command: process.execPath, args: ['-e', cli, log] }, root)).toEqual([
-      { name: 'review', description: 'Review code', argumentHint: null, kind: 'skill' }
+      { name: 'review', description: 'Review code', argumentHint: null, kind: 'skill', inline: true }
     ])
     expect(readFileSync(log, 'utf8')).not.toContain('session/prompt')
   })

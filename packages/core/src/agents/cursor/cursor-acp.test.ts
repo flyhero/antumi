@@ -34,6 +34,18 @@ function opened(options = OPTIONS, modern = false): CursorAcp {
   return driver
 }
 
+it('offers skills from the captured Cursor catalog inside prose', () => {
+  const driver = opened()
+  const frames = readFileSync(new URL('./fixtures/cursor-subagents.jsonl', import.meta.url), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  const catalog = frames.map(frame => frame.params?.update).find(update => update?.sessionUpdate === 'available_commands_update')
+  update(driver, catalog)
+  const commands = items(driver, 'state').at(-1)?.commands ?? []
+  expect(commands.find(command => command.name === 'create-rule')).toMatchObject({ kind: 'skill', inline: true })
+  expect(commands.find(command => command.name === 'copy-request-id')).toMatchObject({ kind: 'command' })
+  const text = '帮我使用 /create-rule 请检查'
+  expect(driver.send(text)).toMatchObject({ wire: { params: { prompt: [{ text: expect.stringMatching(/^\/create-rule [\s\S]*帮我使用 \/create-rule 请检查$/) }] } }, logged: { params: { prompt: [{ text }] } } })
+})
+
 describe('Cursor usage updates', () => {
   it('uses ACP context information without treating it or cumulative cost as consumed tokens', () => {
     const driver = opened()

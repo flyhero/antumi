@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -61,6 +61,31 @@ describe('ChatHost', () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true })
+  })
+
+  it('matches an untyped ACP catalog to the launched skill bundle and preserves it in replay', async () => {
+    const stage: ChatStage = { ...STAGE, agent: 'kimi', options: { ...STAGE.options, cwd: root } }
+    const bundle = path.join(root, 'bundle')
+    const skillDir = path.join(bundle, '.agents', 'skills', 'inspect')
+    mkdirSync(skillDir, { recursive: true })
+    writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: inspect\ndescription: Review changes\n---\n')
+    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    daemon.deliver = event => {
+      if (event.event === 'data') host.handleData(event.sessionId, event.offset, event.data)
+    }
+    const { sessionId } = await daemon.request('spawnPipe', { command: 'kimi', args: [], cwd: root, env: {} })
+    await host.open(stage, sessionId, 0, false, bundle)
+    daemon.emit(sessionId, { method: 'session/update', params: { sessionId: 'fixture', update: {
+      sessionUpdate: 'available_commands_update', availableCommands: [
+        { name: 'inspect', description: 'Review changes' }, { name: 'compact', description: 'Compact context' }
+      ]
+    } } })
+    const replayed = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    for (const chat of [host, replayed]) {
+      expect(chat.items(stage).find(item => item.kind === 'state')).toMatchObject({
+        commands: [{ name: 'inspect', kind: 'skill', inline: true }, { name: 'compact', kind: 'command' }]
+      })
+    }
   })
 
   async function started(sink: ChatSink = recordingSink().sink, now: () => number = Date.now) {

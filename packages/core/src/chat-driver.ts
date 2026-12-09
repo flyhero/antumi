@@ -87,7 +87,6 @@ export type ChatAnswer = { decision: ChatDecision; choice?: string; mode?: ChatP
 export const WHOLE_SESSION_FORK = 'whole-session'
 
 export type ChatStageOptions = {
-  inlineSkillFiles?: ReadonlyMap<string, string>
   // The runtime backend selected for this stage.
   backend?: string | null
   // An external asker's conversation: only the channel tools, with no local environment access.
@@ -170,6 +169,8 @@ export interface ChatDriver {
   interruptTurnKey?(): string | null
   providerSessionId(): string | null
   // Frames for the user's actions; each throws a Rejection when the stage cannot take it now.
+  // ACP can report just a name and description. Match that catalog against known skill files.
+  setSkillFiles?(files: ReadonlyMap<string, string>): void
   send(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing
   // A message into the running turn, for an agent that takes one (canSteer); a Rejection otherwise.
   steer(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing

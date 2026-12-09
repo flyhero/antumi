@@ -498,10 +498,19 @@ describe('ClaudeStream slash commands', () => {
 
   it('keeps reported skill names across refresh and replay', () => {
     const live = new ClaudeStream('stage-1', OPTIONS)
-    const system = { type: 'system', subtype: 'init', skills: ['review-pr'] }
+    const system = { type: 'system', subtype: 'init', skills: ['rp'] }
     const changed = { type: 'system', subtype: 'commands_changed', commands: [skill, { name: 'compact' }] }
     const records: ChatRecord[] = [init, answer([skill]), { dir: 'in', at: 3, frame: live.logged(system) }, { dir: 'in', at: 4, frame: live.logged(changed) }]
-    expect(stateOf(replay(records))?.commands.map((row) => [row.name, row.kind])).toEqual([['review-pr', 'skill'], ['compact', undefined]])
+    const driver = replay(records)
+    expect(stateOf(driver)?.commands.map(row => [row.name, row.inline])).toEqual([['review-pr', true], ['compact', undefined]])
+    for (const mark of ['/', '$']) {
+      const text = '帮我使用 ' + mark + 'review-pr 请检查'
+      expect(driver.send(text)).toMatchObject({
+        wire: { message: { content: '/review-pr ' + text } },
+        logged: { message: { content: text } }
+      })
+      expect(driver.steer(text).wire).toMatchObject({ message: { content: '/review-pr ' + text } })
+    }
   })
 
   it('follows the commands as the CLI reports them change', () => {

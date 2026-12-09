@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { z } from 'zod'
-import { CONTEXT_COMPACTED, RESERVED_MCP_SERVER_NAME, type ApprovalChoice, type ChatDecision, type ChatImage, type ChatModel, type ChatModelRequest, type ChatOption, type ChatTodo, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { CONTEXT_COMPACTED, RESERVED_MCP_SERVER_NAME, type ApprovalChoice, type ChatDecision, type ChatImage, type ChatModel, type ChatModelRequest, type ChatOption, type ChatReference, type ChatTodo, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { antumiReadTools } from '../../agent-command'
-import { offeredCommand } from '../../agent-commands'
+import { offeredCommand, skillPrompt } from '../../agent-commands'
 import { startNote } from '../../agent-prompt'
 import { AntumiRequests } from '../../antumi-requests'
 import { claudeGrants } from '../../approval-choices'
@@ -140,7 +140,7 @@ export class ZCodeAppServer implements ChatDriver {
 
   constructor(stageId: string, private readonly options: ChatStageOptions, private readonly catalogOnly = false) {
     this.items = new ChatItems(stageId)
-    this.state = new StageState(this.items)
+    this.state = new StageState(this.items, !this.options.lockdown)
     this.antumi = new AntumiRequests(this.items)
     this.sessionId = options.resume
     this.persisted = Boolean(options.resume)
@@ -226,12 +226,12 @@ export class ZCodeAppServer implements ChatDriver {
 
   supportsImageInput(): boolean { return this.currentModel()?.images ?? false }
 
-  send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
     if (!this.ready() || !this.sessionId) throw new Rejection('chat-starting', 'ZCode 尚未就绪')
     if (this.turn) throw new Rejection('chat-busy', 'ZCode 正在处理上一条消息')
     if (this.changing()) throw new Rejection('chat-option-changing', '请等待 ZCode 确认配置变更')
     const note = this.turns === 0 ? startNote({ instructions: this.options.instructions, knowledgeBase: this.options.knowledgeBase, todos: Boolean(this.options.mcp) && this.options.todos !== false }) : null
-    const wired = note ? `${note}\n\n${text}` : text
+    const wired = skillPrompt(text, this.state.current.commands, references, { note: note ? note + '\n\n' : '' })
     if (images.length) {
       if (!this.currentModel()?.images) throw new Rejection('chat-images-unsupported', '当前 ZCode 模型不支持图片输入')
       // V4 takes images only as an upload of their bytes; the older session/send reads them from
@@ -266,11 +266,12 @@ export class ZCodeAppServer implements ChatDriver {
     return answer === undefined ? 'pending' : answer
   }
 
-  steer(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  steer(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
     if (!this.canSteer()) throw new Rejection('chat-no-steer', '没有可以追加消息的回合')
     if (images.length) throw new Rejection('chat-images-unsupported', '向正在执行的回合追加消息时不能带图片')
     const frame = this.command('sendText', { text, requestedDelivery: 'guide' })
-    return { wire: frame, logged: frame }
+    const prompt = skillPrompt(text, this.state.current.commands, references)
+    return { wire: { ...frame, params: { ...frame.params, payload: { text: prompt, requestedDelivery: 'guide' } } }, logged: frame }
   }
 
   setOption(option: ChatOption, value: string): unknown[] {
@@ -713,7 +714,10 @@ export class ZCodeAppServer implements ChatDriver {
       const resumed = ResumedSession.safeParse(frame.result).data
       this.settings = resumed?.settings ?? null
       this.settingsRead = true
-      this.state.set({ commands: (resumed?.slashCommands ?? []).map((command) => offeredCommand(command.name, command.description, command.inputHint)) })
+      this.state.set({ commands: (resumed?.slashCommands ?? []).map(command => {
+        const entry = offeredCommand(command.name, command.description, command.inputHint)
+        return command.source === 'skill' ? { ...entry, kind: 'skill' as const } : entry
+      }) })
       if (this.catalogOnly) this.state.set({ models: this.offered() })
       return
     }

@@ -513,7 +513,7 @@ export class ConversationService {
   // What the agent started beside its own process on this home, asked to go before the home itself does:
   // a gateway left running keeps serving on the key the conversation started it with. An agent that starts
   // nothing of its own has nothing to ask, and one whose ask goes wrong is no reason to keep a conversation.
-  private async releaseLaunchHome(agent: AgentKind, conversationId: string, stage: ConversationStage | null, reason: 'delete' | 'credentials'): Promise<boolean> {
+  private async releaseLaunchHome(agent: AgentKind, conversationId: string, stage: ConversationStage | null, reason: 'delete' | 'credentials' | 'route'): Promise<boolean> {
     const cleanup = adapterOf(agent).launch?.cleanup
     if (!cleanup) return true
     try {
@@ -2842,6 +2842,13 @@ export class ConversationService {
     this.changed(this.get(id))
     try {
       if (this.get(id).sessionId) await this.stop(id)
+      // The gateway the old route started outlives its ACP process and keeps serving on the old
+      // key and address; Hermes attaches to a ready gateway in the same home without comparing its
+      // environment, so the new route may not start until the old gateway is proved gone.
+      const stage = this.store.latestStage(id, current.agent)
+      if (!(await this.releaseLaunchHome(current.agent, id, stage, 'route'))) {
+        throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再切换')
+      }
       const { model: _model, effort: _effort, account: _account, ...rest } = this.store.chatOptions(id)[current.agent] ?? {}
       this.store.setChatOptions(id, { [current.agent]: rest, providerExplicit: true })
       this.store.setModelProvider(id, modelProvider)

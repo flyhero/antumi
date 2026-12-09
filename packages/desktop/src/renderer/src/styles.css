@@ -9259,6 +9259,15 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A labelled field: the form's width, the value at the start and the arrow at the end, as an input. */
 .chat-picker[data-size='field'] { width: 100%; max-width: none; justify-content: space-between; }
 .chat-picker[data-size='field'] .chat-picker-value { flex: 1; text-align: left; }
+/* Model picker paired with a subtle manual refresh button for native CLI catalogs. */
+.agent-model-picker-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.agent-model-picker-row > .chat-picker { flex: 1; min-width: 0; }
+.agent-model-picker-row > .chat-picker[data-size='field'] { flex: 1; min-width: 0; width: auto; }
+.agent-model-picker-row > .tool-button { flex-shrink: 0; width: 28px; height: 28px; border-radius: var(--radius-sm); }
+.agent-model-picker-row > .tool-button svg { width: 15px; height: 15px; }
+@media (prefers-reduced-motion: reduce) {
+  .agent-model-picker-row > .tool-button[aria-busy='true'] svg { animation: none; color: var(--status-running); }
+}
 .chat-picker[data-tone='plan'] { color: var(--status-running); }
 .chat-picker[data-tone='bypass'] { color: var(--danger); }
 .chat-picker[data-tone='warning'] { color: var(--warning); }

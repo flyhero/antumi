@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AgentKind, ChatCatalog, ChatModel, ModelProvider } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { catalogKey } from './model-provider-choice'
@@ -6,28 +6,80 @@ import { catalogKey } from './model-provider-choice'
 // A model and effort picked for an agent to start in; absent is its default.
 export type ModelChoice = { model?: string; effort?: string }
 
-// The models an agent offers, or a model provider offers it, asked of core once each while the caller
-// is shown: undefined while the answer is on its way, null when there is none.
-export function useAgentCatalog(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, selected?: string | null): ChatCatalog | null | undefined {
+export type AgentCatalogState = {
+  catalog: ChatCatalog | null | undefined
+  refreshing: boolean
+  refresh?: () => void
+}
+
+// The models an agent offers, or a model provider offers it: re-asked whenever the caller opens,
+// switches agent/provider or reconnects while keeping the last known list visible. Native agents
+// on cores with `chat-catalog-refresh` also expose a manual refresh that probes the CLI directly.
+export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, selected?: string | null): AgentCatalogState {
   const rpc = useCore((s) => s.rpc)
   const [catalogs, setCatalogs] = useState<Record<string, ChatCatalog | null>>({})
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshingRef = useRef(false)
+  const seqRef = useRef(0)
   const providerId = selected === undefined ? provider?.id : selected
   const key = agent ? selected && !provider ? `${agent}|${selected}` : catalogKey(agent, provider) : null
-  useEffect(() => {
-    if (!agent || !key || !rpc || !enabled || key in catalogs) return
-    let current = true
-    const settle = (catalog: ChatCatalog | null) => {
-      if (current) setCatalogs((known) => ({ ...known, [key]: catalog }))
+  const canRefresh = Boolean(enabled && agent && !providerId && rpc?.features.includes('chat-catalog-refresh'))
+
+  const requestCatalog = useCallback((forceRefresh: boolean) => {
+    if (!agent || !key || !rpc || !enabled) return
+    if (forceRefresh && (!canRefresh || refreshingRef.current)) return
+    const seq = ++seqRef.current
+    if (forceRefresh) {
+      refreshingRef.current = true
+      setRefreshing(true)
     }
-    rpc.call('conversations.chatCatalog', { agent, ...(providerId ? { modelProvider: providerId } : {}) }).then(settle, () => settle(null))
-    return () => { current = false }
-  }, [agent, key, provider, providerId, rpc, enabled, catalogs])
-  return key ? catalogs[key] : null
+    const settle = (catalog: ChatCatalog | null) => {
+      if (seqRef.current !== seq) return
+      setCatalogs((known) => ({ ...known, [key]: catalog }))
+      if (forceRefresh) {
+        refreshingRef.current = false
+        setRefreshing(false)
+      }
+    }
+    rpc.call('conversations.chatCatalog', {
+      agent,
+      ...(providerId ? { modelProvider: providerId } : {}),
+      ...(forceRefresh ? { refresh: true } : {})
+    }).then(settle, () => settle(null))
+  }, [agent, key, providerId, rpc, enabled, canRefresh])
+
+  useEffect(() => {
+    seqRef.current += 1
+    refreshingRef.current = false
+    setRefreshing(false)
+    if (!agent || !key || !rpc || !enabled) return
+    requestCatalog(false)
+    return () => {
+      seqRef.current += 1
+      refreshingRef.current = false
+    }
+  }, [agent, key, providerId, rpc, enabled, requestCatalog])
+
+  const refresh = useCallback(() => { requestCatalog(true) }, [requestCatalog])
+  return {
+    catalog: key ? catalogs[key] : null,
+    refreshing,
+    refresh: canRefresh ? refresh : undefined
+  }
+}
+
+// The models an agent offers, or a model provider offers it: undefined while loading, null when none.
+export function useAgentCatalog(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, selected?: string | null): ChatCatalog | null | undefined {
+  return useAgentCatalogState(agent, enabled, provider, selected).catalog
+}
+
+export function useProviderCatalogState(agent: AgentKind | null, selected: string | null | undefined, enabled = true): AgentCatalogState {
+  const provider = useCore((state) => state.modelProviders.find((each) => each.id === selected) ?? null)
+  return useAgentCatalogState(agent, enabled, provider, selected ?? null)
 }
 
 export function useProviderCatalog(agent: AgentKind | null, selected: string | null | undefined, enabled = true) {
-  const provider = useCore((state) => state.modelProviders.find((each) => each.id === selected) ?? null)
-  return useAgentCatalog(agent, enabled, provider, selected ?? null)
+  return useProviderCatalogState(agent, selected, enabled).catalog
 }
 
 export type ResolvedModel = {

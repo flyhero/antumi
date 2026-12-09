@@ -250,6 +250,8 @@ export interface AgentAdapter {
   readonly warmup?: { probe: QuickCommand; args(printed: string): string[] }
   // Its models without a chat to read them from; without it, a probe of its chat protocol.
   catalog?(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }, isolatedHistory?: boolean): Promise<ChatCatalog | null>
+  // User-level config files whose changes can alter this agent's native model list (stat-only).
+  catalogConfigFiles?(env: NodeJS.ProcessEnv): readonly string[]
   // A chat stage lists reasoning levels only for the model it currently runs, not the whole catalog.
   readonly partialStageCatalog?: boolean
   // Its chat protocol lists commands and skills before any session or thread is opened, so a chat

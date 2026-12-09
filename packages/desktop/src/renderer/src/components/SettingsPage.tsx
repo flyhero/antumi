@@ -475,23 +475,54 @@ function RunPermissionSettings() {
   )
 }
 
+const isolatedHistoryDescriptions: Partial<Record<AgentKind, () => string>> = {
+  opencode: () => t('ConversationSettings.opencodeIsolationCredentials'),
+  gemini: () => t('ConversationSettings.geminiIsolationCredentials'),
+  hermes: () => t('ConversationSettings.hermesIsolationCredentials')
+}
+
 function ConversationSettings() {
   const archive = useConversationArchiveSupported()
-  const [tab, setTab] = useState<'general' | 'archived'>('general')
+  const isolation = useCore((s) => s.chatSettings?.isolatedHistoryByAgent)
+  const codexIsolation = useCore((s) => s.chatSettings?.isolatedHistory)
+  const [tab, setTab] = useState<'general' | 'archived' | 'isolation'>('general')
   const tabLabel = useId()
-  const shown = archive && tab === 'archived' ? 'archived' : 'general'
+  const options: Array<{ value: typeof tab; label: string }> = [
+    { value: 'general', label: t('ConversationSettings.general') }
+  ]
+  if (archive) options.push({ value: 'archived', label: t('ConversationSettings.archived') })
+  if (isolation !== undefined || codexIsolation !== undefined) options.push({ value: 'isolation', label: t('ConversationSettings.isolation') })
+  const shown = options.some((option) => option.value === tab) ? tab : 'general'
   return (
     <>
-      {archive && (
+      {options.length > 1 && (
         <div className="settings-section-tabs">
           <span id={tabLabel} hidden>{t('sidebar.conversations')}</span>
-          <Segmented labelId={tabLabel} value={shown} onChange={setTab} options={[
-            { value: 'general', label: t('ConversationSettings.general') },
-            { value: 'archived', label: t('ConversationSettings.archived') }
-          ]} />
+          <Segmented labelId={tabLabel} value={shown} onChange={setTab} options={options} />
         </div>
       )}
-      {shown === 'archived' ? <ArchivedConversationSettings /> : <ConversationGeneralSettings />}
+      {shown === 'general' && <ConversationGeneralSettings />}
+      {shown === 'archived' && <ArchivedConversationSettings />}
+      {shown === 'isolation' && (
+        <>
+          <p className="settings-note muted">{t('ConversationSettings.isolationDescription')}</p>
+          {AGENT_KINDS.filter((agent) => isolation === undefined ? agent === 'codex' : agentDescriptor(agent).capabilities.isolatedHistory).map((agent) => {
+            const description = isolatedHistoryDescriptions[agent]
+            return <SettingsRow
+              key={agent}
+              label={agentLabel(agent)}
+              description={description?.()}
+              control={(labelId) => (
+                <Toggle
+                  labelId={labelId}
+                  checked={isolation?.[agent] ?? (agent === 'codex' && (codexIsolation ?? false))}
+                  onChange={(enabled) => void setChatSettings(isolation === undefined ? { isolatedHistory: enabled } : { isolatedHistoryByAgent: { [agent]: enabled } })}
+                />
+              )}
+            />
+          })}
+        </>
+      )}
     </>
   )
 }
@@ -928,7 +959,7 @@ const CONVERSATION_SECTION: Section = localized(() => ({
   description: t('SettingsPage.conversationDescription'),
   keywords: [
     t('SettingsPage.chat'), t('BrowserPanel.conversation'), t('SettingsPage.suggestNextStepsAfterEachTurn'),
-    t('chatTools.toDos'), 'todo', t('ConversationList.title'), t('SettingsPage.naming'),
+    t('chatTools.toDos'), 'todo', t('ConversationSettings.isolation'), t('ConversationList.title'), t('SettingsPage.naming'),
     t('ConversationActions.rename'), t('SettingsPage.firstTurn'), t('SettingsPage.everyTurn'),
     t('ConversationActions.archive'), t('SettingsPage.autoArchive'), t('SettingsPage.inactive'),
     t('SettingsPage.cleanup'), t('ChatContextMenu.translate'), t('SettingsPage.language'),

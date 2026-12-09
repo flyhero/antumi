@@ -1,4 +1,4 @@
-import type { AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
+import type { AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatModelRequest, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
 import type { AccountAuthCommand, AgentCommand, AgentMcpServer, McpServer } from '../agent-command'
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
@@ -63,6 +63,7 @@ export type AgentLaunch = {
   // reads nor adds to it. Project files (CLAUDE.md, AGENTS.md) still load. An adapter whose CLI
   // has no switch for it ignores this.
   nativeMemory?: 'off'
+  isolatedHistory?: boolean
 }
 
 // How an agent signs in to more than one account (its descriptor's capabilities.accounts): each in
@@ -125,7 +126,7 @@ export type QuickCommand = { command: string; args: string[]; stdin: string | nu
 export type CancelGrace = { cancelGraceMs: number; termGraceMs: number }
 
 // The agent's session as it is taken back outside its process: its id, and the folder it ran in.
-export type RewindSession = { providerSessionId: string; cwd: string }
+export type RewindSession = { providerSessionId: string; cwd: string; historyHome?: string }
 
 // Takes a session back without its process (AgentAdapter.session.rewind.outside). find turns what the
 // driver's rewindTarget named into the agent's own message, or throws a Rejection saying why it cannot;
@@ -141,6 +142,19 @@ export type SessionRewind = {
 export type AgentStage = { sessionsRoot: string; conversationId: string; stageId: string; planOnly: boolean }
 // leadingArgs go before the command's own (the script a runtime runs), args after them.
 type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
+
+// Context passed when enriching a finished turn's request metrics from agent-local storage.
+export type TurnRequestContext = {
+  sessionsRoot: string
+  conversationId: string
+  backend?: string | null
+  accountHome?: string
+  route?: { providerId: string; baseUrl: string } | null
+  providerSessionId: string
+  turnStartedAt: number | null
+  turnEndedAt: number
+  requests: readonly ChatModelRequest[]
+}
 
 // Everything core knows of one agent beyond its descriptor: how to start it, speak to it, find it
 // and read its limits. Core asks the adapter rather than the agent's name, so an agent is added by
@@ -235,7 +249,7 @@ export interface AgentAdapter {
   readonly usageTranscripts?: { format: 'claude' | 'codex'; home(home?: string): string }
   readonly warmup?: { probe: QuickCommand; args(printed: string): string[] }
   // Its models without a chat to read them from; without it, a probe of its chat protocol.
-  catalog?(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }): Promise<ChatCatalog | null>
+  catalog?(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }, isolatedHistory?: boolean): Promise<ChatCatalog | null>
   // A chat stage lists reasoning levels only for the model it currently runs, not the whole catalog.
   readonly partialStageCatalog?: boolean
   // Its chat protocol lists commands and skills before any session or thread is opened, so a chat
@@ -308,6 +322,9 @@ export interface AgentAdapter {
     command(prompt: string, model: string | null, outputFile: string): QuickCommand | Promise<QuickCommand>
     parse(printed: string, model: string | null): QuickAnswer
   }
+  // Enriches a finished turn's request metrics asynchronously from agent-local session storage
+  // when the wire protocol lacks per-request breakdowns. Returning null keeps the driver's own metrics.
+  turnRequests?(context: TurnRequestContext): Promise<ChatModelRequest[] | null> | ChatModelRequest[] | null
   // For an agent with no quick command: a one-off request may run as one turn over its chat driver
   // (driver-quick.ts). Declared only where the session that turn leaves in the agent's own history
   // can be removed after (cleanup), so it never shows among the user's conversations. models: its

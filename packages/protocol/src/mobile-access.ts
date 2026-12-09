@@ -24,6 +24,9 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'tasks.list': 'view',
   'mobile.routines': 'view',
   'routines.runs': 'view',
+  // One run started by hand, as from the computer, even while the routine is paused; core refuses it
+  // while the previous run is still at work.
+  'routines.runNow': 'operate',
   'usage.list': 'view',
   'projects.recent': 'view',
   'system.environment': 'view',
@@ -88,7 +91,8 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'tasks.cancel': 'operate',
   'attachments.begin': 'operate',
   'attachments.append': 'operate',
-  'attachments.commit': 'operate'
+  'attachments.commit': 'operate',
+  'attachments.commitFile': 'operate'
 }
 
 export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<RpcNotificationName>([

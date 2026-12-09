@@ -1,7 +1,7 @@
 import { editAgentProfile, openAgentProfile } from './AgentProfiles'
 import { t } from '../i18n'
-import { agentDescriptor, canReuseConversation, ChatPermissionMode, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation } from '@antumi/protocol'
-import { openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showView, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
+import { agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, isLocked, shortTaskId, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation } from '@antumi/protocol'
+import { loadAgentProfiles, openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showError, showView, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
 import { performStart } from '../start-report'
 import { proposeHandoff } from '../chat-handoff'
 import { agentLabel } from '../labels'
@@ -9,7 +9,8 @@ import { offerDraft } from '../chat-drafts'
 import { saidText } from '../chat-state'
 import { confirmQuota } from './AgentQuota'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
-import { ArchiveIcon, ArrowUpIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, SquadIcon, StopIcon, TrashIcon } from './icons'
+import { ArchiveIcon, ArrowUpIcon, ContinueIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, SquadIcon, StopIcon, TrashIcon } from './icons'
+import { conversationFailureKeys, dismissPetFailures } from '../pet-dismissed-failures'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
@@ -53,12 +54,30 @@ export function useReuseConversationSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('conversation-configuration') ?? false)
 }
 
-export async function newConversationFrom(conversation: Conversation): Promise<void> {
+async function reusableConfiguration(conversation: Conversation) {
   if (!canReuseConversation(conversation)) return
+  const { rpc } = useCore.getState()
   const configuration = await perform((rpc) => rpc.call('conversations.configuration', { id: conversation.id }))
-  if (!configuration) return
+  if (!configuration || !rpc || useCore.getState().rpc !== rpc) return
+  const retryingProfiles = Boolean(configuration.profileId && useCore.getState().agentProfilesUnavailable)
+  if (retryingProfiles && !await loadAgentProfiles(rpc)) {
+    if (useCore.getState().rpc === rpc) showError(t('ConversationActions.savedAgentUnavailable'))
+    return
+  }
   const state = useCore.getState()
+  if (state.rpc !== rpc) return
   const profile = reusableAgentProfile(state.agentProfiles, configuration.profileId, configuration.agent)
+  if (retryingProfiles && !profile) {
+    showError(t('labels.profileNotFound'))
+    return
+  }
+  return { configuration, state, profile }
+}
+
+export async function newConversationFrom(conversation: Conversation): Promise<void> {
+  const reusable = await reusableConfiguration(conversation)
+  if (!reusable) return
+  const { configuration, profile, state } = reusable
   const previous = state.conversationDraftFrom
   if (previous) saveComposerDraft(previous.key, EMPTY_DRAFT)
   const key = `new-from:${crypto.randomUUID()}`
@@ -90,35 +109,41 @@ export async function openWithFirstMessage(created: Conversation, text: string, 
 // The composer's other send: the message opens a new conversation on this one's settings, read in
 // core as the button in the header reads them, while this one keeps running.
 export async function sendToNewConversation(conversation: Conversation, text: string, images: readonly ChatImage[], references?: ChatReference[]): Promise<boolean> {
-  if (!canReuseConversation(conversation)) return false
-  const configuration = await perform((rpc) => rpc.call('conversations.configuration', { id: conversation.id }))
-  if (!configuration) return false
+  const reusable = await reusableConfiguration(conversation)
+  if (!reusable) return false
+  const { configuration, profile, state } = reusable
   const { agent, projectPaths } = configuration
-  const state = useCore.getState()
-  const profile = reusableAgentProfile(state.agentProfiles, configuration.profileId, agent)
   const modelProvider = profile ? profile.modelProvider ?? null : configuration.modelProvider ?? null
   const providerChanged = Boolean(profile && (profile.modelProvider ?? null) !== (configuration.modelProvider ?? null))
   const model = providerChanged ? profile?.model ?? null : configuration.model
   const effort = providerChanged ? profile?.effort ?? null : configuration.effort
   const account = reusableAgentAccount(state.accounts, agent, configuration.account, modelProvider)
   // A start on a provider spends its plan, not the agent's own quota.
-  if (!modelProvider && !await confirmQuota(agent)) return false
+  if (!modelProvider && !await confirmQuota(agent, model, account)) return false
   const options = useCore.getState().rpc?.features.includes('chat-options') ?? false
   const mode = ChatPermissionMode.safeParse(configuration.permissionMode)
   // An older core fences one that only reads in its agent's read-only mode; a newer one tells it.
   const fenced = profile?.capability === 'readOnly' && !readsByInstruction(state.rpc?.features)
   const permissionMode = fenced ? agentDescriptor(agent).readOnlyMode : mode.success ? mode.data : undefined
   const deferred = deferredStartSupported()
-  const created = await perform((rpc) => rpc.call('conversations.create', {
-    agent,
-    projectPaths,
-    ...(deferred ? { deferStart: true, ...(rpc.features.includes('deferred-workspace') ? { deferWorkspace: true } : {}) } : {}),
-    ...startOptions(),
-    ...(options ? { ...(permissionMode ? { permissionMode } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}),
-    ...(modelProvider ? { modelProvider } : {}),
-    ...(profile ? { profileId: profile.id } : {}),
-    ...(account ? { account } : {})
-  }))
+  const created = await perform(async (rpc) => {
+    const current = useCore.getState()
+    if (rpc !== state.rpc || rpc !== current.rpc || (profile && current.agentProfiles[profile.id] !== profile)) return null
+    if (account && !reusableAgentAccount(current.accounts, agent, account, modelProvider)) {
+      showError(t('ConversationDraft.accountChanged'))
+      return null
+    }
+    return rpc.call('conversations.create', {
+      agent,
+      projectPaths,
+      ...(deferred ? { deferStart: true, ...(rpc.features.includes('deferred-workspace') ? { deferWorkspace: true } : {}) } : {}),
+      ...startOptions(),
+      ...(options ? { ...(permissionMode ? { permissionMode } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}),
+      ...(modelProvider ? { modelProvider } : {}),
+      ...(profile ? { profileId: profile.id } : {}),
+      ...(account ? { account } : {})
+    })
+  })
   return created ? openWithFirstMessage(created, text, images, deferred, references) : false
 }
 
@@ -138,13 +163,21 @@ export function startOptions(): { allowBypass?: boolean } {
 }
 
 export async function continueConversation(id: string) {
-  const agent = useCore.getState().conversations[id]?.agent
-  if (agent && !await confirmQuota(agent)) return null
-  return performStart(() => id, (rpc) => rpc.call('conversations.continue', { id, ...startOptions() }))
+  const state = useCore.getState()
+  const before = state.conversations[id]
+  const failureKeys = before ? conversationFailureKeys(before, state.workFailure) : []
+  if (before && !await confirmQuota(before.agent)) return null
+  const started = await performStart(() => id, (rpc) => rpc.call('conversations.continue', { id, ...startOptions() }))
+  if (started && failureKeys.length > 0) void dismissPetFailures(failureKeys)
+  return started
 }
 
 export function stopConversation(id: string) {
   return perform((rpc) => rpc.call('conversations.stop', { id }))
+}
+
+export function copyConversationId(conversationId: string): void {
+  void navigator.clipboard.writeText(conversationId).catch(() => {})
 }
 
 export function renameConversation(id: string, title: string) {
@@ -252,21 +285,30 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
   const profileArchived = useCore((state) => savedProfile ? state.agentProfiles[savedProfile]?.archivedAt !== null : true)
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation)
   const handoff = other && !archived && !member
+  const restartable = !archived && !member && !conversation.taskId && !conversation.discussionId && !conversation.squadRunId && !isLocked(conversation) && !conversation.starting && !conversation.preparing && conversationCrashed(conversation)
   return (
     <ContextMenu at={at} label={t('ConversationActions.actionsForConversation', { value1: conversation.title })} onClose={onClose}>
       {split && <MenuItem label={split === 'right' ? t('ConversationActions.openInRightSplitPane') : t('ConversationActions.openInOtherPane')} icon={<SplitIcon />} hint={t('ConversationActions.click', { PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL })} onSelect={pick(() => openBeside(conversation.id))} />}
       {onOpenSource && <MenuItem label={t('ConversationList.openSource')} icon={<ArrowUpIcon />} onSelect={pick(onOpenSource)} />}
       {pinnable && !archived && <MenuItem label={pinned ? t('ConversationActions.unpin') : t('ConversationActions.pin')} icon={<PinIcon />} onSelect={pick(() => void pinConversation(conversation.id, !pinned))} />}
       <MenuItem label={t('ConversationActions.rename')} icon={<PencilIcon />} onSelect={pick(onRename)} />
+      <MenuItem label={t('ConversationActions.copyConversationId')} icon={<CopyIcon />} hint={`${shortTaskId(conversation.id)}…`} onSelect={pick(() => copyConversationId(conversation.id))} />
       {/* A chat with an agent the user saved leads to that agent; saving it again would only copy it
           without its skills or servers. A direct call's stand-in profile is saved nowhere: it may be. */}
       {profilesSupported && savedProfile && <MenuItem label={t('AgentProfiles.editAgent')} icon={<SquadIcon />} onSelect={pick(() => openAgentProfile(savedProfile))} />}
       {profilesSupported && savedProfile && !profileArchived && <MenuItem label={t(pinnedAgents.includes(savedProfile) ? 'AgentProfiles.unpinFromSidebar' : 'AgentProfiles.pinToSidebar')} icon={<PinIcon />} onSelect={pick(() => pinAgent(savedProfile, !pinnedAgents.includes(savedProfile)))} />}
       {profilesSupported && !savedProfile && canReuseConversation(conversation) && <MenuItem label={t('AgentProfiles.saveFromConversation')} icon={<SquadIcon />} onSelect={pick(() => editAgentProfile({ name: conversation.title.slice(0, 60), agent: conversation.agent, model: conversation.chatOptions?.model ?? null, effort: conversation.chatOptions?.effort ?? null, modelProvider: conversation.modelProvider ?? null, capability: conversation.workspaceReadOnly || conversation.planOnly ? 'readOnly' : 'develop', instructions: conversation.profile?.instructions ?? '' }))} />}
-      {(reusable || handoff || conversation.sessionId) && <>
+      {(reusable || handoff || conversation.sessionId || restartable) && <>
         <div className="menu-separator" role="separator" />
         {reusable && <MenuItem label={t('ConversationActions.newWithSameConfiguration')} icon={<CopyIcon />} onSelect={pick(() => void newConversationFrom(conversation))} />}
         {handoff && <MenuItem label={t('ConversationActions.handOff')} icon={<HandoffIcon />} onSelect={pick(onHandoff)} />}
+        {restartable && (
+          <MenuItem
+            label={t('ConversationActions.restartConversation')}
+            icon={<ContinueIcon />}
+            onSelect={pick(() => void continueConversation(conversation.id))}
+          />
+        )}
         {conversation.sessionId && <MenuItem label={t('ConversationActions.stopConversation')} icon={<StopIcon />} onSelect={pick(() => void stopConversation(conversation.id))} />}
       </>}
       <div className="menu-separator" role="separator" />

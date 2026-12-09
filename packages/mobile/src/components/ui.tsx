@@ -200,7 +200,7 @@ export function Card({ children, style }: { children: ReactNode; style?: StylePr
 }
 
 // Rows in one rounded card, divided by hairlines that start where the text does.
-export function ListGroup({ children, title }: { children: ReactNode; title?: string }) {
+export function ListGroup({ children, title, footer }: { children: ReactNode; title?: string; footer?: string }) {
   const theme = useTheme()
   const rows = (Array.isArray(children) ? children : [children]).flat().filter(Boolean)
   return (
@@ -214,6 +214,7 @@ export function ListGroup({ children, title }: { children: ReactNode; title?: st
           </View>
         ))}
       </View>
+      {footer ? <Text style={[type.caption, styles.groupFooter, { color: theme.textMuted }]}>{footer}</Text> : null}
     </View>
   )
 }
@@ -349,7 +350,7 @@ function LinkBanner({ inset = false }: { inset?: boolean }) {
   )
 }
 
-function NoticeToast() {
+export function NoticeToast() {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   const notice = useSession((s) => s.notice)
@@ -387,6 +388,7 @@ const styles = StyleSheet.create({
   card: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, padding: space.lg, gap: space.md, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 1, shadowRadius: 8, elevation: 0 },
   group: { gap: space.sm },
   groupCard: { borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  groupFooter: { paddingHorizontal: space.lg },
   divider: { height: StyleSheet.hairlineWidth, marginLeft: 68 },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.md, minHeight: 64 },
   rowLeading: { width: 40, alignItems: 'center' },

@@ -27,7 +27,8 @@ const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, workspace_
 const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provider_session_id AS providerSessionId,
   session_id AS sessionId, received_sequence AS receivedSequence, started_at AS startedAt,
   ended_at AS endedAt, exit_code AS exitCode, plan_only AS planOnly, provider_route AS route, account, backend,
-  workspace_path AS workspacePath, rewound_at AS rewoundAt, launch_pending_at AS launchPendingAt FROM conversation_stages`
+  workspace_path AS workspacePath, rewound_at AS rewoundAt, launch_pending_at AS launchPendingAt,
+  isolated_history AS isolatedHistory FROM conversation_stages`
 const MESSAGE_SELECT = `SELECT sequence, conversation_id AS conversationId, stage_id AS stageId,
   role, agent, text, event_key AS eventKey, complete, created_at AS createdAt FROM conversation_messages`
 
@@ -84,7 +85,8 @@ const UNREADABLE_ROUTE: ProviderRoute = { providerId: 'unreadable', name: '', wi
 
 function stage(row: Record<string, unknown>): ConversationStage {
   const route = row.route == null ? null : parsedJson(row.route, ProviderRoute) ?? UNREADABLE_ROUTE
-  return ConversationStage.parse({ ...row, planOnly: Boolean(row.planOnly), route })
+  const { isolatedHistory, ...record } = row
+  return ConversationStage.parse({ ...record, planOnly: Boolean(row.planOnly), ...(isolatedHistory ? { isolatedHistory: true } : {}), route })
 }
 function message(row: Record<string, unknown>): ConversationMessage {
   return ConversationMessage.parse({ ...row, complete: Boolean(row.complete) })
@@ -414,8 +416,8 @@ export class ConversationStore {
   }
 
   // The agent's newest chat stage in any conversation on its own account.
-  latestChatStage(agent: AgentKind): ConversationStage | null {
-    const row = this.db.prepare(`${STAGE_SELECT} WHERE agent = ? AND provider_route IS NULL ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(agent)
+  latestChatStage(agent: AgentKind, isolatedHistory = false): ConversationStage | null {
+    const row = this.db.prepare(`${STAGE_SELECT} WHERE agent = ? AND provider_route IS NULL AND isolated_history = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(agent, Number(isolatedHistory))
     return row ? stage(row) : null
   }
 
@@ -429,10 +431,10 @@ export class ConversationStore {
     return row ? stage(row) : null
   }
 
-  startStage(conversationId: string, agent: AgentKind, providerSessionId: string | null, receivedSequence: number, id: string = randomUUID(), planOnly = false, route: ProviderRoute | null = null, account: string | null = null, backend: string | null = null, workspacePath: string | null = null): ConversationStage {
+  startStage(conversationId: string, agent: AgentKind, providerSessionId: string | null, receivedSequence: number, id: string = randomUUID(), planOnly = false, route: ProviderRoute | null = null, account: string | null = null, backend: string | null = null, workspacePath: string | null = null, isolatedHistory = false): ConversationStage {
     this.db.prepare(`INSERT INTO conversation_stages
-      (id, conversation_id, agent, provider_session_id, received_sequence, started_at, plan_only, provider_route, account, backend, workspace_path)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, conversationId, agent, providerSessionId, receivedSequence, this.now(), Number(planOnly), route ? JSON.stringify(route) : null, account, backend, workspacePath)
+      (id, conversation_id, agent, provider_session_id, received_sequence, started_at, plan_only, provider_route, account, backend, workspace_path, isolated_history)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, conversationId, agent, providerSessionId, receivedSequence, this.now(), Number(planOnly), route ? JSON.stringify(route) : null, account, backend, workspacePath, Number(isolatedHistory))
     return this.stage(id)!
   }
 
@@ -656,9 +658,9 @@ export class ConversationStore {
       .all().map((row) => `${String(row.agent)}:${String(row.id)}`))
   }
 
-  // The agent sessions stages of one account ran: what is that account's own, wherever its files are kept.
+  // The account’s shared sessions, for adapters that move them when updating the account home.
   accountSessions(agent: string, account: string): string[] {
-    return this.db.prepare('SELECT DISTINCT provider_session_id AS id FROM conversation_stages WHERE agent = ? AND account = ? AND provider_session_id IS NOT NULL')
+    return this.db.prepare('SELECT DISTINCT provider_session_id AS id FROM conversation_stages WHERE agent = ? AND account = ? AND isolated_history = 0 AND provider_session_id IS NOT NULL')
       .all(agent, account).map((row) => String(row.id))
   }
 

@@ -27,6 +27,8 @@ const DEFAULTS = {
   wireLog: false,
   userBrowser: true,
   readHistory: true,
+  isolatedHistory: false,
+  isolatedHistoryByAgent: {},
   userTodos: true,
   knowledgeBase: null,
   autoArchiveDays: null,
@@ -57,6 +59,8 @@ const Saved = z.object({
   wireLog: z.boolean().catch(DEFAULTS.wireLog),
   userBrowser: z.boolean().catch(DEFAULTS.userBrowser),
   readHistory: z.boolean().catch(DEFAULTS.readHistory),
+  isolatedHistory: z.boolean().catch(DEFAULTS.isolatedHistory),
+  isolatedHistoryByAgent: ChatSettings.shape.isolatedHistoryByAgent.catch(undefined),
   userTodos: z.boolean().catch(DEFAULTS.userTodos),
   knowledgeBase: KnowledgeBase.nullable().catch(DEFAULTS.knowledgeBase),
   autoArchiveDays: ChatSettings.shape.autoArchiveDays.unwrap().catch(DEFAULTS.autoArchiveDays),
@@ -80,6 +84,7 @@ function changedLimits(limits: NonNullable<ChatSettings['agentConcurrency']>): N
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
 export class ChatSettingsStore {
   private settings: Required<ChatSettings> = DEFAULTS
+  private writing: Promise<unknown> = Promise.resolve()
 
   constructor(
     private readonly file: string,
@@ -98,8 +103,14 @@ export class ChatSettingsStore {
       console.error('[antumi-core] unreadable chat settings; using the defaults', error)
     }
     const earlier = Earlier.parse(saved ?? {})
-    this.settings = Saved.parse(saved ?? {})
-    this.settings.agentConcurrency = changedLimits(this.settings.agentConcurrency)
+    const parsed = Saved.parse(saved ?? {})
+    const isolatedHistoryByAgent = parsed.isolatedHistoryByAgent ?? (parsed.isolatedHistory ? { codex: true } : {})
+    this.settings = {
+      ...parsed,
+      agentConcurrency: changedLimits(parsed.agentConcurrency),
+      isolatedHistory: isolatedHistoryByAgent.codex ?? false,
+      isolatedHistoryByAgent
+    }
     // A run nobody watches is allowed everything, whatever the file says. A home that kept such
     // runs careful, by choice or by the default from before a new install allowed everything (one
     // with no file yet too), is owed word of it once: unattendedWidened, until a client clears it.
@@ -116,7 +127,13 @@ export class ChatSettingsStore {
     return this.settings
   }
 
-  async update(patch: Partial<ChatSettings>): Promise<Required<ChatSettings>> {
+  update(patch: Partial<ChatSettings>): Promise<Required<ChatSettings>> {
+    const next = this.writing.then(() => this.write(patch))
+    this.writing = next.catch(() => {})
+    return next
+  }
+
+  private async write(patch: Partial<ChatSettings>): Promise<Required<ChatSettings>> {
     if (patch.agentProxy !== undefined) {
       const check = validateAgentProxySettings(patch.agentProxy)
       if (!check.ok) throw new Rejection(check.error, check.field + ': ' + check.error)
@@ -130,6 +147,11 @@ export class ChatSettingsStore {
     if (worktreeRoot !== null && worktreeRoot !== this.settings.worktreeRoot) {
       if (!this.checkWorktreeRoot) throw new Rejection('worktree-root-unsupported')
       worktreeRoot = await this.checkWorktreeRoot(worktreeRoot)
+    }
+    const isolatedHistoryByAgent = {
+      ...this.settings.isolatedHistoryByAgent,
+      ...(patch.isolatedHistory !== undefined ? { codex: patch.isolatedHistory } : {}),
+      ...patch.isolatedHistoryByAgent
     }
     const next: Required<ChatSettings> = {
       agentProxy: patch.agentProxy === undefined ? this.settings.agentProxy : AgentProxySettings.parse(patch.agentProxy),
@@ -146,6 +168,8 @@ export class ChatSettingsStore {
       wireLog: patch.wireLog ?? this.settings.wireLog,
       userBrowser: patch.userBrowser ?? this.settings.userBrowser,
       readHistory: patch.readHistory ?? this.settings.readHistory,
+      isolatedHistory: isolatedHistoryByAgent.codex ?? false,
+      isolatedHistoryByAgent,
       userTodos: patch.userTodos ?? this.settings.userTodos,
       knowledgeBase,
       autoArchiveDays: patch.autoArchiveDays === undefined ? this.settings.autoArchiveDays : patch.autoArchiveDays,

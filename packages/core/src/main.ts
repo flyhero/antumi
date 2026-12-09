@@ -929,6 +929,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setTitleNaming(settings.titleNaming ?? 'off')
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
+  conversations.setIsolatedHistory(settings.isolatedHistoryByAgent ?? {})
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
   codingRules?.setEnabled(settings.codingRulesEnabled ?? false)
   conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
@@ -939,15 +940,31 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   server?.broadcast('system.chatSettingsChanged', { settings })
   const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
   const nextProjectColors = settings.projectColors ?? {}
-  if (nextDefaultPermissionMode !== lastDefaultPermissionMode || !sameProjectColors(nextProjectColors, lastProjectColors)) {
+  const nextDisabledAgents = settings.disabledAgents ?? []
+  if (
+    nextDefaultPermissionMode !== lastDefaultPermissionMode
+    || !sameProjectColors(nextProjectColors, lastProjectColors)
+    || !sameAgentList(nextDisabledAgents, lastDisabledAgents)
+  ) {
     lastDefaultPermissionMode = nextDefaultPermissionMode
     lastProjectColors = nextProjectColors
-    server?.broadcast('mobile.chatDefaultsChanged', { defaultPermissionMode: nextDefaultPermissionMode, projectColors: nextProjectColors })
+    lastDisabledAgents = nextDisabledAgents
+    server?.broadcast('mobile.chatDefaultsChanged', {
+      defaultPermissionMode: nextDefaultPermissionMode,
+      projectColors: nextProjectColors,
+      disabledAgents: nextDisabledAgents
+    })
   }
 }, (root) => worktreeRoots.check(root))
+const sameAgentList = (a: readonly AgentKind[], b: readonly AgentKind[]): boolean => {
+  const first = new Set(a)
+  const second = new Set(b)
+  return first.size === second.size && [...first].every((agent) => second.has(agent))
+}
 const initialChatSettings = await chatSettings.load(freshInstall)
 let lastDefaultPermissionMode = initialChatSettings.defaultPermissionMode ?? null
 let lastProjectColors = initialChatSettings.projectColors
+let lastDisabledAgents = initialChatSettings.disabledAgents
 await worktreeRoots.load()
 const agentProxy = new AgentProxyService(initialChatSettings.agentProxy)
 let agentProxySettingsKey = JSON.stringify(initialChatSettings.agentProxy)
@@ -1070,6 +1087,7 @@ conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
+conversations.setIsolatedHistory(initialChatSettings.isolatedHistoryByAgent)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
 codingRules.setEnabled(initialChatSettings.codingRulesEnabled)
 conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })

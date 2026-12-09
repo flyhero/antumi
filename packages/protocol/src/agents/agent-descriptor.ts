@@ -47,6 +47,8 @@ export type AgentDescriptor = {
   // accepting edits.
   unattendedModes?: readonly ChatPermissionMode[]
   capabilities: {
+    // An isolated native store is shared by this agent or scoped to its selected account.
+    isolatedHistory?: 'agent' | 'account'
     // False when a stage required to keep its workspace read-only cannot start. Unset means supported.
     readOnly?: boolean
     // False when its plan mode cannot offer a plan for approval and handoff to a team.

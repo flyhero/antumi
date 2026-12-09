@@ -12,6 +12,7 @@ import { piProviderModels } from './pi-models'
 import { PI_MODES } from './pi-modes'
 import { PiRpc } from './pi-rpc'
 import { PI_LOCKDOWN_MIN_VERSION, preparePiLockdown } from './pi-lockdown'
+import { prepareIsolatedHistoryHome } from '../isolated-history'
 import { preparePiRecovery } from './pi-recovery'
 
 const readyFile = (stage: AgentStage) => mcpReadyFile(stage, 'pi')
@@ -66,7 +67,8 @@ export const pi: AgentAdapter = {
         return { ...prepared, command }
       }
       const command = await requirePi()
-      return { command, args: ['--extension', await writePiExtension(stage)] }
+      const sessions = launch.isolatedHistory ? await prepareIsolatedHistoryHome(stage.sessionsRoot, 'pi') : null
+      return { command, args: ['--extension', await writePiExtension(stage), ...(sessions ? ['--session-dir', sessions] : [])] }
     },
     ready: async (stage, signal) => {
       if (!await mcpReadyWithin(readyFile(stage), MCP_WAIT_MS, signal)) {

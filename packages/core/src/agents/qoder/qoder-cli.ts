@@ -13,6 +13,7 @@ import type { AgentDetection } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { createQoderDialect } from './qoder-dialect'
 import type { QoderVariant } from './qoder-variant'
+import { prepareQoderHistory } from './qoder-history'
 
 const execute = promisify(execFile)
 const PROBE_TIMEOUT_MS = 10_000
@@ -198,10 +199,11 @@ export async function qoderSignedIn(variant: QoderVariant, home?: string): Promi
 // each model's `reasoning_effort` without ever mutating the user's real settings (even on error
 // or timeout), run the catalog probe against a disposable staging config directory that links
 // `.auth` and copies `settings.json` / `state.json`.
-export async function qoderCatalog(variant: QoderVariant, cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }): Promise<ChatCatalog | null> {
+export async function qoderCatalog(variant: QoderVariant, cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }, isolatedHistory = false): Promise<ChatCatalog | null> {
   const command = await requireQoderCli(variant)
   const dialect = createQoderDialect(variant)
-  const sourceHome = path.resolve(account?.home?.trim() || account?.env?.[variant.configEnvVar]?.trim() || qoderDefaultHome(variant))
+  const isolated = isolatedHistory ? (await prepareQoderHistory(variant, cwd, account))[variant.configEnvVar] : undefined
+  const sourceHome = path.resolve(isolated || account?.home?.trim() || account?.env?.[variant.configEnvVar]?.trim() || qoderDefaultHome(variant))
   const staging = await mkdtemp(path.join(os.tmpdir(), `antumi-${variant.kind}-catalog-`))
   const authLink = path.join(staging, '.auth')
   try {

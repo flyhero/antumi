@@ -250,14 +250,17 @@ export class ZCodeAppServer implements ChatDriver {
 
   // editUserQuery cuts the session at the message's turn and runs the new text there as a turn of its
   // own; ZCode takes it for the latest message only, and with rewind puts that turn's files back.
-  rewindTo(target: unknown, text: string, files: boolean): { frame: unknown; sends: boolean } {
+  rewindTo(target: unknown, text: string, files: boolean, references?: readonly ChatReference[]) {
     const row = RowTarget.safeParse(target).data
     if (!row) throw new Rejection('rewind-unsupported', 'ZCode 不能在原处编辑这条消息')
     if (!this.ready()) throw new Rejection('chat-starting', 'ZCode 尚未就绪')
     if (this.turn) throw new Rejection('chat-busy', 'ZCode 正在处理上一条消息')
     // A command on a row names the state and the log it was read from, which ZCode checks.
     const base = { baseRevision: this.session.revision ?? 0, ...(this.logEpoch ? { baseLogEpoch: this.logEpoch } : {}) }
-    return { frame: this.command('editUserQuery', { target: row, newText: text, workspaceMode: files ? 'rewind' : 'preserve' }, base), sends: true }
+    const payload = { target: row, newText: text, workspaceMode: files ? 'rewind' : 'preserve' }
+    const logged = this.command('editUserQuery', payload, base)
+    const newText = skillPrompt(text, this.state.current.commands, references)
+    return { frame: { ...logged, params: { ...logged.params, payload: { ...payload, newText } } }, logged, sends: true }
   }
 
   rewound(frame: unknown): string | null | 'pending' {

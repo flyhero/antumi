@@ -220,7 +220,7 @@ export interface ChatDriver {
   // back to just before it (sends: the request goes on with the text, as a turn of its own),
   // rewound reads the answer: null once done, or why not.
   rewindTarget?(ref: string): unknown
-  rewindTo?(target: unknown, text: string, files: boolean): { frame: unknown; sends: boolean }
+  rewindTo?(target: unknown, text: string, files: boolean, references?: readonly ChatReference[]): { frame: unknown; logged?: unknown; sends: boolean }
   rewound?(frame: unknown): string | null | 'pending'
   // For an agent whose turns Antumi watches for a stall (AgentAdapter.turns.firstFrameTimeoutMs).
   turnSignal?(frame: unknown, dir: 'in' | 'out'): TurnSignal | null

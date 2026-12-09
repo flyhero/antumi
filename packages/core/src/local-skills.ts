@@ -26,5 +26,5 @@ export async function localSkillFolders(dirsOf: Dirs = adapterDirs(process.env))
       }
     }
   }
-  return Promise.all([...byReal.values()].map(async (folder) => ({ ...folder, skills: await skillsIn(folder.dir, 300) })))
+  return Promise.all([...byReal.values()].map(async (folder) => ({ ...folder, skills: await skillsIn(folder.dir, 300, 500) })))
 }

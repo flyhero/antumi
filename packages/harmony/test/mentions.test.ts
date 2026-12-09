@@ -29,6 +29,8 @@ describe('the HarmonyOS @ and / menus', () => {
     const prefix = { name: 'skill:review', description: '', argumentHint: null, skill: true }
     const commands = [inline, prefix, { ...prefix, name: 'compact', skill: false }]
     expect(commandPicks(triggerAt('/', 1)!, commands, []).map((pick) => pick.name)).toEqual(['check', 'skill:review', 'compact'])
+    const collision = commandPicks(triggerAt('$', 1)!, [...commands, { ...inline, skill: false }], [])
+    expect(collision[0]?.text).toBe('$check')
     const text = '/check 再用 /ch复核'
     const range = triggerAt(text, text.indexOf('复'))!
     expect(commandPicks(triggerAt('$', 1)!, commands, []).map(pick => pick.name)).toEqual(['check'])

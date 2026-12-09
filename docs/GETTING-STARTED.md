@@ -197,6 +197,12 @@ Antigravity 在浏览器中授权 Google 账号，终端显示进度。可分别
 
 遇到相关场景时，可以在这里查阅。
 
+### 在消息里选择技能
+
+在消息开头或空格后输入 `$`，输入框会列出当前 Agent 可用的正文技能。`/` 也能补全技能，在消息开头还会列出普通命令。选中技能后，前后的文字会保留，可以继续写任务再发送。
+
+![在聊天正文里选择 Cursor 的 create-rule 技能](assets/guide/inline-skill.png)
+
 ### 无缝移交
 
 ![输入框左下角的 Agent 菜单](assets/guide/handoff.png)

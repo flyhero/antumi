@@ -173,13 +173,12 @@ export async function readPluginManifest(source: SkillSource): Promise<{ name: s
   }
 }
 
-const LOCAL_SKILL_LIMIT = 500
-
-export async function skillsIn(dir: string, descriptionLimit = Infinity): Promise<LocalSkill[]> {
+export async function skillsIn(dir: string, descriptionLimit = Infinity, limit = Infinity): Promise<LocalSkill[]> {
   const names = await readdir(dir).catch(() => [])
   const found: LocalSkill[] = []
   for (const name of names.sort()) {
-    if (name.startsWith('.') || found.length >= LOCAL_SKILL_LIMIT) continue
+    if (found.length >= limit) break
+    if (name.startsWith('.')) continue
     const folder = path.join(dir, name)
     // Followed: a skill linked in from elsewhere is as much the agent's.
     const manifest = path.join(folder, 'SKILL.md')

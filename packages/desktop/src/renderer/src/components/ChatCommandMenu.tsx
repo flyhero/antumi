@@ -95,7 +95,7 @@ export function useChatCommandMenu({ text, caret = text.length, mentions = [], e
   const pick = (entry: CommandEntry, complete: boolean) => {
     if (!range) return
     const hasTrailing = text.slice(range.end).trim() !== ''
-    const selected = commandSelection(entry, complete || ((completeOnly || !range.leading || hasTrailing) && entry.source === 'agent'))
+    const selected = commandSelection(entry, complete || ((completeOnly || !range.leading || hasTrailing) && entry.source === 'agent'), entries)
     if (selected.send) {
       setClosedAt(selected.text)
       sendCommand(selected.text)

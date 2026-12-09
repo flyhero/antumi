@@ -131,6 +131,14 @@ describe('command selection before the first message', () => {
     expect(commandSelection(skill, true)).toEqual({ text: '/review ', send: false })
   })
 
+  it('keeps a picked skill distinct from a saved command of the same name', () => {
+    const skill = agentEntries([{ name: 'review', description: '', argumentHint: null, kind: 'skill', inline: true }])[0]!
+    const entries = [...antumiEntries([saved('Review', 'another prompt')], []), skill]
+    const { text } = commandSelection(skill, false, entries)
+    expect(text).toBe('$review ')
+    expect(typedAntumiCommand(text, entries)).toBeNull()
+  })
+
   it('completes a draft command even when its agent does not distinguish skills', () => {
     const command = agentEntries([{ name: 'review-pr', description: '', argumentHint: null }])[0]!
     expect(commandSelection(command, true)).toEqual({ text: '/review-pr ', send: false })

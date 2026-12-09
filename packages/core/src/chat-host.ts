@@ -210,8 +210,8 @@ export class ChatHost {
     const open = this.lives.get(sessionId)
     if (open) return this.catchUp(open)
     const driver = createDriver(stage)
-    if (driver.setSkillFiles && !stage.options.lockdown) {
-      const adapter = adapterOf(stage.agent)
+    const adapter = adapterOf(stage.agent)
+    if (driver.setSkillFiles && !stage.options.lockdown && adapter.inlineSkillFiles !== 'reported') {
       if (adapter.inlineSkillFiles) {
         driver.setSkillFiles(await adapter.inlineSkillFiles(stage, this.sessionsRoot))
       } else {
@@ -879,8 +879,8 @@ export class ChatHost {
   async rewindTo(conversationId: string, target: unknown, text: string, files: boolean, ref: string = randomUUID(), references?: ChatReference[]): Promise<boolean> {
     const live = this.running(conversationId)
     if (!live.driver.rewindTo || !live.driver.rewound) throw new Rejection('rewind-unsupported', 'this agent cannot take its session back')
-    const { frame, sends } = live.driver.rewindTo(target, text, files)
-    const sent = sends ? this.dispatch(live, { wire: frame, logged: frame }, ref, [], references) : this.write(live, frame)
+    const { frame, logged = frame, sends } = live.driver.rewindTo(target, text, files, references)
+    const sent = sends ? this.dispatch(live, { wire: frame, logged }, ref, [], references) : this.write(live, frame)
     this.flush(live)
     await sent
     const until = Date.now() + 30_000

@@ -490,7 +490,8 @@ describe('CodexAppServer commands', () => {
     expect(ofKind(driver.items.list(), 'state')[0]?.commands).toEqual([
       { name: 'compact', description: expect.any(String), argumentHint: null, argumentMode: 'none' },
       { name: 'review', description: expect.any(String), argumentHint: '[分支]', argumentMode: 'any' },
-      { name: 'simplify', description: 'Simplify code.', argumentHint: null, kind: 'skill', inline: true }
+      { name: 'simplify', description: 'Simplify code.', argumentHint: null, kind: 'skill', inline: true },
+      { name: 'review', description: 'Shadowed', argumentHint: null, kind: 'skill', inline: true }
     ])
   })
 
@@ -548,6 +549,9 @@ describe('CodexAppServer commands', () => {
       params: { input: [{ type: 'text', text: '/simplify calc.py' }, { type: 'skill', name: 'simplify', path: '/home/.codex/skills/simplify/SKILL.md' }] }
     })
     expect(driver.send('/old').wire).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '/old' }] } })
+    expect(driver.send('$review main').wire).toMatchObject({
+      method: 'turn/start', params: { input: [{ type: 'text', text: '$review main' }, { type: 'skill', name: 'review' }] }
+    })
     expect(driver.send('/review is this right?').wire).toMatchObject({
       method: 'turn/start',
       params: { input: [{ type: 'text', text: '/review is this right?' }, { type: 'skill', name: 'review', path: '/home/.codex/skills/review/SKILL.md' }] }

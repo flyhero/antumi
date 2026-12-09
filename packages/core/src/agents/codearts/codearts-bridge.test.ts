@@ -108,16 +108,17 @@ describe('CodeArts bridge', () => {
     mkdirSync(path.join(root, 'demo'))
     writeFileSync(path.join(root, 'demo', 'SKILL.md'), '---\nname: demo\ndescription: Demo skill\n---\nDo it.\n')
     mkdirSync(path.join(root, 'compact'))
-    writeFileSync(path.join(root, 'compact', 'SKILL.md'), '---\nname: compact\ndescription: Never offered\n---\n')
+    writeFileSync(path.join(root, 'compact', 'SKILL.md'), '---\nname: compact\ndescription: Compact skill\n---\n')
     try {
       const { bridge, calls, updates, event, sent } = server([], [{ name: 'compact', description: 'Compact the chat', template: 'Compact: $ARGUMENTS' }], PROVIDERS, [root])
       await bridge.receive(newSession())
       expect(updates().find((update) => update.sessionUpdate === 'available_commands_update')).toEqual({
         sessionUpdate: 'available_commands_update',
-        availableCommands: [
-          { name: 'compact', description: 'Compact the chat' },
+        availableCommands: expect.arrayContaining([
+          { name: 'compact', description: 'Compact the chat', kind: 'command' },
+          { name: 'compact', description: 'Compact skill', kind: 'skill', skillPath: path.join(root, 'compact', 'SKILL.md') },
           { name: 'demo', description: 'Demo skill', kind: 'skill', skillPath: path.join(root, 'demo', 'SKILL.md') }
-        ]
+        ])
       })
       const first = bridge.receive(prompt('/compact now'))
       await flush()
@@ -139,7 +140,7 @@ describe('CodeArts bridge', () => {
           for (const reply of sent.splice(0)) driver.apply({ dir: 'in', at: phase, frame: reply })
         }
       }
-      const text = '帮我使用 /demo 请检查'
+      const text = '$compact 请检查'
       const message = driver.send(text)
       expect(message.logged).toMatchObject({ params: { prompt: [{ text }] } })
       const running = bridge.receive(message.wire)
@@ -148,7 +149,7 @@ describe('CodeArts bridge', () => {
       await event('session.idle', { sessionID: 'ses_1' })
       await running
       expect(part).toMatchObject({ parts: [{ text: expect.stringContaining(text + '\n\nRead and use') }] })
-      expect(part).toMatchObject({ parts: [{ text: expect.stringContaining(JSON.stringify(path.join(root, 'demo', 'SKILL.md'))) }] })
+      expect(part).toMatchObject({ parts: [{ text: expect.stringContaining(JSON.stringify(path.join(root, 'compact', 'SKILL.md'))) }] })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

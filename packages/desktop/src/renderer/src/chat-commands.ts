@@ -42,9 +42,11 @@ export function isAgentCommand(text: string, entries: readonly CommandEntry[]): 
 }
 
 // Drafts only complete names; skills always wait for the user's task before being sent.
-export function commandSelection(entry: CommandEntry, complete: boolean): { text: string; send: boolean } {
+export function commandSelection(entry: CommandEntry, complete: boolean, entries: readonly CommandEntry[] = []): { text: string; send: boolean } {
   if (complete || (entry.source === 'antumi' && entry.argumentHint) || (entry.source === 'agent' && entry.kind === 'skill')) {
-    return { text: `/${entry.name} `, send: false }
+    const collision = entry.source === 'agent' && entry.kind === 'skill' && entry.inline && entries.some(other =>
+      (other.source === 'antumi' || other.kind === 'command') && other.name.toLowerCase() === entry.name.toLowerCase())
+    return { text: `${collision ? '$' : '/'}${entry.name} `, send: false }
   }
   return entry.source === 'antumi'
     ? { text: expandPrompt(entry.command.prompt, ''), send: false }

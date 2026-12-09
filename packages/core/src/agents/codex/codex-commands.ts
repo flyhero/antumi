@@ -8,11 +8,10 @@ export type CodexSkill = { name: string; description: string; path: string }
 
 export function codexCommands(skills: readonly CodexSkill[]): ChatCommand[] {
   const builtIn = Object.values(CODEX_CHAT_COMMANDS)
-  const taken = new Set<string>(builtIn.map((command) => command.name))
   // A skill with the same name can still take arguments that the built-in refuses.
   return [
     ...builtIn.map((command): ChatCommand => skills.some((skill) => skill.name === command.name) ? { ...command, argumentMode: 'any' } : command),
-    ...skills.filter((skill) => !taken.has(skill.name)).map((skill) => ({ ...offeredCommand(skill.name, skill.description, null), kind: 'skill' as const, inline: true }))
+    ...skills.map((skill) => ({ ...offeredCommand(skill.name, skill.description, null), kind: 'skill' as const, inline: true }))
   ]
 }
 
@@ -38,7 +37,7 @@ export function codexMessageSkills(text: string, skills: readonly CodexSkill[], 
   if (!skills.length) return []
   const selected: CodexSkill[] = []
   for (const { name, start } of skillMentions(text, references)) {
-    if (Object.hasOwn(CODEX_CHAT_COMMANDS, name)) {
+    if (text[start] === '/' && Object.hasOwn(CODEX_CHAT_COMMANDS, name)) {
       if (start !== text.length - text.trimStart().length || codexCommand(text, skills)?.kind !== 'skill') continue
     }
     const skill = skills.find((each) => each.name === name)

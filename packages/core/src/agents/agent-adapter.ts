@@ -195,7 +195,7 @@ export interface AgentAdapter {
   // whenever it changes.
   chooseBackend?(choice: string): void
   // Match a live agent's untyped command catalog against its installed skills.
-  inlineSkillFiles?(stage: ChatStage, sessionsRoot: string): Promise<ReadonlyMap<string, string>>
+  inlineSkillFiles?: 'reported' | ((stage: ChatStage, sessionsRoot: string) => Promise<ReadonlyMap<string, string>>)
   createDriver(stageId: string, options: ChatStageOptions): ChatDriver
   command(launch: AgentLaunch): AgentCommand
   // Antumi's modes it can start in; a start asking another is refused before anything runs.

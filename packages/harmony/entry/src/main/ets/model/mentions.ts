@@ -151,8 +151,10 @@ export function commandPicks(trigger: Trigger, offered: AgentCommand[], saved: S
   }
   for (const command of offered) {
     if (leading || (command.skill && command.inline)) {
+      const collision = command.skill && command.inline && (saved.some(other => other.name.toLowerCase() === command.name.toLowerCase()) ||
+        offered.some(other => !other.skill && other.name === command.name))
       picks.push({ kind: command.skill ? 'skill' : 'command', name: command.name, detail: command.description,
-        text: `/${command.name}`, takesArguments: command.skill || command.argumentHint !== null })
+        text: `${collision ? '$' : '/'}${command.name}`, takesArguments: command.skill || command.argumentHint !== null })
     }
   }
   return rankPicks(picks, trigger.query)

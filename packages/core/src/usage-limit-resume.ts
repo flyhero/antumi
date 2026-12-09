@@ -75,6 +75,7 @@ export class UsageLimitResumes {
   setAutoContinue(conversationId: string, stageId: string, itemId: string, autoContinue: boolean): void {
     const limit = { stageId, itemId }
     const run = this.schedules.runForLimit(limit)
+    if (run?.limitRetired) throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
     const open = run !== null && (run.status === 'waiting' || run.status === 'starting')
     if (autoContinue) {
       if (open) return
@@ -97,6 +98,7 @@ export class UsageLimitResumes {
   async retry(conversationId: string, stageId: string, itemId: string): Promise<void> {
     const limit = { stageId, itemId }
     const run = this.schedules.runForLimit(limit)
+    if (run?.limitRetired) throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
     if (!run || run.status === 'starting') throw new Rejection('usage-limit-busy', 'this usage limit is already being retried or settled')
     // An unticked, stopped or failed card still offers to go on: a resume made for this try alone.
     const reopen = run.status === 'failed'
@@ -158,6 +160,7 @@ function withRun(item: LimitItem, run: LimitRun | null): LimitItem {
   const resetsAt = run.resetsAt ?? item.resetsAt
   const switchedTo = run.target.kind === 'resume' ? run.target.switchedTo ?? null : null
   const base = { ...item, resetsAt, runId: run.id, continuedAt: null, continueAt: null, switchedTo }
+  if (run.limitRetired && run.status !== 'started') return { ...base, status: 'cancelled', autoContinue: false, error: null }
   switch (run.status) {
     case 'waiting': {
       const planned = Math.max(run.notBefore ?? 0, run.checkAt ?? 0)

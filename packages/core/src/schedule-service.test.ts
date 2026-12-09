@@ -668,7 +668,7 @@ describe('ScheduleService', () => {
       expect(statusOf(second.item)).toMatchObject({ resetsAt: clock + HOUR, continueAt: clock + HOUR + 5_000 })
     })
 
-    it('stays put once the user goes on another way, or turns it off; checking again makes a new resume', async () => {
+    it('settles the card when the user goes on, and lets an unticked card be checked again', async () => {
       const first = await limitedChat()
       // A limit the user's own message ran into, while it was being sent, stays.
       limits.cancelFor(first.id, clock - 1)
@@ -678,10 +678,7 @@ describe('ScheduleService', () => {
       await due()
       expect(continues(first.id)).toHaveLength(0)
       expect(statusOf(first.item)).toMatchObject({ status: 'cancelled', autoContinue: false })
-      limits.setAutoContinue(first.id, first.item.stageId, first.item.id, true)
-      expect(statusOf(first.item)).toMatchObject({ status: 'waiting', autoContinue: true })
-      await due()
-      expect(continues(first.id)).toHaveLength(1)
+      expect(() => limits.setAutoContinue(first.id, first.item.stageId, first.item.id, true)).toThrow(expect.objectContaining({ reason: 'usage-limit-settled' }))
 
       clock = Date.now()
       const second = await limitedChat(clock + HOUR)
@@ -692,6 +689,9 @@ describe('ScheduleService', () => {
       // Unchecked, the card stays for the user to check again or retry.
       expect(statusOf(second.item)).toMatchObject({ status: 'waiting', autoContinue: false, continueAt: null })
       expect(schedules.openCount()).toBe(0)
+      limits.setAutoContinue(second.id, second.item.stageId, second.item.id, true)
+      await due()
+      expect(continues(second.id)).toHaveLength(1)
     })
 
     it('lets one retry through at a time, and continues at once without waiting for the reset', async () => {
@@ -892,6 +892,60 @@ describe('ScheduleService', () => {
       await due()
       expect(run(later.id)).toMatchObject({ status: 'started' })
       expect(userTexts(id).at(-1)).toContain('send an hour later')
+    })
+
+    it('keeps a failed card settled across restart after the user sends another message', async () => {
+      const { id, item } = await limitedChat()
+      const failedRun = statusOf(item)?.runId
+      vi.spyOn(conversations, 'continue').mockRejectedValueOnce(new Rejection('start-failed'))
+      await expect(limits.retry(id, item.stageId, item.id)).rejects.toMatchObject({ reason: 'usage-limit-retry-failed' })
+
+      clock += 1
+      const since = limits.mark()
+      await conversations.send(id, 'go on here')
+      limits.cancelFor(id, since)
+      await settle()
+      await schedules.stop()
+      serve()
+
+      expect(statusOf(item)).toMatchObject({ status: 'cancelled', autoContinue: false })
+      expect(run(failedRun ?? '')).toMatchObject({ status: 'failed', error: 'start-failed' })
+      await expect(limits.retry(id, item.stageId, item.id)).rejects.toMatchObject({ reason: 'usage-limit-settled' })
+      expect(continues(id)).toHaveLength(0)
+    })
+
+    it('settles an earlier failed card when a new limit arrives in the same conversation', async () => {
+      const { id, item } = await limitedChat()
+      vi.spyOn(conversations, 'continue').mockRejectedValueOnce(new Rejection('start-failed'))
+      await expect(limits.retry(id, item.stageId, item.id)).rejects.toMatchObject({ reason: 'usage-limit-retry-failed' })
+
+      const newer = { ...item, id: 'limit:newer', resetsAt: clock + 2 * HOUR }
+      limits.observe(id, [newer])
+      const scheduled = statusOf(newer)?.runId
+      expect(statusOf(item)).toMatchObject({ status: 'cancelled', autoContinue: false })
+      await expect(limits.retry(id, item.stageId, item.id)).rejects.toMatchObject({ reason: 'usage-limit-settled' })
+      expect(continues(id)).toHaveLength(0)
+      expect(run(scheduled ?? '')).toMatchObject({ status: 'waiting', resetsAt: newer.resetsAt })
+    })
+
+    it('does not send a resume that was superseded while the agent was being readied', async () => {
+      const { id, item } = await limitedChat()
+      let ready = () => {}
+      const pending = new Promise<void>((resolve) => { ready = resolve })
+      vi.spyOn(conversations, 'continue').mockImplementationOnce(async () => {
+        await pending
+        return conversations.get(id)
+      })
+      const retrying = limits.retry(id, item.stageId, item.id)
+      await settle()
+
+      const newer = { ...item, id: 'limit:newer', resetsAt: clock + 2 * HOUR }
+      limits.observe(id, [newer])
+      ready()
+      await expect(retrying).rejects.toMatchObject({ reason: 'usage-limit-retry-failed' })
+      expect(statusOf(item)).toMatchObject({ status: 'cancelled', autoContinue: false })
+      expect(statusOf(newer)).toMatchObject({ status: 'waiting', autoContinue: true })
+      expect(continues(id)).toHaveLength(0)
     })
 
     it('counts limits in a row afresh once a turn finishes between them', async () => {

@@ -2,7 +2,7 @@ import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, Workbud
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -1633,6 +1633,20 @@ export async function clearAccountCredits(agent: AgentKind, id: string): Promise
 
 export async function setAccountCheckin(agent: AgentKind, id: string, checkin: boolean): Promise<void> {
   await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
+}
+
+// Today's check-in as core read it from the service; null when this core cannot read one.
+export async function accountCheckinStatus(agent: AgentKind, id: string): Promise<AccountCheckin | null> {
+  return await perform((rpc) => rpc.call('accounts.checkinStatus', { agent, id }))
+}
+
+// Claims today's, waiting for core to read the balance again when it did.
+export async function claimAccountCheckin(agent: AgentKind, id: string): Promise<AccountCheckinClaim | null> {
+  return await perform((rpc) => rpc.call('accounts.claimCheckin', { agent, id }))
+}
+
+export function useAccountCheckinStatusSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-checkin-status') ?? false)
 }
 
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).

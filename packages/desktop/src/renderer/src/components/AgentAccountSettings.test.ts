@@ -14,7 +14,7 @@ vi.mock('zustand', async (original) => {
   } }
 })
 
-const account = (agent: AgentKind): AgentAccount => ({ id: 'default', agent, label: null, email: null, plan: null, signedIn: false, createdAt: 0 })
+const account = (agent: AgentKind, overrides: Partial<AgentAccount> = {}): AgentAccount => ({ id: 'default', agent, label: null, email: null, plan: null, signedIn: false, createdAt: 0, ...overrides })
 const check = (tool: AgentKind, status: EnvironmentCheck['status']): EnvironmentCheck => ({ tool, status, path: status === 'missing' ? null : `/bin/${tool}`, version: null, signedIn: null })
 const environment: Environment = { checks: [check('claude', 'ok'), check('codex', 'ok'), check('codebuddy', 'missing')], searchPath: [], checkedAt: 0 }
 const render = () => renderToStaticMarkup(createElement(AgentAccountSettings))
@@ -61,5 +61,24 @@ describe('account settings availability', () => {
     expect(html).toContain('查看外部智能体')
     expect(html).not.toContain('account-agent-group')
     expect(html).not.toContain('添加 CodeBuddy 账号')
+  })
+
+  it('shows where WorkBuddy’s check-in is read, and that TRAE’s is done in its app', () => {
+    useCore.setState({
+      rpc: { features: ['account-credits', 'account-checkin-status'] } as never,
+      environment: { ...environment, checks: [check('workbuddy', 'ok'), check('trae', 'ok')] },
+      accounts: {
+        accounts: [
+          account('workbuddy', { id: 'cn', edition: 'china', signedIn: true, credits: true, checkin: true }),
+          account('trae', { signedIn: true })
+        ],
+        active: {},
+        autoSwitch: true
+      }
+    })
+    const html = render()
+    expect(html).toContain('今日签到')
+    expect(html).toContain('正在查询签到状态…')
+    expect(html).toContain('TRAE CLI 不提供签到接口')
   })
 })

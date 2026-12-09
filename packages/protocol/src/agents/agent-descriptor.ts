@@ -9,7 +9,7 @@ export type AgentModeText = { label: string; description: string }
 // the agent's rules here rather than re-encoding them, and a new agent is one more descriptor.
 export type AgentDescriptor = {
   label: string
-  translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites'>> }
+  translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites' | 'checkinNote'>> }
   // The command the user runs themselves, to sign in or refresh its credentials.
   cli: string
   // How Antumi delivers start-up instructions to this agent. Unset means 'first-message'
@@ -102,6 +102,9 @@ export type AgentDescriptor = {
   // Reads each account's credits with a token the user gives it (WorkBuddy's), and may claim the day's check-in on the sites
   // that have one: the editions of accountKeys whose service has a check-in.
   accountCredits?: { checkinEditions: readonly string[] }
+  // Its own app has a daily check-in its CLI cannot read or claim (TRAE's): where the account page says to do it instead, so
+  // the absence is explained rather than left as a missing status.
+  checkinNote?: string
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.

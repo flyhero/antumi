@@ -75,6 +75,15 @@ export type AccountSession = { access: string; refresh: string; expires: number;
 // a browser sign-in was made as, sent with its calls; none with a token the user gave.
 export type CreditsAuth = { origin: string; token: string; userId: string; client?: Record<string, string> }
 
+// What a service says of today's check-in: whether the activity runs and whether today is done, each only where it said so,
+// and its streak where it named one. A null field is an answer that did not say, never a made-up false or zero.
+export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null }
+
+// Claiming today: `already-claimed` and the two refusals are answers, not failures.
+export type CheckinClaim =
+  | { claimed: true; credit: number | null; streakDays: number | null }
+  | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' }
+
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
   // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
@@ -85,6 +94,13 @@ export type AccountSupport = {
     origin(edition: string | null | undefined): string | null
     renewalDue(session: AccountSession, now: number): boolean
     sessionEnded(session: AccountSession, now: number): boolean
+  }
+  // For an agent whose descriptor has accountCredits: the day's check-in, read and claimed with an account's token. timezone is
+  // the service's own day, which the answer's day is named in.
+  checkin?: {
+    timezone: string
+    status(auth: CreditsAuth): Promise<CheckinReading | null>
+    claim(auth: CreditsAuth): Promise<CheckinClaim>
   }
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.

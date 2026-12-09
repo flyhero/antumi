@@ -501,6 +501,13 @@ describe('AgentAccountStore', () => {
     await accounts.setCredits('workbuddy', cn, { token: 'tok-cn', userId: 'user-7' })
     expect(accounts.creditsAuth('workbuddy', cn)).toEqual({ origin: 'https://copilot.tencent.com', token: 'tok-cn', userId: 'user-7' })
     expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ credits: true })
+    const firstStamp = accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt
+    expect(firstStamp).toBeTypeOf('number')
+    // Another user's token in the same slot is another identity, even within the same millisecond, so a page reading the old one
+    // can tell it must ask again.
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-other', userId: 'user-9' })
+    expect(accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt).not.toBe(firstStamp)
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn', userId: 'user-7' })
     // Neither the token nor the id is in the accounts file, nor does it reach the agent's launch.
     const listed = readFileSync(path.join(root, 'agent-accounts.json'), 'utf8')
     expect(listed).not.toContain('tok-cn')
@@ -520,6 +527,7 @@ describe('AgentAccountStore', () => {
     // Taken away, it reads nothing and nothing of it stays.
     await accounts.clearCredits('workbuddy', cn)
     expect(accounts.creditsAuth('workbuddy', cn)).toBeNull()
+    expect(accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt).toBeUndefined()
     expect([...kept.values()].some((record) => record.payload.token === 'tok-cn')).toBe(false)
     // Removing the account takes its token with it.
     await accounts.remove('workbuddy', intl)
@@ -1379,5 +1387,57 @@ describe('AgentAccountStore', () => {
     expect(accounts.activeOf('claude')).toBe('default')
     expect(touched.at(-1)).toEqual(['claude', 'work', true])
     await expect(accounts.remove('claude', 'default')).rejects.toMatchObject({ reason: 'account-default' })
+  })
+
+  it('reads today’s WorkBuddy check-in for the account, caches it for the day, and claims it once', async () => {
+    vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(root, 'own-codebuddy'))
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse('2026-12-08T16:30:00Z'))
+    const kept = new Map<string, CredentialRecord>()
+    const credentials = {
+      get: (provider: string, instance: string) => kept.get(`${provider}/${instance}`) ?? null,
+      set: async (provider: string, instance: string, record: CredentialRecord) => { kept.set(`${provider}/${instance}`, record) },
+      delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
+    }
+    const adapter = adapters.adapterOf('workbuddy')
+    let claimed = false
+    let reads = 0
+    vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'workbuddy'
+      ? {
+          ...adapter,
+          accounts: {
+            ...adapter.accounts!,
+            checkin: {
+              timezone: 'Asia/Shanghai',
+              status: async () => { reads++; return { active: true, checkedIn: claimed, streakDays: claimed ? 4 : 3 } },
+              claim: async () => { claimed = true; return { claimed: true, credit: 100, streakDays: 4 } }
+            }
+          }
+        }
+      : originalAdapterOf(agent))
+    const accounts = new AgentAccountStore(path.join(root, 'agent-accounts.json'), path.join(root, 'agent-accounts'), {
+      signIn: async () => ({ id: 'sign-in' } as unknown as Terminal), waitForExit: async () => 0, accountChanged: () => {},
+      changed: () => {}, newId: () => ids.shift() ?? 'extra', signOut: async () => {}, credentials
+    })
+    await accounts.load()
+    const cn = (await accounts.add('workbuddy', '国内', { apiKey: 'wb-cn-key', edition: 'china' })).account.id
+    const intl = (await accounts.add('workbuddy', 'Intl', { apiKey: 'wb-intl-key', edition: 'international' })).account.id
+    // No token: nothing to read, and the international site has no check-in at all.
+    expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'missing', day: null, timezone: 'Asia/Shanghai' })
+    expect(await accounts.checkinStatus('workbuddy', intl)).toMatchObject({ state: 'unsupported', day: null, timezone: 'Asia/Shanghai' })
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn', userId: 'user-7' })
+    const today = await accounts.checkinStatus('workbuddy', cn)
+    expect(today).toMatchObject({ state: 'available', day: '2026-12-09', timezone: 'Asia/Shanghai', streakDays: 3 })
+    // The same day and token answers from the reading already held; a new token asks again.
+    expect(await accounts.checkinStatus('workbuddy', cn)).toBe(today)
+    expect(reads).toBe(1)
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-2', userId: 'user-7' })
+    expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'available' })
+    expect(reads).toBe(2)
+    const claim = await accounts.claimCheckin('workbuddy', cn)
+    expect(claim).toMatchObject({ outcome: 'claimed', credit: 100, status: { state: 'checked-in', day: '2026-12-09', streakDays: 4 } })
+    expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'checked-in' })
+    await settled(accounts)
+    vi.useRealTimers()
   })
 })

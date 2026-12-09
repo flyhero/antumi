@@ -6,6 +6,7 @@ import { accountName, accountsOf } from '../agent-accounts'
 import { filesHere } from '../desktop-bridge'
 import { agentLabel } from '../labels'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
+import { AccountCheckinRow } from './AccountCheckin'
 import { accountDetail } from './AccountPicker'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { FIRST_LOOK_MS, SEARCH_MS, START as POLL_START, WATCH_MS, afterLook, type PollState } from './sign-in-link-poll'
@@ -184,6 +185,8 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
       </div>
       <UsageSummary account={account} />
       {takesCredits && !account.credits && account.signedIn && <span className="settings-quota-note">{t('AgentAccounts.creditsNone')}</span>}
+      {takesCredits && !hasCheckin && <span className="settings-quota-note">{t('AgentAccounts.checkinUnsupported')}</span>}
+      {hasCheckin && <AccountCheckinRow account={account} />}
       {hasCheckin && account.credits && <SettingsRow
         label={t('AgentAccounts.creditsCheckin')}
         description={t('AgentAccounts.creditsCheckinHint')}
@@ -458,6 +461,7 @@ export function AgentAccountSettings() {
       {agents.map((agent) => {
         const own = accountsOf(accounts, agent)
         const active = activeAccount(accounts, agent)
+        const checkinNote = agentDescriptor(agent, getLocale()).checkinNote
         return <section key={agent} className="account-agent-group" aria-label={agentLabel(agent)}>
           <header className="account-agent-heading">
             <h3><AgentIcon agent={agent} />{agentLabel(agent)}<span>{t('SettingsPage.accountCount', { count: own.length })}</span></h3>
@@ -467,6 +471,7 @@ export function AgentAccountSettings() {
             {own.length ? own.sort((a, b) => Number(b.id === active) - Number(a.id === active)).map((account) => <AccountRow key={account.id} account={account} active={active === account.id} />)
               : <p className="settings-quota-note account-empty">{t('SettingsPage.accountEmptyHint')}</p>}
           </div>
+          {checkinNote && <p className="settings-quota-note account-checkin-note">{checkinNote}</p>}
         </section>
       })}
       {agents.some((agent) => agentDescriptor(agent).accountPlugins) && <WorkbuddyPluginsPanel />}

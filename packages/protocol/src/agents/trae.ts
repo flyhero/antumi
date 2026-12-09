@@ -19,12 +19,14 @@ export const trae: AgentDescriptor = {
       outdated: { status: 'Requires TRAE CLI 2.0', hint: ', version 0.217.0 or later; TRAE CLI 1.0 does not speak ACP' }
     },
     usageWhere: 'Check each account in Settings → Accounts',
-    accountSites: [{ id: 'cn', label: 'China (trae.cn)' }, { id: 'intl', label: 'International (trae.ai)' }]
+    accountSites: [{ id: 'cn', label: 'China (trae.cn)' }, { id: 'intl', label: 'International (trae.ai)' }],
+    checkinNote: 'TRAE CLI has no check-in method, so Antumi cannot read whether today is checked in. Check in from the avatar menu in the TRAE app; the balance here updates on the next read.'
   } },
   label: 'TRAE CLI',
   cli: 'traecli',
   setup: 'account',
   accountSites: [{ id: 'cn', label: '国内版（trae.cn）' }, { id: 'intl', label: '国际版（trae.ai）' }],
+  checkinNote: 'TRAE CLI 不提供签到接口，Antumi 读不到今天签没签。请在 TRAE 客户端的头像菜单里签到；这里的余额会在下次读取时更新。',
   modes: {
     acceptEdits: { label: '工作区编辑', description: '在项目里自由修改，越界时才问' },
     plan: { label: '规划', description: '只读代码、给出计划，你确认后才动手' },

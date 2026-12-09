@@ -14305,6 +14305,8 @@ export const MESSAGES = {
   "AgentAccounts.active": { "zh": "当前", "en": "Active" },
   "AgentAccounts.makeActive": { "zh": "设为当前", "en": "Make active" },
   "AgentAccounts.signIn": { "zh": "登录", "en": "Sign in" },
+  "AgentAccounts.startingSignIn": { "zh": "正在启动登录…", "en": "Starting sign-in…" },
+  "AgentAccounts.signInTerminal": { "zh": "查看登录终端", "en": "View sign-in terminal" },
   "AgentAccounts.signInAgain": { "zh": "重新登录", "en": "Sign in again" },
   "AgentAccounts.add": { "zh": "添加 {value1} 账号", "en": "Add {value1} account" },
   "AgentAccounts.namePlaceholder": { "zh": "名称（可选），比如「工作」", "en": "Name (optional), such as Work" },

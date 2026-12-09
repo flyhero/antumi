@@ -164,7 +164,7 @@ describe('environment check', () => {
     )
     const both = new EnvironmentService({ pathEnv: [grokBin, cursorBin].join(path.delimiter), platform: process.platform, applicationDirs: [root], signedIn: {} })
     const envWithBoth = await both.check()
-    expect(envWithBoth.checks.find((check) => check.tool === 'cursor')).toMatchObject({ status: 'ok', version: '2026.12.02-5c6ebdc', path: realCursor, signedIn: true })
+    expect(envWithBoth.checks.find((check) => check.tool === 'cursor')).toMatchObject({ status: 'ok', version: '2026.12.02-5c6ebdc', path: realCursor, signedIn: true, nativeAccountLogin: true })
     expect(envWithBoth.detectedAgents?.find((agent) => agent.id === 'cursor')).toEqual({
       id: 'cursor', name: 'Cursor',
       locations: [{ source: 'cli', path: realCursor }, { source: 'application', path: expectedApp }]

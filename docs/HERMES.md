@@ -9,10 +9,18 @@ Antumi 以 ACP（Agent Client Protocol）驱动 Hermes Agent：`hermes acp`，�
 - 在 Antumi 里给会话、任务或例程选服务商时，这个会话会有一个私有的 Hermes 主目录：从用户的主目录复制 `config.yaml`、`.env`、`SOUL.md`、`AGENTS.md`、`auth.json` 和 `memories`（会话写入的记忆留在会话里），并链接 `skills`、`plugins`、`hooks`、`optional-mcps`，以及 Hermes 安装的运行时（`installs`、`bin`、`tools`、`node`、`bootstrap-cache`、插件更新检查）和模型目录缓存。Hermes 0.23 的 `acp` 只是网关的客户端，网关从自己主目录的配置和环境启动；私有主目录让它继承 Antumi 的服务商环境，同时不改动用户自己的配置。
   - 复制出的 `config.yaml` 会改写 `model.provider` 和 `model.default` 为 Antumi 选的服务商与默认模型，并去掉用户自己的 `model.base_url`、`model.api_key`、`model.api_mode`，避免它们盖过 Antumi 注入的 key 和地址；OpenAI Chat 兼容端点会写成 `api_mode: chat_completions`。`.env` 里 Antumi 注入的变量和聊天渠道配置也会去掉。
   - 支持 OpenCode Go / Zen（Hermes 按模型选择接口）、Anthropic Messages（x-api-key）和 OpenAI Chat 兼容端点。只有 OpenAI Responses 的端点、需要自定义请求头的网关，以及只接受 Bearer 认证的 Anthropic 端点暂不支持。
-  - 目录权限为 0700，复制出的 `.env`、`auth.json` 为 0600；删除会话时私有主目录一并删除。每个会话的网关是独立进程，同时开多个 Hermes 会话时会有多个网关。
+  - 目录权限为 0700，复制出的 `.env`、`auth.json` 为 0600。每个会话的网关是独立进程，同时开多个 Hermes 会话时会有多个网关。删除会话时先按私有主目录停掉它启动的网关，确认退出后再删目录；停不下来时保留 `hermes-home`，继续删会话其余部分。
   - 私有主目录启动时设置 `HERMES_DISABLE_LAZY_INSTALLS=1`：否则 Hermes 会把它当成独立安装，在懒安装收尾时重写用户共享的 `hermes` 启动器，把它指向私有主目录。运行时目录已经从用户主目录链接，不需要懒安装。
 - 不发送 `authenticate`：Hermes 以当前服务商命名认证方法，但 `session/new` 不要求先认证。用户没在 Antumi 里选服务商时，沿用 Hermes 自己配置的凭证。
 - 会话绑定启动目录；恢复走标准 `session/load`（会重放历史）；分叉走标准 `session/fork`（整段）。
+
+## 私有网关的生命周期
+
+Hermes 0.23 的 `hermes acp` 只是网关的客户端：它在私有主目录上自动拉起一个独立的网关进程，默认空闲 600 秒才自己退出。Antumi 的正常启动、暖启动和 `session/load` 恢复都不会停它，所以这个进程能带着它启动时的服务商环境活很久。停它的时机只有两个：删除会话，以及「设置 → 服务商」里换了它的 key 或删掉了它。
+
+- **删除会话**：先按私有主目录里的记录校验，确认进程确实是这个主目录的网关，再 TERM → 等最多 3 秒 → 强杀 → 再等最多 2 秒；确认退出后才删 `hermes-home`。强杀后仍活着，或停止过程中再也读不到进程的启动时间，就保留 `hermes-home` 并记日志，会话其余部分照删，不阻塞。校验通不过时按「没有我们的网关」处理，可以删目录。
+- **凭证变更**：写入新的 API Key（`keyRef` 变化）或删除服务商后，停掉使用该服务商的会话的最新 stage 所对应的私有网关；立即重开会用新 key 启动新网关。只停这些私有主目录，其他服务商和用户自己的 `~/.hermes` 网关不受影响。
+- **平台限制**：macOS 的 `ps` 启动时间只到秒，按 ±2 秒容差比较；Windows 跨提权边界可能读不到命令行，此时按记录的 argv 兜底，且 `taskkill` 不带 `/F` 只是关闭请求，通常要等 TERM 宽限后由强杀结束；停止过程中启动时间读不到时保留目录。
 
 ## 历史会话
 

@@ -509,6 +509,39 @@ export class ConversationService {
   private accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>> | null = null
   setModelProviders(providers: ModelProviderStore): void { this.providers = providers }
   setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>>): void { this.accounts = accounts }
+
+  // What the agent started beside its own process on this home, asked to go before the home itself does:
+  // a gateway left running keeps serving on the key the conversation started it with. An agent that starts
+  // nothing of its own has nothing to ask, and one whose ask goes wrong is no reason to keep a conversation.
+  private async releaseLaunchHome(agent: AgentKind, conversationId: string, stage: ConversationStage | null, reason: 'delete' | 'credentials'): Promise<boolean> {
+    const cleanup = adapterOf(agent).launch?.cleanup
+    if (!cleanup) return true
+    try {
+      return await cleanup({ sessionsRoot: this.sessionsRoot, conversationId, stageId: stage?.id ?? '', planOnly: Boolean(stage?.planOnly) }, reason)
+    } catch (error) {
+      console.error(`[antumi-core] stopping what ${agent} started for this conversation failed:`, error instanceof Error ? error.message : error)
+      return true
+    }
+  }
+
+  // Stops what the conversations on this provider started with its old key, so the next start opens on the
+  // key just saved. Only those conversations: another provider's, and the user's own Hermes, are not touched.
+  async providerCredentialsChanged(providerId: string): Promise<void> {
+    for (const conversation of this.store.list()) {
+      // Only the newest stage of each agent counts, for the gateway the conversation would reopen on: a stage a
+      // switch away left behind holds the route it opened on, and stopping what no longer runs on this provider
+      // would take down the gateway of one that moved on.
+      const agents = new Set<AgentKind>(this.store.stages(conversation.id).map((stage) => stage.agent))
+      if (conversation.modelProvider === providerId) agents.add(conversation.agent)
+      for (const agent of agents) {
+        const stage = this.store.latestStage(conversation.id, agent)
+        const ranOn = stage?.route?.providerId === providerId
+        const runsOn = conversation.modelProvider === providerId && conversation.agent === agent
+        if (!ranOn && !runsOn) continue
+        await this.releaseLaunchHome(agent, conversation.id, stage, 'credentials')
+      }
+    }
+  }
   // Where the agent's CLI was found and its version, for the report of a failed start.
   private agentCli: ((agent: AgentKind) => { path: string | null; version: string | null } | null) | null = null
   setAgentCli(find: (agent: AgentKind) => { path: string | null; version: string | null } | null): void { this.agentCli = find }
@@ -4041,6 +4074,16 @@ export class ConversationService {
       if (helper) await this.remove(helper.id)
       for (const child of this.store.children(id)) await this.remove(child.id)
       if (current.sessionId || this.store.pendingLaunch(id)) await this.stop(id)
+      // What the agent started on the home goes before the home does: a gateway still running under it would
+      // keep serving on the key this conversation started it with. One that will not come down keeps its home,
+      // since its files are still under it.
+      let released = true
+      const agents = new Set(this.store.stages(id).map((stage) => stage.agent))
+      // The agent the conversation runs on now, even where a failed start left no stage of its own behind.
+      agents.add(current.agent)
+      for (const agent of agents) {
+        if (!(await this.releaseLaunchHome(agent, id, this.store.latestStage(id, agent), 'delete'))) released = false
+      }
       // Read before the logs go: what else still refers to these is for the sweep to say.
       const mentioned = await this.sweeper?.mentionedBy(id).catch(() => null)
       const directory = path.join(this.sessionsRoot, id)
@@ -4048,7 +4091,7 @@ export class ConversationService {
       await rm(this.previewRoot(id).path, { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })
       await rm(path.join(directory, 'antigravity-provider'), { recursive: true, force: true })
-      await rm(path.join(directory, 'hermes-home'), { recursive: true, force: true })
+      if (released) await rm(path.join(directory, 'hermes-home'), { recursive: true, force: true })
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove
       // their parent; a Windows sweep cannot tell that this known process has finished.

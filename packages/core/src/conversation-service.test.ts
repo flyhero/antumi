@@ -9,7 +9,7 @@ import { ConversationService, type ConversationEvent } from './conversation-serv
 import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
 import { READ_ONLY_PLAN_DENIAL } from './unattended-answer'
-import { AgentCall } from '@antumi/protocol'
+import { AgentCall, providerEndpoint } from '@antumi/protocol'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { zcode } from './agents/zcode/zcode-adapter'
@@ -17,6 +17,8 @@ import { dsh } from './agents/dsh/dsh-adapter'
 import { antigravity } from './agents/antigravity/antigravity-adapter'
 import { opencode } from './agents/opencode/opencode-adapter'
 import { hermes } from './agents/hermes/hermes-adapter'
+import { hermesProviderEnv } from './agents/hermes/hermes-provider'
+import { providerRoute } from './conversation-route'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
 import { ChatLog } from './chat-log'
 import { Rejection } from './rejection'
@@ -39,7 +41,7 @@ import { ScheduleService } from './schedule-service'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import type { Conversation, ModelProviderInput } from '@antumi/protocol'
+import type { Conversation, ModelProvider, ModelProviderInput } from '@antumi/protocol'
 import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
@@ -5071,6 +5073,145 @@ describe('ConversationService', () => {
         expect(await efforts('zcode', saved.id)).toEqual([[id, ['high']]])
         expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
         expect(probe).toHaveBeenCalledTimes(3)
+      })
+    })
+
+    describe('its private home, which a gateway it started has to come down before', () => {
+      const home = (id: string) => path.join(root, 'sessions', id, 'hermes-home')
+      // A conversation on a provider, its stage opened on that provider, and nothing running behind it.
+      async function on(saved: ModelProvider): Promise<Conversation> {
+        const chat = await service.create('hermes', [root], true, { permissionMode: 'auto', modelProvider: saved.id, deferStart: true })
+        store.startStage(chat.id, 'hermes', null, 0, undefined, false, providerRoute(saved, providerEndpoint(saved, 'hermes')!))
+        return chat
+      }
+
+      // A provider store that tells the conversation service whenever a save writes another key, as the
+      // settings window's does.
+      async function keyed(): Promise<ModelProviderStore> {
+        const keys = new CredentialStore(path.join(root, 'credentials.json'))
+        await keys.load()
+        let seq = 0
+        const settings = new ModelProviderStore(path.join(root, 'model-providers.json'), keys, () => {}, (kind) => `${kind}-${++seq}`,
+          async (id) => { await service.providerCredentialsChanged(id) })
+        await settings.load()
+        service.setModelProviders(settings)
+        return settings
+      }
+
+      it('stops the gateway before the home goes, and takes the rest of the conversation with it', async () => {
+        const saved = await providers.save(gateway({ agents: ['hermes'] }))
+        const chat = await on(saved)
+        mkdirSync(home(chat.id), { recursive: true })
+        const asked: string[] = []
+        vi.spyOn(hermes.launch!, 'cleanup').mockImplementation(async (stage, reason) => {
+          asked.push(`${reason}:${existsSync(home(stage.conversationId)) ? 'home' : 'gone'}`)
+          return true
+        })
+
+        await service.delete(chat.id)
+
+        expect(asked).toEqual(['delete:home'])
+        expect(existsSync(home(chat.id))).toBe(false)
+        expect(store.get(chat.id)).toBeNull()
+        // What no gateway is running in goes with the conversation.
+        expect(existsSync(path.join(root, 'sessions', chat.id, 'stages'))).toBe(false)
+      })
+
+      it('keeps the home a gateway that will not come down is still running in', async () => {
+        const saved = await providers.save(gateway({ agents: ['hermes'] }))
+        const chat = await on(saved)
+        mkdirSync(home(chat.id), { recursive: true })
+        vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(false)
+
+        await service.delete(chat.id)
+
+        expect(existsSync(home(chat.id))).toBe(true)
+        expect(existsSync(path.join(root, 'sessions', chat.id, 'stages'))).toBe(false)
+        expect(store.get(chat.id)).toBeNull()
+      })
+
+      it('stops only the private gateways of the conversations a changed key is no longer theirs', async () => {
+        const rotated = await keyed()
+        const first = await rotated.save(gateway({ name: 'Gateway A', agents: ['hermes'] }))
+        const second = await rotated.save(gateway({ name: 'Gateway B', agents: ['hermes'] }))
+        const one = await on(first)
+        const two = await on(second)
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
+
+        await rotated.save(gateway({ id: first.id, name: 'Gateway A', agents: ['hermes'], apiKey: 'sk-gateway-rotated' }))
+
+        expect(cleanup.mock.calls.map(([stage]) => stage.conversationId)).toEqual([one.id])
+        expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: one.id }), 'credentials')
+        // The other provider's conversation is untouched: it still runs on the key it started on.
+        expect(store.latestStage(two.id, 'hermes')?.route?.providerId).toBe(second.id)
+        // An edit that leaves the key alone stops nothing: both still run on the key they started on.
+        cleanup.mockClear()
+        await rotated.save(gateway({ id: first.id, name: 'Gateway A', agents: ['hermes'], apiKey: null }))
+        expect(cleanup).not.toHaveBeenCalled()
+        // Going does stop it, on the key the rotation just wrote.
+        await service.delete(one.id)
+        expect(cleanup).toHaveBeenCalledTimes(1)
+        expect(cleanup).toHaveBeenLastCalledWith(expect.objectContaining({ conversationId: one.id }), 'delete')
+      })
+
+      it('leaves a key rotating under a provider the conversation has moved off alone', async () => {
+        const rotated = await keyed()
+        const first = await rotated.save(gateway({ name: 'Gateway A', agents: ['hermes'] }))
+        const second = await rotated.save(gateway({ name: 'Gateway B', agents: ['hermes'] }))
+        const chat = await service.create('hermes', [root], true, { permissionMode: 'auto', modelProvider: second.id, deferStart: true })
+        // The conversation opened on A and has since been moved to B: the stage it left behind stays on record,
+        // on the route it opened on.
+        store.startStage(chat.id, 'hermes', null, 0, undefined, false, providerRoute(first, providerEndpoint(first, 'hermes')!))
+        store.startStage(chat.id, 'hermes', null, 1, undefined, false, providerRoute(second, providerEndpoint(second, 'hermes')!))
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
+
+        // What A's new key has to do with nothing here: the gateway this conversation would reopen on runs on B's.
+        await rotated.save(gateway({ id: first.id, name: 'Gateway A', agents: ['hermes'], apiKey: 'sk-gateway-rotated' }))
+        expect(cleanup).not.toHaveBeenCalled()
+
+        // B's own key going does stop it, and only the newest stage's route decides that.
+        await rotated.save(gateway({ id: second.id, name: 'Gateway B', agents: ['hermes'], apiKey: 'sk-gateway-rotated' }))
+        expect(cleanup).toHaveBeenCalledTimes(1)
+        expect(cleanup).toHaveBeenCalledWith(
+          expect.objectContaining({ conversationId: chat.id, stageId: store.latestStage(chat.id, 'hermes')!.id }),
+          'credentials'
+        )
+      })
+
+      it('reopens on the key just saved, not on one the old gateway still held', async () => {
+        // Its CLI is answered the way Hermes answers an ACP client: the handshake, then the session.
+        const request = daemon.request
+        vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+          const result = await request(method, params)
+          const write = method === 'write' ? daemon.writes.at(-1) : undefined
+          if (!write?.frame || typeof write.frame !== 'object') return result
+          const id = Reflect.get(write.frame, 'id')
+          const call = Reflect.get(write.frame, 'method')
+          if (call === 'initialize') {
+            daemon.emit(write.sessionId, { id, result: { protocolVersion: 1, authMethods: [], agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } } } })
+          }
+          if (call === 'authenticate' || call === 'session/set_mode' || call === 'session/set_config_option') daemon.emit(write.sessionId, { id, result: {} })
+          if (call === 'session/new' || call === 'session/load' || call === 'session/resume') {
+            daemon.emit(write.sessionId, { id, result: { sessionId: 'thread', modes: { currentModeId: 'default', availableModes: ['default', 'accept_edits', 'dont_ask'].map((each) => ({ id: each, name: each })) } } })
+          }
+          if (call === 'session/prompt') daemon.emit(write.sessionId, { id, result: { stopReason: 'end_turn' } })
+          return result
+        })
+        // Its private home is the one Antumi's launcher builds, and the key it hands the CLI is the store's.
+        vi.spyOn(hermes.launch!, 'prepare').mockImplementation(async (_stage, _mcp, launch) => ({
+          command: 'hermes', args: ['acp'], ...(launch.provider ? { env: hermesProviderEnv(launch.provider) } : {})
+        }))
+        const saved = await (await keyed()).save(gateway({ agents: ['hermes'], apiKey: KEY }))
+        const chat = await service.create('hermes', [root], true, { permissionMode: 'auto', modelProvider: saved.id })
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: KEY })
+        await service.stop(chat.id)
+        const rotated = await keyed()
+        await rotated.save(gateway({ id: saved.id, agents: ['hermes'], apiKey: 'sk-gateway-rotated' }))
+
+        // The gateway on the old key was told to go before this start, so the new one opens on the new key.
+        const reopened = await service.continue(chat.id)
+        expect(reopened.sessionId).not.toBeNull()
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: 'sk-gateway-rotated' })
       })
     })
   })

@@ -1072,7 +1072,7 @@ const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.
 const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => {
   server?.broadcast('modelProviders.changed', { providers })
   planUsage.sync()
-})
+}, undefined, (id) => conversations.providerCredentialsChanged(id))
 await modelProviders.load()
 conversations.setModelProviders(modelProviders)
 // Handed through Antumi's launcher, so no secret is in an agent's command line or Antumi's logs.

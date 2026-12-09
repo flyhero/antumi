@@ -602,4 +602,32 @@ describe('ModelProviderStore', () => {
     }
   })
 
+  it('tells whoever asked when a key is written or dropped, and only then', async () => {
+    const seen: string[] = []
+    store = new ModelProviderStore(file, credentials, () => {}, (kind) => `${kind}-${++seq}`, async (id) => { seen.push(id) })
+    await store.load()
+    const saved = await store.save(custom())
+    // A key written is a key the conversations running on the old one no longer have.
+    expect(seen).toEqual([saved.id])
+    // An edit that leaves the key alone stops nothing: they still run on the key they started on.
+    await store.save(custom({ id: saved.id, apiKey: null, name: 'Renamed' }))
+    expect(seen).toEqual([saved.id])
+    await store.save(custom({ id: saved.id, apiKey: 'sk-rotated-key-4321' }))
+    expect(seen).toEqual([saved.id, saved.id])
+    await store.remove(saved.id)
+    expect(seen).toEqual([saved.id, saved.id, saved.id])
+    expect(store.list()).toEqual([])
+  })
+
+  it('saves a provider even when the stop it asked for throws', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    store = new ModelProviderStore(file, credentials, () => {}, (kind) => `${kind}-${++seq}`, async () => {
+      throw new Error('gateway will not come down')
+    })
+    await store.load()
+    await expect(store.save(custom())).resolves.toMatchObject({ hasKey: true })
+    expect(logged).toHaveBeenCalledWith("[antumi-core] stopping what ran on custom-1's old key failed:", 'gateway will not come down')
+    expect(store.resolve('custom-1')?.apiKey).toBe(KEY)
+  })
+
 })

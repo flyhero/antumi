@@ -293,6 +293,10 @@ export interface AgentAdapter {
     prepare(stage: AgentStage, mcp: McpServer | undefined, launch: AgentLaunch): Promise<PreparedLaunch>
     // After its handshake, before its first message.
     ready(stage: AgentStage, signal?: AbortSignal): Promise<void>
+    // Stops what the launch started beside the agent's own process, before the conversation's private
+    // files go ('delete') or when the credentials it ran on change ('credentials'). false: what it
+    // started is still running, so its private home must be kept.
+    cleanup?(stage: AgentStage, reason: 'delete' | 'credentials'): Promise<boolean>
     // One more attempt after a readiness failure and confirmed exit, before any prompt was sent.
     recovery?: {
       reason: string

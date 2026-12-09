@@ -3,6 +3,7 @@ import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { hermesDialect } from './hermes-dialect'
 import { detectHermes, hermesCatalog, hermesHome, prepareHermesHistory, requireHermes } from './hermes-cli'
+import { stopPrivateGateway } from './hermes-gateway'
 import { prepareHermesHome } from './hermes-home'
 import { hermesProviderEnv, hermesProviderModels } from './hermes-provider'
 import { hermesTranscripts } from './hermes-transcripts'
@@ -46,7 +47,18 @@ export const hermes: AgentAdapter = {
       }
       return { command, ...(launch.isolatedHistory ? { env: await prepareHermesHistory(stage.sessionsRoot) } : {}) }
     },
-    ready: async () => {}
+    ready: async () => {},
+    // Its gateway outlives the process that started it and idles out on its own after ten minutes, holding
+    // the key it was started on. Stopping it is the only way the home it ran in can go: one left running
+    // would keep serving on the key a rotation just took away.
+    cleanup: async (stage) => {
+      // The home its gateway ran in, spelled the way prepareHermesHome spells it: the record and the key
+      // both live in it, and so does whatever is still running out of it.
+      const outcome = await stopPrivateGateway(path.join(stage.sessionsRoot, stage.conversationId, 'hermes-home'))
+      // What the caller asks, on either count, the same way: the gateway is not down, so the home it ran in
+      // has not gone. A key that came back out of that home is the old one still being served.
+      return outcome !== 'kept'
+    }
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },
   optionsFromState: true,

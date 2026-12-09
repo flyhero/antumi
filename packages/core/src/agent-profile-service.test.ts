@@ -1173,6 +1173,105 @@ describe('reusable agent roles and delegated work', () => {
     expect(chats.list(false, false, true).some((conversation) => conversation.id === second.conversationId)).toBe(true)
   })
 
+  it('surfaces waiting directories when another conversation edits an overlapping project and resumes automatically on release', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const projectA = path.join(root, 'project-a')
+    const projectB = path.join(root, 'project-b')
+    const projectC = path.join(root, 'project-c')
+    mkdirSync(projectA); mkdirSync(projectB); mkdirSync(projectC)
+
+    await delivery.close()
+    delivery = new DelegationDeliveryService(path.join(root, 'antumi.db'), chats, (id) => chats.refreshDelegation(id))
+    delivery.register(profiles.deliverySource())
+    delivery.register(profiles.questionSource())
+    chats.setDelegationDelivery(delivery)
+
+    const multi = await chats.create('claude', [projectA, projectB], false, { permissionMode: 'ask' })
+    const other = await chats.create('claude', [projectB, projectC], false, { permissionMode: 'ask' })
+
+    const writer = await profiles.dispatch(other.id, developer.id, 'Edit project B')
+    await waitFor(() => store.call(writer.id).state === 'running')
+
+    const first = await profiles.dispatch(multi.id, reviewer.id, 'Analyze project A')
+    await waitFor(() => store.call(first.id).state === 'running')
+    complete(chats.get(first.conversationId).sessionId!, 'Project A analysis done')
+    await waitFor(() => store.call(first.id).state === 'completed')
+
+    // Held conservatively because multi has write access to project B; only overlapping project B is reported.
+    await expect.poll(() => chats.get(multi.id).delegationWaiting).toEqual({
+      callIds: [first.id],
+      reason: 'agent-call-writing',
+      writers: [{ name: 'Developer', roots: [projectB] }]
+    })
+    expect(store.call(first.id).delivered).toBe(false)
+
+    // Releasing project B automatically delivers the result and clears the waiting notice.
+    complete(chats.get(writer.conversationId).sessionId!, 'Finished project B')
+    await waitFor(() => store.call(first.id).delivered)
+    expect(chats.get(multi.id).delegationWaiting).toBeNull()
+    expect(chats.messages(multi.id).some((message) => message.text.includes('Project A analysis done'))).toBe(true)
+  })
+
+  it('does not block delivery on reference-only or fenced read-only overlap with another conversation writer', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const projectA = path.join(root, 'project-ref-a')
+    const projectB = path.join(root, 'project-ref-b')
+    mkdirSync(projectA); mkdirSync(projectB)
+
+    const other = await chats.create('claude', [projectB], false, { permissionMode: 'ask' })
+    const writer = await profiles.dispatch(other.id, developer.id, 'Edit project B')
+    await waitFor(() => store.call(writer.id).state === 'running')
+
+    // Parent mounts project B only as a read-only reference project: no writable overlap.
+    const withRef = await chats.create('claude', [projectA, projectB], false, { permissionMode: 'ask', referencePaths: [projectB] })
+    const refCall = await profiles.dispatch(withRef.id, reviewer.id, 'Inspect project A')
+    await waitFor(() => store.call(refCall.id).state === 'running')
+    complete(chats.get(refCall.conversationId).sessionId!, 'Ref parent result')
+    await waitFor(() => store.call(refCall.id).delivered)
+
+    // Fenced read-only (plan mode) parent is not blocked, but still receives the writing note
+    // in case the user approves the plan and editing starts within the same turn.
+    const fenced = await chats.create('claude', [projectA, projectB], false, { permissionMode: 'plan' })
+    const fencedCall = await profiles.dispatch(fenced.id, reviewer.id, 'Plan project A')
+    await waitFor(() => store.call(fencedCall.id).state === 'running')
+    complete(chats.get(fencedCall.conversationId).sessionId!, 'Plan parent result')
+    await waitFor(() => store.call(fencedCall.id).delivered)
+    const fencedDelivered = sent(chats.get(fenced.id).sessionId!).at(-1) ?? ''
+    expect(fencedDelivered.startsWith(delegationWritingMessage([`Developer 在 ${projectB}`], ''))).toBe(true)
+    expect(fencedDelivered).toContain('Plan parent result')
+
+    await profiles.cancelForParent(other.id)
+  })
+
+  it('marks the caller\'s own shared developer as own in delegationWaiting while holding sibling results', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const repo = chats.get(parentId).projectPaths[0]!
+
+    await delivery.close()
+    delivery = new DelegationDeliveryService(path.join(root, 'antumi.db'), chats, (id) => chats.refreshDelegation(id))
+    delivery.register(profiles.deliverySource())
+    delivery.register(profiles.questionSource())
+    chats.setDelegationDelivery(delivery)
+
+    const writer = await profiles.dispatch(parentId, developer.id, 'Edit the whole project')
+    const reader = await profiles.dispatch(parentId, reviewer.id, 'Review the module')
+    await waitFor(() => store.call(writer.id).state === 'running' && store.call(reader.id).state === 'running')
+
+    complete(chats.get(reader.conversationId).sessionId!, 'Looks good')
+    await waitFor(() => store.call(reader.id).state === 'completed')
+
+    await expect.poll(() => chats.get(parentId).delegationWaiting).toEqual({
+      callIds: [reader.id],
+      reason: 'agent-call-writing',
+      writers: [{ name: 'Developer', roots: [repo], own: true }]
+    })
+    expect(store.call(reader.id).delivered).toBe(false)
+
+    complete(chats.get(writer.conversationId).sessionId!, 'Edited')
+    await waitFor(() => store.call(reader.id).delivered && store.call(writer.id).delivered)
+    expect(chats.get(parentId).delegationWaiting).toBeNull()
+  })
+
   it('starts a developing member once the caller\'s turn ends, leaving the dev server it runs alone', async () => {
     const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
     await chats.send(parentId, 'Start the dev server, then get the module built')

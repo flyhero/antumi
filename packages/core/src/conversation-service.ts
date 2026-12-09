@@ -236,6 +236,7 @@ export class ConversationService {
   setDelegationStatus(status: (id: string) => Conversation['delegation']): void { this.delegationStatus = status }
   private delegationDelivery: {
     status(id: string): Conversation['delegationDelivery']
+    waitingStatus?(id: string): Conversation['delegationWaiting']
     resolve(id: string, batchId: string, action: 'retry' | 'markHandled'): Promise<void>
   } | null = null
   setDelegationDelivery(delivery: NonNullable<ConversationService['delegationDelivery']>): void { this.delegationDelivery = delivery }
@@ -4300,7 +4301,10 @@ export class ConversationService {
     return {
       ...conversation, providerChangePending,
       ...(this.delegationStatus ? { delegation: this.delegationStatus(conversation.id) } : {}),
-      ...(this.delegationDelivery ? { delegationDelivery: this.delegationDelivery.status(conversation.id) } : {}),
+      ...(this.delegationDelivery ? {
+        delegationDelivery: this.delegationDelivery.status(conversation.id),
+        delegationWaiting: this.delegationDelivery.waitingStatus?.(conversation.id) ?? null
+      } : {}),
       ...(preparing ? { preparing } : {}),
       starting,
       lastTurn: this.chats.lastTurn(conversation.id),

@@ -70,7 +70,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const hermesConfig = (text: string, provider?: ProviderLaunch): string => {
   let config: unknown
   try {
-    config = parseYaml(text)
+    // Hermes reads this file under ruamel's YAML 1.1 rules, where a `<<` merge key brings the user's
+    // `providers` and `custom_providers` into the top level. Parsed under the default 1.2 rules the
+    // merge key would stay in the copy as it is, and the entries this deletes would come back.
+    config = parseYaml(text, { version: '1.1' })
   } catch {
     return text
   }

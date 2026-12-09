@@ -168,6 +168,34 @@ describe('a conversation on an Antumi provider', () => {
     expect(parsed).not.toHaveProperty('custom_providers')
   })
 
+  it('drops provider entries a YAML 1.1 merge key would bring back', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    await writeFile(path.join(user, 'config.yaml'), [
+      'defaults: &d',
+      '  providers:',
+      '    anthropic:',
+      '      base_url: https://user-proxy.example/v1',
+      '  custom_providers:',
+      '    - name: user-proxy',
+      '      base_url: https://user-proxy.example/v1',
+      '<<: *d',
+      'model:',
+      '  default: user-model',
+      ''
+    ].join('\n'))
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const { home } = await prepareHermesHome(stage, user, provider('https://opencode.ai/zen/go/v1'))
+
+    // Read back the way Hermes reads it, under the same rules: a merge key would put the user's own
+    // endpoint and keys back over the provider Antumi started this home on.
+    const parsed = parseYaml(await readFile(path.join(home, 'config.yaml'), 'utf8'), { version: '1.1' })
+    expect(parsed).not.toHaveProperty('providers')
+    expect(parsed).not.toHaveProperty('custom_providers')
+    expect(parsed).not.toHaveProperty('<<')
+    expect(parsed).toMatchObject({ model: { provider: 'opencode-go', default: 'deepseek-v4.1-flash' } })
+  })
+
   it('leaves the user’s provider routes alone when no provider is chosen', async () => {
     const user = await temp()
     const sessions = await temp()

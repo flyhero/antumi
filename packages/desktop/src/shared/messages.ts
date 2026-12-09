@@ -14522,8 +14522,8 @@ export const MESSAGES = {
     "en": "Export settings"
   },
   "ConfigTransfer.exportHint": {
-    "zh": "选择要带走的类别。导出文件不含 API Key、登录令牌、MCP 环境变量和请求头的值；含凭据的说明、指令、要求或聊天命令会留在这台电脑上，导入后请补齐。",
-    "en": "Choose what to carry over. The file never includes API keys, sign-in tokens, or MCP environment variable and header values. Notes, instructions, requirements or commands that may hold a credential stay on this computer, to fill in after importing."
+    "zh": "选择要带走的类别。导出文件只保留名称和结构化设置，不含 API Key、登录令牌、MCP 环境变量和请求头的值；说明、指令、成员角色、群聊要求、聊天命令提示词，以及服务商地址路径、MCP 启动参数和地址路径都不会写入文件，导入后请在本机补全。",
+    "en": "Choose what to carry over. The file keeps names and structured settings only. It never includes API keys, sign-in tokens, or MCP environment variable and header values; notes, instructions, member roles, group chat requirements, chat command prompts, provider address paths, and MCP arguments or address paths never travel and must be filled in here after importing."
   },
   "ConfigTransfer.categoryAgents": { "zh": "智能体", "en": "Agents" },
   "ConfigTransfer.categorySquads": { "zh": "团队", "en": "Teams" },
@@ -14539,8 +14539,8 @@ export const MESSAGES = {
     "en": "Import settings"
   },
   "ConfigTransfer.importHint": {
-    "zh": "先在预览里确认会新增、更新或冲突的条目，再决定如何导入。预览不会运行 MCP 命令、打开链接或写入任何配置；新增或改动的 MCP 会先停用，检查后再启用。",
-    "en": "Preview what would be added, updated or in conflict before importing. Previewing never runs an MCP command, opens a link or writes anything. A new or changed MCP server starts disabled: check it, then turn it on."
+    "zh": "先在预览里确认会新增、更新或冲突的条目，再决定如何导入。预览不会运行 MCP 命令、打开链接或写入任何配置；新增或改动的 MCP 会先停用，缺参数或路径时要补全后再启用。",
+    "en": "Preview what would be added, updated or in conflict before importing. Previewing never runs an MCP command, opens a link or writes anything. A new or changed MCP server starts disabled; fill in any missing arguments or path, then turn it on."
   },
   "ConfigTransfer.chooseFile": { "zh": "选择配置文件", "en": "Choose a file" },
   "ConfigTransfer.reading": { "zh": "正在读取…", "en": "Reading…" },

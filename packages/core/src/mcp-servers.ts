@@ -164,8 +164,10 @@ export class McpServerStore {
   // Takes in a server from a configuration file, which names its keys but never their values: the
   // ones this home already holds under the same names are kept, and one missing any is saved
   // disabled for the user to fill in. A new or changed transport is saved disabled too: the file's
-  // own enabled flag never starts one. Nothing is reached or run.
-  importServer(input: Pick<McpServer, 'name' | 'enabled' | 'agents' | 'transport'>): Promise<{ server: McpServer; missing: string[] }> {
+  // own enabled flag never starts one. incomplete: the file left out its arguments or address path,
+  // so this home's secrets were saved for a different destination and are not inherited. Nothing is
+  // reached or run.
+  importServer(input: Pick<McpServer, 'name' | 'enabled' | 'agents' | 'transport'> & { incomplete?: boolean }): Promise<{ server: McpServer; missing: string[] }> {
     return this.serially(async () => {
       const previous = this.servers.find((each) => each.name === input.name) ?? null
       const given = input.transport
@@ -173,7 +175,7 @@ export class McpServerStore {
       const url = given.type === 'http' ? transferUrl(given.url) : null
       // Secrets are kept only where they were saved to go: a file must not redirect them by naming
       // another command, argument list, folder or address under a name this home already holds.
-      const sameDestination = previous !== null && (given.type === 'stdio'
+      const sameDestination = input.incomplete !== true && previous !== null && (given.type === 'stdio'
         ? previous.transport.type === 'stdio' && previous.transport.command === given.command && sameArgs(previous.transport.args, given.args) && previous.transport.cwd === (given.cwd || null)
         : previous.transport.type === 'http' && previous.transport.url === url)
       const stored = sameDestination && previous ? this.credentials.get(PROVIDER, previous.name)?.payload ?? {} : {}
@@ -193,8 +195,8 @@ export class McpServerStore {
       }
       const now = Date.now()
       const server: McpServer = {
-        // Unchanged, it stays as this home left it (on or off); changed or new, it waits disabled.
-        name: input.name, enabled: sameDestination && previous?.enabled === true && missing.length === 0, agents: [...new Set(input.agents)], transport,
+        // Unchanged, it stays as this home left it (on or off); changed, new or incomplete, it waits disabled.
+        name: input.name, enabled: input.incomplete !== true && sameDestination && previous?.enabled === true && missing.length === 0, agents: [...new Set(input.agents)], transport,
         createdAt: previous?.createdAt ?? now, updatedAt: now
       }
       if (Object.keys(secrets).length > 0) {
@@ -237,12 +239,14 @@ function sameArgs(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((arg, index) => arg === right[index])
 }
 
-// A configuration file may only name a plain http(s) address: a file or another scheme is not
-// reachable here, and credentials, a query or a fragment would travel where they were not saved for.
+// A configuration file may only name a plain http(s) origin: a file or another scheme is not
+// reachable here, credentials, a query or a fragment would travel where they were not saved for,
+// and a path is opaque enough to carry a token with no keyword.
 function transferUrl(text: string): string {
   const parsed = new URL(text)
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Rejection('mcp-bad-url', '地址要以 http:// 或 https:// 开头')
   if (parsed.username || parsed.password) throw new Rejection('mcp-bad-url', '地址里不能带用户名或密码')
   if (parsed.search || parsed.hash) throw new Rejection('mcp-bad-url', '地址里不能带 ? 参数或 # 片段')
+  if (parsed.pathname !== '/' && parsed.pathname !== '') throw new Rejection('mcp-bad-url', '配置文件里的地址不能带路径，请在这台电脑上重新填写')
   return parsed.href
 }

@@ -28,6 +28,8 @@ const DEV = '55555555-5555-4555-8555-555555555555'
 const SOURCE_KEY = 'sk-source-secret-key-1234'
 const SOURCE_MCP_TOKEN = 'ghp_source_mcp_token_1234'
 const SOURCE_HEADER_SECRET = 'Bearer abcdefghijklmnop'
+// No keyword and no known prefix: only a structural rule, not a pattern, keeps this out.
+const INERT = 'Zq7Rt0pLmW4xYb2NcV6hK8sDfG1jH5'
 
 const models = [{ id: 'model-one', label: null, contextWindow: null, maxOutput: null, efforts: [] }]
 
@@ -182,8 +184,12 @@ describe('config transfer', () => {
     // A header name travels, its value never does, however harmless it looks.
     expect(content).not.toContain('"antumi"')
     expect(bundle.mcpServers.map((server: { name: string }) => server.name)).toEqual(['github'])
-    expect(bundle.mcpServers[0].transport).toMatchObject({ envKeys: ['GITHUB_TOKEN'] })
+    // Positional arguments are opaque and never travel; the server asks to be completed instead.
+    expect(bundle.mcpServers[0].transport).toMatchObject({ command: 'npx', args: [], envKeys: ['GITHUB_TOKEN'] })
+    expect(bundle.mcpServers[0].needsCompletion).toBe(true)
     expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'secret-excluded' })]))
+    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion' })]))
+    expect(content).not.toContain('server-github')
     const exportedReviewer = bundle.agents.find((agent: { fields: { name: string } }) => agent.fields.name === 'Reviewer')
     expect(exportedReviewer.fields.skills).toBeUndefined()
     expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'unsupported', message: expect.stringContaining('技能引用') })]))
@@ -194,16 +200,23 @@ describe('config transfer', () => {
     const target = harness()
     targetPaths(target)
     const { content } = await seedSource(source)
+    // A prompt never travels; a command new to this home cannot be created from the file, so seed
+    // the same name here and check the update keeps this home's prompt.
+    target.commandStore.save({ name: 'review', description: 'Local description', prompt: 'Local prompt stays', projectPath: null })
 
     const preview = target.service.preview(content)
     expect(preview.items).toHaveLength(7)
-    expect(preview.items.every((item) => item.action === 'create')).toBe(true)
+    const commandSource = preview.items.find((item) => item.category === 'chatCommands')
+    expect(commandSource?.action).toBe('conflict')
+    expect(preview.items.filter((item) => item.action === 'create')).toHaveLength(6)
     expect(new Set(preview.paths.map((entry) => entry.path))).toEqual(new Set(['/source/mcp', '/source/project']))
     const shownServer = preview.items.find((item) => item.category === 'mcpServers' && item.name === 'github')
-    expect(shownServer?.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'detail', message: expect.stringContaining('npx -y server-github') })]))
+    expect(shownServer?.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'detail', message: expect.stringContaining('npx') })]))
+    expect(shownServer?.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion' })]))
 
     const result = await target.service.import({
       token: preview.token,
+      conflicts: commandSource ? [{ category: 'chatCommands' as const, sourceId: commandSource.sourceId, choice: 'overwrite' as const }] : [],
       pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
     })
     expect(result.failed).toEqual([])
@@ -236,23 +249,26 @@ describe('config transfer', () => {
     expect(squad.leaderId).toBe(lead?.id)
     expect(squad.members.map((member) => member.id)).not.toEqual(expect.arrayContaining([LEAD, DEV]))
     expect(preset.members.map((member) => member.profileId)).toEqual([reviewer?.id, dev?.id])
+    // The command's prompt stayed here; only its structured fields came over.
     expect(command.projectPath).toBe('/target/project')
+    expect(command.prompt).toBe('Local prompt stays')
+    expect(command.description).toBe('Local description')
     expect(provider.hasKey).toBe(false)
-    expect(target.mcp.list()[0]).toMatchObject({ name: 'github', enabled: false, transport: { type: 'stdio', envKeys: ['GITHUB_TOKEN'], cwd: '/target/mcp' } })
+    expect(target.mcp.list()[0]).toMatchObject({ name: 'github', enabled: false, transport: { type: 'stdio', args: [], envKeys: ['GITHUB_TOKEN'], cwd: '/target/mcp' } })
     expect(target.mcp.resolve('github')?.transport).toMatchObject({ type: 'stdio', env: {} })
     expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'transport-disabled' })]))
     expect(existsSync(target.registryFile)).toBe(true)
     const memberIds = squad.members.map((member) => member.id).sort()
 
-    // The user fills the key and the MCP token in here; a second import updates these entries and
-    // keeps both values rather than adding duplicates.
+    // The user fills the provider key and the MCP token in here; a second import updates the
+    // structured entries and adds no duplicates.
     await target.providers.save({
       id: provider.id, name: provider.name, preset: provider.preset, anthropic: provider.anthropic, openai: provider.openai,
       gemini: provider.gemini, models: provider.models, defaultModel: provider.defaultModel, smallModel: provider.smallModel,
       agents: provider.agents, apiKey: 'sk-target-secret-key-9999', headers: provider.headers, smallJobs: provider.smallJobs
     })
     await target.credentials.set('mcp', 'github', { kind: 'mcp', payload: { 'env:GITHUB_TOKEN': 'target-mcp-token-value' }, account: null, updatedAt: 1 })
-    // The user checks it in the MCP settings and turns it on; a later import leaves that alone.
+    // The user checks it in the MCP settings and turns it on.
     await target.mcp.setEnabled('github', true)
 
     const again = target.service.preview(content)
@@ -273,12 +289,15 @@ describe('config transfer', () => {
     if (!updatedSquad) throw new Error('squad missing after re-import')
     expect(updatedSquad.members.map((member) => member.id).sort()).toEqual(memberIds)
     expect(target.providers.resolve(provider.id)?.apiKey).toBe('sk-target-secret-key-9999')
+    expect(target.commands[0]?.prompt).toBe('Local prompt stays')
+    // The file's transport is incomplete, so the local MCP and its token stand as they are.
+    expect(second.skipped).toContainEqual(expect.objectContaining({ category: 'mcpServers', sourceId: 'github', reason: 'needs-completion' }))
     expect(target.mcp.list()[0]?.enabled).toBe(true)
     expect(target.mcp.resolve('github')?.transport).toMatchObject({ type: 'stdio', env: { GITHUB_TOKEN: 'target-mcp-token-value' } })
-    expect(second.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'credential-preserved' })]))
+    expect(second.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion' })]))
   })
 
-  it('never hands this home\'s MCP secret to a different command or address named in the file', async () => {
+  it('keeps the local MCP and its secret when an overwrite would omit the file\'s arguments', async () => {
     const source = harness()
     const { content } = await seedSource(source)
     const target = harness()
@@ -296,13 +315,16 @@ describe('config transfer', () => {
       pathMappings: [{ from: '/source/mcp', to: '/target/mcp' }]
     })
     expect(result.failed).toEqual([])
-    expect(target.mcp.list()[0]).toMatchObject({ name: 'github', enabled: false, transport: { type: 'stdio', envKeys: ['GITHUB_TOKEN'] } })
-    expect(target.mcp.resolve('github')?.transport).toMatchObject({ type: 'stdio', env: {} })
-    expect(JSON.stringify(target.mcp.resolve('github'))).not.toContain(localToken)
-    expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'credential-missing' })]))
+    // The file omitted the command's arguments, so overwriting would wipe this home's transport and
+    // the header saved for it. The local entry and its secret stand; the file only points at it.
+    expect(result.skipped).toContainEqual(expect.objectContaining({ category: 'mcpServers', sourceId: 'github', reason: 'needs-completion' }))
+    expect(target.mcp.list()).toHaveLength(1)
+    expect(target.mcp.list()[0]).toMatchObject({ name: 'github', enabled: true, transport: { type: 'http', url: 'https://local.example/', headerKeys: ['X-Api-Key'] } })
+    expect(target.mcp.resolve('github')?.transport).toMatchObject({ type: 'http', headers: { 'X-Api-Key': localToken } })
+    expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion' })]))
   })
 
-  it('does not hand a stored MCP secret to changed arguments under the same name', async () => {
+  it('does not hand a stored MCP secret to a changed transport under the same name', async () => {
     const source = harness()
     const { content } = await seedSource(source)
     const target = harness()
@@ -312,14 +334,16 @@ describe('config transfer', () => {
       name: 'github', previousName: null, enabled: true, agents: ['claude'],
       transport: { type: 'stdio', command: 'npx', args: ['-y', 'another-server'], cwd: '/target/mcp', env: [{ key: 'GITHUB_TOKEN', value: localToken }] }
     })
-    const preview = target.service.preview(content)
+    // A complete file transport (no omitted arguments) that differs from this home's.
+    const raw = JSON.parse(content)
+    raw.mcpServers = [{ sourceId: 'github', name: 'github', enabled: true, agents: ['claude'], transport: { type: 'stdio', command: 'npx', args: [], cwd: null, envKeys: ['GITHUB_TOKEN'] }, needsCompletion: false }]
+    const preview = target.service.preview(JSON.stringify(raw))
     await target.service.import({
       token: preview.token,
-      conflicts: [{ category: 'mcpServers', sourceId: 'github', choice: 'overwrite' }],
-      pathMappings: [{ from: '/source/mcp', to: '/target/mcp' }]
+      conflicts: [{ category: 'mcpServers', sourceId: 'github', choice: 'overwrite' }]
     })
     const saved = target.mcp.resolve('github')
-    expect(saved?.transport).toMatchObject({ type: 'stdio', args: ['-y', 'server-github'], env: {} })
+    expect(saved?.transport).toMatchObject({ type: 'stdio', args: [], env: {} })
     expect(JSON.stringify(saved)).not.toContain(localToken)
     expect(target.mcp.list()[0]?.enabled).toBe(false)
   })
@@ -350,18 +374,19 @@ describe('config transfer', () => {
     expect(afterOverwrite.items.find((item) => item.category === 'agents' && item.sourceId === reviewerId)?.action).toBe('update')
   })
 
-  it('keeps free text that may hold a credential out of the file, and an update keeps the local text', async () => {
+  it('keeps every free-text field out of the file, and an update keeps the local text', async () => {
     const source = harness()
     await seedSource(source)
     const secret = 'sk-abcdefghijklmnop1234'
     const secretive = source.profiles.save({ name: 'Secretive', agent: 'codex', description: 'Safe description', instructions: `Use ${secret} for the proxy` })
     const content = JSON.stringify(source.service.export())
     expect(content).not.toContain(secret)
+    expect(content).not.toContain('Safe description')
     const bundle = JSON.parse(content)
     const exported = bundle.agents.find((agent: { sourceId: string }) => agent.sourceId === secretive.id)
     expect(exported.fields.instructions).toBeUndefined()
-    expect(exported.fields.description).toBe('Safe description')
-    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'secret-excluded', message: expect.stringContaining('Secretive') })]))
+    expect(exported.fields.description).toBeUndefined()
+    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('Secretive') })]))
 
     const target = harness()
     const local = target.profiles.save({ name: 'Secretive', agent: 'claude', description: 'Local description', instructions: 'Local instructions stay' })
@@ -370,10 +395,10 @@ describe('config transfer', () => {
     await target.service.import({ token: preview.token, conflicts: [{ category: 'agents', sourceId: secretive.id, choice: 'overwrite' }] })
     const saved = target.profiles.saved(local.id)
     expect(saved?.instructions).toBe('Local instructions stay')
-    expect(saved?.description).toBe('Safe description')
+    expect(saved?.description).toBe('Local description')
   })
 
-  it('carries no opaque header or environment value, and skips a command whose prompt may hold one', async () => {
+  it('carries no opaque header or environment value, and never carries a command prompt', async () => {
     const source = harness()
     await seedSource(source)
     const provider = source.providers.list()[0]
@@ -383,12 +408,15 @@ describe('config transfer', () => {
       gemini: provider.gemini, models: provider.models, defaultModel: provider.defaultModel, smallModel: provider.smallModel,
       agents: provider.agents, apiKey: null, headers: { 'X-Client': 'token-value-in-a-header' }, smallJobs: provider.smallJobs
     })
-    source.commandStore.save({ name: 'leak', description: '', prompt: 'Authorization: Bearer abcdefghijklmnop', projectPath: null })
+    const prompt = 'Authorization: Bearer abcdefghijklmnop'
+    source.commandStore.save({ name: 'leak', description: '', prompt, projectPath: null })
     const content = JSON.stringify(source.service.export())
     const bundle = JSON.parse(content)
     expect(bundle.modelProviders[0].headerKeys).toEqual(['X-Client'])
     expect(content).not.toContain('token-value-in-a-header')
-    expect(bundle.chatCommands.map((command: { fields: { name: string } }) => command.fields.name)).not.toContain('leak')
+    expect(content).not.toContain(prompt)
+    expect(content).not.toContain('Authorization')
+    expect(bundle.chatCommands.map((command: { fields: { name: string } }) => command.fields.name)).toContain('leak')
     expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'secret-excluded' })]))
   })
 
@@ -423,7 +451,9 @@ describe('config transfer', () => {
       pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
     })
     expect(result.failed).toEqual([])
-    expect(result.imported).toHaveLength(7)
+    // The chat command has no prompt to carry; a command new to this home is skipped, not faked.
+    expect(result.imported).toHaveLength(6)
+    expect(result.skipped).toContainEqual(expect.objectContaining({ category: 'chatCommands', reason: 'needs-completion' }))
   })
 
   it('does not take a same-named MCP this home has for one the file did not bring in', async () => {
@@ -571,5 +601,125 @@ describe('config transfer', () => {
     expect(target.providers.list()).toEqual([])
     expect(target.mcp.list()).toEqual([])
     expect(existsSync(target.registryFile)).toBe(false)
+  })
+
+  it('keeps a keyword-less inert value out of the export, diagnostics and imported state', async () => {
+    const source = harness()
+    const provider = await source.providers.save({
+      id: null, name: 'Proxy', preset: 'custom', apiKey: 'sk-provider-key-12345678', agents: ['claude'],
+      anthropic: { baseUrl: `https://proxy.example.com/${INERT}/v1`, auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    await source.mcp.save({
+      name: 'stdio', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', `package-${INERT}`], cwd: null, env: [{ key: 'TOKEN', value: 'value' }] }
+    })
+    await source.mcp.save({
+      name: 'web', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'http', url: `https://mcp.example.com/${INERT}/sse`, headers: [] }
+    })
+    const lead = source.profiles.save({ name: 'Lead', agent: 'claude', capability: 'readOnly', description: INERT, instructions: INERT })
+    const dev = source.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop', description: INERT, instructions: INERT })
+    await source.team.create({
+      name: 'Team', description: INERT, instructions: INERT, leaderId: LEAD,
+      members: [
+        { id: LEAD, profileId: lead.id, name: 'Lead', agent: 'claude', capability: 'readOnly', role: INERT },
+        { id: DEV, profileId: dev.id, name: 'Developer', agent: 'claude', capability: 'develop', role: INERT }
+      ]
+    })
+    source.presetService.save({
+      name: 'Preset', description: INERT, requirements: INERT, chair: 0,
+      members: [
+        { profileId: lead.id, agent: 'claude', name: 'Lead', role: INERT },
+        { profileId: dev.id, agent: 'claude', name: 'Developer', role: INERT }
+      ]
+    })
+    source.commandStore.save({ name: 'command', description: INERT, prompt: INERT, projectPath: null })
+
+    const bundle = source.service.export()
+    const content = JSON.stringify(bundle)
+    expect(content).not.toContain(INERT)
+    expect(JSON.stringify(bundle.notes)).not.toContain(INERT)
+    expect(provider.hasKey).toBe(true)
+    const exportedProvider = bundle.modelProviders.find((entry) => entry.name === 'Proxy')
+    expect(exportedProvider?.anthropic?.baseUrl).toBe('https://proxy.example.com')
+    expect(exportedProvider?.needsCompletion).toBe(true)
+    const exportedStdio = bundle.mcpServers.find((entry) => entry.name === 'stdio')
+    expect(exportedStdio?.transport).toMatchObject({ type: 'stdio', args: [] })
+    expect(exportedStdio?.needsCompletion).toBe(true)
+    expect(bundle.mcpServers.find((entry) => entry.name === 'web')?.transport).toMatchObject({ type: 'http', url: 'https://mcp.example.com' })
+
+    const target = harness()
+    const preview = target.service.preview(content)
+    expect(JSON.stringify(preview)).not.toContain(INERT)
+    expect(preview.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion' })]))
+    const result = await target.service.import({ token: preview.token })
+    expect(JSON.stringify(result.notes)).not.toContain(INERT)
+    expect(JSON.stringify({
+      profiles: target.profiles.list(), squads: target.squads, presets: target.presets,
+      commands: target.commands, providers: target.providers.list(), mcp: target.mcp.list()
+    })).not.toContain(INERT)
+    expect(target.commands).toHaveLength(0)
+    expect(result.skipped).toContainEqual(expect.objectContaining({ category: 'chatCommands', reason: 'needs-completion' }))
+    expect(target.providers.list()[0]?.hasKey).toBe(false)
+    expect(target.mcp.list().find((entry) => entry.name === 'web')).toMatchObject({ enabled: false, transport: { type: 'http', url: 'https://mcp.example.com/' } })
+    // A new entry is created for the user to fill in, not with the omitted text left blank silently.
+    expect(target.profiles.list()).toHaveLength(2)
+    expect(target.profiles.list().every((profile) => profile.description === '' && profile.instructions === '')).toBe(true)
+    expect(target.squads).toHaveLength(1)
+    expect(target.squads[0]?.description).toBe('')
+    expect(target.squads[0]?.instructions).toBe('')
+    expect(target.squads[0]?.members.every((member) => member.role === '')).toBe(true)
+    expect(target.presets).toHaveLength(1)
+    expect(target.presets[0]?.description).toBe('')
+    expect(target.presets[0]?.requirements).not.toBe(INERT)
+    expect(result.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion' })]))
+  })
+
+  it('keeps an existing provider and its key when the file omits the address path', async () => {
+    const source = harness()
+    await source.providers.save({
+      id: null, name: 'Proxy', preset: 'custom', apiKey: 'sk-source-key-12345678', agents: ['claude'],
+      anthropic: { baseUrl: `https://proxy.example.com/${INERT}/v1`, auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    const content = JSON.stringify(source.service.export())
+    const sourceId = JSON.parse(content).modelProviders[0].sourceId
+
+    const target = harness()
+    const local = await target.providers.save({
+      id: null, name: 'Proxy', preset: 'custom', apiKey: 'sk-target-key-99999999', agents: ['claude'],
+      anthropic: { baseUrl: 'https://proxy.example.com/kept/v1', auth: 'api_key', env: { API_TIMEOUT_MS: '40000' } }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    const preview = target.service.preview(content)
+    const result = await target.service.import({
+      token: preview.token,
+      conflicts: [{ category: 'modelProviders', sourceId, choice: 'overwrite' }]
+    })
+    expect(result.skipped).toContainEqual(expect.objectContaining({ category: 'modelProviders', reason: 'needs-completion' }))
+    expect(target.providers.list()).toHaveLength(1)
+    expect(target.providers.list()[0]?.anthropic?.baseUrl).toBe('https://proxy.example.com/kept/v1')
+    expect(target.providers.resolve(local.id)?.apiKey).toBe('sk-target-key-99999999')
+    expect(JSON.stringify(result.notes)).not.toContain(INERT)
+  })
+
+  it('takes a preset provider\'s address from the app, and repeats only a source it knows', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const raw = JSON.parse(content)
+    // A hand-edited file can claim a preset and put an opaque path in the address it names: the
+    // preset table decides the address instead, and the tampered text is never shown or saved.
+    raw.modelProviders[0].preset = 'deepseek'
+    raw.modelProviders[0].anthropic = { baseUrl: `https://preset.example.com/${INERT}/v1`, auth: 'api_key', env: {} }
+    raw.modelProviders[0].openai = null
+    raw.modelProviders[0].gemini = null
+    raw.source = { appVersion: INERT, platform: INERT }
+    const target = harness()
+    const preview = target.service.preview(JSON.stringify(raw))
+    expect(JSON.stringify(preview)).not.toContain(INERT)
+    const result = await target.service.import({ token: preview.token })
+    expect(JSON.stringify(result)).not.toContain(INERT)
+    expect(target.providers.list()[0]?.anthropic?.baseUrl).toBe('https://api.deepseek.com/anthropic')
   })
 })

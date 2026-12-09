@@ -9,6 +9,7 @@ import { agentLabel, reasonText } from '../labels'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, resolveSquadRoster, saveSquad, squadModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
 import { timeAgo } from '../conversation-state'
 import { AgentIcon, AgentsIcon, ChevronRightIcon, CopyIcon, PencilIcon, PlusIcon, SquadIcon } from './icons'
+import { ProfileAvatar } from './AgentAvatar'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { usePreferences } from '../preferences'
 import { ProviderPicker } from './ProviderPicker'
@@ -127,7 +128,7 @@ function SquadCard({ squad, now }: { squad: Squad; now: number }) {
         <span className="squad-card-members">
           {members.map((member) => (
             <span key={member.id} className="squad-card-member" data-lead={member === leader || undefined} title={`${member.name} · ${engineText(member)}`}>
-              <AgentIcon agent={member.agent} />{member.name}
+              {member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}{member.name}
             </span>
           ))}
         </span>
@@ -143,7 +144,7 @@ function SquadCard({ squad, now }: { squad: Squad; now: number }) {
 function MemberLine({ member, leader, readOnlyUnsupported }: { member: SquadMember; leader: boolean; readOnlyUnsupported: boolean }) {
   return (
     <li className="squad-member-line">
-      <span className="squad-member-icon"><AgentIcon agent={member.agent} /></span>
+      <span className="squad-member-icon">{member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}</span>
       <span className="squad-member-main">
         <span className="squad-member-title">
           <strong>{member.name}</strong>
@@ -235,7 +236,7 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
     <li className="squad-member-edit" data-open={open || undefined}>
       <div className="squad-member-line">
         <button type="button" className="squad-member-toggle" aria-expanded={open} aria-label={open ? t('Squads.collapse', { value1: member.name }) : t('Squads.expand', { value1: member.name })} onClick={onToggle}><ChevronRightIcon /></button>
-        <span className="squad-member-icon"><AgentIcon agent={effectiveAgent} /></span>
+        <span className="squad-member-icon">{profile ? <ProfileAvatar profile={profile} /> : <AgentIcon agent={effectiveAgent} />}</span>
         <button type="button" className="squad-member-main" onClick={onToggle}>
           <span className="squad-member-title">
             <strong>{member.name || t('Squads.untitled')}</strong>

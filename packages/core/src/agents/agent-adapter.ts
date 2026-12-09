@@ -252,8 +252,6 @@ export interface AgentAdapter {
   catalog?(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }, isolatedHistory?: boolean): Promise<ChatCatalog | null>
   // User-level config files whose changes can alter this agent's native model list (stat-only).
   catalogConfigFiles?(env: NodeJS.ProcessEnv): readonly string[]
-  // A chat stage lists reasoning levels only for the model it currently runs, not the whole catalog.
-  readonly partialStageCatalog?: boolean
   // Its chat protocol lists commands and skills before any session or thread is opened, so a chat
   // not yet started can offer them; one that opens a session to list them would leave one behind.
   readonly discoversCommands?: boolean
@@ -265,6 +263,7 @@ export interface AgentAdapter {
   authentication?(home?: string): Promise<AgentAuthentication>
   readonly usage?: UsageSource
   readonly accounts?: AccountSupport
+  nativeAccountLogin?(): Promise<AccountAuthCommand>
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.
   globalSkillDirs?(env: NodeJS.ProcessEnv): string[]

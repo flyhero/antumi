@@ -2707,12 +2707,17 @@ export class ConversationService {
     const state = stage?.agent === agent
       ? this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
       : undefined
-    // Imported transcripts have messages but no model catalog until their first resume.
-    const models = state?.models.length ? state.models : (await this.chatCatalog(agent, this.catalogProvider(conversation, agent)))?.models ?? []
-    const latest = this.get(id)
-    if (latest.agent !== agent || latest.sessionId !== conversation.sessionId || this.store.stages(id).at(-1)?.id !== stage?.id) return this.setOption(id, option, value)
     const adapter = adapterOf(agent)
-    const onProvider = this.catalogProvider(conversation, agent) !== undefined
+    const providerId = this.catalogProvider(conversation, agent)
+    // Imported transcripts have messages but no model catalog until their first resume. A stage
+    // that reports levels only for the model it ran cannot offer the next start another model.
+    const catalog = state?.models.length && !agentDescriptor(agent).partialStageCatalog
+      ? null
+      : await this.chatCatalog(agent, providerId)
+    const models = catalog?.models.length ? catalog.models : state?.models ?? []
+    const latest = this.get(id)
+    if (latest.agent !== agent || latest.sessionId !== conversation.sessionId || this.store.stages(id).at(-1)?.id !== stage?.id || this.catalogProvider(latest, agent) !== providerId) return this.setOption(id, option, value)
+    const onProvider = providerId !== undefined
     const backend = stage?.agent === agent
       ? (stage.backend ?? agentDescriptor(agent).legacyBackend ?? null)
       : ((await adapter.resolveBackend?.(onProvider)) ?? null)
@@ -2849,7 +2854,7 @@ export class ConversationService {
         this.invalidateCli(agent)
       }
     }
-    const found = this.freshCatalogs.has(agent) || adapter.partialStageCatalog ? null : this.catalogFromStages(agent, configModifiedAt)
+    const found = this.freshCatalogs.has(agent) || agentDescriptor(agent).partialStageCatalog ? null : this.catalogFromStages(agent, configModifiedAt)
     const activeAccountCtx = async () => {
       if (!this.accounts) return undefined
       const launched = await this.accounts.launch(agent)
@@ -3039,7 +3044,7 @@ export class ConversationService {
     if (!catalog || !agent) return
     this.noteEfforts(agent, catalog.models)
     const active = this.store.activeStage(conversationId)
-    if (!active || active.route || Boolean(active.isolatedHistory) !== Boolean(this.isolatedHistory[agent]) || adapterOf(agent).partialStageCatalog) return
+    if (!active || active.route || Boolean(active.isolatedHistory) !== Boolean(this.isolatedHistory[agent]) || agentDescriptor(agent).partialStageCatalog) return
     const existing = this.catalogs.get(agent)
     // Do not let an older running stage overwrite a fresher probe or newer stage's catalog.
     if (existing && existing.observedAt > active.startedAt) return
@@ -4282,7 +4287,8 @@ export class ConversationService {
     const suggestion = turn === 'idle' && this.promptSuggestions ? this.chats.suggestion(conversation.id) : null
     const request = turn ? this.chats.request(conversation.id) : null
     const doing = turn === 'running' ? this.chats.doing(conversation.id) : null
-    const betweenTurns = turn === 'running' && this.chats.betweenTurns(conversation.id)
+    // Also while it awaits: a background subagent may ask after the turn that sent it has ended.
+    const betweenTurns = (turn === 'running' || turn === 'awaiting') && this.chats.betweenTurns(conversation.id)
     const starting = this.launching.has(conversation.id) || this.configurationChanges.has(conversation.id)
     const activeKey = turn && turn !== 'idle' && !betweenTurns && !starting ? this.chats.interruptTurnKey(conversation.id) : null
     // Managed calls, teams and startup cancellation keep their existing stop workflows.

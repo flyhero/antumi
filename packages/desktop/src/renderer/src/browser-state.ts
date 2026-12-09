@@ -1,6 +1,6 @@
 import { createContext, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
-import { isBrowserTool, type AgentKind, type BrowserTab, type RpcConnection } from '@antumi/protocol'
+import { isBrowserTool, type AgentKind, type AgentProfile, type BrowserTab, type RpcConnection } from '@antumi/protocol'
 import { perform, showBrowserPanel, showBrowserTab, useCore, type CoreState } from './core-store'
 import { urlPath } from './file-links'
 import { usePreferences } from './preferences'
@@ -278,6 +278,11 @@ export function useConversationAgents(): (conversationId: string | null) => Agen
     if (conversationId === null) return null
     return conversations[conversationId]?.agent ?? Object.values(tasks).find((each) => each.conversationId === conversationId)?.agent ?? null
   }
+}
+
+export function useConversationProfiles(): (conversationId: string | null) => AgentProfile | null {
+  const conversations = useCore((s) => s.conversations)
+  return (conversationId) => conversationId === null ? null : conversations[conversationId]?.profile ?? null
 }
 
 export function useConversationNames(): (conversationId: string | null) => string | null {

@@ -62,6 +62,8 @@ export class ModelProviderStore {
   private quotaTimer?: NodeJS.Timeout
   private quotaAlerts?: QuotaAlerts
   private providers: Saved[] = []
+  // The file is there but could not be read: neither it nor the keys it names are touched until it is fixed.
+  private unreadable = false
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -72,6 +74,7 @@ export class ModelProviderStore {
   ) {}
 
   async load(): Promise<void> {
+    this.unreadable = true
     try {
       const raw = await readJsonIfExists(this.file)
       if (raw === undefined) {
@@ -79,7 +82,7 @@ export class ModelProviderStore {
       } else {
         const parsed = SavedFile.safeParse(raw)
         if (!parsed.success) {
-          console.error(`[antumi-core] ${this.file} is not a list of model providers; ignoring it until one is saved`)
+          console.error(`[antumi-core] ${this.file} is not a list of model providers; leaving it and its keys alone until it is fixed`)
           this.providers = []
           return
         }
@@ -90,7 +93,8 @@ export class ModelProviderStore {
       this.providers = []
       return
     }
-    // Only prune keys an edit wrote but never got to name, or failed to drop, when the file was absent or parsed cleanly.
+    this.unreadable = false
+    // Keys an edit wrote but never got to name, or failed to drop.
     const named = new Set(this.providers.map((provider) => provider.keyRef))
     for (const ref of this.credentials.instances(CREDENTIALS)) {
       if (!named.has(ref)) await this.credentials.delete(CREDENTIALS, ref).catch(() => {})
@@ -202,6 +206,8 @@ export class ModelProviderStore {
 
   save(input: ModelProviderInput): Promise<ModelProvider> {
     return this.serially(async () => {
+      // Saving would write the file over with what was read of it, nothing: the providers in it, and their keys, gone.
+      if (this.unreadable) throw new Rejection('model-providers-unreadable', `读不了服务商配置文件 ${this.file}，为了不覆盖里面的服务商，暂时不能保存。修好或删除这个文件后重启 Antumi 再试`)
       const previous = input.id === null ? null : this.require(input.id)
       const endpoints = endpointsOf(input)
       checkEndpoints(endpoints)

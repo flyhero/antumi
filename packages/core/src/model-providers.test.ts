@@ -234,6 +234,11 @@ describe('ModelProviderStore', () => {
       expect(credentials.instances('model-provider').sort()).toEqual([`${first.id}.1`, `${second.id}.1`].sort())
       expect(credentials.get('model-provider', `${first.id}.1`)?.payload.apiKey).toBe(KEY)
       expect(credentials.get('model-provider', `${second.id}.1`)?.payload.apiKey).toBe('sk-second-secret-5678')
+      // Nor does a save write the file over with nothing of what it held.
+      const unreadable = await readFile(file, 'utf8')
+      await expect(reloaded.save(custom({ apiKey: 'sk-third-0000' }))).rejects.toMatchObject({ reason: 'model-providers-unreadable' })
+      expect(await readFile(file, 'utf8')).toBe(unreadable)
+      expect(credentials.instances('model-provider')).toHaveLength(2)
 
       await writeFile(file, original)
       await reloaded.load()

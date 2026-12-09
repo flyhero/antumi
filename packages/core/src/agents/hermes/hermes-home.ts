@@ -1,11 +1,11 @@
-import { chmod, copyFile, cp, readFile, readdir, rename, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, cp, lstat, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV, type ProviderLaunch } from '../../provider-launch'
 import { privateDir } from '../../stage-launch'
 import type { AgentStage } from '../agent-adapter'
-import { HERMES_CREDENTIAL_ENV, hermesProviderConfig } from './hermes-provider'
+import { HERMES_CREDENTIAL_ENV, isHermesCredentialName, hermesProviderConfig } from './hermes-provider'
 
 // Hermes 0.23's `acp` is a viewer over a gateway that owns the agent, and the gateway reads the
 // profile's own home. A home private to this conversation gives it a gateway of its own, which
@@ -58,7 +58,7 @@ const CHANNEL_ENV = /^(TELEGRAM|DISCORD|SLACK|WEIXIN|WECHAT|MATRIX|MATTERMOST|HO
 
 const withoutInjected = (text: string): string => text.split(/\r?\n/).filter((line) => {
   const name = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1]
-  return name === undefined || (!INJECTED.has(name) && !CHANNEL_ENV.test(name))
+  return name === undefined || (!INJECTED.has(name) && !isHermesCredentialName(name) && !CHANNEL_ENV.test(name))
 }).join('\n')
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -78,6 +78,9 @@ const hermesConfig = (text: string, provider?: ProviderLaunch): string => {
   if (!isRecord(config)) return text
   const kept = Object.fromEntries(Object.entries(config).filter(([key]) => !CHANNELS.has(key)))
   if (!provider) return stringifyYaml(kept)
+  // External secret sources (1Password, Bitwarden, …) would inject other providers' keys over the one
+  // Antumi starts this home with.
+  delete kept.secrets
   const { provider: id, model: defaultModel, apiMode } = hermesProviderConfig(provider)
   const model = isRecord(kept.model) ? kept.model : typeof kept.model === 'string' ? { default: kept.model } : {}
   // The user's own endpoint and key would outrank the provider Antumi starts it with.
@@ -105,6 +108,8 @@ async function replacePrivateFile(file: string, text: string, mode: number): Pro
 async function privateTree(dir: string): Promise<void> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const child = path.join(dir, entry.name)
+    // chmod would follow a link and change the user's own file instead.
+    if (entry.isSymbolicLink()) continue
     if (entry.isDirectory()) {
       await privateTree(child)
       await chmod(child, 0o700)
@@ -120,6 +125,12 @@ export async function prepareHermesHome(stage: AgentStage, userHome = path.join(
   const home = path.join(stage.sessionsRoot, stage.conversationId, HOME)
   await privateDir(home)
   for (const [name, mode] of FILES) {
+    // Hermes resolves the auth store before the environment, so the user's pooled keys must not
+    // travel into a home that runs on Antumi's provider; a copy an older build left is removed too.
+    if (name === 'auth.json' && provider) {
+      await rm(path.join(home, name), { force: true })
+      continue
+    }
     const text = await readFile(path.join(userHome, name), 'utf8').catch(() => null)
     // A user who never configured Hermes has no config; the conversation still gets one naming
     // the provider Antumi runs it on.
@@ -137,8 +148,17 @@ export async function prepareHermesHome(stage: AgentStage, userHome = path.join(
   for (const name of OWNED) {
     const from = path.join(userHome, name)
     if (!(await exists(from))) continue
-    await cp(from, path.join(home, name), { recursive: true, errorOnExist: false })
-    await privateTree(path.join(home, name))
+    const to = path.join(home, name)
+    const previous = await lstat(to).catch(() => null)
+    // Once carried in, the memory belongs to the conversation: a later start must not replace what
+    // it wrote with the user's copy.
+    if (previous?.isDirectory()) continue
+    // An older build linked the user's memory here; writing through it would land in their home.
+    if (previous) await rm(to, { recursive: true, force: true })
+    // Follow links in the source too, so the copy is the conversation's own directory.
+    await cp(from, to, { recursive: true, dereference: true })
+    await chmod(to, 0o700)
+    await privateTree(to)
   }
   for (const name of LINKS) {
     const from = path.join(userHome, name)

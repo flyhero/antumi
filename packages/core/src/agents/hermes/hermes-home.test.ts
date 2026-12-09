@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -29,7 +29,7 @@ describe('a conversation on an Antumi provider', () => {
     const user = await temp()
     const sessions = await temp()
     await writeFile(path.join(user, 'config.yaml'), 'model:\n  default: user-model\ntelegram:\n  token: bot\ngateway:\n  multiplex_profiles: true\n')
-    await writeFile(path.join(user, '.env'), 'USER_KEY=1\nOPENAI_API_KEY=user\nHERMES_HOME=/elsewhere\nexport ANTHROPIC_BASE_URL=https://elsewhere\nTELEGRAM_BOT_TOKEN=bot\n')
+    await writeFile(path.join(user, '.env'), 'USER_KEY=1\nOPENAI_API_KEY=user\nOPENAI_API_KEY_2=older\nANTHROPIC_AUTH_TOKEN=old\nANTHROPIC_TOKEN_3=oldest\nHERMES_HOME=/elsewhere\nexport ANTHROPIC_BASE_URL=https://elsewhere\nTELEGRAM_BOT_TOKEN=bot\n')
     await writeFile(path.join(user, 'SOUL.md'), 'soul')
     await writeFile(path.join(user, 'auth.json'), '{}')
     await mkdir(path.join(user, 'memories'))
@@ -69,6 +69,44 @@ describe('a conversation on an Antumi provider', () => {
     await writeFile(path.join(home, 'memories', 'MEMORY.md'), 'written by the conversation')
     expect(await readFile(path.join(home, 'memories', 'MEMORY.md'), 'utf8')).toBe('written by the conversation')
     expect(await readFile(path.join(user, 'memories', 'MEMORY.md'), 'utf8')).toBe('user memory')
+
+    // A later start keeps what the conversation wrote instead of replacing it with the user's copy.
+    await writeFile(path.join(user, 'memories', 'MEMORY.md'), 'changed by the user')
+    const again = await prepareHermesHome(stage, user)
+    expect(await readFile(path.join(again.home, 'memories', 'MEMORY.md'), 'utf8')).toBe('written by the conversation')
+    expect(await readFile(path.join(user, 'memories', 'MEMORY.md'), 'utf8')).toBe('changed by the user')
+  })
+
+  it('replaces a memory link an older build left with the conversation’s own copy', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    const linked = await temp()
+    await writeFile(path.join(linked, 'MEMORY.md'), 'user memory')
+    await symlink(linked, path.join(user, 'memories'), 'dir')
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const { home } = await prepareHermesHome(stage, user)
+
+    expect((await lstat(path.join(home, 'memories'))).isDirectory()).toBe(true)
+    expect((await lstat(path.join(home, 'memories'))).isSymbolicLink()).toBe(false)
+    await writeFile(path.join(home, 'memories', 'MEMORY.md'), 'conversation memory')
+    expect(await readFile(path.join(linked, 'MEMORY.md'), 'utf8')).toBe('user memory')
+
+    // Starting again sees the conversation's own directory and leaves it as it is.
+    const again = await prepareHermesHome(stage, user)
+    expect(await readFile(path.join(again.home, 'memories', 'MEMORY.md'), 'utf8')).toBe('conversation memory')
+  })
+
+  it('does not carry the user’s pooled credentials into a home on Antumi’s provider', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    await writeFile(path.join(user, 'auth.json'), '{"version":1,"credential_pool":{"anthropic":[{"source":"manual"}]}}')
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+
+    // A copy made before this guard existed goes too; Hermes reads an absent store as empty.
+    await prepareHermesHome(stage, user)
+    expect(await stat(path.join(sessions, 'c1', 'hermes-home', 'auth.json')).then(() => true, () => false)).toBe(true)
+    const { home } = await prepareHermesHome(stage, user, provider('https://opencode.ai/zen/go/v1'))
+    expect(await stat(path.join(home, 'auth.json')).then(() => true, () => false)).toBe(false)
   })
 
   it('is refreshed in place when the conversation starts again', async () => {
@@ -96,7 +134,9 @@ describe('a conversation on an Antumi provider', () => {
       '  aliases:',
       '    local: local/model',
       'telegram:',
-      '  token: bot'
+      '  token: bot',
+      'secrets:',
+      '  provider: onepassword'
     ].join('\n') + '\n')
     const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
     const { home } = await prepareHermesHome(stage, user, provider('https://opencode.ai/zen/go/v1'))
@@ -113,6 +153,8 @@ describe('a conversation on an Antumi provider', () => {
     expect(parsed).not.toHaveProperty('model.api_key')
     expect(parsed).not.toHaveProperty('model.api_mode')
     expect(parsed).not.toHaveProperty('telegram')
+    // An external secret source would inject the user's keys over the provider Antumi named.
+    expect(parsed).not.toHaveProperty('secrets')
   })
 
   it('writes a config naming the provider for a user who has none', async () => {

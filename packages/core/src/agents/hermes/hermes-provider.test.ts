@@ -55,9 +55,16 @@ describe('Hermes on a model provider', () => {
     const provider = launch('https://opencode.ai/zen/go/v1')
     expect(hermesProviderEnv(provider)).toMatchObject({
       OPENCODE_GO_API_KEY: KEY,
-      ANTHROPIC_API_KEY: '', ANTHROPIC_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '',
+      ANTHROPIC_API_KEY: '', ANTHROPIC_TOKEN: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '',
       OPENAI_API_KEY: '', OPENCODE_ZEN_API_KEY: ''
     })
+  })
+
+  it('clears the numbered keys Hermes would rotate through', () => {
+    const env = { OPENAI_API_KEY: 'old', OPENAI_API_KEY_2: 'older', ANTHROPIC_TOKEN_3: 'oldest', UNRELATED: 'kept' }
+    const cleared = hermesProviderEnv(launch('https://opencode.ai/zen/go/v1'), env)
+    expect(cleared).toMatchObject({ OPENAI_API_KEY: '', OPENAI_API_KEY_2: '', ANTHROPIC_TOKEN_3: '' })
+    expect(cleared).not.toHaveProperty('UNRELATED')
   })
 
   it('names the provider its private config must use', () => {

@@ -60,14 +60,21 @@ export function hermesProviderModels(provider: ProviderModelsLaunch): ChatModel[
 // inherited name would win over the key Antumi chose. Empty reads as unset to Hermes, so every name
 // Hermes reads is set empty here and only the provider Antumi names is given one.
 export const HERMES_CREDENTIAL_ENV = [
-  'ANTHROPIC_API_KEY', 'ANTHROPIC_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
   'OPENAI_API_KEY', 'OPENCODE_GO_API_KEY', 'OPENCODE_ZEN_API_KEY'
 ] as const
 
-export function hermesProviderEnv(provider: ProviderLaunch): Record<string, string> {
+// Hermes seeds one rotation entry per numbered sibling (KEY_2, KEY_3, …), so an inherited pool must
+// be cleared under those names too.
+const NUMBERED_CREDENTIAL = new RegExp(`^(?:${HERMES_CREDENTIAL_ENV.join('|')})_\\d+$`)
+export const isHermesCredentialName = (name: string): boolean =>
+  (HERMES_CREDENTIAL_ENV as readonly string[]).includes(name) || NUMBERED_CREDENTIAL.test(name)
+
+export function hermesProviderEnv(provider: ProviderLaunch, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const target = hermesProvider(provider)
   return {
-    ...Object.fromEntries(HERMES_CREDENTIAL_ENV.map((name) => [name, ''])),
+    // Empty reads as unset to Hermes; the provider Antumi chose is given its key after these.
+    ...Object.fromEntries([...HERMES_CREDENTIAL_ENV, ...Object.keys(env).filter(isHermesCredentialName)].map((name) => [name, ''])),
     [PROVIDER_MARK_ENV]: provider.providerId,
     [PROVIDER_KEY_ENV]: provider.apiKey,
     [target.keyEnv]: provider.apiKey,

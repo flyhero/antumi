@@ -49,6 +49,17 @@ describe('Hermes on a model provider', () => {
     expect(hermesProviderEnv(launch('https://opencode.ai/zen/go', 'anthropic')).OPENCODE_GO_BASE_URL).toBe('https://opencode.ai/zen/go/v1')
   })
 
+  it('leaves no other provider’s key in the environment Hermes reads', () => {
+    // Hermes reads a provider's key from its .env ahead of the process, and an inherited name would win
+    // over the one Antumi chose, so every name Hermes reads is cleared and only the chosen one is set.
+    const provider = launch('https://opencode.ai/zen/go/v1')
+    expect(hermesProviderEnv(provider)).toMatchObject({
+      OPENCODE_GO_API_KEY: KEY,
+      ANTHROPIC_API_KEY: '', ANTHROPIC_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '',
+      OPENAI_API_KEY: '', OPENCODE_ZEN_API_KEY: ''
+    })
+  })
+
   it('names the provider its private config must use', () => {
     expect(hermesProviderConfig(launch('https://opencode.ai/zen/go/v1'))).toEqual({ provider: 'opencode-go', model: 'glm-5.3', apiMode: null })
     expect(hermesProviderConfig(launch('https://open.bigmodel.cn/api/anthropic/v1', 'anthropic'))).toEqual({ provider: 'anthropic', model: 'glm-5.3', apiMode: null })

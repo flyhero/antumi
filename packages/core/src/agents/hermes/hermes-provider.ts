@@ -56,9 +56,18 @@ export function hermesProviderModels(provider: ProviderModelsLaunch): ChatModel[
   return providerChatModels(provider, (model) => `${id}:${model.id}`)
 }
 
+// Hermes reads a provider's credentials from its own .env ahead of the process environment, and an
+// inherited name would win over the key Antumi chose. Empty reads as unset to Hermes, so every name
+// Hermes reads is set empty here and only the provider Antumi names is given one.
+export const HERMES_CREDENTIAL_ENV = [
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN',
+  'OPENAI_API_KEY', 'OPENCODE_GO_API_KEY', 'OPENCODE_ZEN_API_KEY'
+] as const
+
 export function hermesProviderEnv(provider: ProviderLaunch): Record<string, string> {
   const target = hermesProvider(provider)
   return {
+    ...Object.fromEntries(HERMES_CREDENTIAL_ENV.map((name) => [name, ''])),
     [PROVIDER_MARK_ENV]: provider.providerId,
     [PROVIDER_KEY_ENV]: provider.apiKey,
     [target.keyEnv]: provider.apiKey,

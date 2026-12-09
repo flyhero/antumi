@@ -1,11 +1,11 @@
-import { chmod, copyFile, readFile, rename, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, cp, readFile, readdir, rename, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV, type ProviderLaunch } from '../../provider-launch'
 import { privateDir } from '../../stage-launch'
 import type { AgentStage } from '../agent-adapter'
-import { hermesProviderConfig } from './hermes-provider'
+import { HERMES_CREDENTIAL_ENV, hermesProviderConfig } from './hermes-provider'
 
 // Hermes 0.23's `acp` is a viewer over a gateway that owns the agent, and the gateway reads the
 // profile's own home. A home private to this conversation gives it a gateway of its own, which
@@ -21,9 +21,13 @@ const FILES = [
   ['AGENTS.md', 0o600],
   ['auth.json', 0o600]
 ] as const
-// The identity and skills, plus the runtimes Hermes installs under its root: a private home that
-// copied those would reinstall gigabytes (Python environments, browser, Node) per conversation.
-const DIRS = ['installs', 'bin', 'tools', 'node', 'bootstrap-cache', 'plugin-update-checks', 'memories', 'skills', 'plugins', 'hooks', 'optional-mcps'] as const
+// The runtimes Hermes installs under its root, and the skills, plugins and hooks the user keeps: a
+// private home that copied those would reinstall gigabytes (Python environments, browser, Node) per
+// conversation, and the user keeps one copy of them.
+const SHARED = ['installs', 'bin', 'tools', 'node', 'bootstrap-cache', 'plugin-update-checks', 'skills', 'plugins', 'hooks', 'optional-mcps'] as const
+// The memory is the session's own, so it is carried in and written here: a memory a conversation
+// wrote would otherwise land in the user's home and turn up in their next conversation.
+const OWNED = ['memories'] as const
 // Model catalogs and the skill snapshot: without them Hermes fetches models.dev on every
 // conversation's first handshake, which takes about a minute on a cold network.
 const LINKS = [
@@ -33,12 +37,12 @@ const LINKS = [
 
 // Hermes loads the home's .env over the process environment, so the names Antumi sets at launch
 // (and the flags that would move the process out of its home) must be left out of the copy.
-const INJECTED = new Set([
+const INJECTED = new Set<string>([
   PROVIDER_MARK_ENV, PROVIDER_KEY_ENV,
-  'OPENAI_API_KEY', 'OPENAI_BASE_URL',
-  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL',
-  'OPENCODE_GO_API_KEY', 'OPENCODE_GO_BASE_URL',
-  'OPENCODE_ZEN_API_KEY', 'OPENCODE_ZEN_BASE_URL',
+  ...HERMES_CREDENTIAL_ENV,
+  'ANTHROPIC_AUTH_TOKEN',
+  'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL',
+  'OPENCODE_GO_BASE_URL', 'OPENCODE_ZEN_BASE_URL',
   'GOOGLE_API_KEY', 'GEMINI_API_KEY', 'GEMINI_BASE_URL',
   'HERMES_INFERENCE_PROVIDER', 'HERMES_INFERENCE_MODEL', 'HERMES_MODEL',
   'HERMES_HOME', 'HERMES_PROFILE', 'HERMES_CONFIG', 'HERMES_ENV'
@@ -96,6 +100,20 @@ async function replacePrivateFile(file: string, text: string, mode: number): Pro
   await rename(temp, file)
 }
 
+// What the user keeps is theirs alone; what a conversation writes is its own. The modes match the
+// ones their own files carry, so a carried-in memory is no more readable than the original.
+async function privateTree(dir: string): Promise<void> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const child = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      await privateTree(child)
+      await chmod(child, 0o700)
+      continue
+    }
+    await chmod(child, 0o600)
+  }
+}
+
 // The conversation's private home, made from the user's the first time and refreshed from their
 // config and secrets each start: Hermes persists model changes into the copy, never their file.
 export async function prepareHermesHome(stage: AgentStage, userHome = path.join(os.homedir(), '.hermes'), provider?: ProviderLaunch): Promise<{ home: string }> {
@@ -109,12 +127,18 @@ export async function prepareHermesHome(stage: AgentStage, userHome = path.join(
     const body = name === '.env' ? withoutInjected(text ?? '') : name === 'config.yaml' ? hermesConfig(text ?? '', provider) : text ?? ''
     await replacePrivateFile(path.join(home, name), body, mode)
   }
-  for (const name of DIRS) {
+  for (const name of SHARED) {
     const from = path.join(userHome, name)
     if (!(await exists(from))) continue
     await symlink(from, path.join(home, name), process.platform === 'win32' ? 'junction' : 'dir').catch((error: unknown) => {
       if (!(error instanceof Error) || !('code' in error) || error.code !== 'EEXIST') throw error
     })
+  }
+  for (const name of OWNED) {
+    const from = path.join(userHome, name)
+    if (!(await exists(from))) continue
+    await cp(from, path.join(home, name), { recursive: true, errorOnExist: false })
+    await privateTree(path.join(home, name))
   }
   for (const name of LINKS) {
     const from = path.join(userHome, name)

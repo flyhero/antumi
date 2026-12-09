@@ -48,12 +48,27 @@ describe('a conversation on an Antumi provider', () => {
     expect(await readFile(path.join(home, '.env'), 'utf8')).toBe('USER_KEY=1\n')
     expect(await readFile(path.join(home, 'SOUL.md'), 'utf8')).toBe('soul')
     expect(Number((await stat(path.join(home, '.env'))).mode & 0o777)).toBe(0o600)
-    expect((await lstat(path.join(home, 'memories'))).isSymbolicLink()).toBe(true)
+    // The memory is the conversation's own, so it is carried in and written in place: what it writes
+    // never lands in the user's home, where it would turn up in their next conversation.
+    expect((await stat(path.join(home, 'memories'))).isDirectory()).toBe(true)
     expect((await lstat(path.join(home, 'skills'))).isSymbolicLink()).toBe(true)
     // Runtimes and model catalogs are borrowed, not copied: reinstalling or refetching them per
     // conversation would cost gigabytes and about a minute.
     expect((await lstat(path.join(home, 'installs'))).isSymbolicLink()).toBe(true)
     expect((await lstat(path.join(home, 'models_dev_cache.json'))).isSymbolicLink()).toBe(true)
+  })
+
+  it('writes the memory where the conversation keeps it, never into the user’s home', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    await mkdir(path.join(user, 'memories'))
+    await writeFile(path.join(user, 'memories', 'MEMORY.md'), 'user memory')
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const { home } = await prepareHermesHome(stage, user)
+
+    await writeFile(path.join(home, 'memories', 'MEMORY.md'), 'written by the conversation')
+    expect(await readFile(path.join(home, 'memories', 'MEMORY.md'), 'utf8')).toBe('written by the conversation')
+    expect(await readFile(path.join(user, 'memories', 'MEMORY.md'), 'utf8')).toBe('user memory')
   })
 
   it('is refreshed in place when the conversation starts again', async () => {

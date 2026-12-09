@@ -569,8 +569,10 @@ export class ClaudeStream implements ChatDriver {
     return 'running'
   }
 
+  // Background work, or a background subagent's request, with no turn of the main thread under
+  // way: a new message starts a turn rather than waiting behind them.
   betweenTurns(): boolean {
-    return !this.turn && this.activity() === 'running'
+    return !this.turn && this.activity() !== 'idle'
   }
 
   private backgroundAgents(): number {
@@ -1251,6 +1253,8 @@ export class ClaudeStream implements ChatDriver {
     const known = this.backgroundTasks.get(task_id)
     if (!known) return
     this.backgroundTasks.delete(task_id)
+    // Work that has ended asks nothing more.
+    for (const [requestId, pending] of [...this.pending]) if (pending.agentId === task_id) this.resolve(requestId, 'cancelled', null, at)
     const asked = [...this.stopsAsked].filter(([, task]) => task === task_id).map(([requestId]) => requestId)
     asked.forEach((requestId) => this.stopsAsked.delete(requestId))
     const byUser = asked.length > 0 && status === 'stopped'
@@ -1349,10 +1353,10 @@ export class ClaudeStream implements ChatDriver {
     this.stopping = false
     this.state.endTurn()
     this.queue.turnEnded(state)
-    // What the turn waited on goes with it. A subagent's request does not: its work may still be
-    // out in the background, and the CLI waits for the answer after the turn. One the CLI drops is
-    // cancelled by its own control_cancel_request.
-    for (const [requestId, pending] of [...this.pending]) if (!pending.agentId) this.resolve(requestId, 'cancelled', null, at)
+    // What the turn waited on goes with it. A background subagent's request does not: its work is
+    // still out, and the CLI waits for the answer after the turn. One the CLI drops is cancelled by
+    // its own control_cancel_request, or when that subagent's work ends.
+    for (const [requestId, pending] of [...this.pending]) if (!this.backgroundAsk(pending)) this.resolve(requestId, 'cancelled', null, at)
     const turn = this.turn
     const id = turn ? `turn:${turn.ref}` : `turn:result-${++this.results}`
     const liveRequests = !unseen && this.sawStreamEvents && this.requestDrafts.size > 0

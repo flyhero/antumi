@@ -1070,6 +1070,8 @@ describe('ClaudeStream a background subagent’s approval', () => {
     expect(driver.activity()).toBe('running')
     driver.apply({ dir: 'in', at, frame: ask('sub-1', 'T1') })
     expect(driver.activity()).toBe('awaiting')
+    // With no turn under way, a new message starts one instead of waiting behind the request.
+    expect(driver.betweenTurns()).toBe(true)
     expect(driver.items.get(subAsk)).toMatchObject({ resolution: null })
     endTurn(driver, 'ref-2')
     expect(driver.items.get(subAsk)).toMatchObject({ resolution: null })
@@ -1100,6 +1102,23 @@ describe('ClaudeStream a background subagent’s approval', () => {
     expect(answered).toEqual(['main-1'])
     frames.forEach((frame) => driver.apply({ dir: 'out', at, frame }))
     expect(driver.items.get(subAsk)).toMatchObject({ resolution: null })
+  })
+
+  it('ends a foreground subagent’s request with the turn', () => {
+    const driver = started()
+    driver.apply({ dir: 'in', at, frame: ask('fg-1', 'agent-in-the-turn', 'A3') })
+    driver.apply({ dir: 'in', at, frame: { type: 'result', subtype: 'error_during_execution', is_error: true, duration_ms: 10 } })
+    expect(driver.items.get('a:fg-1')).toMatchObject({ resolution: 'cancelled' })
+    expect(driver.activity()).not.toBe('awaiting')
+  })
+
+  it('ends a background subagent’s request when its work ends', () => {
+    const driver = started()
+    driver.apply({ dir: 'in', at, frame: { type: 'result', subtype: 'success', is_error: false, duration_ms: 10 } })
+    driver.apply({ dir: 'in', at, frame: ask('sub-1', 'T1') })
+    driver.apply({ dir: 'in', at, frame: { type: 'system', subtype: 'task_notification', task_id: 'T1', tool_use_id: 'A1', status: 'stopped', summary: 'Look' } })
+    expect(driver.items.get(subAsk)).toMatchObject({ resolution: 'cancelled' })
+    expect(driver.activity()).toBe('idle')
   })
 })
 

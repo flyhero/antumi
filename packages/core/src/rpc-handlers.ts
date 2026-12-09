@@ -961,7 +961,7 @@ export function createRpcHandlers(
     'modelProviders.probe': ({ id }) => modelProviderStore().probe(id),
     'modelProviders.fetchModels': (query) => modelProviderStore().fetchModels(query),
     'config.export': ({ categories }) => transferService().export(categories),
-    'config.previewImport': ({ content }) => transferService().preview(content),
+    'config.previewImport': ({ content, pathMappings }) => transferService().preview(content, { pathMappings }),
     'config.import': (request) => transferService().import(request),
     'accounts.list': () => accountStore().list(),
     'accounts.add': ({ agent, label, key, site, browserEdition }) => accountStore().add(agent, label, key, site, browserEdition),

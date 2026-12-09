@@ -1,17 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { z } from 'zod'
 import {
   AgentProfile,
   AgentProfileFields,
-  ChatCommandFields,
   ConfigTransferBundle,
   DiscussionPreset,
   DiscussionPresetFields,
-  SavedChatCommand,
   Squad,
   SquadFields,
   type AgentGroup,
@@ -20,9 +17,11 @@ import {
   type Squad as Team
 } from '@antumi/protocol'
 import { ConfigImportStore, ConfigTransferService } from './config-transfer'
+import { ChatCommandStore } from './chat-commands'
 import { CredentialStore } from './credential-store'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
+import { TaskStore } from './task-store'
 
 const LEAD = '44444444-4444-4444-8444-444444444444'
 const DEV = '55555555-5555-4555-8555-555555555555'
@@ -32,10 +31,11 @@ const SOURCE_HEADER_SECRET = 'Bearer abcdefghijklmnop'
 // No keyword and no known prefix: only a structural rule, not a pattern, keeps this out.
 const INERT = 'Zq7Rt0pLmW4xYb2NcV6hK8sDfG1jH5'
 
-const models = [{ id: 'model-one', label: null, contextWindow: null, maxOutput: null, efforts: [] }]
+const model = { id: 'model-one', label: null, contextWindow: null, maxOutput: null, efforts: [] }
+const models = [model]
 
 type Harness = ReturnType<typeof harness>
-let harnesses: Array<{ dir: string }> = []
+let harnesses: Array<{ dir: string; close: () => void }> = []
 
 function harness() {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-config-transfer-'))
@@ -44,11 +44,14 @@ function harness() {
   const registryFile = path.join(dir, 'config-imports.json')
   const registry = new ConfigImportStore(registryFile)
   const existingPaths = new Set<string>()
+  const checkedPaths: string[] = []
   const groups: AgentGroup[] = []
   const agents: Profile[] = []
   const squads: Team[] = []
   const presets: DiscussionPreset[] = []
-  const commands: SavedChatCommand[] = []
+  const database = path.join(dir, 'antumi.db')
+  const tasks = new TaskStore(database)
+  const commandStore = new ChatCommandStore(database, () => {}, now)
   const credentials = new CredentialStore(path.join(dir, 'credentials.json'))
   let providerSeq = 0
   const providers = new ModelProviderStore(path.join(dir, 'model-providers.json'), credentials, () => {}, (kind) => `${kind}-${++providerSeq}`)
@@ -103,29 +106,22 @@ function harness() {
       return preset
     }
   }
-  const commandStore = {
-    list: () => commands,
-    save: (fields: z.output<typeof ChatCommandFields> & { id?: string }): SavedChatCommand => {
-      const { id, ...values } = fields
-      const previous = id ? commands.find((command) => command.id === id) : undefined
-      const command = SavedChatCommand.parse({ ...(previous ?? { id: randomUUID(), createdAt: now() }), ...values })
-      if (previous) commands.splice(commands.indexOf(previous), 1, command)
-      else commands.push(command)
-      return command
-    }
-  }
   const service = new ConfigTransferService({
     profiles, squads: team, presets: presetService, chatCommands: commandStore, providers, mcp, registry,
-    version: 'test', platform: 'test', now, isDirectory: (candidate) => existingPaths.has(candidate)
+    version: 'test', platform: 'test', now, isDirectory: (candidate) => {
+      checkedPaths.push(candidate)
+      return existingPaths.has(candidate)
+    }
   })
-  const harness = { dir, registryFile, registry, existingPaths, agents, squads, presets, commands, credentials, providers, mcp, profiles, team, presetService, commandStore, service }
+  const close = () => { commandStore.close(); tasks.close() }
+  const harness = { dir, close, registryFile, registry, existingPaths, checkedPaths, agents, squads, presets, get commands() { return commandStore.list() }, credentials, providers, mcp, profiles, team, presetService, commandStore, service }
   harnesses.push(harness)
   return harness
 }
 
 async function seedSource(h: Harness): Promise<{ content: string; provider: ModelProvider; reviewerId: string }> {
   const provider = await h.providers.save({
-    id: null, name: 'Gateway', preset: 'custom', apiKey: SOURCE_KEY, agents: ['claude'],
+    id: null, name: 'Gateway', preset: 'deepseek', apiKey: SOURCE_KEY, agents: ['claude'],
     anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'auth_token', env: { API_TIMEOUT_MS: '30000', ENABLE_TOOL_SEARCH: 'Bearer abcdefghijklmnop' } }, openai: null,
     models, defaultModel: 'model-one', smallModel: 'model-one',
     headers: { 'X-Client': 'antumi', 'X-Trace': SOURCE_HEADER_SECRET }, smallJobs: 'off'
@@ -166,11 +162,184 @@ function targetPaths(h: Harness): void {
 }
 
 afterEach(() => {
-  for (const h of harnesses) rmSync(h.dir, { recursive: true, force: true })
+  for (const h of harnesses) { h.close(); rmSync(h.dir, { recursive: true, force: true }) }
   harnesses = []
 })
 
 describe('config transfer', () => {
+  it('matches a command against the chosen project, with its own local prompt and explicit overwrite', async () => {
+    const source = harness()
+    const command = source.commandStore.save({ name: 'review', description: '', prompt: 'Source prompt', projectPath: '/source' })
+    const content = JSON.stringify(source.service.export(['chatCommands']))
+    const target = harness()
+    const other = target.commandStore.save({ ...command, id: undefined, projectPath: '/other', prompt: 'Other prompt' })
+    const same = target.commandStore.save({ ...command, id: undefined, projectPath: '/chosen', prompt: 'Same project prompt' })
+    target.existingPaths.add('/chosen')
+    const unmapped = target.service.preview(content)
+    expect(unmapped.items[0]).toMatchObject({ action: 'create', targetId: null, needsPrompt: false, skipReason: 'path-missing' })
+    const pathMappings = [{ from: '/source', to: '/chosen' }]
+    await expect(target.service.import({ token: unmapped.token, pathMappings })).rejects.toMatchObject({ reason: 'config-transfer-preview-stale' })
+    const mapped = target.service.preview(content, { pathMappings })
+    expect(mapped.items[0]).toMatchObject({ action: 'conflict', targetId: same.id, needsPrompt: false })
+    const result = await target.service.import({ token: mapped.token, pathMappings, conflicts: [{ category: 'chatCommands', sourceId: command.id, choice: 'overwrite' }] })
+    expect(result.imported).toEqual([{ category: 'chatCommands', sourceId: command.id, targetId: same.id, action: 'updated' }])
+    expect(target.commands).toEqual([other, same])
+    expect(target.service.preview(content).items[0]).toMatchObject({ action: 'update', targetId: same.id, needsPrompt: false })
+  })
+
+  it('refuses mappings that give two commands the same final scope or the same saved command', async () => {
+    const source = harness()
+    const first = source.commandStore.save({ name: 'review', description: '', prompt: 'Prompt A', projectPath: '/source/a' })
+    const second = source.commandStore.save({ name: 'review', description: '', prompt: 'Prompt B', projectPath: '/source/b' })
+    const content = JSON.stringify(source.service.export(['chatCommands']))
+    const target = harness()
+    target.existingPaths.add('/target')
+    const pathMappings = [{ from: '/source/a', to: '/target' }, { from: '/source/b', to: '/target' }]
+    const mapped = target.service.preview(content, { pathMappings })
+    expect(mapped.items.map((item) => item.notes.some((note) => note.code === 'path-conflict'))).toEqual([true, true])
+    await expect(target.service.import({ token: mapped.token, pathMappings })).rejects.toMatchObject({ reason: 'config-transfer-path-conflict' })
+    expect(target.commands).toEqual([])
+
+    const saved = target.commandStore.save({ name: 'review', description: '', prompt: 'Local prompt', projectPath: '/target' })
+    target.registry.set('chatCommands', first.id, saved.id, saved.name)
+    target.registry.set('chatCommands', second.id, saved.id, saved.name)
+    const changed = [{ from: '/source/a', to: '/target' }, { from: '/source/b', to: '/elsewhere' }]
+    target.existingPaths.add('/elsewhere')
+    const duplicateTarget = target.service.preview(content, { pathMappings: changed })
+    expect(duplicateTarget.items.map((item) => item.notes.some((note) => note.code === 'path-conflict'))).toEqual([true, true])
+    await expect(target.service.import({ token: duplicateTarget.token, pathMappings: changed })).rejects.toMatchObject({ reason: 'config-transfer-path-conflict' })
+    expect(target.commands).toEqual([saved])
+  })
+
+  it('keeps a local role with its confirmed profile when a different profile has the same member name', async () => {
+    const source = harness()
+    const { content } = await seedSource(source)
+    const target = harness()
+    await target.service.import({ token: target.service.preview(content).token })
+    const preset = target.presets[0]
+    if (!preset) throw new Error('initial target preset missing')
+    target.presetService.save({ ...preset, members: preset.members.map((member) => ({ ...member, role: `Role for ${member.name}` })) }, preset.id)
+    const replacement = source.profiles.save({ name: 'Replacement', agent: 'claude' })
+    const original = source.presets[0]
+    const other = original?.members[1]
+    if (!original || !other) throw new Error('source preset or unchanged member missing')
+    source.presetService.save({ ...original, members: [{ profileId: replacement.id, agent: 'claude', name: 'Lead' }, other] }, original.id)
+
+    const preview = target.service.preview(JSON.stringify(source.service.export()))
+    await target.service.import({ token: preview.token })
+    expect(target.presets[0]?.members.map(({ name, role }) => [name, role])).toEqual([['Lead', ''], ['Developer', 'Role for Developer']])
+    expect(target.presets[0]?.members[0]?.profileId).toBe(target.agents.find((agent) => agent.name === 'Replacement')?.id)
+  })
+
+  it('omits opaque labels, header names and hosts from the actual export file and import reports', async () => {
+    const source = harness()
+    await source.providers.save({
+      id: null, preset: 'custom', name: 'Gateway', apiKey: SOURCE_KEY, agents: ['claude'],
+      anthropic: { baseUrl: `https://${INERT}.invalid/api`, auth: 'api_key', env: {} }, openai: null,
+      models: [{ ...model, label: INERT }], defaultModel: 'model-one', smallModel: 'model-one',
+      headers: { [INERT]: SOURCE_HEADER_SECRET }
+    })
+    await source.mcp.save({
+      name: 'remote', previousName: null, enabled: false, agents: ['claude'],
+      transport: { type: 'http', url: `https://${INERT}.invalid/mcp`, headers: [{ key: INERT, value: SOURCE_HEADER_SECRET }] }
+    })
+    const exported = path.join(source.dir, 'export.json')
+    writeFileSync(exported, JSON.stringify(source.service.export(), null, 2))
+    const content = readFileSync(exported, 'utf8')
+    expect(content).not.toMatch(new RegExp(INERT, 'i'))
+    const target = harness()
+    const preview = target.service.preview(content)
+    const result = await target.service.import({ token: preview.token })
+    expect(JSON.stringify([preview, result])).not.toMatch(new RegExp(INERT, 'i'))
+    expect(result.skipped).toHaveLength(2)
+    expect(target.providers.list()).toEqual([])
+    expect(target.mcp.list()).toEqual([])
+
+    const modified = JSON.parse(content)
+    modified.modelProviders[0].anthropic = { baseUrl: `https://${INERT}.invalid/api`, auth: 'api_key', env: {} }
+    modified.modelProviders[0].models[0].label = INERT
+    modified.modelProviders[0].headerKeys = [INERT]
+    modified.mcpServers[0].transport = { type: 'http', url: `https://${INERT}.invalid/mcp`, headerKeys: [INERT] }
+    modified.notes = [{ code: 'detail', message: INERT }]
+    const sanitized = target.service.preview(JSON.stringify(modified))
+    expect(JSON.stringify(sanitized)).not.toMatch(new RegExp(INERT, 'i'))
+    expect(JSON.stringify(await target.service.import({ token: sanitized.token }))).not.toMatch(new RegExp(INERT, 'i'))
+  })
+
+  it('does not look up file paths during preview or confirm and only checks a chosen target', async () => {
+    const source = harness()
+    for (const [name, projectPath] of [['remote', '//unused.invalid/share'], ['device', '//?/C:/unused'], ['linked', '/inert/source/link']] as const) {
+      source.commandStore.save({ name, description: '', projectPath, prompt: 'Inert source prompt' })
+    }
+    const content = JSON.stringify(source.service.export(['chatCommands']))
+    const target = harness()
+    const pathMappings = [{ from: '//unused.invalid/share', to: '/chosen' }]
+    target.existingPaths.add('/chosen')
+    const preview = target.service.preview(content, { pathMappings })
+    expect(target.checkedPaths).toEqual([])
+    const result = await target.service.import({
+      token: preview.token, pathMappings, completions: preview.items.map((item) => ({ sourceId: item.sourceId, prompt: 'Inert local prompt' }))
+    })
+    expect(target.checkedPaths).toEqual(['/chosen'])
+    expect(result.imported).toHaveLength(1)
+    expect(result.skipped).toHaveLength(2)
+    expect(target.commands.map((command) => command.projectPath)).toEqual(['/chosen'])
+  })
+
+  it('does not apply a second confirmation while the same local settings are being imported', async () => {
+    const source = harness()
+    await source.mcp.save({ name: 'tool', previousName: null, enabled: false, agents: ['claude'], transport: { type: 'stdio', command: 'inert', args: [], cwd: null, env: [] } })
+    const content = JSON.stringify(source.service.export(['mcpServers']))
+    const target = harness()
+    const first = target.service.preview(content)
+    const second = target.service.preview(content)
+    const writing = target.service.import({ token: first.token })
+    const concurrent = target.service.import({ token: second.token })
+    const outcomes = await Promise.allSettled([writing, concurrent])
+    expect(outcomes).toMatchObject([
+      { status: 'fulfilled', value: { imported: [{ category: 'mcpServers', action: 'created' }] } },
+      { status: 'rejected', reason: { reason: 'config-transfer-preview-stale' } }
+    ])
+    expect(target.mcp.list()).toHaveLength(1)
+  })
+
+  it.each(['new', 'changed'] as const)('keeps persisted credentials when a %s MCP settings write fails and allows a retry', async (kind) => {
+    const source = harness()
+    await source.mcp.save({ name: 'tool', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: 'inert-new', args: [], cwd: null, env: [{ key: 'DEMO', value: 'Source value' }] } })
+    const content = JSON.stringify(source.service.export(['mcpServers']))
+    const target = harness()
+    const settingsFile = path.join(target.dir, 'mcp-servers.json')
+    const savedFile = path.join(target.dir, 'saved-mcp-servers.json')
+    const credentialFile = path.join(target.dir, 'credentials.json')
+    if (kind === 'changed') {
+      await target.mcp.save({ name: 'tool', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: 'inert-old', args: [], cwd: null, env: [{ key: 'DEMO', value: 'Local value' }] } })
+      renameSync(settingsFile, savedFile)
+    } else {
+      await target.credentials.set('mcp', 'tool', { kind: 'mcp', payload: { 'env:DEMO': 'Old unbound value' }, account: null, updatedAt: 1 })
+    }
+    const before = target.mcp.list()
+    mkdirSync(settingsFile)
+    const importFrom = async () => {
+      const preview = target.service.preview(content)
+      return target.service.import({ token: preview.token, conflicts: [{ category: 'mcpServers', sourceId: 'tool', choice: 'overwrite' }] })
+    }
+    const failed = await importFrom()
+    expect(failed.failed).toEqual([{ category: 'mcpServers', sourceId: 'tool', name: 'tool', error: 'unexpected' }])
+    expect(target.mcp.list()).toEqual(before)
+    expect(target.registry.get('mcpServers', 'tool')).toBeNull()
+    const reloadedCredentials = new CredentialStore(credentialFile)
+    await reloadedCredentials.load()
+    expect(reloadedCredentials.get('mcp', 'tool')?.payload).toEqual({ 'env:DEMO': kind === 'changed' ? 'Local value' : 'Old unbound value' })
+    rmdirSync(settingsFile)
+    if (kind === 'changed') renameSync(savedFile, settingsFile)
+    const retried = await importFrom()
+    expect(retried.failed).toEqual([])
+    expect(retried.imported[0]?.action).toBe(kind === 'changed' ? 'updated' : 'created')
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).servers[0]).toMatchObject({ name: 'tool', enabled: false, transport: { command: 'inert-new' } })
+    expect(target.mcp.resolve('tool')?.transport).toMatchObject({ env: {} })
+    await reloadedCredentials.load()
+    expect(reloadedCredentials.get('mcp', 'tool')).toBeNull()
+  })
   it('exports settings without credentials and never runs or keeps a server whose command carries one', async () => {
     const source = harness()
     const { content } = await seedSource(source)
@@ -178,11 +347,11 @@ describe('config transfer', () => {
     expect(content).not.toContain(SOURCE_MCP_TOKEN)
     expect(content).not.toContain(SOURCE_HEADER_SECRET)
     const exportedProvider = JSON.parse(content).modelProviders[0]
-    expect(exportedProvider.anthropic.env).toEqual({ API_TIMEOUT_MS: '30000' })
-    expect(exportedProvider.headerKeys).toEqual(['X-Client', 'X-Trace'])
+    expect(exportedProvider.anthropic.baseUrl).toBe('https://api.deepseek.com/anthropic')
+    expect(exportedProvider.headerCount).toBe(2)
     const bundle = JSON.parse(content)
-    expect(bundle.modelProviders[0].headerKeys).toEqual(['X-Client', 'X-Trace'])
-    // A header name travels, its value never does, however harmless it looks.
+    expect(content).not.toContain('X-Trace')
+    // Header names and values stay on the source computer.
     expect(content).not.toContain('"antumi"')
     expect(bundle.mcpServers.map((server: { name: string }) => server.name)).toEqual(['github'])
     // Positional arguments are opaque and never travel; the server asks to be completed instead.
@@ -203,16 +372,15 @@ describe('config transfer', () => {
     const { content } = await seedSource(source)
     // A prompt never travels; a command new to this home cannot be created from the file, so seed
     // the same name here and check the update keeps this home's prompt.
-    target.commandStore.save({ name: 'review', description: 'Local description', prompt: 'Local prompt stays', projectPath: null })
+    target.commandStore.save({ name: 'review', description: 'Local description', prompt: 'Local prompt stays', projectPath: '/target/project' })
 
-    const preview = target.service.preview(content)
+    const preview = target.service.preview(content, { pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }] })
     expect(preview.items).toHaveLength(7)
     const commandSource = preview.items.find((item) => item.category === 'chatCommands')
     expect(commandSource?.action).toBe('conflict')
     expect(preview.items.filter((item) => item.action === 'create')).toHaveLength(6)
     expect(new Set(preview.paths.map((entry) => entry.path))).toEqual(new Set(['/source/mcp', '/source/project']))
     const shownServer = preview.items.find((item) => item.category === 'mcpServers' && item.name === 'github')
-    expect(shownServer?.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'detail', message: expect.stringContaining('npx') })]))
     expect(shownServer?.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion' })]))
 
     const result = await target.service.import({
@@ -272,7 +440,7 @@ describe('config transfer', () => {
     // The user checks it in the MCP settings and turns it on.
     await target.mcp.setEnabled('github', true)
 
-    const again = target.service.preview(content)
+    const again = target.service.preview(content, { pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }] })
     expect(again.items).toHaveLength(7)
     expect(again.items.every((item) => item.action === 'update')).toBe(true)
     const second = await target.service.import({
@@ -308,7 +476,7 @@ describe('config transfer', () => {
       name: 'github', previousName: null, enabled: true, agents: ['claude'],
       transport: { type: 'http', url: 'https://local.example', headers: [{ key: 'X-Api-Key', value: localToken }] }
     })
-    const preview = target.service.preview(content)
+    const preview = target.service.preview(content, { pathMappings: [{ from: '/source/mcp', to: '/target/mcp' }] })
     expect(preview.items.find((item) => item.category === 'mcpServers' && item.sourceId === 'github')?.action).toBe('conflict')
     const result = await target.service.import({
       token: preview.token,
@@ -387,7 +555,8 @@ describe('config transfer', () => {
     const exported = bundle.agents.find((agent: { sourceId: string }) => agent.sourceId === secretive.id)
     expect(exported.fields.instructions).toBeUndefined()
     expect(exported.fields.description).toBeUndefined()
-    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('Secretive') })]))
+    expect(bundle.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('说明和指令') })]))
+    expect(JSON.stringify(bundle.notes)).not.toContain('Secretive')
 
     const target = harness()
     const local = target.profiles.save({ name: 'Secretive', agent: 'claude', description: 'Local description', instructions: 'Local instructions stay' })
@@ -413,7 +582,8 @@ describe('config transfer', () => {
     source.commandStore.save({ name: 'leak', description: '', prompt, projectPath: null })
     const content = JSON.stringify(source.service.export())
     const bundle = JSON.parse(content)
-    expect(bundle.modelProviders[0].headerKeys).toEqual(['X-Client'])
+    expect(bundle.modelProviders[0].headerCount).toBe(1)
+    expect(content).not.toContain('X-Client')
     expect(content).not.toContain('token-value-in-a-header')
     expect(content).not.toContain(prompt)
     expect(content).not.toContain('Authorization')
@@ -439,11 +609,11 @@ describe('config transfer', () => {
     const source = harness()
     const { content } = await seedSource(source)
     const target = harness()
-    const preview = target.service.preview(content)
-    await expect(target.service.import({
-      token: preview.token,
-      pathMappings: [{ from: '/source/project', to: '/not-a-folder' }, { from: '/source/mcp', to: '/not-a-folder' }]
-    })).rejects.toMatchObject({ reason: 'config-transfer-path-invalid' })
+    const pathMappings = [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
+    targetPaths(target)
+    const preview = target.service.preview(content, { pathMappings })
+    target.existingPaths.delete('/target/project')
+    await expect(target.service.import({ token: preview.token, pathMappings })).rejects.toMatchObject({ reason: 'config-transfer-path-invalid' })
     expect(target.profiles.list()).toEqual([])
     expect(target.providers.list()).toEqual([])
     targetPaths(target)
@@ -483,7 +653,7 @@ describe('config transfer', () => {
       name: 'leaky', previousName: null, enabled: true, agents: ['claude'],
       transport: { type: 'stdio', command: 'npx', args: ['-y', 'local-leaky'], cwd: null, env: [] }
     })
-    const withServers = filtered.service.preview(content)
+    const withServers = filtered.service.preview(content, { pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }] })
     const second = await filtered.service.import({
       token: withServers.token,
       pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
@@ -501,7 +671,7 @@ describe('config transfer', () => {
     targetPaths(target)
     const original = target.mcp.importServer.bind(target.mcp)
     target.mcp.importServer = async () => { throw new Error('disk full') }
-    const preview = target.service.preview(content)
+    const preview = target.service.preview(content, { pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }] })
     const first = await target.service.import({
       token: preview.token,
       pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
@@ -513,7 +683,7 @@ describe('config transfer', () => {
     expect(first.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'dependency-missing' })]))
 
     target.mcp.importServer = original
-    const retry = target.service.preview(content)
+    const retry = target.service.preview(content, { pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }] })
     const second = await target.service.import({
       token: retry.token,
       pathMappings: [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
@@ -589,7 +759,7 @@ describe('config transfer', () => {
     expect(reason(() => target.service.preview(JSON.stringify(wrong)))).toBe('config-transfer-version')
 
     const preview = target.service.preview(content)
-    target.commands.push(SavedChatCommand.parse({ id: randomUUID(), name: 'other', description: '', prompt: 'Other', projectPath: null, createdAt: 2 }))
+    target.commandStore.save({ name: 'other', description: '', prompt: 'Other', projectPath: null })
     await expect(target.service.import({ token: preview.token })).rejects.toMatchObject({ reason: 'config-transfer-preview-stale' })
   })
 
@@ -643,12 +813,12 @@ describe('config transfer', () => {
     expect(JSON.stringify(bundle.notes)).not.toContain(INERT)
     expect(provider.hasKey).toBe(true)
     const exportedProvider = bundle.modelProviders.find((entry) => entry.name === 'Proxy')
-    expect(exportedProvider?.anthropic?.baseUrl).toBe('https://proxy.example.com')
+    expect(exportedProvider?.anthropic).toBeNull()
     expect(exportedProvider?.needsCompletion).toBe(true)
     const exportedStdio = bundle.mcpServers.find((entry) => entry.name === 'stdio')
     expect(exportedStdio?.transport).toMatchObject({ type: 'stdio', args: [] })
     expect(exportedStdio?.needsCompletion).toBe(true)
-    expect(bundle.mcpServers.find((entry) => entry.name === 'web')?.transport).toMatchObject({ type: 'http', url: 'https://mcp.example.com' })
+    expect(bundle.mcpServers.find((entry) => entry.name === 'web')?.transport).toMatchObject({ type: 'http', url: null })
 
     const target = harness()
     const preview = target.service.preview(content)
@@ -662,8 +832,8 @@ describe('config transfer', () => {
     })).not.toContain(INERT)
     expect(target.commands).toHaveLength(0)
     expect(result.skipped).toContainEqual(expect.objectContaining({ category: 'chatCommands', reason: 'needs-completion' }))
-    expect(target.providers.list()[0]?.hasKey).toBe(false)
-    expect(target.mcp.list().find((entry) => entry.name === 'web')).toMatchObject({ enabled: false, transport: { type: 'http', url: 'https://mcp.example.com/' } })
+    expect(target.providers.list()).toEqual([])
+    expect(target.mcp.list().find((entry) => entry.name === 'web')).toBeUndefined()
     // A new entry is created for the user to fill in, not with the omitted text left blank silently.
     expect(target.profiles.list()).toHaveLength(2)
     expect(target.profiles.list().every((profile) => profile.description === '' && profile.instructions === '')).toBe(true)
@@ -729,14 +899,13 @@ describe('config transfer', () => {
     const { content } = await seedSource(source)
     const target = harness()
     targetPaths(target)
-    const preview = target.service.preview(content)
+    const pathMappings = [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
+    const preview = target.service.preview(content, { pathMappings })
     const item = preview.items.find((each) => each.category === 'chatCommands')
     if (!item) throw new Error('command missing from the preview')
     expect(item).toMatchObject({ action: 'create', needsPrompt: true })
     // The source prompt never travels, and neither does a prompt typed after the preview.
     expect(JSON.stringify(preview)).not.toContain('Review $ARGUMENTS')
-    const pathMappings = [{ from: '/source/project', to: '/target/project' }, { from: '/source/mcp', to: '/target/mcp' }]
-
     const blank = await target.service.import({
       token: preview.token,
       pathMappings,
@@ -747,7 +916,7 @@ describe('config transfer', () => {
     expect(target.commands).toHaveLength(0)
 
     const typed = 'Review the working tree on this computer'
-    const filledPreview = target.service.preview(content)
+    const filledPreview = target.service.preview(content, { pathMappings })
     const filled = await target.service.import({
       token: filledPreview.token,
       pathMappings,
@@ -758,7 +927,7 @@ describe('config transfer', () => {
     expect(target.commands[0]).toMatchObject({ name: 'review', prompt: typed, projectPath: '/target/project' })
 
     // The same file again finds this command here and updates it; the typed prompt stands.
-    const again = target.service.preview(content)
+    const again = target.service.preview(content, { pathMappings })
     expect(again.items.find((each) => each.category === 'chatCommands')).toMatchObject({ action: 'update', needsPrompt: false })
     const second = await target.service.import({
       token: again.token,
@@ -983,7 +1152,7 @@ describe('config transfer', () => {
     const { content } = await seedSource(source)
     const target = harness()
     targetPaths(target)
-    const preview = target.service.preview(content)
+    const preview = target.service.preview(content, { pathMappings: [{ from: '/source/mcp', to: '/target/mcp' }] })
     const commandPath = preview.paths.find((path) => path.category === 'chatCommands')
     expect(commandPath?.blankEffect).toContain('跳过')
     const agentPath = preview.paths.find((path) => path.category === 'agents')

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { CONFIG_TRANSFER_SCHEMA_VERSION, CORE_FEATURES, ConfigTransferBundle, ConfigTransferImportRequest, ConfigTransferPreview } from './index'
+import { CONFIG_TRANSFER_SCHEMA_VERSION, CORE_FEATURES, ConfigTransferBundle, ConfigTransferImportRequest, ConfigTransferPreview, ConfigTransferPreviewRequest } from './index'
 
 const empty = { schemaVersion: 1, kind: 'antumi-config', createdAt: 1 }
 const command = (sourceId: string, name: string, projectPath: string | null = null) => ({ sourceId, fields: { name, projectPath } })
@@ -19,6 +19,15 @@ describe('config transfer protocol', () => {
     expect(preview.token).toBe('t')
     const request = ConfigTransferImportRequest.parse({ token: preview.token })
     expect(request).toMatchObject({ token: 't', conflicts: [], pathMappings: [], completions: [] })
+  })
+
+  it('defaults absent mappings for clients and refuses shares and device paths as targets', () => {
+    expect(ConfigTransferPreviewRequest.parse({ content: '{}' }).pathMappings).toEqual([])
+    for (const to of ['//unused.invalid/share', '//?/C:/unused']) {
+      const pathMappings = [{ from: '/source', to }]
+      expect(ConfigTransferPreviewRequest.safeParse({ content: '{}', pathMappings }).success).toBe(false)
+      expect(ConfigTransferImportRequest.safeParse({ token: 't', pathMappings }).success).toBe(false)
+    }
   })
 
   it('refuses two entries a home would match as one target', () => {

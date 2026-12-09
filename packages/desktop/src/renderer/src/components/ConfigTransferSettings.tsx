@@ -1,9 +1,10 @@
 import { useId, useRef, useState } from 'react'
 import {
   CONFIG_TRANSFER_MAX_BYTES,
-  ConfigTransferCategory,
+  type ConfigTransferCategory,
   type ConfigTransferBundle,
   type ConfigTransferImportResult,
+  type ConfigTransferPathMapping,
   type ConfigTransferPreview,
   type ConfigTransferPreviewItem
 } from '@antumi/protocol'
@@ -35,7 +36,6 @@ function skipReasonLabel(reason: string): string {
     default: return t('ConfigTransfer.skipOther')
   }
 }
-const pathKey = (path: ConfigTransferPreview['paths'][number]) => `${path.category}:${path.sourceId}:${path.path}`
 const itemKey = (item: ConfigTransferPreviewItem) => `${item.category}:${item.sourceId}`
 type ConflictChoice = 'keep' | 'overwrite'
 
@@ -46,21 +46,23 @@ export function skipsForPrompt(item: ConfigTransferPreviewItem, prompt: string |
 
 // What the summary line promises: an entry that will be skipped is not counted as an addition.
 export function previewCounts(items: readonly ConfigTransferPreviewItem[], promptOf: (item: ConfigTransferPreviewItem) => string | undefined) {
-  return {
-    create: items.filter((item) => item.action === 'create' && !skipsForPrompt(item, promptOf(item))).length,
-    update: items.filter((item) => item.action === 'update').length,
-    conflict: items.filter((item) => item.action === 'conflict').length,
-    skip: items.filter((item) => skipsForPrompt(item, promptOf(item))).length
+  const counts = { create: 0, update: 0, conflict: 0, skip: 0 }
+  for (const item of items) {
+    if (item.skipReason || skipsForPrompt(item, promptOf(item))) counts.skip++
+    else counts[item.action]++
   }
+  return counts
 }
 
 export function ConfigTransferSettings() {
   const [categories, setCategories] = useState<ConfigTransferCategory[]>([...CATEGORIES])
-  const [busy, setBusy] = useState<'export' | 'preview' | 'import' | null>(null)
+  const [busy, setBusy] = useState<'export' | 'preview' | 'import' | 'folder' | null>(null)
   const [message, setMessage] = useState('')
+  const [text, setText] = useState('')
   const [preview, setPreview] = useState<ConfigTransferPreview | null>(null)
   const [conflicts, setConflicts] = useState<Record<string, ConflictChoice>>({})
   const [paths, setPaths] = useState<Record<string, string>>({})
+  const [reviewedPaths, setReviewedPaths] = useState<ConfigTransferPathMapping[]>([])
   // Prompts typed here for commands the file brought without one. They stay in this window and are
   // sent only with the confirmation; the export, the preview and its stored state never hold them.
   const [prompts, setPrompts] = useState<Record<string, string>>({})
@@ -93,59 +95,99 @@ export function ConfigTransferSettings() {
     setMessage(t('ConfigTransfer.exported'))
   }
 
+  const mappings: ConfigTransferPathMapping[] = Object.entries(paths).flatMap(([from, path]) => {
+    const to = path.trim()
+    return to ? [{ from, to }] : []
+  })
+  const pathsChanged = JSON.stringify(mappings) !== JSON.stringify(reviewedPaths)
+  const pathConflict = (item: ConfigTransferPreviewItem) => item.notes.some((note) => note.code === 'path-conflict')
+
+  const refresh = async () => {
+    if (!text || busy) return
+    setBusy('preview')
+    const found = await previewConfigTransfer(text, mappings)
+    setBusy(null)
+    if (!found) return
+    setConflicts((current) => Object.fromEntries(found.items.flatMap((item) => {
+      if (item.action !== 'conflict' || pathConflict(item)) return []
+      const key = itemKey(item)
+      const before = preview?.items.find((entry) => itemKey(entry) === key)
+      return [[key, before?.action === 'conflict' && before.targetId === item.targetId ? current[key] ?? 'keep' : 'keep']]
+    })))
+    setPreview(found)
+    setReviewedPaths(mappings)
+  }
+
   const chooseFile = async (file: File) => {
     if (busy) return
     setResult(null)
     setMessage('')
+    setPreview(null)
+    setConflicts({})
+    setPaths({})
+    setReviewedPaths([])
+    setPrompts({})
+    setText('')
     if (file.size > CONFIG_TRANSFER_MAX_BYTES) { setMessage(t('ConfigTransfer.tooLarge')); return }
     setBusy('preview')
-    const text = await file.text()
-    const found = await previewConfigTransfer(text)
+    const content = await file.text().catch(() => null)
+    if (content === null) {
+      setBusy(null)
+      setMessage(t('ConfigTransfer.readFailed'))
+      return
+    }
+    const found = await previewConfigTransfer(content)
     setBusy(null)
     if (!found) return
+    setText(content)
     setPreview(found)
     setConflicts(Object.fromEntries(found.items.flatMap((item) => item.action === 'conflict' ? [[itemKey(item), 'keep' as const]] : [])))
-    setPaths(Object.fromEntries(found.paths.flatMap((path) => path.exists ? [] : [[pathKey(path), '']])))
     setPrompts({})
+  }
+
+  const pick = async (path: ConfigTransferPreview['paths'][number]) => {
+    if (busy) return
+    setBusy('folder')
+    const picked = await pickFolder(undefined, t('ConfigTransfer.pathsTitle')).catch(() => null)
+    setBusy(null)
+    if (picked) setPaths((current) => ({ ...current, [path.path]: picked }))
   }
 
   const cancel = () => {
     setPreview(null)
+    setText('')
     setConflicts({})
     setPaths({})
+    setReviewedPaths([])
     setPrompts({})
     setResult(null)
   }
 
   const confirm = async () => {
-    if (!preview || busy) return
+    if (!preview || busy || pathsChanged || preview.items.some(pathConflict)) return
     setBusy('import')
     setMessage('')
-    const mappings = preview.paths.flatMap((path) => {
-      const to = paths[pathKey(path)]?.trim()
-      return to ? [{ from: path.path, to }] : []
-    })
-    const chosen = Object.entries(conflicts).flatMap(([key, choice]) => {
-      const [category, sourceId] = key.split(':')
-      const parsed = ConfigTransferCategory.safeParse(category)
-      return parsed.success && sourceId ? [{ category: parsed.data, sourceId, choice }] : []
-    })
+    const chosen = preview.items.flatMap((item) => item.action === 'conflict'
+      ? [{ category: item.category, sourceId: item.sourceId, choice: conflicts[itemKey(item)] ?? 'keep' }]
+      : [])
     const completions = preview.items.flatMap((item) => {
       const prompt = prompts[itemKey(item)]?.trim()
       return item.needsPrompt && prompt ? [{ sourceId: item.sourceId, prompt }] : []
     })
-    const imported = await importConfigTransfer({ token: preview.token, conflicts: chosen, pathMappings: mappings, completions })
+    const imported = await importConfigTransfer({ token: preview.token, conflicts: chosen, pathMappings: reviewedPaths, completions })
     setBusy(null)
     if (!imported) return
     setResult(imported)
     setPreview(null)
+    setText('')
     setConflicts({})
     setPaths({})
+    setReviewedPaths([])
     setPrompts({})
   }
 
   // A new command with no prompt typed here is skipped, so it is not counted as an addition.
-  const willSkip = (item: ConfigTransferPreviewItem) => skipsForPrompt(item, prompts[itemKey(item)])
+  const willSkip = (item: ConfigTransferPreviewItem) => Boolean(item.skipReason) || skipsForPrompt(item, prompts[itemKey(item)])
   const counts = preview ? previewCounts(preview.items, (item) => prompts[itemKey(item)]) : null
 
   return (
@@ -222,11 +264,11 @@ export function ConfigTransferSettings() {
                             spellCheck={false}
                             onChange={(event) => setPrompts((current) => ({ ...current, [key]: event.target.value }))}
                           />
-                          {skip && <span className="settings-row-description warning">{t('ConfigTransfer.commandPromptSkip')}</span>}
+                          {skipsForPrompt(item, prompts[key]) && <span className="settings-row-description warning">{t('ConfigTransfer.commandPromptSkip')}</span>}
                         </label>
                       )}
                     </div>
-                    {item.action === 'conflict' && (
+                    {item.action === 'conflict' && !item.skipReason && !pathConflict(item) && (
                       <div className="config-transfer-conflict">
                         <label className="mcp-agent">
                           <input type="radio" checked={(conflicts[key] ?? 'keep') === 'keep'} onChange={() => setConflicts((current) => ({ ...current, [key]: 'keep' }))} />
@@ -246,23 +288,24 @@ export function ConfigTransferSettings() {
               <div className="config-transfer-paths">
                 <p className="settings-note">{t('ConfigTransfer.pathsTitle')}</p>
                 {preview.paths.map((path) => {
-                  const key = pathKey(path)
+                  const key = `${path.category}:${path.sourceId}:${path.path}`
                   return (
                     <div key={key} className="config-transfer-path">
                       <div className="settings-row-text">
                         <span className="settings-row-label mono">{path.path}</span>{' '}
-                        <span className="settings-row-description">{t(CATEGORY_LABEL[path.category])} · {path.ownerName} · {path.exists ? t('ConfigTransfer.pathExists') : t('ConfigTransfer.pathMissing')}</span>
+                        <span className="settings-row-description">{t(CATEGORY_LABEL[path.category])} · {path.ownerName} · {path.known ? t('ConfigTransfer.pathKnown') : t('ConfigTransfer.pathUnknown')}</span>
                         {path.blankEffect && <span className="settings-row-description warning"> · {path.blankEffect}</span>}
                       </div>
                       <div className="settings-inline-actions">
                         <input
                           className="input mono"
-                          value={paths[key] ?? ''}
+                          value={Object.hasOwn(paths, path.path) ? paths[path.path] : ''}
                           placeholder={t('ConfigTransfer.pathPlaceholder')}
-                          onChange={(event) => setPaths((current) => ({ ...current, [key]: event.target.value }))}
+                          onChange={(event) => setPaths((current) => ({ ...current, [path.path]: event.target.value }))}
+                          disabled={busy !== null}
                           spellCheck={false}
                         />
-                        <button type="button" className="button" onClick={() => void pickFolder(path.path, t('ConfigTransfer.pathsTitle')).then((picked) => { if (picked) setPaths((current) => ({ ...current, [key]: picked })) })}>
+                        <button type="button" className="button" disabled={busy !== null} onClick={() => void pick(path)}>
                           {t('ConfigTransfer.chooseFolder')}
                         </button>
                       </div>
@@ -271,8 +314,12 @@ export function ConfigTransferSettings() {
                 })}
               </div>
             )}
+            {pathsChanged && <p className="settings-note">{t('ConfigTransfer.refreshPathHint')}</p>}
             <div className="settings-inline-actions">
-              <button type="button" className="button primary" disabled={busy !== null} onClick={() => void confirm()}>
+              <button type="button" className="button" disabled={busy !== null} onClick={() => void refresh()}>
+                {t('ConfigTransfer.refreshPreview')}
+              </button>
+              <button type="button" className="button primary" disabled={busy !== null || pathsChanged || preview.items.some(pathConflict)} onClick={() => void confirm()}>
                 {busy === 'import' ? t('ConfigTransfer.importing') : t('ConfigTransfer.confirmImport')}
               </button>
               <button type="button" className="button ghost" disabled={busy !== null} onClick={cancel}>{t('ConfigTransfer.cancel')}</button>

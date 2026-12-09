@@ -31,4 +31,10 @@ describe('config transfer preview counts', () => {
     expect(skipsForPrompt(entry, undefined)).toBe(false)
     expect(previewCounts([entry], () => undefined)).toEqual({ create: 1, update: 0, conflict: 0, skip: 0 })
   })
+
+  it('counts an unmapped command as skipped even when a prompt was entered for it earlier', () => {
+    const unmapped = item({ needsPrompt: false, skipReason: 'path-missing' })
+    const incomplete = item({ category: 'modelProviders', action: 'conflict', needsPrompt: false, skipReason: 'needs-completion' })
+    expect(previewCounts([unmapped, incomplete], () => 'An earlier prompt')).toEqual({ create: 0, update: 0, conflict: 0, skip: 2 })
+  })
 })

@@ -64,6 +64,7 @@ import {
   type ConfigTransferCategory,
   type ConfigTransferImportRequest,
   type ConfigTransferImportResult,
+  type ConfigTransferPathMapping,
   type ConfigTransferPreview
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
@@ -1925,8 +1926,8 @@ export function exportConfigTransfer(categories?: ConfigTransferCategory[]): Pro
   return perform((rpc) => rpc.call('config.export', categories ? { categories } : {}))
 }
 
-export function previewConfigTransfer(content: string): Promise<ConfigTransferPreview | null> {
-  return perform((rpc) => rpc.call('config.previewImport', { content }))
+export function previewConfigTransfer(content: string, pathMappings?: ConfigTransferPathMapping[]): Promise<ConfigTransferPreview | null> {
+  return perform((rpc) => rpc.call('config.previewImport', pathMappings?.length ? { content, pathMappings } : { content }))
 }
 
 export function importConfigTransfer(params: ConfigTransferImportRequest): Promise<ConfigTransferImportResult | null> {

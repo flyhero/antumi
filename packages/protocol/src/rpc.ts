@@ -2,7 +2,7 @@ import { WechatRemoteNotification, WechatRemoteStatus } from './wechat-remote'
 import { DanmakuCorpusInfo, DanmakuCorpusParams, DanmakuGenerateParams, DanmakuGenerateResult, DanmakuStatus, DanmakuStatusParams, DanmakuTone } from './danmaku'
 import { AgentProxySettings, AgentProxyStatus, AgentProxyTestResult } from './agent-proxy'
 import { ProviderImportPreview, ProviderImportResult } from './provider-import'
-import { ConfigTransferBundle, ConfigTransferCategory, ConfigTransferImportRequest, ConfigTransferImportResult, ConfigTransferPreview } from './config-transfer'
+import { ConfigTransferBundle, ConfigTransferCategory, ConfigTransferImportRequest, ConfigTransferImportResult, ConfigTransferPreview, ConfigTransferPreviewRequest } from './config-transfer'
 import { z } from 'zod'
 import { AutoInvestigationConfig, AutoInvestigationInfo, AutoInvestigationPage, AutoInvestigationRun, SourceFixInfo } from './source'
 import { SourceCommentOptions, SourceCommentPage, SourceDeliveryInfo, SourceUpdateTarget, SourceUpdateSummary, SourceUpdates } from './source-comments'
@@ -548,8 +548,10 @@ export const rpcMethods = {
   // Settings carried between two homes: what is exported, what an import would change, and the
   // import itself. Credentials never travel; they are kept where they are or filled in again.
   'config.export': { params: z.object({ categories: z.array(ConfigTransferCategory).min(1).max(6).optional() }), result: ConfigTransferBundle },
-  // content: the file as the user picked it. Parsing never runs an MCP command, opens a URL or writes.
-  'config.previewImport': { params: z.object({ content: z.string().min(2).max(2 * 1024 * 1024) }), result: ConfigTransferPreview },
+  // content: the file as the user picked it. pathMappings: folders chosen here, so the actions shown
+  // account for where each project will live. Parsing never looks a path up, runs an MCP command,
+  // opens a URL or writes.
+  'config.previewImport': { params: ConfigTransferPreviewRequest, result: ConfigTransferPreview },
   // conflicts: keep the target's own entry or overwrite it; pathMappings: a folder here for one there.
   'config.import': { params: ConfigTransferImportRequest, result: ConfigTransferImportResult },
   'accounts.list': { params: z.object({}), result: AgentAccounts },

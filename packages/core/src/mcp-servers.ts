@@ -194,18 +194,41 @@ export class McpServerStore {
         throw new Rejection('mcp-relative-cwd', '工作目录要写绝对路径')
       }
       const now = Date.now()
+      const agents = [...new Set(input.agents)]
+      const unchanged = sameDestination && previous !== null &&
+        agents.length === previous.agents.length && agents.every((agent) => previous.agents.includes(agent)) &&
+        (transport.type === 'stdio'
+          ? previous.transport.type === 'stdio' && sameArgs(previous.transport.envKeys, transport.envKeys)
+          : previous.transport.type === 'http' && sameArgs(previous.transport.headerKeys, transport.headerKeys))
       const server: McpServer = {
         // Unchanged, it stays as this home left it (on or off); changed, new or incomplete, it waits disabled.
-        name: input.name, enabled: input.incomplete !== true && sameDestination && previous?.enabled === true && missing.length === 0, agents: [...new Set(input.agents)], transport,
+        name: input.name, enabled: unchanged && previous?.enabled === true && missing.length === 0, agents, transport,
         createdAt: previous?.createdAt ?? now, updatedAt: now
       }
-      if (Object.keys(secrets).length > 0) {
-        await this.credentials.set(PROVIDER, server.name, { kind: 'mcp', payload: secrets, account: null, updatedAt: now })
-      } else if (this.credentials.get(PROVIDER, server.name)) {
-        await this.credentials.delete(PROVIDER, server.name)
+      // The settings file and the credential file cannot be committed together. The settings write
+      // is atomic and goes last; if it fails, put the credentials back so the old entry keeps the
+      // secrets it was saved with instead of pointing at another destination's values.
+      const before = this.credentials.get(PROVIDER, server.name)
+      const credentialsChanged = JSON.stringify(before?.payload ?? {}) !== JSON.stringify(secrets)
+      if (credentialsChanged) {
+        if (Object.keys(secrets).length > 0) await this.credentials.set(PROVIDER, server.name, { kind: 'mcp', payload: secrets, account: null, updatedAt: now })
+        else await this.credentials.delete(PROVIDER, server.name)
       }
       const servers = previous ? this.servers.map((each) => each.name === previous.name ? server : each) : [...this.servers, server]
-      await this.write(servers)
+      try {
+        await writePrivateJson(this.file, { version: 1, servers })
+      } catch (error) {
+        try {
+          if (credentialsChanged && before) await this.credentials.set(PROVIDER, server.name, before)
+          else if (credentialsChanged) await this.credentials.delete(PROVIDER, server.name)
+        } catch {
+          console.error('[antumi-core] could not restore MCP credentials after a failed import')
+          throw new Rejection('mcp-import-credential-restore-failed')
+        }
+        throw error
+      }
+      this.servers = servers
+      this.changed(servers)
       return { server, missing }
     })
   }

@@ -3,15 +3,16 @@ import { AgentKind } from './agent'
 import { AgentProfileFields } from './agent-profile'
 import { ChatCommandFields } from './chat-commands'
 import { DEFAULT_DISCUSSION_ROUNDS, DiscussionFormat, DiscussionMemberFields, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_ROUNDS, MIN_DISCUSSION_MEMBERS } from './discussion'
-import { McpServerName, McpTransport } from './mcp'
-import { AnthropicEndpoint, GeminiEndpoint, ModelProviderPreset, NewApiThreshold, OpenAiEndpoint, PROVIDER_HEADER_LIMIT, ProviderModel, ProviderSmallJobs, providerHeaderProblem } from './model-provider'
+import { McpEnvKey, McpServerName } from './mcp'
+import { AnthropicEndpoint, GeminiEndpoint, ModelProviderPreset, NewApiThreshold, OpenAiEndpoint, PROVIDER_HEADER_LIMIT, ProviderModel, ProviderSmallJobs } from './model-provider'
 import { ModelProviderId } from './model-provider-id'
 import { MAX_SQUAD_MEMBERS, MIN_SQUAD_MEMBERS, SquadMember } from './squad'
 
 // A file the user carries between two Antumi homes. It holds structured settings only: credentials
 // stay on the machine they were entered on, and are re-entered where they are missing. Free text
-// (descriptions, instructions, roles, requirements and chat command prompts) is deliberately absent:
-// its safety cannot be judged structurally, so the default format never carries it.
+// (descriptions, instructions, roles, requirements, chat command prompts, model labels, request
+// header names and server addresses) is deliberately absent: its safety cannot be judged
+// structurally, so the default format never carries it.
 export const CONFIG_TRANSFER_SCHEMA_VERSION = 1
 export const CONFIG_TRANSFER_KIND = 'antumi-config'
 export const CONFIG_TRANSFER_MAX_BYTES = 2 * 1024 * 1024
@@ -21,7 +22,7 @@ export const CONFIG_TRANSFER_LIMIT = 500
 // command is scoped by its project, so the same name in another project is another entry.
 export const configTransferNameKey = (name: string) => name.trim().toLowerCase()
 export const configTransferCommandKey = (name: string, projectPath: string | null) =>
-  `${configTransferNameKey(name)}\u0000${projectPath ?? ''}`
+  `${name.toLowerCase()}\u0000${projectPath ?? ''}`
 
 export const CONFIG_TRANSFER_CATEGORIES = ['agents', 'squads', 'discussionPresets', 'chatCommands', 'modelProviders', 'mcpServers'] as const
 export const ConfigTransferCategory = z.enum(CONFIG_TRANSFER_CATEGORIES)
@@ -89,15 +90,13 @@ export type ConfigTransferChatCommandFields = z.infer<typeof ConfigTransferChatC
 export const ConfigTransferChatCommand = z.object({ sourceId: z.string().uuid(), fields: ConfigTransferChatCommandFields })
 export type ConfigTransferChatCommand = z.infer<typeof ConfigTransferChatCommand>
 
-// Header names a provider needs, never their values: an opaque value may hold a credential, so the
-// receiving home fills it in itself.
-export const ConfigTransferHeaderKey = z.string().max(100).refine((name) => providerHeaderProblem(name, '') === null)
-export const ConfigTransferHeaderKeys = z.array(ConfigTransferHeaderKey).max(PROVIDER_HEADER_LIMIT)
-
-// Endpoints resolved as the provider shows them, never its key. Endpoint environment values travel
-// only where they are the tuning values those keys name; an opaque one stays here. A custom
-// provider's address loses its path, which cannot be verified safe, so needsCompletion asks the
-// target to fill the address in again.
+// A provider's own headers are arbitrary names, so their text is free text too: only how many there
+// are travels. The receiving home keeps the values and names it already holds and asks the user to
+// add the rest in the provider's edit form.
+// Endpoints resolved as the provider shows them, never its key. A custom provider's address is
+// opaque free text (its host included), so it never travels: needsCompletion asks the target to add
+// it back before the provider can be used. A preset provider's address and models come from this
+// app's own table, never from the file.
 export const ConfigTransferModelProvider = z.object({
   sourceId: ModelProviderId,
   name: z.string().trim().min(1).max(60),
@@ -110,31 +109,44 @@ export const ConfigTransferModelProvider = z.object({
   smallModel: z.string(),
   agents: z.array(AgentKind),
   modelsFromPreset: z.boolean().optional(),
-  headerKeys: ConfigTransferHeaderKeys.default([]),
+  headerCount: z.number().int().min(0).max(PROVIDER_HEADER_LIMIT).default(0),
   smallJobs: ProviderSmallJobs.optional(),
   newApiThreshold: NewApiThreshold.optional(),
   needsCompletion: z.boolean().default(false)
-}).superRefine((provider, ctx) => {
-  const names = provider.headerKeys.map((name) => name.toLowerCase())
-  if (new Set(names).size !== names.length) ctx.addIssue({ code: 'custom', path: ['headerKeys'], message: 'header names must be unique', params: { reason: 'model-provider-header-duplicate' } })
 })
 export type ConfigTransferModelProvider = z.infer<typeof ConfigTransferModelProvider>
 
 // Only which keys a server is given, never their values. A command, argument, URL or folder that
-// looks like it carries a credential keeps the whole server out of the file. Positional arguments
-// and an address's path are opaque, so they never travel: needsCompletion says the target must add
-// them back before the server can run.
+// looks like it carries a credential keeps the whole server out of the file. An address, a header
+// name and positional arguments are opaque, so they never travel: needsCompletion says the target
+// must add them back before the server can run. A server is kept disabled until the user has.
+export const ConfigTransferMcpTransport = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('stdio'),
+    command: z.string().min(1).max(4096),
+    args: z.array(z.string().max(4096)).max(64).default([]),
+    cwd: z.string().max(4096).nullable(),
+    envKeys: z.array(McpEnvKey).max(64)
+  }),
+  z.object({
+    type: z.literal('http'),
+    url: z.string().max(2048).nullable().default(null),
+    headerCount: z.number().int().min(0).max(64).default(0)
+  })
+])
+export type ConfigTransferMcpTransport = z.infer<typeof ConfigTransferMcpTransport>
+
 export const ConfigTransferMcpServer = z.object({
   sourceId: McpServerName,
   name: McpServerName,
   enabled: z.boolean(),
   agents: z.array(AgentKind),
-  transport: McpTransport,
+  transport: ConfigTransferMcpTransport,
   needsCompletion: z.boolean().default(false)
 })
 export type ConfigTransferMcpServer = z.infer<typeof ConfigTransferMcpServer>
 
-export const CONFIG_TRANSFER_NOTE_CODES = ['credential-missing', 'credential-preserved', 'dependency-missing', 'detail', 'needs-completion', 'path-missing', 'secret-excluded', 'transport-disabled', 'unsupported', 'conflict'] as const
+export const CONFIG_TRANSFER_NOTE_CODES = ['credential-missing', 'credential-preserved', 'dependency-missing', 'detail', 'needs-completion', 'path-missing', 'secret-excluded', 'transport-disabled', 'unsupported', 'conflict', 'path-conflict'] as const
 export const ConfigTransferNote = z.object({
   code: z.enum(CONFIG_TRANSFER_NOTE_CODES),
   message: z.string().min(1).max(500)
@@ -198,19 +210,22 @@ export const ConfigTransferPreviewItem = z.object({
   // A chat command new to this home can be created only with a prompt the user types here: the file
   // never carries one. Until it is filled in, the entry is skipped.
   needsPrompt: z.boolean().default(false),
+  skipReason: z.enum(['path-missing', 'needs-completion']).optional(),
   notes: z.array(ConfigTransferNote).default([])
 })
 export type ConfigTransferPreviewItem = z.infer<typeof ConfigTransferPreviewItem>
 
 // A folder the file names that this machine may not have: a project a saved agent works in, a chat
-// command's project, an MCP server's working directory.
+// command's project, an MCP server's working directory. Nothing here is looked up on disk: the file
+// is untrusted, and a path it names could lead anywhere through a share, a device or a reparse
+// point. `known` only says this home already has the exact same path saved.
 export const ConfigTransferPath = z.object({
   path: z.string().min(1).max(4096),
   kind: z.enum(['project', 'working-directory']),
   category: ConfigTransferCategory,
   sourceId: z.string().min(1).max(200),
   ownerName: z.string().max(200),
-  exists: z.boolean(),
+  known: z.boolean().default(false),
   // What leaving the field empty does, said before the user confirms.
   blankEffect: z.string().max(300).optional()
 })
@@ -235,7 +250,13 @@ export const ConfigTransferConflictResolution = z.object({
 })
 export type ConfigTransferConflictResolution = z.infer<typeof ConfigTransferConflictResolution>
 
-export const ConfigTransferPathMapping = z.object({ from: z.string().min(1).max(4096), to: z.string().trim().min(1).max(4096) })
+// A target folder the user picked on this computer. A share or device path is refused before it is
+// looked up: only a path this home can treat as its own is accepted.
+export const unsafeConfigTransferPath = (text: string): boolean => /^[\\/]{2}/.test(text) || text.includes('\0')
+export const ConfigTransferPathMapping = z.object({
+  from: z.string().min(1).max(4096),
+  to: z.string().trim().min(1).max(4096).refine((path) => !unsafeConfigTransferPath(path), { message: 'choose a local folder' })
+})
 export type ConfigTransferPathMapping = z.infer<typeof ConfigTransferPathMapping>
 
 // A prompt the user types on this computer for a chat command the file brought without one. It is
@@ -245,6 +266,14 @@ export const ConfigTransferCommandPrompt = z.object({
   prompt: z.string().trim().min(1).max(20_000)
 })
 export type ConfigTransferCommandPrompt = z.infer<typeof ConfigTransferCommandPrompt>
+
+export const ConfigTransferPreviewRequest = z.object({
+  content: z.string().min(2).max(2 * 1024 * 1024),
+  // The target folders picked so far, so the preview says what would be added, updated or in
+  // conflict once they are mapped.
+  pathMappings: z.array(ConfigTransferPathMapping).max(2000).default([])
+})
+export type ConfigTransferPreviewRequest = z.infer<typeof ConfigTransferPreviewRequest>
 
 export const ConfigTransferImportRequest = z.object({
   token: z.string().min(1).max(100),

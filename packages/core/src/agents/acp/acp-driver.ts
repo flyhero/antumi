@@ -13,7 +13,7 @@ import { withoutCost } from '../../model-metering'
 import semver from 'semver'
 import { ACP_LITERAL_PROMPT, commandStartMode, type AcpDialect, type AcpSteer, type AcpTodos } from './acp-dialect'
 import { PLAN_RUN, PLAN_SAVED, planContinue } from '../../plan-replies'
-import { createRequestDraft, finalizeRequestDraft, recordVisibleText, separateOutputTokens, type RequestDraft } from '../../turn-requests'
+import { createRequestDraft, finalizeRequestDraft, recordVisibleText, separateOutputTokens, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { AcpConfig, AcpConfigs, AcpOptionValue, valuesOf } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
@@ -296,6 +296,12 @@ export class AcpDriver implements ChatDriver {
   private inProcessBypass(): boolean {
     return this.allowProcessBypass() && this.options.preferred?.permissionMode === 'bypass'
   }
+  private allowProcessAuto(): boolean {
+    return Boolean(this.dialect.processAuto && !this.options.planOnly && !this.options.readOnly && !this.options.lockdown)
+  }
+  private inProcessAuto(): boolean {
+    return this.allowProcessAuto() && this.options.preferred?.permissionMode === 'auto'
+  }
   private toolName(update: Pick<z.infer<typeof Update>, 'kind' | 'rawInput' | 'name' | 'title' | 'toolCallId'>, old: string | undefined): string {
     return this.dialect.toolName?.(update.rawInput, update.name, update.title, update.toolCallId, { previous: old, kind: update.kind }) ?? (update.kind === 'execute' ? 'commandExecution' : update.kind === 'edit' ? 'fileChange' : old ?? update.kind ?? 'tool')
   }
@@ -531,7 +537,8 @@ export class AcpDriver implements ChatDriver {
     return id === undefined ? { pending: false, error: null } : { pending: this.requests.has(keyOf(id)), error: this.optionErrors.get(keyOf(id)) ?? null }
   }
 
-  private change(option: ChatOption, value: string, id: string): unknown {
+  // initial: setting up a start, where a process-flag mode may still need its session out of plan.
+  private change(option: ChatOption, value: string, id: string, initial = false): unknown {
     if (option === 'permissionMode' && this.options.planOnly && value !== 'plan') throw new Rejection('plan-only', '此阶段只能规划')
     if (option === 'permissionMode' && !this.options.planOnly && this.options.readOnly && value !== this.readOnlyPermissionMode()) throw new Rejection('plan-only', '只读成员不能换模式')
     if (option === 'permissionMode' && this.dialect.modeCommand) {
@@ -539,8 +546,11 @@ export class AcpDriver implements ChatDriver {
       if (!mode) throw new Rejection('chat-option-invalid', `${this.name} 不支持 ${value}`)
       return this.modePrompt(id, mode)
     }
-    if (option === 'permissionMode' && this.dialect.processBypass && (this.inProcessBypass() || value === 'bypass')) {
+    if (!initial && option === 'permissionMode' && this.dialect.processBypass && (this.inProcessBypass() || value === 'bypass')) {
       throw new Rejection('chat-option-invalid', `${this.name} 切换全部放行模式需要重启会话进程`)
+    }
+    if (!initial && option === 'permissionMode' && this.dialect.processAuto && (this.inProcessAuto() || value === 'auto')) {
+      throw new Rejection('chat-option-invalid', `${this.name} 切换自动审核模式需要重启会话进程`)
     }
     if (option === 'effort') return this.changeEffort(value, id)
     const category = option === 'permissionMode' ? 'mode' : 'model'
@@ -730,27 +740,23 @@ export class AcpDriver implements ChatDriver {
     this.closeTurnRequest()
     const segment = turn.requests.slice(turn.segmentStartIndex)
     turn.segmentStartIndex = turn.requests.length
+    const resolveOutput = (outputTokens: number | null | undefined, thoughtTokens: number | null | undefined, req: RequestDraft) =>
+      this.dialect.outputIncludesThought
+        ? visibleOutputTokens({ totalOutput: outputTokens, thinkingTokens: thoughtTokens, hadThinking: req.hadThinking, hadToolCall: req.hadToolCall })
+        : separateOutputTokens({ replyOutput: outputTokens, thoughtTokens, hadThinking: req.hadThinking, hadToolCall: req.hadToolCall })
     if (segment.length === 1) {
       const req = segment[0]
       const tokens = this.responseTokens(rawResult)
       if (req) {
-        req.outputTokens = separateOutputTokens({
-          replyOutput: tokens?.outputTokens,
-          thoughtTokens: tokens?.thoughtTokens,
-          hadThinking: req.hadThinking,
-          hadToolCall: req.hadToolCall
-        })
+        req.reportedOutputTokens = tokens?.outputTokens
+        req.outputTokens = resolveOutput(tokens?.outputTokens, tokens?.thoughtTokens, req)
       }
     } else if (segment.length > 1) {
       const req = segment.at(-1)
       const last = this.dialect.lastRequestTokens?.(rawResult)
       if (req && last) {
-        req.outputTokens = separateOutputTokens({
-          replyOutput: last.outputTokens,
-          thoughtTokens: last.thoughtTokens,
-          hadThinking: req.hadThinking,
-          hadToolCall: req.hadToolCall
-        })
+        req.reportedOutputTokens = last.outputTokens
+        req.outputTokens = resolveOutput(last.outputTokens, last.thoughtTokens, req)
       }
     }
   }
@@ -1145,9 +1151,15 @@ export class AcpDriver implements ChatDriver {
     while (this.initialChoices.length) {
       const choice = this.initialChoices.shift()
       if (!choice) return
-      const { option, value } = choice
-      // Process-level bypass is already enabled by a CLI flag, not session/set_config_option.
-      if (option === 'permissionMode' && value === 'bypass' && this.inProcessBypass()) continue
+      const { option } = choice
+      let { value } = choice
+      // Process-level modes are enabled by a CLI flag, not session/set_config_option. A resumed
+      // session keeps its mode, so one left planning or read-only goes back to ask to act.
+      if (option === 'permissionMode' && ((value === 'bypass' && this.inProcessBypass()) || (value === 'auto' && this.inProcessAuto()))) {
+        const current = this.antumiMode(this.current('permissionMode') ?? '')
+        if (current !== 'plan' && current !== this.readOnlyPermissionMode()) continue
+        value = 'ask'
+      }
       // Dialects with asyncLoadModels publish their model catalog in a follow-up config_option_update
       // right after session/load; wait for it instead of dropping saved model/effort choices.
       if (this.dialect.asyncLoadModels && this.options.resume && (option === 'model' || option === 'effort') && !this.options.providerModels && !this.config.some((entry) => entry.category === 'model')) {
@@ -1158,7 +1170,7 @@ export class AcpDriver implements ChatDriver {
       if ((option !== 'permissionMode' || this.hasMode(value)) && this.current(option) === (option === 'permissionMode' ? this.nativeMode(value) : value)) continue
       try {
         const requestId = this.id(`initial-${option}`)
-        this.initial.set(keyOf(requestId), this.change(option, value, requestId))
+        this.initial.set(keyOf(requestId), this.change(option, value, requestId, true))
         return
       } catch (error) {
         // On a provider, any other model would be the agent's own account's.
@@ -1286,10 +1298,11 @@ export class AcpDriver implements ChatDriver {
     const effort = this.config.find((entry) => entry.category === 'thought_level')
     const readOnlyMode = this.readOnlyPermissionMode()
     const mappedModes = mode ? valuesOf(mode).flatMap((entry) => { const mapped = this.antumiMode(entry.value); return mapped && (!this.options.planOnly || mapped === 'plan') && (this.options.planOnly || !this.options.readOnly || mapped === readOnlyMode) ? [mapped] : [] }) : []
-    const permissionModes = this.allowProcessBypass() && !mappedModes.includes('bypass') ? [...mappedModes, 'bypass'] : mappedModes
+    const withAuto = this.allowProcessAuto() && !mappedModes.includes('auto') ? [...mappedModes, 'auto'] : mappedModes
+    const permissionModes = this.allowProcessBypass() && !withAuto.includes('bypass') ? [...withAuto, 'bypass'] : withAuto
     const commanded = Boolean(this.dialect.modeCommand)
     this.state.set({
-      permissionMode: commanded ? this.held : this.inProcessBypass() ? 'bypass' : (mode ? this.antumiMode(mode.currentValue) : null),
+      permissionMode: commanded ? this.held : this.inProcessBypass() ? 'bypass' : this.inProcessAuto() ? 'auto' : (mode ? this.antumiMode(mode.currentValue) : null),
       permissionModes: commanded ? this.commandModes() : permissionModes,
       model: model?.currentValue ?? null,
       models: model ? this.offered(valuesOf(model)).map((entry) => {
@@ -1736,7 +1749,7 @@ export class AcpDriver implements ChatDriver {
     const cacheRead = tokens.cachedReadTokens ?? null
     const cacheWrite = tokens.cachedWriteTokens ?? null
     const input = tokens.inputTokens + (this.dialect.inputIncludesCache ? 0 : (cacheRead ?? 0) + (cacheWrite ?? 0))
-    const output = tokens.outputTokens + (tokens.thoughtTokens ?? 0)
+    const output = tokens.outputTokens + (this.dialect.outputIncludesThought ? 0 : (tokens.thoughtTokens ?? 0))
     const model = this.config.find((entry) => entry.category === 'model')?.currentValue ?? null
     return {
       usage: { input, output },

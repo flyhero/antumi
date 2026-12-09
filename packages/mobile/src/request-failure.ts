@@ -14,6 +14,12 @@ export function requestFailure(error: unknown): string {
       case 'agent-quota-exhausted': return t('delegationQuotaExhausted')
       case 'worktree-not-git': return t('delegationNeedsGit')
       case 'delegation-worktree-unavailable': return t('delegationWorktreeUnavailable')
+      case 'previous-running':
+      case 'schedule-busy': return t('routineAlreadyRunning')
+      case 'previous-awaiting': return t('routineStillAwaiting')
+      case 'chat-busy': return t('chatBusy')
+      case 'profile-archived': return t('agentArchived')
+      case 'routine-not-found': return t('routineUnavailable')
       case 'task-conversation':
       case 'task-chat-needs-resume':
       case 'no-chat': return t('taskChatOpenFromTask')

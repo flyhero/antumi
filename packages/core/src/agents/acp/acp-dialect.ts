@@ -65,6 +65,9 @@ export interface AcpDialect {
   // Bypass is controlled by a process launch flag rather than session/set_config_option, so
   // entering or leaving bypass requires restarting the process (and resuming the session).
   readonly processBypass?: boolean
+  // Auto (for example Cursor CLI --auto-review) is likewise a process launch flag, not a session
+  // mode: entering or leaving it requires restarting the process.
+  readonly processAuto?: boolean
   // Its session offers none of Antumi's modes: an extension of Antumi's loaded into it holds them
   // all (the values of modes are what it calls them), refusing what the mode forbids, and switches
   // on this command, which it answers without the model. The process starts in commandStartMode's.
@@ -93,6 +96,8 @@ export interface AcpDialect {
   modeUpdate?(text: string): string | null
   // Some providers include cache reads in inputTokens rather than reporting them separately.
   readonly inputIncludesCache?: boolean
+  // Some providers include thought tokens in outputTokens rather than reporting them separately.
+  readonly outputIncludesThought?: boolean
   // Extensions Antumi asks for in initialize (clientCapabilities._meta).
   readonly clientMeta?: Record<string, unknown>
   // A runtime extension that must be present before a session is opened.

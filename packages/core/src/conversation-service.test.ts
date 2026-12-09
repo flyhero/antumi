@@ -39,7 +39,7 @@ import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import type { Conversation, ModelProviderInput } from '@antumi/protocol'
-import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, parseProcessOwner, PROCESS_OWNER_ENV } from '@antumi/protocol'
+import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
 import { codex } from './agents/codex/codex-adapter'
@@ -344,6 +344,26 @@ describe('ConversationService', () => {
       lock.exec('COMMIT')
       await vi.waitFor(() => expect(onDisk()).toBe(end), { timeout: 2500 })
     } finally { lock.close() }
+  })
+
+  it('reads chat history under a SQLite write lock and still saves later context updates', async () => {
+    const conversation = await service.create('claude', [])
+    const sessionId = conversation.sessionId!
+    daemon.emit(sessionId, { type: 'assistant', message: { id: 'context', model: 'claude-sonnet-5', content: [], usage: { input_tokens: 100 } } })
+    const stage = service.stages(conversation.id).at(-1)!
+    await withLimits(async (limits) => {
+      const handlers = chatRpc(limits)
+      const lock = new DatabaseSync(path.join(root, 'antumi.db'))
+      try {
+        lock.exec('BEGIN IMMEDIATE')
+        const page = await handlers['conversations.watchChat']({ id: conversation.id }, connection)
+        expect(page.items.some((item) => item.kind === 'state')).toBe(true)
+        expect(service.stageChatItems(conversation.id, stage.id).some((item) => item.kind === 'state')).toBe(true)
+        lock.exec('COMMIT')
+      } finally { lock.close() }
+    })
+    daemon.emit(sessionId, { type: 'assistant', message: { id: 'next-context', model: 'claude-sonnet-5', content: [], usage: { input_tokens: 200 } } })
+    expect(service.get(conversation.id).context).toMatchObject({ used: 200 })
   })
 
   it('publishes context changes to the list without waiting for activity to change', async () => {
@@ -875,6 +895,43 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toHaveLength(0)
   })
 
+  it('keeps a Codex thread in its original history directory after changing the setting and restarting core', async () => {
+    const native = path.join(root, 'native-codex')
+    const isolated = path.join(root, 'agent-homes', 'codex', 'account-default')
+    mkdirSync(path.join(native, 'sessions'), { recursive: true })
+    writeFileSync(path.join(native, 'config.toml'), `sqlite_home = ${JSON.stringify(native)}\n`)
+    vi.stubEnv('CODEX_HOME', native)
+    try {
+      const shared = await codexOpens(service.create('codex', []), 'shared-thread')
+      await service.stop(shared.id)
+      service.setIsolatedHistory({ codex: true })
+
+      const resumedShared = await codexOpens(service.continue(shared.id), 'shared-thread')
+      expect(daemon.spawns.at(-1)?.env?.CODEX_HOME).toBeUndefined()
+      expect(daemon.written(resumedShared.sessionId!)).toContainEqual(expect.objectContaining({ method: 'thread/resume' }))
+      await service.stop(shared.id)
+
+      const privateChat = await codexOpens(service.create('codex', []), 'isolated-thread')
+      expect(service.stages(privateChat.id).at(-1)?.isolatedHistory).toBe(true)
+      expect(daemon.spawns.at(-1)?.env).toMatchObject({ CODEX_HOME: isolated, CODEX_SQLITE_HOME: isolated })
+      expect(daemon.spawns.at(-1)?.args).toContain(`sqlite_home=${JSON.stringify(isolated)}`)
+      expect(existsSync(path.join(isolated, 'sessions'))).toBe(false)
+      await service.stop(privateChat.id)
+
+      service = serve()
+      const resumedPrivate = await codexOpens(service.continue(privateChat.id), 'isolated-thread')
+      expect(daemon.spawns.at(-1)?.env).toMatchObject({ CODEX_HOME: isolated, CODEX_SQLITE_HOME: isolated })
+      expect(daemon.written(resumedPrivate.sessionId!)).toContainEqual(expect.objectContaining({ method: 'thread/resume', params: expect.objectContaining({ threadId: 'isolated-thread' }) }))
+      await service.send(privateChat.id, 'first isolated message')
+      const first = service.chatPage(privateChat.id).items.find((item) => item.kind === 'user')!
+      daemon.emit(resumedPrivate.sessionId!, { method: 'turn/completed', params: { threadId: 'isolated-thread', turn: { id: 'turn-1', status: 'completed' } } })
+      await codexOpens(service.rewind(privateChat.id, first.stageId, first.id, 'edited isolated message'), 'edited-thread')
+      expect(daemon.spawns.at(-1)?.env).toMatchObject({ CODEX_HOME: isolated, CODEX_SQLITE_HOME: isolated })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('retires a missing daemon session before resuming the same conversation', async () => {
     const first = await service.create('claude', [])
     daemon.reply = () => {}
@@ -935,6 +992,45 @@ describe('ConversationService', () => {
       const desktop = await rpc['conversations.watchChat'](params, connection)
       expect(desktop.before).toBeNull()
       expect(ids(desktop.items)).toEqual(['old-oversized', 'old-tail', 'recent-a', 'recent-b', 'recent-tail'])
+    })
+  })
+
+  it('pages through a stage a limit cut short, from where it was cut', async () => {
+    await withLimits(async (limits) => {
+      const chat = await service.create('claude', [], false, { deferStart: true })
+      const state = ChatItem.parse({
+        id: 'state', stageId: '', revision: 0, at: 0, kind: 'state',
+        permissionMode: 'default', permissionModes: ['default'],
+        model: null, models: [], effort: null, context: null, todos: [], activity: null, queued: null
+      })
+      const importStage = (ids: string[]) => {
+        service.importStage(chat.id, 'claude', null, {
+          entries: [
+            { at: 0, item: state },
+            ...ids.map((id, at) => ({ at: at + 1, item: { id, stageId: '', revision: 0, at: at + 1, kind: 'assistant' as const, text: id, streaming: false } }))
+          ],
+          messages: []
+        })
+        return service.stages(chat.id).at(-1)!.id
+      }
+      const old = importStage(['o1', 'o2', 'o3'])
+      const latest = importStage(['l1', 'l2', 'l3', 'l4', 'l5'])
+      const rpc = chatRpc(limits)
+      const ids = (items: ChatItem[]) => items.filter((item) => item.kind !== 'state').map((item) => item.id)
+
+      const first = await rpc['conversations.watchChat']({ id: chat.id, limit: 2 }, connection)
+      expect(ids(first.items)).toEqual(['l4', 'l5'])
+      expect(first).toMatchObject({ truncated: true, resume: { stage: latest, item: 'l4' } })
+
+      // The rest of the stage cut short, then the stage before it.
+      const second = await rpc['conversations.chatItems']({ id: chat.id, before: latest, beforeItem: 'l4', limit: 5 }, connection)
+      expect(ids(second.items)).toEqual(['o3', 'l1', 'l2', 'l3'])
+      expect(second).toMatchObject({ before: null, truncated: true, resume: { stage: old, item: 'o3' } })
+
+      const last = await rpc['conversations.chatItems']({ id: chat.id, before: old, beforeItem: 'o3' }, connection)
+      expect(ids(last.items)).toEqual(['o1', 'o2'])
+      expect(last).toMatchObject({ before: null })
+      expect(last.resume).toBeUndefined()
     })
   })
 
@@ -4818,6 +4914,93 @@ describe('ConversationService', () => {
     expect(await service.unattendedStartMode('kiro', 'acceptEdits')).toBe('acceptEdits')
     expect(await service.unattendedStartMode('hermes', 'bypass')).toBe('auto')
     expect(await service.unattendedStartMode('claude', 'bypass')).toBe('bypass')
+  })
+
+  it('lists waiting squad, group chat and delegated members only when asked, without leaking non-waiting, archived, helper or locked ones', async () => {
+    service.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 20, codex: 20 } }, () => {})
+    service.setChannelTools({ mcp: () => ({ command: 'node', args: ['mcp.mjs'] }), tools: () => ['project_read'] })
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Agent', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const askApproval = (sessionId: string, requestId: string) => daemon.emit(sessionId, {
+      type: 'control_request', request_id: requestId,
+      request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'npm test' }, tool_use_id: `tool-${requestId}` }
+    })
+
+    const plain = await service.create('claude', [root])
+    const openChannel = await service.create('claude', [root], false, {
+      profile, channel: { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1', open: true }
+    })
+    const lockedChannel = await service.create('claude', [], undefined, {
+      profile, channel: { channelId: randomUUID(), platform: 'slack', asker: 'U2', place: 'C2' }
+    })
+    const helper = await service.create('claude', [], false, { helperOf: plain.id })
+    const delegateWaiting = await service.create('claude', [root], false, { profile, parentId: plain.id, callId: randomUUID() })
+    const delegateIdle = await service.create('claude', [root], false, { profile, parentId: plain.id, callId: randomUUID() })
+    const squadWaiting = await service.create('claude', [root], false, {}, null, randomUUID(), null, { runId: randomUUID(), readOnly: false })
+    const squadRunning = await service.create('claude', [root], false, {}, null, randomUUID(), null, { runId: randomUUID(), readOnly: false })
+    const squadArchived = await service.create('claude', [root], false, {}, null, randomUUID(), null, { runId: randomUUID(), readOnly: false })
+    const discussionIdle = await service.create('claude', [root], false, {}, null, randomUUID(), { id: randomUUID(), title: 'Idle member' })
+    const discussionAsking = await codexOpens(service.create('codex', [root], false, {}, null, randomUUID(), { id: randomUUID(), title: 'Asking member' }))
+
+    daemon.reply = () => {}
+    await service.send(squadRunning.id, 'keep working')
+    await service.send(squadWaiting.id, 'run checks')
+    await service.send(squadArchived.id, 'archived work')
+    await service.send(delegateWaiting.id, 'subtask')
+    await service.send(helper.id, 'help')
+    await service.send(lockedChannel.id, 'channel ask')
+    await service.send(discussionAsking.id, 'check release')
+    await settle()
+    // Keep lockedChannel genuinely awaiting (deferring auto-refusal) to prove locked chats never leak.
+    const deferLockedRefusal = vi.spyOn(service, 'respond').mockRejectedValueOnce(new Error('deferred'))
+    askApproval(lockedChannel.sessionId!, 'req-locked')
+    deferLockedRefusal.mockRestore()
+    askApproval(helper.sessionId!, 'req-helper')
+    askApproval(delegateWaiting.sessionId!, 'req-delegate')
+    askApproval(squadWaiting.sessionId!, 'req-squad')
+    askApproval(squadArchived.sessionId!, 'req-archived')
+    store.setArchived(squadArchived.id, true)
+    daemon.emit(discussionAsking.sessionId!, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } })
+    daemon.emit(discussionAsking.sessionId!, {
+      method: 'item/completed',
+      params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id: 'ask-1', text: 'Ship now?\n- Yes\n- No', delivery: 'async', questions: [{ title: 'Ship now?', options: ['Yes', 'No'] }] } }
+    })
+    daemon.emit(discussionAsking.sessionId!, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
+
+    expect(service.get(lockedChannel.id).chat?.turn).toBe('awaiting')
+    expect(service.get(helper.id).chat?.turn).toBe('awaiting')
+    expect(service.get(squadArchived.id).chat?.turn).toBe('awaiting')
+    expect(service.get(squadWaiting.id).chat?.turn).toBe('awaiting')
+    expect(service.get(delegateWaiting.id).chat?.turn).toBe('awaiting')
+    expect(service.get(discussionAsking.id).chat).toMatchObject({ turn: 'idle', request: { async: true } })
+
+    const ids = (items: Conversation[]) => items.map((each) => each.id).sort()
+    await withLimits(async (limits) => {
+      const rpc = chatRpc(limits)
+      expect((await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION }, connection)).features).toContain('waiting-members')
+
+      // Legacy callers omitting includeWaitingMembers see no squad or group chat members.
+      expect(ids(await rpc['conversations.list']({ includeTasks: true, includeDelegates: true }, connection)))
+        .toEqual([plain.id, openChannel.id, delegateWaiting.id, delegateIdle.id].sort())
+
+      // includeWaitingMembers with includeDelegates adds waiting squad and group chat members only,
+      // while skipping SQLite hydration for idle non-waiting members.
+      const readOptions = vi.spyOn(store, 'chatOptions')
+      const mobileSnapshot = await rpc['conversations.list']({ includeTasks: true, includeDelegates: true, includeWaitingMembers: true }, connection)
+      expect(ids(mobileSnapshot))
+        .toEqual([plain.id, openChannel.id, delegateWaiting.id, delegateIdle.id, squadWaiting.id, discussionAsking.id].sort())
+      expect(readOptions).not.toHaveBeenCalledWith(discussionIdle.id)
+      expect(readOptions).not.toHaveBeenCalledWith(squadRunning.id)
+      readOptions.mockRestore()
+
+      // Without includeDelegates, includeWaitingMembers also includes only waiting delegated members.
+      expect(ids(await rpc['conversations.list']({ includeTasks: true, includeWaitingMembers: true }, connection)))
+        .toEqual([plain.id, openChannel.id, delegateWaiting.id, squadWaiting.id, discussionAsking.id].sort())
+
+      // Once the approval is answered, the squad member drops out of the snapshot again.
+      await service.respond(squadWaiting.id, 'req-squad', { decision: 'allow' })
+      expect(ids(await rpc['conversations.list']({ includeTasks: true, includeDelegates: true, includeWaitingMembers: true }, connection)))
+        .toEqual([plain.id, openChannel.id, delegateWaiting.id, delegateIdle.id, discussionAsking.id].sort())
+    })
   })
 
 })

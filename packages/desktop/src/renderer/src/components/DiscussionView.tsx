@@ -154,7 +154,8 @@ function MemberFace({ member, letter }: { member: DiscussionMember | undefined; 
 // chair: what to call the chair here, author in a review; null for anyone else. A free chat's posts
 // are all answers, so only one to the user's @ says what it is.
 function PostHead({ post, member, chair, left, free = false }: { post: DiscussionPost; member: DiscussionMember | undefined; chair: string | null; left: boolean; free?: boolean }) {
-  const { model, effort } = post.modelSettings ?? { model: post.state === 'done' ? member?.model : null, effort: null }
+  const model = post.modelSettings?.model ?? member?.model
+  const effort = post.modelSettings?.effort ?? member?.effort
   const effortText = effort && effortLabel(effort)
   return (
     <div className="discussion-msg-head">

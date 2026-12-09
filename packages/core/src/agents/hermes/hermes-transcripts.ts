@@ -16,6 +16,11 @@ export const hermesStateDb = (env: NodeJS.ProcessEnv = process.env, home = os.ho
 // Hermes stores seconds since the epoch; Antumi's transcripts are milliseconds.
 const atMs = (value: unknown, fallback = 0): number => (number(value) ?? fallback / 1000) * 1000
 
+// A message the user took back — a withdrawal, an edit, a regenerate — stays on disk marked
+// active = 0 and compacted = 0; a message compression archived is marked active = 0 and compacted = 1.
+// Hermes shows neither in the live view, so an import reads the rows the user actually saw.
+const visible = (alias = '') => `(${alias}active = 1 OR ${alias}compacted = 1)`
+
 const SOURCE: Record<string, 'cli' | 'desktop'> = {
   desktop: 'desktop', local: 'desktop', acp: 'desktop',
   cli: 'cli', oneshot: 'cli', gateway: 'cli', cron: 'cli', kanban: 'cli'
@@ -25,7 +30,7 @@ function summaries(db: DatabaseSync, file: string): TranscriptSummary[] {
   const rows = db.prepare(`
     SELECT s.id, s.cwd, s.title, s.title_source, s.source, s.started_at, s.last_activity_at,
       (SELECT m.content FROM messages m
-        WHERE m.session_id = s.id AND m.role = 'user'
+        WHERE m.session_id = s.id AND m.role = 'user' AND ${visible('m.')}
           AND (m.display_kind IS NULL OR m.display_kind <> 'hidden')
         ORDER BY m.timestamp, m.id LIMIT 1) AS first_prompt
     FROM sessions s
@@ -65,7 +70,7 @@ async function readSession(db: DatabaseSync, id: string, attachments?: Attachmen
   const messages = db.prepare(`
     SELECT id, role, content, api_content, tool_call_id, tool_calls, tool_name, timestamp,
       reasoning, reasoning_content, display_kind, message_uid
-    FROM messages WHERE session_id = ? ORDER BY timestamp, id
+    FROM messages WHERE ${visible()} AND session_id = ? ORDER BY timestamp, id
   `).all(id)
   for (const row of messages) {
     if (string(row.display_kind) === 'hidden') continue

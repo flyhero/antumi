@@ -1,5 +1,5 @@
-import { CODEX_CHAT_COMMANDS, commandMatches, commandOf, parseQuotes, type ChatReference, type ChatCommand } from '@antumi/protocol'
-import { offeredCommand } from '../../agent-commands'
+import { CODEX_CHAT_COMMANDS, commandMatches, commandOf, type ChatReference, type ChatCommand } from '@antumi/protocol'
+import { offeredCommand, skillMentions } from '../../agent-commands'
 
 // The app server expands no slash command: Antumi offers the TUI's /compact and /review as the
 // methods behind them, and each skill as a message that carries it.
@@ -35,15 +35,9 @@ export function codexCommand(text: string, skills: readonly CodexSkill[]): Codex
 // Resolve complete slash words to enabled skills, in message order. Paths in references and text
 // copied from a quoted reply aren't instructions from the composer.
 export function codexMessageSkills(text: string, skills: readonly CodexSkill[], references: readonly ChatReference[]): CodexSkill[] {
-  if (!skills.length || !text.includes('/')) return []
-  const { body } = parseQuotes(text)
-  const offset = text.lastIndexOf(body)
+  if (!skills.length) return []
   const selected: CodexSkill[] = []
-  for (const match of body.matchAll(/(?:^|\s)\/([^\s/]+)(?=\s|$)/g)) {
-    const name = match[1]!
-    const end = offset + match.index + match[0].length
-    const start = end - name.length - 1
-    if (references.some((ref) => ref.start < end && ref.end > start)) continue
+  for (const { name, start } of skillMentions(text, references)) {
     if (Object.hasOwn(CODEX_CHAT_COMMANDS, name)) {
       if (start !== text.length - text.trimStart().length || codexCommand(text, skills)?.kind !== 'skill') continue
     }

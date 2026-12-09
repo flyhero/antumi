@@ -53,6 +53,16 @@ describe('offeredCommands & insertCommand', () => {
     expect(offeredCommands(entries, middle).map((entry) => entry.name)).toEqual(['skill-a'])
   })
 
+  it.each(['/', '$'])('offers skills at a spaced %s and preserves text after the caret', (mark) => {
+    const prefix = '帮我使用 '
+    const draft = prefix + mark + 'sk 请检查'
+    const range = commandRange(draft, prefix.length + 3)!
+    expect(offeredCommands(entries, range).map(entry => entry.name)).toEqual(['skill-a'])
+    expect(insertCommand(draft, range, '/skill-a ').text).toBe('帮我使用 /skill-a 请检查')
+    expect(commandRange('帮我使用' + mark + 'sk 请检查', prefix.length + 2)).toBeNull()
+    if (mark === '$') expect(offeredCommands(entries, commandRange('$')!).map(entry => entry.name)).toEqual(['skill-a'])
+  })
+
   it('replaces only the active /query, preserves surrounding text, and supports consecutive skill picks', () => {
     const firstRange = commandRange('先用 /sk检查方案', 6)!
     const first = insertCommand('先用 /sk检查方案', firstRange, '/skill-a ')

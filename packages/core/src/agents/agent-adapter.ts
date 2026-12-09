@@ -5,6 +5,7 @@ import type { ResetCreditUse, UsageSource } from '../usage-source'
 import type { QuickAnswer } from '../model-metering'
 import type { ProviderLaunch } from '../provider-launch'
 import type { TranscriptSource } from '../agent-transcripts'
+import type { ChatStage } from '../chat-host'
 import type { Rejection } from '../rejection'
 
 // What a chat stage's agent starts with, which its adapter turns into its own command line. The
@@ -193,6 +194,8 @@ export interface AgentAdapter {
   // The user's choice among its descriptor's backends, or auto (backendChoice), at core's start and
   // whenever it changes.
   chooseBackend?(choice: string): void
+  // Match a live agent's untyped command catalog against its installed skills.
+  inlineSkillFiles?(stage: ChatStage, sessionsRoot: string): Promise<ReadonlyMap<string, string>>
   createDriver(stageId: string, options: ChatStageOptions): ChatDriver
   command(launch: AgentLaunch): AgentCommand
   // Antumi's modes it can start in; a start asking another is refused before anything runs.

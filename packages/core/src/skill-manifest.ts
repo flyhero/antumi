@@ -1,6 +1,6 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { SkillName, type SkillEntry } from '@antumi/protocol'
+import { SkillName, type LocalSkill, type SkillEntry } from '@antumi/protocol'
 
 const SKILL_ROOTS = ['skills', '.agents/skills', '.claude/skills', '.codex/skills']
 const MAX_DESCRIPTION = 1024
@@ -170,4 +170,23 @@ export async function readPluginManifest(source: SkillSource): Promise<{ name: s
   } catch {
     return null
   }
+}
+
+const LOCAL_SKILL_LIMIT = 500
+
+export async function skillsIn(dir: string, descriptionLimit = Infinity): Promise<LocalSkill[]> {
+  const names = await readdir(dir).catch(() => [])
+  const found: LocalSkill[] = []
+  for (const name of names.sort()) {
+    if (name.startsWith('.') || found.length >= LOCAL_SKILL_LIMIT) continue
+    const folder = path.join(dir, name)
+    // Followed: a skill linked in from elsewhere is as much the agent's.
+    if (!(await stat(folder).catch(() => null))?.isDirectory()) continue
+    const text = await readFile(path.join(folder, 'SKILL.md')).then(decodeSkillText, () => null)
+    if (text === null) continue
+    const fields = parseSkillFrontmatter(text)
+    const description = (fields?.description ?? '').replace(/\s+/g, ' ').trim()
+    found.push({ name: fields?.name?.trim() || name, description: description.length > descriptionLimit ? `${description.slice(0, descriptionLimit)}…` : description, dir: folder })
+  }
+  return found
 }

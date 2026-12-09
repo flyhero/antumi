@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { antigravityInlineSkillFiles } from './antigravity-skills'
 import { antigravityTranscripts } from './antigravity-transcripts'
 import type { ChatCatalog } from '@antumi/protocol'
 import { probeChatCatalog } from '../../chat-catalog'
@@ -70,6 +71,7 @@ async function antigravityCatalog(cwd: string, account?: { id: string; home?: st
 
 export const antigravity: AgentAdapter = {
   kind: 'antigravity',
+  inlineSkillFiles: antigravityInlineSkillFiles,
   resolveBackend: (onProvider) => onProvider ? Promise.resolve('agy-cli') : activeAntigravityBackend(),
   chooseBackend: (choice) => setAntigravityRuntimeMode(AntigravityRuntimeMode.catch('auto').parse(choice)),
   // The folders its docs name (antigravity.google/docs/skills); a plugin's skills are not read here.

@@ -31,6 +31,9 @@ describe('the HarmonyOS @ and / menus', () => {
     expect(commandPicks(triggerAt('/', 1)!, commands, []).map((pick) => pick.name)).toEqual(['check', 'skill:review', 'compact'])
     const text = '/check 再用 /ch复核'
     const range = triggerAt(text, text.indexOf('复'))!
+    expect(commandPicks(triggerAt('$', 1)!, commands, []).map(pick => pick.name)).toEqual(['check'])
+    expect(commandPicks(triggerAt('帮我使用 $ 请检查', 6)!, commands, []).map(pick => pick.name)).toEqual(['check'])
+    expect(triggerAt('帮我使用$ 请检查', 5)).toBeNull()
     const picks = commandPicks(range, commands, [])
     expect(picks.map((pick) => pick.name)).toEqual(['check'])
     expect(placePick(text, range, picks[0]!.text).text).toBe('/check 再用 /check 复核')

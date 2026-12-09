@@ -27,6 +27,8 @@ export interface AcpSteer {
 export interface AcpDialect {
   // How the user knows the agent, in what Antumi says of it.
   readonly name: string
+  // Some agents mark skills with this input hint and expand $name in ordinary text.
+  readonly dollarSkillHint?: string
   // Starts the id of every request Antumi sends. Logs keep the ids and replay matches on them, so
   // an agent's prefix never changes.
   readonly idPrefix: string

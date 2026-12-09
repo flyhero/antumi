@@ -205,6 +205,11 @@ export class ChatHost {
   // holds past it, while output arriving meanwhile waits so nothing is read twice or out of order.
   // With waitForStart it resolves once the agent can take a message.
   async open(stage: ChatStage, sessionId: string, consumed: number, waitForStart: boolean): Promise<void> {
+    const loadSkills = adapterOf(stage.agent).inlineSkillFiles
+    if (loadSkills && !stage.options.lockdown && !this.lives.has(sessionId)) {
+      const files = await loadSkills(stage, this.sessionsRoot)
+      stage = { ...stage, options: { ...stage.options, inlineSkillFiles: files } }
+    }
     const open = this.lives.get(sessionId)
     if (open) return this.catchUp(open)
     for (const previous of this.lives.values()) {

@@ -12,11 +12,13 @@ const out = path.join(pkg, 'out')
 const renderer = path.join(repo, 'packages/desktop/out/renderer')
 const rawfile = path.join(pkg, 'entry/src/main/resources/rawfile')
 
-// The pinned pnpm cannot download its own OpenHarmony binary here; run the brew copy directly.
+// The pinned pnpm cannot download its own OpenHarmony binary on a HarmonyOS device, so
+// harmonybrew's copy runs there; anywhere else any pnpm on PATH (or ANTUMI_PNPM) does.
 // The preload adds --pm-on-fail=ignore to nested pnpm calls the desktop build makes.
-const pnpm = path.join(homedir(), '.harmonybrew/lib/node_modules/pnpm/bin/pnpm.cjs')
-if (!existsSync(pnpm)) {
-  throw new Error(`[package] pnpm not found at ${pnpm} — install harmonybrew's pnpm or point this script at one`)
+const harmonybrewPnpm = path.join(homedir(), '.harmonybrew/lib/node_modules/pnpm/bin/pnpm.cjs')
+const pnpmEntry = process.env.ANTUMI_PNPM ?? (existsSync(harmonybrewPnpm) ? harmonybrewPnpm : '')
+if (pnpmEntry !== '' && !existsSync(pnpmEntry)) {
+  throw new Error(`[package] pnpm not found at ${pnpmEntry} — unset ANTUMI_PNPM or point it at a pnpm entry`)
 }
 const pmIgnore = path.join(pkg, 'scripts/pnpm-version-switch-ignore.cjs')
 const nodeOptions = [process.env.NODE_OPTIONS, `--require=${pmIgnore}`].filter(Boolean).join(' ')
@@ -37,11 +39,13 @@ function report(label, dir) {
 }
 
 console.log('[package] building the desktop renderer')
-execFileSync(process.execPath, [pnpm, '--pm-on-fail=ignore', '--filter', '@antumi/desktop', 'run', 'build'], {
-  cwd: repo,
-  stdio: 'inherit',
-  env: { ...process.env, NODE_OPTIONS: nodeOptions }
-})
+const pnpmArgs = ['--pm-on-fail=ignore', '--filter', '@antumi/desktop', 'run', 'build']
+const pnpmEnv = { ...process.env, NODE_OPTIONS: nodeOptions }
+if (pnpmEntry !== '') {
+  execFileSync(process.execPath, [pnpmEntry, ...pnpmArgs], { cwd: repo, stdio: 'inherit', env: pnpmEnv })
+} else {
+  execFileSync('pnpm', pnpmArgs, { cwd: repo, stdio: 'inherit', env: pnpmEnv })
+}
 if (!existsSync(path.join(renderer, 'index.html'))) throw new Error(`[package] no renderer at ${renderer}`)
 
 const web = path.join(out, 'web')

@@ -93,10 +93,11 @@ export async function creditsReading(auth: CreditsAuth): Promise<CreditsReading>
   if (answer.code !== undefined && answer.code !== 0) throw new UsageFetchError('request-failed', `WorkBuddy 回了错误码 ${answer.code}${answer.msg ? `：${answer.msg}` : ''}`)
   const summary = parseSummary(answer.data)
   if (!summary) throw new UsageFetchError('request-failed', `WorkBuddy 的余额回答里没有认得出的积分包，无法读出余额。它回答的内容有：${shapeOf(answer.data)}`)
-  const { plan, left, total } = summary
-  // Zero total gives no quota window for account switching or routine ranking.
-  if (total === 0) return { signedIn: true, plan, left, total, windows: [] }
-  const window: UsageWindow = { kind: 'monthly', model: null, usedPercent: Math.min(100, Math.round((1 - left / total) * 1000) / 10), windowMinutes: 43200, resetsAt: null }
+  const { plan, left, total, bags } = summary
+  // A zero total has no share to rank by, except remainder-only packages with nothing left: those are spent.
+  const spent = total === 0 && bags > 0 && left === 0
+  if (total === 0 && !spent) return { signedIn: true, plan, left, total, windows: [] }
+  const window: UsageWindow = { kind: 'monthly', model: null, usedPercent: spent ? 100 : Math.min(100, Math.round((1 - left / total) * 1000) / 10), windowMinutes: 43200, resetsAt: null }
   return { signedIn: true, plan, left, total, windows: [window] }
 }
 

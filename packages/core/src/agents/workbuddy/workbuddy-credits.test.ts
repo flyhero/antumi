@@ -73,14 +73,14 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
     expect(parseSummary(grouped)).toMatchObject({ total: 350, used: 100, left: 250 })
   })
 
-  it('takes a remainder-only package as a balance without a usage window, including zero', async () => {
+  it('takes a remainder-only package as a balance without a usage window, and one with nothing left as spent', async () => {
     const only = { code: 0, data: { Packages: [{ PackageCode: 'wallet', CycleRemainCapacity: '120' }] } }
     expect(parseSummary(only.data)).toMatchObject({ total: 0, left: 120, bags: 1 })
     const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: only } })
     expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ signedIn: true, left: 120, windows: [] })
     await server!.close()
     const none = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: { code: 0, data: { Packages: [{ PackageCode: 'wallet', CycleRemainCapacity: '0' }] } } } })
-    expect(await creditsReading({ origin: none, token: 't', userId: 'u' })).toMatchObject({ left: 0, windows: [] })
+    expect(await creditsReading({ origin: none, token: 't', userId: 'u' })).toMatchObject({ left: 0, windows: [{ usedPercent: 100 }] })
   })
 
   it('says what shape the service answered when it holds no credits to read, so a mismatch can be seen rather than guessed', async () => {

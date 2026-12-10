@@ -416,6 +416,9 @@ describe('a conversation handing a task out', () => {
     // attach to yet: the call waits its turn rather than failing on a wait the user has no part in.
     const start = vi.spyOn(taskService, 'start').mockRejectedValue(new Rejection('provider-route-busy', 'old route'))
     const call = await dispatch()
+    // Waited on for the attempt itself: a call is queued before anything is asked of it, so the state alone
+    // would pass on the dispatch and before the refusal ever came.
+    await expect.poll(() => start.mock.calls.length, { timeout: 5000 }).toBeGreaterThan(0)
     await waitFor(() => store.get(call.id).state === 'queued')
     expect(store.get(call.id)).toMatchObject({ state: 'queued' })
     await calls.close()

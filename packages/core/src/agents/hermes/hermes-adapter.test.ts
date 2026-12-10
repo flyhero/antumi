@@ -68,22 +68,19 @@ describe('stopping a conversation’s gateway', () => {
   it('stops the gateway of the home it ran in, and no other', async () => {
     expect(await hermes.launch?.cleanup?.(stage, 'delete')).toBe(true)
     expect(gateway.homes).toEqual(['/sessions/c1/hermes-home'])
+    // The mark goes in before the gateway is asked, so a gateway that comes up after the stop cannot go unmarked.
+    expect(stale.marked).toContain('/sessions/c1/hermes-home')
     // A gateway that is down cannot still serve on the key, so nothing is left waiting for it.
     expect(stale.cleared).toContain('/sessions/c1/hermes-home')
-    expect(stale.order).toEqual(['stop', 'clear'])
-  })
-
-  it('keeps the home when its gateway will not come down', async () => {
-    gateway.outcome = 'kept'
-    expect(await hermes.launch?.cleanup?.(stage, 'delete')).toBe(false)
-    expect(gateway.homes).toEqual(['/sessions/c1/hermes-home'])
-    expect(stale.order).toEqual(['stop', 'clear'])
+    expect(stale.order).toEqual(['mark', 'stop', 'clear'])
   })
 
   it('drops a home whose gateway is gone before it is removed', async () => {
     gateway.outcome = 'absent'
     expect(await hermes.launch?.cleanup?.(stage, 'delete')).toBe(true)
-    expect(stale.order).toEqual(['stop', 'clear'])
+    expect(stale.marked).toEqual(['/sessions/c1/hermes-home'])
+    expect(stale.cleared).toEqual(['/sessions/c1/hermes-home'])
+    expect(stale.order).toEqual(['mark', 'stop', 'clear'])
   })
 
   it('says the gateway came down when it did', async () => {
@@ -108,13 +105,15 @@ describe('stopping a conversation’s gateway', () => {
     expect(stale.order).toEqual(['mark', 'stop'])
   })
 
-  it('leaves no mark behind a deleted conversation, kept or not', async () => {
-    // The conversation is going, so no later start has to be warned off its old key.
+  it('keeps the mark when a deleted conversation’s gateway will not come down', async () => {
+    // The conversation is going, but its gateway still serves on the key it started on and the home stays: a task
+    // started again under the same id is warned off it rather than attaching to it.
     gateway.outcome = 'kept'
     expect(await hermes.launch?.cleanup?.(stage, 'delete')).toBe(false)
-    expect(stale.cleared).toContain('/sessions/c1/hermes-home')
-    expect(stale.marked).toEqual([])
-    expect(stale.order).toEqual(['stop', 'clear'])
+    expect(gateway.homes).toEqual(['/sessions/c1/hermes-home'])
+    expect(stale.marked).toEqual(['/sessions/c1/hermes-home'])
+    expect(stale.cleared).toEqual([])
+    expect(stale.order).toEqual(['mark', 'stop'])
   })
 
   it('marks the home whose gateway would not come down as holding it', async () => {

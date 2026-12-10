@@ -5205,6 +5205,26 @@ describe('ConversationService', () => {
         expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id }), 'route')
       })
 
+      it('takes the provider back when the start cannot confirm the home', async () => {
+        const onHost = (name: string, port: string, apiKey: string) => gateway({
+          name, agents: ['hermes'], apiKey,
+          anthropic: { baseUrl: `http://127.0.0.1:${port}`, auth: 'auth_token', env: {} }
+        })
+        const a = await providers.save(onHost('Gateway A', '4001', 'sk-a'))
+        const b = await providers.save(onHost('Gateway B', '4002', 'sk-b'))
+        const chat = await on(a)
+        vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
+        vi.spyOn(hermes.launch!, 'prepare').mockRejectedValue(new Rejection('provider-route-busy', '无法确认上一个服务商的网关是否已退出，请稍后再试'))
+
+        // The gateway went, and the start it clears the way for still cannot confirm the home: the switch is taken
+        // back with it, so the conversation is not left named for a provider nothing started on.
+        await expect(service.setModelProvider(chat.id, b.id)).rejects.toMatchObject({ reason: 'provider-route-busy' })
+
+        expect(service.get(chat.id).modelProvider).toBe(a.id)
+        expect(service.get(chat.id).agent).toBe('hermes')
+        expect(store.stages(chat.id)).toHaveLength(1)
+      })
+
       // A handoff and a task start have their own way in, so each releases the old route itself.
       it('hands a conversation to another agent on another provider only once the old gateway is gone', async () => {
         const onHost = (name: string, port: string, apiKey: string) => gateway({
@@ -5422,6 +5442,28 @@ describe('ConversationService', () => {
           conversationId: chat.id,
           stageId: store.latestStage(chat.id, 'hermes')!.id
         }))
+      })
+
+      it('turns away a launch that began before the key changed', async () => {
+        const rotated = await keyed()
+        const saved = await rotated.save(gateway({ agents: ['hermes'] }))
+        const chat = await on(saved)
+        let release!: () => void
+        const gate = new Promise<void>((resolve) => { release = resolve })
+        const mark = vi.spyOn(hermes.launch!, 'markStale').mockResolvedValue(undefined)
+        vi.spyOn(hermes.launch!, 'prepare').mockImplementation(async (_stage, _mcp, launch) => {
+          await gate
+          return { command: 'hermes', args: ['acp'], ...(launch.provider ? { env: hermesProviderEnv(launch.provider) } : {}) }
+        })
+        const before = daemon.spawns.length
+        const starting = service.continue(chat.id)
+        await expect.poll(() => vi.mocked(hermes.launch!.prepare!).mock.calls.length).toBe(1)
+        // Rotating the key while the start is still preparing: stop() cannot stop a process not yet spawned.
+        await rotated.save(gateway({ id: saved.id, name: 'Gateway', agents: ['hermes'], apiKey: 'sk-rotated' }))
+        release()
+        await expect(starting).rejects.toMatchObject({ reason: 'provider-route-busy' })
+        expect(daemon.spawns).toHaveLength(before)
+        expect(mark).toHaveBeenCalled()
       })
 
       it('stops the live ACP before the gateway when the provider changes', async () => {

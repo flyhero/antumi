@@ -56,12 +56,13 @@ export const hermes: AgentAdapter = {
       // both live in it, and so does whatever is still running out of it.
       const home = hermesPrivateHome(stage)
       // A rotation's stop may see no gateway yet and a detached one may appear after it: the mark goes first, and
-      // is dropped only once the gateway is proved gone (or the conversation is deleted).
-      if (reason === 'credentials') await markGatewayStale(home)
+      // is dropped only once the gateway is proved gone.
+      if (reason !== 'route') await markGatewayStale(home)
       const outcome = await stopPrivateGateway(home)
-      // A gateway that is gone cannot still serve the old key, and a conversation going away has no next start
-      // to warn: the mark goes with it.
-      if (reason === 'delete' || outcome !== 'kept') await clearGatewayStale(home)
+      // A gateway that is gone cannot still serve the old key, so the mark goes with it. A home that stays goes
+      // unmarked only once its gateway is proved gone: one kept after its conversation went still holds a key, and
+      // a task may start again under the same id.
+      if (outcome !== 'kept') await clearGatewayStale(home)
       // What the caller asks, whatever the reason, the same way: the gateway is not down, so the home it ran in
       // has not gone. A key that came back out of that home is the old one still being served.
       return outcome !== 'kept'

@@ -166,7 +166,7 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
   return nativeFork === 'any' && fork.at !== null ? 'at' : null
 }
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
-type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void> }
+type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void>; cancel?: Rejection }
 type CatalogCacheEntry = {
   promise: Promise<ChatCatalog | null>
   // Timestamp (ms) of the probe or stage start that produced this catalog, compared against config mtime.
@@ -583,6 +583,11 @@ export class ConversationService {
           console.error(`[antumi-core] stopping conversation ${conversation.id} for a key rotation failed:`, error instanceof Error ? error.message : error)
           // The process could not be confirmed gone; its gateway cannot be stopped safely, so the home is
           // marked and the next start on a provider waits for it.
+          // A start still coming up has no process to stop, so it is refused where it would spawn: its prepare
+          // has already read the key that was just rotated away. The mark below stays either way, for a start
+          // after this one.
+          const launching = this.launching.get(conversation.id)
+          if (launching && !launching.opening) launching.cancel = new Rejection('provider-route-busy', '服务商的 key 已更换，请重试')
           for (const { agent, stage } of affected) await this.markLaunchHome(agent, conversation.id, stage)
           continue
         }
@@ -2349,6 +2354,10 @@ export class ConversationService {
       }
       // Locked down, it gets none of the daemon's own environment either (the user's keys and tokens).
       const spawned = await agentCliAccess.use(agent, () => {
+        // A key rotation that could not stop this start's process yet refuses it here, where nothing has spawned
+        // on the key it has already resolved, rather than leaving it to come up on that key.
+        const refused = this.launching.get(id)?.cancel
+        if (refused) throw refused
         beforeStart?.()
         this.store.markLaunchPending(stage.id, Date.now())
         attempt.spawnedAt = Date.now()
@@ -2357,6 +2366,13 @@ export class ConversationService {
       sessionId = spawned.sessionId
       this.launches.set(sessionId, { ...launched, at: Date.now() })
       this.preparing.delete(stage.id)
+      // A rotation that landed while this was spawning: the process exists now, so it is stopped on the
+      // key it came up with, and the start refuses rather than opening on it.
+      const refused = this.launching.get(id)?.cancel
+      if (refused) {
+        await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
+        throw refused
+      }
     } catch (error) {
       this.recordStartFailure(id, agent, error, attempt, null)
       // What the launch wrote goes, unless the daemon may have started the process all the same
@@ -2917,7 +2933,7 @@ export class ConversationService {
         || this.store.pendingLaunch(id) !== null
         || Boolean(latest.sessionId && !this.chats.idle(id))
     }
-    if (busy()) throw new Rejection('chat-busy', '请在回合和后台任务结束后切换服务商')
+    if (busy()) throw new Rejection('chat-busy', '请在回合、后台任务或启动结束后切换服务商')
     this.pickedProvider(current.agent, modelProvider)
     await this.validateStartOptions(current.agent, {}, modelProvider ?? undefined)
     if (busy()) throw new Rejection('chat-busy')
@@ -2933,11 +2949,23 @@ export class ConversationService {
       if (!(await this.releaseLaunchHome(current.agent, id, stage, 'route'))) {
         throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
       }
-      const { model: _model, effort: _effort, account: _account, ...rest } = this.store.chatOptions(id)[current.agent] ?? {}
+      const previousOptions = this.store.chatOptions(id)
+      const previousProvider = current.modelProvider ?? null
+      const { model: _model, effort: _effort, account: _account, ...rest } = previousOptions[current.agent] ?? {}
       this.store.setChatOptions(id, { [current.agent]: rest, providerExplicit: true })
       this.store.setModelProvider(id, modelProvider)
       this.changed(this.get(id))
-      return await this.start(id, current.agent, '', true, { rerouted: true, providerSwitch: true })
+      try {
+        return await this.start(id, current.agent, '', true, { rerouted: true, providerSwitch: true })
+      } catch (error) {
+        // A start that never came up would leave the conversation named for a provider it is not on.
+        if (error instanceof Rejection && error.reason === 'provider-route-busy') {
+          this.store.setChatOptions(id, { ...previousOptions, providerExplicit: previousOptions.providerExplicit ?? false })
+          this.store.setModelProvider(id, previousProvider)
+          this.changed(this.get(id))
+        }
+        throw error
+      }
     } finally {
       this.configurationChanges.delete(id)
       const latest = this.store.get(id)

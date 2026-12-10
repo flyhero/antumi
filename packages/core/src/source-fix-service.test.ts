@@ -1105,6 +1105,21 @@ describe('after the handover', () => {
     expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '没能把返工交给 Agent：消息还没有送出' })
   })
 
+  it('waits out a provider route that is still coming down without counting it', async () => {
+    await handedToQa()
+    reopening = new Rejection('provider-route-busy')
+    await issue('Reopened', 'doing')
+    for (let pass = 0; pass < 5; pass++) await service.tick()
+    expect(reopened).toHaveLength(6)
+    expect(store.get(id)).toMatchObject({ state: 'working', reopen: { tries: 0 }, message: '等待执行 Agent 空出位置，再把返工交给它' })
+    // Once the agent is free the rework goes out, on the try it had been waiting on.
+    reopening = true
+    await service.tick()
+    expect(reopened).toHaveLength(7)
+    expect(store.get(id)).toMatchObject({ state: 'working', message: '事项被打回，正在返工' })
+    expect(store.get(id)?.reopen).toBeUndefined()
+  })
+
   it('stops a rework whose issue is handed elsewhere as it runs, as any running task', async () => {
     await handedToQa()
     await issue('Reopened', 'doing')

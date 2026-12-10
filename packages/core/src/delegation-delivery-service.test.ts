@@ -227,6 +227,29 @@ describe('durable delegation result delivery', () => {
     } finally { error.mockRestore() }
   })
 
+  it('waits out a provider route that is still coming down without counting it', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      parent.sessionId = null
+      entries = [result('squad')]
+      const resume = vi.fn(async () => { throw new Rejection('provider-route-busy') })
+      chats.resumeDelegation = resume
+      delivery.tick()
+      await expect.poll(() => resume.mock.calls.length).toBe(1)
+      // Each pass retries two seconds later, uncounted, and the result waits on without pausing.
+      for (let pass = 0; pass < 5; pass++) {
+        now += 2_000
+        delivery.tick()
+        await expect.poll(() => resume.mock.calls.length).toBe(pass + 2)
+      }
+      expect(delivery.status(parent.id)).toBeNull()
+      chats.resumeDelegation = async () => { parent.sessionId = 'restored'; return parent }
+      now += 2_000
+      delivery.tick()
+      await expect.poll(() => accepted.size).toBe(1)
+    } finally { error.mockRestore() }
+  })
+
   it('preserves an uncertain batch without relaunching, then acknowledges a late receipt', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {

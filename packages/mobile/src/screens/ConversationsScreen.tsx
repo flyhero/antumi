@@ -16,6 +16,7 @@ import { ActionToast, Button, EmptyState, IconButton, ListGroup, tap } from '../
 import { NEEDS_YOU_HEIGHT, NeedsYouBar, useWaitingConversations } from '../components/waiting'
 import { locale, t } from '../i18n'
 import { push } from '../navigation'
+import { useProjectFilter } from '../project-filter'
 import { archiveConversation, deleteConversation, computerOf, refresh, searchConversations, unarchiveConversation, useSession } from '../session'
 import { radius, space, type, useTheme } from '../theme'
 import { groupedUnderRoutine } from '../routines'
@@ -58,7 +59,6 @@ export function ConversationsScreen() {
   }, [request])
   const search = result?.request === request ? result : null
   const snippets = search?.snippets
-  const [project, setProject] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [archived, setArchived] = useState<{ id: string; title: string } | null>(null)
@@ -109,6 +109,7 @@ export function ConversationsScreen() {
     isListedMobileConversation(conversation, conversation.taskId ? tasks[conversation.taskId]?.status : undefined)), [conversations, tasks])
   const routineIds = useMemo(() => new Set(routines?.map((routine) => routine.id)), [routines])
   const projects = useMemo(() => listedProjects(visible, tasks, locale), [visible, tasks])
+  const { project, setProject } = useProjectFilter('conversations', projects)
   const matching = useMemo(() => filterConversations(
     // A routine's runs are reached from the routine, unless a search looks for them.
     searching ? visible : visible.filter((conversation) => !groupedUnderRoutine(conversation, routineIds)),

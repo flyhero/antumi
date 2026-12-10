@@ -9,8 +9,8 @@ vi.mock('./hermes-cli', () => ({
   requireHermes: async () => '/fake/hermes'
 }))
 // The mark a start on the new key reads before it attaches to a home: what the adapter asks of it is
-// recorded here, as the home's own files are not what this file is about.
-const stale = vi.hoisted(() => ({ marked: [] as string[], cleared: [] as string[] }))
+// recorded here, in the order it asked, as the home's own files are not what this file is about.
+const stale = vi.hoisted(() => ({ marked: [] as string[], cleared: [] as string[], order: [] as string[] }))
 // The gateway of a private home, answered without one to stop: what it would have done is what is read.
 const gateway = vi.hoisted(() => ({ outcome: 'stopped' as StopOutcome, homes: [] as string[] }))
 beforeEach(() => {
@@ -18,17 +18,20 @@ beforeEach(() => {
   gateway.homes.length = 0
   stale.marked.length = 0
   stale.cleared.length = 0
+  stale.order.length = 0
 })
 vi.mock('./hermes-gateway', () => ({
   stopPrivateGateway: async (home: string) => {
     gateway.homes.push(home)
+    stale.order.push('stop')
     return gateway.outcome
   }
 }))
 vi.mock('./hermes-home', () => ({
+  hermesPrivateHome: (stage: { sessionsRoot: string, conversationId: string }) => `/sessions/${stage.conversationId}/hermes-home`,
   prepareHermesHome: async () => ({ home: '/sessions/c1/hermes-home' }),
-  markGatewayStale: async (home: string) => { stale.marked.push(home) },
-  clearGatewayStale: async (home: string) => { stale.cleared.push(home) }
+  markGatewayStale: async (home: string) => { stale.marked.push(home); stale.order.push('mark') },
+  clearGatewayStale: async (home: string) => { stale.cleared.push(home); stale.order.push('clear') }
 }))
 
 import { hermes } from './hermes-adapter'
@@ -67,25 +70,30 @@ describe('stopping a conversation’s gateway', () => {
     expect(gateway.homes).toEqual(['/sessions/c1/hermes-home'])
     // A gateway that is down cannot still serve on the key, so nothing is left waiting for it.
     expect(stale.cleared).toContain('/sessions/c1/hermes-home')
+    expect(stale.order).toEqual(['stop', 'clear'])
   })
 
   it('keeps the home when its gateway will not come down', async () => {
     gateway.outcome = 'kept'
     expect(await hermes.launch?.cleanup?.(stage, 'delete')).toBe(false)
     expect(gateway.homes).toEqual(['/sessions/c1/hermes-home'])
+    expect(stale.order).toEqual(['stop', 'clear'])
   })
 
   it('drops a home whose gateway is gone before it is removed', async () => {
     gateway.outcome = 'absent'
     expect(await hermes.launch?.cleanup?.(stage, 'delete')).toBe(true)
+    expect(stale.order).toEqual(['stop', 'clear'])
   })
 
   it('says the gateway came down when it did', async () => {
     gateway.outcome = 'stopped'
     expect(await hermes.launch?.cleanup?.(stage, 'credentials')).toBe(true)
     expect(gateway.homes).toEqual(['/sessions/c1/hermes-home'])
-    expect(stale.marked).toEqual([])
+    expect(stale.marked).toContain('/sessions/c1/hermes-home')
     expect(stale.cleared).toContain('/sessions/c1/hermes-home')
+    // The mark goes in before the gateway is asked, so a gateway that comes up after the stop cannot go unmarked.
+    expect(stale.order).toEqual(['mark', 'stop', 'clear'])
   })
 
   it('reports the gateway still running when a changed key could not stop it', async () => {
@@ -97,6 +105,7 @@ describe('stopping a conversation’s gateway', () => {
     // The home that stays behind says so, and the next start on the new key waits for it.
     expect(stale.marked).toEqual(['/sessions/c1/hermes-home'])
     expect(stale.cleared).toEqual([])
+    expect(stale.order).toEqual(['mark', 'stop'])
   })
 
   it('leaves no mark behind a deleted conversation, kept or not', async () => {
@@ -105,10 +114,16 @@ describe('stopping a conversation’s gateway', () => {
     expect(await hermes.launch?.cleanup?.(stage, 'delete')).toBe(false)
     expect(stale.cleared).toContain('/sessions/c1/hermes-home')
     expect(stale.marked).toEqual([])
+    expect(stale.order).toEqual(['stop', 'clear'])
   })
 
   it('reports a home no gateway ever ran in as gone', async () => {
     gateway.outcome = 'absent'
     expect(await hermes.launch?.cleanup?.(stage, 'credentials')).toBe(true)
+    // A rotation's stop may be answered before its gateway comes up, so the mark goes in first and only comes
+    // out once the gateway is proved gone.
+    expect(stale.marked).toEqual(['/sessions/c1/hermes-home'])
+    expect(stale.cleared).toEqual(['/sessions/c1/hermes-home'])
+    expect(stale.order).toEqual(['mark', 'stop', 'clear'])
   })
 })

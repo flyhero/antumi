@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import type { ProviderModel, ProviderWire } from '@antumi/protocol'
 import type { ProviderLaunch } from '../../provider-launch'
-import { prepareHermesHome } from './hermes-home'
+import { clearGatewayStale, gatewayStaleState, markGatewayStale, prepareHermesHome } from './hermes-home'
 import type { StopOutcome } from './hermes-gateway'
 
 // The gateway of a private home, answered without one to stop: what a start would have done is what is read.
@@ -295,5 +295,64 @@ describe('a home a rotation left a gateway running in', () => {
     // Only the file marks a home, so a start after a core restart is free to go the same way.
     expect((await prepareHermesHome(stage, user, provider('https://new.example/v1'))).home).toBe(home)
     expect(gateway.homes).toEqual([home])
+  })
+
+  it('keeps turning a start away while that gateway is still up', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const home = path.join(sessions, 'c1', 'hermes-home')
+    await mkdir(home, { recursive: true })
+    await writeFile(path.join(home, MARK), 'a gateway would not come down')
+    gateway.outcome = 'kept'
+
+    await expect(prepareHermesHome(stage, user, provider('https://new.example/v1'))).rejects.toMatchObject({ reason: 'provider-route-busy' })
+    // The mark is the home's own, so a second start after a core restart is turned away the same way: nothing
+    // in a running core has decided the gateway is gone.
+    await expect(prepareHermesHome(stage, user, provider('https://new.example/v1'))).rejects.toMatchObject({ reason: 'provider-route-busy' })
+    expect(gateway.homes).toEqual([home, home])
+    expect(await marked(home)).toBe(true)
+  })
+
+  it('turns a start away when the mark cannot be read', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    // A plain file where the private home belongs: the mark under it cannot be read, which is no answer.
+    await mkdir(path.join(sessions, 'c1'), { recursive: true })
+    await writeFile(path.join(sessions, 'c1', 'hermes-home'), 'not a home')
+
+    await expect(prepareHermesHome(stage, user, provider('https://new.example/v1'))).rejects.toThrow('无法确认上一个服务商的网关是否已退出，请稍后再试')
+    // Nothing was proved gone, so no gateway was asked and no home was prepared.
+    expect(gateway.homes).toEqual([])
+  })
+})
+
+describe('a mark a core wrote, and a home no mark sits in', () => {
+  it('counts a mark whose file never landed as still waiting', async () => {
+    const missing = path.join(await temp(), 'c1', 'hermes-home')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await markGatewayStale(missing)
+      // A write that failed leaves no file to read, and must not read as no gateway waiting: the key is still
+      // the old one until a home says otherwise.
+      expect(await gatewayStaleState(missing)).toBe('present')
+    } finally {
+      log.mockRestore()
+    }
+
+    await clearGatewayStale(missing)
+    expect(await gatewayStaleState(missing)).toBe('absent')
+  })
+
+  it('leaves the gateway alone in a home no mark sits in', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+
+    await prepareHermesHome(stage, user, provider('https://new.example/v1'))
+
+    // Nothing is waiting on the old key, so no gateway is asked.
+    expect(gateway.homes).toEqual([])
   })
 })

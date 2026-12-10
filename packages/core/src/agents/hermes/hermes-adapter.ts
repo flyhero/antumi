@@ -4,7 +4,7 @@ import { AcpDriver } from '../acp/acp-driver'
 import { hermesDialect } from './hermes-dialect'
 import { detectHermes, hermesCatalog, hermesHome, prepareHermesHistory, requireHermes } from './hermes-cli'
 import { stopPrivateGateway } from './hermes-gateway'
-import { clearGatewayStale, markGatewayStale, prepareHermesHome } from './hermes-home'
+import { clearGatewayStale, hermesPrivateHome, markGatewayStale, prepareHermesHome } from './hermes-home'
 import { hermesProviderEnv, hermesProviderModels } from './hermes-provider'
 import { hermesTranscripts } from './hermes-transcripts'
 
@@ -54,13 +54,14 @@ export const hermes: AgentAdapter = {
     cleanup: async (stage, reason) => {
       // The home its gateway ran in, spelled the way prepareHermesHome spells it: the record and the key
       // both live in it, and so does whatever is still running out of it.
-      const home = path.join(stage.sessionsRoot, stage.conversationId, 'hermes-home')
+      const home = hermesPrivateHome(stage)
+      // A rotation's stop may see no gateway yet and a detached one may appear after it: the mark goes first, and
+      // is dropped only once the gateway is proved gone (or the conversation is deleted).
+      if (reason === 'credentials') await markGatewayStale(home)
       const outcome = await stopPrivateGateway(home)
       // A gateway that is gone cannot still serve the old key, and a conversation going away has no next start
-      // to warn: the mark goes. One still up after a rotation is recorded, so the next start on the new key
-      // waits for it instead of attaching to it.
+      // to warn: the mark goes with it.
       if (reason === 'delete' || outcome !== 'kept') await clearGatewayStale(home)
-      if (reason === 'credentials' && outcome === 'kept') await markGatewayStale(home)
       // What the caller asks, whatever the reason, the same way: the gateway is not down, so the home it ran in
       // has not gone. A key that came back out of that home is the old one still being served.
       return outcome !== 'kept'

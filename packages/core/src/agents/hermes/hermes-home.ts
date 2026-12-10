@@ -24,22 +24,44 @@ export const hermesPrivateHome = (stage: Pick<AgentStage, 'sessionsRoot' | 'conv
 
 const staleGatewayFile = (home: string): string => path.join(home, STALE_GATEWAY)
 
+// A mark this core wrote is remembered on its own: an IO failure on the file must not read as no gateway waiting.
+const staleInCore = new Set<string>()
+
 // Writing the mark or dropping it is not a stop's outcome: a gateway left up is still on the old key whatever
 // the file says, so an IO failure here is logged and changes nothing a caller reads.
 const logStaleGatewayFailure = (action: string, error: unknown): void => {
   console.error(`[antumi-core] ${action} the Hermes gateway mark failed:`, error instanceof Error ? error.message : error)
 }
 
+// Three states, not two: a mark is only absent once the home says so, and a home this cannot read says nothing.
+export type StaleGateway = 'absent' | 'present' | 'unknown'
+
+const isMissing = (error: unknown): boolean => error instanceof Error && 'code' in error && error.code === 'ENOENT'
+
+export async function gatewayStaleState(home: string): Promise<StaleGateway> {
+  if (staleInCore.has(home)) return 'present'
+  try {
+    await stat(staleGatewayFile(home))
+    return 'present'
+  } catch (error) {
+    // Only a missing file proves no mark; any other failure is a state this cannot read, and a start
+    // may not treat it as absent.
+    return isMissing(error) ? 'absent' : 'unknown'
+  }
+}
+
 export async function hasStaleGateway(home: string): Promise<boolean> {
-  return exists(staleGatewayFile(home))
+  return (await gatewayStaleState(home)) !== 'absent'
 }
 
 export async function markGatewayStale(home: string): Promise<void> {
+  staleInCore.add(home)
   await writeFile(staleGatewayFile(home), new Date().toISOString(), { mode: 0o600 })
     .catch((error: unknown) => logStaleGatewayFailure('marking the gateway stale', error))
 }
 
 export async function clearGatewayStale(home: string): Promise<void> {
+  staleInCore.delete(home)
   await rm(staleGatewayFile(home), { force: true })
     .catch((error: unknown) => logStaleGatewayFailure('clearing the gateway mark', error))
 }
@@ -162,9 +184,11 @@ async function privateTree(dir: string): Promise<void> {
 // config and secrets each start: Hermes persists model changes into the copy, never their file.
 export async function prepareHermesHome(stage: AgentStage, userHome = path.join(os.homedir(), '.hermes'), provider?: ProviderLaunch): Promise<{ home: string }> {
   const home = hermesPrivateHome(stage)
-  // A key rotation may have left a gateway serving the old key in this home; a start on the new one
-  // waits for it to go, as the home would otherwise attach to it.
-  if (provider && await hasStaleGateway(home)) {
+  // A key rotation may have left a gateway serving the old key in this home, or the mark cannot be read: a start
+  // on the new key waits until it is proved gone.
+  const stale = provider ? await gatewayStaleState(home) : 'absent'
+  if (stale !== 'absent') {
+    if (stale === 'unknown') throw new Rejection('provider-route-busy', '无法确认上一个服务商的网关是否已退出，请稍后再试')
     if ((await stopPrivateGateway(home)) === 'kept') {
       throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
     }

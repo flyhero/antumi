@@ -260,14 +260,14 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
 | @ 和 / | `conversations.searchFiles`（只搜这个会话自己的项目目录）、`agentCalls.targets` `squadCalls.targets`、`chatCommands.list`（需 `mobile-mentions`）；新会话通过 `mobile.draftCompletions` 查询手机可选项目里的候选（需 `mobile-draft-completions`） | ✓ | |
 | 会话控制 | `conversations.interrupt`（结束本轮）、`continue`、`setOption`、`handoff`（只限独立会话）、`create`、`projects.branches`（最近项目或共享目录内的项目）、`mobile.projectFolders`（浏览共享目录）、`translate`（用会话 Agent 的小模型翻译回复，core 说 `mobile-translate` 时才有）、`stopBackground`（单独停下一项后台工作，core 说 `mobile-background` 时才有）、`todos.check`（勾掉或改回一项待办，增删改留在电脑上） | ✓ | |
-| 会话管理 | `conversations.setArchived`、`delete`（任务会话仍由任务管理） | ✓ | |
+| 会话管理 | `conversations.setArchived`、`setPinned`（core 声明 `mobile-conversation-pin` 时）、`delete`（任务会话仍由任务管理） | ✓ | |
 | 任务 | `tasks.create`（只能用最近项目）、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
 | 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`taskCalls.changed` | ✓ | ✓ |
 
 说明：
 
-- 会话列表左滑露出「归档」「删除」，长按打开同样的菜单；仅在可操作且 core 声明 `mobile-conversation-actions` 时提供。正在工作的会话等本轮结束才能归档，删除前确认并提示会同时删除委派、停止 Agent，项目文件和 worktree 保留。任务会话、委派成员、小队和群聊成员不提供。归档后底部出现「撤销」，几秒内点它就取消归档（`conversations.setArchived` 传 `false`）；过后在电脑端恢复。
+- 会话列表左滑露出「归档」「删除」，长按打开同样的菜单；仅在可操作且 core 声明 `mobile-conversation-actions` 时提供。core 声明 `mobile-conversation-pin` 时，菜单里另有「置顶 / 取消置顶」（`conversations.setPinned`）。正在工作的会话等本轮结束才能归档，删除前确认并提示会同时删除委派、停止 Agent，项目文件和 worktree 保留。任务会话、委派成员、小队和群聊成员不提供。归档后底部出现「撤销」，几秒内点它就取消归档（`conversations.setArchived` 传 `false`）；过后在电脑端恢复。
 
 - 回答请求的选项照着请求里给出的画（`choices`，没有时按 `decisions`），执行计划时可以选它给出的权限模式（`runModes`）。问答卡按电脑上的方式回答（`allow` 加 `answers`）。
 - 在电脑的「设置 → 手机 → 手机可选项目目录」选择一个文件夹后，可操作的 Android 手机可以从「新建会话 → 项目 → 选择其他文件夹」浏览该目录，选中它或其子目录作为主项目。取消共享后，已用过的项目仍可从最近项目中选择。
@@ -324,8 +324,8 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - 页面：选中一台电脑后，栈底是主页，底部四个标签：会话（等你、工作中、最近）、任务（看板）、智能体、我的（电脑、额度、通知、安全、当前电脑、关于；设置的分组在 `components/settings-groups.tsx`，没选电脑时的设置页也用它们）。聊天、任务详情、新建会话和任务、扫码配对等从主页推入。还没配对或没选中电脑时，栈里只有电脑列表（配对入口），选中后主页换掉它，不留在下面。
 - 导航：`navigation.ts` 的 `push`/`pop`/`reset` 不变，`conversations` 路由就是主页；`tasks`、`agents` 和电脑的 `settings` 选中主页上对应的标签（`home-tabs.ts` 的 `tabOf`），不再推一个页面，只有没选电脑时的 `settings`（`app`）还是单独页面。标签首次打开时挂载、之后一直挂着，只在显示时才做的事按 `useTabShown`（栈顶是主页、选中该标签、App 未锁）判断。挂着的标签叠在一起，切换只改透明度和能否点按，不重新排版。行里的计时和转圈由主页给每个标签的 `TabTicking`（按 `useTabShown`）控制，只有这些图形读它，所以切回标签时不重画各行，转圈从停下的位置接着转。Android 返回键在其他标签上先回到会话，在会话上退出 App。
 - 主页页头左上角是当前电脑和连接状态，点开是电脑列表弹层，就地切换电脑或配对新电脑；断开和取消配对在「我的」的当前电脑一组。会话标签的角标是等你的会话数，任务标签的是待验收的任务数。在任务、智能体、我的三个标签上，有会话等你时底部浮出「N 件事等你」，点开逐条显示，普通确认可直接允许或拒绝，提问点「回答」进会话；会话标签上等你一节滑出屏幕（或被筛选挡住）后才浮出。它和会话列表的等你一节共用 `waiting-items.ts` 的判断。
-- 会话列表按「等你、工作中、最近」分节，工作中只露三条，其余收在「还有 N 条」里。每行三行字：状态图形和标题、时间（工作中有本轮开始时间时是计时）；状态词（等你确认、在问你、工作中、已完成、失败）和预览；Agent 与项目。已完成和失败按 core 本次运行看到的回合结果（`lastTurn`）判断，之前的会话显示为空闲。普通确认在行下直接允许或拒绝，提问给「回答」。状态判断在 `conversation-rows.ts`，行在 `components/conversation-row.tsx`、图形在 `components/status-glyph.tsx`。会话数据里没有已读状态，所以没有「未读」筛选。
-- 列表顶部可按项目筛选（沿用桌面侧栏的主项目归属，含导入 worktree 的原项目），筛选只在本次打开时有效。页头的搜索按标题、项目名称和聊天正文搜索，正文命中显示片段。查询复用 `conversations.search`，结果只显示当前电脑列表可见的会话（含「等你」中的委派子会话，以及等待审批或回答的团队和群聊成员），配对只读权限也能使用。输入停止 200ms 后查询正文，过期回复按查询及连接丢弃。
+- 会话列表按「等你、已置顶、工作中、最近」分节，置顶只看 `pinnedAt`，行上带置顶标记；置顶的会话在等你时列在「等你」里，免得置顶一多把请求挤出首屏；工作中只露三条，其余收在「还有 N 条」里。每行三行字：状态图形和标题、时间（工作中有本轮开始时间时是计时）；状态词（等你确认、在问你、工作中、已完成、失败）和预览；Agent 与项目。已完成和失败按 core 本次运行看到的回合结果（`lastTurn`）判断，之前的会话显示为空闲。普通确认在行下直接允许或拒绝，提问给「回答」。状态判断在 `conversation-rows.ts`，行在 `components/conversation-row.tsx`、图形在 `components/status-glyph.tsx`。会话数据里没有已读状态，所以没有「未读」筛选。
+- 「会话」和「任务」按配对电脑分别记住选中的项目或「全部」，重启 App 或切回这台电脑时恢复。两份列表加载完成后，如果项目已从对应列表消失，该标签回到「全部」。会话列表沿用桌面侧栏的主项目归属，含导入 worktree 的原项目。页头的搜索按标题、项目名称和聊天正文搜索，正文命中显示片段。查询复用 `conversations.search`，结果只显示当前电脑列表可见的会话（含「等你」中的委派子会话，以及等待审批或回答的团队和群聊成员），配对只读权限也能使用。输入停止 200ms 后查询正文，过期回复按查询及连接丢弃。
 - Android 会话列表默认隐藏没有待处理请求的团队成员、群聊成员以及锁定的聊天平台会话（智能体「放开」的聊天平台会话与桌面端一致，正常列出）。团队或群聊成员等待审批或回答时，会保留在「等你」中；当 core 声明 `waiting-members` 时，重连和刷新快照通过 `conversations.list` 的 `includeWaitingMembers` 一并拉回这些待处理成员，处理完成后自动退回隐藏。
 - Android 会话列表按定时任务归拢历次运行，定时任务列在「智能体」标签的「定时任务」一组。点任务可查看按时间排列的状态、结果和对应会话，续跑模式可直接打开专用会话。支持该能力的电脑提供只读的定时任务摘要及分批运行记录，旧电脑的运行会话仍在会话列表中。电脑声明 `mobile-routine-run` 时，可操作的手机还能「立即运行一次」（`routines.runNow`），和电脑上一样：暂停的规则也能手动启动，上一轮还在运行或等你处理时由 core 拒绝并提示；请求未返回时按钮不会重复发送。以智能体身份、发进常驻会话的规则，智能体还没有常驻会话时这一次运行会新开一条，和电脑上按时触发一样。
 - 委派进度：电脑声明 `mobile-agent-calls` 且会话派出过成员时，Android 主会话右上角可打开「委派」，列表显示成员名称、任务摘要及状态，点成员直接进入已启动的子会话查看实时输出和工具执行，「详情」面板可阅读完整任务和结果。名单先订阅更新再读快照，重连后重新读取。只读手机也能查看，确认和答复仍要求可操作权限。

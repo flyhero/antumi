@@ -1,6 +1,6 @@
 import { memo, type ReactNode } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
-import { ChevronDown, ChevronRight } from 'lucide-react-native'
+import { ChevronDown, ChevronRight, Pin } from 'lucide-react-native'
 import { conversationCrashed, type Conversation } from '@antumi/protocol'
 import { conversationStatus, elapsed, stateWord, turnStart, type StateWord } from '../conversation-rows'
 import { ago, t } from '../i18n'
@@ -60,7 +60,7 @@ export const ConversationRow = memo(function ConversationRow({ conversation, sni
   const room = useCommandRoom()
   const { opens } = useQuickAnswer(conversation, room, operate)
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, word ? t(STATE_WORDS[word]) : null, text].filter(Boolean).join(' · ')}
+    <Pressable accessibilityRole="button" accessibilityLabel={[title, conversation.pinnedAt != null ? t('pinned') : null, word ? t(STATE_WORDS[word]) : null, text].filter(Boolean).join(' · ')}
       onLongPress={onActions ? () => onActions(conversation) : undefined} onPress={() => { tap(); open() }}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.press : theme.surface }]}>
       <RowDivider inset={ROW_STATUS_INSET} />
@@ -68,6 +68,7 @@ export const ConversationRow = memo(function ConversationRow({ conversation, sni
       <View style={styles.main}>
         <View style={styles.line1}>
           <Text style={[type.rowTitle, styles.title, { color: theme.text }, status === 'waiting' && styles.strong]} numberOfLines={1}>{title}</Text>
+          {conversation.pinnedAt != null ? <Pin size={12} color={theme.text3} /> : null}
           {started !== null ? <Elapsed since={started} /> : <Text style={[type.meta, { color: theme.text3 }]}>{ago(conversation.updatedAt)}</Text>}
         </View>
         {word || text ? (

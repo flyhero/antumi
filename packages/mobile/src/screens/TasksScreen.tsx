@@ -13,6 +13,7 @@ import { AgentTile, EmptyState, IconButton, ListGroup, RowDivider, confirmTap, t
 import { locale, strings, t } from '../i18n'
 import { folderName } from '../labels'
 import { push } from '../navigation'
+import { useProjectFilter } from '../project-filter'
 import { finishTask, refresh, useSession } from '../session'
 import { taskActions, taskByline, taskProject, taskProjects, taskSections } from '../task-board'
 import { space, type, useTheme } from '../theme'
@@ -30,14 +31,12 @@ export function TasksScreen() {
   const tasks = useSession((s) => s.tasks)
   const online = useSession((s) => s.status === 'online')
   const operates = useSession((s) => s.status === 'online' && s.welcome?.access === 'operate')
-  const [project, setProject] = useState<string | null>(null)
   const [pendingOpen, setPendingOpen] = useState(false)
   const [finishedShown, setFinishedShown] = useState(0)
   const list = useMemo(() => Object.values(tasks), [tasks])
   const projects = useMemo(() => taskProjects(list, locale), [list])
-  // A project no task is in any more stops narrowing the board.
-  const narrowed = project && projects.includes(project) ? project : null
-  const sections = useMemo(() => taskSections(list, narrowed), [list, narrowed])
+  const { project, setProject } = useProjectFilter('tasks', projects)
+  const sections = useMemo(() => taskSections(list, project), [list, project])
   const review = tasksToReview(tasks)
   const pending = pendingOpen ? sections.pending : sections.pending.slice(0, PENDING)
   const closedOnly = sections.finished.every((task) => task.status === 'done')
@@ -54,8 +53,8 @@ export function TasksScreen() {
   return (
     <TabScreen title={t('tabTasks')} note={review > 0 ? t('reviewNote', { count: review }) : undefined} onRefresh={online ? refresh : undefined}
       actions={operates ? <IconButton icon={Plus} label={t('newTask')} onPress={() => push({ name: 'newTask' })} /> : undefined}>
-      <ProjectFilter projects={projects} project={narrowed} onChange={setProject} />
-      {empty ? <EmptyState icon={ListTodo} title={t(narrowed ? 'noProjectTasks' : 'noTasks')} /> : null}
+      <ProjectFilter projects={projects} project={project} onChange={setProject} />
+      {empty ? <EmptyState icon={ListTodo} title={t(project ? 'noProjectTasks' : 'noTasks')} /> : null}
       {sections.review.length > 0 ? (
         <ListGroup title={strings.status.review} count={sections.review.length} leading={<TaskGlyph status="review" />}>
           {sections.review.map((task) => <ReviewCard key={task.id} task={task} />)}

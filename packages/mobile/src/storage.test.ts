@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { getItemAsync } from 'expo-secure-store'
-import { loadSettings } from './storage'
+import { getItemAsync, setItemAsync } from 'expo-secure-store'
+import { loadComputers, loadSettings, saveComputers } from './storage'
 
 vi.mock('expo-secure-store', () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }))
 vi.mock('expo-file-system', () => ({ File: class {}, Paths: { document: '' } }))
@@ -22,4 +22,13 @@ it('reads a palette or appearance this version does not know as the default, kee
   expect(settings.appearance).toBeUndefined()
   vi.mocked(getItemAsync).mockResolvedValue(JSON.stringify({ palette: 'paper', appearance: 'dark' }))
   expect(await loadSettings()).toMatchObject({ palette: 'paper', appearance: 'dark' })
+})
+
+it('restores each tab’s project or All and reads older pairings with no filter', async () => {
+  const pairing = { key: 'a', name: 'Computer', port: 8000, hosts: [], bridges: [], deviceId: null, access: null, pairedAt: 1, lastOnlineAt: null }
+  const computers = [{ ...pairing, projectFilters: { conversations: '/work/app', tasks: null } }, { ...pairing, key: 'b' }]
+  await saveComputers(computers)
+  const [, saved] = vi.mocked(setItemAsync).mock.calls[0]!
+  vi.mocked(getItemAsync).mockResolvedValueOnce(saved)
+  expect(await loadComputers()).toEqual(computers)
 })

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Task, type BrowserTab } from '@antumi/protocol'
 import { ALL_TABS, browserPanelScope, dockScope, dockTabs, fileUrl, firstBrowserCall, focusBrowserTab, receiveAllBrowserTabs, receiveBrowserTabs, selectAfter, selectBrowserTab, useBrowserDetour, useBrowserTabs, USER_TABS } from './browser-state'
-import { openConversationDraft, selectConversation, selectTask, useCore } from './core-store'
+import { openConversationDraft, selectConversation, selectTask, setTerminalMaximized, useCore } from './core-store'
 
 const tab = (id: string, active = false): BrowserTab => ({ id, conversationId: 'c', url: 'http://localhost/', title: '', loading: false, active, userDriving: false, agentActing: false, viewport: null, createdAt: 1 })
 
@@ -39,6 +39,7 @@ describe('the scope of every tab', () => {
 describe('the docked browser follows navigation', () => {
   const selectedTab = () => useBrowserTabs.getState()[browserPanelScope(useCore.getState())]?.selectedId ?? null
   const panelSelectedTab = () => dockTabs(useBrowserTabs.getState(), browserPanelScope(useCore.getState())).selectedId
+  const personalTab = { ...tab('personal', true), conversationId: null }
 
   it('restores the selected tab across conversation and development entries', () => {
     const task = Task.parse({ id: 'task', title: 'Task', details: '', status: 'running', agent: 'claude', repos: [], dependsOn: [], conversationId: 'task-chat', createdAt: 0, updatedAt: 0 })
@@ -159,6 +160,20 @@ describe('the docked browser follows navigation', () => {
     useCore.setState({ browserPanelOpen: false })
     receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }])
     useCore.setState({ browserPanelOpen: true })
+    expect(panelSelectedTab()).toBe('agent')
+  })
+
+  it.each([
+    ['a notification', (agent: BrowserTab) => receiveBrowserTabs('c', [agent])],
+    ['the full list', (agent: BrowserTab) => receiveAllBrowserTabs([personalTab, agent])]
+  ] as const)('shows the chat’s first tab received through %s while another panel is maximized', (_source, receive) => {
+    useCore.setState({ browserPanelOpen: true, terminalPanelOpen: true, utilityPanelOrder: ['browser', 'terminal'] })
+    receiveBrowserTabs(null, [personalTab])
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('personal')
+    setTerminalMaximized(true)
+    receive(tab('agent', true))
+    setTerminalMaximized(false)
     expect(panelSelectedTab()).toBe('agent')
   })
 

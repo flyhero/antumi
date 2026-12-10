@@ -1,7 +1,7 @@
 import { createContext, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { isBrowserTool, type AgentKind, type BrowserTab, type RpcConnection } from '@antumi/protocol'
-import { perform, showBrowserPanel, showBrowserTab, useCore, type CoreState } from './core-store'
+import { maximizedUtilityPanel, perform, showBrowserPanel, showBrowserTab, useCore, type CoreState } from './core-store'
 import { urlPath } from './file-links'
 import { usePreferences } from './preferences'
 import { browserHomepage } from './desktop-bridge'
@@ -89,7 +89,9 @@ export function useDockScope(): string {
 // when the chat's first tab arrives.
 function dockShowing(scope: string): boolean {
   const s = useCore.getState()
-  return s.browserPanelOpen && !s.panelWindows.includes('browser') && dockScope(s) === scope
+  const maximized = maximizedUtilityPanel(s)
+  return s.browserPanelOpen && !s.panelWindows.includes('browser')
+    && (!maximized || maximized === 'browser') && dockScope(s) === scope
 }
 
 // Every tab, grouped by owner, with the scope of all kept in step.

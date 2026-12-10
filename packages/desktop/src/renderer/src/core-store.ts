@@ -608,6 +608,20 @@ function openPanels(s: CoreState): UtilityPanelsOpen {
   return { browser: s.browserPanelOpen, terminal: s.terminalPanelOpen, ports: s.portsPanelOpen, files: s.filesPanelOpen, git: s.gitPanelOpen }
 }
 
+export function maximizedUtilityPanel(s: CoreState): UtilityPanelKind | undefined {
+  return s.browserPanelOpen && s.browserMaximized
+    ? 'browser'
+    : s.terminalPanelOpen && s.terminalMaximized
+      ? 'terminal'
+      : s.portsPanelOpen && s.portsMaximized
+        ? 'ports'
+        : s.filesPanelOpen && s.filesMaximized
+          ? 'files'
+          : s.gitPanelOpen && s.gitMaximized
+            ? 'git'
+            : undefined
+}
+
 // One panel brought up: below what is open, the top one going past two, and no other left
 // maximized over it. Nothing changes for one already up.
 export function shownUtilityPanel(s: CoreState, panel: UtilityPanelKind): Partial<UtilityPanelState> {

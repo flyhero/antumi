@@ -463,6 +463,21 @@ describe('ScheduleService', () => {
     expect(schedules.list()).toEqual([])
   })
 
+  it('waits out a provider route that is still shutting down instead of failing the run', async () => {
+    task = pendingTask()
+    const scheduled = schedules.create({ kind: 'task', taskId: 'task-1' }, clock + HOUR)
+    clock += HOUR
+    startFails = new Rejection('provider-route-busy')
+    await due()
+    expect(run(scheduled.id)).toMatchObject({ status: 'waiting', attempts: 1, error: 'provider-route-busy' })
+    expect(starts).toHaveLength(1)
+
+    startFails = null
+    clock += 60_000
+    await due()
+    expect(run(scheduled.id)).toMatchObject({ status: 'started' })
+  })
+
   it('keeps a capacity-blocked run queued without using retry attempts and starts when a slot opens', async () => {
     conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => { void schedules.tick() })
     // At work, so it is not let go to make room.

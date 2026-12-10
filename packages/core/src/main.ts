@@ -784,6 +784,8 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
   disabled: () => chatSettings.current().disabledAgents,
   usage: () => standingUsage.list()
 })
+// Members on their caller's mode follow it, however the caller's mode changes.
+conversationsStore.onModeChange((id) => profiles.callerModeChanged(id))
 // What each saved agent remembers. A write waits for the user where nobody watched, the work came
 // from outside, or a page of the built-in browser reached the agent: served to it, to whoever it
 // answers to, or to whoever reports back to it, as the browser says the moment it serves one.
@@ -1072,7 +1074,7 @@ const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.
 const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => {
   server?.broadcast('modelProviders.changed', { providers })
   planUsage.sync()
-})
+}, undefined, (id) => conversations.providerCredentialsChanged(id))
 await modelProviders.load()
 conversations.setModelProviders(modelProviders)
 // Handed through Antumi's launcher, so no secret is in an agent's command line or Antumi's logs.
@@ -1146,6 +1148,7 @@ daemon.onConnect(() => {
       await discussions.reconcile()
       await squads.reconcile()
       await profiles.reconcile()
+      await profiles.followCallers()
       await squadCalls?.reconcile()
       await taskCalls?.reconcile()
       delegationDelivery?.tick()

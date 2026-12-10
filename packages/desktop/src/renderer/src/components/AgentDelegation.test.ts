@@ -8,6 +8,7 @@ import { useCore } from '../core-store'
 import { useChat } from '../chat-state'
 import { setOpened } from '../chat-disclosure'
 import { AgentDelegationResult } from './AgentDelegation'
+import { AgentCalls } from './AgentCalls'
 import { ChatSurfaceContext, conversationSurface } from './chat-surface'
 import { ConversationInspector } from './ConversationInspector'
 import { TaskInspector } from './TaskInspector'
@@ -123,6 +124,33 @@ describe('delegation surfaces', () => {
     expect(renderToStaticMarkup(createElement(TaskToolbar, { task, view: 'chat' }))).toContain('aria-label="检查器"')
   })
 
+  it('keeps hidden attempts reachable from chat and shows a resumed attempt in the history', () => {
+    const finished = { ...call, state: 'completed' as const, result: 'Returned result' }
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => JSON.stringify([`${call.id}:${call.attempt}`]) } })
+    try {
+      const render = () => renderToStaticMarkup(createElement(AgentCalls, { conversation: parent }))
+      vi.mocked(useAgentCalls).mockReturnValue({ calls: [finished], error: null })
+      expect(render()).toContain('恢复已隐藏（1）')
+      expect(render()).not.toContain(`data-call-id="${call.id}"`)
+
+      showAgentCalls('conversation', call.id)
+      const focused = render()
+      expect(focused).toContain('aria-expanded="true"')
+      expect(focused).toContain('Returned result')
+
+      showAgentCalls('conversation')
+      vi.mocked(useAgentCalls).mockReturnValue({ calls: [{ ...finished, attempt: call.attempt + 1 }], error: null })
+      const resumed = render()
+      expect(resumed).toContain('aria-expanded="false"')
+      expect(resumed).toContain('隐藏已结束')
+      expect(resumed).not.toContain('Returned result')
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'localStorage', original)
+      else Reflect.deleteProperty(globalThis, 'localStorage')
+    }
+  })
+
   it('routes history to its owning inspector without changing the other inspector', () => {
     useCore.setState({ taskInspectorTab: 'branch', inspectorOpen: false })
     showAgentCalls('conversation')
@@ -221,7 +249,7 @@ describe('a delegation and its agent\'s memory', () => {
   it('says the same in the inspector\'s record of the call', () => {
     remember([memory('a')])
     vi.mocked(useAgentCalls).mockReturnValue({ calls: [{ ...call, ...done }], error: null })
-    useCore.setState({ conversationInspectorTab: 'delegation' })
+    showAgentCalls('conversation', call.id)
     const html = renderToStaticMarkup(createElement(ConversationInspector, { conversation: parent, widthRatio: 0.35, onWidthRatioChange() {} }))
     expect(html).toContain('记住了 1 条')
     expect(html).toContain('给它留一条记忆')

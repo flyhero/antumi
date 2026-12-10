@@ -63,7 +63,7 @@ import { quotaProviders } from './quota-text'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from './appearance-choice'
 import { applyLook } from './theme'
-import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type Settings } from './storage'
+import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ProjectFilterTab, type Settings } from './storage'
 import { todosShown } from './conversation-todos'
 import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from './uploaded-files'
 
@@ -89,6 +89,8 @@ type State = {
   conversations: Record<string, Conversation>
   routines: RoutineSummary[] | null
   tasks: Record<string, Task>
+  // Both conversation and task snapshots have arrived for this refresh of the online link.
+  listsReady: boolean
   chats: Record<string, ChatView>
   providers: ModelProvider[]
   // Undefined until the current connection supplies its default; null means no global default.
@@ -120,6 +122,7 @@ export const useSession = create<State>()(() => ({
   conversations: {},
   routines: null,
   tasks: {},
+  listsReady: false,
   chats: {},
   providers: [],
   defaultPermissionMode: undefined,
@@ -476,6 +479,12 @@ export async function setOfflineRecovery(enabled: boolean): Promise<void> {
   updateOfflinePush(computer)
   applyOfflineSettings()
   await saving
+}
+
+export async function rememberProjectFilter(computerKey: string | null, tab: ProjectFilterTab, project: string | null): Promise<void> {
+  if (computerKey === null || useSession.getState().current !== computerKey) return
+  await updateComputer(computerKey, (each) => ({ ...each, projectFilters: { ...each.projectFilters, [tab]: project } }))
+    .catch(() => say(t('settingsSaveFailed')))
 }
 
 async function updateComputer(computerKey: string, change: (computer: Computer) => Computer): Promise<void> {
@@ -1025,7 +1034,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     retryLater(computer.key)
   })
   useSession.setState({
-    status: 'online', welcome, defaultPermissionMode: hasDefaultMode ? undefined : null,
+    status: 'online', welcome, listsReady: false, defaultPermissionMode: hasDefaultMode ? undefined : null,
     disabledAgents: hasDisabledAgents ? undefined : [],
     ...(!hasProjectColors ? { projectColors: {} } : {}),
     ...(!welcome.features.includes('mobile-routines') ? { routines: null } : {})
@@ -1108,6 +1117,7 @@ export async function refresh(): Promise<void> {
   const link = connection
   if (!link) return
   const id = ++refreshId
+  useSession.setState({ listsReady: false })
   const merge = conversationUpdates.snapshot()
   try {
     const hasDefaultMode = link.welcome.features.includes('default-permission-mode')
@@ -1146,7 +1156,7 @@ export async function refresh(): Promise<void> {
     const tasks = await link.call('tasks.list', {})
     if (connection !== link || id !== refreshId) return
     const byId = mergeTasks(tasks)
-    useSession.setState({ tasks: byId })
+    useSession.setState({ tasks: byId, listsReady: true })
     for (const task of Object.values(byId)) showTaskNotices(task)
     await Promise.all([...watched.keys()].map((id) => loadChat(id)))
     saveCacheSoon()
@@ -1638,6 +1648,13 @@ export async function unarchiveConversation(id: string): Promise<boolean> {
 
 export async function deleteConversation(id: string): Promise<boolean> {
   return (await call('conversations.delete', { id })) !== null
+}
+
+// A free conversation, as the computer's list pins it: the row moves to the pinned section.
+export async function setConversationPinned(id: string, pinned: boolean): Promise<boolean> {
+  const changed = await call('conversations.setPinned', { id, pinned })
+  if (changed) useSession.setState((state) => ({ conversations: { ...state.conversations, [id]: changed } }))
+  return changed !== null
 }
 
 export async function continueChat(id: string): Promise<void> {

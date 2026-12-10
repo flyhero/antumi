@@ -154,6 +154,8 @@ export const AgentCallWorktree = z.object({
 })
 export type AgentCallWorktree = z.infer<typeof AgentCallWorktree>
 
+export const AgentCallModeSource = z.enum(['agent', 'picked', 'caller', 'fenced'])
+export type AgentCallModeSource = z.infer<typeof AgentCallModeSource>
 export const AgentCall = z.object({
   id: z.string().uuid(), parentId: z.string().uuid(), conversationId: z.string().uuid(),
   profile: AgentProfile, instruction: z.string().trim().min(1).max(20000),
@@ -162,6 +164,11 @@ export const AgentCall = z.object({
   // A read-only call held to reading by its instructions, in the caller's mode (see
   // Conversation.readOnlyByInstruction). Left out, its agent's read-only mode fences it.
   readOnlyByInstruction: z.boolean().optional(),
+  // Where permissionMode came from: the user's setting on its agent (agent), the mode the caller's
+  // agent named (picked), the caller's own (caller), which it follows as the user switches the
+  // caller's, or its agent's read-only mode under a caller fenced in one (fenced). Older cores leave
+  // it out; agentCallModeSource reads such a call.
+  modeSource: AgentCallModeSource.optional(),
   // Older cores leave both out: shared, with no worktree.
   workspace: AgentCallWorkspace.default('shared'),
   worktree: AgentCallWorktree.nullable().default(null),

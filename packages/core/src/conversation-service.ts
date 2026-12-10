@@ -559,9 +559,12 @@ export class ConversationService {
       // Only the newest stage of each agent counts, for the gateway the conversation would reopen on: a stage a
       // switch away left behind holds the route it opened on, and stopping what no longer runs on this provider
       // would take down the gateway of one that moved on.
+      // Only an agent that starts something beside its own process (Hermes' gateway) has one that would
+      // keep the old key: any other picks up the new key at its next start, and a turn it is running stays.
+      const leavesProcess = (agent: AgentKind) => Boolean(adapterOf(agent).launch?.cleanup)
       const agents = new Set<AgentKind>(this.store.stages(conversation.id).map((stage) => stage.agent))
       if (conversation.modelProvider === providerId) agents.add(conversation.agent)
-      const affected = [...agents].flatMap((agent) => {
+      const affected = [...agents].filter(leavesProcess).flatMap((agent) => {
         const stage = this.store.latestStage(conversation.id, agent)
         const ranOn = stage?.route?.providerId === providerId
         const runsOn = conversation.modelProvider === providerId && conversation.agent === agent
@@ -576,7 +579,7 @@ export class ConversationService {
       // would take down the route it has moved to: only a route this provider runs on now, and a stage on
       // it that has not opened yet, has a process to stop before its gateway.
       const pending = this.store.pendingLaunch(conversation.id)
-      if (pending?.stage.route?.providerId === providerId || affected.some(({ runsOn }) => runsOn)) {
+      if ((pending?.stage.route?.providerId === providerId && leavesProcess(pending.stage.agent)) || affected.some(({ runsOn }) => runsOn)) {
         try {
           await this.stop(conversation.id)
         } catch (error) {

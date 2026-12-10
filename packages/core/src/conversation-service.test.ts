@@ -5553,6 +5553,20 @@ describe('ConversationService', () => {
         expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: 'sk-gateway-rotated' })
       })
 
+      it('leaves a conversation of an agent with nothing beside its process running when a key rotates', async () => {
+        // Claude starts nothing that outlives it: its next start reads the new key, so the turn it is on stays.
+        const rotated = await keyed()
+        const saved = await rotated.save(gateway({ agents: ['claude'], apiKey: KEY }))
+        const chat = await service.create('claude', [root], true, { permissionMode: 'auto', modelProvider: saved.id })
+        const sessionId = service.get(chat.id).sessionId
+        expect(sessionId).not.toBeNull()
+
+        await rotated.save(gateway({ id: saved.id, agents: ['claude'], apiKey: 'sk-rotated' }))
+
+        expect(service.get(chat.id).sessionId).toBe(sessionId)
+        expect(daemon.killed.some((each) => each.sessionId === sessionId)).toBe(false)
+      })
+
       it('stops the ACP process before the gateway when a key rotates', async () => {
         // Its CLI is answered the way Hermes answers an ACP client: the handshake, then the session.
         const order: string[] = []

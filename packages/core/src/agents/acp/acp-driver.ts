@@ -1201,23 +1201,28 @@ export class AcpDriver implements ChatDriver {
     })
   }
 
-  // The model option of the session config with the cost and window its dialect reads from each
-  // model's own _meta and/or the models list beside it, merging per field so extra _meta keys on
-  // a config option never shadow metadata carried in the models list.
+  // The model option of the session config with the cost, window and reasoning levels its dialect
+  // reads from each model's own _meta and/or the models list beside it, merging per field and
+  // keeping prior metadata across config-only updates that omit the models list.
   private withModelMeta(config: AcpConfig[], listed: z.infer<typeof Opened>['models']): AcpConfig[] {
     const read = this.dialect.modelMeta
     if (!read) return config
     const Grouped = z.looseObject({ group: z.string(), options: z.array(AcpOptionValue) })
+    const previous = this.config.find((entry) => entry.category === 'model')
+    const prior = previous ? new Map(valuesOf(previous).map((entry) => [entry.value, entry])) : null
     const apply = (entry: AcpOptionValue): AcpOptionValue => {
       const fromEntry = entry._meta !== undefined ? read(entry._meta) : null
       const listedMeta = listed?.availableModels.find((model) => model.modelId === entry.value)?._meta
       const fromListed = listedMeta !== undefined ? read(listedMeta) : null
-      const contextWindow = entry.contextWindow ?? fromEntry?.contextWindow ?? fromListed?.contextWindow
-      const costRate = entry.costRate ?? fromEntry?.costRate ?? fromListed?.costRate
+      const kept = prior?.get(entry.value)
+      const contextWindow = entry.contextWindow ?? fromEntry?.contextWindow ?? fromListed?.contextWindow ?? kept?.contextWindow
+      const costRate = entry.costRate ?? fromEntry?.costRate ?? fromListed?.costRate ?? kept?.costRate
+      const efforts = entry.efforts ?? fromEntry?.efforts ?? fromListed?.efforts ?? kept?.efforts
       return {
         ...entry,
         ...(contextWindow != null ? { contextWindow } : {}),
-        ...(costRate != null ? { costRate } : {})
+        ...(costRate != null ? { costRate } : {}),
+        ...(efforts !== undefined ? { efforts } : {})
       }
     }
     return config.map((option) => option.category !== 'model' ? option : {
@@ -1251,7 +1256,8 @@ export class AcpDriver implements ChatDriver {
         const own = this.dialect.modelMeta?.(model._meta)
         const contextWindow = model.contextWindow ?? own?.contextWindow
         const costRate = model.costRate ?? own?.costRate
-        return { value: model.modelId, name: model.name, description: model.description, ...(contextWindow != null ? { contextWindow } : {}), ...(costRate != null ? { costRate } : {}) }
+        const efforts = own?.efforts
+        return { value: model.modelId, name: model.name, description: model.description, ...(contextWindow != null ? { contextWindow } : {}), ...(costRate != null ? { costRate } : {}), ...(efforts !== undefined ? { efforts } : {}) }
       }) }] : [])
     ]
     const next = [...config, ...legacy.filter((entry) => !config.some((one) => one.category === entry.category))]
@@ -1310,7 +1316,7 @@ export class AcpDriver implements ChatDriver {
         const levels = entry.value === model.currentValue ? (live ? valuesOf(live) : []) : this.thoughts.get(entry.value)?.values
         // Use the same live choices as changeEffort when the catalog can still list an empty default.
         const listed = live && this.dialect.emptyEffort ? undefined : this.models.find((one) => one.id === entry.value)?.efforts
-        const efforts = listed ?? levels?.map((level) => this.effortValue(level.value)) ?? []
+        const efforts = listed ?? levels?.map((level) => this.effortValue(level.value)) ?? entry.efforts?.map((level) => this.effortValue(level)) ?? []
         return { id: entry.value, label: entry.name, description: entry.description ?? null, ...(entry.contextWindow != null ? { contextWindow: entry.contextWindow } : {}), ...(entry.costRate != null ? { costRate: entry.costRate } : {}), efforts, isDefault: entry.value === (this.catalogOnly ? (this.defaultModel ?? model.currentValue) : model.currentValue) }
       }) : [],
       effort: effort ? this.effortValue(effort.currentValue) : null

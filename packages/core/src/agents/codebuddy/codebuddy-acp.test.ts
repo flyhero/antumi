@@ -178,4 +178,47 @@ describe('CodeBuddy Code ACP', () => {
     receive(driver, { id: Frame.parse(failed).id, error: { code: -32010, message: 'File backup metadata is unavailable' } })
     expect(driver.rewound(failed)).toBe('File backup metadata is unavailable')
   })
+
+  it('reads per-model _meta.effortOptions for non-default models while keeping live thought_level for the active model', () => {
+    const driver = new AcpDriver(codebuddyDialect, 'stage', options)
+    due(driver)
+    receive(driver, { id: 'codebuddy-init', result: init })
+    due(driver)
+    receive(driver, {
+      id: 'codebuddy-session',
+      result: {
+        sessionId: 'provider-session',
+        models: {
+          currentModelId: 'default-model',
+          availableModels: [
+            { modelId: 'default-model', name: 'Default', _meta: { effortOptions: [{ value: 'high', name: 'High' }] } },
+            { modelId: 'reasoning-model', name: 'Reasoning', _meta: { effortOptions: [{ value: 'low', name: 'Low' }, { value: 'xhigh', name: 'X-High' }] } },
+            { modelId: 'plain-model', name: 'Plain', _meta: { effortOptions: 'not-an-array' } },
+            { modelId: 'no-meta-model', name: 'No Meta' }
+          ]
+        },
+        configOptions: [
+          {
+            type: 'select', id: 'model', name: 'Model', category: 'model', currentValue: 'default-model',
+            options: [
+              { value: 'default-model', name: 'Default' },
+              { value: 'reasoning-model', name: 'Reasoning' },
+              { value: 'plain-model', name: 'Plain' },
+              { value: 'no-meta-model', name: 'No Meta' }
+            ]
+          },
+          {
+            type: 'select', id: 'thought_level', name: 'Deep Thinking', category: 'thought_level', currentValue: 'enabled',
+            options: [{ value: 'high', name: 'High' }, { value: 'enabled', name: 'On (default)' }]
+          }
+        ]
+      }
+    })
+    expect(items(driver, 'state').at(-1)?.models.map((model) => [model.id, model.efforts])).toEqual([
+      ['default-model', ['high', 'enabled']],
+      ['reasoning-model', ['low', 'xhigh']],
+      ['plain-model', []],
+      ['no-meta-model', []]
+    ])
+  })
 })

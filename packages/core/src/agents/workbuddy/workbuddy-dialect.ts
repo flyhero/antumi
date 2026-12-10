@@ -1,5 +1,8 @@
+import { z } from 'zod'
 import type { AcpDialect } from '../acp/acp-dialect'
-import { codebuddyDialect } from '../codebuddy/codebuddy-dialect'
+import { codebuddyDialect, codebuddyModelMeta } from '../codebuddy/codebuddy-dialect'
+
+const WorkbuddyModelMeta = z.looseObject({ credits: z.unknown().optional(), maxInputTokens: z.unknown().optional() })
 
 // What the CLI states for a model's cost, "x0.29 credits": the multiplier of the credits a turn costs, which is what a
 // user compares models by. Null for any other words.
@@ -28,6 +31,10 @@ export const workbuddyDialect: AcpDialect = {
   name: 'WorkBuddy',
   idPrefix: 'workbuddy',
   usageLimit: workbuddyUsageLimit,
-  // A model's credit multiplier and window are in its _meta (credits, maxInputTokens), not where the standard puts them.
-  modelMeta: (meta) => ({ costRate: creditRate((meta as { credits?: unknown } | null)?.credits), contextWindow: Number.isInteger((meta as { maxInputTokens?: unknown } | null)?.maxInputTokens) ? (meta as { maxInputTokens: number }).maxInputTokens : null })
+  // A model's credit multiplier, window and reasoning levels are in its _meta, not where the standard puts them.
+  modelMeta: (meta) => {
+    const fields = WorkbuddyModelMeta.safeParse(meta).data
+    const contextWindow = typeof fields?.maxInputTokens === 'number' && Number.isInteger(fields.maxInputTokens) ? fields.maxInputTokens : null
+    return { ...codebuddyModelMeta(meta), costRate: creditRate(fields?.credits), contextWindow }
+  }
 }

@@ -129,7 +129,7 @@ setTimeout(() => process.exit(0), 8000)
       token: 'acc-1', config: path.join(dir, 'agent-homes', 'workbuddy', 'acct')
     })
     // With no account given (core has none to run as), the same CLI lists nothing: the variables are what make the difference.
-    expect(await workbuddy.catalog?.(dir)).toBeNull()
+    await expect(workbuddy.catalog?.(dir)).rejects.toMatchObject({ reason: 'chat-catalog-failed' })
   }, 60_000)
 })
 

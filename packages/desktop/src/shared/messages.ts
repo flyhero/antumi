@@ -1145,6 +1145,13 @@ export const MESSAGES = {
   "AgentProfiles.worktreeOnOtherBranch": {"zh": "成员切到了分支 {branch}", "en": "The member switched to branch {branch}"},
   "AgentProfiles.worktreeUnread": {"zh": "读不到 worktree 的状态", "en": "Could not read the worktree"},
   "AgentProfiles.worktreeRemoved": {"zh": "worktree 已清理，分支还在", "en": "Worktree cleaned; the branch remains"},
+  "AgentProfiles.callModeFromAgent": {"zh": "智能体设置", "en": "Agent setting"},
+  "AgentProfiles.callModeFromPicked": {"zh": "主 Agent 指定", "en": "Set by the main agent"},
+  "AgentProfiles.callModeFromCaller": {"zh": "跟主会话", "en": "Follows the main conversation"},
+  "AgentProfiles.callModeFromFence": {"zh": "主会话只读", "en": "Main conversation reads only"},
+  "AgentProfiles.callModeNextStart": {"zh": "（下次启动起为{mode}）", "en": " (from its next start: {mode})"},
+  "AgentProfiles.callModeUnknown": {"zh": "未知", "en": "unknown"},
+  "AgentProfiles.callModeNarrower": {"zh": "比主会话现在的权限模式窄，会多问几次", "en": "Narrower than the main conversation's mode now, so it asks more"},
   "AgentProfiles.copyBranch": {"zh": "复制分支名", "en": "Copy branch name"},
   "AgentProfiles.branchCopied": {"zh": "已复制分支名", "en": "Branch name copied"},
   "AgentProfiles.callable": {"zh": "允许调用的智能体", "en": "Agents it can call"},
@@ -1525,6 +1532,13 @@ export const MESSAGES = {
   "Readiness.providerReady": {"zh": "服务商已配置", "en": "Provider configured"},
   "ModelsUnavailable.text": {"zh": "选不了模型：{reason}", "en": "No models to pick: {reason}"},
   "ModelsUnavailable.openSettings": {"zh": "去设置", "en": "Open settings"},
+  "ProblemDetail.view": {"zh": "查看详情", "en": "Details"},
+  "ProblemDetail.title": {"zh": "错误详情", "en": "Error details"},
+  "labels.chatCatalogExited": {"zh": "启动后就退出了", "en": "It exited on start"},
+  "labels.chatCatalogFailed": {"zh": "读取模型时出错", "en": "Reading its models failed"},
+  "labels.chatCatalogSpawnFailed": {"zh": "无法启动", "en": "Could not start it"},
+  "labels.chatCatalogTimeout": {"zh": "等待模型列表超时", "en": "Timed out waiting for its models"},
+  "labels.chatCatalogEmpty": {"zh": "没有返回可用模型，请检查它的账号或模型配置", "en": "It returned no models; check its account or model settings"},
   "labels.dshRuntimeInstallFailed": {"zh": "DeepSeek Harness 首次准备失败，需要 pnpm 和网络，就绪后重试", "en": "DeepSeek Harness could not prepare; it needs pnpm and a network connection, then try again"},
   "labels.dshRuntimeMissing": {"zh": "Antumi 缺少 DeepSeek Harness 运行时，请重新安装 Antumi", "en": "Antumi is missing the DeepSeek Harness runtime; reinstall Antumi"},
   "SkillsSettingsSection.activationMode": { "zh": "启用方式", "en": "Activation" },
@@ -4110,6 +4124,26 @@ export const MESSAGES = {
   "ChatRequestCards.noRuleCanBeSavedForThisRequest": {
     "zh": "这次没有能记住的规则，同类调用之后还会问；想少问几次，可以在输入框下方换个权限模式。",
     "en": "No rule can be saved for this request. Similar calls will ask again. Change the permission mode below the composer to reduce prompts."
+  },
+  "ChatRequestCards.memberModeFollowsCaller": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。成员跟着主会话的权限模式（现为{mode}），在主会话换模式就会带上它，Codex 这类 Agent 从下一轮起生效。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. This member follows the main conversation's permission mode (now {mode}): change it there, and agents like Codex take it from their next turn."
+  },
+  "ChatRequestCards.memberModePicked": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。成员的权限模式（{mode}）是主 Agent 委派时指定的，要换请取消后重新委派。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. The main agent set this member's permission mode ({mode}) when delegating; to change it, cancel and delegate again."
+  },
+  "ChatRequestCards.memberModeFromAgent": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。成员的权限模式（{mode}）来自智能体的设置，可在智能体的配置里改。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. This member's permission mode ({mode}) comes from the agent's settings; change it in the agent's configuration."
+  },
+  "ChatRequestCards.memberModeFenced": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。主会话只读，成员按只读的权限模式（{mode}）运行。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. The main conversation only reads, so this member runs in a read-only mode ({mode})."
+  },
+  "ChatRequestCards.memberModeFixed": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。成员的权限模式（{mode}）在委派时定下，不能在这里换。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. This member's permission mode ({mode}) was set when it was delegated and cannot be changed here."
   },
   "ChatRequestCards.numberKeysToSelectEnterToSubmit": {
     "zh": "数字键选择 · Enter 提交",
@@ -10607,6 +10641,14 @@ export const MESSAGES = {
   "Squads.checkSquadConfiguration": {
     "zh": "请检查团队配置",
     "en": "Check team configuration"
+  },
+  "Squads.chooseEditableMember": {
+    "zh": "团队至少需要一名可修改的成员。请展开一名团队成员，将其能力设为「可修改」，再保存。",
+    "en": "The team needs at least one member who can edit. Expand a team member, set their capability to allow edits, and save again."
+  },
+  "Squads.saveFailed": {
+    "zh": "团队保存失败",
+    "en": "Could not save team"
   },
   "Squads.squadName": {
     "zh": "团队名称{value1}",

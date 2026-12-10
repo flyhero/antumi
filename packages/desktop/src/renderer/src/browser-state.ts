@@ -84,9 +84,9 @@ export function useDockScope(): string {
   return useCore((s) => dockScope(s, lent))
 }
 
-// Whether the dock is showing this scope right now: the chat it follows, with the browser panel up and
-// the browser not in a window of its own. A tab list arriving while the dock shows nothing of it leaves
-// the selection to fall back on its own.
+// Whether the dock is showing this scope right now: the chat it follows, with the browser panel up
+// and the browser not in a window of its own. Only the tab the user is looking at is worth keeping
+// when the chat's first tab arrives.
 function dockShowing(scope: string): boolean {
   const s = useCore.getState()
   return s.browserPanelOpen && !s.panelWindows.includes('browser') && dockScope(s) === scope
@@ -180,13 +180,13 @@ export function dockTabs(state: Record<string, BrowserTabs>, scope: string): Bro
   }
 }
 
-// A chat with no tabs of its own shows one of the user's. While it is the chat on screen, carry
-// that tab's id as the selection (it can be a personal tab, absent from this scope's own tabs),
-// so the agent's first tab joins the strip without pulling the panel off the page. A chat in the
-// background still follows its own tabs.
-function shownTabs(state: Record<string, BrowserTabs>, scope: string, onScreen: boolean): BrowserTabs | undefined {
+// A chat with no tabs of its own shows one of the user's. While the dock shows that chat, carry
+// the shown tab's id as the selection (it can be a personal tab, absent from this scope's own
+// tabs), so the agent's first tab joins the strip without pulling the panel off the page. A chat
+// the dock is not showing follows its own tabs.
+function shownTabs(state: Record<string, BrowserTabs>, scope: string, shown: boolean): BrowserTabs | undefined {
   const own = state[scope]
-  if (!onScreen || (own && own.tabs.length > 0)) return own
+  if (!shown || (own && own.tabs.length > 0)) return own
   return { tabs: [], selectedId: dockTabs(state, scope).selectedId }
 }
 

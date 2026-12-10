@@ -18,6 +18,10 @@ describe('selectAfter', () => {
     expect(selectAfter({ tabs: [], selectedId: 'gone' }, [tab('a'), tab('b')]).selectedId).toBe('b')
     expect(selectAfter({ tabs: [], selectedId: 'a' }, []).selectedId).toBeNull()
   })
+
+  it('keeps nothing when the list is empty, even for a personal tab', () => {
+    expect(selectAfter({ tabs: [], selectedId: 'p' }, [], [tab('p')]).selectedId).toBeNull()
+  })
 })
 
 describe('the scope of every tab', () => {
@@ -102,6 +106,15 @@ describe('the docked browser follows navigation', () => {
     expect(dockTabs(useBrowserTabs.getState(), 'c').tabs.map((each) => each.id)).toEqual(['agent', 'personal'])
   })
 
+  it('keeps the personal tab when the chat\'s first tab arrives after an empty list', () => {
+    useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
+    receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
+    selectConversation('c')
+    receiveBrowserTabs('c', [])
+    receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }])
+    expect(panelSelectedTab()).toBe('personal')
+  })
+
   it('follows the personal tab the user picked last once an empty chat gets none', () => {
     useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
     receiveBrowserTabs(null, [{ ...tab('p1', true), conversationId: null }, { ...tab('p2'), conversationId: null }])
@@ -111,6 +124,20 @@ describe('the docked browser follows navigation', () => {
     selectConversation('other')
     selectBrowserTab('other', 'p2')
     selectConversation('c')
+    expect(panelSelectedTab()).toBe('p2')
+  })
+
+  it('follows the personal tab picked elsewhere once the chat\'s own tabs all close', () => {
+    useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
+    receiveAllBrowserTabs([
+      { ...tab('own', true), conversationId: 'c' },
+      { ...tab('p1', true), conversationId: null },
+      { ...tab('p2'), conversationId: null }
+    ])
+    selectConversation('c')
+    selectBrowserTab('c', 'p1')
+    selectBrowserTab('other', 'p2')
+    receiveBrowserTabs('c', [])
     expect(panelSelectedTab()).toBe('p2')
   })
 
@@ -135,6 +162,7 @@ describe('the docked browser follows navigation', () => {
     expect(panelSelectedTab()).toBe('agent')
   })
 
+  // The app hides the dock when detaching; the flag pair pins the extra guard.
   it('shows the chat\'s own tab when the browser is in a window of its own', () => {
     useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
     receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])

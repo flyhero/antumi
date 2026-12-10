@@ -171,7 +171,8 @@ export class McpServerStore {
     return this.serially(async () => {
       const previous = this.servers.find((each) => each.name === input.name) ?? null
       const given = input.transport
-      // A file is not trusted with a scheme, credentials, query or fragment this home cannot reach.
+      // A file is not trusted with a scheme this home cannot reach; a username or password in the
+      // address is dropped, and the rest of the address is the server's own.
       const url = given.type === 'http' ? transferUrl(given.url) : null
       // Secrets are kept only where they were saved to go: a file must not redirect them by naming
       // another command, argument list, folder or address under a name this home already holds.
@@ -262,14 +263,13 @@ function sameArgs(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((arg, index) => arg === right[index])
 }
 
-// A configuration file may only name a plain http(s) origin: a file or another scheme is not
-// reachable here, credentials, a query or a fragment would travel where they were not saved for,
-// and a path is opaque enough to carry a token with no keyword.
+// A configuration file carries the address another computer uses. A scheme this home cannot reach
+// is refused; a username or password in the address is a credential and is dropped, the rest of the
+// URL — path, query and fragment included — is the server's own address. Nothing is opened here.
 function transferUrl(text: string): string {
   const parsed = new URL(text)
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Rejection('mcp-bad-url', '地址要以 http:// 或 https:// 开头')
-  if (parsed.username || parsed.password) throw new Rejection('mcp-bad-url', '地址里不能带用户名或密码')
-  if (parsed.search || parsed.hash) throw new Rejection('mcp-bad-url', '地址里不能带 ? 参数或 # 片段')
-  if (parsed.pathname !== '/' && parsed.pathname !== '') throw new Rejection('mcp-bad-url', '配置文件里的地址不能带路径，请在这台电脑上重新填写')
+  parsed.username = ''
+  parsed.password = ''
   return parsed.href
 }

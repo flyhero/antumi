@@ -31,7 +31,6 @@ const ACTION_LABEL = {
 function skipReasonLabel(reason: string): string {
   switch (reason) {
     case 'conflict-kept': return t('ConfigTransfer.skipConflictKept')
-    case 'needs-completion': return t('ConfigTransfer.skipNeedsCompletion')
     case 'path-missing': return t('ConfigTransfer.skipPathMissing')
     default: return t('ConfigTransfer.skipOther')
   }
@@ -39,16 +38,11 @@ function skipReasonLabel(reason: string): string {
 const itemKey = (item: ConfigTransferPreviewItem) => `${item.category}:${item.sourceId}`
 type ConflictChoice = 'keep' | 'overwrite'
 
-// A new command has no prompt in the file: until one is typed here it is skipped, not added.
-export function skipsForPrompt(item: ConfigTransferPreviewItem, prompt: string | undefined): boolean {
-  return item.action === 'create' && item.needsPrompt && !prompt?.trim()
-}
-
 // What the summary line promises: an entry that will be skipped is not counted as an addition.
-export function previewCounts(items: readonly ConfigTransferPreviewItem[], promptOf: (item: ConfigTransferPreviewItem) => string | undefined) {
+export function previewCounts(items: readonly ConfigTransferPreviewItem[]) {
   const counts = { create: 0, update: 0, conflict: 0, skip: 0 }
   for (const item of items) {
-    if (item.skipReason || skipsForPrompt(item, promptOf(item))) counts.skip++
+    if (item.skipReason) counts.skip++
     else counts[item.action]++
   }
   return counts
@@ -63,9 +57,6 @@ export function ConfigTransferSettings() {
   const [conflicts, setConflicts] = useState<Record<string, ConflictChoice>>({})
   const [paths, setPaths] = useState<Record<string, string>>({})
   const [reviewedPaths, setReviewedPaths] = useState<ConfigTransferPathMapping[]>([])
-  // Prompts typed here for commands the file brought without one. They stay in this window and are
-  // sent only with the confirmation; the export, the preview and its stored state never hold them.
-  const [prompts, setPrompts] = useState<Record<string, string>>({})
   const [result, setResult] = useState<ConfigTransferImportResult | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const fileId = useId()
@@ -126,7 +117,6 @@ export function ConfigTransferSettings() {
     setConflicts({})
     setPaths({})
     setReviewedPaths([])
-    setPrompts({})
     setText('')
     if (file.size > CONFIG_TRANSFER_MAX_BYTES) { setMessage(t('ConfigTransfer.tooLarge')); return }
     setBusy('preview')
@@ -142,7 +132,6 @@ export function ConfigTransferSettings() {
     setText(content)
     setPreview(found)
     setConflicts(Object.fromEntries(found.items.flatMap((item) => item.action === 'conflict' ? [[itemKey(item), 'keep' as const]] : [])))
-    setPrompts({})
   }
 
   const pick = async (path: ConfigTransferPreview['paths'][number]) => {
@@ -159,7 +148,6 @@ export function ConfigTransferSettings() {
     setConflicts({})
     setPaths({})
     setReviewedPaths([])
-    setPrompts({})
     setResult(null)
   }
 
@@ -170,11 +158,7 @@ export function ConfigTransferSettings() {
     const chosen = preview.items.flatMap((item) => item.action === 'conflict'
       ? [{ category: item.category, sourceId: item.sourceId, choice: conflicts[itemKey(item)] ?? 'keep' }]
       : [])
-    const completions = preview.items.flatMap((item) => {
-      const prompt = prompts[itemKey(item)]?.trim()
-      return item.needsPrompt && prompt ? [{ sourceId: item.sourceId, prompt }] : []
-    })
-    const imported = await importConfigTransfer({ token: preview.token, conflicts: chosen, pathMappings: reviewedPaths, completions })
+    const imported = await importConfigTransfer({ token: preview.token, conflicts: chosen, pathMappings: reviewedPaths })
     setBusy(null)
     if (!imported) return
     setResult(imported)
@@ -183,12 +167,10 @@ export function ConfigTransferSettings() {
     setConflicts({})
     setPaths({})
     setReviewedPaths([])
-    setPrompts({})
   }
 
-  // A new command with no prompt typed here is skipped, so it is not counted as an addition.
-  const willSkip = (item: ConfigTransferPreviewItem) => Boolean(item.skipReason) || skipsForPrompt(item, prompts[itemKey(item)])
-  const counts = preview ? previewCounts(preview.items, (item) => prompts[itemKey(item)]) : null
+  const willSkip = (item: ConfigTransferPreviewItem) => Boolean(item.skipReason)
+  const counts = preview ? previewCounts(preview.items) : null
 
   return (
     <>
@@ -261,20 +243,6 @@ export function ConfigTransferSettings() {
                           {note.message}
                         </p>
                       ))}
-                      {item.needsPrompt && (
-                        <label className="config-transfer-prompt">
-                          <span className="settings-row-description">{t('ConfigTransfer.commandPromptLabel')}</span>
-                          <textarea
-                            className="input"
-                            value={prompts[key] ?? ''}
-                            placeholder={t('ConfigTransfer.commandPromptPlaceholder')}
-                            rows={3}
-                            spellCheck={false}
-                            onChange={(event) => setPrompts((current) => ({ ...current, [key]: event.target.value }))}
-                          />
-                          {skipsForPrompt(item, prompts[key]) && <span className="settings-row-description warning">{t('ConfigTransfer.commandPromptSkip')}</span>}
-                        </label>
-                      )}
                     </div>
                     {item.action === 'conflict' && !item.skipReason && !pathConflict(item) && (
                       <div className="config-transfer-conflict">

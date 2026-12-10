@@ -1,9 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { CONFIG_TRANSFER_SCHEMA_VERSION, CORE_FEATURES, ConfigTransferBundle, ConfigTransferImportRequest, ConfigTransferPreview, ConfigTransferPreviewRequest } from './index'
+import {
+  CONFIG_TRANSFER_SCHEMA_VERSION,
+  CORE_FEATURES,
+  ConfigTransferBundle,
+  ConfigTransferImportRequest,
+  ConfigTransferPreview,
+  ConfigTransferPreviewRequest,
+  MOBILE_METHODS
+} from './index'
 
 const empty = { schemaVersion: 1, kind: 'antumi-config', createdAt: 1 }
-const command = (sourceId: string, name: string, projectPath: string | null = null) => ({ sourceId, fields: { name, projectPath } })
+const command = (sourceId: string, name: string, projectPath: string | null = null) => ({
+  sourceId,
+  fields: { name, description: '', prompt: 'Do it', projectPath }
+})
 const agent = (sourceId: string, name: string) => ({ sourceId, fields: { name, agent: 'claude' } })
 
 describe('config transfer protocol', () => {
@@ -18,7 +29,7 @@ describe('config transfer protocol', () => {
     const preview = ConfigTransferPreview.parse({ token: 't', schemaVersion: 1, createdAt: 1, items: [], paths: [], notes: [] })
     expect(preview.token).toBe('t')
     const request = ConfigTransferImportRequest.parse({ token: preview.token })
-    expect(request).toMatchObject({ token: 't', conflicts: [], pathMappings: [], completions: [] })
+    expect(request).toMatchObject({ token: 't', conflicts: [], pathMappings: [] })
   })
 
   it('defaults absent mappings for clients and refuses shares and device paths as targets', () => {
@@ -42,12 +53,13 @@ describe('config transfer protocol', () => {
     expect(ConfigTransferBundle.safeParse({ ...empty, chatCommands: [command(randomUUID(), 'review', '/a'), command(randomUUID(), 'Review', '/a')] }).success).toBe(false)
   })
 
-  it('keeps a prompt typed for an import out of the file’s own fields', () => {
-    const parsed = ConfigTransferImportRequest.parse({ token: 't', completions: [{ sourceId: 's', prompt: '  Review $ARGUMENTS  ' }] })
-    expect(parsed.completions).toEqual([{ sourceId: 's', prompt: 'Review $ARGUMENTS' }])
-    // A blank prompt is not a completion, and no command field can carry one.
-    expect(ConfigTransferImportRequest.safeParse({ token: 't', completions: [{ sourceId: 's', prompt: '   ' }] }).success).toBe(false)
-    expect(ConfigTransferBundle.safeParse({ ...empty, chatCommands: [command(randomUUID(), 'review')] }).success).toBe(true)
+  it('carries the prompt and description the user typed', () => {
+    const parsed = ConfigTransferBundle.parse({ ...empty, chatCommands: [command(randomUUID(), 'review')] })
+    expect(parsed.chatCommands[0]?.fields).toMatchObject({ prompt: 'Do it', description: '' })
+  })
+
+  it('keeps the phone away from the transfer methods', () => {
+    for (const method of ['config.export', 'config.previewImport', 'config.import']) expect(Object.keys(MOBILE_METHODS)).not.toContain(method)
   })
 
   it('is a feature and an RPC a client can find', () => {

@@ -40,7 +40,8 @@ export class DiscussionPresetStore {
 
   save(fields: DiscussionPresetFields, id?: string): DiscussionPreset {
     const at = this.now()
-    const base = id ? this.get(id) : { id: randomUUID(), createdAt: at }
+    // An import names the id; one nothing was saved under is new rather than an error.
+    const base = id ? this.find(id) ?? { id, createdAt: at } : { id: randomUUID(), createdAt: at }
     const preset = DiscussionPreset.parse({ ...base, ...DiscussionPresetFields.parse(fields), updatedAt: at })
     this.db.prepare('INSERT INTO discussion_presets (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data')
       .run(preset.id, JSON.stringify(preset))

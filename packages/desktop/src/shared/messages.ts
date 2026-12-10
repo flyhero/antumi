@@ -14627,8 +14627,8 @@ export const MESSAGES = {
     "en": "Export settings"
   },
   "ConfigTransfer.exportHint": {
-    "zh": "选择要带走的类别。导出文件只保留名称和结构化设置，不含 API Key、登录令牌、MCP 环境变量和请求头的值；说明、指令、成员角色、群聊要求、聊天命令提示词、服务商和 MCP 的地址、请求头名称、模型标签以及 MCP 启动参数都不会写入文件，导入后请在本机补全。",
-    "en": "Choose what to carry over. The file keeps names and structured settings only. It never includes API keys, sign-in tokens, or MCP environment variable and header values; notes, instructions, member roles, group chat requirements, chat command prompts, provider and MCP addresses, header names, model labels and MCP arguments never travel and must be filled in here after importing."
+    "zh": "选择要带走的类别。文件会包含智能体的说明和指令、团队和群聊配置的说明、要求与成员角色、聊天命令的提示词等自由文本，可能含有敏感内容，请自行妥善保管。文件不含 API Key、登录令牌、MCP 环境变量或请求头的值；服务商和 MCP 的地址只去掉用户名和密码。",
+    "en": "Choose what to carry over. The file holds free text such as agent notes and instructions, team and group chat notes, requirements and member roles, and chat command prompts. It may contain sensitive content; keep it safe. It never includes API keys, sign-in tokens, or MCP environment variable and header values; provider and MCP addresses lose only their username and password."
   },
   "ConfigTransfer.categoryAgents": { "zh": "智能体", "en": "Agents" },
   "ConfigTransfer.categorySquads": { "zh": "团队", "en": "Teams" },
@@ -14638,14 +14638,14 @@ export const MESSAGES = {
   "ConfigTransfer.categoryMcpServers": { "zh": "MCP", "en": "MCP servers" },
   "ConfigTransfer.exportAction": { "zh": "导出文件", "en": "Export file" },
   "ConfigTransfer.exporting": { "zh": "正在导出…", "en": "Exporting…" },
-  "ConfigTransfer.exported": { "zh": "已导出，请把文件带到另一台电脑。", "en": "Exported. Carry the file to the other computer." },
+  "ConfigTransfer.exported": { "zh": "已导出，请把文件带到另一台电脑并妥善保管。", "en": "Exported. Carry the file to the other computer and keep it safe." },
   "ConfigTransfer.importTitle": {
     "zh": "导入配置",
     "en": "Import settings"
   },
   "ConfigTransfer.importHint": {
-    "zh": "先在预览里确认会新增、更新或冲突的条目，再决定如何导入。预览只读文件结构，不运行 MCP 命令、不打开链接、不访问文件里写的路径，也不写入任何配置；选好本机目录后预览会按映射重新计算。新增或改动的 MCP 会先停用，服务商地址、请求头、模型和 MCP 参数需在本机补全。",
-    "en": "Preview what would be added, updated or in conflict before importing. Previewing reads only the file's structure: it never runs an MCP command, opens a link, visits a path the file names or writes anything; choosing a folder here makes Core recalculate the plan. A new or changed MCP server starts disabled; provider addresses, headers, models and MCP arguments are filled in here."
+    "zh": "先在预览里确认会新增、更新或冲突的条目，再决定如何导入。预览只读文件内容，不运行 MCP 命令、不打开链接、不访问文件里写的路径，也不写入任何配置；选好本机目录后预览会按映射重新计算。导入沿用文件里的 ID，再次导入同一文件是更新；新增或改动的 MCP 会先停用，服务商地址变化后需要重新填写 API Key。",
+    "en": "Preview what would be added, updated or in conflict before importing. Previewing reads only the file: it never runs an MCP command, opens a link, visits a path the file names or writes anything; choosing a folder here makes Core recalculate the plan. Importing keeps the file's ids, so importing the same file again updates; a new or changed MCP server starts disabled, and a changed provider address needs its API key again."
   },
   "ConfigTransfer.chooseFile": { "zh": "选择配置文件", "en": "Choose a file" },
   "ConfigTransfer.reading": { "zh": "正在读取…", "en": "Reading…" },
@@ -14663,20 +14663,7 @@ export const MESSAGES = {
   "ConfigTransfer.actionUpdate": { "zh": "更新", "en": "Update" },
   "ConfigTransfer.actionConflict": { "zh": "冲突", "en": "Conflict" },
   "ConfigTransfer.actionSkip": { "zh": "将跳过", "en": "Will skip" },
-  "ConfigTransfer.commandPromptLabel": {
-    "zh": "提示词（只保存在这台电脑上；留空则跳过这条命令）",
-    "en": "Prompt (kept on this computer only; leave empty to skip this command)"
-  },
-  "ConfigTransfer.commandPromptPlaceholder": {
-    "zh": "输入 /命令 要发送的提示词",
-    "en": "Enter the prompt this command sends"
-  },
-  "ConfigTransfer.commandPromptSkip": {
-    "zh": "还没有填写提示词，确认导入时这条命令会跳过。",
-    "en": "No prompt yet; this command will be skipped when you confirm."
-  },
   "ConfigTransfer.skipConflictKept": { "zh": "保留了本机条目", "en": "Kept this computer's entry" },
-  "ConfigTransfer.skipNeedsCompletion": { "zh": "缺少需要在本机补全的内容", "en": "Needs information filled in here" },
   "ConfigTransfer.skipPathMissing": { "zh": "路径无法使用", "en": "Path unusable" },
   "ConfigTransfer.skipOther": { "zh": "已跳过", "en": "Skipped" },
   "ConfigTransfer.keepLocal": { "zh": "保留本机", "en": "Keep this computer's" },

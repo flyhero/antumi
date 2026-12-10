@@ -73,9 +73,10 @@ export class SquadService {
       if (!squadTeamModes(true).includes(mode) || !offered.includes(mode)) throw new Rejection('chat-option-invalid', `成员「${member.name}」的智能体不支持所选权限模式`)
     }
   }
-  async create(fields: SquadFields): Promise<Squad> {
+  // id: an import keeps the id it came with, so references to the team in the same file stay whole.
+  async create(fields: SquadFields, id?: string): Promise<Squad> {
     await this.validateFields(fields)
-    const squad = this.store.create(fields)
+    const squad = this.store.create(fields, id)
     this.events.squad(squad)
     return squad
   }

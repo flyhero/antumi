@@ -23,9 +23,13 @@ export class AgentProfileStore {
     return profile
   }
   // groupId: where a new profile goes. Fields hold no group, so saving one keeps whatever it is in.
-  save(fields: AgentProfileFields, id?: string, groupId: string | null = null): AgentProfile {
+  // createWithId: the id is the one the caller wants for a profile nothing was saved under.
+  save(fields: AgentProfileFields, id?: string, groupId: string | null = null, options: { createWithId?: boolean } = {}): AgentProfile {
     const at = this.now()
-    const profile = AgentProfile.parse({ ...(id ? this.get(id) : { id: randomUUID(), archivedAt: null, createdAt: at, groupId }), ...AgentProfileFields.parse(fields), updatedAt: at })
+    const base = id
+      ? (options.createWithId ? this.find(id) : null) ?? (options.createWithId ? { id, archivedAt: null, createdAt: at, groupId } : this.get(id))
+      : { id: randomUUID(), archivedAt: null, createdAt: at, groupId }
+    const profile = AgentProfile.parse({ ...base, ...AgentProfileFields.parse(fields), updatedAt: at })
     this.write(profile)
     return profile
   }

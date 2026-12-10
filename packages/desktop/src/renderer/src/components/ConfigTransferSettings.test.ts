@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ConfigTransferPreviewItem } from '@antumi/protocol'
 import { previewCounts } from './ConfigTransferSettings'
+import { t } from '../i18n'
 
 const item = (overrides: Partial<ConfigTransferPreviewItem>): ConfigTransferPreviewItem => ({
   category: 'chatCommands',
@@ -21,5 +22,12 @@ describe('config transfer preview counts', () => {
       item({ sourceId: 'unmapped', name: 'deploy', skipReason: 'path-missing' })
     ]
     expect(previewCounts(items)).toEqual({ create: 1, update: 1, conflict: 1, skip: 1 })
+  })
+
+  it('says what the file carries besides dedicated credential values', () => {
+    const hint = t('ConfigTransfer.exportHint')
+    expect(hint).toContain('专用凭据字段')
+    expect(hint).toContain('命令参数')
+    expect(hint).toContain('路径和查询')
   })
 })

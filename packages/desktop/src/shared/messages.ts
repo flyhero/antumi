@@ -14627,8 +14627,8 @@ export const MESSAGES = {
     "en": "Export settings"
   },
   "ConfigTransfer.exportHint": {
-    "zh": "选择要带走的类别。文件会包含智能体的说明和指令、团队和群聊配置的说明、要求与成员角色、聊天命令的提示词等自由文本，可能含有敏感内容，请自行妥善保管。文件不含 API Key、登录令牌、MCP 环境变量或请求头的值；服务商和 MCP 的地址只去掉用户名和密码。",
-    "en": "Choose what to carry over. The file holds free text such as agent notes and instructions, team and group chat notes, requirements and member roles, and chat command prompts. It may contain sensitive content; keep it safe. It never includes API keys, sign-in tokens, or MCP environment variable and header values; provider and MCP addresses lose only their username and password."
+    "zh": "选择要带走的类别。文件会包含智能体的说明和指令、团队和群聊配置的说明、要求与成员角色、聊天命令的提示词等自由文本，可能含有敏感内容，请自行检查并妥善保管。文件不含 API Key、登录令牌、MCP 环境变量或请求头等专用凭据字段的值；但 MCP 的命令参数、HTTP 地址的路径和查询仍会随文件导出，其中手填的令牌也会一起导出，请在带走前检查。服务商和 MCP 的地址只去掉用户名和密码。",
+    "en": "Choose what to carry over. The file holds free text such as agent notes and instructions, team and group chat notes, requirements and member roles, and chat command prompts. It may contain sensitive content; check it and keep it safe. Dedicated credential fields such as API keys, sign-in tokens, and MCP environment variable and header values are never included, but MCP command arguments and an HTTP address's path and query are, so a token typed into them travels too. Check the file before carrying it. Provider and MCP addresses lose only their username and password."
   },
   "ConfigTransfer.categoryAgents": { "zh": "智能体", "en": "Agents" },
   "ConfigTransfer.categorySquads": { "zh": "团队", "en": "Teams" },

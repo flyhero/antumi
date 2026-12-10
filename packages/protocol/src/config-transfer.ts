@@ -104,14 +104,12 @@ export const ConfigTransferBundle = z.object({
   checkUnique(bundle.agents, (agent) => agent.sourceId, ctx, ['agents'])
   checkUnique(bundle.agents, (agent) => configTransferNameKey(agent.fields.name), ctx, ['agents'])
   checkUnique(bundle.squads, (squad) => squad.sourceId, ctx, ['squads'])
-  checkUnique(bundle.squads, (squad) => configTransferNameKey(squad.fields.name), ctx, ['squads'])
   checkUnique(bundle.discussionPresets, (preset) => preset.sourceId, ctx, ['discussionPresets'])
   checkUnique(bundle.discussionPresets, (preset) => configTransferNameKey(preset.fields.name), ctx, ['discussionPresets'])
   checkUnique(bundle.chatCommands, (command) => command.sourceId, ctx, ['chatCommands'])
   // The same name may live in two projects; only one per project would match one target.
   checkUnique(bundle.chatCommands, (command) => configTransferCommandKey(command.fields.name, command.fields.projectPath), ctx, ['chatCommands'])
   checkUnique(bundle.modelProviders, (provider) => provider.sourceId, ctx, ['modelProviders'])
-  checkUnique(bundle.modelProviders, (provider) => configTransferNameKey(provider.name), ctx, ['modelProviders'])
   checkUnique(bundle.mcpServers, (server) => server.name, ctx, ['mcpServers'])
 })
 export type ConfigTransferBundle = z.infer<typeof ConfigTransferBundle>

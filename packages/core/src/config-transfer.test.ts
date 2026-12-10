@@ -4,23 +4,23 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  AgentProfile,
   AgentProfileFields,
   ConfigTransferBundle,
   DiscussionPreset,
   DiscussionPresetFields,
-  Squad,
   SquadFields,
-  type AgentGroup,
   type AgentProfile as Profile,
   type ModelProvider,
   type Squad as Team
 } from '@antumi/protocol'
 import { ConfigImportStore, ConfigTransferService } from './config-transfer'
+import { AgentProfileStore } from './agent-profile-store'
 import { ChatCommandStore } from './chat-commands'
 import { CredentialStore } from './credential-store'
+import { DiscussionPresetStore } from './discussion-preset-store'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
+import { SquadStore } from './squad-store'
 import { TaskStore } from './task-store'
 
 const LEAD = '44444444-4444-4444-8444-444444444444'
@@ -40,68 +40,33 @@ function harness() {
   const registry = new ConfigImportStore(path.join(dir, 'config-imports.json'))
   const knownPaths = new Set<string>()
   const checkedPaths: string[] = []
-  const groups: AgentGroup[] = []
-  const agents: Profile[] = []
-  const squads: Team[] = []
-  const presets: DiscussionPreset[] = []
   const database = path.join(dir, 'antumi.db')
   const tasks = new TaskStore(database)
   const commandStore = new ChatCommandStore(database, () => {}, now)
+  const profileStore = new AgentProfileStore(database, now)
+  const squadStore = new SquadStore(database, now)
+  const presetStore = new DiscussionPresetStore(database, now)
   const credentials = new CredentialStore(path.join(dir, 'credentials.json'))
   let providerSeq = 0
   const providerPrefix = randomUUID().slice(0, 8)
   const providers = new ModelProviderStore(path.join(dir, 'model-providers.json'), credentials, () => {}, (kind) => `${kind}-${providerPrefix}-${++providerSeq}`)
   const mcp = new McpServerStore(path.join(dir, 'mcp-servers.json'), credentials)
   const profiles = {
-    list: () => agents,
-    saved: (id: string) => agents.find((profile) => profile.id === id) ?? null,
-    groups: () => groups,
-    saveGroup: (name: string) => {
-      const group: AgentGroup = { id: randomUUID(), name, createdAt: now(), updatedAt: now() }
-      groups.push(group)
-      return group
-    },
-    save: (fields: AgentProfileFields, id?: string, groupId?: string | null, options: { createWithId?: boolean } = {}): Profile => {
-      const at = now()
-      const previous = id ? agents.find((profile) => profile.id === id) : undefined
-      if (id && !previous && !options.createWithId) throw new Error('profile not found')
-      const profile = AgentProfile.parse({
-        ...(previous ?? { id: id ?? randomUUID(), archivedAt: null, createdAt: at }),
-        ...AgentProfileFields.parse(fields),
-        ...(groupId ? { groupId } : {}),
-        updatedAt: at
-      })
-      if (previous) agents.splice(agents.indexOf(previous), 1, profile)
-      else agents.push(profile)
-      return profile
-    }
+    list: () => profileStore.list(),
+    saved: (id: string) => profileStore.find(id),
+    groups: () => profileStore.groups(),
+    saveGroup: (name: string) => profileStore.saveGroup(name),
+    save: (fields: AgentProfileFields, id?: string, groupId?: string | null, options: { createWithId?: boolean } = {}): Profile =>
+      profileStore.save(fields, id, groupId ?? null, options)
   }
   const team = {
-    list: () => squads,
-    create: async (fields: SquadFields, id?: string): Promise<Team> => {
-      const at = now()
-      const squad = Squad.parse({ ...SquadFields.parse(fields), id: id ?? randomUUID(), archivedAt: null, createdAt: at, updatedAt: at })
-      squads.push(squad)
-      return squad
-    },
-    update: async (id: string, fields: SquadFields): Promise<Team> => {
-      const previous = squads.find((squad) => squad.id === id)
-      if (!previous) throw new Error('squad not found')
-      const squad = Squad.parse({ ...previous, ...SquadFields.parse(fields), updatedAt: now() })
-      squads.splice(squads.indexOf(previous), 1, squad)
-      return squad
-    }
+    list: () => squadStore.list(),
+    create: async (fields: SquadFields, id?: string): Promise<Team> => squadStore.create(fields, id),
+    update: async (id: string, fields: SquadFields): Promise<Team> => squadStore.update(id, fields)
   }
   const presetService = {
-    list: () => presets,
-    save: (fields: DiscussionPresetFields, id?: string): DiscussionPreset => {
-      const at = now()
-      const previous = id ? presets.find((preset) => preset.id === id) : undefined
-      const preset = DiscussionPreset.parse({ ...(previous ?? { id: id ?? randomUUID(), createdAt: at }), ...DiscussionPresetFields.parse(fields), updatedAt: at })
-      if (previous) presets.splice(presets.indexOf(previous), 1, preset)
-      else presets.push(preset)
-      return preset
-    }
+    list: () => presetStore.list(),
+    save: (fields: DiscussionPresetFields, id?: string, options: { createWithId?: boolean } = {}): DiscussionPreset => presetStore.save(fields, id, options)
   }
   const service = new ConfigTransferService({
     profiles, squads: team, presets: presetService, chatCommands: commandStore, providers, mcp, registry,
@@ -110,9 +75,12 @@ function harness() {
       return knownPaths.has(candidate)
     }
   })
-  const close = () => { commandStore.close(); tasks.close() }
+  const close = () => { presetStore.close(); squadStore.close(); profileStore.close(); commandStore.close(); tasks.close() }
   const harness = {
-    dir, close, registry, knownPaths, checkedPaths, agents, squads, presets,
+    dir, close, registry, knownPaths, checkedPaths,
+    get agents() { return profileStore.list() },
+    get squads() { return squadStore.list() },
+    get presets() { return presetStore.list() },
     get commands() { return commandStore.list() },
     credentials, providers, mcp, profiles, team, presetService, commandStore, service
   }
@@ -388,6 +356,230 @@ describe('portable config transfer', () => {
     }
   })
 
+  it('keeps references to entries the file does not carry, found by their original ids', async () => {
+    const source = harness()
+    const seeded = await seedSource(source)
+    const squadDocument = source.service.export(['squads'])
+    const agentDocument = source.service.export(['agents'])
+    // The same export without the agent the other one calls: a file that only names it.
+    agentDocument.agents = agentDocument.agents.filter((agent) => agent.fields.name !== 'Dev')
+    const target = harness()
+    const provider = await target.providers.save({
+      id: null, name: seeded.provider.name, preset: 'custom', apiKey: 'sk-target-key', agents: ['claude'],
+      anthropic: seeded.provider.anthropic, openai: seeded.provider.openai, gemini: seeded.provider.gemini,
+      models: seeded.provider.models, defaultModel: seeded.provider.defaultModel, smallModel: seeded.provider.smallModel,
+      headers: seeded.provider.headers, smallJobs: seeded.provider.smallJobs
+    }, { id: seeded.provider.id })
+    const reviewer = source.profiles.list().find((profile) => profile.name === 'Reviewer')
+    const dev = source.profiles.list().find((profile) => profile.name === 'Dev')
+    const squad = source.squads[0]
+    if (!reviewer || !dev || !squad) throw new Error('source seed is incomplete')
+    const savedReviewer = target.profiles.save(AgentProfileFields.parse(reviewer), reviewer.id, null, { createWithId: true })
+    const savedDev = target.profiles.save(AgentProfileFields.parse(dev), dev.id, null, { createWithId: true })
+    const savedSquad = await target.team.create(SquadFields.parse(squad), squad.id)
+
+    // Importing only the team: its members still name the agents and provider this home has.
+    const preview = target.service.preview(JSON.stringify(squadDocument))
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([])
+    const imported = target.squads.find((each) => each.id === savedSquad.id)
+    expect(imported?.members.map((member) => [member.profileId, member.modelProvider])).toEqual([
+      [savedReviewer.id, provider.id],
+      [savedDev.id, undefined]
+    ])
+
+    // Importing only the agents: the provider, the callable agent and team stay as this home has them.
+    const again = target.service.preview(JSON.stringify(agentDocument))
+    const second = await target.service.import({ token: again.token })
+    expect(second.failed).toEqual([])
+    const importedReviewer = target.profiles.saved(savedReviewer.id)
+    expect(importedReviewer).toMatchObject({
+      modelProvider: provider.id,
+      callableProfiles: [savedDev.id],
+      callableSquads: [savedSquad.id]
+    })
+  })
+
+  it('prefers an exact id to a saved overwrite mapping', async () => {
+    const source = harness()
+    const { content, provider } = await seedSource(source)
+    const bundle = ConfigTransferBundle.parse(JSON.parse(content))
+    const target = harness()
+    const direct = await target.providers.save({
+      id: null, name: 'A different local name', preset: 'custom', apiKey: 'sk-target-key', agents: ['claude'],
+      anthropic: provider.anthropic, openai: provider.openai, gemini: provider.gemini,
+      models: provider.models, defaultModel: provider.defaultModel, smallModel: provider.smallModel
+    }, { id: provider.id })
+    const other = await target.providers.save({
+      id: null, name: 'Somewhere else', preset: 'custom', apiKey: 'sk-other-key', agents: ['claude'],
+      anthropic: provider.anthropic, openai: provider.openai, gemini: provider.gemini,
+      models: provider.models, defaultModel: provider.defaultModel, smallModel: provider.smallModel
+    })
+    // A mapping recorded by an older import must not beat the id the file itself names.
+    target.registry.set('modelProviders', bundle.modelProviders[0]!.sourceId, other.id, other.name)
+    const preview = target.service.preview(content)
+    const item = preview.items.find((entry) => entry.category === 'modelProviders' && entry.sourceId === provider.id)
+    expect(item).toMatchObject({ action: 'update', targetId: direct.id })
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([])
+    expect(target.providers.list().find((entry) => entry.id === direct.id)?.name).toBe(provider.name)
+    expect(target.providers.list().find((entry) => entry.id === other.id)?.name).toBe('Somewhere else')
+  })
+
+  it('refuses a file whose entries would write the same target', async () => {
+    const source = harness()
+    const first = await source.providers.save({
+      id: null, name: 'First', preset: 'custom', apiKey: 'sk-first', agents: ['claude'],
+      anthropic: { baseUrl: 'https://first.example.com', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    const second = await source.providers.save({
+      id: null, name: 'Second', preset: 'custom', apiKey: 'sk-second', agents: ['claude'],
+      anthropic: { baseUrl: 'https://second.example.com', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    const content = JSON.stringify(source.service.export(['modelProviders']))
+    const target = harness()
+    await target.providers.save({
+      id: null, name: 'First here', preset: 'custom', apiKey: 'sk-local', agents: ['claude'],
+      anthropic: { baseUrl: 'https://first.example.com', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    }, { id: first.id })
+    target.registry.set('modelProviders', second.id, first.id, 'First here')
+    expect(() => target.service.preview(content)).toThrow(expect.objectContaining({ reason: 'config-transfer-target-collision' }))
+  })
+
+  it('drops an unmapped MCP folder as a change, clearing local secrets and leaving it disabled', async () => {
+    const source = harness()
+    await source.mcp.save({
+      name: 'github', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'server-github'], cwd: '/source/mcp', env: [{ key: 'GITHUB_TOKEN', value: 'source-token' }] }
+    })
+    const content = JSON.stringify(source.service.export(['mcpServers']))
+    const target = harness()
+    await target.mcp.save({
+      name: 'github', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'server-github'], cwd: null, env: [{ key: 'GITHUB_TOKEN', value: 'local-token' }] }
+    })
+    await target.mcp.setEnabled('github', true)
+    const preview = target.service.preview(content)
+    expect(preview.items[0]?.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'transport-disabled' })]))
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([])
+    expect(target.mcp.list().find((server) => server.name === 'github')?.enabled).toBe(false)
+    expect(target.mcp.resolve('github')?.transport).toMatchObject({ env: {} })
+  })
+
+  it('keeps a local MCP secret when the imported folder is mapped to where it already runs', async () => {
+    const source = harness()
+    await source.mcp.save({
+      name: 'github', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'server-github'], cwd: '/source/mcp', env: [{ key: 'GITHUB_TOKEN', value: 'source-token' }] }
+    })
+    const content = JSON.stringify(source.service.export(['mcpServers']))
+    const target = harness()
+    target.knownPaths.add('/target/mcp')
+    await target.mcp.save({
+      name: 'github', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'server-github'], cwd: '/target/mcp', env: [{ key: 'GITHUB_TOKEN', value: 'local-token' }] }
+    })
+    await target.mcp.setEnabled('github', true)
+    const pathMappings = [{ from: '/source/mcp', to: '/target/mcp' }]
+    const preview = target.service.preview(content, { pathMappings })
+    expect(preview.items[0]?.notes).not.toEqual(expect.arrayContaining([expect.objectContaining({ code: 'transport-disabled' })]))
+    const result = await target.service.import({ token: preview.token, pathMappings })
+    expect(result.failed).toEqual([])
+    expect(target.mcp.resolve('github')?.transport).toMatchObject({ cwd: '/target/mcp', env: { GITHUB_TOKEN: 'local-token' } })
+    expect(target.mcp.list().find((server) => server.name === 'github')?.enabled).toBe(true)
+  })
+
+  it('reports a server that changes only its agents as one that will start disabled', async () => {
+    const source = harness()
+    await source.mcp.save({
+      name: 'github', previousName: null, enabled: true, agents: ['claude'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'server-github'], cwd: null, env: [{ key: 'GITHUB_TOKEN', value: 'source-token' }] }
+    })
+    const content = JSON.stringify(source.service.export(['mcpServers']))
+    const target = harness()
+    await target.mcp.save({
+      name: 'github', previousName: null, enabled: true, agents: ['codex'],
+      transport: { type: 'stdio', command: 'npx', args: ['-y', 'server-github'], cwd: null, env: [{ key: 'GITHUB_TOKEN', value: 'local-token' }] }
+    })
+    await target.mcp.setEnabled('github', true)
+    const preview = target.service.preview(content)
+    expect(preview.items[0]?.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'transport-disabled' })]))
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([])
+    expect(target.mcp.list().find((server) => server.name === 'github')?.enabled).toBe(false)
+  })
+
+  it('keeps two teams or providers that share a name under their own ids, with references whole', async () => {
+    const source = harness()
+    const first = await source.providers.save({
+      id: null, name: 'Gateway', preset: 'custom', apiKey: 'sk-first', agents: ['claude'],
+      anthropic: { baseUrl: 'https://first.example.com', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    const second = await source.providers.save({
+      id: null, name: 'Gateway', preset: 'custom', apiKey: 'sk-second', agents: ['claude'],
+      anthropic: { baseUrl: 'https://second.example.com', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one'
+    })
+    const agent = source.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop', modelProvider: second.id })
+    await source.team.create({
+      name: 'Team', leaderId: LEAD,
+      members: [
+        { id: LEAD, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '', modelProvider: second.id },
+        { id: DEV, profileId: agent.id, name: 'Developer', agent: 'claude', capability: 'develop', role: '', modelProvider: second.id }
+      ]
+    })
+    await source.team.create({
+      name: 'Team', leaderId: LEAD,
+      members: [
+        { id: LEAD, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '' },
+        { id: DEV, profileId: agent.id, name: 'Developer', agent: 'claude', capability: 'develop', role: '' }
+      ]
+    })
+    const bundle = source.service.export()
+    expect(bundle.modelProviders.map((provider) => provider.sourceId)).toEqual([first.id, second.id])
+    expect(bundle.squads).toHaveLength(2)
+
+    const target = harness()
+    const preview = target.service.preview(JSON.stringify(bundle))
+    expect(preview.items.filter((item) => item.action === 'create')).toHaveLength(preview.items.length)
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([])
+    expect(target.providers.list().map((provider) => provider.id).sort()).toEqual([first.id, second.id].sort())
+    expect(target.squads).toHaveLength(2)
+    expect(target.profiles.list()[0]?.modelProvider).toBe(second.id)
+    for (const squad of target.squads) expect(squad.members.find((member) => member.id === DEV)?.profileId).toBe(agent.id)
+    expect(target.squads.filter((squad) => squad.members.every((member) => member.modelProvider === second.id))).toHaveLength(1)
+  })
+
+  it('reports only request headers this home is missing, comparing their names', async () => {
+    const source = harness()
+    await source.providers.save({
+      id: null, name: 'Gateway', preset: 'custom', apiKey: 'sk-source', agents: ['claude'],
+      anthropic: { baseUrl: 'https://gateway.example.com', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one',
+      headers: { 'X-Client': 'source-value', 'X-Missing': 'source-value' }
+    })
+    const content = JSON.stringify(source.service.export(['modelProviders']))
+    const target = harness()
+    await target.providers.save({
+      id: null, name: 'Gateway', preset: 'custom', apiKey: 'sk-target', agents: ['claude'],
+      anthropic: { baseUrl: 'https://gateway.example.com', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one',
+      headers: { 'X-Client': 'local-value', 'X-Other': 'local-value' }
+    }, { id: source.providers.list()[0]!.id })
+    const preview = target.service.preview(content)
+    const headerNotes = preview.items[0]?.notes.filter((note) => note.code === 'credential-missing' && note.message.includes('请求头'))
+    expect(headerNotes).toEqual([expect.objectContaining({ message: expect.stringContaining('1 项') })])
+    const result = await target.service.import({ token: preview.token })
+    const importNotes = result.notes.filter((note) => note.code === 'credential-missing' && note.message.includes('请求头需要'))
+    expect(importNotes).toEqual([expect.objectContaining({ message: expect.stringContaining('1 项') })])
+  })
+
   it('warns before importing broad permissions and checks nothing on disk while previewing', () => {
     const source = harness()
     source.profiles.save({
@@ -404,5 +596,8 @@ describe('portable config transfer', () => {
       expect.objectContaining({ message: expect.stringContaining('直接写入记忆') })
     ])
     expect(target.checkedPaths).toEqual([])
+    expect(target.profiles.list()).toEqual([])
+    expect(target.providers.list()).toEqual([])
+    expect(target.squads).toEqual([])
   })
 })

@@ -133,8 +133,10 @@ export class AgentProfileService {
     const unfit = channels ? checkChannelConnections(permitted, id ? this.connections(id) : []) : null
     if (unfit) throw new Rejection(unfit, `${agentDescriptor(fields.agent).label} 不能接入聊天平台`)
     if (id && this.onChannel(id) && !channels) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
-    if (!id && groupId) this.store.group(groupId)
-    const profile = this.store.save(permitted, id, id ? undefined : groupId ?? null, options)
+    // A profile being created files into its group, including one an import names an id for. An
+    // existing one keeps the group it is in.
+    if (!existing && groupId) this.store.group(groupId)
+    const profile = this.store.save(permitted, id, groupId ?? null, options)
     this.events.profile(profile)
     if (profile.homeConversationId) {
       this.staleHomes.add(profile.homeConversationId)

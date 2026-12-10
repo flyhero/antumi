@@ -1,4 +1,4 @@
-import type { AgentProfileAvatar } from '@antumi/protocol'
+import type { AgentProfileAvatar } from './agent-profile'
 
 // Antumi's own agent faces: frameless soft-clay characters on a transparent ground, each a 64×64
 // SVG whose palette colour is shaded by a radial gradient lit from the top left. Ids are stored in
@@ -169,12 +169,17 @@ export function rerolledAvatar(id: string, avatar: AgentProfileAvatar | undefine
 }
 
 const drawn = new Map<string, string>()
+export function agentAvatarSvg(id: string, avatar?: AgentProfileAvatar): string {
+  const face = faceOf(id, avatar)
+  return mascotSvg(face.mascot, face.colour)
+}
+
 export function agentAvatarUri(id: string, avatar?: AgentProfileAvatar): string {
   const face = faceOf(id, avatar)
   const key = `${face.mascot.id}/${face.colour.id}`
   let uri = drawn.get(key)
   if (!uri) {
-    uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(mascotSvg(face.mascot, face.colour))}`
+    uri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(agentAvatarSvg(id, avatar))}`
     drawn.set(key, uri)
   }
   return uri

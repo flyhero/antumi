@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { commandExists, parseWindowsShim, planLaunch, resolveCommand, type LaunchHost } from './command-launch'
+import { commandExists, launchFile, parseWindowsShim, planLaunch, resolveCommand, type LaunchHost } from './command-launch'
 
 // What npm's cmd-shim writes today, for codex.
 const NPM_SHIM = [
@@ -144,6 +144,15 @@ describe('planLaunch on Windows', () => {
     })
     // Windows PowerShell would drop the quotes.
     expect(() => planLaunch('cursor-agent', ['say "hi"'], 'C:\\', { ...env, SystemRoot: 'C:\\Windows' }, host)).toThrow('command-needs-shell')
+  })
+
+  it('skips bare PowerShell scripts on PATH even when PATHEXT lists them', () => {
+    const search = { ...env, PATHEXT: '.PS1;.EXE;.CMD' }
+    const script = 'C:\\npm\\codex.ps1'
+    const exe = 'C:\\Program Files\\nodejs\\codex.exe'
+    expect(planLaunch('codex', [], 'C:\\work', search, windows({ [script]: '', [exe]: '' }))).toMatchObject({ file: exe })
+    expect(resolveCommand('codex', 'C:\\work', search, windows({ [script]: '' }))).toBeNull()
+    expect(() => launchFile(script, [], search, windows({ [script]: '' }))).toThrow('command-needs-shell')
   })
 
   it('refuses a shim it cannot read, and reports a missing command', () => {

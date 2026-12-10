@@ -1,7 +1,7 @@
 import { useTeamCalls } from '../team-calls'
 import { useTaskCalls } from '../task-calls'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
-import type { ChatItem, Conversation, DelegationTarget } from '@antumi/protocol'
+import type { AgentKind, AgentProfile, ChatItem, Conversation, DelegationTarget } from '@antumi/protocol'
 import { showAgentCalls, useAgentCalls } from '../agent-calls'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { useDisclosure } from '../chat-disclosure'
@@ -20,9 +20,17 @@ import { ProviderPicker } from './ProviderPicker'
 import { AgentModelPicker } from './AgentModelPicker'
 import { useProviderCatalog, type ModelChoice } from '../agent-models'
 import { useConversationPane } from './conversation-pane'
+import { AgentAvatar, ProfileAvatar } from './AgentAvatar'
 import { AgentIcon, ChevronRightIcon, CloseIcon, SquadIcon } from './icons'
 import { withGroupSections } from '../agent-groups'
 import './agent-calls.css'
+
+// A saved agent's face; an agent called as it is keeps its own logo.
+function CallAvatar({ profile, profileId, agent }: { profile?: AgentProfile | null; profileId?: string | null; agent: AgentKind | null }) {
+  if (profile) return <ProfileAvatar profile={profile} />
+  if (profileId && agent) return <ProfileAvatar profile={{ id: profileId, agent }} />
+  return <AgentIcon agent={agent} />
+}
 
 // initial: what a call delegated before asked, to start the dialog from (`agent:<kind>` for an agent
 // called as it is), as when a call that stopped short is sent again rather than taken up.
@@ -104,7 +112,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); void dispatch() }}>
       <header className="modal-header"><h2 id={titleId}>{t('AgentProfiles.delegate')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={busy} onClick={onClose}><CloseIcon /></button></header>
       <p className="delegation-hint muted">{t('AgentProfiles.dispatchHint')}</p>
-      <div className="delegation-field"><span>{t('AgentProfiles.role')}</span><ChatPicker label={t('AgentProfiles.role')} value={profileId} placeholder={t('AgentProfiles.chooseRole')} size="field" placement="below" disabled={busy || loading} options={listed.map((item) => ({ value: valueOf(item), label: item.name, disabled: Boolean(item.profileId && item.quota.state === 'exhausted'), icon: <AgentIcon agent={item.agent} />, section: item.section,
+      <div className="delegation-field"><span>{t('AgentProfiles.role')}</span><ChatPicker label={t('AgentProfiles.role')} value={profileId} placeholder={t('AgentProfiles.chooseRole')} size="field" placement="below" disabled={busy || loading} options={listed.map((item) => ({ value: valueOf(item), label: item.name, disabled: Boolean(item.profileId && item.quota.state === 'exhausted'), icon: item.profileId ? <ProfileAvatar profile={{ id: item.profileId, agent: item.agent }} /> : <AgentIcon agent={item.agent} />, section: item.section,
         description: [item.profileId ? item.description || agentLabel(item.agent) : t('AgentProfiles.engine'), direct && valueOf(item) === valueOf(direct) && modelProvider ? t('ProviderPicker.provider') : delegationQuotaText(item.quota, display, now)].filter(Boolean).join(' · ') }))}
         onChange={(value) => { setProfileId(value); setProviderPick(undefined); setModelChoice({}); requestRef.current = crypto.randomUUID() }} /></div>
       {selected && rpc?.features.includes('provider-selection-v2') && <div className="delegation-field">
@@ -142,7 +150,7 @@ export function AgentDelegationResult({ conversationId, item }: { conversationId
     const team = teams?.find((each) => each.id === id)
     const task = tasks?.find((each) => each.id === id)
     const name = given?.name ?? call?.profile.name ?? team?.squad.name ?? task?.name
-    return name ? [{ id, name, agent: call?.profile.agent ?? task?.agent ?? null, state: given?.state ?? call?.state ?? task?.state ?? '', result: given?.result ?? null, error: given?.error ?? null }] : []
+    return name ? [{ id, name, profile: call?.profile ?? null, profileId: task?.profileId ?? null, agent: call?.profile.agent ?? task?.agent ?? null, state: given?.state ?? call?.state ?? task?.state ?? '', result: given?.result ?? null, error: given?.error ?? null }] : []
   })
   const show = (callId: string | null) => { pane?.focus(); showAgentCalls(surface.inspector, callId) }
   if (!results.length) {
@@ -154,13 +162,13 @@ export function AgentDelegationResult({ conversationId, item }: { conversationId
       <span className="chat-tool-name">{results.length > 1 ? t('AgentProfiles.resultsReceived', { count: results.length }) : t('AgentProfiles.resultReceived')}</span>
       <span className="chat-tool-summary">{results.map((each, index) => <Fragment key={each.id}>
         {index > 0 && ' · '}
-        <span className="delegation-delivery-agent"><AgentIcon agent={each.agent} />{each.name} <span className="delegation-delivery-state" data-state={each.state}>{endedText(each.state)}</span></span>
+        <span className="delegation-delivery-agent"><CallAvatar profile={each.profile} profileId={each.profileId} agent={each.agent} />{each.name} <span className="delegation-delivery-state" data-state={each.state}>{endedText(each.state)}</span></span>
       </Fragment>)}</span>
       <span className="chat-tool-chevron" aria-hidden="true"><ChevronRightIcon /></span>
     </button>
     {open && <div className="delegation-delivery-body">{results.map((each) => <section key={each.id} className="delegation-delivery-result">
       <header>
-        <AgentIcon agent={each.agent} />
+        <CallAvatar profile={each.profile} profileId={each.profileId} agent={each.agent} />
         <strong>{each.name}</strong>
         <span className="delegation-delivery-state" data-state={each.state}>{endedText(each.state)}</span>
         <button type="button" className="link-button" onClick={() => show(each.id)}>{t('AgentProfiles.details')}</button>
@@ -186,7 +194,7 @@ export function AgentDelegationQuestion({ conversationId, item }: { conversation
     const call = calls?.find((each) => each.id === id)
     const task = tasks?.find((each) => each.id === id)
     const name = question?.name ?? call?.profile.name ?? task?.name
-    return name ? [{ id, name, agent: call?.profile.agent ?? task?.agent ?? null, question: question?.question ?? null }] : []
+    return name ? [{ id, name, profile: call?.profile ?? null, profileId: task?.profileId ?? null, agent: call?.profile.agent ?? task?.agent ?? null, question: question?.question ?? null }] : []
   })
   const show = (callId: string | null) => { pane?.focus(); showAgentCalls(surface.inspector, callId) }
   return <div className="chat-tool-line delegation-delivery" data-open={open || undefined}>
@@ -195,13 +203,13 @@ export function AgentDelegationQuestion({ conversationId, item }: { conversation
       <span className="chat-tool-name">{asked.length > 1 ? t('AgentCallQuestions.receivedMany', { count: asked.length }) : t('AgentCallQuestions.received')}</span>
       <span className="chat-tool-summary">{asked.map((each, index) => <Fragment key={each.id}>
         {index > 0 && ' · '}
-        <span className="delegation-delivery-agent"><AgentIcon agent={each.agent} />{each.name}</span>
+        <span className="delegation-delivery-agent"><CallAvatar profile={each.profile} profileId={each.profileId} agent={each.agent} />{each.name}</span>
       </Fragment>)}</span>
       <span className="chat-tool-chevron" aria-hidden="true"><ChevronRightIcon /></span>
     </button>
     {open && <div className="delegation-delivery-body">{asked.map((each) => <section key={each.id} className="delegation-delivery-result">
       <header>
-        <AgentIcon agent={each.agent} />
+        <CallAvatar profile={each.profile} profileId={each.profileId} agent={each.agent} />
         <strong>{each.name}</strong>
         <button type="button" className="link-button" onClick={() => show(each.id)}>{t('AgentProfiles.details')}</button>
       </header>

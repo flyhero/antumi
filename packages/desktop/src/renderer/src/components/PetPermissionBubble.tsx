@@ -15,6 +15,7 @@ import { ChatRoots } from './ChatMarkdown'
 import type { RequestItem } from './ChatRequestCards'
 import { ChatPaths } from './ChatToolCard'
 import { scheduleErrorToastDismiss } from './ErrorToast'
+import { ProfileAvatar } from './AgentAvatar'
 import { AgentIcon, ChevronRightIcon, CloseIcon, DocumentIcon, HelpIcon, LockIcon, PopInIcon } from './icons'
 import './pet-companion.css'
 
@@ -127,7 +128,7 @@ export function PetPermissionBubble({
           </div>
           <div className="pet-permission-sub">
             <span className="pet-permission-agent">
-              <AgentIcon agent={conversation.agent} />
+              {conversation.profile ? <ProfileAvatar profile={conversation.profile} /> : <AgentIcon agent={conversation.agent} />}
               <span>{agentName}</span>
             </span>
             {projectPath && (

@@ -1,4 +1,4 @@
-// The desktop's agent faces (packages/desktop/src/renderer/src/components/agent-mascots.ts), as
+// The desktop's agent faces (packages/protocol/src/agent-mascots.ts), as
 // the Android app copies them (packages/mobile/src/components/agent-mascots.ts): the drawing and
 // which face an agent shows. test/agent-faces.test.ts holds all three equal; change the desktop's
 // first. Each face is an SVG document, which common/AgentFace.ets writes to a file to draw.

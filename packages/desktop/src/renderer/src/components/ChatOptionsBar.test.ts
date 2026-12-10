@@ -58,6 +58,19 @@ describe('models before an imported session resumes', () => {
     expect(useAgentCatalog).toHaveBeenCalledWith('zcode', false, null, undefined)
   })
 
+  it('takes a stopped chat’s models from the catalog where its stage listed levels only for the model it ran', () => {
+    const opencode = { ...conversation, agent: 'opencode' as const }
+    const stage = { ...state, models: [{ ...model, label: 'Stage model' }] }
+    const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: opencode, state: stage }))
+    expect(html).toContain('GLM Flash')
+    expect(html).not.toContain('Stage model')
+    expect(useAgentCatalog).toHaveBeenCalledWith('opencode', true, null, undefined)
+
+    // Until the catalog arrives, the stage's list stands in.
+    vi.mocked(useAgentCatalog).mockReturnValue(undefined)
+    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: opencode, state: stage }))).toContain('Stage model')
+  })
+
   it('takes live model choices only from the running agent', () => {
     const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...conversation, sessionId: 'running' }, state }))
     expect(html).not.toContain('GLM Flash')

@@ -55,7 +55,9 @@ export function envValue(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'
 
 function pathExtensions(env: NodeJS.ProcessEnv): string[] {
-  return (envValue(env, 'PATHEXT', 'win32') || DEFAULT_PATHEXT).split(';').map((each) => each.trim().toLowerCase()).filter((each) => each.startsWith('.'))
+  return (envValue(env, 'PATHEXT', 'win32') || DEFAULT_PATHEXT)
+    .split(';').map((each) => each.trim().toLowerCase())
+    .filter((each) => each.startsWith('.') && each !== '.ps1')
 }
 
 // The file a command runs, or null. On Windows a bare name is tried with each PATHEXT extension,
@@ -96,7 +98,9 @@ export function planLaunch(command: string, args: readonly string[], cwd: string
 
 // The same for a file already found.
 export function launchFile(file: string, args: readonly string[], env: NodeJS.ProcessEnv, host: LaunchHost = nodeLaunchHost): Launch {
-  if (host.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, args: [...args], env }
+  if (host.platform !== 'win32') return { file, args: [...args], env }
+  if (/\.ps1$/i.test(file)) throw new Error('command-needs-shell')
+  if (!/\.(cmd|bat)$/i.test(file)) return { file, args: [...args], env }
   const launch = resolveWindowsShim(file, args, env, host)
   if (!launch) throw new Error('command-needs-shell')
   return launch

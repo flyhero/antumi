@@ -115,7 +115,6 @@ export const antigravity: AgentAdapter = {
   startTimeoutMs: 360_000,
   mcpApproval: 'antumi',
   catalog: antigravityCatalog,
-  partialStageCatalog: true,
   detect: detectAntigravityRuntime,
   usage: readAntigravityUsage,
   accounts: antigravityAccounts,

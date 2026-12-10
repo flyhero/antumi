@@ -1,6 +1,6 @@
 import type { AgentProfileAvatar } from '@antumi/protocol'
 
-// A copy of the desktop's agent faces (packages/desktop/src/renderer/src/components/agent-mascots.ts),
+// A copy of the desktop's agent faces (packages/protocol/src/agent-mascots.ts),
 // kept to its drawing and to which face an agent shows; agent-mascots.test.ts holds the two equal.
 // Change the faces there first, then copy them here. Each is an SVG string, drawn with SvgXml.
 //

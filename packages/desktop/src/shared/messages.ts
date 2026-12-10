@@ -325,6 +325,10 @@ export const MESSAGES = {
   "DelegationDelivery.markHandled": {"zh": "标记已处理", "en": "Mark handled"},
   "DelegationDelivery.markHandledConfirm": {"zh": "将这批结果标记为已处理？结果仍可从委派卡片查看，后续结果会继续回传。", "en": "Mark these results as handled? They’ll stay on the delegation cards, and later results will resume delivery."},
   "DelegationDelivery.stateChanged": {"zh": "回传状态已变化，请查看卡片上的最新状态。", "en": "Delivery status changed. Check the latest status on the card."},
+  "DelegationDelivery.waitingForDirectory": {"zh": "等待目录释放后自动续跑", "en": "Waiting for directory release before continuing"},
+  "DelegationDelivery.waitingForDirectoryCard": {"zh": "等待目录释放后自动回传", "en": "Waiting for directory release before delivering"},
+  "DelegationDelivery.waitingForOwnWriterCard": {"zh": "等待当前会话其他委派完成后自动回传", "en": "Waiting for other edits in this conversation to finish"},
+  "DelegationDelivery.writerEditing": {"zh": "{name} 正在修改 {dirs}", "en": "{name} editing {dirs}"},
 
   "ChatDelivery.sending": { zh: "发送中…", en: "Sending…" },
   "ChatDelivery.failedSummary": { zh: "发送失败", en: "Send failed" },

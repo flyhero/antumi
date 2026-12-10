@@ -11,6 +11,7 @@ import { ProfileAvatar } from './AgentAvatar'
 import { openAgentCall, useAgentCalls } from '../agent-calls'
 import { AgentCallMemoryCount, AgentCallMemoryNote } from './AgentCallMemory'
 import { AgentCallQuestions } from './AgentCallQuestions'
+import { DelegationDelivery } from './DelegationDelivery'
 import './agent-calls.css'
 
 export function AgentCalls({ conversation }: { conversation: Conversation }) {
@@ -52,6 +53,7 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
       {call.result && <details key={`result:${call.id === focus}`} className="delegation-result" open={call.id === focus || undefined}><summary>{t('AgentProfiles.result')}</summary><p>{call.result}</p></details>}
       <AgentCallQuestions call={call} name={call.profile.name} all />
       {call.error && <p className="modal-error" role="status">{call.error}</p>}
+      <DelegationDelivery id={parentId} callId={call.id} />
       <footer className="delegation-record-actions">
         {call.state !== 'queued' && call.state !== 'starting' && <button type="button" className="link-button" onClick={() => void openAgentCall(call)}>{t('AgentProfiles.openConversation')}</button>}
         {call.worktree && <button type="button" className="link-button" onClick={() => void copyBranch(call)}>{copied === call.id ? t('AgentProfiles.branchCopied') : t('AgentProfiles.copyBranch')}</button>}

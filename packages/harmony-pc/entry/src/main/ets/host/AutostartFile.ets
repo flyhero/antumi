@@ -23,26 +23,24 @@ function exists(path: string): boolean {
   }
 }
 
-// People commonly keep ~/.zshrc as a link into a dotfiles repo. Renaming the link path would
-// replace the link with a regular file, so edits go to what it points to.
-function resolveLink(path: string): string {
-  let target = '';
+// People commonly keep ~/.zshrc as a link into a dotfiles repo. No public API reads what a link
+// points to, and renaming the link path would replace it with a regular file, so such an rc is
+// left alone for the user to edit by hand. Reads follow the link on their own.
+function isLinked(path: string): boolean {
   try {
-    target = fs.readlinkSync(path);
+    return fs.lstatSync(path).isSymbolicLink();
   } catch (error) {
-    return path;
+    return false;
   }
-  if (target.startsWith('/')) return target;
-  const slash = path.lastIndexOf('/');
-  return slash === -1 ? target : `${path.slice(0, slash + 1)}${target}`;
 }
 
+const LINKED_RC = '~/.zshrc 是指向别处的链接，为避免把链接换成普通文件，未改动它；请手动加入 Antumi 标记块';
 const INCOMPLETE_BLOCK = '~/.zshrc 里的 Antumi 标记块不完整（缺少结束行），为避免删掉其后的内容，未改动该文件；请手动修正后重试';
 
 export function autostartInstalled(home: string): boolean {
   if (home === '') return false;
   try {
-    return hasAutostart(fs.readTextSync(resolveLink(rcPath(home))));
+    return hasAutostart(fs.readTextSync(rcPath(home)));
   } catch (error) {
     return false;
   }
@@ -53,12 +51,11 @@ export function autostartInstalled(home: string): boolean {
 // lands through a temp file, so a crash mid-write cannot leave half a shell config behind.
 export function installAutostart(home: string): boolean {
   if (home === '') throw new Error('HOME is not set');
-  const path = resolveLink(rcPath(home));
+  const path = rcPath(home);
+  if (isLinked(path)) throw new Error(LINKED_RC);
   let rc = '';
-  let mode = 0o644;
   if (exists(path)) {
     rc = fs.readTextSync(path);
-    mode = fs.statSync(path).mode & 0o777;
   }
   if (hasIncompleteAutostart(rc)) throw new Error(INCOMPLETE_BLOCK);
   const next = withAutostart(rc);
@@ -70,7 +67,6 @@ export function installAutostart(home: string): boolean {
   } finally {
     fs.closeSync(file);
   }
-  fs.chmodSync(tmp, mode);
   fs.renameSync(tmp, path);
   return true;
 }
@@ -79,13 +75,13 @@ export function installAutostart(home: string): boolean {
 // cannot cost the user their shell config. Returns true when this call removed a block.
 export function removeAutostart(home: string): boolean {
   if (home === '') throw new Error('HOME is not set');
-  const path = resolveLink(rcPath(home));
+  const path = rcPath(home);
+  if (isLinked(path)) throw new Error(LINKED_RC);
   if (!exists(path)) return false;
   const rc = fs.readTextSync(path);
   if (hasIncompleteAutostart(rc)) throw new Error(INCOMPLETE_BLOCK);
   const next = withoutAutostart(rc);
   if (next === rc) return false;
-  const mode = fs.statSync(path).mode & 0o777;
   const tmp = `${path}.antumi-tmp`;
   const file = fs.openSync(tmp, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
   try {
@@ -93,7 +89,6 @@ export function removeAutostart(home: string): boolean {
   } finally {
     fs.closeSync(file);
   }
-  fs.chmodSync(tmp, mode);
   fs.renameSync(tmp, path);
   return true;
 }

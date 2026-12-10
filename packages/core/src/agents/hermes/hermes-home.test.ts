@@ -1,11 +1,25 @@
 import { lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import type { ProviderModel, ProviderWire } from '@antumi/protocol'
 import type { ProviderLaunch } from '../../provider-launch'
 import { prepareHermesHome } from './hermes-home'
+import type { StopOutcome } from './hermes-gateway'
+
+// The gateway of a private home, answered without one to stop: what a start would have done is what is read.
+const gateway = vi.hoisted(() => ({ outcome: 'stopped' as StopOutcome, homes: [] as string[] }))
+beforeEach(() => {
+  gateway.outcome = 'stopped'
+  gateway.homes.length = 0
+})
+vi.mock('./hermes-gateway', () => ({
+  stopPrivateGateway: async (home: string) => {
+    gateway.homes.push(home)
+    return gateway.outcome
+  }
+}))
 
 const made: string[] = []
 const temp = async (): Promise<string> => {
@@ -242,5 +256,44 @@ describe('a conversation on an Antumi provider', () => {
     expect(parseYaml(await readFile(path.join(home, 'config.yaml'), 'utf8'))).toMatchObject({
       model: { provider: 'openai-api', default: 'deepseek-v4.1-flash', api_mode: 'chat_completions' }
     })
+  })
+})
+
+describe('a home a rotation left a gateway running in', () => {
+  const MARK = '.antumi-gateway-stale'
+  const marked = async (home: string): Promise<boolean> => stat(path.join(home, MARK)).then(() => true, () => false)
+
+  it('turns a start away while that gateway will not come down', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const home = path.join(sessions, 'c1', 'hermes-home')
+    await mkdir(home, { recursive: true })
+    await writeFile(path.join(home, MARK), 'a gateway would not come down')
+    gateway.outcome = 'kept'
+
+    // Attaching to this home would run on the key the rotation took away, so the start waits for the gateway.
+    await expect(prepareHermesHome(stage, user, provider('https://new.example/v1'))).rejects.toMatchObject({ reason: 'provider-route-busy' })
+    expect(gateway.homes).toEqual([home])
+    expect(await marked(home)).toBe(true)
+  })
+
+  it('starts on the new key once that gateway is gone', async () => {
+    const user = await temp()
+    const sessions = await temp()
+    const stage = { sessionsRoot: sessions, conversationId: 'c1', stageId: 's1', planOnly: false }
+    const home = path.join(sessions, 'c1', 'hermes-home')
+    await mkdir(home, { recursive: true })
+    await writeFile(path.join(home, MARK), 'a gateway would not come down')
+    gateway.outcome = 'stopped'
+
+    expect((await prepareHermesHome(stage, user, provider('https://new.example/v1'))).home).toBe(home)
+    // The gateway came down, so nothing serves on the old key and the mark is dropped.
+    expect(await marked(home)).toBe(false)
+    expect(gateway.homes).toEqual([home])
+
+    // Only the file marks a home, so a start after a core restart is free to go the same way.
+    expect((await prepareHermesHome(stage, user, provider('https://new.example/v1'))).home).toBe(home)
+    expect(gateway.homes).toEqual([home])
   })
 })

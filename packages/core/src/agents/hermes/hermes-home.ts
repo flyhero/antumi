@@ -3,14 +3,46 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV, type ProviderLaunch } from '../../provider-launch'
+import { Rejection } from '../../rejection'
 import { privateDir } from '../../stage-launch'
 import type { AgentStage } from '../agent-adapter'
+import { stopPrivateGateway } from './hermes-gateway'
 import { HERMES_CREDENTIAL_ENV, isHermesCredentialName, hermesProviderConfig } from './hermes-provider'
 
 // Hermes 0.23's `acp` is a viewer over a gateway that owns the agent, and the gateway reads the
 // profile's own home. A home private to this conversation gives it a gateway of its own, which
 // inherits the provider Antumi starts it with; the user's home and gateway stay untouched.
 const HOME = 'hermes-home'
+
+// A gateway that would not come down outlives the rotation that asked, still serving on the key it started on.
+// The mark it leaves in the home outlives the core restart too, so the next start on a new key waits for it
+// instead of attaching to it.
+const STALE_GATEWAY = '.antumi-gateway-stale'
+
+export const hermesPrivateHome = (stage: Pick<AgentStage, 'sessionsRoot' | 'conversationId'>): string =>
+  path.join(stage.sessionsRoot, stage.conversationId, HOME)
+
+const staleGatewayFile = (home: string): string => path.join(home, STALE_GATEWAY)
+
+// Writing the mark or dropping it is not a stop's outcome: a gateway left up is still on the old key whatever
+// the file says, so an IO failure here is logged and changes nothing a caller reads.
+const logStaleGatewayFailure = (action: string, error: unknown): void => {
+  console.error(`[antumi-core] ${action} the Hermes gateway mark failed:`, error instanceof Error ? error.message : error)
+}
+
+export async function hasStaleGateway(home: string): Promise<boolean> {
+  return exists(staleGatewayFile(home))
+}
+
+export async function markGatewayStale(home: string): Promise<void> {
+  await writeFile(staleGatewayFile(home), new Date().toISOString(), { mode: 0o600 })
+    .catch((error: unknown) => logStaleGatewayFailure('marking the gateway stale', error))
+}
+
+export async function clearGatewayStale(home: string): Promise<void> {
+  await rm(staleGatewayFile(home), { force: true })
+    .catch((error: unknown) => logStaleGatewayFailure('clearing the gateway mark', error))
+}
 
 // The user's files the private home carries: what the gateway reads at start, and the identity
 // (SOUL, memories) and skills/plugins that make it run as the user's Hermes.
@@ -129,7 +161,15 @@ async function privateTree(dir: string): Promise<void> {
 // The conversation's private home, made from the user's the first time and refreshed from their
 // config and secrets each start: Hermes persists model changes into the copy, never their file.
 export async function prepareHermesHome(stage: AgentStage, userHome = path.join(os.homedir(), '.hermes'), provider?: ProviderLaunch): Promise<{ home: string }> {
-  const home = path.join(stage.sessionsRoot, stage.conversationId, HOME)
+  const home = hermesPrivateHome(stage)
+  // A key rotation may have left a gateway serving the old key in this home; a start on the new one
+  // waits for it to go, as the home would otherwise attach to it.
+  if (provider && await hasStaleGateway(home)) {
+    if ((await stopPrivateGateway(home)) === 'kept') {
+      throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+    }
+    await clearGatewayStale(home)
+  }
   await privateDir(home)
   for (const [name, mode] of FILES) {
     // Hermes resolves the auth store before the environment, so the user's pooled keys must not

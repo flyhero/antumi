@@ -527,6 +527,18 @@ export class ConversationService {
     }
   }
 
+  // Marks the home a start would reopen when its process could not be stopped: stopping the gateway
+  // under a live process would only bring it back on the old key, so the next start waits instead.
+  private async markLaunchHome(agent: AgentKind, conversationId: string, stage: ConversationStage | null): Promise<void> {
+    const mark = adapterOf(agent).launch?.markStale
+    if (!mark || !stage) return
+    try {
+      await mark(this.agentStage(conversationId, stage))
+    } catch (error) {
+      console.error(`[antumi-core] marking what ${agent} started for this conversation stale failed:`, error instanceof Error ? error.message : error)
+    }
+  }
+
   // The gateways a start on another route may not leave behind: the conversation's last stage and the
   // starting agent's own last stage (the home it would attach to). One per agent, so the same home is not
   // asked to go twice, and each skipped where the route it left running is the one about to run. Its agent,
@@ -569,6 +581,9 @@ export class ConversationService {
           await this.stop(conversation.id)
         } catch (error) {
           console.error(`[antumi-core] stopping conversation ${conversation.id} for a key rotation failed:`, error instanceof Error ? error.message : error)
+          // The process could not be confirmed gone; its gateway cannot be stopped safely, so the home is
+          // marked and the next start on a provider waits for it.
+          for (const { agent, stage } of affected) await this.markLaunchHome(agent, conversation.id, stage)
           continue
         }
       }
@@ -1503,8 +1518,10 @@ export class ConversationService {
       return await this.start(id, agent, note, true, { references: choice.references, images, rerouted })
     } catch (error) {
       // The route could not be released, so the handoff did not happen, and the provider it would have taken
-      // must not stay on the conversation.
-      if (rerouted && error instanceof Rejection && error.reason === 'provider-route-busy') {
+      // must not stay on the conversation: only a choice this call made and nothing has since changed is one
+      // to take back.
+      if (rerouted && error instanceof Rejection && error.reason === 'provider-route-busy'
+        && (this.store.get(id)?.modelProvider ?? null) === (choice.modelProvider ?? null)) {
         this.store.setModelProvider(id, previousProvider)
         this.changed(this.get(id))
       }

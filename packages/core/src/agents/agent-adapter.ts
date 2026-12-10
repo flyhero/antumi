@@ -298,6 +298,10 @@ export interface AgentAdapter {
     // another route ('route') — moving the conversation to another provider, a handoff, or a task reroute.
     // false: what it started is still running, so its private home must be kept.
     cleanup?(stage: AgentStage, reason: 'delete' | 'credentials' | 'route'): Promise<boolean>
+    // Marks the private home this stage ran in as holding a gateway whose stop could not be confirmed,
+    // so a later start on a provider waits for it. The process is left alone: stopping the gateway
+    // under a live process would only bring it back on the old key.
+    markStale?(stage: AgentStage): Promise<void>
     // One more attempt after a readiness failure and confirmed exit, before any prompt was sent.
     recovery?: {
       reason: string

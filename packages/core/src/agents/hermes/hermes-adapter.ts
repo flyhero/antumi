@@ -65,7 +65,10 @@ export const hermes: AgentAdapter = {
       // What the caller asks, whatever the reason, the same way: the gateway is not down, so the home it ran in
       // has not gone. A key that came back out of that home is the old one still being served.
       return outcome !== 'kept'
-    }
+    },
+    // A gateway that will not come down still serves on the key it started on, and the home it ran in says so
+    // until a start proves it gone: the next provider start waits on that rather than attaching to it.
+    markStale: async (stage) => { await markGatewayStale(hermesPrivateHome(stage)) }
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },
   optionsFromState: true,

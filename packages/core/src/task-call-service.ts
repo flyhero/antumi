@@ -37,7 +37,7 @@ export type TaskDispatch = {
 }
 
 // Why a start goes back to the queue rather than failing: something to wait for, not a reason.
-const WAIT_TO_START = new Set(['agent-capacity', 'run-in-progress', 'git-busy'])
+const WAIT_TO_START = new Set(['agent-capacity', 'run-in-progress', 'git-busy', 'provider-route-busy'])
 // Why handing a turn in waits for another try: the task or its conversation is busy with something.
 const WAIT_TO_SUBMIT = new Set(['agent-working', 'run-in-progress', 'check-running', 'agent-call-writing', 'squad-busy', 'not-running'])
 const reasonOf = (error: unknown) => error instanceof Rejection ? error.reason : null

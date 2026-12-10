@@ -5402,19 +5402,26 @@ describe('ConversationService', () => {
         expect(store.latestStage(chat.id, 'zcode')?.route?.providerId).toBe(b.id)
       })
 
-      it('leaves the gateway alone when the conversation cannot be stopped', async () => {
+      it.each(['chat-stop-timeout', 'conversation-running'] as const)('leaves the gateway alone when the conversation cannot be stopped (%s)', async (reason) => {
         const rotated = await keyed()
         const saved = await rotated.save(gateway({ agents: ['hermes'] }))
         const chat = await on(saved)
         const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
-        vi.spyOn(service, 'stop')
-          .mockRejectedValue(new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试'))
+        const mark = vi.spyOn(hermes.launch!, 'markStale').mockResolvedValue(undefined)
+        const refused = reason === 'chat-stop-timeout' ? new Rejection(reason, '尚未确认智能体已停止，请重试') : new Rejection(reason)
+        vi.spyOn(service, 'stop').mockRejectedValue(refused)
 
         await expect(rotated.save(gateway({ id: saved.id, name: 'Gateway', agents: ['hermes'], apiKey: 'sk-rotated' }))).resolves.toBeDefined()
 
         // Nothing the gateway holds goes down before the process on the old key is confirmed gone: a gateway
         // left running on that key is left alone rather than restarted under it.
         expect(cleanup).not.toHaveBeenCalled()
+        // What stays running on the old key leaves the mark behind instead, so the next start on a provider
+        // waits for it rather than attaching to it.
+        expect(mark).toHaveBeenCalledWith(expect.objectContaining({
+          conversationId: chat.id,
+          stageId: store.latestStage(chat.id, 'hermes')!.id
+        }))
       })
 
       it('stops the live ACP before the gateway when the provider changes', async () => {

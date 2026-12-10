@@ -58,7 +58,9 @@ export class WorkbuddyCheckins {
       this.failedAt.delete(id)
       if (claim.claimed) {
         this.settled.set(id, today)
-        this.deps.note(id, `已签到，得 ${claim.credit} 积分，连续 ${claim.streakDays} 天`)
+        const credit = claim.credit === null ? '' : `，得 ${claim.credit} 积分`
+        const streak = claim.streakDays === null ? '' : `，连续 ${claim.streakDays} 天`
+        this.deps.note(id, `已签到${credit}${streak}`)
       } else {
         this.settled.set(id, today)
         this.deps.note(id, claim.reason === 'already-claimed' ? '今天已经签到过了' : claim.reason === 'event-ended' ? '签到活动已结束' : '这个账号不在签到活动范围内')

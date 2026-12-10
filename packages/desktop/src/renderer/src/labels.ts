@@ -106,6 +106,7 @@ export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility,
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
+  'chat-catalog-empty': t('labels.chatCatalogEmpty'),
   'dsh-cli-missing': t('Readiness.missing'),
   'dsh-standalone-cli-required': t('environmentText.standaloneCliRequired'),
   'dsh-version-probe-failed': t('Readiness.probe-failed'),
@@ -263,6 +264,8 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'mcp-import-unsupported': t('labels.thisServerCannotBeImported'),
   'chat-starting': t('labels.agentIsStillStartingWaitBeforeSending'),
   'chat-busy': t('labels.agentIsStillProcessingThePreviousMessage'),
+  // The old gateway holds the last provider's key until it exits, so a switch waits for it.
+  'provider-route-busy': t('labels.previousProviderGatewayStillRunning'),
   'chat-image-too-large': t('labels.claudeCodeAcceptsImagesUpTo5mb'),
   'chat-idle': t('labels.noTurnIsCurrentlyRunning'),
   'chat-request-gone': t('labels.thisRequestIsNoLongerAwaitingAnAnswer'),
@@ -389,6 +392,11 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'worktree-root-in-git': t('labels.worktreeRootInGit'),
   'worktree-root-unwritable': t('labels.worktreeRootUnwritable'),
   'chat-start-failed': t('labels.agentCouldNotStartInChatMode'),
+  // What the agent printed, cut to a line; the rest is under 查看详情.
+  'chat-catalog-exited': t('labels.chatCatalogExited'),
+  'chat-catalog-failed': t('labels.chatCatalogFailed'),
+  'chat-catalog-spawn-failed': t('labels.chatCatalogSpawnFailed'),
+  'chat-catalog-timeout': t('labels.chatCatalogTimeout'),
   'cli-version-unreadable': t('labels.cliVersionUnreadable'),
   'chat-session-lost': t('labels.agentSOriginalSessionNoLongerExists'),
   'branch-switch-busy': t('labels.failedToSwitchBranch'),

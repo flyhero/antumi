@@ -13,7 +13,7 @@ import { prepareCodebuddyHistory } from '../codebuddy/codebuddy-history'
 import { prepareWorkbuddyHome } from './workbuddy-account-home'
 import { workbuddyHomes, workbuddyTranscripts } from './workbuddy-transcripts'
 import { workbuddyDialect } from './workbuddy-dialect'
-import { workbuddyOrigin } from './workbuddy-credits'
+import { checkinStatus, claimCheckin, workbuddyOrigin } from './workbuddy-credits'
 import { renewalDue, sessionEnded } from './workbuddy-signin'
 
 async function workbuddyHistoryEnv(sessionsRoot: string, account?: { id: string; env?: Record<string, string> }): Promise<Record<string, string>> {
@@ -52,6 +52,8 @@ export const workbuddyAccounts: AccountSupport = {
   // No account of the user's own: the CLI's own sign-in is CodeBuddy's.
   own: false,
   credits: { origin: workbuddyOrigin, renewalDue, sessionEnded },
+  // Its day's check-in, read and claimed with the same token: the service counts its day in Shanghai.
+  checkin: { timezone: 'Asia/Shanghai', status: checkinStatus, claim: claimCheckin },
   // Its sessions are the WorkBuddy app's for its site (workbuddy-account-home.ts); the user's own account has no folder of its own.
   prepare: (home, account) => prepareWorkbuddyHome(home, account?.edition ?? 'china', { homes: workbuddyHomes(), codebuddy: codebuddyHome(), ownSessions: account?.sessions() ?? [] }),
   keys: (apiKey, edition) => ({ CODEBUDDY_API_KEY: apiKey, ...editionEnv(edition) }),

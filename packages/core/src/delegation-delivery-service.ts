@@ -26,7 +26,7 @@ type Batch = z.infer<typeof Batch>
 type Chats = Pick<ConversationService, 'get' | 'turnOver' | 'capacityAvailable' | 'resumeDelegation' | 'send' | 'delegationReceipt' | 'agentIdle' | 'awaitingMessage' | 'stop'>
 
 const RETRY_DELAYS = [2_000, 10_000, 30_000] as const
-const WAIT_FOR_CHANGE = new Set(['chat-busy', 'chat-starting', 'conversation-running', 'agent-call-writing', 'agent-capacity', 'core-stopping'])
+const WAIT_FOR_CHANGE = new Set(['chat-busy', 'chat-starting', 'provider-route-busy', 'conversation-running', 'agent-call-writing', 'agent-capacity', 'core-stopping'])
 
 // A member's question goes to the caller in a message of its own kind, apart from results.
 const QUESTION_SOURCE = 'agent-question'

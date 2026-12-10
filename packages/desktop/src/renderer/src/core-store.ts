@@ -2,7 +2,7 @@ import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, Workbud
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -1649,6 +1649,20 @@ export async function setAccountCheckin(agent: AgentKind, id: string, checkin: b
   await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
 }
 
+// Today's check-in as core read it from the service; null when this core cannot read one.
+export async function accountCheckinStatus(agent: AgentKind, id: string): Promise<AccountCheckin | null> {
+  return await perform((rpc) => rpc.call('accounts.checkinStatus', { agent, id }))
+}
+
+// Claims today's, waiting for core to read the balance again when it did.
+export async function claimAccountCheckin(agent: AgentKind, id: string): Promise<AccountCheckinClaim | null> {
+  return await perform((rpc) => rpc.call('accounts.claimCheckin', { agent, id }))
+}
+
+export function useAccountCheckinStatusSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-checkin-status') ?? false)
+}
+
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
 export function useAccountCreditsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-credits') ?? false)
@@ -2143,10 +2157,10 @@ export async function refreshModelProviderQuota(id: string): Promise<void> {
 }
 
 // Runs an RPC action and turns a rejection into a visible, localized message.
-export async function perform<T>(action: (rpc: RpcConnection) => Promise<T>): Promise<T | null> {
+export async function perform<T>(action: (rpc: RpcConnection) => Promise<T>, onError = (error: string) => useCore.setState({ error })): Promise<T | null> {
   const { rpc } = useCore.getState()
   if (!rpc) {
-    useCore.setState({ error: t('coreStore.notConnectedToAntumiCore') })
+    onError(t('coreStore.notConnectedToAntumiCore'))
     return null
   }
   try {
@@ -2159,7 +2173,7 @@ export async function perform<T>(action: (rpc: RpcConnection) => Promise<T>): Pr
         : error instanceof Error
           ? error.message
           : String(error)
-    useCore.setState({ error: message })
+    onError(message)
     return null
   }
 }

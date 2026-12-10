@@ -332,6 +332,7 @@
 }
 .settings-quota-note { display: block; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
 .settings-quota-note[data-problem] { color: var(--danger); }
+.account-checkin-feedback { display: inline; margin-left: 8px; color: var(--text); }
 .settings-quota-readout { display: flex; flex-wrap: wrap; gap: 12px 24px; min-width: 0; }
 .settings-quota-window { display: grid; grid-template-columns: auto 64px auto; align-items: center; gap: 4px 8px; max-width: 100%; font-size: 12px; color: var(--text-muted); }
 .settings-quota-window meter { width: 64px; height: 6px; border: 0; background: var(--fill-2); border-radius: 999px; }

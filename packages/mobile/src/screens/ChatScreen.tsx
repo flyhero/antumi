@@ -30,7 +30,6 @@ import { bars, radius, space, type, useTheme } from '../theme'
 import { composerAction, composerShape, draftEmpty, optionsEntry } from '../composer-state'
 import { textWithoutUploadedFiles, uploadedFiles } from '../uploaded-files'
 import { handOffable } from './HandoffScreen'
-import { logEvent } from '../diagnostics'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
@@ -427,10 +426,6 @@ export function ChatScreen({ id }: { id: string }) {
   const focused = useIsFocused()
   const locked = useSession((s) => s.locked)
   const [options, setOptions] = useState(false)
-  useEffect(() => {
-    logEvent('chat', 'screen mount', { id })
-    return () => logEvent('chat', 'screen unmount', { id })
-  }, [id])
   // A native stack keeps the screens below the top mounted; watch and report only while shown.
   useEffect(() => {
     if (!focused || locked || status !== 'online') return
@@ -444,9 +439,6 @@ export function ChatScreen({ id }: { id: string }) {
   }, [focused, id, locked])
   const deliveries = useSession((s) => s.deliveries[id])
   const items = useMemo(() => withDeliveries(chat?.items ?? [], deliveries ?? []), [chat?.items, deliveries])
-  useEffect(() => {
-    logEvent('chat', 'items', { id, count: items.length })
-  }, [id, items.length])
   const request = useMemo(() => openRequest(items), [items])
   const state = useMemo(() => latestState(items), [items])
   const requestTool = useMemo(() => request?.kind === 'approval' ? approvalTool(items, request) : undefined, [items, request])

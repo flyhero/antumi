@@ -11,7 +11,7 @@ import { ConversationSwipe, type SwipeAction } from '../components/conversation-
 import { ProjectFilter } from '../components/project-filter'
 import { Sheet } from '../components/sheet'
 import { UpdateBanner } from '../components/update-banner'
-import { TabScreen, useTabTicking } from '../components/tab-screen'
+import { TabScreen } from '../components/tab-screen'
 import { ActionToast, Button, EmptyState, IconButton, ListGroup, tap } from '../components/ui'
 import { NEEDS_YOU_HEIGHT, NeedsYouBar, useWaitingConversations } from '../components/waiting'
 import { locale, t } from '../i18n'
@@ -40,7 +40,6 @@ export function ConversationsScreen() {
   const online = status === 'online'
   const supported = useSession((s) => s.welcome?.features.includes('mobile-conversation-actions') ?? false)
   const waitingCount = useWaitingConversations().length
-  const ticking = useTabTicking('conversations')
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const needle = query.trim()
@@ -137,7 +136,7 @@ export function ConversationsScreen() {
   const row = (conversation: Conversation) => (
     <ConversationSwipe key={conversation.id} actions={swipeFor(conversation)}>
       <ConversationRow conversation={conversation} snippet={snippets?.get(conversation.id)}
-        onActions={manageable && canManageConversation(conversation) ? openActions : undefined} ticking={ticking} operate={operate} />
+        onActions={manageable && canManageConversation(conversation) ? openActions : undefined} operate={operate} />
     </ConversationSwipe>
   )
   const nothing = matching.length === 0 && online && (!searching || (search && !search.failed))

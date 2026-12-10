@@ -5,7 +5,6 @@ import { HOME_TABS, selectTab, useHomeTabs, type HomeTab } from '../home-tabs'
 import { t } from '../i18n'
 import { useSession } from '../session'
 import { bars, radius, space, type, useTheme } from '../theme'
-import { logEvent } from '../diagnostics'
 import { tasksToReview } from '../waiting-items'
 import { tap } from './ui'
 import { useWaitingConversations } from './waiting'
@@ -26,14 +25,11 @@ export function TabBar() {
   const waiting = useWaitingConversations().length
   const review = useSession((s) => tasksToReview(s.tasks))
   const counts: Partial<Record<HomeTab, number>> = { conversations: waiting, tasks: review }
-  // Start the switch on touch-down rather than waiting for the finger to lift, and give the
-  // pressed tab an immediate visual state even if the next screen takes a frame to render.
+  // Switches on touch-down, as a native tab bar does; onPress still comes for screen readers.
   const choose = (tab: HomeTab) => {
     if (useHomeTabs.getState().tab === tab) return
-    const started = Date.now()
     selectTab(tab)
     tap()
-    requestAnimationFrame(() => logEvent('tab', 'paint', { tab, ms: Date.now() - started }))
   }
   return (
     <View accessibilityRole="tablist" style={[styles.bar, { height: bars.tab + insets.bottom, paddingBottom: insets.bottom, backgroundColor: theme.surface, borderTopColor: theme.border }]}>

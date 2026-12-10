@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
+import { useState, type ReactNode } from 'react'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
 import { ChevronDown } from 'lucide-react-native'
@@ -7,10 +7,10 @@ import { useHomeTabs, type HomeTab } from '../home-tabs'
 import { t } from '../i18n'
 import { computerOf, useSession } from '../session'
 import { bars, radius, space, type, useTheme } from '../theme'
-import { logEvent } from '../diagnostics'
 import { ComputerSheet, linkColor } from './computers'
 import { LinkBanner, ScrollBody, tap } from './ui'
 import { NEEDS_YOU_HEIGHT } from './waiting'
+import { Ticking } from './ticking'
 
 // A tab of the home screen: the computer button and actions in the bar, the page title under it.
 
@@ -23,22 +23,9 @@ export function useTabShown(tab: HomeTab): boolean {
   return focused && picked && !locked
 }
 
-// Whether a tab's live timers and turning rings should keep moving. Keep them running across tab
-// switches and pushed screens: stopping them re-renders every row on return, and starting a screen
-// full of rings and timers again costs more than leaving a few of them moving while unseen. They
-// stop only when the app goes to the background.
-export function useTabTicking(tab: HomeTab): boolean {
-  const locked = useSession((s) => s.locked)
-  const [active, setActive] = useState(true)
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => setActive(state !== 'background'))
-    return () => subscription.remove()
-  }, [])
-  const ticking = active && !locked
-  useEffect(() => {
-    logEvent('tab', 'ticking', { tab, ticking })
-  }, [tab, ticking])
-  return ticking
+// A tab's timers and rings move only while it is shown.
+export function TabTicking({ tab, children }: { tab: HomeTab; children: ReactNode }) {
+  return <Ticking.Provider value={useTabShown(tab)}>{children}</Ticking.Provider>
 }
 
 // The current computer and how its link stands; tapped, the sheet to switch computers.

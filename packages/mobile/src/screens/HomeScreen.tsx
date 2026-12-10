@@ -3,6 +3,7 @@ import { BackHandler, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
 import { TabBar } from '../components/tab-bar'
+import { TabTicking } from '../components/tab-screen'
 import { NoticeToast } from '../components/ui'
 import { NEEDS_YOU_HEIGHT, NeedsYouBar } from '../components/waiting'
 import { HOME_TABS, selectTab, useHomeTabs, type HomeTab } from '../home-tabs'
@@ -52,7 +53,7 @@ export function HomeScreen() {
               importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
               pointerEvents={active ? 'auto' : 'none'}
               style={[styles.tabLayer, !active && styles.hidden, active && styles.activeTab]}>
-              <Screen />
+              <TabTicking tab={each}><Screen /></TabTicking>
             </View>
           )
         })}

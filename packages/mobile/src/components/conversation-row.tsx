@@ -10,6 +10,7 @@ import { useSession } from '../session'
 import { mono, radius, space, type, useTheme } from '../theme'
 import { plainSnippet } from '../search-snippet'
 import { requestIsCommand, requestText, waitingContext } from '../waiting-items'
+import { useTicking } from './ticking'
 import { useNow } from './quota'
 import { StatusGlyph, statusColor } from './status-glyph'
 import { useSavedFace } from './agent-face'
@@ -33,16 +34,14 @@ function preview(conversation: Conversation, snippet: string | undefined): strin
   return ''
 }
 
-// ticking: the live timer and the turning ring move; off while the list is not shown.
 // onActions: long-pressing opens the conversation's actions, where the screen offers them.
 // operate: what the computer lets this phone do, passed in so a row re-renders when it changes.
-export const ConversationRow = memo(function ConversationRow({ conversation, snippet, onPress, onActions, ticking = true, answers = true, operate = true }: {
+export const ConversationRow = memo(function ConversationRow({ conversation, snippet, onPress, onActions, answers = true, operate = true }: {
   conversation: Conversation
   // A search hit in the chat's text, shown in place of the preview.
   snippet?: string
   onPress?: () => void
   onActions?: (conversation: Conversation) => void
-  ticking?: boolean
   // Whether a waiting row offers its answer in place.
   answers?: boolean
   operate?: boolean
@@ -65,11 +64,11 @@ export const ConversationRow = memo(function ConversationRow({ conversation, sni
       onLongPress={onActions ? () => onActions(conversation) : undefined} onPress={() => { tap(); open() }}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.press : theme.surface }]}>
       <RowDivider inset={ROW_STATUS_INSET} />
-      <View style={styles.status}><StatusGlyph status={status} animate={ticking} /></View>
+      <View style={styles.status}><StatusGlyph status={status} /></View>
       <View style={styles.main}>
         <View style={styles.line1}>
           <Text style={[type.rowTitle, styles.title, { color: theme.text }, status === 'waiting' && styles.strong]} numberOfLines={1}>{title}</Text>
-          {started !== null ? <Elapsed since={started} ticking={ticking} /> : <Text style={[type.meta, { color: theme.text3 }]}>{ago(conversation.updatedAt)}</Text>}
+          {started !== null ? <Elapsed since={started} /> : <Text style={[type.meta, { color: theme.text3 }]}>{ago(conversation.updatedAt)}</Text>}
         </View>
         {word || text ? (
           <Text style={[type.rowSub, { color: theme.textMuted }]} numberOfLines={snippet && status !== 'waiting' ? 2 : 1}>
@@ -93,9 +92,9 @@ export const ConversationRow = memo(function ConversationRow({ conversation, sni
   )
 })
 
-function Elapsed({ since, ticking }: { since: number; ticking: boolean }) {
+function Elapsed({ since }: { since: number }) {
   const theme = useTheme()
-  const now = useNow(1_000, ticking)
+  const now = useNow(1_000, useTicking())
   return <Text style={[type.meta, { color: theme.running }]}>{elapsed(now - since)}</Text>
 }
 

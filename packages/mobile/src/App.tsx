@@ -9,7 +9,6 @@ import { ApkUpdateSheet } from './components/apk-update-sheet'
 import { Button } from './components/ui'
 import { t } from './i18n'
 import { decodeChatLink, decodePairingCode } from '@antumi/protocol'
-import { flushDiagnostics, logEvent, startDiagnostics } from './diagnostics'
 import { push, reset } from './navigation'
 import { NativeNavigator } from './native-navigation'
 import { boot, openComputer, startNotificationRouting, unlock, useSession } from './session'
@@ -51,8 +50,6 @@ export function App() {
   useEffect(() => {
     let mounted = true
     let stopRouting: (() => void) | undefined
-    void startDiagnostics()
-    logEvent('app', 'launch')
     // A pairing link tapped on the phone (antumi://pair?…) opens the app on it; a push tapped
     // (antumi://chat?…), on its conversation, when the computer it names is paired here.
     const opened = (url: string | null | undefined) => {
@@ -63,17 +60,13 @@ export function App() {
     }
     void boot().then(async () => {
       if (!mounted) return
-      logEvent('app', 'booted')
       if (useSession.getState().current) reset({ name: 'conversations' })
       opened(await Linking.getInitialURL())
       if (mounted) stopRouting = startNotificationRouting()
-    }).catch((error) => logEvent('app', 'boot failed', { error: String(error) }))
+    })
     void checkDaily()
     const links = Linking.addEventListener('url', ({ url }) => opened(url))
-    const returned = AppState.addEventListener('change', (state) => {
-      if (state === 'active') restoreStatusBar()
-      else void flushDiagnostics()
-    })
+    const returned = AppState.addEventListener('change', (state) => { if (state === 'active') restoreStatusBar() })
     return () => {
       mounted = false
       stopRouting?.()

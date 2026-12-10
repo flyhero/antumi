@@ -7,7 +7,7 @@ import { MoreRow, ROW_STATUS_INSET, SmallButton, STATE_WORDS } from '../componen
 import { ProjectFilter } from '../components/project-filter'
 import { useSavedFace } from '../components/agent-face'
 import { RingedAvatar } from '../components/ringed-avatar'
-import { TabScreen, useTabTicking } from '../components/tab-screen'
+import { TabScreen } from '../components/tab-screen'
 import { TaskGlyph } from '../components/task-glyph'
 import { AgentTile, EmptyState, IconButton, ListGroup, RowDivider, confirmTap, tap } from '../components/ui'
 import { locale, strings, t } from '../i18n'
@@ -30,7 +30,6 @@ export function TasksScreen() {
   const tasks = useSession((s) => s.tasks)
   const online = useSession((s) => s.status === 'online')
   const operates = useSession((s) => s.status === 'online' && s.welcome?.access === 'operate')
-  const ticking = useTabTicking('tasks')
   const [project, setProject] = useState<string | null>(null)
   const [pendingOpen, setPendingOpen] = useState(false)
   const [finishedShown, setFinishedShown] = useState(0)
@@ -64,7 +63,7 @@ export function TasksScreen() {
       ) : null}
       {sections.running.length > 0 ? (
         <ListGroup title={strings.status.running} count={sections.running.length} leading={<TaskGlyph status="running" />}>
-          {sections.running.map((task) => <TaskRow key={task.id} task={task} ticking={ticking} />)}
+          {sections.running.map((task) => <TaskRow key={task.id} task={task} />)}
         </ListGroup>
       ) : null}
       {sections.pending.length > 0 ? (
@@ -125,8 +124,7 @@ function runningLine(chat: Conversation | undefined, byline: string): { text: st
   return doing ? { text: doing, tone: 'running' } : { text: byline, tone: 'muted' }
 }
 
-// ticking: the assignee's ring turns; off while the board is not shown.
-const TaskRow = memo(function TaskRow({ task, ticking = true }: { task: Task; ticking?: boolean }) {
+const TaskRow = memo(function TaskRow({ task }: { task: Task }) {
   const theme = useTheme()
   const chat = useSession((s) => task.conversationId ? s.conversations[task.conversationId] : undefined)
   const profiles = useSession((s) => s.agents)
@@ -148,7 +146,7 @@ const TaskRow = memo(function TaskRow({ task, ticking = true }: { task: Task; ti
         ) : null}
       </View>
       {running && task.agent ? (
-        <RingedAvatar agent={task.agent} face={face} size={24} status={status === 'waiting' ? 'waiting' : status === 'running' ? 'running' : null} animate={ticking} />
+        <RingedAvatar agent={task.agent} face={face} size={24} status={status === 'waiting' ? 'waiting' : status === 'running' ? 'running' : null} />
       ) : !running && project ? (
         <Text style={[type.meta, styles.project, { color: theme.text3 }]} numberOfLines={1}>{folderName(project)}</Text>
       ) : null}

@@ -294,9 +294,9 @@ export interface AgentAdapter {
     // After its handshake, before its first message.
     ready(stage: AgentStage, signal?: AbortSignal): Promise<void>
     // Stops what the launch started beside the agent's own process, before the conversation's private
-    // files go ('delete'), when the credentials it ran on change ('credentials'), or when the conversation
-    // moves to another provider ('route'). false: what it started is still running, so its private home
-    // must be kept.
+    // files go ('delete'), when the credentials it ran on change ('credentials'), or when a start runs on
+    // another route ('route') — moving the conversation to another provider, a handoff, or a task reroute.
+    // false: what it started is still running, so its private home must be kept.
     cleanup?(stage: AgentStage, reason: 'delete' | 'credentials' | 'route'): Promise<boolean>
     // One more attempt after a readiness failure and confirmed exit, before any prompt was sent.
     recovery?: {

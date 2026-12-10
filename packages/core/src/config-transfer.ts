@@ -16,8 +16,11 @@ import {
   CONFIG_TRANSFER_MAX_BYTES,
   CONFIG_TRANSFER_SCHEMA_VERSION,
   DEFAULT_DISCUSSION_REQUIREMENTS,
+  agentMode,
   configTransferCommandKey,
   configTransferNameKey,
+  delegatesUnattended,
+  savesMemoryDirectly,
   unsafeConfigTransferPath,
   DiscussionPresetFields,
   MODEL_PROVIDER_PRESETS,
@@ -989,6 +992,11 @@ export class ConfigTransferService {
     if (category === 'agents') {
       const agent = bundle.agents.find((entry) => entry.sourceId === item.sourceId)
       if (!agent) return notes
+      const previous = match.targetId ? this.deps.profiles.saved(match.targetId) : null
+      const permissions = importedAgentPermissions(agent.fields, previous)
+      if (agentMode(permissions) === 'bypass') notes.push({ code: 'permission-change', message: '导入此配置后，智能体将设为「完全访问」，可无需逐次确认执行操作。' })
+      if (delegatesUnattended(permissions)) notes.push({ code: 'permission-change', message: '导入此配置后，智能体将允许无人值守委派。' })
+      if (savesMemoryDirectly(permissions)) notes.push({ code: 'permission-change', message: '导入此配置后，智能体可直接写入记忆，无需用户确认。' })
       notes.push({ code: 'needs-completion', message: '说明和指令不会随文件迁移，导入后请在这台电脑上补全。' })
       notes.push({ code: 'unsupported', message: '技能引用不会随智能体导入，需要在这台电脑上重新选择。' })
       const referenced = [
@@ -1001,6 +1009,9 @@ export class ConfigTransferService {
       if (agent.fields.projectPaths?.length) notes.push({ code: 'path-missing', message: '项目目录可以在这台电脑上重新选择；没有映射也没有本机目录时会去掉项目目录。' })
     }
     if (category === 'squads' || category === 'discussionPresets') {
+      const entry = bundle[category].find((entry) => entry.sourceId === item.sourceId)
+      const fullAccess = entry?.fields.members.filter((member) => member.permissionMode === 'bypass').length ?? 0
+      if (fullAccess > 0) notes.push({ code: 'permission-change', message: `导入此配置后，${fullAccess} 名成员的权限模式将设为「完全访问」。` })
       notes.push({ code: 'needs-completion', message: '说明、要求和成员角色不会随文件迁移，导入后请在这台电脑上补全。' })
       notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
     }
@@ -1081,13 +1092,12 @@ export class ConfigTransferService {
       effort: source.effort,
       modelProvider,
       capability: source.capability,
-      delegationMode: source.delegationMode,
+      ...importedAgentPermissions(source, previous),
       skills,
       mcpServers,
       callableProfiles: firstPass ? [] : previous?.callableProfiles ?? [],
       callableSquads: firstPass ? [] : previous?.callableSquads ?? [],
       audience: source.audience,
-      ...(source.permissions !== undefined ? { permissions: source.permissions } : previous?.permissions !== undefined ? { permissions: previous.permissions } : {}),
       ...(projectPaths !== undefined ? { projectPaths } : previous?.projectPaths !== undefined ? { projectPaths: previous.projectPaths } : {}),
       ...(source.coordinator !== undefined ? { coordinator: source.coordinator } : previous?.coordinator !== undefined ? { coordinator: previous.coordinator } : {}),
       ...(source.avatar !== undefined ? { avatar: source.avatar } : previous?.avatar !== undefined ? { avatar: previous.avatar } : {}),
@@ -1182,6 +1192,11 @@ export class ConfigTransferService {
       members: mappedMembers
     }
   }
+}
+
+function importedAgentPermissions(source: TransferAgentFields, previous: AgentProfile | null): Pick<TransferAgentFields, 'delegationMode' | 'permissions'> {
+  const permissions = source.permissions === undefined ? previous?.permissions : source.permissions
+  return { delegationMode: source.delegationMode, ...(permissions !== undefined ? { permissions } : {}) }
 }
 
 function safeAgentFields(profile: AgentProfile, notes: ConfigTransferNote[]): TransferAgentFields {

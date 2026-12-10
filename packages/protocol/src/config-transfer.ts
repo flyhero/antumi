@@ -146,7 +146,7 @@ export const ConfigTransferMcpServer = z.object({
 })
 export type ConfigTransferMcpServer = z.infer<typeof ConfigTransferMcpServer>
 
-export const CONFIG_TRANSFER_NOTE_CODES = ['credential-missing', 'credential-preserved', 'dependency-missing', 'detail', 'needs-completion', 'path-missing', 'secret-excluded', 'transport-disabled', 'unsupported', 'conflict', 'path-conflict'] as const
+export const CONFIG_TRANSFER_NOTE_CODES = ['credential-missing', 'credential-preserved', 'dependency-missing', 'detail', 'needs-completion', 'path-missing', 'secret-excluded', 'transport-disabled', 'unsupported', 'conflict', 'path-conflict', 'permission-change'] as const
 export const ConfigTransferNote = z.object({
   code: z.enum(CONFIG_TRANSFER_NOTE_CODES),
   message: z.string().min(1).max(500)

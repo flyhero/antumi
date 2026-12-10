@@ -252,7 +252,15 @@ export function ConfigTransferSettings() {
                         <span className="settings-state-pill">{t(CATEGORY_LABEL[item.category])}</span>
                         <span className="settings-state-pill" data-action={skip ? 'skip' : item.action}>{t(skip ? 'ConfigTransfer.actionSkip' : ACTION_LABEL[item.action])}</span>
                       </div>
-                      {item.notes.map((note, index) => <p key={`${note.code}-${index}`} className={note.code === 'detail' ? 'settings-row-description' : 'settings-row-description warning'}>{note.message}</p>)}
+                      {item.notes.map((note, index) => (
+                        <p
+                          key={`${note.code}-${index}`}
+                          className={note.code === 'detail' ? 'settings-row-description' : 'settings-row-description warning'}
+                          data-permission-warning={note.code === 'permission-change' ? '' : undefined}
+                        >
+                          {note.message}
+                        </p>
+                      ))}
                       {item.needsPrompt && (
                         <label className="config-transfer-prompt">
                           <span className="settings-row-description">{t('ConfigTransfer.commandPromptLabel')}</span>

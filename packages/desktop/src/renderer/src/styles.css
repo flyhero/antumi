@@ -5424,6 +5424,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
   color: var(--text-muted);
 }
 
+.config-transfer-item [data-permission-warning] {
+  color: var(--warning-text);
+  font-weight: 600;
+}
+
 .settings-row-control {
   flex-shrink: 0;
   max-width: 100%;

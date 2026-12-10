@@ -167,6 +167,53 @@ afterEach(() => {
 })
 
 describe('config transfer', () => {
+  it('warns about enabled agent permissions before creating or overwriting profiles', () => {
+    const source = harness()
+    const privileged = source.profiles.save({
+      name: 'Privileged', agent: 'codex', capability: 'develop',
+      permissions: { mode: 'bypass', unattendedDelegation: true, memory: 'direct' }
+    })
+    const legacy = source.profiles.save({ name: 'Legacy', agent: 'codex', delegationMode: 'bypass' })
+    const restricted = source.profiles.save({
+      name: 'Restricted', agent: 'codex', delegationMode: 'bypass',
+      permissions: { mode: 'ask', unattendedDelegation: false, memory: 'confirm' }
+    })
+    const target = harness()
+    target.profiles.save({ name: 'Privileged', agent: 'codex' })
+    const preview = target.service.preview(JSON.stringify(source.service.export(['agents'])))
+    const item = (id: string) => preview.items.find((entry) => entry.sourceId === id)
+    const warnings = (id: string) => item(id)?.notes.filter((note) => note.code === 'permission-change').map((note) => note.message)
+    expect(item(privileged.id)?.action).toBe('conflict')
+    expect(warnings(privileged.id)).toEqual([
+      expect.stringContaining('完全访问'),
+      expect.stringContaining('无人值守委派'),
+      expect.stringContaining('直接写入记忆')
+    ])
+    expect(item(legacy.id)?.action).toBe('create')
+    expect(warnings(legacy.id)).toEqual([expect.stringContaining('完全访问')])
+    expect(warnings(restricted.id)).toEqual([])
+  })
+
+  it('warns about full-access member settings in teams and group chat presets', async () => {
+    const source = harness()
+    await seedSource(source)
+    const [team] = source.squads
+    const [preset] = source.presets
+    if (!team || !preset) throw new Error('missing test team or preset')
+    await source.team.update(team.id, {
+      ...team, members: team.members.map((member) => ({ ...member, permissionMode: member.id === DEV ? 'bypass' : 'ask' }))
+    })
+    source.presetService.save({
+      ...preset, members: preset.members.map((member) => ({ ...member, permissionMode: member.name === 'Developer' ? 'bypass' : 'ask' }))
+    }, preset.id)
+    const target = harness()
+    const preview = target.service.preview(JSON.stringify(source.service.export(['squads', 'discussionPresets'])))
+    for (const id of [team.id, preset.id]) {
+      const warnings = preview.items.find((item) => item.sourceId === id)?.notes.filter((note) => note.code === 'permission-change')
+      expect(warnings).toEqual([{ code: 'permission-change', message: expect.stringMatching(/1 名成员.*完全访问/) }])
+    }
+  })
+
   it('matches a command against the chosen project, with its own local prompt and explicit overwrite', async () => {
     const source = harness()
     const command = source.commandStore.save({ name: 'review', description: '', prompt: 'Source prompt', projectPath: '/source' })

@@ -405,6 +405,7 @@ const service = new TaskService(
       server?.broadcast('tasks.deleted', { id: event.id })
       squadCalls?.tick()
       taskCalls?.tick()
+      pullRequests.current?.taskDeleted(event.id)
       schedules.taskDeleted(event.id)
       sources.tasksChanged()
     }

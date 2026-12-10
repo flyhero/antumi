@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import type { AgentAccount, AgentKind, Environment, EnvironmentCheck } from '@antumi/protocol'
+import type { AgentAccount, AgentKind, AgentUsage, Environment, EnvironmentCheck } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { AgentAccountSettings } from './AgentAccountSettings'
 
@@ -63,22 +63,35 @@ describe('account settings availability', () => {
     expect(html).not.toContain('添加 CodeBuddy 账号')
   })
 
-  it('shows where WorkBuddy’s check-in is read, and that TRAE’s is done in its app', () => {
+  it('shows a zero balance without a usage meter and reads check-in for a China account with a token', () => {
+    const usage: AgentUsage = { agent: 'workbuddy', account: 'cn', status: 'ok', plan: null, error: null, updatedAt: Date.now(), resetCredits: null,
+      windows: [], wallet: { balance: '0', hasCredits: false, unlimited: false } }
     useCore.setState({
       rpc: { features: ['account-credits', 'account-checkin-status'] } as never,
-      environment: { ...environment, checks: [check('workbuddy', 'ok'), check('trae', 'ok')] },
-      accounts: {
-        accounts: [
-          account('workbuddy', { id: 'cn', edition: 'china', signedIn: true, credits: true, checkin: true }),
-          account('trae', { signedIn: true })
-        ],
-        active: {},
-        autoSwitch: true
-      }
+      environment: { ...environment, checks: [check('workbuddy', 'ok')] },
+      accounts: { accounts: [account('workbuddy', { id: 'cn', edition: 'china', signedIn: true, credits: true, checkin: true })], active: {}, autoSwitch: true },
+      accountUsage: [usage]
     })
     const html = render()
     expect(html).toContain('今日签到')
     expect(html).toContain('正在查询签到状态…')
-    expect(html).toContain('TRAE CLI 不提供签到接口')
+    expect(html).toContain('class="settings-quota-value">0</span>')
+    expect(html).not.toContain('<meter')
+  })
+
+  it.each([true, false])('keeps one token hint for a China account (signedIn=%s) and no check-in hint for an international account', (signedIn) => {
+    useCore.setState({
+      rpc: { features: ['account-credits', 'account-checkin-status'] } as never,
+      environment: { ...environment, checks: [check('workbuddy', 'ok')] },
+      accounts: { accounts: [
+        account('workbuddy', { id: 'cn', edition: 'china', signedIn }),
+        account('workbuddy', { id: 'intl', edition: 'international', signedIn: true, credits: true })
+      ], active: {}, autoSwitch: true }
+    })
+    const html = render()
+    expect(html.match(/没有填令牌/g)).toHaveLength(1)
+    expect(html).toContain('没有填令牌，读不到余额和签到状态')
+    expect(html).not.toContain('今日签到')
+    expect(html).not.toContain('这个版本没有每日签到')
   })
 })

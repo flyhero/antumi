@@ -47,9 +47,7 @@ export type AgentAccount = z.infer<typeof AgentAccount>
 export const AccountCredits = z.object({ token: z.string().trim().min(1).max(8000), userId: z.string().trim().min(1).max(200) })
 export type AccountCredits = z.infer<typeof AccountCredits>
 
-// A day's check-in, as the account's service answered: done, open to claim, the account not eligible, the activity over, or
-// nothing core could read. missing: no token is held; unsupported: this edition has no check-in. Nothing is guessed from a
-// field the service left out, so an answer that does not say is `error`, not `available`.
+// A missing or ambiguous service response never makes check-in available.
 export const ACCOUNT_CHECKIN_STATES = ['checked-in', 'available', 'not-eligible', 'ended', 'unsupported', 'missing', 'error'] as const
 export const AccountCheckinState = z.enum(ACCOUNT_CHECKIN_STATES)
 export type AccountCheckinState = z.infer<typeof AccountCheckinState>
@@ -62,12 +60,12 @@ export const AccountCheckin = z.object({
   // The service's streak, where it said one; null where it did not.
   streakDays: z.number().int().nonnegative().nullable(),
   error: z.enum(['auth-expired', 'request-failed']).nullable(),
+  httpStatus: z.int().min(300).max(599).optional(),
+  serviceCode: z.int().optional(),
   checkedAt: z.number()
 })
 export type AccountCheckin = z.infer<typeof AccountCheckin>
 
-// What claiming today did: the resulting day, the credit the service said it gave, and whether this call claimed it. Only
-// `claimed` means the credits grew because of this call; the rest say why nothing was claimed.
 export const AccountCheckinClaim = z.object({
   outcome: z.enum(['claimed', 'already-claimed', 'not-eligible', 'event-ended', 'failed']),
   credit: z.number().nullable(),

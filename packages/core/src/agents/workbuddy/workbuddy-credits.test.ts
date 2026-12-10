@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { pickAccount, quotaVerdict, rankAgents, type AgentAccount, type AgentUsage } from '@antumi/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { UsageFetchError } from '../../usage-source'
 import { checkinDue, checkinStatus, claimCheckin, creditsReading, parseSummary, workbuddyOrigin, workbuddyUsage } from './workbuddy-credits'
@@ -72,14 +73,14 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
     expect(parseSummary(grouped)).toMatchObject({ total: 350, used: 100, left: 250 })
   })
 
-  it('takes a package that gives only what is left as a balance with no share to show, and one with none left as used up', async () => {
+  it('takes a remainder-only package as a balance without a usage window, including zero', async () => {
     const only = { code: 0, data: { Packages: [{ PackageCode: 'wallet', CycleRemainCapacity: '120' }] } }
     expect(parseSummary(only.data)).toMatchObject({ total: 0, left: 120, bags: 1 })
     const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: only } })
     expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ signedIn: true, left: 120, windows: [] })
     await server!.close()
     const none = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: { code: 0, data: { Packages: [{ PackageCode: 'wallet', CycleRemainCapacity: '0' }] } } } })
-    expect(await creditsReading({ origin: none, token: 't', userId: 'u' })).toMatchObject({ left: 0, windows: [{ usedPercent: 100 }] })
+    expect(await creditsReading({ origin: none, token: 't', userId: 'u' })).toMatchObject({ left: 0, windows: [] })
   })
 
   it('says what shape the service answered when it holds no credits to read, so a mismatch can be seen rather than guessed', async () => {
@@ -113,11 +114,23 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
     expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ left: 0, windows: [{ usedPercent: 100 }] })
   })
 
-  it('shows a service-sent zero as a balance of zero, apart from a balance it could not read', async () => {
+  it('shows zero balance and ranks an account without a positive total as unknown quota', async () => {
     const empty = { code: 0, data: { Packages: [{ PackageCode: 'p', CycleTotalCapacity: 0, CycleRemainCapacity: 0, CycleUsedCapacity: 0 }] } }
     const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: empty } })
     const source = workbuddyUsage(() => ({ origin, token: 't', userId: 'u' }))
-    expect(await source('/home')).toMatchObject({ wallet: { balance: '0', hasCredits: false, unlimited: false }, windows: [{ usedPercent: 100 }] })
+    const reading = await source('/home')
+    expect(reading).toMatchObject({ signedIn: true, wallet: { balance: '0', hasCredits: false, unlimited: false }, windows: [] })
+    if (!reading.signedIn) throw new Error('Expected a signed-in reading')
+    const now = Date.now()
+    const zero: AgentUsage = { ...reading, agent: 'workbuddy', account: 'zero', status: 'ok', updatedAt: now, error: null, resetCredits: null }
+    const account = (id: string): AgentAccount => ({ id, agent: 'workbuddy', label: null, email: null, plan: null, signedIn: true, createdAt: 0 })
+    const known: AgentUsage = { ...zero, account: 'known', windows: [{ kind: 'monthly', model: null, usedPercent: 80, windowMinutes: 43200, resetsAt: null }] }
+    const accounts = [account('zero'), account('known')]
+    expect(quotaVerdict(zero, now)).toEqual({ state: 'unknown', window: null, stale: false })
+    expect(pickAccount(accounts, [zero, known], 'workbuddy', null, now)?.id).toBe('known')
+    expect(pickAccount(accounts, [zero, known], 'workbuddy', 'known', now)?.id).toBe('zero')
+    const exhausted: AgentUsage = { ...known, agent: 'codex', windows: known.windows.map((window) => ({ ...window, usedPercent: 100 })) }
+    expect(rankAgents([exhausted, zero], ['codex', 'workbuddy'], now)).toEqual(['workbuddy', 'codex'])
   })
 
   it('says the token expired on a 401, and that the service did not answer on anything else, rather than a balance', async () => {
@@ -161,8 +174,17 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
       expect(await claimCheckin({ origin, token: 't', userId: 'u' }), String(code)).toEqual({ claimed: false, reason })
       await server!.close()
     }
-    const odd = await serve({ '/v2/billing/meter/daily-checkin': { status: 200, body: { code: 5000, msg: 'busy' } } })
-    await expect(claimCheckin({ origin: odd, token: 't', userId: 'u' })).rejects.toMatchObject({ code: 'request-failed' })
+    const odd = await serve({ '/v2/billing/meter/daily-checkin': { status: 200, body: { code: 5000, msg: 'secret-token', data: { userId: 'private-id' } } } })
+    const error = await claimCheckin({ origin: odd, token: 'secret-token', userId: 'private-id' }).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ code: 'request-failed', details: { serviceCode: 5000 } })
+    expect(String(error)).not.toMatch(/secret-token|private-id/)
+  })
+
+  it('keeps a check-in HTTP status without reading the error body', async () => {
+    const origin = await serve({ '/v2/billing/meter/checkin-activity-status': { status: 401, body: { msg: 'secret-token' } } })
+    const error = await checkinStatus({ origin, token: 'secret-token', userId: 'u' }).catch((caught: unknown) => caught)
+    expect(error).toMatchObject({ code: 'auth-expired', details: { httpStatus: 401 } })
+    expect(String(error)).not.toContain('secret-token')
   })
   it('is the agent’s usage source: an account’s own balance, nothing for one with no token, and not the user’s own', async () => {
     const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: SUMMARY } })

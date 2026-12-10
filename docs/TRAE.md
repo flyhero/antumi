@@ -28,8 +28,6 @@ TRAE CLI 的 `app-server` 能读到每个账号的额度：Antumi 为这个账�
 
 回答里有三样东西，彼此独立：钱包 `credits`（`hasCredits`、`unlimited`、余额字符串 `balance`）、个人订阅 `personalPlan`（`active` 时是剩余百分比 `remainingPercent` 和到期时间 `endsAt`，另有 `unlimited` 和 `noActiveSubscription`）、以及按周期统计的通用窗口 `primary`/`secondary`（`usedPercent`、`windowDurationMins`、`resetsAt`）。`rateLimitsByLimitId` 里镜像了同一条时只算一次。Antumi 在 设置 → 账号 里照原样显示：余额字符串缺失时，有余额的显示「服务未提供余额」，没有额度的显示「无可用额度」，都不填 0；`unlimited` 显示「无限」；订阅只显示服务算得出的剩余百分比，算不出时只说有效，不制造重置时间；通用窗口按自己的周期长度（`windowDurationMins`）、百分比和重置时间显示，服务没给周期长度的不猜它是哪一个窗口。余额只接受十进制字符串并保留原精度（末尾的 0 也不丢），像 `12%` 这样的百分比不会被当成余额。超出 0–100 的百分比、早于 1970 或超出日期范围的时间这类坏字段会被丢掉，但同一回答里其他合法字段照常显示。钱包余额不会被换算成百分比，也不据此安排换号。支持范围在 0.219.0 public 上实测；更低版本能否回答没有可证的下限，所以 Antumi 在运行时探测这个方法，旧版或没有这个方法的 CLI 只显示「没有读数」，不报错；未登录显示为未登录；查询失败或超时保留上一次读数，并在 设置 → 账号 标注。
 
-TRAE 的每日签到在它的客户端里完成（点头像 →「签到」）。TRAE CLI 的 app-server 没有签到方法，额度查询 `account/rateLimits/read` 只读钱包、订阅和额度窗口，所以 Antumi 读不到今天签没签，也没有代签：设置 → 账号 的 TRAE 区块会写明这一点，签到后余额仍照常由下一次额度读取更新。Antumi 不读取或调用 TRAE 客户端的登录凭据来补这个状态。
-
 换号仍以「这个账号被拦下了」为准：一轮因为 `You have exceeded your usage quota for this period`、`model quota exceeded` 这类额度用完的提示而失败，就记作额度用完（识别的是 0.218.0 自己的原文，限流的「Too many requests」和要管理员开通的「Pay-as-you-go billing is not enabled」不算）。设置 → 账号 里「额度用完自动换号」开着时，Antumi 把 TRAE 切到另一个已登录的账号，并让这个会话接着跑；没有别的已登录账号，或手动指定了账号的会话，就停在这个账号上等重置。读到的通用窗口会参与挑账号：有读数且没到上限的账号优先；没有窗口读数时仍按最久没被拦下过的顺序轮流，三个以上账号也会挨个用过来，不会只在前两个之间来回。这个先后记在内存里，重启后从头算。只有按周期统计的窗口读数参与自动例程挑选智能体；只有钱包余额的读数会显示，但不会让自动例程因此选中 TRAE，显式指定 TRAE 的例程照常运行。
 
 ## 权限与边界

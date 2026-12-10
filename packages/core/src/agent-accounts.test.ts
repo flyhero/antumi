@@ -12,7 +12,7 @@ import type { CredentialRecord } from './credential-store'
 import type { Session } from './agents/workbuddy/workbuddy-signin'
 import { readableUsage, UsageService } from './usage-service'
 import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
-import type { UsageReading } from './usage-source'
+import { UsageFetchError, type UsageReading } from './usage-source'
 import { writeTestNodeCommand } from './test-node-command'
 
 const originalAdapterOf = adapters.adapterOf
@@ -1401,7 +1401,11 @@ describe('AgentAccountStore', () => {
     }
     const adapter = adapters.adapterOf('workbuddy')
     let claimed = false
-    let reads = 0
+    const status = vi.fn(async () => ({ active: true, checkedIn: claimed, streakDays: claimed ? 4 : 3 }))
+    const claimToday = vi.fn(async () => {
+      claimed = true
+      return { claimed: true as const, credit: 100, streakDays: 4 }
+    })
     vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'workbuddy'
       ? {
           ...adapter,
@@ -1409,8 +1413,8 @@ describe('AgentAccountStore', () => {
             ...adapter.accounts!,
             checkin: {
               timezone: 'Asia/Shanghai',
-              status: async () => { reads++; return { active: true, checkedIn: claimed, streakDays: claimed ? 4 : 3 } },
-              claim: async () => { claimed = true; return { claimed: true, credit: 100, streakDays: 4 } }
+              status,
+              claim: claimToday
             }
           }
         }
@@ -1430,13 +1434,39 @@ describe('AgentAccountStore', () => {
     expect(today).toMatchObject({ state: 'available', day: '2026-12-09', timezone: 'Asia/Shanghai', streakDays: 3 })
     // The same day and token answers from the reading already held; a new token asks again.
     expect(await accounts.checkinStatus('workbuddy', cn)).toBe(today)
-    expect(reads).toBe(1)
+    expect(status).toHaveBeenCalledTimes(1)
     await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-2', userId: 'user-7' })
     expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'available' })
-    expect(reads).toBe(2)
+    expect(status).toHaveBeenCalledTimes(2)
+    claimToday.mockRejectedValueOnce(new UsageFetchError('request-failed', 'private-token', { serviceCode: 5000 }))
+    const failed = await accounts.claimCheckin('workbuddy', cn)
+    expect(failed).toMatchObject({ outcome: 'failed', status: { error: 'request-failed', serviceCode: 5000 } })
+    expect(JSON.stringify(failed)).not.toContain('private-token')
+    expect(status).toHaveBeenCalledTimes(2)
     const claim = await accounts.claimCheckin('workbuddy', cn)
     expect(claim).toMatchObject({ outcome: 'claimed', credit: 100, status: { state: 'checked-in', day: '2026-12-09', streakDays: 4 } })
     expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'checked-in' })
+
+    // An old response must not refill the cache after the account's credentials change.
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-2', userId: 'user-8' })
+    let release = () => {}
+    const started = new Promise<void>((resolve) => {
+      status.mockImplementationOnce(async () => {
+        await new Promise<void>((finish) => { release = finish; resolve() })
+        return { active: true, checkedIn: true, streakDays: 99 }
+      })
+    })
+    const oldRead = accounts.checkinStatus('workbuddy', cn)
+    await started
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-2', userId: 'user-9' })
+    release()
+    await oldRead
+    status.mockResolvedValueOnce({ active: true, checkedIn: false, streakDays: 1 })
+    expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'available', streakDays: 1 })
+    const replacedAt = accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt
+    await accounts.clearCredits('workbuddy', cn)
+    const restored = await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-3', userId: 'user-10' })
+    expect(restored.creditsUpdatedAt).not.toBe(replacedAt)
     await settled(accounts)
     vi.useRealTimers()
   })

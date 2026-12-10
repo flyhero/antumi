@@ -1,21 +1,24 @@
 import type { AccountCheckin, AccountCheckinClaim } from '@antumi/protocol'
 import { t } from './i18n'
 
-// What the account page says of the day's check-in. The day is the service's own, so a reading from yesterday is never shown as
-// today's: it reads as still being checked until the new day's answer comes.
 export function todayIn(timezone: string, at: number): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
 }
 
-const fromAnotherDay = (status: AccountCheckin, now: number): boolean =>
-  status.day !== null && status.timezone !== null && status.day !== todayIn(status.timezone, now)
-
-function errorText(status: AccountCheckin): string {
-  return status.error === 'auth-expired' ? t('AgentAccounts.checkinAuthExpired') : t('AgentAccounts.checkinFailed')
+export function checkinDayChanged(status: AccountCheckin | null | undefined, now: number): boolean {
+  return Boolean(status?.day && status.timezone && status.day !== todayIn(status.timezone, now))
 }
 
-export function checkinStatusText(status: AccountCheckin | null, now: number): string {
-  if (!status || fromAnotherDay(status, now)) return t('AgentAccounts.checkinReading')
+function withErrorCodes(message: string, status: AccountCheckin): string {
+  const codes = [
+    status.httpStatus === undefined ? null : `HTTP ${status.httpStatus}`,
+    status.serviceCode === undefined ? null : t('AgentAccounts.checkinServiceCode', { value1: status.serviceCode })
+  ].filter(Boolean)
+  return codes.length ? t('AgentAccounts.checkinErrorDetails', { value1: message, value2: codes.join(' · ') }) : message
+}
+
+export function checkinStatusText(status: AccountCheckin | null | undefined, now: number): string {
+  if (!status || checkinDayChanged(status, now)) return t('AgentAccounts.checkinReading')
   switch (status.state) {
     case 'checked-in':
       return status.streakDays === null
@@ -26,27 +29,26 @@ export function checkinStatusText(status: AccountCheckin | null, now: number): s
     case 'ended': return t('AgentAccounts.checkinEnded')
     case 'unsupported': return t('AgentAccounts.checkinUnsupported')
     case 'missing': return t('AgentAccounts.checkinMissing')
-    case 'error': return errorText(status)
+    case 'error': return withErrorCodes(t(status.error === 'auth-expired' ? 'AgentAccounts.checkinAuthExpired' : 'AgentAccounts.checkinFailed'), status)
   }
 }
 
-export function canClaimCheckin(status: AccountCheckin | null, now: number): boolean {
-  return status !== null && !fromAnotherDay(status, now) && status.state === 'available'
+export function canClaimCheckin(status: AccountCheckin | null | undefined, now: number): boolean {
+  return status?.state === 'available' && !checkinDayChanged(status, now)
 }
 
-export function canRetryCheckin(status: AccountCheckin | null, now: number): boolean {
-  return status !== null && !fromAnotherDay(status, now) && status.state === 'error'
+export function canRetryCheckin(status: AccountCheckin | null | undefined, now: number): boolean {
+  return (status === null || status?.state === 'error') && !checkinDayChanged(status, now)
 }
 
-// What a claim answered, said at once before the row reads its new state: a success names the credit only where the service
-// named one.
-export function checkinOutcomeText(result: AccountCheckinClaim): string {
+export function checkinOutcomeText(result: AccountCheckinClaim | null): string {
+  if (!result) return t('AgentAccounts.checkinClaimFailed')
   switch (result.outcome) {
     case 'claimed':
       return result.credit === null ? t('AgentAccounts.checkinSucceeded') : t('AgentAccounts.checkinSucceededCredit', { value1: result.credit })
     case 'already-claimed': return t('AgentAccounts.checkinAlready')
     case 'not-eligible': return t('AgentAccounts.checkinNotEligible')
     case 'event-ended': return t('AgentAccounts.checkinEnded')
-    case 'failed': return errorText(result.status)
+    case 'failed': return withErrorCodes(t(result.status.error === 'auth-expired' ? 'AgentAccounts.checkinClaimExpired' : 'AgentAccounts.checkinClaimFailed'), result.status)
   }
 }

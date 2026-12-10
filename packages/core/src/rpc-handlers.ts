@@ -975,8 +975,7 @@ export function createRpcHandlers(
     'accounts.checkinStatus': ({ agent, id }) => accountStore().checkinStatus(agent, id),
     'accounts.claimCheckin': async ({ agent, id }) => {
       const result = await accountStore().claimCheckin(agent, id)
-      // A new credit changes the balance the account page shows: read it again before the answer, so the status and the balance
-      // move together rather than the balance waiting for the next poll.
+      // Refresh the balance before replying so both readings update together.
       if (result.outcome === 'claimed' || result.outcome === 'already-claimed') await usage.readAccount(agent, id)
       return result
     },

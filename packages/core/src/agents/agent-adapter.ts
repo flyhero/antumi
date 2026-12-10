@@ -75,8 +75,7 @@ export type AccountSession = { access: string; refresh: string; expires: number;
 // a browser sign-in was made as, sent with its calls; none with a token the user gave.
 export type CreditsAuth = { origin: string; token: string; userId: string; client?: Record<string, string> }
 
-// What a service says of today's check-in: whether the activity runs and whether today is done, each only where it said so,
-// and its streak where it named one. A null field is an answer that did not say, never a made-up false or zero.
+// Null fields are unknown to the service or absent from its response.
 export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null }
 
 // Claiming today: `already-claimed` and the two refusals are answers, not failures.
@@ -95,8 +94,7 @@ export type AccountSupport = {
     renewalDue(session: AccountSession, now: number): boolean
     sessionEnded(session: AccountSession, now: number): boolean
   }
-  // For an agent whose descriptor has accountCredits: the day's check-in, read and claimed with an account's token. timezone is
-  // the service's own day, which the answer's day is named in.
+  // The timezone defines which day the service counts as today.
   checkin?: {
     timezone: string
     status(auth: CreditsAuth): Promise<CheckinReading | null>

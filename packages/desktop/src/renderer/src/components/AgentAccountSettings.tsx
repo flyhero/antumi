@@ -1,7 +1,7 @@
 import { getLocale, t } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, DEFAULT_ACCOUNT, accountUsage, accountsSupported, activeAccount, agentDescriptor, type AccountCredits, type AccountKey, type AgentAccount, type AgentKind, type WorkbuddyPlugin } from '@antumi/protocol'
-import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInSupported, setSettingsOpen, signInAccount, useAccountCreditsSupported, useAccountKeysSupported, useCore } from '../core-store'
+import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInSupported, setSettingsOpen, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountKeysSupported, useCore } from '../core-store'
 import { accountName, accountsOf } from '../agent-accounts'
 import { filesHere } from '../desktop-bridge'
 import { agentLabel } from '../labels'
@@ -128,11 +128,12 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
   const [givingCredits, setGivingCredits] = useState(false)
   const [browsing, setBrowsing] = useState(false)
   const browserSupported = useAccountBrowserSignInSupported()
-  // Whether this agent reads credits with a token the user gives, and whether its site has a check-in.
   const credits = agentDescriptor(account.agent).accountCredits
   const creditsSupported = useAccountCreditsSupported()
+  const checkinSupported = useAccountCheckinStatusSupported()
   const takesCredits = Boolean(credits) && creditsSupported && Boolean(account.edition)
   const hasCheckin = takesCredits && (credits?.checkinEditions ?? []).includes(account.edition ?? '')
+  const showsCheckin = hasCheckin && checkinSupported
   const [busy, setBusy] = useState(false)
   const own = account.id === DEFAULT_ACCOUNT
   const keyed = Boolean(account.edition)
@@ -183,10 +184,10 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
           </ContextMenu>}
         </div>
       </div>
-      <UsageSummary account={account} />
-      {takesCredits && !account.credits && account.signedIn && <span className="settings-quota-note">{t('AgentAccounts.creditsNone')}</span>}
-      {takesCredits && !hasCheckin && <span className="settings-quota-note">{t('AgentAccounts.checkinUnsupported')}</span>}
-      {hasCheckin && <AccountCheckinRow account={account} />}
+      {takesCredits && !account.credits
+        ? (account.signedIn || showsCheckin) && <span className="settings-quota-note">{t(showsCheckin ? 'AgentAccounts.creditsNoneCheckin' : 'AgentAccounts.creditsNone')}</span>
+        : <UsageSummary account={account} />}
+      {showsCheckin && account.credits && <AccountCheckinRow key={account.creditsUpdatedAt} account={account} />}
       {hasCheckin && account.credits && <SettingsRow
         label={t('AgentAccounts.creditsCheckin')}
         description={t('AgentAccounts.creditsCheckinHint')}
@@ -461,7 +462,6 @@ export function AgentAccountSettings() {
       {agents.map((agent) => {
         const own = accountsOf(accounts, agent)
         const active = activeAccount(accounts, agent)
-        const checkinNote = agentDescriptor(agent, getLocale()).checkinNote
         return <section key={agent} className="account-agent-group" aria-label={agentLabel(agent)}>
           <header className="account-agent-heading">
             <h3><AgentIcon agent={agent} />{agentLabel(agent)}<span>{t('SettingsPage.accountCount', { count: own.length })}</span></h3>
@@ -471,7 +471,6 @@ export function AgentAccountSettings() {
             {own.length ? own.sort((a, b) => Number(b.id === active) - Number(a.id === active)).map((account) => <AccountRow key={account.id} account={account} active={active === account.id} />)
               : <p className="settings-quota-note account-empty">{t('SettingsPage.accountEmptyHint')}</p>}
           </div>
-          {checkinNote && <p className="settings-quota-note account-checkin-note">{checkinNote}</p>}
         </section>
       })}
       {agents.some((agent) => agentDescriptor(agent).accountPlugins) && <WorkbuddyPluginsPanel />}

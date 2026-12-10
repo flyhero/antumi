@@ -157,7 +157,8 @@ export class AgentAccountStore {
   private readonly ended = new Set<string>()
   // The day's check-in each account last read successfully, by its token and the service's day: not carried into another
   // account's slot, another token, or another day.
-  private readonly checkins = new Map<string, { token: string; day: string; at: number; read: AccountCheckin }>()
+  private readonly checkins = new Map<string, { creditsUpdatedAt: number; day: string; at: number; read: AccountCheckin }>()
+  private lastCreditsStamp = 0
 
   constructor(
     private readonly file: string,
@@ -189,7 +190,7 @@ export class AgentAccountStore {
         const auth = reads ? this.creditsAuth(account.agent, account.id) : null
         const from = this.creditsFrom(account.agent, account.id)
         const note = this.loginNote(account.agent, account.id)
-        const updatedAt = auth ? this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(account.agent, account.id))?.updatedAt : undefined
+        const updatedAt = auth ? this.creditsUpdatedAt(account.agent, account.id) : undefined
         return {
           ...rest,
           signedIn: this.signedIn.get(key(account.agent, account.id)) ?? false,
@@ -382,11 +383,15 @@ export class AgentAccountStore {
     return !payload || !adapterOf(agent).accounts?.credits?.sessionEnded(sessionOf(payload), Date.now())
   }
 
-  // A change of the token a credits-reading account uses, even within one millisecond: a reading of the token it replaced must not
-  // stand.
+  private creditsUpdatedAt(agent: AgentKind, id: string): number | undefined {
+    return this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.updatedAt
+  }
+
+  // Distinguish credential changes even in the same millisecond.
   private creditsStamp(agent: AgentKind, id: string): number {
-    const previous = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.updatedAt ?? 0
-    return Math.max(Date.now(), previous + 1)
+    const previous = this.creditsUpdatedAt(agent, id) ?? 0
+    this.lastCreditsStamp = Math.max(Date.now(), previous + 1, this.lastCreditsStamp + 1)
+    return this.lastCreditsStamp
   }
 
   // Where the token an account reads its credits with came from: a sign-in in the browser, which Antumi renews, or one the user gave.
@@ -509,6 +514,7 @@ export class AgentAccountStore {
     return this.serially(async () => {
       // Taking the token is a sign-out: a check that read the old one must not sign it back in.
       this.checkTokens.delete(key(agent, id))
+      this.lastCreditsStamp = Math.max(this.lastCreditsStamp, this.creditsUpdatedAt(agent, id) ?? 0)
       await this.deps.credentials?.delete(CREDITS_CREDENTIAL, keyInstance(agent, id))
       this.browserSignIns.delete(key(agent, id))
       this.renewalErrors.delete(key(agent, id))
@@ -545,8 +551,6 @@ export class AgentAccountStore {
     return edition && checkin && editions.includes(edition) ? checkin : null
   }
 
-  // Today's check-in, read for the account with its own token. Answers by day and zone, and never turns an unanswered field into
-  // "not checked in". A settled day stays settled; an open reading is kept half a minute, and a failure is not kept at all.
   async checkinStatus(agent: AgentKind, id: string): Promise<AccountCheckin> {
     this.require(agent, id)
     const now = Date.now()
@@ -555,23 +559,26 @@ export class AgentAccountStore {
     if (!checkin) return checkinState('unsupported', null, timezone, now)
     await this.renewCredits(agent, id)
     const auth = this.creditsAuth(agent, id)
-    if (!auth) return checkinState('missing', null, timezone, now)
+    const creditsUpdatedAt = this.creditsUpdatedAt(agent, id)
+    if (!auth || creditsUpdatedAt === undefined) return checkinState('missing', null, timezone, now)
     const day = dayIn(checkin.timezone, now)
-    const held = this.checkins.get(key(agent, id))
-    // A day settled (done, ineligible or over) stays settled for that day; an open one is asked again after half a minute.
+    const slot = key(agent, id)
+    const held = this.checkins.get(slot)
+    // Settled results last for the day. Availability is cached briefly.
     const settled = held?.read.state === 'checked-in' || held?.read.state === 'not-eligible' || held?.read.state === 'ended'
-    if (held && held.token === auth.token && held.day === day && (settled || now - held.at < CHECKIN_FRESH_MS)) return held.read
+    if (held && held.creditsUpdatedAt === creditsUpdatedAt && held.day === day && (settled || now - held.at < CHECKIN_FRESH_MS)) return held.read
     try {
       const read = checkinFrom(await checkin.status(auth), day, checkin.timezone, now)
-      if (read.state !== 'error') this.checkins.set(key(agent, id), { token: auth.token, day, at: now, read })
+      if (read.state !== 'error' && this.creditsUpdatedAt(agent, id) === creditsUpdatedAt && this.checkins.get(slot) === held) {
+        this.checkins.set(slot, { creditsUpdatedAt, day, at: now, read })
+      }
       return read
     } catch (error) {
       return checkinFailure(error, timezone, now)
     }
   }
 
-  // Claims today's check-in, once the service says it is open. An answer of already claimed, not eligible or ended is kept as
-  // that answer; a failure is told with the day's state it leaves. The balance is read again by the caller.
+  // Manual check-in claims directly. The caller refreshes the balance after a claim.
   async claimCheckin(agent: AgentKind, id: string): Promise<AccountCheckinClaim> {
     this.require(agent, id)
     const now = Date.now()
@@ -580,21 +587,22 @@ export class AgentAccountStore {
     if (!checkin) return { outcome: 'failed', credit: null, status: checkinState('unsupported', null, timezone, now) }
     await this.renewCredits(agent, id)
     const auth = this.creditsAuth(agent, id)
-    if (!auth) return { outcome: 'failed', credit: null, status: checkinState('missing', null, timezone, now) }
+    const creditsUpdatedAt = this.creditsUpdatedAt(agent, id)
+    if (!auth || creditsUpdatedAt === undefined) return { outcome: 'failed', credit: null, status: checkinState('missing', null, timezone, now) }
     const day = dayIn(checkin.timezone, now)
     try {
       const claim = await checkin.claim(auth)
-      this.checkins.delete(key(agent, id))
       if (claim.claimed) {
-        const read = await this.checkinStatus(agent, id)
-        // A status read that failed after a successful claim does not undo the claim: the service's own answer said it happened.
-        const status = read.state === 'checked-in' ? read : { state: 'checked-in' as const, day, timezone, streakDays: claim.streakDays, error: null, checkedAt: Date.now() }
-        this.checkins.set(key(agent, id), { token: auth.token, day, at: Date.now(), read: status })
+        // A failed follow-up cannot undo the claim. Use the same credentials for both calls.
+        const read = this.creditsUpdatedAt(agent, id) === creditsUpdatedAt ? await checkin.status(auth).catch(() => null) : null
+        const at = Date.now()
+        const status: AccountCheckin = { state: 'checked-in', day, timezone, streakDays: read?.checkedIn ? read.streakDays ?? claim.streakDays : claim.streakDays, error: null, checkedAt: at }
+        if (this.creditsUpdatedAt(agent, id) === creditsUpdatedAt) this.checkins.set(key(agent, id), { creditsUpdatedAt, day, at, read: status })
         return { outcome: 'claimed', credit: claim.credit, status }
       }
       const state = claim.reason === 'already-claimed' ? 'checked-in' : claim.reason === 'not-eligible' ? 'not-eligible' : 'ended'
       const status: AccountCheckin = { state, day, timezone, streakDays: null, error: null, checkedAt: now }
-      this.checkins.set(key(agent, id), { token: auth.token, day, at: now, read: status })
+      if (this.creditsUpdatedAt(agent, id) === creditsUpdatedAt) this.checkins.set(key(agent, id), { creditsUpdatedAt, day, at: now, read: status })
       return { outcome: claim.reason, credit: null, status }
     } catch (error) {
       return { outcome: 'failed', credit: null, status: checkinFailure(error, timezone, now) }
@@ -934,8 +942,7 @@ function checkinState(state: AccountCheckin['state'], day: string | null, timezo
   return { state, day, timezone, streakDays: null, error: null, checkedAt: at }
 }
 
-// What a reading means: done, open, or the activity is not running. An answer that did not say both is an error, not an open
-// day. A claim that already happened is a checked-in day even if the status read that follows fails.
+// Availability requires both an open activity and an unclaimed day.
 function checkinFrom(reading: CheckinReading | null, day: string, timezone: string, at: number): AccountCheckin {
   const state = reading?.checkedIn === true
     ? 'checked-in'
@@ -948,7 +955,8 @@ function checkinFrom(reading: CheckinReading | null, day: string, timezone: stri
 }
 
 function checkinFailure(error: unknown, timezone: string | null, at: number): AccountCheckin {
-  return { state: 'error', day: null, timezone, streakDays: null, error: error instanceof UsageFetchError && error.code === 'auth-expired' ? 'auth-expired' : 'request-failed', checkedAt: at }
+  const failure = error instanceof UsageFetchError ? error : null
+  return { ...checkinState('error', null, timezone, at), error: failure?.code ?? 'request-failed', ...failure?.details }
 }
 
 function key(agent: AgentKind, id: string): string {

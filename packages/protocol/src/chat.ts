@@ -273,6 +273,8 @@ export type UsageLimitStatus = (typeof USAGE_LIMIT_STATUSES)[number]
 // Every item has a stable id; a newer revision of it replaces the one the client holds.
 const Base = z.object({ id: z.string(), stageId: z.string(), revision: z.number().int(), at: z.number() })
 
+export const ChatModelSettings = z.object({ model: z.string().nullable(), effort: z.string().nullable() })
+
 export const ChatModelRequest = z.object({
   // Epoch ms when the model request was sent; null when unknown.
   startedAt: z.number().nullable(),
@@ -370,6 +372,8 @@ export const ChatItem = z.discriminatedUnion('kind', [
   Base.extend({
     kind: z.literal('turn'),
     state: ChatTurnState.catch('completed'),
+    // The stage's model and effort when the turn ended, where the agent reported them.
+    modelSettings: ChatModelSettings.optional(),
     failureReason: WorkFailureReason.optional().catch(undefined),
     error: z.string().nullable(),
     durationMs: z.number().nullable(),

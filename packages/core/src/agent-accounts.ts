@@ -621,10 +621,12 @@ export class AgentAccountStore {
   }
 
   async login(agent: AgentKind, id: string): Promise<Terminal> {
-    const accounts = support(agent)
-    this.require(agent, id)
     const home = this.home(agent, id)
-    if (home) await accounts.prepare(home, this.prepared(agent, id))
+    if (home) {
+      const accounts = support(agent)
+      this.require(agent, id)
+      await accounts.prepare(home, this.prepared(agent, id))
+    }
     return this.signIn(agent, id)
   }
 
@@ -775,8 +777,10 @@ export class AgentAccountStore {
   // user closed the terminal or the browser page, or it failed), the account is dropped again rather than left
   // as a name nobody signed in to. Signing in again to an account that exists keeps it whatever happens.
   private async signIn(agent: AgentKind, id: string, added = false): Promise<Terminal> {
-    const accounts = support(agent)
-    if (this.find(agent, id)?.edition) throw new Rejection('account-key-unsupported', '这个账号用 API Key 登录，请在设置 → 账号里更换 Key')
+    const nativeLogin = id === DEFAULT_ACCOUNT ? adapterOf(agent).nativeAccountLogin : undefined
+    const accounts = nativeLogin ? null : support(agent)
+    const name = accounts ? this.require(agent, id) : null
+    if (name?.edition) throw new Rejection('account-key-unsupported', '这个账号用 API Key 登录，请在设置 → 账号里更换 Key')
     const slot = key(agent, id)
     if (this.activeLogins.has(slot)) throw new Rejection('account-login-running', '该账号正在登录中，请先完成或关闭当前登录终端')
     // A check that started before this sign-in must not put the previous owner's name back after it.
@@ -784,24 +788,24 @@ export class AgentAccountStore {
     this.activeLogins.add(slot)
     try {
       const home = this.home(agent, id)
-      const name = this.require(agent, id)
-      const title = `登录 ${agentDescriptor(agent).label}${name.label ? `（${name.label}）` : ''}`
-      const folder = accounts.signInFolder ? path.join(this.root, agent, '.sign-in') : undefined
+      const title = `登录 ${agentDescriptor(agent).label}${name?.label ? `（${name.label}）` : ''}`
+      const folder = accounts?.signInFolder ? path.join(this.root, agent, '.sign-in') : undefined
       if (folder) await mkdir(folder, { recursive: true, mode: 0o700 })
       const { terminal, loginBackend } = await agentCliAccess.use(agent, async () => {
-        const command = await accounts.authCommand?.('login', home) ?? { command: agentDescriptor(agent).cli, args: [...accounts.login] }
-        const loginBackend = 'backend' in command ? command.backend : undefined
+        const command: AccountAuthCommand = nativeLogin ? await nativeLogin() :
+          await accounts?.authCommand?.('login', home) ?? { command: agentDescriptor(agent).cli, args: [...(accounts?.login ?? [])] }
+        const loginBackend = command.backend
         await refreshActiveAgentProxy()
-        const site = name.site && accounts.site ? accounts.site(name.site) : { env: {}, unsetEnv: [] }
-        const proxy = applyActiveAgentProxy(agent, { ...(home ? accounts.env(home) : {}), ...site.env, ...command.env }, [...site.unsetEnv, ...(command.unsetEnv ?? [])])
+        const site = name?.site && accounts?.site ? accounts.site(name.site) : { env: {}, unsetEnv: [] }
+        const proxy = applyActiveAgentProxy(agent, { ...(home && accounts ? accounts.env(home) : {}), ...site.env, ...command.env }, [...site.unsetEnv, ...(command.unsetEnv ?? [])])
         const terminal = await this.deps.signIn(command, proxy.env, title, agent, folder, proxy.unsetEnv)
         this.loginTerminals.set(slot, terminal.id)
         return { terminal, loginBackend }
       })
       void this.deps.waitForExit(terminal.id).then(async (exitCode) => {
         try {
-          if (exitCode === 0) await accounts.afterLogin?.(home, loginBackend).catch((error: unknown) => console.error('[antumi-core] post-login sync failed', error))
-          const reading = await this.check(agent, id)
+          if (exitCode === 0) await accounts?.afterLogin?.(home, loginBackend).catch((error: unknown) => console.error('[antumi-core] post-login sync failed', error))
+          const reading = accounts ? await this.check(agent, id) : null
           if (added) {
             const same = this.signedIn.get(key(agent, id)) ? sameSignIn(this.list().accounts, this.require(agent, id), this.signedIn) : null
             // Only a reading that says it is not signed in drops it: one that could not tell (its CLI being

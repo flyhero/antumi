@@ -136,8 +136,12 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const providers = useCore((s) => s.modelProviders)
   const activeProvider = providerFor(providers, conversation.modelProvider, agent)
   const activeBackend = useAgentBackend(agent, Boolean(activeProvider))
-  const catalog = useAgentCatalog(agent, !running && (!state?.models.length || Boolean(conversation.providerChangePending)), activeProvider, conversation.modelProvider)
-  const availableModels = conversation.providerChangePending ? catalog?.models ?? [] : state?.models.length ? state.models : running ? [] : catalog?.models ?? []
+  // A stage that lists levels only for the model it ran leaves a stopped chat's other models to the catalog, as core checks them.
+  const fromCatalog = !running && (!state?.models.length || Boolean(agentDescriptor(agent).partialStageCatalog) || Boolean(conversation.providerChangePending))
+  const catalog = useAgentCatalog(agent, fromCatalog, activeProvider, conversation.modelProvider)
+  const availableModels = conversation.providerChangePending
+    ? catalog?.models ?? []
+    : fromCatalog && catalog?.models.length ? catalog.models : state?.models ?? []
   // An older core takes options only from a running agent.
   if (!running && !next && !repairPermission) return null
   // Work the agent left in the background runs on between turns, which take a new model as well.

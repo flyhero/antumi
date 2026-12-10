@@ -15,9 +15,22 @@ describe('the bridge\'s install script', () => {
     const packed = /<<'BUNDLE' \| gunzip > [^\n]+\n([\s\S]*?)\nBUNDLE\n/.exec(script)?.[1] ?? ''
     expect(packed.split('\n').every((line) => line.length <= 76)).toBe(true)
     expect(gunzipSync(Buffer.from(packed.replace(/\n/g, ''), 'base64'))).toEqual(bundle)
-    expect(script).toContain('--port 7830 --data /var/lib/antumi-bridge')
+    expect(script).toContain('--port $PORT --data /var/lib/antumi-bridge')
     expect(script).toContain('DynamicUser=yes')
     expect(script).toMatch(/^bash <<'ANTUMI_BRIDGE'\n[\s\S]*\nANTUMI_BRIDGE\n$/)
+  })
+
+  it('takes the port its owner exported, else the one the service already has, else the default', () => {
+    const lines = bridgeInstallScript(Buffer.from('x')).split('\n')
+    const at = (line: string) => lines.indexOf(line)
+    expect(at('PORT="${ANTUMI_BRIDGE_PORT:-}"')).toBeGreaterThan(0)
+    // The installed unit is read before it is written again.
+    expect(at('if [ -z "$PORT" ] && [ -f "$UNIT" ]; then')).toBeGreaterThan(at('PORT="${ANTUMI_BRIDGE_PORT:-}"'))
+    expect(at('PORT="${PORT:-7830}"')).toBeGreaterThan(at('if [ -z "$PORT" ] && [ -f "$UNIT" ]; then'))
+    expect(at('cat > "$UNIT" <<EOF')).toBeGreaterThan(at('PORT="${PORT:-7830}"'))
+    expect(bridgeInstallScript(Buffer.from('x'), 9000)).toContain('PORT="${PORT:-9000}"')
+    for (const line of ['  firewall-cmd --permanent --add-port=$PORT/tcp', '  ufw allow $PORT/tcp']) expect(lines).toContain(line)
+    expect(lines.filter((line) => line.includes('7830'))).toEqual(['PORT="${PORT:-7830}"'])
   })
 
   it('serves the admin socket to root and the bridge\'s group, and installs the command for it, keeping the data', () => {

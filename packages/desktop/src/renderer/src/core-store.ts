@@ -1663,9 +1663,10 @@ export function useAccountKeysSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-keys') ?? false)
 }
 
-export async function signInAccount(agent: AgentKind, id: string): Promise<void> {
+export async function signInAccount(agent: AgentKind, id: string): Promise<Terminal | null> {
   const terminal = await perform((rpc) => rpc.call('accounts.login', { agent, id }))
   if (terminal) showTerminalOf(terminal)
+  return terminal
 }
 
 export async function renameAccount(agent: AgentKind, id: string, label: string | null): Promise<void> {

@@ -9,6 +9,7 @@ import { useNow } from '../usage-format'
 import { ChatMarkdown } from './ChatMarkdown'
 import { modeTone } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
+import { ProfileAvatar } from './AgentAvatar'
 import { AgentIcon } from './icons'
 import { Spinner } from './Spinner'
 
@@ -47,7 +48,7 @@ function MemberRow({ progress, now, onConversation }: { progress: MemberProgress
   return (
     <li>
       <button type="button" className="squad-member" data-state={state} disabled={!open} title={open ? t('SquadWorkPanel.openSConversation', { value1: member.name }) : undefined} onClick={() => { if (open) onConversation(open) }}>
-        <AgentIcon agent={member.agent} />
+        {member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}
         <span className="squad-member-name"><strong>{member.name}</strong>{leader && <span className="muted">{t('SquadWorkPanel.leader')}</span>}</span>
         <span className="squad-member-state" data-state={state}>
           {state === 'running' || state === 'starting' ? <><Spinner />{MEMBER_STATE[state]}</> : state === 'idle' ? MEMBER_STATE.idle : <><span className="squad-dot" />{MEMBER_STATE[state]}</>}
@@ -80,7 +81,7 @@ function WorkRow({ run, work, live, now, onConversation }: { run: SquadRun; work
     <li className="squad-work" data-open={open || undefined}>
       <div className="squad-work-row">
         <button type="button" className="squad-work-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {member && <AgentIcon agent={member.agent} />}
+          {member && (member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />)}
           <span className="squad-work-text"><span className="muted">{member?.name}</span>{workHeadline(work.instruction)}</span>
         </button>
         <span className="squad-work-status">

@@ -26,6 +26,14 @@ export type ConversationRequest = z.infer<typeof ConversationRequest>
 export const ConversationDoing = z.object({ tool: z.string().nullable(), title: z.string() })
 export type ConversationDoing = z.infer<typeof ConversationDoing>
 
+export const DelegationWriter = z.object({
+  name: z.string(),
+  roots: z.array(z.string()),
+  // True when the blocking writer belongs to this conversation itself. Older cores leave it out.
+  own: z.boolean().optional()
+})
+export type DelegationWriter = z.infer<typeof DelegationWriter>
+
 export const Conversation = z.object({
   id: z.string().uuid(),
   title: z.string(),
@@ -60,6 +68,13 @@ export const Conversation = z.object({
     callIds: z.array(z.string()),
     state: z.enum(['paused', 'uncertain']),
     reason: z.string().nullable()
+  }).nullable().optional(),
+  // Pending delegation delivery waiting for overlapping shared writers to release directories
+  // before automatic continuation. Transient; older cores leave it out.
+  delegationWaiting: z.object({
+    callIds: z.array(z.string()),
+    reason: z.string(),
+    writers: z.array(DelegationWriter)
   }).nullable().optional(),
   // Set while a chat-mode agent is running, to tell whether it works or waits on the user.
   // suggestion: what the agent predicts the user will type next, once a turn has ended, until the

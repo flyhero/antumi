@@ -478,7 +478,7 @@ function makeDiscussion(id: string, patch: Partial<Discussion> = {}): Discussion
     projectPaths: ['/repo'],
     members: [
       { id: MEMBER_1, name: '甲', agent: 'claude', model: 'claude-sonnet', effort: null, role: '架构师', status: 'idle', conversationId: uuid(101), position: 0 },
-      { id: MEMBER_2, name: '乙', agent: 'codex', model: 'gpt-5', effort: null, role: '性能专家', status: 'idle', conversationId: uuid(102), position: 1 },
+      { id: MEMBER_2, name: '乙', agent: 'codex', model: 'gpt-5', effort: 'low', role: '性能专家', status: 'idle', conversationId: uuid(102), position: 1 },
       { id: MEMBER_3, name: '丙', agent: 'gemini', model: 'gemini-2.5', effort: null, role: '评审员', status: 'idle', conversationId: uuid(103), position: 2 }
     ],
     chairId: MEMBER_1,
@@ -775,6 +775,35 @@ describe('DiscussionView typing performance and reactivity', () => {
     expect(domEnv.markdownCalls.length).toBe(initialMarkdownCount + 1)
     expect(domEnv.markdownCalls.at(-1)).toBe('第 6 轮最新补充结论')
     expect(domEnv.copyButtonCalls.length).toBe(initialCopyCount + 1)
+  })
+
+  it('shows the model and effort from each reply, with the member model for older posts', () => {
+    const posts = makeMultiRoundPosts(DISC_1, 2).filter((post) => post.memberId === MEMBER_2)
+    useDiscussionPosts.setState({ [DISC_1]: [posts[0]!, { ...posts[1]!, modelSettings: { model: 'gpt-6', effort: 'high' } }] }, true)
+    const host = mount(createElement(DiscussionView, { id: DISC_1 }))
+    const [first, second] = [...host.querySelectorAll('.discussion-msg-head')].map((head) => head.textContent)
+    expect(first).toContain('gpt-5')
+    expect(first).toContain(t('ChatOptionsBar.low'))
+    expect(second).toContain('gpt-6')
+    expect(second).toContain(t('ChatOptionsBar.high'))
+    expect(second).not.toContain('gpt-5')
+  })
+
+  it.each([
+    ['pending', undefined, 'gpt-5', 'low'],
+    ['failed', undefined, 'gpt-5', 'low'],
+    ['done', { model: null, effort: 'high' }, 'gpt-5', 'high'],
+    ['done', { model: null, effort: null }, 'gpt-5', 'low'],
+    // A model switched to one without levels: the member's saved level no longer applies.
+    ['done', { model: 'gpt-6', effort: null }, 'gpt-6', null]
+  ] as const)('falls back to the member settings for a %s post with %j', (state, modelSettings, model, effort) => {
+    const post = makeMultiRoundPosts(DISC_1, 1).find((item) => item.memberId === MEMBER_2)!
+    useDiscussionPosts.setState({ [DISC_1]: [{ ...post, state, modelSettings }] }, true)
+    const host = mount(createElement(DiscussionView, { id: DISC_1 }))
+    const head = host.querySelector('.discussion-msg-head')!.textContent
+    expect(head).toContain(model)
+    if (effort) expect(head).toContain(t(`ChatOptionsBar.${effort}`))
+    else expect(head).not.toContain(t('ChatOptionsBar.low'))
   })
 
   it('still updates on member awaiting status, side-by-side preference, markdown theme, and locale switches', () => {

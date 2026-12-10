@@ -7,7 +7,7 @@ import { clearMcpReadyFile, mcpReadyFile, mcpReadyWithin, mcpServerReporting } f
 import { OPENCODE_MODES, OpenCodeAcp } from './opencode-acp'
 import { detectOpenCode, opencodeCatalog, opencodeCompatible, opencodeInstallation, requireOpenCode } from './opencode-cli'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from '../../provider-launch'
-import { opencodeConfig, opencodeProviderModels } from './opencode-config'
+import { opencodeCatalogConfigFiles, opencodeConfig, opencodeProviderModels } from './opencode-config'
 import { opencodeMcpToolName } from './opencode-dialect'
 import { prepareIsolatedHistoryHome } from '../isolated-history'
 import { opencodeHistoryEnv } from './opencode-history'
@@ -79,6 +79,7 @@ export const opencode: AgentAdapter = {
   mcpApproval: 'antumi',
   mcpToolName: opencodeMcpToolName,
   catalog: opencodeCatalog,
+  catalogConfigFiles: opencodeCatalogConfigFiles,
   detect: detectOpenCode,
   installation: opencodeInstallation,
   // Antumi's server rides in its config, where OpenCode loads it beside the session, not before

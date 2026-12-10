@@ -70,6 +70,7 @@ import { TranslateButton, useTranslated } from './TranslateButton'
 import { ChatFind, useChatFindState, type ChatHistoryResult } from './ChatFind'
 import { takeChatFindRequest, useChatFindRequest } from '../chat-find-requests'
 import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, EnterIcon, FileChangesIcon, AgentIcon, ForkIcon, PencilIcon } from './icons'
+import { AgentAvatar, useSavedProfile } from './AgentAvatar'
 import { StopBackground } from '../background-work'
 import { activityOf } from '../chat-activity'
 import { ChatActivityStep } from './ChatActivityStep'
@@ -583,12 +584,13 @@ const ChatAgent = createContext<ChatAgents>({ current: { agent: 'claude', model:
 // on the user holds it still, in the colour of the request.
 function TurnHead({ at, stageId, live }: { at: number; stageId: string; live: 'running' | 'awaiting' | null }) {
   const { current, byStage, latest } = useContext(ChatAgent)
-  const { agent, model, effort, provider, account } = (stageId !== latest && byStage.get(stageId)) || current
+  const { agent, model, effort, provider, account, profile } = (stageId !== latest && byStage.get(stageId)) || current
+  const saved = useSavedProfile(profile?.id)
   const accountLabel = useCore((s) => shownAccountName(s.accounts, agent, account))
   return (
     <div className="chat-turn-head">
-      <span className="chat-turn-head-icon" data-live={live ?? undefined} aria-hidden="true"><AgentIcon agent={agent} /></span>
-      <span className="chat-turn-head-name">{agentLabel(agent)}</span>
+      <span className="chat-turn-head-icon" data-live={live ?? undefined} aria-hidden="true">{saved && profile ? <AgentAvatar id={profile.id} /> : <AgentIcon agent={agent} />}</span>
+      <span className="chat-turn-head-name">{saved && profile ? profile.name : agentLabel(agent)}</span>
       {model && <span className="chat-turn-head-model" title={t('ConversationChat.model', { model: model })}>{model}</span>}
       {model && effort && <span className="chat-turn-head-effort" title={t('ConversationChat.reasoningEffort', { value1: effortLabel(effort) })}>{effortLabel(effort)}</span>}
       {provider && <span className="chat-turn-head-provider" title={t('RouteBadge.onProvider', { value1: provider })}>{provider}</span>}
@@ -1221,7 +1223,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   // The effort the same way; left out where the agent runs its default without saying which.
   const effort = state?.effort ?? conversation.chatOptions?.effort ?? null
   const agentInfo = useMemo(() => ({
-    current: { agent: conversation.agent, model: modelId ? (state?.models.find((each) => each.id === modelId)?.label ?? modelId) : null, effort, provider: conversation.route?.reason === 'served' ? conversation.route.name : null, account: stages.at(-1)?.agent === conversation.agent ? stages.at(-1)?.account ?? null : null },
+    current: { agent: conversation.agent, model: modelId ? (state?.models.find((each) => each.id === modelId)?.label ?? modelId) : null, effort, provider: conversation.route?.reason === 'served' ? conversation.route.name : null, account: stages.at(-1)?.agent === conversation.agent ? stages.at(-1)?.account ?? null : null, profile: conversation.profile ?? null },
     byStage: stageAgents(stages, items),
     latest: stages.at(-1)?.id ?? null
   }), [conversation.agent, conversation.route, modelId, state?.models, effort, stages, items, getLocale()])

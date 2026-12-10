@@ -3,6 +3,10 @@ import type { JsonValue } from '../link/json'
 import type { ChatModel } from './chat'
 import type { ModelProvider } from './usage'
 import { providerServes } from './usage'
+import { agentModeName } from './agents'
+import { modeDescription, modeName } from './chat-text'
+import { agentName } from './conversation'
+import { say } from './words'
 
 // What a new conversation or a handoff starts with, as the Android app's pickers: an agent the
 // computer has ready, in recent projects, and the mode, model and effort it begins in. The agents'
@@ -66,8 +70,9 @@ export function defaultStartMode(agent: string, offered: string[]): string {
 
 // The agents the computer can run now, in the order the desktop lists them: installed and working,
 // and signed in, on a provider that serves them, or ready to sign in on first use, as
-// protocol's agentReadiness counts ready, unknown-auth and authorize-on-use.
-export function readyAgents(environment: JsonValue | undefined, providers: ModelProvider[]): string[] | null {
+// protocol's agentReadiness counts ready, unknown-auth and authorize-on-use. disabled: those the
+// user turned off on the computer, which are not offered.
+export function readyAgents(environment: JsonValue | undefined, providers: ModelProvider[], disabled: string[] = []): string[] | null {
   const record = recordOrNull(environment)
   if (record === null) return null
   const checks = new Map<string, Record<string, JsonValue>>()
@@ -79,7 +84,7 @@ export function readyAgents(environment: JsonValue | undefined, providers: Model
   for (const agent of AGENT_ORDER) {
     const check = checks.get(agent)
     const known = AGENTS[agent]
-    if (check === undefined || known === undefined) continue
+    if (check === undefined || known === undefined || disabled.indexOf(agent) >= 0) continue
     const status = textOf(check['status'], 'missing')
     if (status !== 'ok' || textOrNull(check['problem']) !== null) continue
     const signedIn = check['signedIn']
@@ -123,4 +128,57 @@ export function defaultModel(models: StartModel[]): StartModel | null {
 // Whether a project is a git repo, from projects.branches; null when the computer cannot say.
 export function isGit(value: JsonValue | undefined): boolean | null {
   return isRecord(value) && typeof value['git'] === 'boolean' ? value['git'] : null
+}
+
+// How a new conversation or task's mode was settled, as the Android app's start-permission.ts.
+// fallbackFrom: the computer's default mode where this agent does not offer it (once its models
+// are read, where they decide) and the agent's own default stands in.
+export interface StartModeChoice {
+  mode: string
+  fallbackFrom: string | null
+}
+
+// Whether offering the mode waits on the agent's models, as auto does where only some models take
+// it (protocol's needsCatalogForMode): no fallback is told before they are read.
+function needsCatalogForMode(agent: string, mode: string | null): boolean {
+  const known = AGENTS[agent]
+  return mode === 'auto' && known !== undefined && known.autoMode && known.startModes.indexOf('auto') < 0
+}
+
+// The page's own pick, then a handed-off conversation's mode, then the computer's default (a new
+// ordinary chat's; a task passes none), then the agent's own default.
+export function resolveStartMode(agent: string, offered: string[], picked: string | null, from: string | null, defaultMode: string | null, loading: boolean): StartModeChoice {
+  if (picked !== null && offered.indexOf(picked) >= 0) return { mode: picked, fallbackFrom: null }
+  if (from !== null && offered.indexOf(from) >= 0) return { mode: from, fallbackFrom: null }
+  const base = defaultStartMode(agent, offered)
+  if (defaultMode !== null && picked === null) {
+    if (offered.indexOf(defaultMode) >= 0) return { mode: defaultMode, fallbackFrom: null }
+    return { mode: base, fallbackFrom: loading && needsCatalogForMode(agent, defaultMode) ? null : defaultMode }
+  }
+  return { mode: base, fallbackFrom: null }
+}
+
+// The tone of the line under the mode: waiting where the default could not be had, danger where it
+// lets the agent do anything, else muted (the new page shows a muted one only in the mode's sheet).
+export function modeNoteTone(choice: StartModeChoice): string {
+  if (choice.fallbackFrom !== null) return 'waiting'
+  return choice.mode === 'bypass' ? 'danger' : 'muted'
+}
+
+export interface ModeNote {
+  text: string
+  // waiting, danger or muted (modeNoteTone)
+  tone: string
+}
+
+// What the picked mode means, and why it is not the computer's default where it could not be had.
+export function modeNote(agent: string, choice: StartModeChoice): ModeNote {
+  const description = modeDescription(agent, choice.mode)
+  const tone = modeNoteTone(choice)
+  if (choice.fallbackFrom === null) return { text: description ?? '', tone: tone }
+  const requested = agentModeName(choice.fallbackFrom)
+  const text = description !== null
+    ? say('default_permission_fallback_with_description', requested, agentName(agent), modeName(agent, choice.mode), description)
+    : say('default_permission_fallback', requested, agentName(agent), modeName(agent, choice.mode))
+  return { text: text, tone: tone }
 }

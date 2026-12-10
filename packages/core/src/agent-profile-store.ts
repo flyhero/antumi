@@ -99,6 +99,12 @@ export class AgentProfileStore {
       : this.db.prepare('SELECT data FROM agent_calls ORDER BY rowid').all()
     return rows.map((row) => AgentCall.parse(JSON.parse(String(row.data))))
   }
+  underwayCalls(): AgentCall[] {
+    const rows = this.db.prepare(
+      `SELECT data FROM agent_calls WHERE json_extract(data, '$.state') IN ('starting', 'running', 'awaiting') ORDER BY rowid`
+    ).all()
+    return rows.map((row) => AgentCall.parse(JSON.parse(String(row.data))))
+  }
   call(id: string): AgentCall {
     const row = this.db.prepare('SELECT data FROM agent_calls WHERE id = ?').get(id)
     if (!row) throw new Rejection('agent-call-not-found', '委派记录不存在')

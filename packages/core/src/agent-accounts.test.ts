@@ -103,6 +103,22 @@ describe('AgentAccountStore', () => {
     expect(await accounts.launch('cursor')).toBeNull()
   })
 
+  it('starts Cursor’s own sign-in through the verified CLI and refreshes after it exits', async () => {
+    writeTestNodeCommand(bin, 'cursor-agent', "console.log('grok 2.0.7')")
+    const cursor = writeTestNodeCommand(bin, 'agent', "console.log(process.argv[2] === '--version' ? '2026.12.02-5c6ebdc' : process.argv[2] === 'acp' ? 'Usage: agent acp' : 'Cursor Agent CLI')")
+    const accounts = store()
+    await expect(accounts.login('cursor', 'other')).rejects.toMatchObject({ reason: 'account-unsupported' })
+    const terminal = await accounts.login('cursor', 'default')
+    expect(signIns).toEqual([expect.objectContaining({ command: cursor, args: ['login'] })])
+    expect(accounts.loginTerminal('cursor', 'default')).toBe(terminal.id)
+    await expect(accounts.login('cursor', 'default')).rejects.toMatchObject({ reason: 'account-login-running' })
+    exits[0]!()
+    await vi.waitFor(() => {
+      expect(touched).toEqual([['cursor', 'default', false]])
+      expect(accounts.loginTerminal('cursor', 'default')).toBeNull()
+    })
+  })
+
   it('keeps the native Antigravity email when the default account has no saved record', async () => {
     vi.spyOn(antigravityBackend, 'activeAntigravityBackend').mockResolvedValue('agy-cli')
     const accounts = store()

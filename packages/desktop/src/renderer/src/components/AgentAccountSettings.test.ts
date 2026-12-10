@@ -49,6 +49,18 @@ describe('account settings availability', () => {
     expect(render()).toContain('aria-label="CodeBuddy"')
   })
 
+  it('offers sign-in for a detected Cursor CLI even with no managed accounts', () => {
+    const cursor = { ...check('cursor', 'ok'), nativeAccountLogin: true as const }
+    useCore.setState({ environment: { ...environment, checks: [{ ...cursor, signedIn: false }] } })
+    const html = render()
+    expect(html).toContain('aria-label="Cursor"')
+    expect(html).toContain('>登录</button>')
+    expect(html).not.toContain('添加 Cursor 账号')
+    useCore.setState({ environment: { ...environment, checks: [{ ...cursor, signedIn: true }] } })
+    expect(render()).toContain('已登录')
+    expect(render()).not.toContain('>登录</button>')
+  })
+
   it('waits for installation checks before offering sign-in', () => {
     useCore.setState({ environment: null })
     expect(render()).toContain('正在读取账号')

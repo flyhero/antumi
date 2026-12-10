@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AgentKind } from './agent'
 import { AttachmentId, MAX_CHAT_IMAGES } from './attachments'
-import { ChatImage, ChatPermissionMode } from './chat'
+import { ChatImage, ChatModelSettings, ChatPermissionMode } from './chat'
 import { ModelProviderId } from './model-provider-id'
 import { MAX_TASK_REPOS } from './task'
 
@@ -177,6 +177,8 @@ export const DiscussionPost = z.object({
   topic: z.boolean().default(false),
   // A member's post is pending while its turn runs, failed when the turn did not complete.
   state: z.enum(['pending', 'done', 'failed']).catch('done'),
+  // The model and effort the member's conversation reported for this turn. Older posts omit it.
+  modelSettings: ChatModelSettings.optional(),
   // In a free chat: the member had nothing to add and said so. Older cores leave it out.
   skipped: z.boolean().default(false),
   // In a review: what the post is (a draft, a review of one, a revision, the final draft), the

@@ -25,6 +25,7 @@ import { useConversationPane, type ConversationPane } from './conversation-pane'
 import { ArrowUpIcon, ClockIcon, CloseIcon } from './icons'
 import { changeLineTotals, useChangedFiles } from './Inspector'
 import { SourceUpdatesButton } from './SourceUpdatesPanel'
+import { DelegationDeliveryWaiting } from './DelegationDelivery'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 type StateItem = Extract<ChatItem, { kind: 'state' }>
@@ -188,6 +189,7 @@ export function ChatDock({ conversation, state, pending, tools, finishedCalls, o
         </button>
       </div>}
       <ChatSchedules runs={runs} planWaiting={planWaiting} />
+      {!archived && <DelegationDeliveryWaiting conversation={conversation} />}
       {!archived && others}
       {waiting && answerable.length > 0 && <PendingRequests conversation={conversation} pending={answerable} tools={tools} modes={(state?.permissionModes ?? []).filter((mode) => !isHelper(conversation) || helperAllowsMode(mode))} />}
       {archived && <ArchivedBar what={t('BrowserPanel.conversation')} onRestore={() => archiveConversation(conversation.id, false)} />}

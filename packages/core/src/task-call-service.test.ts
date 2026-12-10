@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
-import { handedOutItems, type AgentKind } from '@antumi/protocol'
+import { handedOutItems, TASK_CALL_GONE, type AgentKind, type TaskCall } from '@antumi/protocol'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { AttachmentStore } from './attachment-store'
@@ -34,6 +34,7 @@ describe('a conversation handing a task out', () => {
   let parentId: string
   let elsewhere: number
   let ready: { agent: AgentKind; modelProvider: string | null }[]
+  let changed: TaskCall[]
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   const commit = (cwd: string) => { git(cwd, 'add', '.'); git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'test') }
   const waitFor = async (check: () => boolean) => { await expect.poll(check, { timeout: process.platform === 'win32' ? 15_000 : 5000 }).toBe(true) }
@@ -72,8 +73,9 @@ describe('a conversation handing a task out', () => {
     profiles = new AgentProfileService(new AgentProfileStore(db), chats, { profile: () => {}, call: () => {} }, undefined, undefined,
       { ready: () => ready, disabled: () => [], usage: () => [] })
     taskService.setProfiles({ saved: (id) => profiles.saved(id), heldMode: (profile) => profiles.heldMode(profile) })
-    store = new TaskCallStore(db); elsewhere = 0
+    store = new TaskCallStore(db); elsewhere = 0; changed = []
     calls = new TaskCallService(store, taskService, chats, profiles, { changed: (call) => {
+      changed.push(call)
       delivery?.tick()
       const conversationId = tasks.get(call.taskId)?.conversationId
       if (conversationId) taskService.chatChanged(chats.get(conversationId))
@@ -258,6 +260,9 @@ describe('a conversation handing a task out', () => {
     await chats.send(parentId, '还有什么没做完？')
     await waitFor(() => sent(parentSession()!).length > before)
     expect(sent(parentSession()!).at(-1)).toMatch(/用户已经验收[\s\S]*修登录[\s\S]*还有什么没做完/)
+     // Done and told: settled, out of every pass.
+    await calls.reconcile()
+    expect(store.unsettled().map((each) => each.id)).not.toContain(call.id)
   })
 
   it('fails with its turn, and goes on when its caller follows up', async () => {
@@ -272,6 +277,37 @@ describe('a conversation handing a task out', () => {
     await waitFor(() => sent(taskSession(call.id)).some((text) => text.includes('派出这个任务的会话补充了要求')))
     complete(taskSession(call.id), '好了')
     await waitFor(() => store.get(call.id).state === 'review')
+  })
+
+  it('fails once when its task is deleted, without looping on later ticks', async () => {
+    const call = await dispatch()
+    const session = await started(call.id)
+    complete(session, '第一版')
+    await waitFor(() => store.get(call.id).state === 'review' && store.get(call.id).deliveredVersion === store.get(call.id).version)
+    complete(parentSession()!, '收到')
+    await waitFor(() => chats.turnOver(parentId))
+    const beforeVersion = store.get(call.id).version
+    changed = []
+    await taskService.delete(call.taskId)
+    await waitFor(() => store.get(call.id).state === 'failed' && store.get(call.id).deliveredVersion === beforeVersion + 1)
+    expect(store.get(call.id)).toMatchObject({ state: 'failed', error: TASK_CALL_GONE, version: beforeVersion + 1, deliveredVersion: beforeVersion + 1 })
+    expect(sent(parentSession()!).filter((text) => text.includes(TASK_CALL_GONE))).toHaveLength(1)
+    const changedAfterDelivery = changed.length
+    // The caller finishing its turn triggers another tick, which must stay quiet.
+    complete(parentSession()!, '知道了')
+    await waitFor(() => chats.turnOver(parentId))
+    calls.tick()
+    await new Promise((resolve) => setImmediate(resolve))
+    await calls.reconcile()
+    calls.tick()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await calls.reconcile()
+    expect(store.get(call.id)).toMatchObject({ state: 'failed', error: TASK_CALL_GONE, version: beforeVersion + 1, deliveredVersion: beforeVersion + 1 })
+    expect(changed).toHaveLength(changedAfterDelivery)
+    expect(sent(parentSession()!).filter((text) => text.includes(TASK_CALL_GONE))).toHaveLength(1)
+     // Settled: no pass reads it again, while its caller still lists it.
+    expect(store.unsettled().map((each) => each.id)).not.toContain(call.id)
+    expect(calls.list(parentId).map((each) => each.id)).toContain(call.id)
   })
 
   it('stops sending a failing hand-in check back at the third failure, fails, and tells its caller so', async () => {

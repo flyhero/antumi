@@ -5509,6 +5509,46 @@ describe('ConversationService', () => {
         expect(reopened.sessionId).not.toBeNull()
         expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: 'sk-rotated' })
       })
+
+      it('refuses a switch to another provider while a launch has yet to open', async () => {
+        const a = await providers.save(gateway({ name: 'Gateway A', agents: ['hermes'] }))
+        const b = await providers.save(gateway({ name: 'Gateway B', agents: ['hermes'] }))
+        const chat = await on(a)
+        store.markLaunchPending(store.latestStage(chat.id, 'hermes')!.id, Date.now())
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
+        const before = daemon.spawns.length
+
+        // A launch on the way up holds no session yet, so the conversation looks idle, but what it starts
+        // will come up on the key it opened on: the switch waits for that launch to end.
+        await expect(service.setModelProvider(chat.id, b.id)).rejects.toMatchObject({ reason: 'chat-busy' })
+
+        expect(cleanup).not.toHaveBeenCalled()
+        expect(daemon.spawns).toHaveLength(before)
+        expect(service.get(chat.id).modelProvider).toBe(a.id)
+        expect(store.pendingLaunch(chat.id)).not.toBeNull()
+      })
+
+      it('stops a launch still coming up on the old key before the gateway goes', async () => {
+        const rotated = await keyed()
+        const p = await rotated.save(gateway({ name: 'Gateway P', agents: ['hermes'], apiKey: 'sk-p' }))
+        const q = await rotated.save(gateway({ name: 'Gateway Q', agents: ['hermes'], apiKey: 'sk-q' }))
+        // The conversation opened on P and has since been moved to Q, while a launch on P has yet to open.
+        const chat = await service.create('hermes', [root], true, { permissionMode: 'auto', modelProvider: q.id, deferStart: true })
+        const stage = store.startStage(chat.id, 'hermes', null, 0, undefined, false, providerRoute(p, providerEndpoint(p, 'hermes')!))
+        store.markLaunchPending(stage.id, Date.now())
+        const stop = vi.spyOn(service, 'stop')
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(true)
+
+        // Q's key has nothing to do with it, but P's new key does: the launch that has yet to open would
+        // start its gateway on that key, so the conversation goes first and its gateway only after.
+        await rotated.save(gateway({ id: p.id, name: 'Gateway P', agents: ['hermes'], apiKey: 'sk-p-rotated' }))
+
+        expect(stop).toHaveBeenCalledWith(chat.id)
+        expect(stop.mock.invocationCallOrder[0]!).toBeLessThan(cleanup.mock.invocationCallOrder[0]!)
+        // The stop went through the pending launch: nothing is left coming up on the key just rotated away.
+        expect(store.pendingLaunch(chat.id)).toBeNull()
+        expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id, stageId: stage.id }), 'credentials')
+      })
     })
   })
 

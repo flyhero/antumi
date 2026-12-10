@@ -553,11 +553,13 @@ export class ConversationService {
       if (affected.length === 0) continue
       // A live ACP process reconnects and starts a gateway from its own environment, which still
       // holds the key just rotated away; a gateway stopped under it would only come back on that
-      // key. The conversation goes first, and its gateway only once the process is confirmed gone.
+      // key. A launch still coming up has no session to stop, and would open on that key too.
+      // The conversation goes first, and its gateway only once the process is confirmed gone.
       // An older stage that ran on this provider left a gateway behind, but stopping the conversation
-      // would take down the route it has moved to: only a live route on this provider has a process
-      // to stop before its gateway.
-      if (affected.some(({ runsOn }) => runsOn)) {
+      // would take down the route it has moved to: only a route this provider runs on now, and a stage on
+      // it that has not opened yet, has a process to stop before its gateway.
+      const pending = this.store.pendingLaunch(conversation.id)
+      if (pending?.stage.route?.providerId === providerId || affected.some(({ runsOn }) => runsOn)) {
         try {
           await this.stop(conversation.id)
         } catch (error) {
@@ -2867,7 +2869,10 @@ export class ConversationService {
     if ((current.modelProvider ?? null) === modelProvider) return current
     const busy = () => {
       const latest = this.writable(id)
-      return this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id) || Boolean(latest.sessionId && !this.chats.idle(id))
+      return this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id)
+        // A launch on the way up has no session yet, but its agent will come with the key it started on.
+        || this.store.pendingLaunch(id) !== null
+        || Boolean(latest.sessionId && !this.chats.idle(id))
     }
     if (busy()) throw new Rejection('chat-busy', '请在回合和后台任务结束后切换服务商')
     this.pickedProvider(current.agent, modelProvider)

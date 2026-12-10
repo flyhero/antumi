@@ -5179,6 +5179,8 @@ describe('ConversationService', () => {
 
         expect(switched.modelProvider).toBe(b.id)
         expect(order.indexOf('cleanup')).toBeLessThan(order.indexOf('spawn'))
+        // The start the switch leads to finds its route already released, so the gateway is not asked to go twice.
+        expect(order.filter((step) => step === 'cleanup')).toHaveLength(1)
         expect(lastSpawn().env).toMatchObject({ ANTHROPIC_API_KEY: 'sk-b' })
         expect(lastSpawn().env?.ANTHROPIC_BASE_URL).toContain('4002')
       })
@@ -5201,6 +5203,82 @@ describe('ConversationService', () => {
         expect(service.get(chat.id).modelProvider).toBe(a.id)
         expect(daemon.spawns).toHaveLength(before)
         expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id }), 'route')
+      })
+
+      // A handoff and a task start have their own way in, so each releases the old route itself.
+      it('hands a conversation to another agent on another provider only once the old gateway is gone', async () => {
+        const onHost = (name: string, port: string, apiKey: string) => gateway({
+          name, agents: ['hermes', 'claude'], apiKey,
+          anthropic: { baseUrl: `http://127.0.0.1:${port}`, auth: 'auth_token', env: {} }
+        })
+        const a = await providers.save(onHost('Gateway A', '4001', 'sk-a'))
+        const b = await providers.save(onHost('Gateway B', '4002', 'sk-b'))
+        const chat = await on(a)
+        const previous = store.latestStage(chat.id, 'hermes')!
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(false)
+        const before = daemon.spawns.length
+
+        // The stage a handoff leaves belongs to Hermes, so Hermes is what is asked, and a gateway still serving on
+        // A's key and address is not something B may start over.
+        await expect(service.handoff(chat.id, 'claude', '', false, undefined, { modelProvider: b.id })).rejects
+          .toMatchObject({ reason: 'provider-route-busy' })
+        expect(daemon.spawns).toHaveLength(before)
+        expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id, stageId: previous.id }), 'route')
+
+        cleanup.mockResolvedValue(true)
+        const handed = await service.handoff(chat.id, 'claude', '', false, undefined, { modelProvider: b.id })
+
+        expect(handed).toMatchObject({ agent: 'claude', modelProvider: b.id })
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'sk-b' })
+        expect(lastSpawn().env?.ANTHROPIC_BASE_URL).toContain('4002')
+      })
+
+      it('leaves the gateway alone when the agent taking over runs on the route the conversation already has', async () => {
+        const onHost = (name: string, port: string, apiKey: string) => gateway({
+          name, agents: ['hermes', 'claude'], apiKey,
+          anthropic: { baseUrl: `http://127.0.0.1:${port}`, auth: 'auth_token', env: {} }
+        })
+        const a = await providers.save(onHost('Gateway A', '4001', 'sk-a'))
+        const chat = await on(a)
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup')
+
+        // The handoff keeps the conversation on the provider it already runs on, so there is no old gateway to
+        // bring down: taking the conversation over is not a route switch.
+        const handed = await service.handoff(chat.id, 'claude', '', false)
+
+        expect(handed).toMatchObject({ agent: 'claude', modelProvider: a.id })
+        expect(cleanup).not.toHaveBeenCalled()
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'sk-a' })
+      })
+
+      it('starts a task on another provider only once the gateway the stage it leaves is gone', async () => {
+        const onHost = (name: string, port: string, apiKey: string) => gateway({
+          name, agents: ['hermes', 'claude'], apiKey,
+          anthropic: { baseUrl: `http://127.0.0.1:${port}`, auth: 'auth_token', env: {} }
+        })
+        const a = await providers.save(onHost('Gateway A', '4001', 'sk-a'))
+        const b = await providers.save(onHost('Gateway B', '4002', 'sk-b'))
+        const taskId = 'task-reroute-hermes'
+        const chat = store.create('hermes', realpathSync(root), [realpathSync(root)], randomUUID(), {}, { id: taskId, title: 'Hermes task' })
+        store.setModelProvider(chat.id, a.id)
+        store.startStage(chat.id, 'hermes', null, 0, undefined, false, providerRoute(a, providerEndpoint(a, 'hermes')!))
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(false)
+        const before = daemon.spawns.length
+
+        // A task's handoff to another agent names the provider the task runs on, and a gateway still serving on A's
+        // key and address is not something B may start over.
+        const reroute = () => service.startForTask({ id: taskId, title: 'Hermes task', agent: 'claude' },
+          { cwd: root, extraDirs: [], planOnly: false, session: 'resume', handoffProvider: b.id })
+        await expect(reroute()).rejects.toMatchObject({ reason: 'provider-route-busy' })
+        expect(daemon.spawns).toHaveLength(before)
+        expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id }), 'route')
+
+        cleanup.mockResolvedValue(true)
+        const started = await reroute()
+
+        expect(started).toMatchObject({ agent: 'claude', modelProvider: b.id })
+        expect(lastSpawn().env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'sk-b' })
+        expect(lastSpawn().env?.ANTHROPIC_BASE_URL).toContain('4002')
       })
 
       it('stops only the private gateways of the conversations a changed key is no longer theirs', async () => {

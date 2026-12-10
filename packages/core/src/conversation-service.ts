@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -525,6 +525,14 @@ export class ConversationService {
       // over a home one may still be serving on. A delete and a key rotation go on either way.
       return reason !== 'route'
     }
+  }
+
+  // The stage whose gateway a start on another route has to wait for: the conversation's last one, unless
+  // the route it left running is the one about to run. Its agent, which need not be the one starting, is
+  // the one asked to bring the gateway down.
+  private stageToRelease(id: string, route: ProviderRoute | null): ConversationStage | null {
+    const previous = this.store.stages(id).at(-1) ?? null
+    return previous && !sameRoute(previous.route, route) ? previous : null
   }
 
   // Stops what the conversations on this provider started with its old key, so the next start opens on the
@@ -1961,6 +1969,14 @@ export class ConversationService {
         const listedAt = Date.now()
         await this.recoverPendingLaunch(id, (await this.daemon.request('list', {})).sessions, listedAt, true)
         if (this.store.pendingLaunch(id)) throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
+      }
+      // A start on a new route may not begin over the home whose gateway still serves the old one.
+      const decision = this.routeFor(this.get(id), agent, launch.rerouted)
+      if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
+      // A provider switch has already released the old route before it changed the provider, so there it is not asked twice.
+      const released = launch.providerSwitch === true ? null : this.stageToRelease(id, decision.kind === 'provider' ? decision.route : null)
+      if (released && !(await this.releaseLaunchHome(released.agent, id, released, 'route'))) {
+        throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再切换')
       }
       launch.beforeStart?.()
       await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false)

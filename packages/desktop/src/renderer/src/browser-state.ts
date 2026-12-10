@@ -84,6 +84,14 @@ export function useDockScope(): string {
   return useCore((s) => dockScope(s, lent))
 }
 
+// Whether the dock is showing this scope right now: the chat it follows, with the browser panel up and
+// the browser not in a window of its own. A tab list arriving while the dock shows nothing of it leaves
+// the selection to fall back on its own.
+function dockShowing(scope: string): boolean {
+  const s = useCore.getState()
+  return s.browserPanelOpen && !s.panelWindows.includes('browser') && dockScope(s) === scope
+}
+
 // Every tab, grouped by owner, with the scope of all kept in step.
 function withAll(state: Record<string, BrowserTabs>): Record<string, BrowserTabs> {
   const all = Object.entries(state).filter(([key]) => key !== ALL_TABS).flatMap(([, each]) => each.tabs)
@@ -92,24 +100,35 @@ function withAll(state: Record<string, BrowserTabs>): Record<string, BrowserTabs
   const scopes: Record<string, BrowserTabs> = { ...state, [ALL_TABS]: next }
   if (awaited && wanted) {
     const scope = showScope(wanted, awaited)
-    scopes[scope] = { tabs: scopes[scope]?.tabs ?? [], selectedId: awaited.id }
     wanted = null
+    return chooseTab(scopes, scope, awaited.id)
   }
   return scopes
 }
 
 // The selection stays where it was while that tab is open; otherwise the one the agent last used,
-// else the newest.
+// else the newest. An empty list has no tab to keep, so the scope falls back on the user's own.
 export function selectAfter(current: BrowserTabs | undefined, tabs: readonly BrowserTab[], personalTabs: readonly BrowserTab[] = []): BrowserTabs {
   const selected = current?.selectedId
-  const kept = selected && (tabs.some((tab) => tab.id === selected) || personalTabs.some((tab) => tab.id === selected)) ? selected : null
+  const kept = selected && tabs.length > 0 && (tabs.some((tab) => tab.id === selected) || personalTabs.some((tab) => tab.id === selected)) ? selected : null
   return { tabs: [...tabs], selectedId: kept ?? tabs.find((tab) => tab.active)?.id ?? tabs.at(-1)?.id ?? null }
+}
+
+// Which scope shows which tab, and the user's own selection kept in step: the tab picked in a chat is
+// the one the next chat without tabs of its own shows.
+function chooseTab(state: Record<string, BrowserTabs>, scope: string, tabId: string | null): Record<string, BrowserTabs> {
+  const next: Record<string, BrowserTabs> = { ...state, [scope]: { tabs: state[scope]?.tabs ?? [], selectedId: tabId } }
+  const personal = state[USER_TABS]
+  if (tabId && scope !== USER_TABS && personal?.tabs.some((tab) => tab.id === tabId)) {
+    next[USER_TABS] = { tabs: personal.tabs, selectedId: tabId }
+  }
+  return next
 }
 
 export function receiveBrowserTabs(conversationId: string | null, tabs: readonly BrowserTab[]): void {
   const scope = scopeOf(conversationId)
   useBrowserTabs.setState((s) => {
-    const shown = shownTabs(s, scope, dockScope(useCore.getState()) === scope)
+    const shown = shownTabs(s, scope, dockShowing(scope))
     const next = { ...s, [scope]: selectAfter(shown, tabs, conversationId ? s[USER_TABS]?.tabs : undefined) }
     if (!conversationId) {
       for (const [key, each] of Object.entries(s)) {
@@ -123,7 +142,6 @@ export function receiveBrowserTabs(conversationId: string | null, tabs: readonly
 // Everything at once, as watchAll answers: each owner's tabs replace what was known of them.
 export function receiveAllBrowserTabs(tabs: readonly BrowserTab[]): void {
   useBrowserTabs.setState((s) => {
-    const shownScope = dockScope(useCore.getState())
     const groups = new Map<string, BrowserTab[]>()
     for (const tab of tabs) {
       const scope = scopeOf(tab.conversationId)
@@ -133,22 +151,14 @@ export function receiveAllBrowserTabs(tabs: readonly BrowserTab[]): void {
     }
     const next: Record<string, BrowserTabs> = {}
     for (const scope of new Set([...Object.keys(s), ...groups.keys()])) {
-      if (scope !== ALL_TABS) next[scope] = selectAfter(shownTabs(s, scope, scope === shownScope), groups.get(scope) ?? [], scope === USER_TABS ? undefined : groups.get(USER_TABS))
+      if (scope !== ALL_TABS) next[scope] = selectAfter(shownTabs(s, scope, dockShowing(scope)), groups.get(scope) ?? [], scope === USER_TABS ? undefined : groups.get(USER_TABS))
     }
     return withAll({ ...next, ...(s[ALL_TABS] ? { [ALL_TABS]: s[ALL_TABS] } : {}) })
   })
 }
 
 export function selectBrowserTab(scope: string, tabId: string | null): void {
-  useBrowserTabs.setState((s) => {
-    const next: Record<string, BrowserTabs> = { ...s, [scope]: { tabs: s[scope]?.tabs ?? [], selectedId: tabId } }
-    const personal = s[USER_TABS]
-    // The user's own tab picked in a chat is the one the next chat without tabs of its own shows.
-    if (tabId && scope !== USER_TABS && personal?.tabs.some((tab) => tab.id === tabId)) {
-      next[USER_TABS] = { tabs: personal.tabs, selectedId: tabId }
-    }
-    return next
-  })
+  useBrowserTabs.setState((s) => chooseTab(s, scope, tabId))
 }
 
 const NO_TABS: BrowserTabs = { tabs: [], selectedId: null }

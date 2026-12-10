@@ -93,12 +93,25 @@ describe('the docked browser follows navigation', () => {
   })
 
   it('keeps the user\'s own tab in view when the chat\'s first tab arrives', () => {
+    useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
     receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
     selectConversation('c')
     expect(panelSelectedTab()).toBe('personal')
     receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }])
     expect(panelSelectedTab()).toBe('personal')
     expect(dockTabs(useBrowserTabs.getState(), 'c').tabs.map((each) => each.id)).toEqual(['agent', 'personal'])
+  })
+
+  it('follows the personal tab the user picked last once an empty chat gets none', () => {
+    useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
+    receiveBrowserTabs(null, [{ ...tab('p1', true), conversationId: null }, { ...tab('p2'), conversationId: null }])
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('p1')
+    receiveBrowserTabs('c', [])
+    selectConversation('other')
+    selectBrowserTab('other', 'p2')
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('p2')
   })
 
   it('follows the chat\'s own tab once the user picks it', () => {
@@ -108,6 +121,28 @@ describe('the docked browser follows navigation', () => {
     selectBrowserTab('c', 'agent')
     expect(panelSelectedTab()).toBe('agent')
     receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }, { ...tab('agent-2', true), conversationId: 'c' }])
+    expect(panelSelectedTab()).toBe('agent')
+  })
+
+  it('shows the chat\'s own tab when its first tab arrives while the panel is closed', () => {
+    useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
+    receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('personal')
+    useCore.setState({ browserPanelOpen: false })
+    receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }])
+    useCore.setState({ browserPanelOpen: true })
+    expect(panelSelectedTab()).toBe('agent')
+  })
+
+  it('shows the chat\'s own tab when the browser is in a window of its own', () => {
+    useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
+    receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
+    selectConversation('c')
+    expect(panelSelectedTab()).toBe('personal')
+    useCore.setState({ panelWindows: ['browser'] })
+    receiveBrowserTabs('c', [{ ...tab('agent', true), conversationId: 'c' }])
+    useCore.setState({ panelWindows: [] })
     expect(panelSelectedTab()).toBe('agent')
   })
 
@@ -136,6 +171,7 @@ describe('the docked browser follows navigation', () => {
   })
 
   it('keeps the shown tab when the full watch answers again', () => {
+    useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
     receiveBrowserTabs(null, [{ ...tab('personal', true), conversationId: null }])
     selectConversation('c')
     expect(panelSelectedTab()).toBe('personal')
@@ -168,6 +204,16 @@ describe('the docked browser follows navigation', () => {
     expect(selectedTab()).toBeNull()
     selectConversation('c')
     expect(selectedTab()).toBe('requested')
+  })
+
+  it('remembers a personal tab asked for by name before its list arrives', () => {
+    useCore.setState({ browserPanelOpen: true, utilityPanelOrder: ['browser'] })
+    selectConversation('c')
+    focusBrowserTab('p2')
+    receiveBrowserTabs(null, [{ ...tab('p1', true), conversationId: null }, { ...tab('p2'), conversationId: null }])
+    expect(panelSelectedTab()).toBe('p2')
+    selectConversation('other')
+    expect(panelSelectedTab()).toBe('p2')
   })
 
   it('shows another chat\'s tab asked for by name until the user moves on', () => {

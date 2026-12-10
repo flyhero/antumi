@@ -2003,7 +2003,7 @@ export class ConversationService {
       const released = launch.providerSwitch === true ? [] : this.stagesToRelease(id, agent, decision.kind === 'provider' ? decision.route : null)
       for (const stage of released) {
         if (!(await this.releaseLaunchHome(stage.agent, id, stage, 'route'))) {
-          throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再切换')
+          throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
         }
       }
       launch.beforeStart?.()
@@ -2914,7 +2914,7 @@ export class ConversationService {
       // environment, so the new route may not start until the old gateway is proved gone.
       const stage = this.store.latestStage(id, current.agent)
       if (!(await this.releaseLaunchHome(current.agent, id, stage, 'route'))) {
-        throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再切换')
+        throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
       }
       const { model: _model, effort: _effort, account: _account, ...rest } = this.store.chatOptions(id)[current.agent] ?? {}
       this.store.setChatOptions(id, { [current.agent]: rest, providerExplicit: true })

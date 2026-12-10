@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
 import { ChevronDown, ChevronRight, ClipboardCheck, Users } from 'lucide-react-native'
-import { taskCallsToReview, type AgentCall, type ChatItem, type TaskCall } from '@antumi/protocol'
+import type { AgentCall, ChatItem, TaskCall } from '@antumi/protocol'
 import { dockMaxHeight } from '../dock-height'
-import { askedIn, openCallerQuestions, waitersOf, type AskedQuestion, type Waiter } from '../handed-out'
+import { askedIn, nextReviewId, openCallerQuestions, waitersOf, type AskedQuestion, type Waiter } from '../handed-out'
 import { t } from '../i18n'
 import { push } from '../navigation'
 import { openRequest } from '../open-request'
@@ -93,17 +93,14 @@ function WaiterRequest({ waiter }: { waiter: Waiter }) {
   )
 }
 
-export function HandedOutDocks({ id, handedOut }: { id: string; handedOut: HandedOut }) {
-  const tasks = useSession((s) => s.tasks)
-  const reviews = taskCallsToReview(handedOut.tasks, tasks)
+export function HandedOutDocks({ id, handedOut, hasReviews }: { id: string; handedOut: HandedOut; hasReviews: boolean }) {
   const questions = useMemo(() => openCallerQuestions(handedOut.calls, handedOut.tasks), [handedOut])
   const { height } = useWindowDimensions()
   const keyboard = useKeyboardHeight()
   const showQuestions = questions.length > 0 && canOperate()
-  const maxHeight = dockMaxHeight(height, keyboard, reviews.length > 0 && showQuestions)
+  const maxHeight = dockMaxHeight(height, keyboard, hasReviews && showQuestions)
   return (
     <>
-      {reviews.length > 0 ? <TaskReviews reviews={reviews} maxHeight={maxHeight} /> : null}
       <WaitersDock id={id} handedOut={handedOut} />
       {showQuestions ? <CallerQuestionsDock questions={questions} maxHeight={maxHeight} /> : null}
     </>
@@ -127,21 +124,33 @@ function CallerQuestionsDock({ questions, maxHeight }: { questions: readonly Ask
   )
 }
 
-// The tasks it handed out that came back: accepted here, or sent back with a word that goes to the
-// task's own conversation. Its agent cannot accept them; the task's own rules say whether the user can.
-function TaskReviews({ reviews, maxHeight }: { reviews: readonly { call: TaskCall; acceptable: boolean }[]; maxHeight: number }) {
+// The newest end of the chat list shows one card. Keep the other reviews mounted so switching
+// cards preserves drafts and pending actions.
+export function TaskReviews({ reviews }: { reviews: readonly { call: TaskCall; acceptable: boolean }[] }) {
+  const [picked, setPicked] = useState<string | null>(null)
+  const shown = reviews.find(({ call }) => call.id === picked) ?? reviews[0]
+  if (!shown) return null
+  const rest = reviews.length - 1
   return (
-    <ScrollView style={[styles.reviews, { maxHeight }]} keyboardShouldPersistTaps="handled" keyboardDismissMode={DRAG_DISMISSES_KEYBOARD}>
-      {reviews.map(({ call, acceptable }) => <TaskReview key={call.id} call={call} acceptable={acceptable} />)}
-    </ScrollView>
+    <View>
+      {rest > 0 ? (
+        <Pressable accessibilityRole="button" onPress={() => { tap(); setPicked(nextReviewId(reviews.map(({ call }) => call.id), shown.call.id)) }} style={styles.reviewMore}>
+          <NoticeLine tone="warning" more text={t('moreTaskReviews', { count: rest })} />
+        </Pressable>
+      ) : null}
+      {reviews.map(({ call, acceptable }) => (
+        <TaskReview key={call.id} call={call} acceptable={acceptable} visible={call.id === shown.call.id} />
+      ))}
+    </View>
   )
 }
 
-function TaskReview({ call, acceptable }: { call: TaskCall; acceptable: boolean }) {
+function TaskReview({ call, acceptable, visible }: { call: TaskCall; acceptable: boolean; visible: boolean }) {
   const theme = useTheme()
   const [sending, setSending] = useState(false)
   const [word, setWord] = useState('')
   const [busy, setBusy] = useState<'accept' | 'send' | null>(null)
+  if (!visible) return null
   const summary = call.result?.split('\n').find((line) => line.trim()) ?? ''
   const accept = async () => {
     confirmTap()
@@ -263,7 +272,7 @@ const styles = StyleSheet.create({
   waiterLoading: { paddingHorizontal: space.lg, paddingBottom: space.sm },
   // A slim card over the composer, quieter than a request's dock.
   dock: { marginHorizontal: space.md, marginBottom: space.sm, borderRadius: radius.group, borderWidth: StyleSheet.hairlineWidth, padding: space.md, gap: space.sm },
-  reviews: { flexGrow: 0, flexShrink: 1 },
+  reviewMore: { marginHorizontal: space.md, marginBottom: space.xs },
   dockHead: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   actions: { flexDirection: 'row', gap: space.sm },
   action: { flex: 1 },

@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
 import { File as ExpoFile } from 'expo-file-system'
 import { ArrowUp, ChevronLeft, Clock, MessageSquare, Plus, SlidersHorizontal, Square, Users, X, type LucideIcon } from 'lucide-react-native'
-import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
+import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, taskCallsToReview, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
   ApprovalDock, AssistantText, approvalTool, ChatFileCard, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, StagePill, StepsCard, ToolGroup, TurnEnd, UsageLimitLine, UserMessage,
   type Tool
@@ -12,7 +12,7 @@ import {
 import { AttachmentStrip, useAttachmentPicker } from '../components/attachment-picker'
 import { ComposerChips } from '../components/composer-chips'
 import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
-import { DelegationQuestions, HandedOutContext, HandedOutDocks, useHandedOut } from '../components/handed-out'
+import { DelegationQuestions, HandedOutContext, HandedOutDocks, TaskReviews, useHandedOut } from '../components/handed-out'
 import { ChoiceList, Sheet } from '../components/sheet'
 import { Chip, DRAG_DISMISSES_KEYBOARD, EmptyState, KeyboardLift, Muted, Screen, confirmTap, tap, useKeyboardCovers } from '../components/ui'
 import { t } from '../i18n'
@@ -455,6 +455,8 @@ export function ChatScreen({ id }: { id: string }) {
   const rows = useMemo(() => rowsOf(items, working, request).reverse(), [items, working, request])
   // A delegated member's chat hands nothing out of its own.
   const handedOut = useHandedOut(id, Boolean(conversation && !conversation.parentConversationId))
+  const tasks = useSession((s) => s.tasks)
+  const reviews = useMemo(() => taskCallsToReview(handedOut.tasks, tasks), [handedOut.tasks, tasks])
   if (!conversation) {
     // Opened from a push, the conversation arrives once the computer is reached.
     return <Screen title={t('appName')} onBack={() => pop()}><Muted>{t(status === 'connecting' ? 'connecting' : 'noConversations')}</Muted></Screen>
@@ -489,6 +491,7 @@ export function ChatScreen({ id }: { id: string }) {
             inverted
             style={styles.chatList}
             keyboardDismissMode={DRAG_DISMISSES_KEYBOARD}
+            keyboardShouldPersistTaps={reviews.length > 0 ? 'handled' : undefined}
             data={rows}
             keyExtractor={(row) => row.key}
             // A long chat opens on its newest screenful; older rows keep filling in as they scroll.
@@ -496,6 +499,7 @@ export function ChatScreen({ id }: { id: string }) {
             maxToRenderPerBatch={8}
             windowSize={9}
             contentContainerStyle={[styles.list, rows.length === 0 && styles.grow]}
+            ListHeaderComponent={reviews.length > 0 ? <TaskReviews key={id} reviews={reviews} /> : undefined}
             ListEmptyComponent={chat ? <View style={styles.flipped}><EmptyState icon={MessageSquare} title={t('noMessages')} /></View> : undefined}
             renderItem={({ item: row }) => (
               <View style={styles.rowGap}>
@@ -511,7 +515,7 @@ export function ChatScreen({ id }: { id: string }) {
               </View>
             ) : undefined}
           />
-          <HandedOutDocks id={conversation.id} handedOut={handedOut} />
+          <HandedOutDocks id={conversation.id} handedOut={handedOut} hasReviews={reviews.length > 0} />
         </View>
         {request && request.kind === 'approval' ? <ApprovalDock key={request.requestId} item={request} tool={requestTool} conversation={conversation} /> : null}
         {request && request.kind === 'question' ? <QuestionDock key={request.requestId} item={request} conversation={conversation} /> : null}

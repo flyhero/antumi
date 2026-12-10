@@ -6,6 +6,7 @@ import { refreshAgentCli, upgradeAgentCli, cancelAgentCliUpgrade, selectConversa
 import { cliStatusText, cliErrorText, cliBackendOutdated, cliChannelText, cliCompatibilityText } from '../agent-cli-text'
 import { checkStatusText } from '../environment-text'
 import { agentLabel, reasonText } from '../labels'
+import { ProblemDetail } from './ProblemDetail'
 import { setPreference, usePreferences } from '../preferences'
 import { CopyButton } from './CopyButton'
 import { AgentIcon, RefreshIcon } from './icons'
@@ -176,7 +177,7 @@ function CliMaintenance({ kind, check }: { kind: AgentKind; check: EnvironmentCh
   )
 }
 
-type NativeModelsCheck = { state: 'idle' } | { state: 'checking' } | { state: 'listed'; count: number } | { state: 'unavailable'; detail?: string }
+type NativeModelsCheck = { state: 'idle' } | { state: 'checking' } | { state: 'listed'; count: number } | { state: 'unavailable'; reason?: string; detail?: string }
 
 function nativeModelsBadge(check: NativeModelsCheck): { text: string; level?: 'ok' | 'warning' } {
   if (check.state === 'listed') return { text: t('InstalledAgentsSettings.nativeModelsListed', { count: check.count }), level: 'ok' }
@@ -211,7 +212,7 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
         return
       }
       const problem = await rpc.call('conversations.chatCatalogProblem', { agent: kind })
-      setNativeModels({ state: 'unavailable', detail: problem ? reasonText(problem.reason, problem.message) : undefined })
+      setNativeModels({ state: 'unavailable', ...(problem ? { reason: reasonText(problem.reason, problem.message), ...(problem.detail ? { detail: problem.detail } : {}) } : {}) })
     } catch {
       setNativeModels({ state: 'unavailable' })
     }
@@ -248,7 +249,8 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
             )}
             {!nativeBadge && nativeModels.state !== 'idle' && <span className="environment-pill" data-level={nativeStatus.level} aria-live="polite">{nativeStatus.text}</span>}
             <span className="settings-row-description" aria-live="polite">
-              {nativeModels.state === 'unavailable' ? nativeModels.detail ?? nativeHelp : canVerifyNative ? t('InstalledAgentsSettings.nativeModelsHint') : nativeHelp}
+              {nativeModels.state === 'unavailable' ? nativeModels.reason ?? nativeHelp : canVerifyNative ? t('InstalledAgentsSettings.nativeModelsHint') : nativeHelp}
+              {nativeModels.state === 'unavailable' && nativeModels.reason && nativeModels.detail && <ProblemDetail summary={nativeModels.reason} detail={nativeModels.detail} />}
             </span>
           </div>
         ) : (readiness.state === 'needs-account' || readiness.state === 'needs-provider' || readiness.state === 'unknown-auth' || readiness.state === 'authorize-on-use') && <Fix label={t('InstalledAgentsSettings.signIn')} command={agentDescriptor(kind, getLocale()).environment.signIn} />}

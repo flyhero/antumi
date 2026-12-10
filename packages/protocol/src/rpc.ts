@@ -751,7 +751,7 @@ export const rpcMethods = {
   },
   // Why the agent's last chatCatalog came back null, when it said: reason is a Rejection's, message
   // its own words. null when it listed models or failed without saying. Needs chat-catalog-problem.
-  'conversations.chatCatalogProblem': { params: z.object({ agent: AgentKind }), result: z.object({ reason: z.string(), message: z.string() }).nullable() },
+  'conversations.chatCatalogProblem': { params: z.object({ agent: AgentKind }), result: z.object({ reason: z.string(), message: z.string(), detail: z.string().optional() }).nullable() },
   // Commands in a draft's selected environment, or a free conversation's saved environment.
   // No conversation or model turn is started. Needs chat-command-discovery.
   'conversations.chatCommands': {

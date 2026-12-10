@@ -157,9 +157,37 @@ function installed(dir: string, version: string, linuxBackend: boolean): boolean
 }
 
 // Named versions a launch must not remove: the one it exports, the one `current` named before, and
-// the one a live host reports, whose detached core and daemon still run from that directory.
-function keepVersion(name: string, keep: string[]): boolean {
-  return name.startsWith('.staging-') || keep.includes(name);
+// the one a live host reports, whose detached core and daemon still run from that directory. The
+// staging of this launch is the only staging kept; one left by an interrupted earlier export is
+// debris this launch can finally remove, now that removal walks the tree.
+function keepVersion(name: string, staging: string, keep: string[]): boolean {
+  return name === staging || keep.includes(name);
+}
+
+// fs has no recursive removal and rmdir refuses a non-empty tree, so the walk unlinks the leaves
+// first and the directories after. What cannot go (a file a running host still holds) stays for
+// the next launch to retry.
+async function removeTree(path: string): Promise<void> {
+  let isDirectory = false;
+  try {
+    isDirectory = fs.statSync(path).isDirectory();
+  } catch (error) {
+    return;
+  }
+  if (!isDirectory) {
+    fs.unlinkSync(path);
+    return;
+  }
+  let sinceYield = 0;
+  for (const name of fs.listFileSync(path)) {
+    await removeTree(`${path}/${name}`);
+    sinceYield += 1;
+    if (sinceYield >= YIELD_EVERY_FILES) {
+      sinceYield = 0;
+      await sleep(0);
+    }
+  }
+  fs.rmdirSync(path);
 }
 
 // Returns the version directory holding web/ and backend/, exporting it first when needed. The
@@ -190,7 +218,8 @@ export async function ensure(
   const linuxBackend = carriesLinuxBackend(context);
   if (!installed(versionDir, version, linuxBackend)) {
     await sleep(0);
-    if (exists(staging)) fs.rmdirSync(staging);
+    // A staging left by an interrupted export holds a partial tree; rmdir alone could never move it.
+    await removeTree(staging);
     fs.mkdirSync(staging, true);
     await extract(context, 'web', `${staging}/web`);
     await extract(context, 'backend', `${staging}/backend`);
@@ -199,7 +228,7 @@ export async function ensure(
     writeText(`${staging}/${VERSION_FILE}`, version);
 
     // The version rename is the commit; until it happens, the old directory stays usable.
-    if (exists(versionDir)) fs.rmdirSync(versionDir);
+    await removeTree(versionDir);
     fs.renameSync(staging, versionDir);
     await fixModes(versionDir);
   }
@@ -219,10 +248,10 @@ export async function ensure(
   const keep = versionsToKeep(version, previous, runningVersion);
   try {
     for (const name of fs.listFileSync(versionsDirPath)) {
-      if (keepVersion(name, keep)) continue;
+      if (keepVersion(name, staging, keep)) continue;
       // A host running from an older version may still hold its files; the next launch retries.
       try {
-        fs.rmdirSync(`${versionsDirPath}/${name}`);
+        await removeTree(`${versionsDirPath}/${name}`);
       } catch (error) {
         console.error(`[antumi] prune ${name} failed: ${JSON.stringify(error)}`);
       }

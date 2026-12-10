@@ -81,7 +81,7 @@ describe('host backend', () => {
     expect(startLocal).toHaveBeenCalledTimes(1)
 
     expect(backend.remote()).toBeNull()
-    expect(backend.access()).toEqual({ where: null, filesHere: true })
+    expect(await backend.access()).toEqual({ where: null, filesHere: true })
     expect(await backend.state()).toEqual({
       wsl: false,
       ssh: false,
@@ -105,7 +105,7 @@ describe('host backend', () => {
     expect(session.allowSharedStorage).toBe(true)
 
     expect(backend.remote()).toEqual({ kind: 'ssh', host: 'server.example' })
-    expect(backend.access()).toEqual({ where: { kind: 'ssh', host: 'server.example' }, filesHere: false })
+    expect(await backend.access()).toEqual({ where: { kind: 'ssh', host: 'server.example' }, filesHere: false })
     expect((await backend.state()).running).toBe('ssh')
   })
 

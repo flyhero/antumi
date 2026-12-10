@@ -5224,6 +5224,11 @@ describe('ConversationService', () => {
           .toMatchObject({ reason: 'provider-route-busy' })
         expect(daemon.spawns).toHaveLength(before)
         expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id, stageId: previous.id }), 'route')
+        // A refused handoff takes back the provider it would have put on the conversation: it stays on the one it
+        // ran on, with its agent and its one stage.
+        expect(service.get(chat.id).modelProvider).toBe(a.id)
+        expect(service.get(chat.id).agent).toBe('hermes')
+        expect(store.stages(chat.id)).toHaveLength(1)
 
         cleanup.mockResolvedValue(true)
         const handed = await service.handoff(chat.id, 'claude', '', false, undefined, { modelProvider: b.id })
@@ -5251,6 +5256,37 @@ describe('ConversationService', () => {
         expect(lastSpawn().env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'sk-a' })
       })
 
+      it('brings down the gateway the agent it hands the conversation back to left on another provider', async () => {
+        const onHost = (name: string, port: string, apiKey: string) => gateway({
+          name, agents: ['hermes', 'claude'], apiKey,
+          anthropic: { baseUrl: `http://127.0.0.1:${port}`, auth: 'auth_token', env: {} }
+        })
+        const a = await providers.save(onHost('Gateway A', '4001', 'sk-a'))
+        const b = await providers.save(onHost('Gateway B', '4002', 'sk-b'))
+        const chat = await on(a)
+        const previous = store.latestStage(chat.id, 'hermes')!
+
+        // A handoff on the provider the conversation already runs on takes nothing down, and a switch of provider
+        // only asks the agent taking the conversation over, which starts no gateway of its own.
+        await service.handoff(chat.id, 'claude', '', false)
+        await service.setModelProvider(chat.id, b.id)
+
+        const cleanup = vi.spyOn(hermes.launch!, 'cleanup').mockResolvedValue(false)
+        const prepare = vi.spyOn(hermes.launch!, 'prepare').mockRejectedValue(new Rejection('test-would-start', 'must not start'))
+        const before = daemon.spawns.length
+
+        // The conversation's newest stage runs on B, but the stage Hermes would attach to is still the one it opened
+        // on A, and the gateway it left there serves on A's key: it has to go before Hermes runs on B.
+        await expect(service.handoff(chat.id, 'hermes', '', false)).rejects.toMatchObject({ reason: 'provider-route-busy' })
+        expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id, stageId: previous.id }), 'route')
+        expect(prepare).not.toHaveBeenCalled()
+        expect(daemon.spawns).toHaveLength(before)
+        // Nothing opened on the refused handoff, so the stage Hermes has no gateway for is still the one on A, and
+        // the provider the conversation runs on is the one the switch left it on.
+        expect(store.latestStage(chat.id, 'hermes')).toMatchObject({ id: previous.id })
+        expect(service.get(chat.id).modelProvider).toBe(b.id)
+      })
+
       it('starts a task on another provider only once the gateway the stage it leaves is gone', async () => {
         const onHost = (name: string, port: string, apiKey: string) => gateway({
           name, agents: ['hermes', 'claude'], apiKey,
@@ -5272,6 +5308,11 @@ describe('ConversationService', () => {
         await expect(reroute()).rejects.toMatchObject({ reason: 'provider-route-busy' })
         expect(daemon.spawns).toHaveLength(before)
         expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id }), 'route')
+        // A refused reroute takes the provider back, so the task's conversation stays on the one it ran on, with
+        // its agent and its one stage.
+        expect(service.get(chat.id).modelProvider).toBe(a.id)
+        expect(service.get(chat.id).agent).toBe('hermes')
+        expect(store.stages(chat.id)).toHaveLength(1)
 
         cleanup.mockResolvedValue(true)
         const started = await reroute()

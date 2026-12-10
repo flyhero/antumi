@@ -374,6 +374,12 @@ export class ConversationStore {
     return row ? stage(row) : null
   }
 
+  // The conversation's newest stage, whichever agent ran it.
+  lastStage(id: string): ConversationStage | null {
+    const row = this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1`).get(id)
+    return row ? stage(row) : null
+  }
+
   // The agent's newest chat stage in any conversation on its own account.
   latestChatStage(agent: AgentKind, isolatedHistory = false): ConversationStage | null {
     const row = this.db.prepare(`${STAGE_SELECT} WHERE agent = ? AND provider_route IS NULL AND isolated_history = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(agent, Number(isolatedHistory))

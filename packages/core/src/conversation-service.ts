@@ -527,12 +527,17 @@ export class ConversationService {
     }
   }
 
-  // The stage whose gateway a start on another route has to wait for: the conversation's last one, unless
-  // the route it left running is the one about to run. Its agent, which need not be the one starting, is
-  // the one asked to bring the gateway down.
-  private stageToRelease(id: string, route: ProviderRoute | null): ConversationStage | null {
-    const previous = this.store.stages(id).at(-1) ?? null
-    return previous && !sameRoute(previous.route, route) ? previous : null
+  // The gateways a start on another route may not leave behind: the conversation's last stage and the
+  // starting agent's own last stage (the home it would attach to). One per agent, so the same home is not
+  // asked to go twice, and each skipped where the route it left running is the one about to run. Its agent,
+  // which need not be the one starting, is the one asked to bring the gateway down.
+  private stagesToRelease(id: string, agent: AgentKind, route: ProviderRoute | null): ConversationStage[] {
+    const byAgent = new Map<AgentKind, ConversationStage>()
+    for (const stage of [this.store.lastStage(id), this.store.latestStage(id, agent)]) {
+      if (!stage || sameRoute(stage.route, route) || byAgent.has(stage.agent)) continue
+      byAgent.set(stage.agent, stage)
+    }
+    return [...byAgent.values()]
   }
 
   // Stops what the conversations on this provider started with its old key, so the next start opens on the
@@ -1220,6 +1225,7 @@ export class ConversationService {
     const previousReadOnly = previousOptions ? this.store.get(id)?.workspaceReadOnly ?? false : false
     const previousByInstruction = previousOptions ? this.store.get(id)?.readOnlyByInstruction ?? false : false
     const workspaceReadOnly = launch.workspaceReadOnly ?? false
+    const previousProvider = existing?.modelProvider ?? null
     if (rerouted) this.store.setModelProvider(id, provider ?? null)
     this.store.setWorkspaceReadOnly(id, workspaceReadOnly, launch.readOnlyByInstruction)
     if (regrouped) this.store.moveWorkspace(id, cwd, projectPaths, referencePaths)
@@ -1255,6 +1261,13 @@ export class ConversationService {
           ...(options.permissionMode === writtenOptions.permissionMode ? { permissionMode: previousOptions.permissionMode } : {}),
           ...(isDeepStrictEqual(options[agent], writtenOptions[agent]) ? { [agent]: previousOptions[agent] } : {})
         })
+        this.changed(this.get(id))
+      }
+      // The route could not be released, so the task did not start on the new provider and the conversation
+      // must not be left on it: only a switch this call made is one to take back.
+      if (rerouted && error instanceof Rejection && error.reason === 'provider-route-busy'
+        && (this.store.get(id)?.modelProvider ?? null) === (provider ?? null)) {
+        this.store.setModelProvider(id, previousProvider)
         this.changed(this.get(id))
       }
       throw error
@@ -1483,9 +1496,20 @@ export class ConversationService {
     this.pickModel(id, agent, choice)
     // After the stop, which may leave the old agent's last mode in the options.
     if (choice.permissionMode) this.store.setChatOptions(id, { permissionMode: choice.permissionMode })
+    const previousProvider = current.modelProvider ?? null
     const rerouted = choice.modelProvider !== undefined
     if (rerouted) this.store.setModelProvider(id, choice.modelProvider ?? null)
-    return this.start(id, agent, note, true, { references: choice.references, images, rerouted })
+    try {
+      return await this.start(id, agent, note, true, { references: choice.references, images, rerouted })
+    } catch (error) {
+      // The route could not be released, so the handoff did not happen, and the provider it would have taken
+      // must not stay on the conversation.
+      if (rerouted && error instanceof Rejection && error.reason === 'provider-route-busy') {
+        this.store.setModelProvider(id, previousProvider)
+        this.changed(this.get(id))
+      }
+      throw error
+    }
   }
 
   // The provider an agent taking the conversation over runs on: the one picked for it, which must
@@ -1976,9 +2000,11 @@ export class ConversationService {
       const decision = this.routeFor(this.get(id), agent, launch.rerouted)
       if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
       // A provider switch has already released the old route before it changed the provider, so there it is not asked twice.
-      const released = launch.providerSwitch === true ? null : this.stageToRelease(id, decision.kind === 'provider' ? decision.route : null)
-      if (released && !(await this.releaseLaunchHome(released.agent, id, released, 'route'))) {
-        throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再切换')
+      const released = launch.providerSwitch === true ? [] : this.stagesToRelease(id, agent, decision.kind === 'provider' ? decision.route : null)
+      for (const stage of released) {
+        if (!(await this.releaseLaunchHome(stage.agent, id, stage, 'route'))) {
+          throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再切换')
+        }
       }
       launch.beforeStart?.()
       await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false)

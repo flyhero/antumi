@@ -252,6 +252,8 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'mcp-import-unsupported': t('labels.thisServerCannotBeImported'),
   'chat-starting': t('labels.agentIsStillStartingWaitBeforeSending'),
   'chat-busy': t('labels.agentIsStillProcessingThePreviousMessage'),
+  // The old gateway holds the last provider's key until it exits, so a switch waits for it.
+  'provider-route-busy': t('labels.previousProviderGatewayStillRunning'),
   'chat-image-too-large': t('labels.claudeCodeAcceptsImagesUpTo5mb'),
   'chat-idle': t('labels.noTurnIsCurrentlyRunning'),
   'chat-request-gone': t('labels.thisRequestIsNoLongerAwaitingAnAnswer'),

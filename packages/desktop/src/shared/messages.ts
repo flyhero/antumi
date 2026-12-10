@@ -12788,6 +12788,10 @@ export const MESSAGES = {
     "zh": "Agent 还在处理上一条消息",
     "en": "Agent is still processing the previous message"
   },
+  "labels.previousProviderGatewayStillRunning": {
+    "zh": "上一个服务商的网关还没退出，请稍后再切换",
+    "en": "The previous provider’s gateway is still shutting down. Try again in a moment."
+  },
   "labels.claudeCodeAcceptsImagesUpTo5mb": {
     "zh": "Claude Code 只接受 5MB 以内的图片",
     "en": "Claude Code accepts images up to 5MB"

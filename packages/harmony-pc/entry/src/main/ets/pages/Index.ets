@@ -122,6 +122,8 @@ struct Index {
   private loadedBackend: string = '';
   private previewScheme: PreviewScheme = new PreviewScheme();
   private startTried: boolean = false;
+  // A version mismatch hands the host over once on its own; a second failed attempt is the user's.
+  private takeoverTried: boolean = false;
   // One host probe in flight at a time: a host that accepts nothing would otherwise stack a
   // socket per tick while every earlier probe still hangs on its own timeout.
   private connecting: boolean = false;
@@ -246,8 +248,25 @@ struct Index {
       const running = host.core.version === undefined ? '未知' : host.core.version;
       if (running !== this.version) {
         this.enterWaiting();
-        // A host answered, so the terminal did its job; this needs the user, not a spinner.
-        this.starting = false;
+        if (this.starting) {
+          // The takeover is under way: the old host answers until the new one takes over the lock.
+          // Past the start deadline it did not come, and the stalled page takes over from here.
+          if (startExpired(this.startedAt, Date.now(), false)) {
+            this.starting = false;
+            this.error = `宿主版本 ${running} 与界面 ${this.version} 不一致，请重新启动服务`;
+          }
+          return;
+        }
+        // An updated app replaced the runtime; the old host is replaced the same way a desktop
+        // update retires its backends. The app opens the login shell itself: its ~/.zshrc block
+        // starts the new host, which takes the lock over from the old one. One automatic attempt;
+        // if it does not land, the stalled page asks for the rest.
+        if (this.hookInstalled && !this.takeoverTried) {
+          this.takeoverTried = true;
+          void this.requestStart();
+          return;
+        }
+        // Without the hook a terminal would start nothing; the page asks the user instead.
         this.error = `宿主版本 ${running} 与界面 ${this.version} 不一致，请重新启动服务`;
         return;
       }

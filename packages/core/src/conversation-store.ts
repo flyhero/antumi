@@ -341,8 +341,16 @@ export class ConversationStore {
     }
   }
 
+  // Told of a conversation whose permission mode, or leave to bypass, changed, whichever way it
+  // did: the user, a phone, the agent itself. Members on their caller's mode follow it.
+  private modeChanged: (id: string) => void = () => {}
+  onModeChange(listener: (id: string) => void): void { this.modeChanged = listener }
+
   setChatOptions(id: string, patch: ChatOptions): void {
-    this.db.prepare('UPDATE conversations SET chat_options = ? WHERE id = ?').run(JSON.stringify({ ...this.chatOptions(id), ...patch }), id)
+    const before = this.chatOptions(id)
+    this.db.prepare('UPDATE conversations SET chat_options = ? WHERE id = ?').run(JSON.stringify({ ...before, ...patch }), id)
+    if ((patch.permissionMode !== undefined && patch.permissionMode !== before.permissionMode)
+      || (patch.allowBypass !== undefined && patch.allowBypass !== (before.allowBypass ?? false))) this.modeChanged(id)
   }
 
   touch(id: string): Conversation {

@@ -60,6 +60,9 @@
 .agent-call-summary-meta time { max-width: 55%; color: var(--text-3); }
 .agent-call-detail { padding: 0 8px 8px 24px; }
 .agent-call-model { margin: 0; }
+.agent-call-mode { margin: 0; color: var(--text-muted); }
+/* Working in less than its caller now: it asks the user more than the caller would. */
+.agent-call-mode[data-narrower] { color: var(--warning-text); }
 .agent-call-detail .delegation-result { margin: 8px 0; }
 .agent-call-detail .delegation-record-actions { margin-top: 8px; gap: 8px 12px; }
 

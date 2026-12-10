@@ -8,7 +8,7 @@ import { AgentMark } from '../components/agent-mark'
 import { useReadyAgents } from '../components/pickers'
 import { RingedAvatar } from '../components/ringed-avatar'
 import { RoutineRow } from '../components/routine-row'
-import { TabScreen, useTabShown } from '../components/tab-screen'
+import { TabScreen, useTabTicking } from '../components/tab-screen'
 import { EmptyState, ListGroup, Muted, RowDivider, SectionLabel, tap } from '../components/ui'
 import { listedAgents } from '../handed-out'
 import { ago, t } from '../i18n'
@@ -27,14 +27,14 @@ export function AgentsScreen() {
   const operates = useSession((s) => s.status === 'online' && s.welcome?.access === 'operate')
   // A computer too old to list its agents says so once it has said hello.
   const unsupported = useSession((s) => s.welcome !== null && !agentsSupported(s))
-  const shown = useTabShown('agents')
+  const ticking = useTabTicking('agents')
   const listed = useMemo(() => listedAgents(agents ?? []), [agents])
   const list = useMemo(() => Object.values(conversations), [conversations])
   const ready = useReadyAgents().agents
   return (
     <TabScreen title={t('tabAgents')} note={listed.length > 0 ? t('agentsNote', { count: listed.length }) : undefined} onRefresh={online ? refresh : undefined}>
       {unsupported ? <Muted>{t('agentsUnsupported')}</Muted> : agents === null ? <Muted>{t('loadingAgents')}</Muted> : listed.length === 0 ? <EmptyState icon={Bot} title={t('noSavedAgents')} /> : (
-        <ListGroup>{listed.map((profile) => <AgentRow key={profile.id} profile={profile} conversations={list} ticking={shown} />)}</ListGroup>
+        <ListGroup>{listed.map((profile) => <AgentRow key={profile.id} profile={profile} conversations={list} ticking={ticking} />)}</ListGroup>
       )}
       {routines && routines.length > 0 ? (
         <ListGroup title={t('routines')} count={routines.length}>{routines.map((routine) => <RoutineRow key={routine.id} routine={routine} />)}</ListGroup>

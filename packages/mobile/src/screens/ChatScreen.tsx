@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
@@ -30,6 +30,7 @@ import { bars, radius, space, type, useTheme } from '../theme'
 import { composerAction, composerShape, draftEmpty, optionsEntry } from '../composer-state'
 import { textWithoutUploadedFiles, uploadedFiles } from '../uploaded-files'
 import { handOffable } from './HandoffScreen'
+import { logEvent } from '../diagnostics'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
@@ -119,7 +120,7 @@ function rowsOf(items: readonly ChatItem[], working: boolean, docked: ChatItem |
   return rows
 }
 
-function ItemView({ item, conversation }: { item: ChatItem; conversation: Conversation }) {
+const ItemView = memo(function ItemView({ item, conversation }: { item: ChatItem; conversation: Conversation }) {
   switch (item.kind) {
     // Questions its members or tasks asked it read as a row, answered in its place where still open.
     case 'user': return agentQuestionCallIds(item).length > 0 ? <DelegationQuestions item={item} /> : <DeliveryMessage item={item} conversation={conversation} />
@@ -133,7 +134,7 @@ function ItemView({ item, conversation }: { item: ChatItem; conversation: Conver
     case 'todos': return <StepsCard item={item} />
     default: return null
   }
-}
+})
 
 function DeliveryMessage({ item, conversation }: { item: Extract<ChatItem, { kind: 'user' }>; conversation: Conversation }) {
   const theme = useTheme()
@@ -426,6 +427,10 @@ export function ChatScreen({ id }: { id: string }) {
   const focused = useIsFocused()
   const locked = useSession((s) => s.locked)
   const [options, setOptions] = useState(false)
+  useEffect(() => {
+    logEvent('chat', 'screen mount', { id })
+    return () => logEvent('chat', 'screen unmount', { id })
+  }, [id])
   // A native stack keeps the screens below the top mounted; watch and report only while shown.
   useEffect(() => {
     if (!focused || locked || status !== 'online') return
@@ -439,6 +444,9 @@ export function ChatScreen({ id }: { id: string }) {
   }, [focused, id, locked])
   const deliveries = useSession((s) => s.deliveries[id])
   const items = useMemo(() => withDeliveries(chat?.items ?? [], deliveries ?? []), [chat?.items, deliveries])
+  useEffect(() => {
+    logEvent('chat', 'items', { id, count: items.length })
+  }, [id, items.length])
   const request = useMemo(() => openRequest(items), [items])
   const state = useMemo(() => latestState(items), [items])
   const requestTool = useMemo(() => request?.kind === 'approval' ? approvalTool(items, request) : undefined, [items, request])
@@ -483,6 +491,10 @@ export function ChatScreen({ id }: { id: string }) {
             keyboardDismissMode={DRAG_DISMISSES_KEYBOARD}
             data={rows}
             keyExtractor={(row) => row.key}
+            // A long chat opens on its newest screenful; older rows keep filling in as they scroll.
+            initialNumToRender={10}
+            maxToRenderPerBatch={8}
+            windowSize={9}
             contentContainerStyle={[styles.list, rows.length === 0 && styles.grow]}
             ListEmptyComponent={chat ? <View style={styles.flipped}><EmptyState icon={MessageSquare} title={t('noMessages')} /></View> : undefined}
             renderItem={({ item: row }) => (

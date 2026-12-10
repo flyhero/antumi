@@ -5,6 +5,7 @@ import { HOME_TABS, selectTab, useHomeTabs, type HomeTab } from '../home-tabs'
 import { t } from '../i18n'
 import { useSession } from '../session'
 import { bars, radius, space, type, useTheme } from '../theme'
+import { logEvent } from '../diagnostics'
 import { tasksToReview } from '../waiting-items'
 import { tap } from './ui'
 import { useWaitingConversations } from './waiting'
@@ -25,6 +26,15 @@ export function TabBar() {
   const waiting = useWaitingConversations().length
   const review = useSession((s) => tasksToReview(s.tasks))
   const counts: Partial<Record<HomeTab, number>> = { conversations: waiting, tasks: review }
+  // Start the switch on touch-down rather than waiting for the finger to lift, and give the
+  // pressed tab an immediate visual state even if the next screen takes a frame to render.
+  const choose = (tab: HomeTab) => {
+    if (useHomeTabs.getState().tab === tab) return
+    const started = Date.now()
+    selectTab(tab)
+    tap()
+    requestAnimationFrame(() => logEvent('tab', 'paint', { tab, ms: Date.now() - started }))
+  }
   return (
     <View accessibilityRole="tablist" style={[styles.bar, { height: bars.tab + insets.bottom, paddingBottom: insets.bottom, backgroundColor: theme.surface, borderTopColor: theme.border }]}>
       {HOME_TABS.map((tab) => {
@@ -34,7 +44,8 @@ export function TabBar() {
         const count = counts[tab] ?? 0
         return (
           <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={count > 0 ? `${t(label)} · ${count}` : t(label)}
-            onPress={() => { if (!selected) tap(); selectTab(tab) }} style={styles.tab}>
+            onPressIn={() => choose(tab)} onPress={() => choose(tab)}
+            style={({ pressed }) => [styles.tab, pressed && styles.pressed]}>
             <Icon size={24} color={color} strokeWidth={selected ? 2.25 : 1.75} />
             <Text style={[type.tabLabel, { color }]}>{t(label)}</Text>
             {count > 0 ? (
@@ -52,6 +63,7 @@ export function TabBar() {
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  pressed: { opacity: 0.55 },
   badge: {
     position: 'absolute', top: space.xs, left: '50%', marginLeft: 5, minWidth: 20, height: 20, paddingHorizontal: 5,
     borderRadius: radius.pill, borderWidth: 2, alignItems: 'center', justifyContent: 'center'

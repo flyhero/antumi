@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { memo, useEffect } from 'react'
 import { StyleSheet, View } from 'react-native'
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
 import Svg, { Circle, Path } from 'react-native-svg'
@@ -14,7 +14,7 @@ import { AgentMark } from './agent-mark'
 type RingStatus = 'waiting' | 'running' | 'idle' | null
 
 // animate: false holds the turning ring still, as reduced motion does, e.g. on a tab not shown.
-export function RingedAvatar({ agent, face = null, size = 40, status = null, animate = true }: { agent: AgentKind; face?: Face | null; size?: number; status?: RingStatus; animate?: boolean }) {
+export const RingedAvatar = memo(function RingedAvatar({ agent, face = null, size = 40, status = null, animate = true }: { agent: AgentKind; face?: Face | null; size?: number; status?: RingStatus; animate?: boolean }) {
   const theme = useTheme()
   const inset = Math.round(size * 0.11)
   return (
@@ -35,7 +35,7 @@ export function RingedAvatar({ agent, face = null, size = 40, status = null, ani
       ) : status === 'running' ? <TurningRing animate={animate} /> : null}
     </View>
   )
-}
+})
 
 function TurningRing({ animate }: { animate: boolean }) {
   const theme = useTheme()

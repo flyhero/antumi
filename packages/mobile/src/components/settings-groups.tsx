@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentProps, type ReactElement } from 'react'
-import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, Switch, Text, View, useColorScheme } from 'react-native'
+import { ActivityIndicator, Alert, AppState, Linking, Pressable, Share, StyleSheet, Switch, Text, View, useColorScheme } from 'react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
 import { BatteryCharging, Bell, Download, Fingerprint, Gauge, Info, Laptop, LogOut, MessageSquare, Palette, RefreshCw, Settings, Shield, SunMoon, Wifi, WifiOff } from 'lucide-react-native'
 import { androidNotices, backgroundService, computerNotices } from '../android-connection'
@@ -13,6 +13,7 @@ import type { Computer } from '../storage'
 import { PALETTES, radius, type, useTheme } from '../theme'
 import { checkNow, currentVersion, updatesSupported, useUpdate } from '../updates'
 import { updateFailure } from '../update-failure'
+import { readDiagnostics } from '../diagnostics'
 import { ListGroup, ListRow, Muted, Segmented, tap } from './ui'
 
 // The phone's settings as groups, shared by the 我的 tab and the settings reached with no computer
@@ -231,6 +232,7 @@ export function ThisComputerGroup({ computer }: { computer: Computer }) {
 export function AboutGroup() {
   const theme = useTheme()
   const [checked, setChecked] = useState<null | 'checking' | 'none' | { failure: string }>(null)
+  const [exporting, setExporting] = useState(false)
   // One the daily check found shows here before anything is checked by hand.
   const found = useUpdate((s) => s.found)
   const check = async () => {
@@ -243,10 +245,20 @@ export function AboutGroup() {
   }
   const updateText = checked === 'checking' ? null : checked && typeof checked === 'object' ? checked.failure
     : found ? t('updateAvailable', { version: found.version }) : checked === 'none' ? t('upToDate') : null
+  const exportLogs = async () => {
+    if (exporting) return
+    setExporting(true)
+    try {
+      await Share.share({ title: t('diagnostics'), message: await readDiagnostics() })
+    } catch {}
+    finally { setExporting(false) }
+  }
   return (
     <>
       <ListGroup title={t('about')}>
         <ListRow icon={Info} title={t('appName')} chevron={false} trailing={<Text style={[type.rowSub, { color: theme.textMuted }]}>{currentVersion()}</Text>} />
+        <ListRow key="diagnostics" icon={Download} title={t('diagnostics')} subtitle={t('diagnosticsSubtitle')} chevron={false}
+          trailing={exporting ? <ActivityIndicator color={theme.textMuted} /> : null} onPress={exporting ? undefined : () => void exportLogs()} />
         {updatesSupported ? (
           <ListRow key="check" icon={RefreshCw} title={t('checkUpdate')} subtitle={updateText} subtitleLines={3} chevron={false}
             trailing={checked === 'checking' ? <ActivityIndicator color={theme.textMuted} /> : null} onPress={checked === 'checking' ? undefined : () => void check()} />

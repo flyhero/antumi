@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Route } from './navigation'
+import { logEvent } from './diagnostics'
 
 // The four tabs of the home screen. A tab mounts on its first visit and stays mounted, so visited
 // keeps the ones opened so far.
@@ -10,6 +11,8 @@ export type HomeTab = typeof HOME_TABS[number]
 export const useHomeTabs = create<{ tab: HomeTab; visited: readonly HomeTab[] }>()(() => ({ tab: 'conversations', visited: ['conversations'] }))
 
 export function selectTab(tab: HomeTab): void {
+  const previous = useHomeTabs.getState().tab
+  if (previous !== tab) logEvent('tab', 'select', { from: previous, to: tab })
   useHomeTabs.setState((state) => ({ tab, visited: state.visited.includes(tab) ? state.visited : [...state.visited, tab] }))
 }
 

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { memo, useEffect } from 'react'
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
 import Svg, { Circle, Path } from 'react-native-svg'
 import type { ConversationStatus } from '../conversation-rows'
@@ -12,7 +12,7 @@ export function statusColor(theme: Theme, status: ConversationStatus): string {
 }
 
 // animate: false holds the running ring still, as reduced motion does, e.g. on a tab not shown.
-export function StatusGlyph({ status, size = 12, animate = true }: { status: ConversationStatus; size?: number; animate?: boolean }) {
+export const StatusGlyph = memo(function StatusGlyph({ status, size = 12, animate = true }: { status: ConversationStatus; size?: number; animate?: boolean }) {
   const theme = useTheme()
   const color = statusColor(theme, status)
   if (status === 'running') return <Spinner color={color} size={size} animate={animate} />
@@ -37,7 +37,7 @@ export function StatusGlyph({ status, size = 12, animate = true }: { status: Con
       )}
     </Svg>
   )
-}
+})
 
 function Spinner({ color, size, animate }: { color: string; size: number; animate: boolean }) {
   const reduced = useReducedMotion()

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { ListTodo, Plus } from 'lucide-react-native'
 import type { Conversation, Task } from '@antumi/protocol'
@@ -7,7 +7,7 @@ import { MoreRow, ROW_STATUS_INSET, SmallButton, STATE_WORDS } from '../componen
 import { ProjectFilter } from '../components/project-filter'
 import { useSavedFace } from '../components/agent-face'
 import { RingedAvatar } from '../components/ringed-avatar'
-import { TabScreen, useTabShown } from '../components/tab-screen'
+import { TabScreen, useTabTicking } from '../components/tab-screen'
 import { TaskGlyph } from '../components/task-glyph'
 import { AgentTile, EmptyState, IconButton, ListGroup, RowDivider, confirmTap, tap } from '../components/ui'
 import { locale, strings, t } from '../i18n'
@@ -30,7 +30,7 @@ export function TasksScreen() {
   const tasks = useSession((s) => s.tasks)
   const online = useSession((s) => s.status === 'online')
   const operates = useSession((s) => s.status === 'online' && s.welcome?.access === 'operate')
-  const shown = useTabShown('tasks')
+  const ticking = useTabTicking('tasks')
   const [project, setProject] = useState<string | null>(null)
   const [pendingOpen, setPendingOpen] = useState(false)
   const [finishedShown, setFinishedShown] = useState(0)
@@ -64,7 +64,7 @@ export function TasksScreen() {
       ) : null}
       {sections.running.length > 0 ? (
         <ListGroup title={strings.status.running} count={sections.running.length} leading={<TaskGlyph status="running" />}>
-          {sections.running.map((task) => <TaskRow key={task.id} task={task} ticking={shown} />)}
+          {sections.running.map((task) => <TaskRow key={task.id} task={task} ticking={ticking} />)}
         </ListGroup>
       ) : null}
       {sections.pending.length > 0 ? (
@@ -126,7 +126,7 @@ function runningLine(chat: Conversation | undefined, byline: string): { text: st
 }
 
 // ticking: the assignee's ring turns; off while the board is not shown.
-function TaskRow({ task, ticking = true }: { task: Task; ticking?: boolean }) {
+const TaskRow = memo(function TaskRow({ task, ticking = true }: { task: Task; ticking?: boolean }) {
   const theme = useTheme()
   const chat = useSession((s) => task.conversationId ? s.conversations[task.conversationId] : undefined)
   const profiles = useSession((s) => s.agents)
@@ -154,7 +154,7 @@ function TaskRow({ task, ticking = true }: { task: Task; ticking?: boolean }) {
       ) : null}
     </Pressable>
   )
-}
+})
 
 const CARD_PADDING = 14
 

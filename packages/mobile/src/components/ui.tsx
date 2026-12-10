@@ -1,4 +1,4 @@
-import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, isValidElement, memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Image, Linking, Platform, Pressable, RefreshControl, StyleSheet, Text, View, type ImageSourcePropType, type StyleProp, type ViewStyle } from 'react-native'
 import { KeyboardAwareScrollView, KeyboardController, useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
@@ -107,11 +107,11 @@ export function Segmented<T extends string>({ choices, value, onChange, wide = f
 }
 
 // An agent's mark on a small tile, ahead of its name in a meta line; a saved agent's face in its place.
-export function AgentTile({ agent, face = null }: { agent: AgentKind; face?: Face | null }) {
+export const AgentTile = memo(function AgentTile({ agent, face = null }: { agent: AgentKind; face?: Face | null }) {
   const theme = useTheme()
   if (face) return <MascotFace face={face} size={AGENT_TILE} />
   return <View style={[styles.agentTile, { backgroundColor: theme.raised }]}><AgentMark agent={agent} size={9} color={theme.textMuted} /></View>
-}
+})
 const AGENT_TILE = 14
 
 type ScreenProps = {

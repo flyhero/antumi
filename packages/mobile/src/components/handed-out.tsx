@@ -27,16 +27,18 @@ export function useHandedOut(id: string, follows: boolean): HandedOut {
   const [calls, setCalls] = useState<AgentCall[]>([])
   const [tasks, setTasks] = useState<TaskCall[]>([])
   const online = status === 'online'
+  const supported = welcome?.features.includes('mobile-agent-calls') ?? false
   useEffect(() => {
-    setCalls([])
-    if (!follows || !online || !welcome?.features.includes('mobile-agent-calls')) return
+    // Keep the empty list it already has, so a chat that hands nothing out mounts without a render.
+    setCalls((prev) => (prev.length ? [] : prev))
+    if (!follows || !online || !supported) return
     return watchAgentCalls(id, setCalls, () => {})
-  }, [id, follows, online, welcome])
+  }, [id, follows, online, supported])
   useEffect(() => {
-    setTasks([])
+    setTasks((prev) => (prev.length ? [] : prev))
     if (!follows || !online) return
     return watchTaskCalls(id, setTasks)
-  }, [id, follows, online, welcome])
+  }, [id, follows, online])
   return useMemo(() => (calls.length || tasks.length ? { calls, tasks } : NONE), [calls, tasks])
 }
 

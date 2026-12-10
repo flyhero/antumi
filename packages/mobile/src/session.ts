@@ -66,6 +66,7 @@ import { applyLook } from './theme'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type Settings } from './storage'
 import { todosShown } from './conversation-todos'
 import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from './uploaded-files'
+import { logEvent } from './diagnostics'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
 // reads everything again rather than catching up (docs/MOBILE.md, 断线恢复与冲突).
@@ -1230,9 +1231,17 @@ async function loadUsage(link: MobileConnection): Promise<void> {
 async function loadChat(id: string): Promise<void> {
   const link = connection
   if (!link) return
-  const page = await link.call('conversations.watchChat', { id, limit: PAGE_LIMIT })
-  if (connection !== link) return
-  useSession.setState((state) => ({ chats: { ...state.chats, [id]: { items: page.items, before: page.before, truncated: page.truncated ?? false } }, deliveries: { ...state.deliveries, [id]: reconcileDeliveries(state.deliveries[id] ?? [], page.items) } }))
+  const started = Date.now()
+  logEvent('chat', 'load start', { id })
+  try {
+    const page = await link.call('conversations.watchChat', { id, limit: PAGE_LIMIT })
+    if (connection !== link) return
+    useSession.setState((state) => ({ chats: { ...state.chats, [id]: { items: page.items, before: page.before, truncated: page.truncated ?? false } }, deliveries: { ...state.deliveries, [id]: reconcileDeliveries(state.deliveries[id] ?? [], page.items) } }))
+    logEvent('chat', 'load done', { id, items: page.items.length, ms: Date.now() - started, truncated: page.truncated ?? false })
+  } catch (error) {
+    logEvent('chat', 'load failed', { id, ms: Date.now() - started, error: failure(error) })
+    throw error
+  }
 }
 
 // Subscribe before the snapshot so a running member cannot revert to queued when the list arrives.

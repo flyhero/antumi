@@ -121,6 +121,15 @@ describe('CNB pull requests', () => {
     expect(h.calls.filter((call) => call.path.includes('/-/pulls?'))).toHaveLength(2)
   })
 
+  it('returns a recent partial lookup when the CNB pull list is longer than the lookup window', async () => {
+    const h = harness((call) => {
+      if (!call.path.includes('/-/pulls?')) return undefined
+      return Response.json(Array.from({ length: 100 }, (_, i) => pull({ number: String(i + 10) })))
+    })
+    await expect(h.client.pullsByHead(repo, 'missing')).resolves.toEqual([])
+    expect(h.calls.filter((call) => call.path.includes('/-/pulls?'))).toHaveLength(3)
+  })
+
   it('reads checks from the exact head and preserves unknown states as pending', async () => {
     const h = harness((call) => call.path.includes('/commit-statuses/') ? Response.json([
       { context: 'test', state: 'failure', target_url: `${SELF}/build/1`, updated_at: DATE },
@@ -158,6 +167,11 @@ describe('CNB pull requests', () => {
   it.each([[401, 'auth-failed'], [403, 'forbidden'], [404, 'not-found'], [429, 'rate-limited'], [500, 'request-failed']])('maps HTTP %s to %s without exposing the response body', async (status, code) => {
     const h = harness(() => new Response('work-secret', { status: Number(status) }))
     await expect(h.client.pull(repo, 3)).rejects.toMatchObject({ code, message: expect.not.stringContaining('work-secret') })
+  })
+
+  it('explains a CNB conflict in Chinese', async () => {
+    const h = harness(() => new Response('', { status: 409 }))
+    await expect(h.client.pull(repo, 3)).rejects.toMatchObject({ message: 'CNB 上这个分支已有 PR，或分支状态有冲突。' })
   })
 
   it('honors Retry-After without spending more requests during the cooldown', async () => {

@@ -8,6 +8,7 @@ const CLOUD = 'https://cnb.cool'
 const API = 'https://api.cnb.cool'
 const PAGE = 100
 const MAX_PAGES = 10
+const PULL_LOOKUP_PAGES = 3
 const MAX_BYTES = 5 * 1024 * 1024
 const CACHE_MS = 5 * 60_000
 type Sources = Pick<SourceService, 'credentialsFor' | 'instanceSettings'>
@@ -136,7 +137,10 @@ export class CnbClient implements PullRequestHost, PullRequestRemotes {
   }
 
   async pullsByHead(repo: PullRequestRepo, branch: string): Promise<HostPull[]> {
-    const rows = await this.pages(repo, `${repoPath(repo)}/-/pulls?state=all&order_by=-updated_at`, Pull)
+    // CNB cannot filter this list by source branch. It is sorted by recent activity,
+    // so a short best-effort lookup keeps normal creation checks cheap; createPull
+    // still handles a stale result with CNB's conflict response.
+    const rows = await this.pages(repo, `${repoPath(repo)}/-/pulls?state=all&order_by=-updated_at`, Pull, PULL_LOOKUP_PAGES, true)
     return rows.filter((row) => refName(row.head.ref) === branch && row.head.repo?.path === `${repo.owner}/${repo.name}`).map((row) => pullOf(repo, row))
   }
 
@@ -201,13 +205,14 @@ export class CnbClient implements PullRequestHost, PullRequestRemotes {
     try { return await work } finally { this.readingReviews.delete(key) }
   }
 
-  private async pages<T>(repo: PullRequestRepo, path: string, schema: z.ZodType<T>): Promise<T[]> {
+  private async pages<T>(repo: PullRequestRepo, path: string, schema: z.ZodType<T>, maxPages = MAX_PAGES, allowPartial = false): Promise<T[]> {
     const rows: T[] = []
-    for (let page = 1; page <= MAX_PAGES; page++) {
+    for (let page = 1; page <= maxPages; page++) {
       const found = z.array(schema).parse(await this.call(repo, 'GET', `${path}${path.includes('?') ? '&' : '?'}page=${page}&page_size=${PAGE}`))
       rows.push(...found)
       if (found.length < PAGE) return rows
     }
+    if (allowPartial) return rows
     throw new HostError('request-failed', 'CNB 返回的条目过多，暂时无法完整读取。')
   }
 
@@ -276,7 +281,7 @@ export class CnbClient implements PullRequestHost, PullRequestRemotes {
           this.limitedUntil.set(credential.token, until)
           throw new HostError('rate-limited', 'CNB 请求过于频繁，请稍后重试。')
         }
-        if (response.status === 409) throw new HostError('request-failed', 'CNB pull request already exists，或分支状态有冲突。')
+        if (response.status === 409) throw new HostError('request-failed', 'CNB 上这个分支已有 PR，或分支状态有冲突。')
         throw new HostError('request-failed', `CNB 返回 HTTP ${response.status}。`)
       }
       const reader = response.body?.getReader()

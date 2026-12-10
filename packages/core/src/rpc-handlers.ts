@@ -706,8 +706,7 @@ export function createRpcHandlers(
     'agentProfiles.archive': ({ id, archived }) => profileService().archive(id, archived),
     'agentProfiles.deleteCheck': ({ id }) => profileService().deleteCheck(id, profileDeletionDependencies(id)),
     'agentProfiles.delete': ({ id }) => profileService().delete(id, profileDeletionDependencies(id)),
-    // A phone opens the home an agent has; making one stays on the computer.
-    'agentProfiles.openHome': ({ id }, connection) => profileService().openHome(id, !connection.mobile),
+    'agentProfiles.openHome': ({ id }) => profileService().openHome(id),
     'agentProfiles.resetHome': ({ id }) => profileService().resetHome(id),
     'agentProfiles.work': ({ id }) => {
       if (!profileService().saved(id)) throw new Rejection('profile-not-found', '智能体不存在')

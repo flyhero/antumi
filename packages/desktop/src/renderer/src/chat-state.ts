@@ -5,7 +5,7 @@ import { isCompaction } from './chat-notices'
 import { diffCounts, isSubagent } from './chat-tools'
 import { isBackgroundCommand, keepsInView } from './background-work'
 import { browserOperation } from './browser-activity'
-import { agentDescriptor, appendChatText, chatItemKey, mergeChatItems, prependChatItems, replaceChatStage, parseHandoffMessage, withoutMessageNotes, type AgentCall, type SquadCall, type TaskCall, type AgentKind, type ChatDiff, type ChatItem, type ChatQuestion, type ChatTodo, type ConversationStage, browserToolKind, isPlanApproval, isPreviewTool, previewRequest, toolImagePath, CODEX_IMAGE_GENERATION, terminalToolKind, todoToolKind } from '@antumi/protocol'
+import { agentDescriptor, appendChatText, chatItemKey, mergeChatItems, prependChatItems, replaceChatStage, parseHandoffMessage, withoutMessageNotes, type AgentCall, type SquadCall, type TaskCall, type AgentKind, type AgentProfile, type ChatDiff, type ChatItem, type ChatQuestion, type ChatTodo, type ConversationStage, browserToolKind, isPlanApproval, isPreviewTool, previewRequest, toolImagePath, CODEX_IMAGE_GENERATION, terminalToolKind, todoToolKind } from '@antumi/protocol'
 import { isMemoryTool } from './memory-tool-presentation'
 import type { RpcConnection } from '@antumi/protocol'
 
@@ -155,7 +155,7 @@ export function saidText(text: string): string {
 
 // Who answers in a turn: the agent, and the model (by its label where the agent gives one) and
 // effort it ran, and the model provider or the agent account it ran on, if any.
-export type TurnAgent = { agent: AgentKind; model: string | null; effort: string | null; provider?: string | null; account?: string | null }
+export type TurnAgent = { agent: AgentKind; model: string | null; effort: string | null; provider?: string | null; account?: string | null; profile?: AgentProfile | null }
 
 // Each stage's, from the stage and the state it last reported: a conversation handed from one agent
 // to another keeps the earlier turns under the agent and model that wrote them.

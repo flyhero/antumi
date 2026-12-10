@@ -2,6 +2,8 @@ import type { AgentCommand } from './mentions'
 import { flagOf, numberOf, numberOrNull, recordOrNull, recordsOf, textOf, textOrNull, textsOf } from '../link/json'
 import type { JsonRecord, JsonValue } from '../link/json'
 import { say } from './words'
+import { parseCachedFileReferences, parseFileReferences } from './uploaded-files'
+import type { FileReference } from './uploaded-files'
 
 // Core's chat items (packages/protocol/src/chat.ts) as the phone holds them: one flat shape, each
 // kind filling its own part, read leniently. An item of a kind this app does not know, or one it
@@ -59,6 +61,9 @@ export interface Approval {
   // allowed, allowedForSession, denied or cancelled; null while open.
   resolution: string | null
   runModes: string[]
+  // The tool call it asks about, whose input holds the whole command where the title has only its
+  // first line; null from an older core.
+  toolItemId: string | null
 }
 
 export interface QuestionOption {
@@ -171,13 +176,15 @@ export interface ChatItem {
   usageLimit: UsageLimit | null
   todos: Todo[]
   state: StageState | null
+  // A user message's file references: the files picked on the phone that it carries.
+  references: FileReference[]
 }
 
 
 function blank(id: string, stageId: string, revision: number, at: number, kind: string): ChatItem {
   return {
     id: id, stageId: stageId, revision: revision, at: at, kind: kind, text: '', streaming: false, images: [], delivery: null,
-    tool: null, approval: null, question: null, turn: null, notice: null, usageLimit: null, todos: [], state: null
+    tool: null, approval: null, question: null, turn: null, notice: null, usageLimit: null, todos: [], state: null, references: []
   }
 }
 
@@ -277,7 +284,8 @@ function approvalOf(record: JsonRecord): Approval | null {
     decisions: decisions,
     choices: choices,
     resolution: resolution === null || resolution === undefined ? null : textOf(resolution, 'cancelled'),
-    runModes: textsOf(record['runModes'])
+    runModes: textsOf(record['runModes']),
+    toolItemId: textOrNull(record['toolItemId'])
   }
 }
 
@@ -424,6 +432,7 @@ export function parseChatItem(value: JsonValue | undefined): ChatItem | null {
     item.text = textOf(record['text'], '')
     item.images = imagesOf(record['images'])
     item.delivery = textOrNull(record['delivery'])
+    item.references = parseFileReferences(record['references'])
   } else if (kind === 'assistant' || kind === 'reasoning') {
     item.text = textOf(record['text'], '')
     item.streaming = flagOf(record['streaming'])
@@ -484,6 +493,7 @@ export function parseCachedChatItem(value: JsonValue | undefined): ChatItem | nu
     item.text = textOf(record['text'], '')
     item.images = imagesOf(record['images'])
     item.delivery = textOrNull(record['delivery'])
+    item.references = parseCachedFileReferences(record['references'])
   } else if (kind === 'assistant' || kind === 'reasoning') {
     item.text = textOf(record['text'], '')
     item.streaming = flagOf(record['streaming'])
@@ -623,6 +633,14 @@ export function shownOptions(state: StageState, next: NextStart): ShownOptions {
   const model = next.model ?? state.model
   const effort = next.effort ?? (next.model !== null && next.model !== state.model ? null : state.effort)
   return { permissionMode: next.permissionMode ?? state.permissionMode, model: model, effort: effort }
+}
+
+// The call an approval asks about, where this chat holds it.
+export function approvalTool(items: ChatItem[], item: ChatItem): ToolCall | null {
+  const id = item.approval !== null ? item.approval.toolItemId : null
+  if (id === null) return null
+  const found = items.find((each: ChatItem) => each.tool !== null && each.id === id && each.stageId === item.stageId)
+  return found !== undefined ? found.tool : null
 }
 
 // The request the chat waits on, newest first: an approval, or a question that holds the turn.

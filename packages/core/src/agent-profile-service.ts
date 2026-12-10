@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerFenced, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerFenced, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DelegationWriter, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -177,9 +177,8 @@ export class AgentProfileService {
   // goes on without starting it again. One the user archived or deleted, or opened while the agent
   // ran on another agent or could do more or less than it can now (homeFollows), is no longer its
   // home: another is opened.
-  // make: false only returns the one it has (a phone's), refusing where there is none.
-  openHome(id: string, make = true): Promise<Conversation> {
-    return this.homes(id, () => this.home(id, make))
+  openHome(id: string): Promise<Conversation> {
+    return this.homes(id, () => this.home(id))
   }
   // Puts its home conversation away, where its history stays to read, and opens another: for a
   // conversation grown too long, or one whose agent keeps instructions it was given long ago.
@@ -195,11 +194,10 @@ export class AgentProfileService {
       return this.home(id)
     })
   }
-  private async home(id: string, make = true): Promise<Conversation> {
+  private async home(id: string): Promise<Conversation> {
     const profile = this.get(id)
     const current = profile.homeConversationId ? this.found(profile.homeConversationId) : null
     if (current && homeFollows(current, profile)) return current
-    if (!make) throw new Rejection('agent-home-missing', '这个智能体还没有常驻会话，请在电脑上打开')
     // One that only reads is told so, not fenced: it starts in its agent's read-only mode where it
     // has one, as a conversation the user opens does, and the user may switch it.
     const reading = profile.capability !== 'develop' && agentSupportsReadOnly(profile.agent) ? agentDescriptor(profile.agent).readOnlyMode : undefined
@@ -334,7 +332,8 @@ export class AgentProfileService {
       acknowledge: (entries) => { for (const entry of entries) { const call = this.store.call(entry.key); if (call.attempt === entry.version && !call.delivered) this.patch(call.id, { delivered: true }) } },
       active: (id) => this.store.calls(id).some((call) => ['queued', 'starting', 'running'].includes(call.state)),
       writing: (id) => this.store.calls(id).some((call) =>
-        !call.readOnly && underway(call) && call.workspace === 'shared' && !this.allowsCallerTurn(call))
+        !call.readOnly && underway(call) && call.workspace === 'shared' && !this.allowsCallerTurn(call)),
+      writingBlockers: (id) => this.writingBlockers(id)
     }
   }
   // A member's open question, handed to its caller after the caller's turn, as a result is, but in
@@ -546,7 +545,7 @@ export class AgentProfileService {
     const writers = this.writersOver(conversation)
     if (!writers.length) return null
     const where = writers.map(({ call, roots }) => `${call.profile.name} 在 ${roots.join('、')}`)
-    if (!byUser && !writers.every(({ call }) => call.parentId === conversation.id && this.allowsCallerTurn(call))) {
+    if (!byUser && this.blockingWriters(conversation, writers).length) {
       throw new Rejection('agent-call-writing', `委派的成员正在修改文件（${where.join('；')}），完成后才能继续当前会话`)
     }
     return where
@@ -557,20 +556,45 @@ export class AgentProfileService {
     const child = this.lookup(call.conversationId)
     return child !== null && !child.chat?.request && !this.working(child)
   }
-  // The members editing directories that lie in, or hold, one of the conversation's, with where each edits.
-  private writersOver(conversation: Conversation): { call: AgentCall; roots: string[] }[] {
-    return this.store.calls().flatMap((call) => {
+  // Overlapping shared writers that hold off an automatic turn on `conversation`. Shared between
+  // `guard` and delivery's `writingBlockers` so automatic checks never drift apart.
+  private blockingWriters(conversation: Conversation, writers = this.writersOver(conversation)): { call: AgentCall; roots: string[] }[] {
+    if (!writers.length || callerFenced(conversation)) return []
+    return writers.filter(({ call }) => !(call.parentId === conversation.id && this.allowsCallerTurn(call)))
+  }
+  // Shared writers currently holding directories that block automatic delivery to `parentId`.
+  private writingBlockers(parentId: string): DelegationWriter[] {
+    const parent = this.lookup(parentId)
+    if (!parent) return []
+    return this.blockingWriters(parent).map(({ call, roots }) => ({
+      name: call.profile.name, roots, ...(call.parentId === parent.id ? { own: true } : {})
+    }))
+  }
+  // Active non-read-only calls with their writable roots, pre-filtered from SQLite so delivery
+  // checks do not scan completed history.
+  private activeWriters(): { call: AgentCall; roots: string[] }[] {
+    return this.store.underwayCalls().flatMap((call) => {
       const owner = !call.readOnly && underway(call) ? this.lookup(call.parentId) : null
       const roots = owner ? this.writableRoots(call, owner) : []
-      return overlapping(roots, conversationRoots(conversation)) ? [{ call, roots }] : []
+      return roots.length ? [{ call, roots }] : []
     })
   }
-  // The directories a developing member edits: its scope, or else the caller's own; or its
-  // worktree alone, none until that is laid out.
+  // The members editing directories that lie in, or hold, one of the conversation's writable ones,
+  // keeping only the overlapping roots so unrelated projects are not blamed.
+  private writersOver(conversation: Conversation): { call: AgentCall; roots: string[] }[] {
+    const targetRoots = this.callerWritable(conversation)
+    if (!targetRoots.length) return []
+    return this.activeWriters().flatMap(({ call, roots }) => {
+      const overlap = roots.filter((root) => overlapping([root], targetRoots))
+      return overlap.length ? [{ call, roots: overlap }] : []
+    })
+  }
+  // The directories a developing member edits: its scope, or else the caller's writable ones; or
+  // its worktree alone, none until that is laid out.
   private writableRoots(call: AgentCall, owner: Conversation): string[] {
     if (call.readOnly) return []
     if (call.workspace === 'worktree') return call.worktree ? [call.worktree.dir] : []
-    return call.scope ?? conversationRoots(owner)
+    return call.scope ?? this.callerWritable(owner)
   }
   async cancel(parentId: string, callId: string): Promise<AgentCall> {
     return this.serially(async () => {

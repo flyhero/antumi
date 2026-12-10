@@ -68,11 +68,11 @@ core 按[腾讯 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/ma
 
 | 有 | 不做 |
 |---|---|
-| 会话列表（等你、在跑、最近）、读聊天记录、加载更早的消息 | 终端、文件编辑、Git |
+| 会话列表（等你、工作中、最近）、读聊天记录、加载更早的消息 | 终端、文件编辑、Git |
 | 回答请求（全部选项）、回答问答卡 | 内置浏览器 |
 | 发文字、图片和文件，打断本轮、继续已停的会话；把聊天里的图片存到相册 | 设置、账号、服务商、MCP、插件、来源凭据 |
-| 改权限模式、模型和推理强度；归档、删除独立会话 | 添加任意项目路径 |
-| 在最近项目或电脑共享的文件夹里新建会话（可选 worktree、权限模式、模型和推理强度） | 结束 Agent 进程、停后台工具 |
+| 改权限模式、模型和推理强度；归档、删除独立会话；勾掉会话待办；单独停下一项后台工作 | 添加任意项目路径 |
+| 在最近项目或电脑共享的文件夹里新建会话（可选 worktree、权限模式、模型和推理强度） | 结束 Agent 进程 |
 | 任务看板：在最近项目里新建任务、开始、接受或标记完成、取消 | 不经局域网、Tailscale 或中转服务器的远程连接；内置地址、对所有人开放的公共中转 |
 | App 自己的推送（UnifiedPush）和 ntfy 推送、打开时验证指纹或面容、检查更新 | |
 | 电脑掉线/恢复的系统通知（默认关闭，按配对电脑单独开启；直连时由手机判断） | App 被系统结束后仍能收到直连提醒 |
@@ -179,6 +179,7 @@ Agent、任务和会话仍在电脑上跑，手机断开不影响它们。电脑
   - 节点的主人能看到：这台电脑的公钥和 ID、通行证里的化名和到期时间、电脑和手机的 IP 地址、连接时间和流量。看不到：手机和电脑之间的内容（Noise 密文）、电脑在主中转上的名字、邀请和 `secret`。
 - **速度**：两端都是系统自己的 TCP，不受 wireproxy 突发丢包的影响。在 3Mbps 的服务器上实测，2MB 图片上传 5 到 7 秒、下载约 7 秒，不用整形。
 - 安装脚本只在服务器没有 Node.js 时安装它；已有的 Node 不替换，低于 14 时停下来说明。
+- 端口：执行脚本前 `export ANTUMI_BRIDGE_PORT=8443` 就装在那个端口上；没设时沿用服务已有的端口（升级不会把中转挪走），都没有才是 7830。换了端口的中转，电脑上填的地址要带上它（`host:8443`），云厂商的安全组也要放行。
 
 ### 经自己的服务器中转
 
@@ -254,7 +255,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 读其他 | `attachments.stat` `read`、`tasks.list`、`usage.list`、`projects.recent`、`system.environment`、`todos.list`（会话的待办，core 说 `mobile-todos` 时才有） | ✓ | ✓ |
 | 查看委派 | `agentCalls.list`（不传 `read`）、`agentCalls.changed`，需 `mobile-agent-calls`；查看不消费待交回主会话的结果 | ✓ | ✓ |
 | 查看智能体 | `agentProfiles.list` `work`、`agentProfiles.changed`；会话派出的任务 `taskCalls.list`（不传 `read`）、`taskCalls.changed`。需 `agent-mobile` | ✓ | ✓ |
-| 智能体的常驻会话和派出的活 | `agentProfiles.openHome`（只打开已有的，没有时拒绝 `agent-home-missing`）、`agentCalls.reply`（只以用户身份回答成员或派出的任务的提问）、`taskCalls.message`（只在验收卡片上带一句话打回：任务待验收、以用户身份）。需 `agent-mobile` | ✓ | |
+| 智能体的常驻会话和派出的活 | `agentProfiles.openHome`（没有常驻会话时新建一条，和电脑上一样）、`agentCalls.reply`（只以用户身份回答成员或派出的任务的提问）、`taskCalls.message`（只在验收卡片上带一句话打回：任务待验收、以用户身份）。需 `agent-mobile` | ✓ | |
 | 回答请求 | `conversations.respond`（全部参数，和电脑上一样） | ✓ | |
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
 | @ 和 / | `conversations.searchFiles`（只搜这个会话自己的项目目录）、`agentCalls.targets` `squadCalls.targets`、`chatCommands.list`（需 `mobile-mentions`）；新会话通过 `mobile.draftCompletions` 查询手机可选项目里的候选（需 `mobile-draft-completions`） | ✓ | |
@@ -266,17 +267,19 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 
 说明：
 
-- Android 会话列表长按或左滑打开归档、删除菜单；仅在可操作且 core 声明 `mobile-conversation-actions` 时提供。正在工作的会话等本轮结束才能归档，删除前确认并提示会同时删除委派、停止 Agent，项目文件和 worktree 保留。任务会话、委派成员、小队和群聊成员不提供此菜单。归档的会话可在电脑端恢复。
+- 会话列表左滑露出「归档」「删除」，长按打开同样的菜单；仅在可操作且 core 声明 `mobile-conversation-actions` 时提供。正在工作的会话等本轮结束才能归档，删除前确认并提示会同时删除委派、停止 Agent，项目文件和 worktree 保留。任务会话、委派成员、小队和群聊成员不提供。归档后底部出现「撤销」，几秒内点它就取消归档（`conversations.setArchived` 传 `false`）；过后在电脑端恢复。
 
 - 回答请求的选项照着请求里给出的画（`choices`，没有时按 `decisions`），执行计划时可以选它给出的权限模式（`runModes`）。问答卡按电脑上的方式回答（`allow` 加 `answers`）。
 - 在电脑的「设置 → 手机 → 手机可选项目目录」选择一个文件夹后，可操作的 Android 手机可以从「新建会话 → 项目 → 选择其他文件夹」浏览该目录，选中它或其子目录作为主项目。取消共享后，已用过的项目仍可从最近项目中选择。
 - 手机新建会话和查询分支时，core 检查每个项目是最近项目，或真实路径位于当前共享目录内；新建会话不能带 `helperOf` 和 `profileId`。
-- 智能体在手机上只能看和用，不能设：建、改、归档智能体，它的权限、工作方式、巡视和记忆，开或重开常驻会话，以智能体的身份新建会话，派委派、团队和任务，都只在电脑上。`openHome` 在电脑上没有常驻会话时会新建一条，手机连接调它只返回已有的那条（core 按连接判断），所以手机不会多出一条会话。手机回答提问时 core 不接受 `by: 'caller'`，打回任务时只接受 `by: 'user'`、任务待验收的那一种，手机不能冒充调用者的 Agent，也不能给在跑的任务追加要求。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
+- 智能体在手机上只能看和用，不能设：建、改、归档智能体，它的权限、工作方式、巡视和记忆，重开常驻会话，以智能体的身份新建会话，派委派、团队和任务，都只在电脑上。`openHome` 没有常驻会话时会新建一条，手机和电脑一样：新开的那条按智能体自己的项目、模型和权限设置，第一条消息才启动它。旧版电脑对手机只返回已有的那条，没有时拒绝 `agent-home-missing`，手机把它的提示显示出来。手机回答提问时 core 不接受 `by: 'caller'`，打回任务时只接受 `by: 'user'`、任务待验收的那一种，手机不能冒充调用者的 Agent，也不能给在跑的任务追加要求。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
 - 新建会话、任务和移交的 Agent 列表共用加载与重试逻辑。环境清单里的未知 Agent 检查和安装建议会被跳过，已认识的 Agent 仍严格校验；加载失败不等同于没有可用 Agent，协议校验失败显示简短的兼容提示。
-- 新建会话页的模型和推理强度来自 `conversations.chatCatalog`，能选的权限模式和默认模式用 protocol 的 `startModes`、`defaultStartMode`，和电脑上的新会话一样；没选的模型和推理强度不传，由 Agent 用自己的默认。项目放在弹出的列表里选，最近项目再多也不会把发送按钮挤到下面；可以选多个，先选的是主项目（Agent 的工作目录），其他作为附加目录。开 worktree 时 core 给每个项目各建一个，所以选中的都是 Git 仓库才提供。新建任务同样可以选多个仓库，第一个是主仓库。
+- 新建会话和任务是同一张表（`screens/NewScreen.tsx`，`new` 和 `newTask` 两个路由各从对应的一边打开），顶部切换「会话 | 任务」。写的内容下面是一排小标签：项目、新 worktree（会话）、Agent 或执行者、服务商、模型、权限、强度，各自点开选择。模型和推理强度来自 `conversations.chatCatalog`，能选的权限模式和默认模式用 protocol 的 `startModes`、`defaultStartMode`，和电脑上的新会话一样；没选的模型和推理强度不传，由 Agent 用自己的默认。项目可以选多个，先选的是主项目（Agent 的工作目录），其他作为附加目录。开 worktree 时 core 给每个项目各建一个，所以选中的都是 Git 仓库才提供。任务多一个标题，Agent 同时提供规划和其他模式时还有「先规划 / 直接执行」：先规划不传权限模式（开始时按规划），直接执行把选中的模式存进任务的 `launch.permissionMode`。
 - 「停下」按钮对应 `interrupt`，只结束本轮。
-- Android 会话里，正在执行的回合支持插话时，输入框和排队消息上有「立刻插入」。普通发送仍会排到回合结束。
+- 聊天页输入框空着、没在输入时是一行胶囊（＋、选项、输入框、发送），Agent 工作中时发送换成停止；点进去或有内容时展开成框，下面一排是当前的模型、权限、强度（点开是选项面板）和发送，还没有这些可显示时（例如从没开始、只能移交的会话）是一个「选项」小标签。选项面板只从输入框打开，导航栏右上角不再有入口（`optionsEntry`，`src/composer-state.ts`）。正在执行的回合支持插话时，输入框和排队消息上有「立刻插入」，普通发送仍会排到回合结束；排队的消息收在输入框上沿的一张窄卡片里。确认和提问卡浮在输入框上方，有几条待处理时标出第几条。
 - 手机新建任务同样只能用最近项目，也不能带 `squadId`（小队连同它用的 Agent 配置都在电脑上设）。开始任务和电脑上从任务详情点开始一样：用任务保存的权限模式，没有就是规划，依赖的任务还没验收时也是规划（`mobile/src/task-start.ts`）；按钮文字也一样（开始规划、开始分析、直接执行）。开始后直接打开任务的会话，规划结果作为确认请求出现在那里。手动改状态只有到完成这一种（`manualMoves`），取消对应 `tasks.cancel`，重新打开、重做、删除留在电脑上。
+- 任务标签按状态分组：待验收、进行中、待开始（先露 5 个），完成和已放弃收成一行「N 个已完成」，点开就地展开；顶部的项目小标签按任务的主项目筛选。分组、项目和每种状态给哪些操作在 `src/task-board.ts`，是否允许仍问 protocol 的 `checkStart`、`checkMove`、`checkChatResume`、`checkCancel`。待验收的卡片上直接「接受」（`tasks.move` 到完成）或「打回」，进行中的一行显示它会话正在做的事和执行者头像。
+- 任务详情：标题下一排只读小标签（状态、执行者、项目、权限、模型），会话一行带它的状态，说明按 Markdown 显示。底部固定一到两个主操作：待开始是开始按钮（不能开始而有规划会话时是打开会话），进行中是打开会话，待验收是打回和接受，完成或已放弃是打开会话；标记完成和取消任务在右上角「…」里。只读手机没有底部操作。打回写一句话，像在任务会话里发消息一样经 `submitDraft` 发出（已结束的任务会话先 `tasks.resumeChat`），然后打开会话；句子从会话现有草稿开始，发出时替换它。
 - 已有任务会话由 `tasks.resumeChat` 按任务状态和依赖恢复，再发消息。Android 连接不支持恢复的 core 时会保留草稿并提示从电脑任务页继续。任务回合的 `retryTurn` 也经过相同的任务规则，手机需要等 core 声明 `task-turn-retry` 才能调用。
 - 手机不调 `system.hello`：网关替它做，握手后把服务端版本、能力列表、电脑的主目录和当前地址放进欢迎消息。
 
@@ -291,7 +294,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - 合并聊天条目用 `(stageId, itemId)`，`replaceStage` 时整段替换；这部分从桌面端 `chat-state.ts` 抽到了 `protocol/src/chat-merge.ts`，两端共用。
 - `send` 带 `ref`，重试时不会重复发。重连时提交的普通发送会先等当前电脑连上。插话只使用提交时的连接。其他写操作在断线中结果不明时不自动重发。
 - 图片和文件的上传都绑定在连接上。从系统选择器返回时若正在重连，会等同一台电脑连上再上传。聊天图片在重连后会重新加载，失败时也可点按重试。
-- 输入框的 ＋ 可以选照片或任意文件。文件经 `attachments.begin` / `append` / `commitFile` 存到电脑的 `~/.antumi/attachments/pasted/<会话>/uploads/`，发送时以文件引用随消息放进 Agent 的提示词；聊天和草稿里显示文件名与大小，不把电脑路径画成正文。
+- 输入框的 ＋ 可以选照片或任意文件。文件经 `attachments.begin` / `append` / `commitFile` 存到电脑的 `~/.antumi/attachments/pasted/<会话>/uploads/`，发送时以文件引用随消息放进 Agent 的提示词；聊天和草稿里显示文件名与大小，不把电脑路径画成正文。新建表的输入框也有同样的 ＋（`components/attachment-picker.tsx`，和聊天共用选取、上限和报错）：新会话可带图片和文件，新任务只带图片（`tasks.create` 的 `images`，不收文件）。图片选好就存到电脑；文件要放进会话自己的目录，会话建好之前没有这个目录，所以先留在手机上，点「开始」时建好会话、上传文件、再发第一条消息，上传失败就删掉刚建的会话（`conversations.delete`），中途退出不会留下会话（`src/new-attachments.ts`）。图片和聊天草稿里没发的图片一样，留给电脑上的附件清理。
 - 重连按 1、2、5、10、30 秒退避。回到前台立即重连，Android 已启动后台连接时也会在后台退避，并在默认网络变化后检查现有链路。手动断开与撤销都会暂停对应电脑的自动重连，手动断开的电脑可主动重连，撤销的电脑需要重新配对。
 
 ### Android 后台连接
@@ -318,21 +321,27 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - React Native 0.88 + Expo 58（和桌面端同为 React 19.3.0），复用 `packages/protocol` 的 schema、聊天合并和提醒规则。桌面端的界面组件依赖 DOM，手机界面另写。
 - Noise 是纯 JS，不需要原生模块；相机、安全存储、指纹、选图用 Expo 的模块。因为用了 `expo-build-properties` 等配置插件，要用 development build（`expo prebuild` / `expo run:android`），不能用 Expo Go。
 - Hermes 可能缺的 `crypto.getRandomValues` 和 `TextDecoder` 由 `src/polyfills.ts` 补上（UTF-8 解码器有对照测试）。Noise 的 nonce 计数用普通数字而不是 BigInt 的 `DataView` 方法，避免依赖 Hermes 对它们的支持。
-- 页面：电脑列表 → 扫码配对 → 会话列表（等你、在跑、最近）→ 聊天页（消息、折叠的工具调用和思考、请求卡片、图片、选项）；另有新建会话、任务看板（任务详情、新建任务）、设置。
-- Android 会话列表可切换「按状态／按项目」。项目视图沿用桌面侧栏的主项目归属（含导入 worktree 的原项目）、名称排序和置顶规则；同名目录显示完整路径，「无项目」放在末尾。组内可选最近活动、创建时间或标题排序，视图、排序和折叠状态按配对电脑保存在本机。
-- 两种会话列表视图均可按标题、项目名称和聊天正文搜索，正文命中显示片段。查询复用 `conversations.search`，结果只显示当前电脑列表可见的会话（含「等你」中的委派子会话，以及等待审批或回答的团队和群聊成员），配对只读权限也能使用。输入停止 200ms 后查询正文，过期回复按查询及连接丢弃；搜索时临时展开项目，清空后保留原视图、排序和折叠状态。
+- 页面：选中一台电脑后，栈底是主页，底部四个标签：会话（等你、工作中、最近）、任务（看板）、智能体、我的（电脑、额度、通知、安全、当前电脑、关于；设置的分组在 `components/settings-groups.tsx`，没选电脑时的设置页也用它们）。聊天、任务详情、新建会话和任务、扫码配对等从主页推入。还没配对或没选中电脑时，栈里只有电脑列表（配对入口），选中后主页换掉它，不留在下面。
+- 导航：`navigation.ts` 的 `push`/`pop`/`reset` 不变，`conversations` 路由就是主页；`tasks`、`agents` 和电脑的 `settings` 选中主页上对应的标签（`home-tabs.ts` 的 `tabOf`），不再推一个页面，只有没选电脑时的 `settings`（`app`）还是单独页面。标签首次打开时挂载、之后一直挂着，只在显示时才做的事按 `useTabShown`（栈顶是主页、选中该标签、App 未锁）判断。Android 返回键在其他标签上先回到会话，在会话上退出 App。
+- 主页页头左上角是当前电脑和连接状态，点开是电脑列表弹层，就地切换电脑或配对新电脑；断开和取消配对在「我的」的当前电脑一组。会话标签的角标是等你的会话数，任务标签的是待验收的任务数。在任务、智能体、我的三个标签上，有会话等你时底部浮出「N 件事等你」，点开逐条显示，普通确认可直接允许或拒绝，提问点「回答」进会话；会话标签上等你一节滑出屏幕（或被筛选挡住）后才浮出。它和会话列表的等你一节共用 `waiting-items.ts` 的判断。
+- 会话列表按「等你、工作中、最近」分节，工作中只露三条，其余收在「还有 N 条」里。每行三行字：状态图形和标题、时间（工作中有本轮开始时间时是计时）；状态词（等你确认、在问你、工作中、已完成、失败）和预览；Agent 与项目。已完成和失败按 core 本次运行看到的回合结果（`lastTurn`）判断，之前的会话显示为空闲。普通确认在行下直接允许或拒绝，提问给「回答」。状态判断在 `conversation-rows.ts`，行在 `components/conversation-row.tsx`、图形在 `components/status-glyph.tsx`。会话数据里没有已读状态，所以没有「未读」筛选。
+- 列表顶部可按项目筛选（沿用桌面侧栏的主项目归属，含导入 worktree 的原项目），筛选只在本次打开时有效。页头的搜索按标题、项目名称和聊天正文搜索，正文命中显示片段。查询复用 `conversations.search`，结果只显示当前电脑列表可见的会话（含「等你」中的委派子会话，以及等待审批或回答的团队和群聊成员），配对只读权限也能使用。输入停止 200ms 后查询正文，过期回复按查询及连接丢弃。
 - Android 会话列表默认隐藏没有待处理请求的团队成员、群聊成员以及锁定的聊天平台会话（智能体「放开」的聊天平台会话与桌面端一致，正常列出）。团队或群聊成员等待审批或回答时，会保留在「等你」中；当 core 声明 `waiting-members` 时，重连和刷新快照通过 `conversations.list` 的 `includeWaitingMembers` 一并拉回这些待处理成员，处理完成后自动退回隐藏。
-- Android 会话列表按定时任务归拢历次运行。点任务可查看按时间排列的状态、结果和对应会话，续跑模式可直接打开专用会话。支持该能力的电脑提供只读的定时任务摘要及分批运行记录，旧电脑的运行会话仍在会话列表中。电脑声明 `mobile-routine-run` 时，可操作的手机还能「立即运行一次」（`routines.runNow`），和电脑上一样：暂停的规则也能手动启动，上一轮还在运行或等你处理时由 core 拒绝并提示；请求未返回时按钮不会重复发送。以智能体身份、发进常驻会话的规则，智能体还没有常驻会话时这一次运行会新开一条，和电脑上按时触发一样。
-- 委派进度：电脑声明 `mobile-agent-calls` 时，Android 主会话右上角可打开「委派」，列表显示成员名称、任务摘要及状态，点成员直接进入已启动的子会话查看实时输出和工具执行，「详情」面板可阅读完整任务和结果。名单先订阅更新再读快照，重连后重新读取。只读手机也能查看，确认和答复仍要求可操作权限。
+- Android 会话列表按定时任务归拢历次运行，定时任务列在「智能体」标签的「定时任务」一组。点任务可查看按时间排列的状态、结果和对应会话，续跑模式可直接打开专用会话。支持该能力的电脑提供只读的定时任务摘要及分批运行记录，旧电脑的运行会话仍在会话列表中。电脑声明 `mobile-routine-run` 时，可操作的手机还能「立即运行一次」（`routines.runNow`），和电脑上一样：暂停的规则也能手动启动，上一轮还在运行或等你处理时由 core 拒绝并提示；请求未返回时按钮不会重复发送。以智能体身份、发进常驻会话的规则，智能体还没有常驻会话时这一次运行会新开一条，和电脑上按时触发一样。
+- 委派进度：电脑声明 `mobile-agent-calls` 且会话派出过成员时，Android 主会话右上角可打开「委派」，列表显示成员名称、任务摘要及状态，点成员直接进入已启动的子会话查看实时输出和工具执行，「详情」面板可阅读完整任务和结果。名单先订阅更新再读快照，重连后重新读取。只读手机也能查看，确认和答复仍要求可操作权限。
 - 委派出去的子会话：会话列表连同它们一起拉（`includeDelegates`），但只在它等你确认或回答时列进「等你」，卡片上写由哪个会话委派。发起委派的会话的聊天页在输入框上方就地回答它们（`components/handed-out.tsx`）：等你的第一个成员或派出的任务（电脑声明 `agent-mobile` 时，按 `taskCalls.list` 找到任务的会话）直接显示它自己会话里的确认卡或问答卡，答案经 `conversations.respond` 发给那条会话；另外几个各一行，点一下换到它；「打开会话」才进子会话。子会话这时被临时 `watchChat`，离开就取消。子会话由发起方驱动，和电脑上一样不显示输入框和选项，只给一个回到发起方的链接。
 - 派出的活回到发起方（`agent-mobile`）：成员或任务问发起方的问题（`agent-question:` 消息）显示成一行「收到委派成员的提问」，展开是谁问了什么；还没人答的那个可以替发起方回答（选项或自己写，`agentCalls.reply`，core 只认用户身份）。交回的结果和电脑上一样是一行「收到委派结果」，任务的结果写「待验收」。任务到了待验收，输入框上方出现验收卡片：「接受」就是把任务移到完成（`tasks.move`，按任务自己的规则），「打回」写一句话发给任务的会话（`taskCalls.message`，`by: 'user'`）。规则和电脑共用 protocol 的 `taskCallsWaitingOnUser`、`taskCallsToReview`、`deliveredQuestions`，手机这一层在 `src/handed-out.ts`。
-- 智能体（`agent-mobile`）：会话列表右上角的机器人图标打开「智能体」，列出电脑上自己用的智能体（不含归档的和只接聊天平台的），点进去是它的常驻会话和「工作」。常驻会话在手机会话列表里就直接打开；没有就提示到电脑上的智能体页打开，手机不新建（core 对手机连接的 `openHome` 只返回已有的）。「工作」和电脑上智能体页的「工作」「定时任务」一样分组（任务、聊天平台上的对话、进行中的委派、定时任务最近的运行、已完成的任务），只读，点一行打开对应的任务或会话，任务有变化时重新读。权限、工作方式、巡视、记忆和新建智能体会话都只在电脑上。这样只和常驻会话说话就能把一件代码活从提出到验收办完：派出的任务要确认的、问的、交回待验收的，都在常驻会话里处理。
-- 额度：连上后读一次 `usage.list`（四种窗口都要），之后跟 `usage.changed` 更新；电脑没给手机这个权限时就不显示。会话列表在「已连接」下给每个 Agent 一个标签（最紧的窗口，判断用 protocol 的 `quotaVerdict`），点开是各窗口的明细；电脑列表下面是当前电脑的明细卡片；新会话页在选中的 Agent（按所选模型）用满时提示何时重置。没登录、还没读到的 Agent 不显示。文字在 `src/quota-text.ts`。
-- 聊天页照电脑上的样子显示消息流：工具调用用电脑上的名字（命令、编辑、MCP 服务 · 工具、Antumi 自己的工具），连续的几次调用合成一行（「读取 3 个文件，运行 2 个命令」），改了文件的调用显示 +/− 和 diff，子 Agent 显示类型、用量、指令和结果，命令显示非零退出码和后台状态；用户消息里的引用显示成卡片，移交和切换分支的附注去掉；上下文压缩显示成分隔线，可重试的通知带重试按钮，额度用完说明何时恢复，每个回合结束显示用时和 tokens。这些判断和电脑共用 protocol 里的 `tool-calls.ts`、`chat-quotes.ts`、`delegation-delivery.ts`，文字在手机端自己的 `tool-labels.ts`、`chat-text.ts`。
+- 智能体（`agent-mobile`）：「智能体」标签列出电脑上自己用的智能体（不含归档的和只接聊天平台的），头像外圈和第二行说它在做什么：从手机已有的会话里找以它身份运行的（会话带的 `profile`），等你的显示要确认什么或几处在等你，工作中显示正在做的事，否则空闲；手机上没有它的会话时显示它的描述，不为每个智能体单独请求（`src/agent-activity.ts`）。下面是定时任务，以及「直接用 Agent」：电脑上可用的 Agent 各一块，点开新建表并选好这个 Agent（`new` 路由的 `agent`）。点智能体进它的主页：头像、描述、Agent 种类、模型和权限，「发消息」进常驻会话，下面是「工作」。常驻会话在手机会话列表里就直接打开；不在或还没有就问电脑要（`openHome`），电脑没有时新建一条再打开。只能查看的手机没有这个按钮。「工作」和电脑上智能体页的「工作」「定时任务」一样分组（任务、聊天平台上的对话、进行中的委派、定时任务最近的运行、已完成的任务），等你的和在跑的先合进最前面的「手上的事」，最近完成先露 3 个，只读，点一行打开对应的任务或会话，任务有变化时重新读。再下面是以它身份运行的定时任务（`mobile.routines` 的摘要带 `profileId`，旧版电脑不带，就不列）。智能体的头像和电脑上一样：用户在电脑上换过的（档案的 `avatar`），没换过就按它的 id 算出同一张；手机不认识的形象或颜色回落到算出的那张。以智能体身份运行的会话、任务、委派成员在列表里也显示它的头像，直接调用的 Agent 仍显示品牌标志。图形数据抄自 protocol 的 `agent-mascots.ts`（桌面端用的就是它）（`src/components/agent-mascots.ts`，测试逐个比对两边画出的 SVG），用 react-native-svg 的 `SvgXml` 画。权限、工作方式、巡视、记忆和新建智能体会话都只在电脑上。这样只和常驻会话说话就能把一件代码活从提出到验收办完：派出的任务要确认的、问的、交回待验收的，都在常驻会话里处理。
+- 额度：连上后读一次 `usage.list`（四种窗口都要），之后跟 `usage.changed` 更新；电脑没给手机这个权限时就不显示。「我的」标签里每个 Agent 账号或服务商一行，显示最紧的窗口、用量条和重置时间（`quotaRows`），点开是明细卡片；通知点开后也显示对应 Agent 的明细；新会话页在选中的 Agent（按所选模型）用满时提示何时重置。没登录、还没读到的 Agent 不显示。文字在 `src/quota-text.ts`。
+- 聊天页照电脑上的样子显示消息流，工具调用各占一行短句：工具调用用电脑上的名字（命令、编辑、MCP 服务 · 工具、Antumi 自己的工具），连续的几次调用合成一行（「读取 3 个文件，运行 2 个命令」），改了文件的调用显示 +/− 和 diff，子 Agent 显示类型、用量、指令和结果，命令显示非零退出码和后台状态；用户消息里的引用显示成卡片（电脑上引用回复的写法），正文里以 `>` 开头的 Markdown 引用行画成引用（`src/message-quotes.ts`，只认行首的 `>`，代码块里的不算；其余仍是纯文字，不是 Markdown 渲染），移交和切换分支的附注去掉；上下文压缩显示成分隔线，可重试的通知带重试按钮，额度用完说明何时恢复，每个回合结束显示用时和 tokens。这些判断和电脑共用 protocol 里的 `tool-calls.ts`、`chat-quotes.ts`、`delegation-delivery.ts`，文字在手机端自己的 `tool-labels.ts`、`chat-text.ts`。
+- 输入框正上方一行小标签，各自有内容时才出现，都没有时这一行不占位置；有确认或问答卡时夹在卡片和输入框之间，排队消息仍贴着输入框。键盘弹起、卡片折成一行时这一行也收起。标签不换行，超长的文字截断加省略号（`components/composer-chips.tsx`）。
+  - 「待办 N」：会话有待办时出现（电脑声明 `mobile-todos`）。待办是回合结束后留下的事，按归谁分：N 只数没做完、归用户的项（「需要你」）；归用户的都做完、只剩 Agent 可做的项时写「待办 · Agent 可做 M」，不显示数字，免得像是在等用户；全勾完写「都做完了」。点开是待办面板，「未完成」「已完成」两边切换。未完成一边分两节，先「需要你」再「Agent 可做」，各自有项时才出现；节里按组列出，组的标题和备注是小标题，项上不再标归谁。同一组可能两节都有，所以未完成一边没有整组的勾；已完成一边照旧按组列出，整组都勾完的组才有整组改回的勾。可操作的手机能勾掉或改回一项（Agent 可做的项勾掉表示做完或不用做了）或改回整组（`todos.check`），勾下去立刻显示，再跟随电脑的回复，被拒绝时退回并提示原因；只能查看的手机只看不能勾。「Agent 可做」的项在可操作、且这个会话有输入框的手机上有「交给 Agent」：关掉面板，把这一项作为 Markdown 引用（`> `）连同「请处理这一项待办，做完后在待办里把它勾掉。」放进输入框（手机的输入框只有文字，放不下电脑上的引用卡片，发出后聊天里画成引用），由用户发送，和电脑上一样不自动发；输入框里已有草稿时接在后面另起一段。增删改留在电脑上。打开聊天时读一次（`todos.list`），之后跟 `todos.changed` 更新；读不到时不显示，也不报错。逻辑在 `src/conversation-todos.ts`。
+  - 「3/7 · 当前步骤」：Agent 本轮自己列的步骤（叫「步骤」，不是待办：只表示进度、只读、随时被 Agent 替换，回合结束就不再显示）还有没做完的、回合还在跑时出现，点开是标题为「步骤」的完整清单；聊天流里的清单卡片标题也是「步骤」（`src/agent-checklist.ts`）。
+  - 「后台 N」：Agent 有留在后台运行的命令或派出的子 Agent 时出现，所有手机都能看。点开列出每一项：Agent 说的用途、命令（去掉环境变量和输出重定向）或「子 Agent」、已运行多久。电脑声明 `mobile-background` 且手机可操作时，电脑标了可停的那项有「停止」（`conversations.stopBackground`），点了显示「正在停止…」，直到那项在聊天里报告停下、从列表消失；没送到电脑时按钮恢复，可以再点。一次停一项，不结束 Agent 进程。逻辑在 `src/background-work.ts`。
 - 最近打开的 5 个会话（各最近 100 条）缓存在 App 沙盒，离线时可以翻看；取消配对或被撤销时清掉。
 - 聊天里的图片（含 `show_preview` 的预览图）点开看大图时，右上角可以存到手机相册（`src/photo-saving.ts`，经 expo-media-library 写进 MediaStore 的 Pictures）。Android 10 及以上不用权限；更早的系统和 iOS 第一次保存时请求只写权限。不申请读相册的权限：prebuild 会自动套用它的配置插件，加上 `READ_MEDIA_*`，这几项和库自带的 `READ_MEDIA_VISUAL_USER_SELECTED` 都在 app.json 的 `blockedPermissions` 里屏蔽。
 - 聊天页没发出的文字、已上传的图片和文件按会话留在内存里，离开再回来还在；App 被系统结束、换一台电脑、取消配对时清掉。图片和文件在电脑上已经存好，草稿只记它们的 ID 或路径。
-- 外观是手机自己的一套，不跟 `DESIGN.md`：令牌（颜色、圆角、间距、字号，分浅色和深色）都在 `src/theme.ts`，基础组件（`Screen`、`ListGroup`、`ListRow`、`Button`、`IconButton`、`AgentAvatar`）在 `src/components/ui.tsx`，新页面从这里取。做法参照 t3code、orca 等项目的手机端：大标题、圆角分组列表、右侧气泡的用户消息、工具调用压成一行、等确认的请求固定在输入框上方。
+- 外观是手机自己的一套，不跟 `DESIGN.md`：令牌（颜色、圆角、间距、字号、栏高，分浅色和深色）都在 `src/theme.ts`。配色和桌面端、鸿蒙端是同一套五种（赤陶、靛蓝、极夜、宣纸、猫爪，默认赤陶），每种有完整的浅色和深色：底色、边框、文字、强调色和状态色取自它们（鸿蒙的 `palettes.ts`），手机多出的令牌（输入框底、按下、toast 等）按赤陶里与相邻色的关系推出来。选中的标签、选中的筛选和分段、主按钮、勾、开关和发送、链接都用当前配色的强调色；状态色、项目色和 Agent 标志不随配色变，toast 用文字色。十套令牌在模块加载时一次建好，`useTheme()` 按（配色，深浅）返回同一个对象。用户在「我的 → 外观」选配色和主题（跟随系统、浅色、深色），存在手机的 `Settings` 里（`palette`、`appearance`，不认识的值当没设）；深浅用 `Appearance.setColorScheme` 全局生效，导航、弹层和状态栏都跟着变，启动时在第一屏画出来之前就设好。基础组件（`Screen`、`ListGroup`、`ListRow`、`SectionLabel`、`Button`、`IconButton`、`Chip`、`AgentAvatar`）在 `src/components/ui.tsx`，弹层在 `sheet.tsx`，标签页的页头在 `tab-screen.tsx`，底栏在 `tab-bar.tsx`，等你卡片和浮条在 `waiting.tsx`，电脑列表和弹层在 `computers.tsx`，新页面从这里取。
 - 图标用 `lucide-react-native`，Agent 的标志从桌面端的图标转成 `src/components/agent-mark.tsx`；Markdown 用 `marked` 分词后画成原生文字（`src/components/markdown.tsx`），不用 WebView。
 - 键盘：Android 15 起应用全屏绘制，系统不再为键盘缩小窗口，React Native 自带的 `KeyboardAvoidingView` 算不准。所以用 `react-native-keyboard-controller`：表单页用 `KeyboardAwareScrollView`，聊天页用它的 `KeyboardAvoidingView`。
 - 界面文字有中文和英文，按手机语言选择。
@@ -341,25 +350,54 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 
 - **Android**：`app.json` 里用 `expo-build-properties` 打开了 `usesCleartextTraffic`，允许明文 `ws://`（内容已在应用层加密）；它作用于整个 App，而不只是局域网地址。较新的系统版本对访问局域网增加了运行时权限，要按目标 SDK 的官方说明核实。
 - **iOS**：`app.json` 写好了本地网络、相机、面容的用途说明，ATS 用 `NSAllowsArbitraryLoads` 放开明文 `ws://`（同 Android，作用于整个 App；局域网之外还有 Tailscale 的 `*.ts.net` 和自建中转的域名，`NSAllowsLocalNetworking` 不够）。本地网络要用户允许，拒绝后连不上局域网地址，所以配对失败和电脑离线时多一行提示和「打开系统设置」。进入后台后连接能维持多久由系统决定，回到前台先用只读 RPC 探一次链路，不通就重连。
+- **iOS 的界面细节**：Info.plist 的 `CFBundleLocalizations` 列出英文和简体中文，否则系统把 App 的语言定成英文，中文系统上也显示英文。iOS 27 SDK 不再支持整个 App 统一设状态栏，状态栏颜色由原生栈的每个页面按 App 的深浅主题设（`native-navigation.tsx`），Android 仍用 expo-status-bar。等宽字体在 iOS 上是 Menlo（`monospace` 只有 Android 认）。iOS 没有返回键收键盘，聊天、新建、任务页和请求卡片在 iOS 上拖动内容就收起键盘（`DRAG_DISMISSES_KEYBOARD`）。
+- **在 Mac 上构建 iOS 模拟器包**（Xcode 27.2、CocoaPods 1.17 实测）：`pnpm prebuild:ios`，再 `xcodebuild -workspace ios/Antumi.xcworkspace -scheme Antumi -configuration Debug -sdk iphonesimulator -destination 'id=<UDID>' -derivedDataPath ios/build/dd build`，`xcrun simctl install`/`launch`，Metro 用 `npx expo start --port 8081`。`pod install` 会从 repo.reactnative.dev 下载 React Native 和 Hermes 的预编译包（各约 25–100 MB，debug 和 release 各一份），网络慢时可以先下好，用 `RCT_TESTONLY_RNCORE_TARBALL_PATH`、`HERMES_ENGINE_TARBALL_PATH`、`RCT_USE_LOCAL_RN_DEP` 指向本地文件再跑 prebuild，之后的 `--clean` 也不用重下。
 - 真机验证清单：拒绝和恢复本地网络授权、Wi‑Fi 与蜂窝切换、和其他 VPN 同时开着、电脑换 IP、电脑休眠唤醒。
 
 ## 鸿蒙原生版
 
 `packages/harmony` 是 HarmonyOS NEXT 上的原生 App（ArkTS，stage 模型，API 26）。纯血鸿蒙不能装 APK（要经卓易通这类兼容层），所以另写了一个。它连同一个网关、走同一套配对和授权，电脑上把它当成又一部手机。
 
-- **功能**：配对（扫码或粘贴配对链接）、会话列表、聊天、回答请求、发文字和图片、新建会话和移交、任务看板、额度、多台电脑、App 锁和离线缓存；另有和桌面端一样的配色、深浅色、自定义背景、Markdown 主题和回复翻译。界面照 Android 版的组件和桌面端的 `DESIGN.md` 画，颜色取所选配色。
+- **功能**：配对（扫码或粘贴配对链接）、会话列表（项目筛选、搜索、归档和删除）、聊天、回答请求、发文字、图片和文件、新建会话（可附图片和文件）和任务（可附图片）、移交、任务看板和任务页（开始、打回、接受）、委派和派出的活、智能体和定时任务、额度、多台电脑、App 锁和离线缓存；另有和桌面端一样的配色、深浅色、自定义背景、Markdown 主题和回复翻译。界面照 Android 版改版后的布局和样式重写（两边不共用代码），颜色取所选配色。
+- **页面和样式**：有电脑时主页是底部四个标签：会话、任务、智能体、我的。会话标签的角标是等你的会话数，任务标签的是待验收数；标签首次打开时建好、之后只隐藏不销毁，滚动位置和展开状态都在。标签放在 Navigation 的主页内容里，所以聊天、任务详情、新建、配对等页面照旧从任一标签推入，宽屏和平板上（`NavigationMode.Auto`）推入的页面在右边，左栏是标签和底栏（左栏宽 320vp）。标题栏仍用 Navigation 自己的（安全区和毛玻璃不变）：左边是当前电脑和连接圆点，点开是电脑弹层（切换、配对新电脑），右边是当前标签的操作（会话：搜索、新会话；任务：新建任务）；四个标签都可下拉刷新（系统的 `Refresh`，只在连着电脑时），和 Android 一样重读会话、任务、额度、定时任务和智能体；大标题和右侧的「N 件等你」「N 个待验收」随内容滚动。会话标签分「等你、工作中、最近」三组卡片，每行三行字（状态图形、标题、时间或本轮计时；状态词和预览；Agent 与项目），普通确认在行下直接允许或拒绝，但只在整条命令放得下时，放不下给「查看」进会话；任务标签按待验收、进行中、待开始（先露 5 个）排，已完成和已放弃收进单独一张卡片里的一行；智能体标签见下面「智能体和定时任务」；我的标签依次是电脑、额度（原来在会话列表顶上）、外观（配色、深浅）、背景、Markdown 主题（含我的主题）、翻译、安全、当前电脑、关于。在任务和我的标签上、或会话标签的等你一组滑出屏幕后，底栏上方浮出「N 件事等你」，点开逐条处理。没有电脑时仍是配对引导页，没有标签。分组和状态判断是纯函数（`model/conversation-rows.ts`、`model/task-board.ts`、`model/home-tabs.ts`、`model/agents.ts`、`model/agent-work.ts`、`model/routines.ts`），有 Node 测试。令牌（字号、圆角、间距、栏高和 primary、selected、inverse、press 等角色）在 `common/Theme.ets` 和 `model/palettes.ts`，取值与 Android 的 `theme.ts` 一致；共用组件在 `common/`：`Ui.ets`（按钮、标签、分段、toast）、`ListGroup.ets`（分组卡片和行）、`StatusGlyph.ets`、`Sheet.ets`（系统弹层，底色用页面色）、`TabBar.ets`、`TabPage.ets`、`ComputerList.ets`、`ConversationRow.ets`、`NeedsYou.ets`；设置按分组拆在 `settings/`，标签页在 `tabs/`。聊天页见下一条，新建页、任务页和移交页见「新建和任务」一条。
+- **会话列表**：照 Android 改版后的会话列表（见上面「手机 App」里会话列表的几段）另写，规则各在一个纯函数文件里，和 Android 同一份测试。
+  - 列出哪些（`model/listed-conversations.ts`）：不列小助手、归档的、锁定的聊天平台会话（智能体「放开」的照常列出）和已完成或已放弃任务的会话；委派、团队和群聊成员只在等你确认或回答时列出，处理完就退回隐藏。电脑声明 `waiting-members` 时，刷新和重连的快照用 `conversations.list` 的 `includeWaitingMembers` 一并拉回等你的团队和群聊成员。团队和群聊成员在行里和等你弹层的卡片里写「团队成员 · …」「群聊成员 · …」（`waitingContext`）。电脑提供定时任务（`mobile-routines`）时，定时任务每次运行的会话不进主列表，从定时任务页打开，等你的除外；旧电脑上照旧列出。聊天页开着的会话不在新快照里时（成员处理完了），手机留着它并用 `conversations.get` 重读，页面不变空。
+  - 以智能体身份运行的会话（会话的 `profile`，手机已读到这个智能体时）在行的第三行和等你卡片上显示它的头像，否则是 Agent 的品牌标志；聊天页标题和 Android 一样不显示。
+  - 大标题下是「全部」和「项目」两个小标签（有可选项目时才出现）：「项目」打开按文件夹名列出的项目弹层，两个项目同名时名字下写路径；选中后小标签显示文件夹名和清除按钮，三组都只显示这个项目的会话。会话归在电脑列出它的仓库下（`projectGroupPath`），没有时用它任务的项目，再没有用它的第一个项目（`model/conversation-projects.ts`）。筛选在 App 开着时一直有效，切换电脑时清掉。
+  - 页头的搜索按钮打开搜索框：边输入边按标题和项目名筛选，停 200ms 后用 `conversations.search` 查聊天正文，正文命中的会话在标题下显示去掉 Markdown 记号的片段（`model/search-snippet.ts`）；结果只在列表可见的会话里，过期的回复按查询和连接丢弃，只能查看的手机也能搜。搜索时定时任务的运行会话也能搜到。关掉搜索框恢复列表。等你一组因筛选或搜索少于实际等你的数量时，底部的等你条也浮出来。
+  - 归档和删除（可操作、电脑声明 `mobile-conversation-actions`，规则在 `model/conversation-actions.ts`）：长按自己的会话（任务会话、委派、团队、群聊成员和小助手没有）打开弹层，「归档会话」要等本轮结束（不可用时下面写原因），归档后底部出现「撤销」五秒；「删除会话」先确认。Android 的左滑没有做：列表是分组的 `Column` 而不是 `List`，系统的滑动操作只在 `List` 里，自己做的横向拖动在纵向滚动的页面里没法不看真机就调好。
+  - 会话标签的角标、标题右侧的「N 件等你」、等你条和 App 图标上的数，都是列表第一段（列出的、等你的）的条数。
+- **聊天页**：照 Android 改版后的聊天页（见上面「手机 App」里聊天页和输入框上方小标签几段）另写一份。标题栏是会话标题，下一行「Agent · 项目 · 上下文 xx%」，放不下时先截短项目，上下文占用总是完整显示，占到六成变琥珀色、八成五变红色（没有窗口大小时只写 tokens）；导航栏上没有选项按钮。你发的消息里，开头引用的回复片段（电脑上引用回复的写法）画成卡片，正文里 `>` 开头的行画成引用（`model/message-quotes.ts`，代码块里的不算）。回合结束那行只写用时和 tokens。
+  - 确认卡和提问卡浮在输入框上方，正文超过屏幕高度的五分之二就在卡里滚动，按钮固定在下面。确认命令时，完整命令取自这次确认对应的工具调用（确认项的 `toolItemId`；旧版 core 不带时用确认的标题），先显示四行，没显示完写「共 N 行，没显示完」，点「展开」在限高（屏幕的五分之一）里滚动；行数用 `MeasureUtils.measureTextSize` 按实际宽度量。风险说明在「拒绝」「允许一次」正上方，不随正文滚动。
+  - 没人能允许没看全的命令：键盘弹起时，卡片正文放不下就收成一行（确认卡少显示一点就收，提问卡低于最小高度才收；收起后直到键盘收起或点那一行才展开，点那一行会收起键盘；在卡片自己的输入框里打字时不收），规则在 `model/dock-fold.ts`，和 Android 同一份测试。量的是卡片正文 `Scroll` 的布局高度和里面内容的高度（各自的 `onAreaChange`）：整个底部区域最高到标题栏下沿，卡片和正文可以被压缩（`flexShrink`），所以无论是键盘、长草稿还是大字号占了地方，正文都会变矮。键盘高度和窗口高度由 `platform/Keyboard.ets` 从主窗口的 `keyboardHeightChange`、`windowSizeChange` 读出，存在 AppStorage；页面本身随键盘缩小（`KeyboardAvoidMode.RESIZE`），量不出键盘占了多少。
+  - 输入框正上方一行小标签，各自有内容时才出现，键盘弹起后窗口剩下不到 420vp 时整行收起：「待办 N」（只数没做完、归用户的；只剩 Agent 可做的写「待办 · Agent 可做 M」；全勾完写「待办 都做完了」）、「后台 N」（面板里每项可停，和以前一样）、「3/7 · 当前步骤」（Agent 本轮自己列的步骤，标签、面板标题、聊天里的卡片标题和工具行都叫「步骤」，不叫待办）。待办面板分「未完成」「已完成」，未完成一边先「需要你」再「Agent 可做」，组的标题和备注是小标题，项上不标归谁，也没有整组的勾；勾下去立刻显示，再跟随电脑的回复。「Agent 可做」的项有「交给 Agent」：关掉面板，把这一项作为 Markdown 引用连同「请处理这一项待办，做完后在待办里把它勾掉。」接在草稿后面放进输入框，由用户发送。只能查看的手机只看不能勾，也不能交出。规则在 `model/todos.ts`。
+  - 输入框空着时是一条胶囊（＋、选项按钮、提示文字、发送或停止），获得焦点或有草稿时变成框：文字在上，长了在限高里滚动，下面一行是 ＋、模型 / 权限 / 强度小标签（显示下一条消息会用的：Agent 还没在跑时是为下次启动选好的；每个标签最宽占输入框的 42%，超长截断）、立刻插入和发送。文字框在两种形状里是同一个节点，变形时不丢焦点（`model/composer-state.ts`）。拖动消息列表收起键盘。
+  - 选项面板只从输入框打开（胶囊上的选项按钮、框里的小标签）：先是移交入口，再是「服务商」，然后权限模式、模型、推理强度各一组列表。点下去立刻显示，等电脑回报了新值就以电脑为准，被拒绝时退回；电脑会拒绝的项变灰，上面一行说原因（任务或团队决定，或回合结束后才能改）；团队成员在电脑声明 `squad-member-mode-switch` 时可以换权限模式（只给团队能用的几种），帮手不提供规划模式；保存中在面板标题旁写「正在更新…」，列表不动。没有带密钥、能跑这个 Agent 的服务商，会话又用本机配置时不显示「服务商」。规则在 `model/conversation-options.ts`。
+  - 代码：聊天页的各部分在 `chat/`（`ChatTitle`、`UserMessage`、`RequestCards`、`CommandBlock`、`ComposerChips`、`TodoSheet`、`BackgroundSheet`、`Steps`、`QueuedMessages`、`Composer`、`OptionsSheet`、派出的活的 `HandedOut`），`pages/Chat.ets` 只管消息流、草稿和各部分之间的连接。翻译、@ 和 /、立刻插入和排队、插话、停止、继续、重试、加载更早的消息、收发图片照旧。
+- **新建和任务**：照 Android 改版后的新建页、任务页、任务看板和移交页另写。
+  - 新建会话和新建任务是同一页（`pages/New.ets`），标题栏里「会话 | 任务」切换；会话标签的新会话、任务标签的新建任务各自打开对应一边，「直接用 Agent」打开会话一边并选好那个 Agent。切换时写的字（会话的首条消息就是任务的详情）和图片都留着，任务另有一行标题。文字框下面是会换行的小标签，各自打开弹层：项目（先选的是主项目，多选时「+N」总显示）、新 worktree（会话，所选项目都是 Git 仓库时）、Agent（只显示标志和名字；任务写「执行者」）、服务商（有可选的服务商时，规则同聊天页）、模型、权限、强度。Agent 同时有规划和别的模式时，任务多一个「先规划 / 直接执行」，选直接执行才显示权限（不含规划）；先规划不带权限模式，和以前一样。各模式的说明在权限弹层里；默认模式用不了，或选的是全部放行时，说明写在小标签下面。新会话按电脑设置的默认权限模式开始：电脑声明 `default-permission-mode` 时，读到之前「开始」不可点，写「正在同步默认权限模式…」，之后跟随 `mobile.chatDefaultsChanged`。＋ 添加图片（选好就上传，可移除，最多 10 张），会话随首条消息发出，任务带上图片的文件名；会话一边还能添加文件，见「文件」一条。@ 和 / 只在会话一边。「开始」「创建任务」固定在底部，页面随键盘缩小，按钮总在键盘上方。只能查看的手机没有 ＋，按钮不可点。规则在 `model/start.ts`（`resolveStartMode`、`modeNote`，和 Android 的 `start-permission.ts` 同一份测试）、`model/task-start.ts`、`model/new-attachments.ts`；模式说明取自 protocol 的 Agent 描述（`mode_desc_*`，测试逐条对照）。
+  - 任务页（`pages/TaskDetail.ets`）：完整标题；一排标签：状态（饼图）、执行者（以智能体身份运行时是它的头像和名字）、项目、权限、模型（按 Agent 目录里的名字，读不到时写模型 id）；开始不了的原因；「会话」「分析会话」两行，带会话当前状态；说明。底部固定一到两个按钮，按状态给出：待开始「开始规划」「直接执行」或「开始分析」（开始不了但已有规划会话时「打开会话」），进行中「打开会话」，待验收「打回」「接受」，已结束「打开会话」。「打回」在底栏里展开输入框，写一句话发到任务的会话（和在会话里发消息一样，待验收的任务先续上），然后进入会话。「标记完成」「取消任务」在右上角菜单里，取消要确认。动作是否可用照 protocol 的 `checkMove`、`checkCancel`、`checkChatResume`、`checkStart`（移植在 `model/task.ts`，测试逐个状态、形状和依赖对照 protocol），按状态给哪些按钮在 `model/task-board.ts`（`taskActions`、`taskMenu`，和 Android 同一份测试）。
+  - 任务看板：待验收的卡片上直接「打回」（打开任务页，打回框已展开）和「接受」；进行中一行的第二行写它的会话在做什么（等你确认或回答、当前步骤），没有就写执行者和项目；以智能体身份运行的任务在行和卡片上用它的头像。只能查看的手机卡片上没有按钮。
+  - 移交页按 Android 的顺序：说明框和发送、提示、「移交给」一排 Agent，然后服务商一行、「选项」一组（权限、模型、强度，各自打开弹层，权限一行下写它的说明）。行为不变。
 - **@ 和 /**：输入 `@` 列出这个会话能叫的智能体和团队，以及它项目里名字对得上的文件和文件夹（`conversations.searchFiles`，手机不能用可搜任意目录的 `projects.searchFiles`）；开头输入 `/` 列出你自己的命令、Agent 自带的命令和技能。Codex 还支持在正文中连续插入多个技能。新建会话时按所选项目、Agent 和服务商查询首条消息可用的候选；已有会话使用本阶段上报的命令。点一项就把它按 Agent 读得懂的写法放进输入框：能直接读 `@path` 的 Agent（Claude Code、Gemini）写 `@路径`，其余写路径本身；团队写成 `antumi://squad/<id>` 链接；你自己的命令发出时展开成它的提示词，要参数的先只放名字。手机的输入框是纯文本，不像电脑那样显示成小标签。规则照电脑端 `chat-mentions.ts` / `chat-commands.ts`，在 `model/mentions.ts`。
 - **立刻插入**：Agent 正在工作、而且能接收插话（阶段的 `steerable`，如 Claude Code）时，输入框里有字就在发送键旁多一个「立刻插入」，用 `conversations.send` 的 `steer` 直接交给正在进行的这一轮；排队中的消息也可以「立刻插入」（`sendQueued` 带 `now`）。不能插话的 Agent 照旧排到回合结束后发送，和电脑端一样。
 - **动效**：照 `DESIGN.md`，只给进行中和等你处理的：在跑的 Agent 头像外一圈运行色缓慢呼吸，列表里等你确认或回答的卡片底色缓慢呼吸；新出现的行和卡片、确认和提问卡片用弹簧轻轻升起，按钮按下有回弹，清单里打勾的那一步跳一下。动效集中在 `common/Motion.ets`；系统打开「减少动画」（辅助功能）时全部停下，状态仍由颜色和文字表达。贴了自定义背景时，聊天输入框用系统的模糊材质（`backgroundBlurStyle`），透出背后的画面。
-- **桌面角标**：App 图标上的数字是等你确认或回答的会话数，就是列表第一段的条数。App 开着时手机自己按列表更新（`platform/Badge.ets`，`notificationManager.setBadgeNumber`，不用权限），只在连上电脑时更新，离线缓存可能是旧的；App 关着时，电脑每发一条华为推送都带上当前数（见「鸿蒙推送」）。两边按同一规则数：protocol 的 `waitingCount` 和手机 `model/conversation.ts` 的 `waitingCount`，测试里核对两者一致。
+- **桌面角标**：App 图标上的数字是等你确认或回答的会话数，就是列表第一段的条数（`model/listed-conversations.ts` 的 `waitingCount`）。App 开着时手机自己按列表更新（`platform/Badge.ets`，`notificationManager.setBadgeNumber`，不用权限），只在连上电脑时更新，离线缓存可能是旧的；App 关着时，电脑每发一条华为推送都带上当前数（见「鸿蒙推送」）。两边按同一规则数：protocol 的 `waitingCount` 和手机的 `waitingCount`，测试里核对两者一致；唯一的差别是已完成任务的会话还在等你时手机不数（core 的 `waitingCount` 不看任务），实际很少出现。
 - **代码**：ArkTS 编译器不打包 npm 代码，所以 Noise 和它用的 BLAKE2s、ChaCha20-Poly1305、X25519 用 ArkTS 接受的普通 TypeScript 重写（`entry/src/main/ets/link/`），配对、会话、聊天合并等逻辑也在普通 `.ts` 里（`session/`、`model/`）。这些文件在 Node 里由 `packages/harmony/test` 测：对 RFC 和 cacophony 测试向量、和 @noble 逐字节对照、和 protocol 的 Noise 互相握手，会话对着真的网关和 core 跑。界面（`.ets`）只在手机上验证。根目录的 `pnpm typecheck` 和 `pnpm test` 包含这些。
 - **华为的 Kit**：扫码（Scan Kit）和推送（Push Kit）在手机上有，开放的 SDK 里没有，所以运行时按名字加载（`platform/HmsKits.ets`），类型手写；手机上没有时，配对页只给粘贴链接。
 - **构建**：用 HarmonyOS 命令行工具里的 hvigor 在 `packages/harmony` 里跑 `assembleHap -p product=default`，SDK 的位置写在 `local.properties` 的 `sdk.dir`（git 忽略）。打出的是未签名的 HAP，发布步骤见 `docs/RELEASING.md` 的「鸿蒙手机端」。
 - **分发**：鸿蒙手机的普通用户只能从华为应用市场装 App，从外面拿到的包要手机开着开发者模式、并且是给这部手机签过名的才装得上（华为文档 bm 工具的错误码 9568401）。所以 Releases 里放的是**未签名**的 HAP（`Antumi-X.Y.Z-harmony-unsigned.hap`），用户用自己的华为开发者账号（要实名认证）签名后装到自己的手机上。最省事的是「小白调试助手」这类第三方工具（likuai2010/auto-installer，免费，不开源，要登录华为账号）：选中 HAP，它申请调试证书和 profile、签名并安装。用 DevEco Studio 或 SDK 里的 `hap-sign-tool` 手动签也可以。调试签名的包只能装在 profile 里登记过的手机上（每个 profile 最多 100 台），手机要一直开着开发者模式。调试证书和 profile 都会过期：2026-11 用 DevEco 自动签名（勾「Support HarmonyOS」）拿到的证书和 profile 都是 14 天，账号还没实名认证；有文章说实名认证后是 180 天，没核实。过期后 App 打不开，用同一个账号重签再装，配对和设置都在。
 - **推送要自己登记**：推送令牌只发给在 AppGallery Connect 登记过、开了推送服务的 App，电脑也要用同一个项目的服务账号才发得出去（见「鸿蒙推送（Push Kit）」）。下载的包没有客户端 ID，装上后其余功能照常，App 关着时收不到提醒。要推送就自己构建：在自己的 AGC 里建 App、开推送服务，在 `packages/harmony/agc.local.json`（git 忽略）里写 `{ "bundleName": "…", "clientId": "…" }`（`clientId` 是该 App 的 OAuth 客户端 ID），`hvigorfile.ts` 构建时把它们写进 app.json 和 module.json，再用这个包名的 profile 签名。不写时包名是 `app.antumi.harmony`，不关联任何人的 AGC 应用：用不关联 AGC 应用的调试 profile 就能给它签名（`verify-app` 通过），谁都能用自己的账号签，但它也拿不到推送令牌。
 - **限制**：App 离开前台后很快被系统冻结，连接和本地通知都停，App 关着时只靠电脑经华为推送；华为不允许 App 为此保活。界面文字只有中文；没有检查更新，新版本要到 Releases 下载、重新签名安装。
-- **智能体和派出的活没有跟上 Android 版**：没有「委派」页（`agentCalls.list`），委派的子会话等你时要点进子会话回答；没有「智能体」列表、常驻会话入口和「工作」（`agent-mobile`）；发起方会话里不能就地回答成员或派出任务的确认和提问，没有验收卡片（接受、打回），成员问发起方的 `agent-question:` 消息和委派结果消息都显示成原文。它的会话和聊天逻辑是 ArkTS 下单独写的一份（`session/`、`model/`），和 Android 版不共用代码，要补就在那里照 `packages/mobile` 的做法另写。
-- **验证**：`packages/harmony/test` 的 70 个测试。HarmonyOS 7（API 26）真机上装调试证书签名的包：配对、会话列表、读聊天、翻译回复，经华为推送收到提醒、点开进入那个会话。没在真机上试过：在手机上新建会话或任务、移交、App 锁、第二台电脑、背景图片。
+- **智能体和定时任务**：和 Android 版一样（见上面「手机 App」里智能体和定时任务两段），各自看电脑的功能（`agent-mobile`、`mobile-routines`、`mobile-routine-run`、`mobile-disabled-agents`），旧电脑上不显示对应入口。「智能体」标签列出智能体（头像外圈：等你琥珀色、工作中蓝色转动；第二行按 `model/agents.ts` 说它在做什么，和 Android 的 `agent-activity.ts` 同一规则），下面是「定时任务」和「直接用 Agent」（电脑上可用、没被关掉的 Agent 各一块，点开新建会话页并选好它）。点智能体进它的主页（`pages/Agent.ets`）：头像、描述（超过三行点开）、Agent、模型和权限小标签，「发消息」进常驻会话（没有时由电脑新建，只能查看的手机没有这个按钮），「手上的事」、各组工作、以它身份运行的定时任务（按摘要的 `profileId`，旧电脑不带就不列）、「最近完成」（先露 3 个）；任务有变化时重新读工作。定时任务页（`pages/Routine.ets`）：完整标题、运行方式、「立即运行一次」（上一轮还在跑时不提供）、打开会话、运行记录（点开看结果，Markdown 显示）和更早的运行。智能体、工作和定时任务不进离线缓存，和 Android 一样。头像的图形数据抄自桌面端（`model/agent-mascots.ts`，测试逐个比对桌面端和 Android 画出的 SVG）；ArkUI 的 `Image` 画不了只存在于字符串里的 SVG，所以每张头像第一次显示时写进 App 的缓存目录（`common/AgentFace.ets`，文件名随图形变），从文件画，写不了或画不出时显示 Agent 的品牌标志。
+- **委派和派出的活**：照 Android 版（见上面「手机 App」里委派进度、委派出去的子会话、派出的活回到发起方三段）另写，规则在 `model/handed-out.ts`（和 Android 的 `handed-out.test.ts` 同一份测试，从 protocol 移植的 `openQuestion`、`taskCallsWaitingOnUser`、`taskCallsToReview` 逐个对照 protocol）、`model/delegation-delivery.ts`（读委派结果和提问消息，对照 protocol 的 `delegation-delivery.ts`）。
+  - 聊天页开着时（委派成员的会话除外）会话 `session.followHandedOut`：电脑声明 `mobile-agent-calls` 时读 `agentCalls.list`，声明 `agent-mobile` 时读 `taskCalls.list`（都不传 `read`），之后跟 `agentCalls.changed`、`taskCalls.changed`；通知在连上时就订阅，名单在路上时到的变化盖过名单（`LiveList`，同 Android 的 `LiveListUpdates`），重连后重读。
+  - 「委派」页（`pages/Delegations.ets`）：电脑声明 `mobile-agent-calls`、会话派出过成员（或有进行中的委派）时，标题栏右边有入口。成员按开始时间倒序，每行头像（手机读到的智能体用它的形象，直接调用的用 Agent 标志）、名字、状态、任务摘要（出错写错误，有结果写结果）；点成员先 `conversations.get` 再进它的会话，还没启动的打开详情；「详情」弹层写委派任务、错误和结果（Markdown）。只读手机也能看。
+  - 发起方聊天页输入框上方，依次是：待验收卡片（「接受」走 `tasks.move`，按任务自己的规则；「打回」写一句话经 `taskCalls.message`、`by: 'user'` 发给任务的会话，只在任务待验收时）；等你的第一个成员或派出任务直接显示它自己会话里的确认卡或问答卡（临时 `watch` 那条会话，watch 按页面计数，离开时取消），其余各一行点一下换到它，「打开会话」进子会话；成员和派出任务问发起方的问题（`agentCalls.reply`，只以用户身份），选项或自己写。只读手机看得到卡片，按钮不可用，提问一栏不显示。委派成员的会话自己的确认和提问在它的聊天页回答，输入框的位置换成「回到发起委派的会话」。
+  - 聊天流里 `agent-question:` 消息画成一行「收到委派成员的提问」（等回答时默认展开，写谁问了什么，已回答的标出），委派结果消息画成一行「收到委派结果」，展开是每个成员的名字、结束状态和结果。
+- **文件**：电脑声明 `mobile-file-attachments` 和 `chat-references`、手机可操作时，聊天输入框和新建页会话一边的 ＋ 弹出「照片 / 文件」；旧电脑上 ＋ 照旧直接选图片。文件用系统的文档选择器（`platform/DocumentPicker.ets`，`@kit.CoreFileKit` 的 `picker.DocumentViewPicker`，不申请存储权限，选中的文件在 App 运行期间可读），名字取自 `fileUri.FileUri` 的 `name`，大小和内容用 `fileIo` 打开选中的 URI 读出。每条消息最多 10 个，每个不超过 10 MB（protocol 的 `MAX_CHAT_FILES`、`MAX_ATTACHMENT_BYTES`），超了提示。聊天里选好就读出、经 `attachments.begin` / `append` / `commitFile` 存进会话自己的目录，输入框里一行一个文件（名字、大小、移除）；发送时把各 Agent 读得懂的路径接在正文后，带上文件引用（`references`），消息里显示文件名和大小而不是电脑路径，失败恢复到输入框时文件也回来（`model/uploaded-files.ts`，和 Android 的 `uploaded-files.test.ts` 同一份测试）。新建会话时文件先留在手机上，点「开始」时建好会话、上传文件、再启动并发第一条消息，上传或读取失败就删掉刚建的会话；任务一边不带文件，切回会话一边时还在（`model/new-attachments.ts`）。
+- **还没有跟上 Android 版的**：会话列表的左滑（见上）；新建会话的「选择其他文件夹」（浏览电脑共享的项目目录，`mobile.projectFolders`）；聊天页没发出的草稿离开页面后不保留；App 开着时的额度、待验收和失败提醒（`quota.alert`、`tasks.reviewReady`、`conversations.workFailed`）和电脑掉线提醒的设置（`mobile.setOfflineAlerts`）。它的会话和聊天逻辑是 ArkTS 下单独写的一份（`session/`、`model/`），和 Android 版不共用代码，要补就在那里照 `packages/mobile` 的做法另写。
+- **验证**：`packages/harmony/test` 的测试。HarmonyOS 7（API 26）真机上装调试证书签名的包：配对、会话列表、读聊天、翻译回复，经华为推送收到提醒、点开进入那个会话。没在真机上试过：在手机上新建会话或任务、移交、App 锁、第二台电脑、背景图片；改版后的标签、弹层、等你条，智能体标签、智能体主页、定时任务页和头像，改版后的聊天页（标题、确认卡和它的折叠、小标签和待办面板、输入框和选项面板、拖动收起键盘），以及新建页、任务页、待验收卡片和移交页，会话列表的项目筛选、搜索、长按归档和删除、撤销提示、下拉刷新和成员、头像，委派页、发起方聊天页里的待验收卡片、成员的确认和提问、委派消息，以及选文件、上传和消息里的文件只编译通过，没在真机上看过。
 
 ## 代码组织
 
@@ -490,4 +528,4 @@ Android 的通知提交和本地写盘分属两个系统。提交前先记下本
 
 ### 服务商选择
 
-core 声明 `provider-selection-v2` 时，手机通过只读的 `modelProviders.list` 获取不含 API Key 的服务商列表，并订阅 `modelProviders.changed`。新建任务、会话和移交共用服务商、模型与推理强度选择，选择按电脑和 Agent 记住；服务商不可用时不改查本机模型。聊天选项可在空闲时调用 `conversations.setModelProvider` 更换非托管会话的服务商。手机不开放服务商配置写入，添加或修改仍在电脑端进行。
+core 声明 `provider-selection-v2` 时，手机通过只读的 `modelProviders.list` 获取不含 API Key 的服务商列表，并订阅 `modelProviders.changed`。新建任务、会话和移交共用服务商、模型与推理强度选择，选择按电脑和 Agent 记住；服务商不可用时不改查本机模型。聊天选项可在空闲时调用 `conversations.setModelProvider` 更换非托管会话的服务商。手机不开放服务商配置写入，添加或修改仍在电脑端进行。没有带 Key、能跑这个 Agent 的服务商，且会话或新会话用的是本机配置时，不显示服务商这一项，和电脑上一致；已经在某个服务商上的会话即使它已不可用也照常显示，方便切回（`src/provider-choice.ts`）。

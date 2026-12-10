@@ -29,6 +29,9 @@ export type AgentDescriptor = {
   backendNames?: Readonly<Record<string, string>>
   // What it ran on before it had a choice: a stage that recorded none, and an install from then.
   legacyBackend?: string
+  // A chat stage lists reasoning levels only for the model it runs, not the whole catalog, so a
+  // stopped chat's next model and effort come from the catalog.
+  partialStageCatalog?: boolean
   // Backend used whenever this agent runs on a model provider, overriding the active native runtime.
   providerBackend?: string
   // Modes available when running on a model provider, where they differ from backendModes/startModes.

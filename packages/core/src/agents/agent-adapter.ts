@@ -247,13 +247,13 @@ export interface AgentAdapter {
   // The sessions it kept of its runs outside Antumi, which an imported conversation resumes.
   readonly transcripts?: TranscriptSource
   readonly usageTranscripts?: { format: 'claude' | 'codex'; home(home?: string): string }
-  readonly warmup?: { probe: QuickCommand; args(printed: string): string[] }
+  // The probe runs where the daemon's PATH may not hold its CLI, so it is built when the warmup
+  // starts rather than declared as one name.
+  readonly warmup?: { probe(): QuickCommand | Promise<QuickCommand>; args(printed: string): string[] }
   // Its models without a chat to read them from; without it, a probe of its chat protocol.
   catalog?(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }, isolatedHistory?: boolean): Promise<ChatCatalog | null>
   // User-level config files whose changes can alter this agent's native model list (stat-only).
   catalogConfigFiles?(env: NodeJS.ProcessEnv): readonly string[]
-  // A chat stage lists reasoning levels only for the model it currently runs, not the whole catalog.
-  readonly partialStageCatalog?: boolean
   // Its chat protocol lists commands and skills before any session or thread is opened, so a chat
   // not yet started can offer them; one that opens a session to list them would leave one behind.
   readonly discoversCommands?: boolean
@@ -265,6 +265,7 @@ export interface AgentAdapter {
   authentication?(home?: string): Promise<AgentAuthentication>
   readonly usage?: UsageSource
   readonly accounts?: AccountSupport
+  nativeAccountLogin?(): Promise<AccountAuthCommand>
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.
   globalSkillDirs?(env: NodeJS.ProcessEnv): string[]

@@ -1,10 +1,10 @@
 import { editAgentProfile, openAgentProfile } from './AgentProfiles'
 import { t } from '../i18n'
-import { compatibleChatReferences, agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, isLocked, shortTaskId, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation } from '@antumi/protocol'
-import { loadAgentProfiles, openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showError, showView, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
+import { agentDescriptor, canReuseConversation, ChatPermissionMode, compatibleChatReferences, conversationCrashed, isLocked, shortTaskId, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation, type RpcResult, type Terminal } from '@antumi/protocol'
+import { loadAgentProfiles, openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showError, showView, stopTerminals, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
 import { performStart } from '../start-report'
 import { proposeHandoff } from '../chat-handoff'
-import { agentLabel } from '../labels'
+import { agentLabel, reasonText } from '../labels'
 import { offerDraft } from '../chat-drafts'
 import { saidText } from '../chat-state'
 import { confirmQuota } from './AgentQuota'
@@ -15,8 +15,8 @@ import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { PRIMARY_KEY_LABEL } from '../shortcut-keys'
 import { currentInstalledAgents, otherInstalledAgent, useInstalledAgents } from '../installed-agents'
-import { askConfirm, askConfirmWithOption } from '../confirm-dialog'
-import { cleanAway, worktreesToOffer } from '../conversation-worktrees'
+import { askConfirm, askConfirmWithOption, askConfirmWithOptions } from '../confirm-dialog'
+import { cleanAway, worktreesToOffer, worktreesToOfferByOwner } from '../conversation-worktrees'
 import { refreshWorktrees } from '../worktree-store'
 import { usePreferences } from '../preferences'
 import { pinAgent } from '../pinned-agents'
@@ -189,23 +189,76 @@ export function pinConversation(id: string, pinned: boolean) {
 }
 
 // Archiving one with a worktree of its own asks first, offering to clean that worktree as well:
-// archived, the work is done, and taking it out lays the worktree out again from its branch.
+// archived, the work is done, and taking it out lays the worktree out again from its branch. So
+// does one whose agent left commands running, which may be a server the user still wants.
 export async function archiveConversation(id: string, archived: boolean) {
-  const worktrees = archived ? await worktreesToOffer(id) : []
+  // Its members are put away with it: their worktrees and commands are offered too.
+  const impact = archived ? await retireImpact([id]) : null
+  // Core refuses it while delegations run; say so before asking anything.
+  if (impact && impact.runningDelegates > 0) {
+    showError(reasonText('delegation-running', ''))
+    return null
+  }
+  const delegates = impact?.delegates ?? []
+  const offered = archived ? await worktreesToOfferByOwner([id], delegates) : { own: [], delegated: [] }
+  const worktrees = [...offered.own, ...offered.delegated]
+  const terminals = archived ? liveTerminals([id, ...delegates]) : []
   let clean = false
-  if (worktrees.length > 0) {
-    const answer = await askConfirmWithOption({ message: t('ConversationActions.archiveThisConversationWithItsWorktree'), confirm: t('ConversationActions.archive'), option: { label: t('ConversationActions.alsoCleanItsWorktree'), checked: true } })
-    if (!answer) return null
-    clean = answer.option
+  let stop = false
+  if (worktrees.length > 0 || terminals.length > 0) {
+    const options = [
+      ...(worktrees.length > 0 ? [{ label: offered.own.length > 0 ? cleanWorktreesLabel(worktrees.length) : t('ConversationActions.alsoCleanWorktrees', { count: worktrees.length }), checked: true }] : []),
+      ...(terminals.length > 0 ? [{ label: t('ConversationActions.alsoStopItsTerminals', { count: terminals.length }), checked: true }] : [])
+    ]
+    // Only its own worktrees are laid out again when it is taken out; its members' are not.
+    const message = offered.own.length > 0 ? t('ConversationActions.archiveThisConversationWithItsWorktree')
+      : worktrees.length > 0 ? t('ConversationActions.archiveThisConversationWithDelegateWorktrees')
+        : t('ConversationActions.archiveThisConversationWithTerminals')
+    const ticked = await askConfirmWithOptions({ message, confirm: t('ConversationActions.archive'), options })
+    if (!ticked) return null
+    clean = worktrees.length > 0 && ticked[0] === true
+    stop = terminals.length > 0 && ticked[options.length - 1] === true
   }
   const result = await perform((rpc) => rpc.call('conversations.setArchived', { id, archived }))
+  if (result && stop) stopTerminals(terminals)
   if (result && clean) await cleanAway(worktrees)
   // Taking it out may have laid its worktrees out again.
   else if (result && !archived) refreshWorktrees(0)
   return result
 }
 
-// What deleting them also deletes: the conversations they delegated to go with them.
+// The commands the conversations' agents started that are still running.
+function liveTerminals(ids: readonly string[]): Terminal[] {
+  const owners = new Set(ids)
+  return useCore.getState().terminals.filter((terminal) => terminal.conversationId != null && owners.has(terminal.conversationId) && !terminal.exited)
+}
+
+function cleanWorktreesLabel(count: number): string {
+  return count > 1 ? t('ConversationActions.alsoCleanWorktrees', { count }) : t('ConversationActions.alsoCleanItsWorktree')
+}
+
+// What else archiving or deleting them touches, as core counts it; null from a core too old to say.
+async function retireImpact(ids: readonly string[]): Promise<RpcResult<'conversations.retireImpact'> | null> {
+  const rpc = useCore.getState().rpc
+  if (!rpc?.features.includes('conversation-retire-impact')) return null
+  return rpc.call('conversations.retireImpact', { ids: [...ids] }).catch(() => null)
+}
+
+// What deleting them also does, a sentence a line, and the members that go with them.
+async function deleteImpact(ids: readonly string[]): Promise<{ note: string; delegates: string[] }> {
+  const impact = await retireImpact(ids)
+  if (!impact) return { note: await delegatesNote(ids), delegates: [] }
+  const { delegates, runningDelegates, dispatched, terminals } = impact
+  const sentences = [
+    ...(delegates.length > 0 ? [t('ConversationActions.alsoDeletesItsDelegates', { count: delegates.length })] : []),
+    ...(delegates.length > 0 && runningDelegates > 0 ? [t('ConversationActions.delegatesStillRunning', { count: runningDelegates })] : []),
+    ...(terminals > 0 ? [t('ConversationActions.stopsItsTerminals', { count: terminals })] : []),
+    ...(dispatched > 0 ? [t('ConversationActions.dispatchedKeepRunning', { count: dispatched })] : [])
+  ]
+  return { note: sentences.length > 0 ? `\n\n${sentences.join('\n')}` : '', delegates }
+}
+
+// A core without retireImpact: the conversations they delegated to go with them.
 async function delegatesNote(ids: readonly string[]): Promise<string> {
   const rpc = useCore.getState().rpc
   if (!rpc?.features.includes('agent-profiles')) return ''
@@ -218,9 +271,9 @@ async function delegatesNote(ids: readonly string[]): Promise<string> {
 // Several at once, asked once; resolves how many went. One core refuses stops the rest, and says why.
 export async function deleteConversations(ids: readonly string[]): Promise<number> {
   if (ids.length === 0) return 0
-  const worktrees = await worktreesToOffer(...ids)
-  const delegates = await delegatesNote(ids)
-  const message = t('ConversationActions.deleteConversations', { count: ids.length }) + delegates
+  const { note, delegates } = await deleteImpact(ids)
+  const worktrees = await worktreesToOffer(ids, delegates)
+  const message = t('ConversationActions.deleteConversations', { count: ids.length }) + note
   let clean = false
   if (worktrees.length > 0) {
     const answer = await askConfirmWithOption({ message, confirm: t('ChatCommandSettings.delete'), danger: true, option: { label: t('ConversationActions.alsoCleanTheirWorktrees', { count: worktrees.length }), checked: true } })
@@ -239,14 +292,14 @@ export async function deleteConversations(ids: readonly string[]): Promise<numbe
 }
 
 export async function deleteConversation(conversation: Conversation): Promise<boolean> {
-  const worktrees = await worktreesToOffer(conversation.id)
-  const delegates = await delegatesNote([conversation.id])
+  const { note, delegates } = await deleteImpact([conversation.id])
+  const worktrees = await worktreesToOffer([conversation.id], delegates)
   let clean = false
   if (worktrees.length > 0) {
-    const answer = await askConfirmWithOption({ message: t('ConversationActions.deleteThisConversationWithItsWorktree') + delegates, confirm: t('ChatCommandSettings.delete'), danger: true, option: { label: t('ConversationActions.alsoCleanItsWorktree'), checked: true } })
+    const answer = await askConfirmWithOption({ message: t('ConversationActions.deleteThisConversationWithItsWorktree') + note, confirm: t('ChatCommandSettings.delete'), danger: true, option: { label: cleanWorktreesLabel(worktrees.length), checked: true } })
     if (!answer) return false
     clean = answer.option
-  } else if (!await askConfirm({ message: t('ConversationActions.deleteThisConversationAndItsChatHistoryProject') + delegates, confirm: t('ChatCommandSettings.delete'), danger: true })) {
+  } else if (!await askConfirm({ message: t('ConversationActions.deleteThisConversationAndItsChatHistoryProject') + note, confirm: t('ChatCommandSettings.delete'), danger: true })) {
     return false
   }
   const deleted = (await perform((rpc) => rpc.call('conversations.delete', { id: conversation.id }))) !== null

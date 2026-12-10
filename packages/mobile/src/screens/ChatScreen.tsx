@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
@@ -119,7 +119,7 @@ function rowsOf(items: readonly ChatItem[], working: boolean, docked: ChatItem |
   return rows
 }
 
-function ItemView({ item, conversation }: { item: ChatItem; conversation: Conversation }) {
+const ItemView = memo(function ItemView({ item, conversation }: { item: ChatItem; conversation: Conversation }) {
   switch (item.kind) {
     // Questions its members or tasks asked it read as a row, answered in its place where still open.
     case 'user': return agentQuestionCallIds(item).length > 0 ? <DelegationQuestions item={item} /> : <DeliveryMessage item={item} conversation={conversation} />
@@ -133,7 +133,7 @@ function ItemView({ item, conversation }: { item: ChatItem; conversation: Conver
     case 'todos': return <StepsCard item={item} />
     default: return null
   }
-}
+})
 
 function DeliveryMessage({ item, conversation }: { item: Extract<ChatItem, { kind: 'user' }>; conversation: Conversation }) {
   const theme = useTheme()
@@ -487,6 +487,10 @@ export function ChatScreen({ id }: { id: string }) {
             keyboardShouldPersistTaps={reviews.length > 0 ? 'handled' : undefined}
             data={rows}
             keyExtractor={(row) => row.key}
+            // A long chat opens on its newest screenful; older rows keep filling in as they scroll.
+            initialNumToRender={10}
+            maxToRenderPerBatch={8}
+            windowSize={9}
             contentContainerStyle={[styles.list, rows.length === 0 && styles.grow]}
             ListHeaderComponent={reviews.length > 0 ? <TaskReviews key={id} reviews={reviews} /> : undefined}
             ListEmptyComponent={chat ? <View style={styles.flipped}><EmptyState icon={MessageSquare} title={t('noMessages')} /></View> : undefined}

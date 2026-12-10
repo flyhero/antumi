@@ -1924,6 +1924,7 @@ export class CodexAppServer implements ChatDriver {
     for (const [requestId, pending] of [...this.pending]) {
       if (pending.kind === 'plan') this.resolve(requestId, 'cancelled', null, at)
     }
+    for (const requestId of this.asks.keys()) this.closeAsk(requestId, null, at)
     this.antumi.cancelAll(at)
     this.exited = true
     const plain = stripAnsi(stderr)

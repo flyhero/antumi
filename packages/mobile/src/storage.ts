@@ -27,9 +27,14 @@ export const Computer = z.object({
   offlineAlerts: z.boolean().optional(),
   offlineRecovery: z.boolean().optional(),
   offlinePushRevision: z.number().int().nonnegative().optional(),
+  projectFilters: z.object({
+    conversations: z.string().nullable().optional(),
+    tasks: z.string().nullable().optional()
+  }).optional().catch(undefined),
   paused: z.enum(['disconnected', 'revoked']).optional()
 })
 export type Computer = z.infer<typeof Computer>
+export type ProjectFilterTab = keyof NonNullable<Computer['projectFilters']>
 
 const Settings = z.object({
   lock: z.boolean().catch(false),

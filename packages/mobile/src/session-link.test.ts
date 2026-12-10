@@ -166,6 +166,48 @@ it('probes an open link on iOS when the app comes back', async () => {
   }
 })
 
+describe('project filters on a paired computer', () => {
+  it('keeps rapid choices, including All, separate across tabs and computers', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer, other], current: computer.key })
+    const writing = deferred<void>()
+    vi.mocked(saveComputers).mockReturnValueOnce(writing.promise)
+    const first = session.rememberProjectFilter(computer.key, 'conversations', '/work/app')
+    const second = session.rememberProjectFilter(computer.key, 'tasks', '/else/app')
+    const all = session.rememberProjectFilter(computer.key, 'conversations', null)
+    session.useSession.setState({ current: other.key })
+    const last = session.rememberProjectFilter(other.key, 'conversations', '/work/other')
+    // A choice delivered by the previous computer's screen cannot change either pairing.
+    await session.rememberProjectFilter(computer.key, 'tasks', null)
+    writing.resolve()
+    await Promise.all([first, second, all, last])
+    expect(saveComputers).toHaveBeenLastCalledWith([
+      { ...computer, projectFilters: { conversations: null, tasks: '/else/app' } },
+      { ...other, projectFilters: { conversations: '/work/other' } }
+    ])
+  })
+
+  it('waits for both lists from the new link even if the previous link finishes loading', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer, other] })
+    const a = link(), b = link()
+    const aTasks = deferred<Task[]>(), bTasks = deferred<Task[]>()
+    a.call.mockImplementation(async (method) => method === 'tasks.list' ? aTasks.promise : [])
+    b.call.mockImplementation(async (method) => method === 'tasks.list' ? bTasks.promise : [])
+    transport.mockResolvedValueOnce(a.connection).mockResolvedValueOnce(b.connection)
+    const first = session.connect(computer.key)
+    await vi.waitFor(() => expect(a.call).toHaveBeenCalledWith('tasks.list', {}))
+    const second = session.connect(other.key)
+    await vi.waitFor(() => expect(b.call).toHaveBeenCalledWith('tasks.list', {}))
+    aTasks.resolve([])
+    await first
+    expect(session.useSession.getState()).toMatchObject({ current: other.key, status: 'online', listsReady: false })
+    bTasks.resolve([])
+    await second
+    expect(session.useSession.getState().listsReady).toBe(true)
+  })
+})
+
 describe('conversation search on the phone', () => {
   const hits = [{ conversationId: '11111111-1111-4111-8111-111111111111', snippet: 'Fix the search input' }]
 

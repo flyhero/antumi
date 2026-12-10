@@ -1,4 +1,4 @@
-import { SupportActions } from './ContactAuthor'
+import { z } from 'zod'
 import { t, tr } from '../i18n'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
@@ -23,8 +23,31 @@ import { Segmented } from './SettingsControls'
 import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
 import { withGroupSections } from '../agent-groups'
+import { askConfirm } from '../confirm-dialog'
 
 const LEADER_DUTY = () => t('Squads.readOnlyLeaderBreaksDownWorkAssignsMembers')
+
+const SaveIssues = z.array(z.object({ message: z.string(), params: z.object({ reason: z.string().optional() }).optional() }))
+
+function saveIssueText(message: string, reason?: string): string {
+  if (reason === 'squad-developer-required') return t('Squads.chooseEditableMember')
+  return reason ? reasonText(reason, message) : message
+}
+
+function showSaveError(message: string) {
+  let detail = message
+  try {
+    // Older backends send the validation issues as JSON in the RPC error message.
+    const parsed = SaveIssues.safeParse(JSON.parse(message))
+    if (parsed.success) {
+      const issue = parsed.data[0]
+      detail = issue ? saveIssueText(issue.message, issue.params?.reason) : t('Squads.checkSquadConfiguration')
+    }
+  } catch {
+    // Transport and application errors already have a text message.
+  }
+  void askConfirm({ title: t('Squads.saveFailed'), message: detail, confirm: t('Updates.gotIt'), cancel: false })
+}
 
 // The squads live on a page of their own, opened from here like the routines; the sidebar keeps
 // no list of them.
@@ -327,21 +350,16 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const saving = useRef(false)
   const [opened, setOpened] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const leader = members.find((member) => member.id === leaderId) ?? null
   const others = members.filter((member) => member.id !== leaderId)
   const readOnlyIssue = squadSeatIssues({ members: resolveSquadRoster({ members, leaderId }, profiles), leaderId }, useReadsByInstruction())[0] ?? null
-  const saveError = error ?? (readOnlyIssue ? squadReadOnlyIssueText(readOnlyIssue) : null)
-  const change = (next: SquadMember) => {
-    setMembers(members.map((each) => each.id === next.id ? next : each))
-    setError(null)
-  }
+  const change = (next: SquadMember) => setMembers(members.map((each) => each.id === next.id ? next : each))
   const editor = (member: SquadMember) => (
     <MemberEditor key={member.id} member={member} leader={member.id === leaderId} agents={installed} disabled={busy}
       open={opened === member.id} onToggle={() => setOpened(opened === member.id ? null : member.id)} onChange={change}
       // A leader only coordinates, so it reads; the one it replaces keeps what it had.
       onLead={() => { setLeaderId(member.id); change({ ...member, capability: 'readOnly' }) }}
-      onRemove={() => { setError(null); setMembers(members.filter((each) => each.id !== member.id)); if (opened === member.id) setOpened(null) }} />
+      onRemove={() => { setMembers(members.filter((each) => each.id !== member.id)); if (opened === member.id) setOpened(null) }} />
   )
   const add = () => {
     const member = defaultAddedMember(installed, defaultProvider, t('Squads.member', { value1: members.length }))
@@ -352,25 +370,25 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     if (saving.current) return
     if (readOnlyIssue) {
       setOpened(readOnlyIssue.memberId)
-      setError(squadReadOnlyIssueText(readOnlyIssue))
+      showSaveError(squadReadOnlyIssueText(readOnlyIssue))
       return
     }
     const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId })
     if (!parsed.success) {
       const issue = parsed.error.issues[0]
       const reason: unknown = issue?.code === 'custom' ? issue.params?.reason : undefined
-      setError(typeof reason === 'string' ? reasonText(reason, issue?.message ?? '') : issue?.message ?? t('Squads.checkSquadConfiguration'))
+      showSaveError(saveIssueText(issue?.message ?? t('Squads.checkSquadConfiguration'), typeof reason === 'string' ? reason : undefined))
       return
     }
     saving.current = true
     setBusy(true)
-    setError(null)
-    const saved = await saveSquad(parsed.data, squad?.id, () => form.current !== null)
+    const saved = await saveSquad(parsed.data, squad?.id, () => form.current !== null, (message) => {
+      if (form.current) showSaveError(message)
+    })
     saving.current = false
     if (!form.current) return
     setBusy(false)
     if (saved) onDone(true)
-    else setError(useCore.getState().error)
   }
   return (
     <form ref={form} className="squad-page-body squad-editor-form" onSubmit={(event) => { event.preventDefault(); void save() }}>
@@ -397,7 +415,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
           <textarea className="input" value={instructions} maxLength={10000} rows={3} disabled={busy} placeholder={t('Squads.assignmentRulesCollaborationAndAcceptanceCriteriaReadBy')} onChange={(event) => setInstructions(event.target.value)} />
         </label>
       </section>
-      {saveError && <p className="modal-error" role="alert">{saveError}{error && <SupportActions error={error} />}</p>}
+      {readOnlyIssue && <p className="modal-error" role="alert">{squadReadOnlyIssueText(readOnlyIssue)}</p>}
       <footer className="squad-editor-footer">
         <button type="button" className="button ghost" disabled={busy} onClick={() => onDone(false)}>{t('ChatCommandSettings.cancel')}</button>
         <button className="button primary" type="submit" disabled={busy || Boolean(readOnlyIssue)}>{busy ? t('SourceSettingsSection.saving') : squad ? t('FileEditor.save') : t('Squads.createSquad')}</button>

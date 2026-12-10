@@ -1085,7 +1085,11 @@ export const MESSAGES = {
   "AgentProfiles.resultReturned": {"zh": "委派结果已返回，主会话将继续处理", "en": "Delegation result returned; the main conversation will continue"},
   "AgentProfiles.resultReceived": {"zh": "收到委派结果", "en": "Delegation result received"},
   "AgentProfiles.resultsReceived": {"zh": "收到 {count} 个委派结果", "en": "{count} delegation results received"},
+  "AgentProfiles.moreCalls": {"zh": "显示更多记录", "en": "Show more records"},
   "AgentProfiles.history": {"zh": "委派记录", "en": "Delegation history"},
+  "AgentProfiles.hideFinishedCalls": {"zh": "隐藏已结束", "en": "Hide finished"},
+  "AgentProfiles.restoreHiddenCalls": {"zh": "恢复已隐藏（{count}）", "en": "Restore hidden ({count})"},
+  "AgentProfiles.finishedCallsHidden": {"zh": "已结束的委派已隐藏。", "en": "Finished delegations are hidden."},
   "AgentProfiles.result": {"zh": "结果", "en": "Result"},
   "AgentProfiles.loadingCalls": {"zh": "正在读取委派记录…", "en": "Loading delegation history…"},
   "AgentProfiles.fixedConfig": {"zh": "本次运行沿用智能体配置", "en": "This run uses its saved agent configuration"},
@@ -1141,6 +1145,13 @@ export const MESSAGES = {
   "AgentProfiles.worktreeOnOtherBranch": {"zh": "成员切到了分支 {branch}", "en": "The member switched to branch {branch}"},
   "AgentProfiles.worktreeUnread": {"zh": "读不到 worktree 的状态", "en": "Could not read the worktree"},
   "AgentProfiles.worktreeRemoved": {"zh": "worktree 已清理，分支还在", "en": "Worktree cleaned; the branch remains"},
+  "AgentProfiles.callModeFromAgent": {"zh": "智能体设置", "en": "Agent setting"},
+  "AgentProfiles.callModeFromPicked": {"zh": "主 Agent 指定", "en": "Set by the main agent"},
+  "AgentProfiles.callModeFromCaller": {"zh": "跟主会话", "en": "Follows the main conversation"},
+  "AgentProfiles.callModeFromFence": {"zh": "主会话只读", "en": "Main conversation reads only"},
+  "AgentProfiles.callModeNextStart": {"zh": "（下次启动起为{mode}）", "en": " (from its next start: {mode})"},
+  "AgentProfiles.callModeUnknown": {"zh": "未知", "en": "unknown"},
+  "AgentProfiles.callModeNarrower": {"zh": "比主会话现在的权限模式窄，会多问几次", "en": "Narrower than the main conversation's mode now, so it asks more"},
   "AgentProfiles.copyBranch": {"zh": "复制分支名", "en": "Copy branch name"},
   "AgentProfiles.branchCopied": {"zh": "已复制分支名", "en": "Branch name copied"},
   "AgentProfiles.callable": {"zh": "允许调用的智能体", "en": "Agents it can call"},
@@ -1521,6 +1532,13 @@ export const MESSAGES = {
   "Readiness.providerReady": {"zh": "服务商已配置", "en": "Provider configured"},
   "ModelsUnavailable.text": {"zh": "选不了模型：{reason}", "en": "No models to pick: {reason}"},
   "ModelsUnavailable.openSettings": {"zh": "去设置", "en": "Open settings"},
+  "ProblemDetail.view": {"zh": "查看详情", "en": "Details"},
+  "ProblemDetail.title": {"zh": "错误详情", "en": "Error details"},
+  "labels.chatCatalogExited": {"zh": "启动后就退出了", "en": "It exited on start"},
+  "labels.chatCatalogFailed": {"zh": "读取模型时出错", "en": "Reading its models failed"},
+  "labels.chatCatalogSpawnFailed": {"zh": "无法启动", "en": "Could not start it"},
+  "labels.chatCatalogTimeout": {"zh": "等待模型列表超时", "en": "Timed out waiting for its models"},
+  "labels.chatCatalogEmpty": {"zh": "没有返回可用模型，请检查它的账号或模型配置", "en": "It returned no models; check its account or model settings"},
   "labels.dshRuntimeInstallFailed": {"zh": "DeepSeek Harness 首次准备失败，需要 pnpm 和网络，就绪后重试", "en": "DeepSeek Harness could not prepare; it needs pnpm and a network connection, then try again"},
   "labels.dshRuntimeMissing": {"zh": "Antumi 缺少 DeepSeek Harness 运行时，请重新安装 Antumi", "en": "Antumi is missing the DeepSeek Harness runtime; reinstall Antumi"},
   "SkillsSettingsSection.activationMode": { "zh": "启用方式", "en": "Activation" },
@@ -4111,6 +4129,26 @@ export const MESSAGES = {
     "zh": "这次没有能记住的规则，同类调用之后还会问；想少问几次，可以在输入框下方换个权限模式。",
     "en": "No rule can be saved for this request. Similar calls will ask again. Change the permission mode below the composer to reduce prompts."
   },
+  "ChatRequestCards.memberModeFollowsCaller": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。成员跟着主会话的权限模式（现为{mode}），在主会话换模式就会带上它，Codex 这类 Agent 从下一轮起生效。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. This member follows the main conversation's permission mode (now {mode}): change it there, and agents like Codex take it from their next turn."
+  },
+  "ChatRequestCards.memberModePicked": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。成员的权限模式（{mode}）是主 Agent 委派时指定的，要换请取消后重新委派。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. The main agent set this member's permission mode ({mode}) when delegating; to change it, cancel and delegate again."
+  },
+  "ChatRequestCards.memberModeFromAgent": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。成员的权限模式（{mode}）来自智能体的设置，可在智能体的配置里改。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. This member's permission mode ({mode}) comes from the agent's settings; change it in the agent's configuration."
+  },
+  "ChatRequestCards.memberModeFenced": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。主会话只读，成员按只读的权限模式（{mode}）运行。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. The main conversation only reads, so this member runs in a read-only mode ({mode})."
+  },
+  "ChatRequestCards.memberModeFixed": {
+    "zh": "这次没有能记住的规则，同类调用之后还会问。成员的权限模式（{mode}）在委派时定下，不能在这里换。",
+    "en": "No rule can be saved for this request. Similar calls will ask again. This member's permission mode ({mode}) was set when it was delegated and cannot be changed here."
+  },
   "ChatRequestCards.numberKeysToSelectEnterToSubmit": {
     "zh": "数字键选择 · Enter 提交",
     "en": "Number keys to select · Enter to submit"
@@ -5865,6 +5903,10 @@ export const MESSAGES = {
     "zh": "主题",
     "en": "Topic"
   },
+  "DiscussionDraft.topicTooLong": {"zh": "主题最多 {max} 字符，请缩短后再开始。", "en": "The topic can be up to {max} characters. Shorten it to continue."},
+  "DiscussionDraft.topicTooLongWithAttachments": {"zh": "主题最多 {max} 字符。可将全文转为附件，再填写讨论问题。", "en": "The topic can be up to {max} characters. Attach the full text, then enter the question for discussion."},
+  "DiscussionDraft.attachTopic": {"zh": "全文转为附件", "en": "Attach full text"},
+  "DiscussionDraft.topicAttachmentName": {"zh": "讨论材料.txt", "en": "Discussion material.txt"},
   "DiscussionDraft.whatShouldBeDiscussedDescribeTheQuestionAnd": {
     "zh": "要讨论什么？写清楚问题和背景，例如：本仓库的 chat-host 要不要拆成两层？各自的利弊是什么？",
     "en": "What should be discussed? Describe the question and context, e.g. should this repository's chat-host be split into two layers? What are the tradeoffs?"
@@ -9314,14 +9356,6 @@ export const MESSAGES = {
     "zh": "每轮回复后用灰字预测你的下一句，按 Tab 或 → 填入。每轮多一次简短请求。仅 Claude Code 支持，下次启动起生效。",
     "en": "Predict your next message in gray after each reply. Press Tab or → to insert it. Adds a short request per turn. Claude Code only; applies at next start."
   },
-  "SettingsPage.trackToDos": {
-    "zh": "记录待办",
-    "en": "Track to-dos"
-  },
-  "SettingsPage.agentRecordsThingsYouNeedToDoLater": {
-    "zh": "Agent 把需要你之后去做的事（上线前要做的、要你验证或配置的）记成会话的待办，在检查器和总览里逐项勾掉。关闭后立即生效：界面不再显示待办，正在运行的 Agent 再去记也会被拒绝。",
-    "en": "Agent records things you need to do later, such as pre-release work, verification, or configuration. Check them off in the inspector or overview. Disabling takes effect immediately: to-dos disappear and running Agents cannot add more."
-  },
   "SettingsPage.modelForQuickTasks_1609": {
     "zh": "轻量任务用的模型",
     "en": "Model for quick tasks"
@@ -9341,14 +9375,6 @@ export const MESSAGES = {
   "SettingsPage.useTheClaudeInChromeExtensionToOpen": {
     "zh": "通过 Claude in Chrome 扩展，用你已登录的 Chrome 打开、点击和填写网页。需先装好扩展，下次启动起生效。",
     "en": "Use the Claude in Chrome extension to open, click, and fill pages in your signed-in Chrome. Requires the extension; applies at next start."
-  },
-  "SettingsPage.letAgentsReadYourAntumiRecords": {
-    "zh": "让 Agent 读你在 Antumi 里的记录",
-    "en": "Let Agents read your Antumi records"
-  },
-  "SettingsPage.agentsCanListAndReadYourConversationsTasks": {
-    "zh": "Agent 可只读地列出和读取你的会话、任务和群聊（含其他 Agent 的），比如让定时任务总结本周工作。关闭后立即生效，正在运行的 Agent 也读不到。",
-    "en": "Agents can list and read your conversations, tasks, and group chats, including those of other Agents. For example, a routine can summarize your week. Disabling immediately blocks access, including for running Agents."
   },
   "SettingsPage.noRecentProjectsProjectsAddedToTasksOr": {
     "zh": "还没有用过的项目。给任务或会话添加项目后，会出现在这里。",
@@ -9569,12 +9595,44 @@ export const MESSAGES = {
   },
   "SettingsPage.runDescription": {"zh": "同时运行的 Agent 数量，以及 Agent 工作时是否保持电脑唤醒。", "en": "How many agents run at once, and whether the computer stays awake while they work."},
   "SettingsPage.runAndPermissions": {"zh": "运行与权限", "en": "Run & permissions"},
-  "SettingsPage.runAndPermissionsDescription": {"zh": "并发上限、保持电脑唤醒、预约运行权限，以及浏览器和记录访问。", "en": "Concurrency limits, keeping the computer awake, scheduled run permissions, and access to your browser and Antumi records."},
+  "SettingsPage.installation": {"zh": "安装", "en": "Installation"},
+  "SettingsPage.projectList": {"zh": "项目列表", "en": "Project list"},
+  "SettingsPage.backToConversations": {"zh": "返回会话设置", "en": "Back to conversation settings"},
+  "AntumiToolSettings.builtInTools": {"zh": "内置工具", "en": "Built-in tools"},
+  "SettingsPage.runAndPermissionsDescription": {"zh": "并发上限、保持电脑唤醒、预约运行权限，以及浏览器访问。", "en": "Concurrency limits, keeping the computer awake, scheduled run permissions, and access to your browser."},
+  "AntumiToolSettings.title": {"zh": "Antumi 工具", "en": "Antumi tools"},
+  "AntumiToolSettings.description": {"zh": "选择 Agent 能用哪些 Antumi 工具。关掉的不再占它的上下文，从 Agent 下次启动起生效。", "en": "Choose which Antumi tools Agents get. Ones turned off no longer take up their context, from an Agent's next start."},
+  "AntumiToolSettings.count": {"zh": "{count} 个工具", "en": "{count} {count, plural, one {tool} other {tools}}"},
+  "AntumiToolSettings.todos": {"zh": "待办", "en": "To-dos"},
+  "AntumiToolSettings.todosDescription": {"zh": "Agent 把要你之后去做的事记成会话的待办，在检查器和总览里逐项勾掉。关闭后立即生效，界面也不再显示待办。", "en": "Agents note what you need to do later as the conversation's to-dos, to check off in the inspector or overview. Turning it off applies at once and hides to-dos."},
+  "AntumiToolSettings.history": {"zh": "读取 Antumi 记录", "en": "Read Antumi records"},
+  "AntumiToolSettings.historyDescription": {"zh": "Agent 可只读地列出和读取你的会话、任务和群聊（含其他 Agent 的），比如让定时任务总结本周工作。关闭后立即生效。", "en": "Agents can list and read your conversations, tasks, and group chats, including other Agents'. For example, a routine can sum up your week. Turning it off applies at once."},
+  "AntumiToolSettings.terminal": {"zh": "终端", "en": "Terminal"},
+  "AntumiToolSettings.terminalDescription": {"zh": "Agent 在终端面板里开标签，跑开发服务器、watch 这类一直运行的命令。", "en": "Agents open tabs in the terminal panel for commands that keep running, such as dev servers and watchers."},
+  "AntumiToolSettings.pullRequests": {"zh": "Pull Request", "en": "Pull requests"},
+  "AntumiToolSettings.pullRequestsDescription": {"zh": "任务的 Agent 查看它的 Pull Request，并为它创建 Pull Request。", "en": "A task's Agent checks its pull requests and opens new ones."},
+  "AntumiToolSettings.browser": {"zh": "内置浏览器", "en": "Built-in browser"},
+  "AntumiToolSettings.browserDescription": {"zh": "Agent 在内置浏览器里打开、操作和截图网页，并查找你收藏的网页。", "en": "Agents open, use, and screenshot pages in the built-in browser, and look up your bookmarks."},
+  "AntumiToolSettings.management": {"zh": "管理", "en": "Management"},
+  "AntumiToolSettings.managementAllOff": {"zh": "Agent 查看和修改你保存的智能体、团队、预约、例程、技能和聊天命令，按类开关。现在全部关闭。", "en": "Agents view and change your saved agents, teams, schedules, routines, skills, and chat commands, switched by kind. All off now."},
+  "AntumiToolSettings.managementOn": {"zh": "Agent 查看和修改你保存的智能体、团队、预约、例程、技能和聊天命令，按类开关。已开：{value1}。", "en": "Agents view and change your saved agents, teams, schedules, routines, skills, and chat commands, switched by kind. On: {value1}."},
+  "AntumiToolSettings.profiles": {"zh": "智能体", "en": "Agents"},
+  "AntumiToolSettings.profilesDescription": {"zh": "查看、新建和修改「我的智能体」。", "en": "View, create, and edit your saved agents."},
+  "AntumiToolSettings.squads": {"zh": "团队", "en": "Teams"},
+  "AntumiToolSettings.squadsDescription": {"zh": "查看、新建和修改团队。", "en": "View, create, and edit teams."},
+  "AntumiToolSettings.schedules": {"zh": "预约", "en": "Schedules"},
+  "AntumiToolSettings.schedulesDescription": {"zh": "查看、新建和修改一次性的预约。", "en": "View, create, and edit one-off schedules."},
+  "AntumiToolSettings.routines": {"zh": "例程", "en": "Routines"},
+  "AntumiToolSettings.routinesDescription": {"zh": "查看、新建和修改周期运行的例程。", "en": "View, create, and edit recurring routines."},
+  "AntumiToolSettings.skills": {"zh": "技能", "en": "Skills"},
+  "AntumiToolSettings.skillsDescription": {"zh": "查看、搜索、安装技能，以及开启或停用。", "en": "List, search, install, and turn skills on or off."},
+  "AntumiToolSettings.chatCommands": {"zh": "聊天命令", "en": "Chat commands"},
+  "AntumiToolSettings.chatCommandsDescription": {"zh": "查看、新建和修改聊天里的斜杠命令。", "en": "View, create, and edit slash commands for chat."},
   "SettingsPage.perAgentLimits": {"zh": "各 Agent 的上限", "en": "Per-agent limits"},
   "SettingsPage.adjust": {"zh": "调整", "en": "Adjust"},
   "SettingsPage.permissions": {"zh": "权限", "en": "Permissions"},
   "SettingsPage.permissionsDescription": {"zh": "无人值守时 Agent 能做什么，以及能用你的哪些东西。", "en": "What agents may do unattended, and what of yours they can use."},
-  "SettingsPage.conversationDescription": {"zh": "下一步建议、待办、标题、自动归档、翻译和轻量任务用的模型。", "en": "Next-step suggestions, to-dos, titles, auto-archive, translation, and the model for quick tasks."},
+  "SettingsPage.conversationDescription": {"zh": "下一步建议、标题、自动归档、翻译和轻量任务用的模型。", "en": "Next-step suggestions, titles, auto-archive, translation, and the model for quick tasks."},
   "SettingsPage.extensions": {"zh": "扩展", "en": "Extensions"},
   "SettingsPage.localAgents": {
     "zh": "外部智能体",
@@ -10604,6 +10662,14 @@ export const MESSAGES = {
     "zh": "请检查团队配置",
     "en": "Check team configuration"
   },
+  "Squads.chooseEditableMember": {
+    "zh": "团队至少需要一名可修改的成员。请展开一名团队成员，将其能力设为「可修改」，再保存。",
+    "en": "The team needs at least one member who can edit. Expand a team member, set their capability to allow edits, and save again."
+  },
+  "Squads.saveFailed": {
+    "zh": "团队保存失败",
+    "en": "Could not save team"
+  },
   "Squads.squadName": {
     "zh": "团队名称{value1}",
     "en": "Team name{value1}"
@@ -10684,13 +10750,9 @@ export const MESSAGES = {
     "zh": "帮助",
     "en": "Help"
   },
-  "StatusBar.feedback": {
-    "zh": "反馈",
-    "en": "Feedback"
-  },
   "StatusBar.feedbackTooltip": {
-    "zh": "加入交流群或在 GitHub 提交 Issue",
-    "en": "Join the community or submit a GitHub issue"
+    "zh": "加入交流群、提交 GitHub Issue 或赞助 Antumi",
+    "en": "Join the community, submit a GitHub issue, or sponsor Antumi"
   },
   "StatusBar.joinCommunity": {
     "zh": "加入交流群",
@@ -12561,6 +12623,10 @@ export const MESSAGES = {
     "zh": "委派还在进行，结束后才能清理",
     "en": "The delegation is still under way; clean it once it ends"
   },
+  "labels.delegationRunning": {
+    "zh": "还有委派在进行，等它结束或先取消再归档",
+    "en": "A delegation is still under way; wait for it to end or cancel it before archiving"
+  },
   "labels.delegationDirty": {
     "zh": "项目有未提交的改动，先提交再派 worktree 委派",
     "en": "The project has uncommitted changes; commit before delegating in a worktree"
@@ -12789,8 +12855,12 @@ export const MESSAGES = {
     "en": "Agent is still starting. Wait before sending"
   },
   "labels.agentIsStillProcessingThePreviousMessage": {
-    "zh": "Agent 还在处理上一条消息",
-    "en": "Agent is still processing the previous message"
+    "zh": "Agent 还在处理上一条消息或正在启动",
+    "en": "Agent is still processing the previous message or starting"
+  },
+  "labels.previousProviderGatewayStillRunning": {
+    "zh": "上一个服务商的网关还没退出，请稍后再试",
+    "en": "The previous provider’s gateway is still shutting down. Try again in a moment."
   },
   "labels.claudeCodeAcceptsImagesUpTo5mb": {
     "zh": "Claude Code 只接受 5MB 以内的图片",
@@ -14348,6 +14418,27 @@ export const MESSAGES = {
   "AgentAccounts.creditsHint": { "zh": "令牌是你在 WorkBuddy 登录后的登录令牌，用户 ID 是你的账号 ID，都只存在这台电脑的凭据文件里，用来读这个账号的积分余额和（国内版）签到。Antumi 不读取 WorkBuddy 桌面应用自己保存的登录。令牌会过期，过期后在这里重新填写。", "en": "The token is the sign-in token WorkBuddy gave you and the user ID is your account's ID. Both are kept only in this computer's credential file, to read this account's credit balance and (on the China site) to check in. Antumi does not read what the WorkBuddy app keeps of its own sign-in. A token expires; add a new one here when it does." },
   "AgentAccounts.creditsCheckin": { "zh": "每天自动签到", "en": "Check in every day" },
   "AgentAccounts.creditsCheckinHint": { "zh": "WorkBuddy 的活动条款可能不允许用程序代签；这个开关由你自己决定，默认关闭。", "en": "WorkBuddy's promotion terms may not allow checking in with a program; this switch is yours to decide, and is off by default." },
+  "AgentAccounts.checkinStatus": { "zh": "今日签到", "en": "Today's check-in" },
+  "AgentAccounts.checkinReading": { "zh": "正在查询签到状态…", "en": "Reading today's check-in…" },
+  "AgentAccounts.checkinCheckedIn": { "zh": "今日已签到", "en": "Checked in today" },
+  "AgentAccounts.checkinAvailable": { "zh": "今日未签到", "en": "Not checked in today" },
+  "AgentAccounts.checkinStreak": { "zh": "连续 {value1} 天", "en": "{value1} days in a row" },
+  "AgentAccounts.checkinNotEligible": { "zh": "这个账号不在签到活动范围内", "en": "This account is not part of the check-in activity" },
+  "AgentAccounts.checkinEnded": { "zh": "签到活动未进行或已结束", "en": "The check-in activity is not running or has ended" },
+  "AgentAccounts.checkinUnsupported": { "zh": "这个版本没有每日签到", "en": "This edition has no daily check-in" },
+  "AgentAccounts.checkinMissing": { "zh": "填写令牌后可以查询签到", "en": "Add a token to read the check-in" },
+  "AgentAccounts.checkinAuthExpired": { "zh": "登录已过期，请重新登录或填写令牌后再查", "en": "The sign-in has expired; sign in again or add a token, then read it again" },
+  "AgentAccounts.checkinFailed": { "zh": "签到状态查询失败，可重试", "en": "Could not read the check-in; try again" },
+  "AgentAccounts.checkinClaimFailed": { "zh": "签到失败，可重试", "en": "Could not check in; try again" },
+  "AgentAccounts.checkinClaimExpired": { "zh": "签到失败：登录已过期，请重新登录或填写令牌", "en": "Could not check in: sign-in expired; sign in again or add a token" },
+  "AgentAccounts.checkinServiceCode": { "zh": "服务错误码 {value1}", "en": "service error {value1}" },
+  "AgentAccounts.checkinErrorDetails": { "zh": "{value1}（{value2}）", "en": "{value1} ({value2})" },
+  "AgentAccounts.checkinClaim": { "zh": "签到", "en": "Check in" },
+  "AgentAccounts.checkinClaiming": { "zh": "签到中…", "en": "Checking in…" },
+  "AgentAccounts.checkinRetry": { "zh": "重试", "en": "Try again" },
+  "AgentAccounts.checkinSucceeded": { "zh": "签到成功", "en": "Checked in" },
+  "AgentAccounts.checkinSucceededCredit": { "zh": "签到成功，得 {value1} 积分", "en": "Checked in; got {value1} credits" },
+  "AgentAccounts.checkinAlready": { "zh": "今天已经签到过了", "en": "Already checked in today" },
   "AgentAccounts.browserSignIn": { "zh": "在浏览器里登录", "en": "Sign in in the browser" },
   "AgentAccounts.browserSignInAgain": { "zh": "重新在浏览器里登录", "en": "Sign in in the browser again" },
   "AgentAccounts.browserOpen": { "zh": "打开登录页", "en": "Open the sign-in page" },
@@ -14375,6 +14466,7 @@ export const MESSAGES = {
   "AgentAccounts.browserNote": { "zh": "这一步会以 WorkBuddy 官方客户端的身份（应用名与版本号）向 WorkBuddy 发请求；它不是 WorkBuddy 提供给第三方的接口，可能违反其条款，账号有被限制的风险。国内版的登录、余额和对话已在真实账号上试过，签到和国际版还没有。", "en": "This sends requests to WorkBuddy as its official client (its app name and version). It is not an interface WorkBuddy offers third parties, may break its terms, can put the account at risk. Sign-in, credits and chat have been tried on a real China-site account; check-in and the international site have not." },
   "AgentAccounts.creditsFromBrowser": { "zh": "浏览器登录，自动续期", "en": "Browser sign-in, renewed automatically" },
   "AgentAccounts.creditsNone": { "zh": "没有填令牌，读不到余额", "en": "No token, so no credit balance" },
+  "AgentAccounts.creditsNoneCheckin": { "zh": "没有填令牌，读不到余额和签到状态", "en": "Add a token to see the credit balance and check-in status" },
   "AgentAccounts.wallet": { "zh": "额度余额", "en": "Credit balance" },
   "AgentAccounts.walletUnlimited": { "zh": "无限", "en": "Unlimited" },
   "AgentAccounts.walletNone": { "zh": "无可用额度", "en": "No credits" },
@@ -14882,6 +14974,13 @@ export const MESSAGES = {
   "ConversationActions.archiveThisConversationWithItsWorktree": {"zh": "归档这条会话？归档后它的 worktree 就用不上了，之后取出归档会从分支重新建好。", "en": "Archive this conversation? Its worktree is no longer needed once it is archived; unarchiving lays it out again from its branch."},
   "ConversationActions.deleteThisConversationWithItsWorktree": {"zh": "删除这条会话及其聊天记录？项目目录会保留，不会改动其中的文件。", "en": "Delete this conversation and its chat history? Project directories and their files will be kept."},
   "ConversationActions.alsoCleanItsWorktree": {"zh": "同时清理它的 worktree（分支和提交都保留）", "en": "Also clean up its worktree (its branch and commits stay)"},
+  "ConversationActions.archiveThisConversationWithDelegateWorktrees": {"zh": "归档这条会话？它委派成员的 worktree 已经用不上了，清理后分支和提交都保留，取出归档时不会重新建好。", "en": "Archive this conversation? Its delegated members' worktrees are no longer needed; cleaning keeps their branches and commits, and they are not laid out again when it is unarchived."},
+  "ConversationActions.archiveThisConversationWithTerminals": {"zh": "归档这条会话？它启动的后台终端还在运行，不停止会一直运行下去。", "en": "Archive this conversation? The background terminals it started are still running and keep running unless stopped."},
+  "ConversationActions.alsoStopItsTerminals": {"zh": "同时停止它的 {count} 个后台终端", "en": "Also stop its {count} background {count, plural, one {terminal} other {terminals}}"},
+  "ConversationActions.delegatesStillRunning": {"zh": "其中 {count} 个还在运行，会被停止。", "en": "{count} of them {count, plural, one {is} other {are}} still running and will be stopped."},
+  "ConversationActions.stopsItsTerminals": {"zh": "还在运行的 {count} 个后台终端会被停止。", "en": "{count} background {count, plural, one {terminal} other {terminals}} still running will be stopped."},
+  "ConversationActions.dispatchedKeepRunning": {"zh": "派出的 {count} 个任务或团队工作会留在看板上继续运行。", "en": "{count} dispatched {count, plural, one {task or team run} other {tasks and team runs}} will keep running on the board."},
+  "ConversationActions.alsoCleanWorktrees": {"zh": "同时清理 {count} 个 worktree（分支和提交都保留）", "en": "Also clean up {count} worktrees (branches and commits stay)"},
   "ConversationActions.alsoDeletesItsDelegates": {"zh": "它委派出去的 {count} 个会话也会一起删除。", "en": "The {count} conversations it delegated to are deleted with it."},
   "labels.conversationInUseArchiveOrDeleteBeforeCleaning": {"zh": "会话还在使用，归档或删除会话后才能清理它的 worktree", "en": "The conversation is still in use. Archive or delete it before cleaning its worktree"},
   "BranchHolder.heldByArchivedConversationCleanable": {"zh": "「{branch}」仍被已归档会话「{title}」的 worktree 占用。清理那个 worktree 就能释放这个分支，分支和提交都保留，之后取出那个会话会重新建好。", "en": "{branch} is still checked out in the worktree of archived “{title}”. Cleaning up that worktree frees the branch; the branch and its commits stay, and unarchiving the conversation lays it out again."},
@@ -14931,6 +15030,10 @@ export const MESSAGES = {
   "PullRequest.blocker.notHosted": {"zh": "这个项目的 origin 不在 GitHub 或已登录的 GitLab 上", "en": "The project's origin is not on GitHub or a GitLab you are signed in to"},
   "PullRequest.blocker.detachedHead": {"zh": "worktree 没有检出分支", "en": "The worktree has no branch checked out"},
   "PullRequest.blocker.auth": {"zh": "这台电脑上没有 GitHub 凭据：登录 gh，或在 设置 → 集成 → GitHub 登录", "en": "No GitHub credential on this machine: sign in with gh, or in Settings → Integrations → GitHub"},
+  "PullRequest.blocker.notHostedCnb": {"zh": "这个项目的 origin 不在 GitHub 或已登录的 GitLab、CNB 上", "en": "The project’s origin is not on GitHub or a GitLab or CNB instance you are signed in to"},
+  "PullRequest.blocker.authCnb": {"zh": "请安装 CNB 插件，在 设置 → 集成 → CNB 登录这个站点；PR 还需 repo-basic-info:r、repo-code:r、repo-pr:r、repo-pr:rw 和 repo-notes:r 权限", "en": "Install the CNB plugin and sign in to this site in Settings → Integrations → CNB; PRs also need repo-basic-info:r, repo-code:r, repo-pr:r, repo-pr:rw and repo-notes:r permissions"},
+  "PullRequest.draftUnsupportedCnb": {"zh": "CNB 暂只支持创建普通 PR", "en": "CNB currently supports creating regular PRs only"},
+  "PullRequest.mergeOnCnb": {"zh": "在 CNB 合并", "en": "Merge on CNB"},
   "PullRequest.blocker.authGitlab": {"zh": "这台电脑上没有这个 GitLab 的凭据：登录 glab，或在 设置 → 集成 → GitLab 登录", "en": "No credential for this GitLab on this machine: sign in with glab, or in Settings → Integrations → GitLab"},
   "PullRequest.blocker.existingMr": {"zh": "这个分支已经有 MR。", "en": "The branch already has a merge request."},
   "PullRequest.blocker.headIsDefault": {"zh": "分支就是仓库的默认分支", "en": "The branch is the repository's default branch"},
@@ -14944,6 +15047,11 @@ export const MESSAGES = {
   "PullRequest.problem.notFound": {"zh": "GitHub 上没有这个仓库，或凭据看不到它", "en": "The repository is not on GitHub, or the credential cannot see it"},
   "PullRequest.problem.rateLimited": {"zh": "GitHub 的请求额度用完了，稍后再试", "en": "GitHub's rate limit is spent; try again later"},
   "PullRequest.problem.requestFailed": {"zh": "连不上 GitHub", "en": "Cannot reach GitHub"},
+  "PullRequest.problem.authFailedCnb": {"zh": "CNB 不认这个凭据，请重新登录", "en": "CNB rejected the credential; sign in again"},
+  "PullRequest.problem.forbiddenCnb": {"zh": "凭据没有这个仓库 PR 的权限", "en": "The credential lacks pull request access to this repository"},
+  "PullRequest.problem.notFoundCnb": {"zh": "CNB 上没有这个仓库或 PR，或凭据看不到它", "en": "The CNB repository or PR does not exist, or the credential cannot see it"},
+  "PullRequest.problem.rateLimitedCnb": {"zh": "CNB 请求过于频繁，请稍后重试", "en": "CNB rate limit reached; try again later"},
+  "PullRequest.problem.requestFailedCnb": {"zh": "连不上 CNB", "en": "Cannot reach CNB"},
   "PullRequest.problem.authFailedGitlab": {"zh": "GitLab 不认这个凭据，请重新登录", "en": "GitLab rejected the credential; sign in again"},
   "PullRequest.problem.forbiddenGitlab": {"zh": "凭据没有这个项目 MR 的权限", "en": "The credential lacks merge request access to this project"},
   "PullRequest.problem.notFoundGitlab": {"zh": "GitLab 上没有这个项目，或凭据看不到它", "en": "The project is not on GitLab, or the credential cannot see it"},
@@ -14993,7 +15101,7 @@ export const MESSAGES = {
   "PullRequest.mergeMethod.rebase": {"zh": "变基合并", "en": "Rebase and merge"},
   "PullRequest.mergeConfirm": {"zh": "把 PR #{number} 以「{method}」合入 {base}？远端分支会保留。", "en": "Merge PR #{number} into {base} with “{method}”? The remote branch stays."},
   "PullRequest.mergeConfirmMr": {"zh": "把 MR !{number} 以「{method}」合入 {base}？远端分支会保留。", "en": "Merge MR !{number} into {base} with “{method}”? The remote branch stays."},
-  "PullRequest.cutLooseOpen": {"zh": "这个分支还有一个开着的 PR（或 MR），你移除过它的关联，同一个分支只能开一个。先在 GitHub 或 GitLab 上关掉它再创建", "en": "The branch still has an open PR (or MR), one you removed the link to, and a branch can have only one. Close it on GitHub or GitLab first, then create"},
+  "PullRequest.cutLooseOpen": {"zh": "这个分支还有一个开着的 PR（或 MR），你移除过它的关联，同一个分支只能开一个。先在托管平台上关掉它再创建", "en": "The branch still has an open PR (or MR), one you removed the link to, and a branch can have only one. Close it on the hosting platform first, then create"},
   "antumiTools.pullRequestStatus": {"zh": "查看 PR 状态", "en": "Check PR status"},
   "antumiTools.pullRequestCreate": {"zh": "创建 PR", "en": "Create PR"},
   "AgentChannels.hintDetail": {"zh": "它只读你选的项目来回答，碰不到这台电脑上别的东西。", "en": "It answers only from the projects you pick and reaches nothing else on this computer."},
@@ -15321,7 +15429,7 @@ export const MESSAGES = {
   "BackendLocation.problemPty": {"zh": "「{distro}」的系统库太旧。", "en": "The system libraries in {distro} are too old."},
   "BackendLocation.problemPtyFix": {"zh": "后端的终端组件按 Ubuntu 20.04 编译，需要同样新或更新的系统库。换一个新些的发行版，或升级这个。", "en": "The backend's terminal component is built for Ubuntu 20.04 and later system libraries. Use a newer distro, or upgrade this one."},
   "BackendLocation.problemPtyLoad": {"zh": "「{distro}」里的后端没能加载终端组件。", "en": "The backend in {distro} could not load its terminal component."},
-  "BackendLocation.problemPtyLoadFix": {"zh": "多半是 Antumi 安装包的问题，与这台机器无关。更新 Antumi 后再试；还不行，请把下面的报错通过「反馈」发给我们。", "en": "This is most likely a problem with Antumi's package, not this machine. Update Antumi and try again; if it persists, send us the error below through Feedback."},
+  "BackendLocation.problemPtyLoadFix": {"zh": "多半是 Antumi 安装包的问题，与这台机器无关。请更新 Antumi 后再试。如果问题仍然存在，请通过「支持与反馈」发送下面的报错。", "en": "This is most likely an issue with the Antumi installation package. Update Antumi and try again. If the issue persists, send us the error below through Support & feedback."},
   "BackendLocation.problemStart": {"zh": "「{distro}」里的后端没能启动。", "en": "The backend in {distro} did not start."},
   "BackendLocation.problemStartFix": {"zh": "完整日志在发行版里的 {log}。", "en": "The full log is in {log} inside the distro."},
   "BackendLocation.chooseDescriptionSsh": {"zh": "远程服务器需要运行 Linux、装好要用的 Agent，并支持 SSH 免密码登录。没有 Node 24 时，Antumi 会自动安装。", "en": "The server must run Linux, have the Agents you use installed, and allow SSH login without a password prompt. Antumi installs Node 24 there if needed."},

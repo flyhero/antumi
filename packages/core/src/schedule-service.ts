@@ -55,8 +55,9 @@ const KEEP_SETTLED = 50
 // A resume that went out this recently and hit the limit again: the quota reading that let it go
 // was wrong, so the next waits a while rather than trying every minute.
 const RELIMIT_MS = 2 * 60_000
-// Refusals that another try may get past: the agent is busy, or the daemon is not back yet.
-const TRANSIENT = new Set(['chat-busy', 'branch-switch-busy', 'conversation-running', 'daemon-unavailable'])
+// Refusals that another try may get past: the agent is busy, a route is still shutting down, or the
+// daemon is not back yet.
+const TRANSIENT = new Set(['chat-busy', 'branch-switch-busy', 'conversation-running', 'daemon-unavailable', 'provider-route-busy'])
 
 const SELECT = `SELECT id, target, title, agent, not_before AS notBefore, check_at AS checkAt, resets_at AS resetsAt,
   held_by AS heldBy, position, status, conversation_id AS conversationId, attempts, error, created_at AS createdAt, settled_at AS settledAt,

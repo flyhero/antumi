@@ -114,6 +114,7 @@ export * from './delegation-delivery'
 export * from './version-order'
 
 export * from './provider-import'
+export * from './config-transfer'
 export * from './agent-proxy'
 export * from './agent-proxy-policy'
 

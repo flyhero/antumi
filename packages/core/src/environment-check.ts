@@ -219,15 +219,17 @@ export class EnvironmentService {
 
   private async detectTool(tool: EnvironmentTool): Promise<EnvironmentCheck> {
     const { pathEnv, platform, signedIn, authentication } = this.options
-    const detect = isAgentKind(tool) ? adapterOf(tool).detect : undefined
+    const adapter = isAgentKind(tool) ? adapterOf(tool) : undefined
+    const detect = adapter?.detect
     if (detect) {
       const detected = await detect(pathEnv, platform)
+      const login = detected.status === 'ok' && adapter?.nativeAccountLogin ? { nativeAccountLogin: true as const } : {}
       if (detected.status === 'ok' && detected.signedIn !== true) {
         const auth = authentication?.[tool]
         const identity = auth ? await auth().catch(() => ({ signedIn: null })) : { signedIn: signedIn[tool] ? await signedIn[tool]().catch(() => null) : null }
-        if (identity.signedIn === true || (detected.signedIn === null && identity.signedIn !== null)) return { tool, ...detected, ...identity }
+        if (identity.signedIn === true || (detected.signedIn === null && identity.signedIn !== null)) return { tool, ...detected, ...login, ...identity }
       }
-      return { tool, ...detected }
+      return { tool, ...detected, ...login }
     }
     const path = await findOnPath(tool, pathEnv, platform)
     if (!path) return { tool, status: 'missing', version: null, path: null, signedIn: null }

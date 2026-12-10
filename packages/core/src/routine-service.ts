@@ -83,9 +83,10 @@ function sameLaunch(before: RoutineTarget, after: RoutineTarget): boolean {
 }
 
 // The phone receives a summary of the latest run and fetches the actual results by page.
-export function routineSummary({ id, title, enabled, schedule, nextRunAt, conversationMode, conversationId, lastRun }: Routine): RoutineSummary {
+export function routineSummary({ id, title, enabled, schedule, nextRunAt, conversationMode, conversationId, lastRun, target }: Routine): RoutineSummary {
   // Older phones reject a schedule kind they don't know, and no phone shows the schedule.
-  const summary = { id, title, enabled, schedule: schedule.kind === 'cron' ? { kind: 'manual' } as const : schedule, nextRunAt, conversationMode, conversationId }
+  const summary = { id, title, enabled, schedule: schedule.kind === 'cron' ? { kind: 'manual' } as const : schedule, nextRunAt, conversationMode, conversationId,
+    profileId: target.kind === 'profile' ? target.profileId : null }
   if (!lastRun) return { ...summary, lastRun: null }
   const { result: _result, ...run } = lastRun
   return { ...summary, lastRun: run }

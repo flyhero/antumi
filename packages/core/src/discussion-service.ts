@@ -56,7 +56,7 @@ const DISCUSSION_SELECT = `SELECT id, title, topic, format, requirements, projec
 const MEMBER_SELECT = `SELECT id, discussion_id AS discussionId, conversation_id AS conversationId, agent, model_provider AS modelProvider, model, effort,
   permission_mode AS permissionMode, profile_id AS profileId, name, role, position, removed_at AS removedAt FROM discussion_members`
 const POST_SELECT = `SELECT id, discussion_id AS discussionId, sequence, round, member_id AS memberId, kind, text, mentions,
-  topic, initial, attachments, delivery, reply_to AS replyTo, delivered, state, skipped, error, stage, version, verdict,
+  topic, initial, attachments, delivery, reply_to AS replyTo, delivered, state, model_settings, skipped, error, stage, version, verdict,
   created_at AS createdAt, updated_at AS updatedAt FROM discussion_posts`
 
 type PostAttachments = Pick<DiscussionPost, 'images' | 'files'>
@@ -68,7 +68,7 @@ type Delivery = { text: string; sources: string[]; textOnly?: boolean }
 type PendingAsk = { post: DiscussionPost; member: DiscussionMember; delivery: Delivery }
 type StoredPost = DiscussionPost & { delivered: string[]; delivery: Delivery | null; replyTo: string | null; initial: boolean }
 type PostFields = Pick<DiscussionPost, 'round' | 'memberId' | 'kind' | 'text' | 'mentions' | 'state'>
-  & Partial<Pick<StoredPost, 'topic' | 'initial' | 'stage' | 'version' | 'verdict' | 'images' | 'files' | 'delivery' | 'replyTo'>>
+  & Partial<Pick<StoredPost, 'topic' | 'initial' | 'stage' | 'version' | 'verdict' | 'images' | 'files' | 'delivery' | 'replyTo' | 'modelSettings'>>
 // What a turn is asked as: in a review, the stage and draft version it writes, and which of the
 // posts it has not seen it may see.
 type Ask = Pick<DiscussionPost, 'stage' | 'version'> & { visible?: (post: DiscussionPost) => boolean }
@@ -842,7 +842,7 @@ export class DiscussionService {
       await this.deliver(publicPost(post), member, delivery, true)
       return
     }
-    this.settle(post.id, member.conversationId, state === 'completed' ? null : error ?? state)
+    this.settle(post.id, member.conversationId, state === 'completed' ? null : error ?? state, turn.modelSettings)
   }
 
   private async resolveAttachments(input: DiscussionAttachmentInput): Promise<PostAttachments> {
@@ -885,7 +885,7 @@ export class DiscussionService {
     // The final draft is the author's latest, as written; the verdict says whether it passed.
     const draft = posts.findLast((post) => (post.stage === 'draft' || post.stage === 'revise') && post.state === 'done' && post.memberId === discussion.chairId)
     if (!draft) return
-    this.announcePosts(id, [this.insertPost(id, { round: discussion.round, memberId: discussion.chairId, kind: 'summary', text: draft.text, mentions: [], state: 'done', stage: 'final', version: next.version, verdict: next.verdict })])
+    this.announcePosts(id, [this.insertPost(id, { round: discussion.round, memberId: discussion.chairId, kind: 'summary', text: draft.text, mentions: [], state: 'done', stage: 'final', version: next.version, verdict: next.verdict, modelSettings: draft.modelSettings })])
     this.write(id, { state: 'done', step: 'summary' })
   }
 
@@ -981,7 +981,7 @@ export class DiscussionService {
   }
 
   // A pending post takes its turn's reply; error marks it failed, keeping what was said before it ended.
-  private settle(postId: string, conversationId: string | null, error: string | null): void {
+  private settle(postId: string, conversationId: string | null, error: string | null, modelSettings?: DiscussionPost['modelSettings']): void {
     const post = this.findPost(postId)
     if (!post || post.state !== 'pending') return
     const text = conversationId ? this.replyOf(conversationId, deliveryRef(postId, post.delivery)) : ''
@@ -1000,8 +1000,8 @@ export class DiscussionService {
           if (source && !source.delivered.includes(post.memberId)) deliver.run(JSON.stringify([...source.delivered, post.memberId]), id)
         }
       }
-      this.db.prepare('UPDATE discussion_posts SET text = ?, state = ?, error = ?, verdict = ?, skipped = ?, delivery = NULL, updated_at = ? WHERE id = ?')
-        .run(text, state, reason, verdict, Number(skipped), this.now(), postId)
+      this.db.prepare('UPDATE discussion_posts SET text = ?, state = ?, error = ?, verdict = ?, skipped = ?, model_settings = ?, delivery = NULL, updated_at = ? WHERE id = ?')
+        .run(text, state, reason, verdict, Number(skipped), modelSettings ? JSON.stringify(modelSettings) : null, this.now(), postId)
     })
     this.announcePosts(post.discussionId, [this.postOf(post.discussionId, postId)])
   }
@@ -1019,13 +1019,13 @@ export class DiscussionService {
     const postId = randomUUID()
     const at = this.now()
     const row = this.db.prepare('SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM discussion_posts WHERE discussion_id = ?').get(id)
-    const { images, files } = post
+    const { images, files, modelSettings } = post
     for (const { id } of [...images ?? [], ...files ?? []]) this.deps.attachments.assertStored(id)
-    this.db.prepare(`INSERT INTO discussion_posts (id, discussion_id, sequence, round, member_id, kind, text, mentions, topic, delivered, state, error, stage, version, verdict, created_at, updated_at, attachments, initial, delivery, reply_to)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    this.db.prepare(`INSERT INTO discussion_posts (id, discussion_id, sequence, round, member_id, kind, text, mentions, topic, delivered, state, error, stage, version, verdict, created_at, updated_at, attachments, initial, delivery, reply_to, model_settings)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(postId, id, Number(row?.next ?? 1), post.round, post.memberId, post.kind, post.text, JSON.stringify(post.mentions), Number(post.topic ?? false),
         post.state, post.stage ?? null, post.version ?? null, post.verdict ?? null, at, at, images || files ? JSON.stringify({ images, files }) : null,
-        Number(post.initial ?? false), post.delivery ? JSON.stringify(post.delivery) : null, post.replyTo ?? null)
+        Number(post.initial ?? false), post.delivery ? JSON.stringify(post.delivery) : null, post.replyTo ?? null, modelSettings ? JSON.stringify(modelSettings) : null)
     this.write(id, {})
     return this.postOf(id, postId)
   }
@@ -1048,6 +1048,7 @@ export class DiscussionService {
   private parsePost(row: Record<string, unknown>): StoredPost {
     const post = DiscussionPost.parse({
       ...row, ...(row.attachments ? JSON.parse(String(row.attachments)) : {}), mentions: JSON.parse(String(row.mentions)),
+      ...(row.model_settings ? { modelSettings: JSON.parse(String(row.model_settings)) } : {}),
       topic: Boolean(row.topic), skipped: Boolean(row.skipped)
     })
     return { ...post, delivered: JSON.parse(String(row.delivered)), delivery: row.delivery ? JSON.parse(String(row.delivery)) : null,

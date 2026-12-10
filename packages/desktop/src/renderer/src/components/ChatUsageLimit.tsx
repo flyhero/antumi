@@ -12,8 +12,8 @@ import { useChatSurface } from './chat-surface'
 export type UsageLimitItem = Extract<ChatItem, { kind: 'usageLimit' }>
 
 export function usageLimitOpen(item: UsageLimitItem, now: number): boolean {
-  const waiting = item.status === 'waiting' || item.status === 'retrying'
-  return waiting && (item.resetsAt === null || item.resetsAt > now)
+  if (item.status === 'retrying') return true
+  return item.status === 'waiting' && (item.resetsAt === null || item.resetsAt > now || Boolean(item.error))
 }
 
 // The name of the account core moved the agent to, to go on at once; null where it did not.
@@ -96,7 +96,9 @@ export function ChatUsageLimitCard({ conversation, item }: { conversation: Conve
     : item.autoContinue && item.continueAt !== null
       ? t('ChatUsageLimit.willAutoResumeAt', { value1: formatClock(item.continueAt, now) })
       : item.resetsAt !== null
-        ? t('ChatUsageLimit.quotaResets', { value1: formatClock(item.resetsAt, now) })
+        ? item.resetsAt <= now
+          ? t('ChatUsageLimit.quotaRestored')
+          : t('ChatUsageLimit.quotaResets', { value1: formatClock(item.resetsAt, now) })
         : t('ChatUsageLimit.quotaResetTimeIsUnknown')
   return (
     <div className="chat-request chat-usage-limit" role="status">

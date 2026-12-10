@@ -89,6 +89,10 @@ export const ChatSettings = z.object({
   // Whether agents note down what is left for the user as the conversation's to-dos (TODO_TOOLS),
   // from their next start, and clients show them. Older cores omit it.
   userTodos: z.boolean().optional(),
+  // Which groups of Antumi's tools agents get, from their next start, by AntumiToolGroup; a group left
+  // out takes its default (antumiToolsOn). Keyed by any string so a client reads a group it does not
+  // know of. Older cores omit it, and serve every group.
+  antumiTools: z.record(z.string(), z.boolean()).optional(),
   // The user's local knowledge base, given to agents from their next start; null is none. Nullable so a
   // client can clear it through a partial update. Older cores omit it.
   knowledgeBase: KnowledgeBase.nullable().optional(),
@@ -273,6 +277,8 @@ export type UsageLimitStatus = (typeof USAGE_LIMIT_STATUSES)[number]
 // Every item has a stable id; a newer revision of it replaces the one the client holds.
 const Base = z.object({ id: z.string(), stageId: z.string(), revision: z.number().int(), at: z.number() })
 
+export const ChatModelSettings = z.object({ model: z.string().nullable(), effort: z.string().nullable() })
+
 export const ChatModelRequest = z.object({
   // Epoch ms when the model request was sent; null when unknown.
   startedAt: z.number().nullable(),
@@ -370,6 +376,8 @@ export const ChatItem = z.discriminatedUnion('kind', [
   Base.extend({
     kind: z.literal('turn'),
     state: ChatTurnState.catch('completed'),
+    // The stage's model and effort when the turn ended, where the agent reported them.
+    modelSettings: ChatModelSettings.optional(),
     failureReason: WorkFailureReason.optional().catch(undefined),
     error: z.string().nullable(),
     durationMs: z.number().nullable(),

@@ -58,7 +58,7 @@ const network = vi.hoisted(() => ({
 }))
 const networkNow = vi.hoisted(() => vi.fn(async (): Promise<boolean | null> => true))
 const transport = vi.hoisted(() => vi.fn<(options: MobileConnectOptions) => Promise<MobileConnection>>())
-vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
+vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' }, Appearance: { setColorScheme: vi.fn() } }))
 vi.mock('expo', () => ({ requireOptionalNativeModule: (name: string) => name === 'AntumiPush' ? pushNative : null }))
 vi.mock('expo-application', () => ({ nativeApplicationVersion: '0.1' }))
 vi.mock('expo-device', () => ({ deviceName: 'Phone' }))
@@ -87,7 +87,6 @@ const sshNative = vi.hoisted(() => ({
 vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
   CACHED_CHATS: 5,
-  DEFAULT_CONVERSATION_LIST: { view: 'status', sort: 'recent', folded: [] },
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false, refreshChatsOnReconnect: true })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {})
@@ -158,20 +157,6 @@ beforeEach(async () => {
 // A reconnect timer of one test's session must not fire in the next and take its queued links.
 afterEach(async () => { await session.disconnect() })
 
-it('keeps the phone project view and folded paths separate for each paired computer', async () => {
-  await session.boot()
-  session.useSession.setState({ current: computer.key })
-  await session.setConversationList({ view: 'project' })
-  await session.setConversationList({ sort: 'title', folded: ['project:/one/app'] })
-  session.useSession.setState({ current: otherKey })
-  await session.setConversationList({ view: 'status' })
-  expect(session.useSession.getState().settings.conversationLists).toEqual({
-    [computer.key]: { view: 'project', sort: 'title', folded: ['project:/one/app'] },
-    [otherKey]: { view: 'status', sort: 'recent', folded: [] }
-  })
-  expect(saveSettings).toHaveBeenLastCalledWith(session.useSession.getState().settings)
-})
-
 it('probes an open link on iOS when the app comes back', async () => {
   ;(Platform as { OS: string }).OS = 'ios'
   try {
@@ -187,6 +172,48 @@ it('probes an open link on iOS when the app comes back', async () => {
   } finally {
     ;(Platform as { OS: string }).OS = 'android'
   }
+})
+
+describe('project filters on a paired computer', () => {
+  it('keeps rapid choices, including All, separate across tabs and computers', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer, other], current: computer.key })
+    const writing = deferred<void>()
+    vi.mocked(saveComputers).mockReturnValueOnce(writing.promise)
+    const first = session.rememberProjectFilter(computer.key, 'conversations', '/work/app')
+    const second = session.rememberProjectFilter(computer.key, 'tasks', '/else/app')
+    const all = session.rememberProjectFilter(computer.key, 'conversations', null)
+    session.useSession.setState({ current: other.key })
+    const last = session.rememberProjectFilter(other.key, 'conversations', '/work/other')
+    // A choice delivered by the previous computer's screen cannot change either pairing.
+    await session.rememberProjectFilter(computer.key, 'tasks', null)
+    writing.resolve()
+    await Promise.all([first, second, all, last])
+    expect(saveComputers).toHaveBeenLastCalledWith([
+      { ...computer, projectFilters: { conversations: null, tasks: '/else/app' } },
+      { ...other, projectFilters: { conversations: '/work/other' } }
+    ])
+  })
+
+  it('waits for both lists from the new link even if the previous link finishes loading', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer, other] })
+    const a = link(), b = link()
+    const aTasks = deferred<Task[]>(), bTasks = deferred<Task[]>()
+    a.call.mockImplementation(async (method) => method === 'tasks.list' ? aTasks.promise : [])
+    b.call.mockImplementation(async (method) => method === 'tasks.list' ? bTasks.promise : [])
+    transport.mockResolvedValueOnce(a.connection).mockResolvedValueOnce(b.connection)
+    const first = session.connect(computer.key)
+    await vi.waitFor(() => expect(a.call).toHaveBeenCalledWith('tasks.list', {}))
+    const second = session.connect(other.key)
+    await vi.waitFor(() => expect(b.call).toHaveBeenCalledWith('tasks.list', {}))
+    aTasks.resolve([])
+    await first
+    expect(session.useSession.getState()).toMatchObject({ current: other.key, status: 'online', listsReady: false })
+    bTasks.resolve([])
+    await second
+    expect(session.useSession.getState().listsReady).toBe(true)
+  })
 })
 
 describe('conversation search on the phone', () => {

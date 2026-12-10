@@ -348,6 +348,11 @@ export class ConversationStore {
     }
   }
 
+  // Told of a conversation whose permission mode, or leave to bypass, changed, whichever way it
+  // did: the user, a phone, the agent itself. Members on their caller's mode follow it.
+  private modeChanged: (id: string) => void = () => {}
+  onModeChange(listener: (id: string) => void): void { this.modeChanged = listener }
+
   setChatOptions(id: string, patch: ChatOptions): void {
     const queued = this.pendingChatOptions.get(id)
     if (queued) {
@@ -364,8 +369,11 @@ export class ConversationStore {
   }
 
   private writeChatOptions(id: string, patch: ChatOptions): void {
+    const before = this.chatOptions(id)
     this.db.prepare('UPDATE conversations SET chat_options = ? WHERE id = ?')
-      .run(JSON.stringify({ ...this.chatOptions(id), ...patch }), id)
+      .run(JSON.stringify({ ...before, ...patch }), id)
+    if ((patch.permissionMode !== undefined && patch.permissionMode !== before.permissionMode)
+      || (patch.allowBypass !== undefined && patch.allowBypass !== (before.allowBypass ?? false))) this.modeChanged(id)
   }
 
   private retryChatOptions(): void {
@@ -412,6 +420,12 @@ export class ConversationStore {
 
   latestStage(id: string, agent: AgentKind): ConversationStage | null {
     const row = this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? AND agent = ? ORDER BY rowid DESC LIMIT 1`).get(id, agent)
+    return row ? stage(row) : null
+  }
+
+  // The conversation's newest stage, whichever agent ran it.
+  lastStage(id: string): ConversationStage | null {
+    const row = this.db.prepare(`${STAGE_SELECT} WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1`).get(id)
     return row ? stage(row) : null
   }
 

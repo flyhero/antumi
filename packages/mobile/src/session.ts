@@ -45,6 +45,7 @@ import {
   type RpcResult,
   type Task,
   type TaskCall,
+  type TodoGroup,
   type ModelProvider,
   AGENT_KINDS, agentReadiness, isLocked
 } from '@antumi/protocol'
@@ -60,7 +61,10 @@ import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaProviders } from './quota-text'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
-import { CACHED_CHATS, computerLabel, dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
+import { appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from './appearance-choice'
+import { applyLook } from './theme'
+import { CACHED_CHATS, computerLabel, dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ProjectFilterTab, type Settings } from './storage'
+import { todosShown } from './conversation-todos'
 import { closeSshTunnel, forgetSshPassword, listSshKeys, openSshTunnel, runSshHelper, saveSshPassword, sshAvailable, sshError, type SshTunnelInfo } from './ssh'
 import type { SshConfig, SshEndpoint } from './ssh-config'
 import { computerUrls, connectWithSsh, tunnelUrl } from './ssh-connection'
@@ -89,6 +93,8 @@ type State = {
   conversations: Record<string, Conversation>
   routines: RoutineSummary[] | null
   tasks: Record<string, Task>
+  // Both conversation and task snapshots have arrived for this refresh of the online link.
+  listsReady: boolean
   chats: Record<string, ChatView>
   providers: ModelProvider[]
   // Undefined until the current connection supplies its default; null means no global default.
@@ -120,6 +126,7 @@ export const useSession = create<State>()(() => ({
   conversations: {},
   routines: null,
   tasks: {},
+  listsReady: false,
   chats: {},
   providers: [],
   defaultPermissionMode: undefined,
@@ -419,6 +426,8 @@ export function setSshPasswords(computerKey: string, passwords: { endpoint?: str
 export async function boot(): Promise<void> {
   key = await phoneKey()
   const [computers, settings] = await Promise.all([loadComputers(), loadSettings()])
+  // Before ready, so the first screen draws in the picked look.
+  applyLook(paletteOf(settings.palette), appearanceOf(settings.appearance))
   useSession.setState({ computers, settings, locked: settings.lock, ready: true })
   for (const computer of computers) void configureComputerPush(computer).catch(() => {})
   // The system's own network callback, so a lost network pauses the countdown at once even without
@@ -484,14 +493,6 @@ export function unlock(): void {
   useSession.setState({ locked: false })
 }
 
-export async function setConversationList(change: Partial<ConversationListSettings>): Promise<void> {
-  const { current, settings } = useSession.getState()
-  if (!current) return
-  const lists = settings.conversationLists ?? {}
-  await updateSettings({ conversationLists: { ...lists, [current]: { ...DEFAULT_CONVERSATION_LIST, ...lists[current], ...change } } })
-    .catch(() => say(t('settingsSaveFailed')))
-}
-
 export async function setConversationAlerts(enabled: boolean): Promise<void> {
   if (!enabled) clearConversationNotices()
   await updateSettings({ conversationAlerts: enabled }).catch(() => say(t('settingsSaveFailed')))
@@ -528,6 +529,12 @@ export async function setOfflineRecovery(enabled: boolean): Promise<void> {
   updateOfflinePush(computer)
   applyOfflineSettings()
   await saving
+}
+
+export async function rememberProjectFilter(computerKey: string | null, tab: ProjectFilterTab, project: string | null): Promise<void> {
+  if (computerKey === null || useSession.getState().current !== computerKey) return
+  await updateComputer(computerKey, (each) => ({ ...each, projectFilters: { ...each.projectFilters, [tab]: project } }))
+    .catch(() => say(t('settingsSaveFailed')))
 }
 
 async function updateComputer(computerKey: string, change: (computer: Computer) => Computer): Promise<void> {
@@ -644,6 +651,16 @@ async function openNotification(): Promise<void> {
 
 export async function setLock(lock: boolean): Promise<void> {
   await updateSettings({ lock })
+}
+
+export async function setPalette(palette: PaletteName): Promise<void> {
+  applyLook(palette, appearanceOf(useSession.getState().settings.appearance))
+  await updateSettings({ palette }).catch(() => say(t('settingsSaveFailed')))
+}
+
+export async function setAppearance(appearance: AppearanceChoice): Promise<void> {
+  applyLook(paletteOf(useSession.getState().settings.palette), appearance)
+  await updateSettings({ appearance }).catch(() => say(t('settingsSaveFailed')))
 }
 
 async function updateSettings(change: Partial<Settings>): Promise<void> {
@@ -1134,7 +1151,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     retryLater(computer.key)
   })
   useSession.setState({
-    status: 'online', welcome, defaultPermissionMode: hasDefaultMode ? undefined : null,
+    status: 'online', welcome, listsReady: false, defaultPermissionMode: hasDefaultMode ? undefined : null,
     disabledAgents: hasDisabledAgents ? undefined : [],
     ...(!hasProjectColors ? { projectColors: {} } : {}),
     ...(!welcome.features.includes('mobile-routines') ? { routines: null } : {})
@@ -1230,6 +1247,7 @@ export async function refresh(): Promise<void> {
   const link = connection
   if (!link) return
   const id = ++refreshId
+  useSession.setState({ listsReady: false })
   if ((useSession.getState().settings.refreshChatsOnReconnect ?? true) && link.welcome.access === 'operate') {
     await syncImportedSessions(link)
     if (connection !== link || id !== refreshId) return
@@ -1272,7 +1290,7 @@ export async function refresh(): Promise<void> {
     const tasks = await link.call('tasks.list', {})
     if (connection !== link || id !== refreshId) return
     const byId = mergeTasks(tasks)
-    useSession.setState({ tasks: byId })
+    useSession.setState({ tasks: byId, listsReady: true })
     for (const task of Object.values(byId)) showTaskNotices(task)
     // The open chat always catches up. The chats kept for a quick open do too when the user wants
     // the content they read offline to be current, newest first so a long list stays bounded.
@@ -1435,7 +1453,39 @@ export function agentWork(id: string): Promise<AgentWork | null> {
   return call('agentProfiles.work', { id })
 }
 
-// Its home conversation: the one it has; the computer makes one, never a phone.
+// A conversation's to-dos while its chat is open: the list as read, then each change the computer
+// sends. Subscribed before the read, so a change that overtakes it wins. A list that cannot be read
+// is no list: the chat is what the page is for, so nothing is said.
+export function watchTodos(id: string, receive: (groups: TodoGroup[]) => void): () => void {
+  const link = connection
+  if (!link || !todosShown(link.welcome.features)) return () => {}
+  let active = true
+  let changed = false
+  const off = link.on('todos.changed', ({ conversationId, groups }) => {
+    if (!active || connection !== link || conversationId !== id) return
+    changed = true
+    receive(groups)
+  })
+  void link.call('todos.list', { id }).then((groups) => {
+    if (active && !changed && connection === link) receive(groups)
+  }).catch(() => {})
+  return () => { active = false; off() }
+}
+
+// Ticks one item, or a whole group with no item named; the answer is the list as it now stands,
+// null where the computer refused, which the notice says.
+export function checkTodo(id: string, groupId: string, itemId: string | null, done: boolean): Promise<TodoGroup[] | null> {
+  return call('todos.check', { id, groupId, done, ...(itemId !== null ? { itemId } : {}) })
+}
+
+// Stops one piece of the conversation's background work, apart from the turn; true once the
+// computer has passed it on. The work itself reports stopped in the chat.
+export async function stopBackgroundWork(id: string, itemId: string): Promise<boolean> {
+  return (await call('conversations.stopBackground', { id, itemId })) !== null
+}
+
+// Its home conversation: the one it has, or one the computer opens now. An older computer makes
+// none for a phone and says so in the notice.
 export async function openAgentHome(id: string): Promise<void> {
   const route = useNavigation.getState().stack.at(-1)
   const home = await call('agentProfiles.openHome', { id })
@@ -1578,9 +1628,11 @@ export function setDraftText(id: string, text: string): void {
 }
 
 // While a turn runs, the message waits its turn (queue); otherwise the agent must be idle.
-export async function send(id: string, text: string, images: readonly string[] = [], queue = false): Promise<boolean> {
+export async function send(id: string, text: string, images: readonly string[] = [], queue = false, references: readonly ChatReference[] = []): Promise<boolean> {
   if (images.length > MAX_CHAT_IMAGES) { say(t('draftImagesFull', { count: MAX_CHAT_IMAGES })); return false }
-  return (await call('conversations.send', { id, text, ref: randomUUID(), ...(images.length ? { images: [...images] } : {}), ...(queue ? { queue: true } : {}) })) !== null
+  return (await call('conversations.send', {
+    id, text, ref: randomUUID(), ...(images.length ? { images: [...images] } : {}), ...(queue ? { queue: true } : {}), ...(references.length ? { references: [...references] } : {})
+  })) !== null
 }
 
 // Keep requests ordered, including starting a stopped conversation, without holding the input.
@@ -1733,8 +1785,20 @@ export async function archiveConversation(id: string): Promise<boolean> {
   return (await call('conversations.setArchived', { id, archived: true })) !== null
 }
 
+// Taking an archive back, as the list's undo does.
+export async function unarchiveConversation(id: string): Promise<boolean> {
+  return (await call('conversations.setArchived', { id, archived: false })) !== null
+}
+
 export async function deleteConversation(id: string): Promise<boolean> {
   return (await call('conversations.delete', { id })) !== null
+}
+
+// A free conversation, as the computer's list pins it: the row moves to the pinned section.
+export async function setConversationPinned(id: string, pinned: boolean): Promise<boolean> {
+  const changed = await call('conversations.setPinned', { id, pinned })
+  if (changed) useSession.setState((state) => ({ conversations: { ...state.conversations, [id]: changed } }))
+  return changed !== null
 }
 
 export async function continueChat(id: string): Promise<void> {
@@ -1773,8 +1837,11 @@ function keepTask(task: Task): void {
 }
 
 // A task in recent projects, the first its primary, for the computer's agent to plan or carry out once started.
-export async function createTask(options: { title: string; details: string; repos: readonly string[]; agent: AgentKind; modelProvider?: string | null; model?: string; effort?: string }): Promise<Task | null> {
-  const task = await call('tasks.create', { title: options.title, ...(options.details ? { details: options.details } : {}), repos: [...options.repos], agent: options.agent, launch: { modelProvider: options.modelProvider ?? null, model: options.model ?? null, effort: options.effort ?? null } })
+// permissionMode: the mode it runs in when started; left out, it plans first (task-start.ts).
+export async function createTask(options: { title: string; details: string; repos: readonly string[]; agent: AgentKind; modelProvider?: string | null; model?: string; effort?: string; permissionMode?: ChatPermissionMode; images?: readonly { id: string; name: string }[] }): Promise<Task | null> {
+  const launch = { modelProvider: options.modelProvider ?? null, model: options.model ?? null, effort: options.effort ?? null, ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}) }
+  const images = options.images ?? []
+  const task = await call('tasks.create', { title: options.title, ...(options.details ? { details: options.details } : {}), repos: [...options.repos], agent: options.agent, launch, ...(images.length ? { images: [...images] } : {}) })
   if (task) keepTask(task)
   return task
 }
@@ -1863,20 +1930,40 @@ export async function handOff(id: string, options: {
 
 // A model or effort left out is the agent's own default. allowBypass as from the computer, which
 // still refuses bypass where its settings have it off.
+// files: picked on the phone, put in the conversation's folder once it is made and before it
+// starts. One that cannot be takes the conversation away again, so backing out of the error leaves
+// nothing half made.
 export async function startConversation(options: {
   agent: Conversation['agent']; projectPaths: readonly string[]; worktree: boolean; text: string; images: readonly string[]
+  files?: readonly { name: string; read: () => Promise<Uint8Array> }[]
   permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null
 }): Promise<string | null> {
   if (connection && useSession.getState().defaultPermissionMode === undefined) return null
+  const computer = computerOf()
   const created = await call('conversations.create', {
     agent: options.agent, projectPaths: [...options.projectPaths], deferStart: true, allowBypass: true, permissionMode: options.permissionMode,
     ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
     ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}), ...(options.worktree ? { worktree: true } : {})
   })
   if (!created) return null
+  const uploaded: UploadedFile[] = []
+  for (const file of options.files ?? []) {
+    let done: UploadedFile | null = null
+    try {
+      done = computer ? await uploadFile(await file.read(), file.name, created.id, computer) : null
+    } catch {
+      say(t('filePickFailed'))
+    }
+    if (!done) {
+      await call('conversations.delete', { id: created.id })
+      return null
+    }
+    uploaded.push(done)
+  }
   useSession.setState((state) => ({ conversations: { ...state.conversations, [created.id]: created } }))
   if (!(await call('conversations.continue', { id: created.id }))) return created.id
-  await send(created.id, options.text, options.images)
+  const composed = appendUploadedFiles(options.text, uploaded, options.agent)
+  await send(created.id, composed.text, options.images, false, composed.references)
   return created.id
 }
 

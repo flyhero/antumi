@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' } }))
+vi.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' }, Appearance: { setColorScheme: vi.fn() } }))
 vi.mock('expo-application', () => ({}))
 vi.mock('expo-device', () => ({}))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))

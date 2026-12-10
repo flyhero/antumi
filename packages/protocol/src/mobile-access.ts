@@ -65,6 +65,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   // A free conversation only, as on the computer (core refuses a task's chat).
   'conversations.handoff': 'operate',
   'conversations.setArchived': 'operate',
+  'conversations.setPinned': 'operate',
   'conversations.delete': 'operate',
   // A reply put into the user's language by the conversation's agent: it runs a model, so not
   // on a phone that only views.

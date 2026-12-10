@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AgentKind } from './agent'
 import { AttachmentId, MAX_CHAT_IMAGES } from './attachments'
-import { ChatImage, ChatPermissionMode } from './chat'
+import { ChatImage, ChatModelSettings, ChatPermissionMode } from './chat'
 import { ModelProviderId } from './model-provider-id'
 import { MAX_TASK_REPOS } from './task'
 
@@ -15,6 +15,7 @@ export const MAX_DISCUSSION_ROUNDS = 5
 export const DEFAULT_DISCUSSION_ROUNDS = 3
 export const MAX_DISCUSSION_REQUIREMENTS = 10000
 export const DEFAULT_DISCUSSION_REVISIONS = 2
+export const MAX_DISCUSSION_TEXT = 20_000
 export const MAX_DISCUSSION_FILES = 10
 export const DISCUSSION_TEXT_EXTENSIONS = ['.txt', '.text', '.log', '.md', '.markdown'] as const
 export const DISCUSSION_TEXT_ID_PATTERN = /^[0-9a-f]{64}\.discussion-text$/
@@ -34,7 +35,7 @@ export function hasDiscussionAttachments(input: DiscussionAttachmentInput): bool
   return Boolean(input.images?.length || input.files?.length)
 }
 
-export const DiscussionMessageInput = DiscussionAttachmentInput.extend({ text: z.string().trim().max(20000) })
+export const DiscussionMessageInput = DiscussionAttachmentInput.extend({ text: z.string().trim().max(MAX_DISCUSSION_TEXT) })
 export const hasDiscussionMessage = (input: DiscussionAttachmentInput & { text: string }): boolean =>
   Boolean(input.text || hasDiscussionAttachments(input))
 
@@ -177,6 +178,8 @@ export const DiscussionPost = z.object({
   topic: z.boolean().default(false),
   // A member's post is pending while its turn runs, failed when the turn did not complete.
   state: z.enum(['pending', 'done', 'failed']).catch('done'),
+  // The model and effort the member's conversation reported for this turn. Older posts omit it.
+  modelSettings: ChatModelSettings.optional(),
   // In a free chat: the member had nothing to add and said so. Older cores leave it out.
   skipped: z.boolean().default(false),
   // In a review: what the post is (a draft, a review of one, a revision, the final draft), the
@@ -194,7 +197,7 @@ export type DiscussionPost = z.infer<typeof DiscussionPost>
 
 export const DiscussionCreate = DiscussionAttachmentInput.extend({
   title: z.string().trim().max(200).optional(),
-  topic: z.string().trim().max(20000),
+  topic: z.string().trim().max(MAX_DISCUSSION_TEXT),
   requirements: z.string().trim().max(MAX_DISCUSSION_REQUIREMENTS).default(DEFAULT_DISCUSSION_REQUIREMENTS),
   projectPaths: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS),
   members: z.array(DiscussionMemberFields).min(MIN_DISCUSSION_MEMBERS).max(MAX_DISCUSSION_MEMBERS),
@@ -277,7 +280,7 @@ export function checkArchiveDiscussion(discussion: Pick<Discussion, 'state' | 'm
 // What a new group chat's format is asked from: what was written, and the members' agents in order,
 // each with the model the user picked for its small jobs; the first that takes quick requests answers.
 export const DiscussionFormatAsk = z.object({
-  topic: z.string().trim().min(1).max(20000),
+  topic: z.string().trim().min(1).max(MAX_DISCUSSION_TEXT),
   agents: z.array(z.object({ agent: AgentKind, model: z.string().trim().min(1).max(200).optional() })).min(1).max(MAX_DISCUSSION_MEMBERS)
 })
 export type DiscussionFormatAsk = z.input<typeof DiscussionFormatAsk>

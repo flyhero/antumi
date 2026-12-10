@@ -3,7 +3,7 @@ import { Alert, StyleSheet, Switch, Text, View } from 'react-native'
 import { Check, KeyRound, Server, Waypoints } from 'lucide-react-native'
 import { Button, ListGroup, ListRow, Muted, Screen } from '../components/ui'
 import { t } from '../i18n'
-import { push, reset, useNavigation } from '../navigation'
+import { pop, push, reset, useNavigation } from '../navigation'
 import { pairOverSsh, type SshPairStep } from '../session'
 import { listSshKeys, sshError, type SshKeyInfo } from '../ssh'
 import { DEFAULT_GATEWAY_PORT } from '../ssh-config'
@@ -83,7 +83,7 @@ export function SshPairScreen() {
   // the computer list ends the flow, so its draft goes.
   const back = () => {
     clearSshDraft('pair')
-    push({ name: 'computers' })
+    pop()
   }
   if (!draft) return <Screen title={t('sshPairTitle')} onBack={back}><Muted>{t('connecting')}</Muted></Screen>
   const update = (change: Partial<Draft>) => setDraft({ ...draft, ...change })

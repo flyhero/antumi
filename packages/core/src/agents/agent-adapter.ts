@@ -3,7 +3,7 @@ import type { AccountAuthCommand, AgentCommand, AgentMcpServer, McpServer } from
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
 import type { QuickAnswer } from '../model-metering'
-import type { ProviderLaunch } from '../provider-launch'
+import type { ProviderLaunch, ProviderModelsLaunch } from '../provider-launch'
 import type { TranscriptSource } from '../agent-transcripts'
 import type { Rejection } from '../rejection'
 
@@ -75,6 +75,14 @@ export type AccountSession = { access: string; refresh: string; expires: number;
 // a browser sign-in was made as, sent with its calls; none with a token the user gave.
 export type CreditsAuth = { origin: string; token: string; userId: string; client?: Record<string, string> }
 
+// Null fields are unknown to the service or absent from its response.
+export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null }
+
+// Claiming today: `already-claimed` and the two refusals are answers, not failures.
+export type CheckinClaim =
+  | { claimed: true; credit: number | null; streakDays: number | null }
+  | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' }
+
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
   // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
@@ -85,6 +93,12 @@ export type AccountSupport = {
     origin(edition: string | null | undefined): string | null
     renewalDue(session: AccountSession, now: number): boolean
     sessionEnded(session: AccountSession, now: number): boolean
+  }
+  // The timezone defines which day the service counts as today.
+  checkin?: {
+    timezone: string
+    status(auth: CreditsAuth): Promise<CheckinReading | null>
+    claim(auth: CreditsAuth): Promise<CheckinClaim>
   }
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
@@ -236,7 +250,7 @@ export interface AgentAdapter {
   mcpToolName?(tool: string): string
   // A model provider's models under the ids it takes them by, for an agent that can run on one
   // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
-  providerModels?(provider: Pick<ProviderLaunch, 'providerId' | 'models' | 'defaultModel'>): ChatModel[]
+  providerModels?(provider: ProviderModelsLaunch): ChatModel[]
   // For an agent that sets each model's reasoning levels itself on a model provider (ZCode's own
   // per-model levels), not as the provider lists them: the levels it reports for a provider's model
   // are the ones offered, and this reads them without a chat. Anything it writes goes in the
@@ -247,13 +261,13 @@ export interface AgentAdapter {
   // The sessions it kept of its runs outside Antumi, which an imported conversation resumes.
   readonly transcripts?: TranscriptSource
   readonly usageTranscripts?: { format: 'claude' | 'codex'; home(home?: string): string }
-  readonly warmup?: { probe: QuickCommand; args(printed: string): string[] }
+  // The probe runs where the daemon's PATH may not hold its CLI, so it is built when the warmup
+  // starts rather than declared as one name.
+  readonly warmup?: { probe(): QuickCommand | Promise<QuickCommand>; args(printed: string): string[] }
   // Its models without a chat to read them from; without it, a probe of its chat protocol.
   catalog?(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }, isolatedHistory?: boolean): Promise<ChatCatalog | null>
   // User-level config files whose changes can alter this agent's native model list (stat-only).
   catalogConfigFiles?(env: NodeJS.ProcessEnv): readonly string[]
-  // A chat stage lists reasoning levels only for the model it currently runs, not the whole catalog.
-  readonly partialStageCatalog?: boolean
   // Its chat protocol lists commands and skills before any session or thread is opened, so a chat
   // not yet started can offer them; one that opens a session to list them would leave one behind.
   readonly discoversCommands?: boolean
@@ -265,6 +279,7 @@ export interface AgentAdapter {
   authentication?(home?: string): Promise<AgentAuthentication>
   readonly usage?: UsageSource
   readonly accounts?: AccountSupport
+  nativeAccountLogin?(): Promise<AccountAuthCommand>
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.
   globalSkillDirs?(env: NodeJS.ProcessEnv): string[]
@@ -292,6 +307,15 @@ export interface AgentAdapter {
     prepare(stage: AgentStage, mcp: McpServer | undefined, launch: AgentLaunch): Promise<PreparedLaunch>
     // After its handshake, before its first message.
     ready(stage: AgentStage, signal?: AbortSignal): Promise<void>
+    // Stops what the launch started beside the agent's own process, before the conversation's private
+    // files go ('delete'), when the credentials it ran on change ('credentials'), or when a start runs on
+    // another route ('route') — moving the conversation to another provider, a handoff, or a task reroute.
+    // false: what it started is still running, so its private home must be kept.
+    cleanup?(stage: AgentStage, reason: 'delete' | 'credentials' | 'route'): Promise<boolean>
+    // Marks the private home this stage ran in as holding a gateway whose stop could not be confirmed,
+    // so a later start on a provider waits for it. The process is left alone: stopping the gateway
+    // under a live process would only bring it back on the old key.
+    markStale?(stage: AgentStage): Promise<void>
     // One more attempt after a readiness failure and confirmed exit, before any prompt was sent.
     recovery?: {
       reason: string

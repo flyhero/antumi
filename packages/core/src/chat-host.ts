@@ -438,9 +438,11 @@ export class ChatHost {
     return watch && !watch.stalled && watch.firstFrameAt === null ? watch.ref : null
   }
 
-  // Conversations whose agent has sat idle since before `before`.
+  // Idle since before `before`, with no question asked in passing still waiting for an answer.
   idleSince(before: number): string[] {
-    return [...this.lives.values()].filter((live) => live.lastActive < before && this.isIdle(live)).map((live) => live.conversationId)
+    return [...this.lives.values()]
+      .filter((live) => live.lastActive < before && this.isIdle(live) && asksOf(live.driver).length === 0)
+      .map((live) => live.conversationId)
   }
 
   // Conversations whose agent sits idle with nothing asked of the user, even where it says it is

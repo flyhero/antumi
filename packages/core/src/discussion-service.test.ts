@@ -17,6 +17,7 @@ import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
+import { trae } from './agents/trae/trae-adapter'
 
 const TOPIC = 'Should the cache live in core?'
 
@@ -166,6 +167,79 @@ describe('DiscussionService', () => {
     expect(cid[2]).toContain('## 总结')
     expect(cid[2]).toContain('speaker="Ann" round="2"')
     expect(cid[2]).not.toContain('round="1"')
+  })
+
+  it('labels group replies with the model and effort used after switching in a member chat', async () => {
+    if (!trae.launch) throw new Error('missing TRAE launch')
+    using _launch = vi.spyOn(trae.launch, 'prepare').mockResolvedValue({})
+    const models = ['first', 'second'].map((id) => ({ id, label: id, description: null, isDefault: id === 'first', efforts: ['low', 'high'] }))
+    using _catalog = vi.spyOn(conversations, 'chatCatalog').mockResolvedValue({ models })
+    const model = { id: 'model', category: 'model', currentValue: 'first', values: ['first', 'second'] }
+    const effort = { id: 'effort', category: 'thought_level', currentValue: 'low', values: ['low', 'high'] }
+    const options = [{ id: 'mode', category: 'mode', currentValue: 'default', values: ['default'] }, model, effort]
+    const settings = () => ({ model: model.currentValue, effort: effort.currentValue })
+    const configOptions = () => options.map(({ id, category, currentValue, values }) => ({
+      id, name: id, category, currentValue, type: 'select', options: values.map((value) => ({ value, name: value }))
+    }))
+    const used: ReturnType<typeof settings>[] = []
+    const request = daemon.request
+    using _request = vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+      const pending = request(method, params)
+      const write = method === 'write' ? daemon.writes.at(-1) : undefined
+      const result = await pending
+      if (!write?.frame || typeof write.frame !== 'object') return result
+      const { sessionId, frame } = write
+      const id = Reflect.get(frame, 'id')
+      const reply = (result: object) => daemon.emit(sessionId, { jsonrpc: '2.0', id, result })
+      switch (Reflect.get(frame, 'method')) {
+        case 'initialize':
+          reply({ protocolVersion: 1, authMethods: [] })
+          break
+        case 'session/new':
+          reply({ sessionId: 'thread', configOptions: configOptions() })
+          break
+        case 'session/set_config_option': {
+          const { configId, value } = Reflect.get(frame, 'params')
+          options.find((option) => option.id === configId)!.currentValue = value
+          reply({ configOptions: configOptions() })
+          break
+        }
+        case 'session/prompt':
+          used.push(settings())
+          daemon.emit(sessionId, { jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'thread', update: {
+            sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'My answer' }
+          } } })
+          reply({ stopReason: 'end_turn' })
+          break
+      }
+      return result
+    })
+    // Core misses the opening's completion. Its log still holds the turn when the member changes settings.
+    const observe = discussions.observe.bind(discussions)
+    vi.spyOn(discussions, 'observe').mockImplementation((id, items) => {
+      if (conversations.get(id).agent !== 'trae') observe(id, items)
+    })
+    const discussion = await discussions.create(fields({
+      members: [{ agent: 'trae', name: 'Ann', permissionMode: 'acceptEdits', model: 'first', effort: 'low' }, { agent: 'claude', name: 'Bob' }],
+      chair: 1, maxRounds: 1
+    }))
+    const ann = by(discussion, 'Ann')
+    await until(() => used.length === 1 && conversations.get(ann.conversationId).chat?.turn === 'idle')
+    await conversations.setOption(ann.conversationId, 'model', 'second')
+    await conversations.setOption(ann.conversationId, 'effort', 'high')
+    discussions.close()
+    serve()
+    await conversations.reconcile((await daemon.request('list', {})).sessions)
+    await discussions.reconcile()
+    await until(() => state(discussion.id) === 'done')
+    await discussions.control(discussion.id, 'nextRound')
+    await until(() => state(discussion.id) === 'done')
+
+    expect(used).toEqual([{ model: 'first', effort: 'low' }, { model: 'second', effort: 'high' }])
+    expect(discussions.posts(discussion.id).filter((post) => post.memberId === ann.id)).toMatchObject([
+      { kind: 'opening', modelSettings: { model: 'first', effort: 'low' } },
+      { kind: 'rebuttal', modelSettings: { model: 'second', effort: 'high' } }
+    ])
   })
 
   it('sends opening, broadcast and new-topic attachments through the member chats', async () => {

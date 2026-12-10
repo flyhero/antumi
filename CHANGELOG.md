@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 新功能
+
+- 设置 › 服务商新增 Atlas Cloud（按量计费）预设，填入 API Key 即可让 Claude Code、Codex、OpenCode、Pi 和 ZCode 使用（感谢 @binyangzhu000-sudo 贡献）。
+
 ### 改进
 
 - Antumi 中转的安装脚本可换端口：执行前 `export ANTUMI_BRIDGE_PORT=8443`；重新执行脚本升级时保留原来的端口。

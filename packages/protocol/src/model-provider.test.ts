@@ -34,6 +34,7 @@ describe('model provider presets', () => {
     const read = ModelProvider.parse({ ...provider(), preset: 'some-later-plan' })
     expect(read).toMatchObject({ preset: 'custom', anthropic: provider().anthropic, openai: provider().openai })
     expect(ModelProvider.parse(provider({ preset: 'deepseek' })).preset).toBe('deepseek')
+    expect(ModelProvider.parse(provider({ preset: 'atlascloud' })).preset).toBe('atlascloud')
   })
 
   it('drops a plan reading it cannot parse rather than the provider', () => {

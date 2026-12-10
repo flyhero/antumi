@@ -29,6 +29,11 @@ function ZaiLogo() {
   )
 }
 
+// No logo file for Atlas Cloud yet: its initial, as a local proxy has.
+function AtlasCloudLogo() {
+  return <>A</>
+}
+
 const LOGOS = {
   volcengine: image(volcengineLogo),
   zhipu: image(zhipuLogo),
@@ -36,7 +41,8 @@ const LOGOS = {
   kimi: KimiLogo,
   minimax: image(minimaxLogo),
   bailian: image(bailianLogo),
-  deepseek: image(deepseekLogo)
+  deepseek: image(deepseekLogo),
+  atlascloud: AtlasCloudLogo
 } satisfies Record<ProviderLogo, () => ReactElement>
 
 // A preset's mark is its vendor's logo on a neutral tile. A custom provider has a dashed + and a

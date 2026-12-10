@@ -70,6 +70,14 @@ const DEEPSEEK_NOTES = [
   { zh: 'deepseek-v4-pro 不处理图片；联网搜索另按搜索接口计费。', en: 'deepseek-v4-pro takes no images; web search is billed separately as search requests.' }
 ]
 
+// Atlas Cloud's API, billed per token, serving many vendors' models under vendor/model names at
+// one address with one key. Each listed model takes 1M by its /v1/models.
+const ATLASCLOUD_MODELS: readonly ProviderModel[] = ['deepseek-ai/deepseek-v4-pro', 'deepseek-ai/deepseek-v4-flash', 'zai-org/glm-5.3', 'moonshotai/kimi-k3']
+  .map((id) => model(id, 1_000_000))
+const ATLASCLOUD_NOTES = [
+  { zh: '按量计费，不是包月套餐：一个 Key 可用多家厂商的模型，每次请求从账户余额扣费。', en: 'Pay as you go, not a plan: one key reaches many vendors\' models, each request billed to the account balance.' }
+]
+
 export const MODEL_PROVIDER_PRESETS: Record<ModelProviderPresetId, ModelProviderPresetEntry> = {
   'volcengine-agent-plan': {
     name: '火山方舟 Agent Plan',
@@ -215,5 +223,21 @@ export const MODEL_PROVIDER_PRESETS: Record<ModelProviderPresetId, ModelProvider
     checked: '2026-11-03',
     verified: null,
     notes: DEEPSEEK_NOTES
+  },
+  atlascloud: {
+    name: 'Atlas Cloud（按量计费）',
+    translations: { en: { name: 'Atlas Cloud (pay as you go)' } },
+    anthropic: { baseUrl: 'https://api.atlascloud.ai', auth: 'auth_token', env: {} },
+    openai: { chatUrl: 'https://api.atlascloud.ai/v1', responsesUrl: 'https://api.atlascloud.ai/v1' },
+    models: ATLASCLOUD_MODELS,
+    defaultModel: 'deepseek-ai/deepseek-v4-pro',
+    smallModel: 'deepseek-ai/deepseek-v4-flash',
+    agents: ['claude', 'codex', 'opencode', 'pi', 'zcode'],
+    keyUrl: 'https://console.atlascloud.ai/api-keys',
+    consoleUrl: 'https://console.atlascloud.ai/billing',
+    docsUrl: 'https://www.atlascloud.ai/docs',
+    checked: '2026-12-10',
+    verified: null,
+    notes: ATLASCLOUD_NOTES
   }
 }

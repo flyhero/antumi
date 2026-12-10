@@ -1,7 +1,7 @@
 import { useDiscussionAttachments } from './DiscussionAttachments'
-import { t, tr } from '../i18n'
+import { getLocale, t, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MIN_DISCUSSION_MEMBERS, type AgentKind, type Discussion, type DiscussionFormat, type DiscussionPreset } from '@antumi/protocol'
+import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_TEXT, MIN_DISCUSSION_MEMBERS, type AgentKind, type Discussion, type DiscussionFormat, type DiscussionPreset } from '@antumi/protocol'
 import { closeConversationDraft, openDiscussionPresets, selectDiscussion, useCore, useDiscussionFormatsSupported, useDiscussionFreeSupported, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionPresetsSupported, useDiscussionProfilesSupported, useDiscussionRequirementsSupported, type DraftCarry } from '../core-store'
 import { composerDraft } from '../composer-drafts'
 import { createDiscussion, defaultMemberName, discussionPresetDraftSettings, loadDiscussionPosts, memberAsJoining, memberProfileUnavailable, type DiscussionDraftSettings, type DiscussionMemberDraft } from '../discussions'
@@ -137,6 +137,8 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
     return carry?.format ? { ...base, choice: carry.format, rounds: null } : base
   })
   const [topic, setTopic] = useState(() => carry?.text ?? '')
+  const trimmedTopic = topic.trim()
+  const topicTooLong = trimmedTopic.length > MAX_DISCUSSION_TEXT
   const topicInput = useRef<HTMLTextAreaElement>(null)
   const [projectPaths, setProjectPaths] = useState<string[]>(() => [...(from?.projectPaths ?? carry?.projects ?? requested?.paths ?? [])])
   const [choice, setChoice] = useState<FormatChoice>(settings.choice)
@@ -159,7 +161,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   // Auto follows what is written: the rule's guess at once, then a member agent's small model's
   // judgement once typing pauses. The format a start runs is what the page shows throughout.
   const quickModels = usePreferences((p) => p.quickModels)
-  const suggestion = useFormatSuggestion(topic, members.map((member) => ({ agent: member.agent, ...(quickModels[member.agent] ? { model: quickModels[member.agent] } : {}) })), formatsSupported && choice === 'auto')
+  const suggestion = useFormatSuggestion(trimmedTopic, members.map((member) => ({ agent: member.agent, ...(quickModels[member.agent] ? { model: quickModels[member.agent] } : {}) })), formatsSupported && choice === 'auto' && !topicTooLong)
   const judged = suggestion.format && available.includes(suggestion.format) ? suggestion.format : null
   const recommended = judged ? { format: judged, reason: REASON_OF[judged] } : recommendFormat(topic, available)
   const format = chosenFormat(choice, recommended.format, available)
@@ -212,8 +214,15 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   const unavailable = unavailableNames.length > 0
   const clash = names.find((name, index) => names.indexOf(name) !== index)
   const attachments = useDiscussionAttachments(busy)
-  const canStart = !busy && !voice.active && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
-    && (topic.trim() !== '' || attachments.hasAttachments) && members.length >= MIN_DISCUSSION_MEMBERS && !clash && names.every(Boolean) && !unavailable
+  const canStart = !busy && !voice.active && !topicTooLong && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
+    && (trimmedTopic !== '' || attachments.hasAttachments) && members.length >= MIN_DISCUSSION_MEMBERS && !clash && names.every(Boolean) && !unavailable
+  const attachTopic = () => {
+    const file = new File([topic], t('DiscussionDraft.topicAttachmentName'), { type: 'text/plain' })
+    void attachments.addText(file, () => {
+      setTopic((current) => current === topic ? '' : current)
+      topicInput.current?.focus()
+    })
+  }
 
   // Rows settle their modes in the same commit, so each change applies to the latest list.
   const update = (index: number, next: DiscussionMemberDraft) => setMembers((current) => current.map((each, at) => (at === index ? next : each)))
@@ -233,7 +242,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
     if (!canStart) return
     setBusy(true)
     const created = await createDiscussion({
-      topic: topic.trim(),
+      topic: trimmedTopic,
       ...attachments.value,
       ...(requirementsSupported ? { requirements: requirements.trim() } : {}),
       projectPaths,
@@ -417,8 +426,9 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
                 autoFocus
                 value={topic}
                 disabled={busy}
-                maxLength={20000}
                 aria-label={t('DiscussionDraft.topic')}
+                aria-invalid={topicTooLong || undefined}
+                aria-describedby={topicTooLong ? 'discussion-draft-topic-limit' : undefined}
                 placeholder={reviewing ? t('DiscussionDraft.whatShouldBeDrafted') : researching ? t('DiscussionDraft.whatShouldBeResearched') : free ? t('DiscussionDraft.whatToSayFirst') : t('DiscussionDraft.whatShouldBeDiscussedDescribeTheQuestionAnd')}
                 onChange={(event) => setTopic(event.target.value)}
                 onKeyDown={(event) => {
@@ -430,6 +440,18 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               />
               <VoicePreviewBar voice={voice} />
               <VoiceErrorNotice voice={voice} />
+              {topicTooLong && (
+                <div className="discussion-draft-topic-error">
+                  <span id="discussion-draft-topic-limit" role="status">
+                    {t(attachments.enabled ? 'DiscussionDraft.topicTooLongWithAttachments' : 'DiscussionDraft.topicTooLong', { max: MAX_DISCUSSION_TEXT.toLocaleString(getLocale()) })}
+                  </span>
+                  {attachments.enabled && (
+                    <button type="button" className="link-button" disabled={busy || voice.active || attachments.waiting} onClick={attachTopic}>
+                      {t('DiscussionDraft.attachTopic')}
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="chat-options">
                 {attachments.picker}
                 <span className="discussion-draft-readonly" data-tooltip={t('DiscussionDraft.membersReadOnlyHint')} data-tooltip-side="top">{t('DiscussionDraft.membersReadOnly')}</span>

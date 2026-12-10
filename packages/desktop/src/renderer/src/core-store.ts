@@ -2143,10 +2143,10 @@ export async function refreshModelProviderQuota(id: string): Promise<void> {
 }
 
 // Runs an RPC action and turns a rejection into a visible, localized message.
-export async function perform<T>(action: (rpc: RpcConnection) => Promise<T>): Promise<T | null> {
+export async function perform<T>(action: (rpc: RpcConnection) => Promise<T>, onError = (error: string) => useCore.setState({ error })): Promise<T | null> {
   const { rpc } = useCore.getState()
   if (!rpc) {
-    useCore.setState({ error: t('coreStore.notConnectedToAntumiCore') })
+    onError(t('coreStore.notConnectedToAntumiCore'))
     return null
   }
   try {
@@ -2159,7 +2159,7 @@ export async function perform<T>(action: (rpc: RpcConnection) => Promise<T>): Pr
         : error instanceof Error
           ? error.message
           : String(error)
-    useCore.setState({ error: message })
+    onError(message)
     return null
   }
 }

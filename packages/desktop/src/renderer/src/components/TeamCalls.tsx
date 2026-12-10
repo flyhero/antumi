@@ -39,7 +39,7 @@ export function TeamCallCard({ call, detail = false }: { call: SquadCall; detail
     <footer className="chat-delegation-footer"><div className="chat-delegation-actions">{actions}</div></footer>
   </article>
   return <article ref={record} className="delegation-record" data-focused={focused || undefined} data-team-call-id={call.id}>
-    <div className="delegation-record-head"><SquadIcon /><strong>{call.squad.name}</strong><span className="delegation-status" data-state={call.state}>{t(STATE[call.state])}</span></div>
+    <div className="delegation-record-head"><SquadIcon /><strong title={call.squad.name}>{call.squad.name}</strong><span className="delegation-status" data-state={call.state}>{t(STATE[call.state])}</span></div>
     <details className="delegation-instruction"><summary>{call.instruction}</summary><p>{call.instruction}</p></details>
     {detail && call.result && <details className="delegation-result" open={focused || undefined}><summary>{t('AgentProfiles.result')}</summary><p>{call.result}</p></details>}
     {call.error && <p className="modal-error" role="status">{call.error}</p>}

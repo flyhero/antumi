@@ -1,13 +1,16 @@
-import { t } from '../i18n'
-import Markdown from 'react-markdown'
+import { t, useLocale } from '../i18n'
+import Markdown, { type Components } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import type { ResolvedFile } from '@antumi/protocol'
 import { rehypeMath, remarkFileGenerics, remarkMathSyntax, remarkPlugins } from '../markdown-syntax'
+import { codeBlockOf } from '../markdown-code-block'
 import { showChatFile } from '../file-actions'
 import type { FileScope } from '../file-tabs'
 import type { MarkdownThemePack } from '../markdown-theme-packs'
+import { ChatDiagram } from './ChatDiagram'
+import { CopyButton } from './CopyButton'
 import { MarkdownSurface } from './MarkdownSurface'
 import type { ReadingPreferences } from '../reading-style'
 import { isAbsolutePath, isImagePath, linkTarget, previewUrl, urlPath, type FileReference } from '../file-links'
@@ -22,7 +25,7 @@ export function markdownFileReference(href: string, path: string): FileReference
   return resolved?.kind === 'file' ? { path: resolved.path, line: target.line } : null
 }
 
-const fileRemarkPlugins = [...remarkPlugins, remarkFileGenerics, remarkMathSyntax]
+export const fileRemarkPlugins = [...remarkPlugins, remarkFileGenerics, remarkMathSyntax]
 const schema: typeof defaultSchema = {
   ...defaultSchema,
   attributes: {
@@ -32,12 +35,30 @@ const schema: typeof defaultSchema = {
   }
 }
 const sanitizeFile = () => rehypeSanitize(schema)
-const plugins = [rehypeRaw, sanitizeFile, rehypeMath, rehypeHighlight]
+export const fileRehypePlugins = [rehypeRaw, sanitizeFile, rehypeMath, rehypeHighlight]
+
+// Module-level component so parent rerenders do not remount ChatDiagram and reset its state.
+const pre: Components['pre'] = ({ node, ...props }) => {
+  const { language, source, diagram } = codeBlockOf(node)
+  if (diagram) return <ChatDiagram source={source} code={<pre className="code__pre" {...props} />} />
+  return (
+    <div className="chat-code">
+      <div className="chat-code-header">
+        <span className="chat-code-language">{language ?? ''}</span>
+        <span className="chat-code-actions">
+          <CopyButton text={source} label={t('ChatContextMenu.copyCode')} />
+        </span>
+      </div>
+      <pre className="code__pre" {...props} />
+    </div>
+  )
+}
 
 export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemePack[]; reading?: ReadingPreferences }) {
+  useLocale((state) => state.locale)
   return <MarkdownSurface className="file-markdown" theme={theme} packs={packs} reading={reading}>
-    <Markdown remarkPlugins={fileRemarkPlugins} rehypePlugins={plugins} components={{
-      pre: ({ children }) => <pre className="code__pre">{children}</pre>,
+    <Markdown remarkPlugins={fileRemarkPlugins} rehypePlugins={fileRehypePlugins} components={{
+      pre,
       a: ({ href, children, title }) => {
         const reference = href ? markdownFileReference(href, file.path) : null
         if (reference) return <button type="button" className="chat-link" title={reference.path} onClick={() => void showChatFile(scope, reference)}>{children}</button>

@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -166,7 +166,7 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
   return nativeFork === 'any' && fork.at !== null ? 'at' : null
 }
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
-type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void> }
+type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void>; cancel?: Rejection }
 type CatalogCacheEntry = {
   promise: Promise<ChatCatalog | null>
   // Timestamp (ms) of the probe or stage start that produced this catalog, compared against config mtime.
@@ -311,7 +311,7 @@ export class ConversationService {
   private readonly catalogs = new Map<AgentKind, CatalogCacheEntry>()
   // Command reads by environment, each kept a while so typing / again starts no agent.
   private readonly commandReads = new Map<string, { at: number; read: Promise<ChatCommand[] | null> }>()
-  private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string }>()
+  private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string; detail?: string }>()
   private readonly observedEfforts = new Map<AgentKind, Map<string, readonly string[]>>()
   private readonly loadedEfforts = new Set<AgentKind>()
   // By agent and provider: the revision last asked about, and its answer being read.
@@ -509,6 +509,97 @@ export class ConversationService {
   private accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>> | null = null
   setModelProviders(providers: ModelProviderStore): void { this.providers = providers }
   setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>>): void { this.accounts = accounts }
+
+  // What the agent started beside its own process on this home, asked to go before the home itself does:
+  // a gateway left running keeps serving on the key the conversation started it with. An agent that starts
+  // nothing of its own has nothing to ask, and an ask that cannot be answered goes unmet rather than holding
+  // the conversation; only a route switch, where what starts next has to know, takes the refusal.
+  private async releaseLaunchHome(agent: AgentKind, conversationId: string, stage: ConversationStage | null, reason: 'delete' | 'credentials' | 'route'): Promise<boolean> {
+    const cleanup = adapterOf(agent).launch?.cleanup
+    if (!cleanup) return true
+    try {
+      return await cleanup({ sessionsRoot: this.sessionsRoot, conversationId, stageId: stage?.id ?? '', planOnly: Boolean(stage?.planOnly) }, reason)
+    } catch (error) {
+      console.error(`[antumi-core] stopping what ${agent} started for this conversation failed:`, error instanceof Error ? error.message : error)
+      // An ask the agent could not answer says nothing of whether the gateway went, so a new route may not start
+      // over a home one may still be serving on. A delete and a key rotation go on either way.
+      return reason !== 'route'
+    }
+  }
+
+  // Marks the home a start would reopen when its process could not be stopped: stopping the gateway
+  // under a live process would only bring it back on the old key, so the next start waits instead.
+  private async markLaunchHome(agent: AgentKind, conversationId: string, stage: ConversationStage | null): Promise<void> {
+    const mark = adapterOf(agent).launch?.markStale
+    if (!mark || !stage) return
+    try {
+      await mark(this.agentStage(conversationId, stage))
+    } catch (error) {
+      console.error(`[antumi-core] marking what ${agent} started for this conversation stale failed:`, error instanceof Error ? error.message : error)
+    }
+  }
+
+  // The gateways a start on another route may not leave behind: the conversation's last stage and the
+  // starting agent's own last stage (the home it would attach to). One per agent, so the same home is not
+  // asked to go twice, and each skipped where the route it left running is the one about to run. Its agent,
+  // which need not be the one starting, is the one asked to bring the gateway down.
+  private stagesToRelease(id: string, agent: AgentKind, route: ProviderRoute | null): ConversationStage[] {
+    const byAgent = new Map<AgentKind, ConversationStage>()
+    for (const stage of [this.store.lastStage(id), this.store.latestStage(id, agent)]) {
+      if (!stage || sameRoute(stage.route, route) || byAgent.has(stage.agent)) continue
+      byAgent.set(stage.agent, stage)
+    }
+    return [...byAgent.values()]
+  }
+
+  // Stops what the conversations on this provider started with its old key, so the next start opens on the
+  // key just saved. Only those conversations: another provider's, and the user's own Hermes, are not touched.
+  async providerCredentialsChanged(providerId: string): Promise<void> {
+    for (const conversation of this.store.list()) {
+      // Only the newest stage of each agent counts, for the gateway the conversation would reopen on: a stage a
+      // switch away left behind holds the route it opened on, and stopping what no longer runs on this provider
+      // would take down the gateway of one that moved on.
+      // Only an agent that starts something beside its own process (Hermes' gateway) has one that would
+      // keep the old key: any other picks up the new key at its next start, and a turn it is running stays.
+      const leavesProcess = (agent: AgentKind) => Boolean(adapterOf(agent).launch?.cleanup)
+      const agents = new Set<AgentKind>(this.store.stages(conversation.id).map((stage) => stage.agent))
+      if (conversation.modelProvider === providerId) agents.add(conversation.agent)
+      const affected = [...agents].filter(leavesProcess).flatMap((agent) => {
+        const stage = this.store.latestStage(conversation.id, agent)
+        const ranOn = stage?.route?.providerId === providerId
+        const runsOn = conversation.modelProvider === providerId && conversation.agent === agent
+        return ranOn || runsOn ? [{ agent, stage, runsOn }] : []
+      })
+      if (affected.length === 0) continue
+      // A live ACP process reconnects and starts a gateway from its own environment, which still
+      // holds the key just rotated away; a gateway stopped under it would only come back on that
+      // key. A launch still coming up has no session to stop, and would open on that key too.
+      // The conversation goes first, and its gateway only once the process is confirmed gone.
+      // An older stage that ran on this provider left a gateway behind, but stopping the conversation
+      // would take down the route it has moved to: only a route this provider runs on now, and a stage on
+      // it that has not opened yet, has a process to stop before its gateway.
+      const pending = this.store.pendingLaunch(conversation.id)
+      if ((pending?.stage.route?.providerId === providerId && leavesProcess(pending.stage.agent)) || affected.some(({ runsOn }) => runsOn)) {
+        try {
+          await this.stop(conversation.id)
+        } catch (error) {
+          console.error(`[antumi-core] stopping conversation ${conversation.id} for a key rotation failed:`, error instanceof Error ? error.message : error)
+          // The process could not be confirmed gone; its gateway cannot be stopped safely, so the home is
+          // marked and the next start on a provider waits for it.
+          // A start still coming up has no process to stop, so it is refused where it would spawn: its prepare
+          // has already read the key that was just rotated away. The mark below stays either way, for a start
+          // after this one.
+          const launching = this.launching.get(conversation.id)
+          if (launching && !launching.opening) launching.cancel = new Rejection('provider-route-busy', '服务商的 key 已更换，请重试')
+          for (const { agent, stage } of affected) await this.markLaunchHome(agent, conversation.id, stage)
+          continue
+        }
+      }
+      for (const { agent, stage } of affected) {
+        await this.releaseLaunchHome(agent, conversation.id, stage, 'credentials')
+      }
+    }
+  }
   // Where the agent's CLI was found and its version, for the report of a failed start.
   private agentCli: ((agent: AgentKind) => { path: string | null; version: string | null } | null) | null = null
   setAgentCli(find: (agent: AgentKind) => { path: string | null; version: string | null } | null): void { this.agentCli = find }
@@ -1157,6 +1248,7 @@ export class ConversationService {
     const previousReadOnly = previousOptions ? this.store.get(id)?.workspaceReadOnly ?? false : false
     const previousByInstruction = previousOptions ? this.store.get(id)?.readOnlyByInstruction ?? false : false
     const workspaceReadOnly = launch.workspaceReadOnly ?? false
+    const previousProvider = existing?.modelProvider ?? null
     if (rerouted) this.store.setModelProvider(id, provider ?? null)
     this.store.setWorkspaceReadOnly(id, workspaceReadOnly, launch.readOnlyByInstruction)
     if (regrouped) this.store.moveWorkspace(id, cwd, projectPaths, referencePaths)
@@ -1192,6 +1284,13 @@ export class ConversationService {
           ...(options.permissionMode === writtenOptions.permissionMode ? { permissionMode: previousOptions.permissionMode } : {}),
           ...(isDeepStrictEqual(options[agent], writtenOptions[agent]) ? { [agent]: previousOptions[agent] } : {})
         })
+        this.changed(this.get(id))
+      }
+      // The route could not be released, so the task did not start on the new provider and the conversation
+      // must not be left on it: only a switch this call made is one to take back.
+      if (rerouted && error instanceof Rejection && error.reason === 'provider-route-busy'
+        && (this.store.get(id)?.modelProvider ?? null) === (provider ?? null)) {
+        this.store.setModelProvider(id, previousProvider)
         this.changed(this.get(id))
       }
       throw error
@@ -1420,9 +1519,22 @@ export class ConversationService {
     this.pickModel(id, agent, choice)
     // After the stop, which may leave the old agent's last mode in the options.
     if (choice.permissionMode) this.store.setChatOptions(id, { permissionMode: choice.permissionMode })
+    const previousProvider = current.modelProvider ?? null
     const rerouted = choice.modelProvider !== undefined
     if (rerouted) this.store.setModelProvider(id, choice.modelProvider ?? null)
-    return this.start(id, agent, note, true, { references: choice.references, images, rerouted })
+    try {
+      return await this.start(id, agent, note, true, { references: choice.references, images, rerouted })
+    } catch (error) {
+      // The route could not be released, so the handoff did not happen, and the provider it would have taken
+      // must not stay on the conversation: only a choice this call made and nothing has since changed is one
+      // to take back.
+      if (rerouted && error instanceof Rejection && error.reason === 'provider-route-busy'
+        && (this.store.get(id)?.modelProvider ?? null) === (choice.modelProvider ?? null)) {
+        this.store.setModelProvider(id, previousProvider)
+        this.changed(this.get(id))
+      }
+      throw error
+    }
   }
 
   // The provider an agent taking the conversation over runs on: the one picked for it, which must
@@ -1909,6 +2021,16 @@ export class ConversationService {
         await this.recoverPendingLaunch(id, (await this.daemon.request('list', {})).sessions, listedAt, true)
         if (this.store.pendingLaunch(id)) throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
       }
+      // A start on a new route may not begin over the home whose gateway still serves the old one.
+      const decision = this.routeFor(this.get(id), agent, launch.rerouted)
+      if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
+      // A provider switch has already released the old route before it changed the provider, so there it is not asked twice.
+      const released = launch.providerSwitch === true ? [] : this.stagesToRelease(id, agent, decision.kind === 'provider' ? decision.route : null)
+      for (const stage of released) {
+        if (!(await this.releaseLaunchHome(stage.agent, id, stage, 'route'))) {
+          throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+        }
+      }
       launch.beforeStart?.()
       await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false)
       const current = this.followingHome(this.get(id), agent)
@@ -2235,6 +2357,10 @@ export class ConversationService {
       }
       // Locked down, it gets none of the daemon's own environment either (the user's keys and tokens).
       const spawned = await agentCliAccess.use(agent, () => {
+        // A key rotation that could not stop this start's process yet refuses it here, where nothing has spawned
+        // on the key it has already resolved, rather than leaving it to come up on that key.
+        const refused = this.launching.get(id)?.cancel
+        if (refused) throw refused
         beforeStart?.()
         this.store.markLaunchPending(stage.id, Date.now())
         attempt.spawnedAt = Date.now()
@@ -2243,6 +2369,13 @@ export class ConversationService {
       sessionId = spawned.sessionId
       this.launches.set(sessionId, { ...launched, at: Date.now() })
       this.preparing.delete(stage.id)
+      // A rotation that landed while this was spawning: the process exists now, so it is stopped on the
+      // key it came up with, and the start refuses rather than opening on it.
+      const refused = this.launching.get(id)?.cancel
+      if (refused) {
+        await this.daemon.request('kill', { sessionId, force: true }).catch(() => {})
+        throw refused
+      }
     } catch (error) {
       this.recordStartFailure(id, agent, error, attempt, null)
       // What the launch wrote goes, unless the daemon may have started the process all the same
@@ -2524,7 +2657,10 @@ export class ConversationService {
     const restartModes: readonly string[] = adapter.restartForModes?.(stage.backend) ?? []
     if (!allowBypass && permissionMode === 'bypass' && restartModes.includes('bypass')) permissionMode = fallbackMode ?? 'ask'
     if (fallbackMode && (!permissionMode || !permissionModes.includes(permissionMode))) permissionMode = fallbackMode
-    const onProvider = stage.route ? providerModels?.(stage.route) ?? [] : undefined
+    const onProvider = stage.route ? providerModels?.({
+      providerId: stage.route.providerId, models: stage.route.models, defaultModel: stage.route.defaultModel,
+      endpoint: { wire: stage.route.wire, baseUrl: stage.route.baseUrl }
+    }) ?? [] : undefined
     const remembered = this.rememberedOnProvider(chosen[stage.agent], onProvider, adapter)
     // Auto only where the model on this route takes it (a run nobody watches chose it by the
     // agent's own catalog, not knowing the route): the next mode such a run would take instead.
@@ -2696,6 +2832,19 @@ export class ConversationService {
     // A member, or the leader: its task's conversation, read-only by its brief.
     const leads = Boolean(conversation.taskId && conversation.readOnlyByInstruction)
     if (!(conversation.squadRunId || leads) || (conversation.workspaceReadOnly && !conversation.readOnlyByInstruction)) throw new Rejection('squad-managed')
+    await this.followMode(id, mode, allowBypass)
+  }
+
+  // A delegated member on its caller's mode follows it as the user switches the caller's
+  // (AgentProfileService.followCaller), as a squad member does its run's. One fenced in its agent's
+  // read-only mode never does, nor is either the user's to call on the member itself (see setOption).
+  async followCallerMode(id: string, mode: string, allowBypass = false): Promise<void> {
+    const conversation = this.get(id)
+    if (!conversation.agentCallId || hasReadOnlyFence(conversation)) throw new Rejection('profile-managed')
+    await this.followMode(id, mode, allowBypass)
+  }
+
+  private async followMode(id: string, mode: string, allowBypass: boolean): Promise<void> {
     if (allowBypass) this.store.setChatOptions(id, { allowBypass: true })
     if (this.chats.activity(id) !== null) await this.chats.setOption(id, 'permissionMode', mode)
     this.store.setChatOptions(id, { permissionMode: mode })
@@ -2795,9 +2944,12 @@ export class ConversationService {
     if ((current.modelProvider ?? null) === modelProvider) return current
     const busy = () => {
       const latest = this.writable(id)
-      return this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id) || Boolean(latest.sessionId && !this.chats.idle(id))
+      return this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id)
+        // A launch on the way up has no session yet, but its agent will come with the key it started on.
+        || this.store.pendingLaunch(id) !== null
+        || Boolean(latest.sessionId && !this.chats.idle(id))
     }
-    if (busy()) throw new Rejection('chat-busy', '请在回合和后台任务结束后切换服务商')
+    if (busy()) throw new Rejection('chat-busy', '请在回合、后台任务或启动结束后切换服务商')
     this.pickedProvider(current.agent, modelProvider)
     await this.validateStartOptions(current.agent, {}, modelProvider ?? undefined)
     if (busy()) throw new Rejection('chat-busy')
@@ -2806,11 +2958,30 @@ export class ConversationService {
     this.changed(this.get(id))
     try {
       if (this.get(id).sessionId) await this.stop(id)
-      const { model: _model, effort: _effort, account: _account, ...rest } = this.store.chatOptions(id)[current.agent] ?? {}
+      // The gateway the old route started outlives its ACP process and keeps serving on the old
+      // key and address; Hermes attaches to a ready gateway in the same home without comparing its
+      // environment, so the new route may not start until the old gateway is proved gone.
+      const stage = this.store.latestStage(id, current.agent)
+      if (!(await this.releaseLaunchHome(current.agent, id, stage, 'route'))) {
+        throw new Rejection('provider-route-busy', '上一个服务商的网关还没退出，请稍后再试')
+      }
+      const previousOptions = this.store.chatOptions(id)
+      const previousProvider = current.modelProvider ?? null
+      const { model: _model, effort: _effort, account: _account, ...rest } = previousOptions[current.agent] ?? {}
       this.store.setChatOptions(id, { [current.agent]: rest, providerExplicit: true })
       this.store.setModelProvider(id, modelProvider)
       this.changed(this.get(id))
-      return await this.start(id, current.agent, '', true, { rerouted: true, providerSwitch: true })
+      try {
+        return await this.start(id, current.agent, '', true, { rerouted: true, providerSwitch: true })
+      } catch (error) {
+        // A start that never came up would leave the conversation named for a provider it is not on.
+        if (error instanceof Rejection && error.reason === 'provider-route-busy') {
+          this.store.setChatOptions(id, { ...previousOptions, providerExplicit: previousOptions.providerExplicit ?? false })
+          this.store.setModelProvider(id, previousProvider)
+          this.changed(this.get(id))
+        }
+        throw error
+      }
     } finally {
       this.configurationChanges.delete(id)
       const latest = this.store.get(id)
@@ -2827,7 +2998,8 @@ export class ConversationService {
   chatCatalog(agent: AgentKind, providerId?: string, refresh = false): Promise<ChatCatalog | null> {
     if (providerId !== undefined) {
       const provider = this.providers?.get(providerId)
-      const offered = provider && providerEndpoint(provider, agent) ? adapterOf(agent).providerModels?.({ ...provider, providerId }) : undefined
+      const endpoint = provider ? providerEndpoint(provider, agent) : null
+      const offered = provider && endpoint ? adapterOf(agent).providerModels?.({ ...provider, providerId, endpoint }) : undefined
       if (!provider || !offered) return Promise.resolve(null)
       if (adapterOf(agent).providerCatalog) return this.ownLevelsOnProvider(agent, provider, offered)
       const known = offered.some((model) => model.efforts.length === 0) ? this.knownEfforts(agent) : null
@@ -2875,7 +3047,7 @@ export class ConversationService {
       return result
     }, (error: unknown) => {
       if (this.catalogs.get(agent) === entry) {
-        if (error instanceof Rejection) this.catalogProblems.set(agent, { reason: error.reason, message: error.message })
+        if (error instanceof Rejection) this.catalogProblems.set(agent, { reason: error.reason, message: error.message, ...(error.detail ? { detail: error.detail } : {}) })
         else this.catalogProblems.delete(agent)
       }
       return null
@@ -2992,7 +3164,7 @@ export class ConversationService {
   }
 
   // What the last probe that failed said, so a picker with no models can say why.
-  chatCatalogProblem(agent: AgentKind): { reason: string; message: string } | null {
+  chatCatalogProblem(agent: AgentKind): { reason: string; message: string; detail?: string } | null {
     return this.catalogProblems.get(agent) ?? null
   }
 
@@ -4037,6 +4209,16 @@ export class ConversationService {
       if (helper) await this.remove(helper.id)
       for (const child of this.store.children(id)) await this.remove(child.id)
       if (current.sessionId || this.store.pendingLaunch(id)) await this.stop(id)
+      // What the agent started on the home goes before the home does: a gateway still running under it would
+      // keep serving on the key this conversation started it with. One that will not come down keeps its home,
+      // since its files are still under it.
+      let released = true
+      const agents = new Set(this.store.stages(id).map((stage) => stage.agent))
+      // The agent the conversation runs on now, even where a failed start left no stage of its own behind.
+      agents.add(current.agent)
+      for (const agent of agents) {
+        if (!(await this.releaseLaunchHome(agent, id, this.store.latestStage(id, agent), 'delete'))) released = false
+      }
       // Read before the logs go: what else still refers to these is for the sweep to say.
       const mentioned = await this.sweeper?.mentionedBy(id).catch(() => null)
       const directory = path.join(this.sessionsRoot, id)
@@ -4044,6 +4226,7 @@ export class ConversationService {
       await rm(this.previewRoot(id).path, { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })
       await rm(path.join(directory, 'antigravity-provider'), { recursive: true, force: true })
+      if (released) await rm(path.join(directory, 'hermes-home'), { recursive: true, force: true })
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove
       // their parent; a Windows sweep cannot tell that this known process has finished.

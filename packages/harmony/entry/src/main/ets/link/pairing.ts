@@ -25,6 +25,7 @@ export interface MobileHello {
   name: string
   platform: string
   app: string
+  reads?: string[]
 }
 
 export interface MobileOpening {
@@ -129,7 +130,7 @@ export function openingJson(opening: MobileOpening): string {
 }
 
 export function helloJson(hello: MobileHello): string {
-  return JSON.stringify({ name: hello.name, platform: hello.platform, app: hello.app })
+  return JSON.stringify(hello)
 }
 
 function welcomeOf(value: JsonRecord): Welcome | null {

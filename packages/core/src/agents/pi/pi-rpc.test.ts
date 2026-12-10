@@ -1,3 +1,4 @@
+import { skillPick } from '../../skill-fixtures'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
@@ -53,7 +54,7 @@ it('offers a reported skill inside a message and invokes its native command on t
   const driver = opened()
   const text = '帮我使用 /skill:review 请检查'
   expect(driver.items.get('state')).toMatchObject({ commands: [{ name: 'skill:review', inline: true }] })
-  expect(driver.send(text)).toMatchObject({ wire: { message: '/skill:review ' + text }, logged: { message: text } })
+  expect(driver.send(text, [], [skillPick(text, '/skill:review')])).toMatchObject({ wire: { message: '/skill:review ' + text }, logged: { message: text } })
   const attached = '帮我使用/skill:review 请检查'
   expect(driver.send(attached).wire).toMatchObject({ message: attached })
 })

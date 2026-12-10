@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_KINDS, agentDescriptor } from '@antumi/protocol'
-import { agentPicks, commandPicks, expandSaved, filePicks, placePick, rankPicks, pathText, readsPathMentions, savedCommands, squadPicks, squadText, triggerAt } from '../entry/src/main/ets/model/mentions'
+import { agentPicks, commandPicks, expandSaved, expandedSkills, filePicks, placePick, placeSuggestion, rankPicks, pathText, readsPathMentions, savedCommands, shiftSkillSelections, squadPicks, squadText, suggestionLabel, triggerAt } from '../entry/src/main/ets/model/mentions'
 import type { Suggestion } from '../entry/src/main/ets/model/mentions'
 
 // The phone's @ and / as the desktop's composer has them (chat-mentions.ts, chat-commands.ts).
@@ -49,6 +49,54 @@ describe('the HarmonyOS @ and / menus', () => {
     expect(ranked.map((each) => each.name)).toEqual(['review', 'preview', 'compact'])
   })
 
+  it('tracks the chosen word through draft edits, leaving typed or pasted names literal', () => {
+    const text = '先 $ch 后用 $check'
+    const trigger = triggerAt(text, 5)!
+    const command = { name: 'check', description: '', argumentHint: null, skill: true, inline: true }
+    const pick = commandPicks(trigger, [command], [])[0]!
+    const result = placeSuggestion(text, trigger, pick)
+    expect(result).toEqual({ text: '先 $check 后用 $check', caret: 9, skill: { start: 2, end: 8, name: 'check' } })
+    const skills = shiftSkillSelections(text, result.text, [], result.skill)
+    expect(shiftSkillSelections(result.text, '再' + result.text, skills)).toEqual([{ start: 3, end: 9, name: 'check' }])
+    expect(shiftSkillSelections(result.text, result.text.replace('先 ', '先'), skills)).toEqual([])
+    expect(shiftSkillSelections(result.text, result.text.replace('check', 'checks'), skills)).toEqual([])
+    expect(shiftSkillSelections('', result.text, [])).toEqual([])
+  })
+
+  it('shows and sends distinct entries for namesake agent commands, saved commands and skills', () => {
+    const skill = { name: 'Review', description: '', argumentHint: null, skill: true, inline: true }
+    const command = { ...skill, name: 'review', skill: false }
+    const saved = [{ name: 'REVIEW', description: '', projectPath: null, prompt: 'Saved $ARGUMENTS' }]
+    const trigger = triggerAt('/', 1)!
+    for (const custom of [[], saved]) {
+      const picks = commandPicks(trigger, [command, skill], custom)
+      const native = picks.find(pick => pick.kind === 'command')!
+      const chosen = picks.find(pick => pick.kind === 'skill')!
+      expect(suggestionLabel(native)).toBe('/review')
+      expect(suggestionLabel(chosen)).toBe('$Review')
+      expect(placeSuggestion('/', trigger, native)).not.toHaveProperty('skill')
+      const placed = placeSuggestion('/', trigger, chosen)
+      expect(placed).toEqual({ text: '$Review ', caret: 8, skill: { name: 'Review', start: 0, end: 7 } })
+      expect(expandSaved(placed.text, custom)).toBeNull()
+    }
+    const savedOnly = commandPicks(trigger, [skill], saved)
+    expect(savedOnly.map(suggestionLabel)).toEqual(['/REVIEW', '$Review'])
+    expect(expandSaved('  /Review task', saved, [2])).toBeNull()
+  })
+
+  it('only combines multi-select skills and keeps ordinary leading commands on older cores', () => {
+    const multi = { name: 'one', description: '', argumentHint: null, skill: true, inline: true, inlineMultiple: true }
+    const solo = { ...multi, name: 'solo', inlineMultiple: false }
+    const commands = [multi, { ...multi, name: 'two' }, solo, { ...solo, name: 'help', skill: false }]
+    const inline = triggerAt('再选 $', 4)!
+    expect(commandPicks(inline, commands, [], ['solo'])).toEqual([])
+    expect(commandPicks(inline, commands, [], ['one']).map(pick => pick.name)).toEqual(['two'])
+    expect(commandPicks(inline, commands, [], [], false)).toEqual([])
+    const leading = triggerAt('/', 1)!
+    expect(commandPicks(leading, commands, [], ['solo']).map(pick => pick.name)).toEqual(['help'])
+    expect(commandPicks(leading, commands, [], [], false).every(pick => !pick.inlineSkill)).toBe(true)
+  })
+
   it('writes a file as each agent reads it, and puts it in apart from what runs into it', () => {
     const found = [
       { path: '/w/app/src/main.ts', root: '/w/app', relative: 'src/main.ts', kind: 'file' },
@@ -82,9 +130,20 @@ describe('the HarmonyOS @ and / menus', () => {
     const local = { name: 'local', description: '', prompt: 'Local', projectPath: 'C:\\code' }
     expect(savedCommands([local], ['C:\\code\\repo'])).toHaveLength(1)
     expect(savedCommands([local], ['C:\\'])).toHaveLength(0)
-    expect(expandSaved('/review the login page', saved)).toBe('Review the login page carefully')
-    expect(expandSaved('/Ship', saved)).toBe('Ship it')
+    expect(expandSaved('/review the login page', saved)?.text).toBe('Review the login page carefully')
+    expect(expandSaved('/Ship', saved)?.text).toBe('Ship it')
     expect(expandSaved('/compact', saved)).toBeNull()
     expect(expandSaved('not a command', saved)).toBeNull()
+  })
+
+  it('carries the selected argument through a saved template with surrounding text', () => {
+    const original = ' /wrap  用 $check 读  '
+    const start = original.indexOf('$check')
+    const picks = [{ start, end: start + 6, name: 'check' }]
+    const template = (prompt: string) => expandSaved(original, [{ name: 'wrap', description: '', projectPath: null, prompt }])!
+    for (const expanded of [template('  $check before $ARGUMENTS after $ARGUMENTS'), template('Preamble')]) {
+      const at = expanded.text.indexOf('用 $check') + 2
+      expect(expandedSkills(expanded, picks)).toEqual([{ start: at, end: at + 6, name: 'check' }])
+    }
   })
 })

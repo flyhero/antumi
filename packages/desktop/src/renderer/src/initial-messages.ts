@@ -2,7 +2,7 @@ import { DECLINED, withProjectTrust } from './core-store'
 import { t } from './i18n'
 import { create } from 'zustand'
 import { z } from 'zod'
-import { ChatReference, ChatImage, RPC_ERROR, RpcError, type ChatItem, type RpcConnection } from '@antumi/protocol'
+import { compatibleChatReferences, ChatReference, ChatImage, RPC_ERROR, RpcError, type ChatItem, type RpcConnection } from '@antumi/protocol'
 import { reasonText } from './labels'
 import { hasStartReport } from './start-report'
 
@@ -106,7 +106,7 @@ export function sendInitialMessage(id: string, rpc: RpcConnection): Promise<void
       await rpc.call('conversations.send', {
         id, text: message.text, images: message.images.map((image) => image.id), ref: message.ref,
         ...(rpc.features.includes('chat-send-attempt') ? { deliveryAttempt: attempt } : {}),
-        ...(rpc.features.includes('chat-references') ? { references: message.references } : {})
+        ...(rpc.features.includes('chat-references') ? { references: compatibleChatReferences(message.references ?? [], rpc.features) } : {})
       })
       discard(id)
     } catch (error) {

@@ -1,3 +1,4 @@
+import { skillPick } from '../../skill-fixtures'
 import { readFileSync } from 'node:fs'
 import { crc32 } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
@@ -77,11 +78,12 @@ describe('ZCode over its app-server', () => {
   it('retains the source of a skill in the resumed catalog and invokes it inside a message', () => {
     const driver = opened(OPTIONS, settings, [{ name: 'inspect', source: 'skill' }, { name: 'compact', source: 'builtin' }])
     const text = '帮我使用 $inspect 请检查'
-    const edit = driver.rewindTo({ rowId: 2, entityId: 'ent-2' }, text, false)
+    const refs = [skillPick(text, '$inspect')]
+    const edit = driver.rewindTo({ rowId: 2, entityId: 'ent-2' }, text, false, refs)
     expect(edit.frame.params.payload.newText).toBe('/inspect ' + text)
     expect(edit.logged).toMatchObject({ params: { payload: { newText: text } } })
     expect(driver.items.get('state')).toMatchObject({ commands: [{ name: 'inspect', inline: true }, { name: 'compact' }] })
-    expect(driver.send(text)).toMatchObject({
+    expect(driver.send(text, [], refs)).toMatchObject({
       wire: { params: { payload: { text: expect.stringMatching(/^\/inspect [\s\S]*请检查$/) } } },
       logged: { params: { payload: { text } } }
     })

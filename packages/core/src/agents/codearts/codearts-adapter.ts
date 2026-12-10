@@ -16,7 +16,6 @@ const PLUGIN_WAIT_MS = 10_000
 
 export const codearts: AgentAdapter = {
   kind: 'codearts',
-  inlineSkillFiles: 'reported',
   globalSkillDirs: () => [path.join(os.homedir(), '.codeartsdoer', 'skills')],
   nativeRuleFiles: () => [
     { path: path.join(os.homedir(), '.codeartsdoer', 'AGENTS.md'), kind: 'AGENTS.md' },

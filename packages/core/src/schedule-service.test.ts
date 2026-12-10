@@ -518,6 +518,14 @@ describe('ScheduleService', () => {
     expect(schedules.openCount()).toBe(0)
   })
 
+  it('keeps a selected skill with its word when a scheduled message is edited', async () => {
+    const conversation = await conversations.create('claude', [])
+    const scheduled = schedules.create({ kind: 'conversation', conversationId: conversation.id, text: '用 /docs',
+      references: [{ start: 2, end: 7, target: { kind: 'skill', name: 'docs' } }] }, clock + HOUR)
+    expect(schedules.update(scheduled.id, { text: '请用 /docs' }).target).toMatchObject({ references: [{ start: 3, end: 8 }] })
+    expect(schedules.update(scheduled.id, { text: '请用 /docs2' }).target).toMatchObject({ references: [] })
+  })
+
   it('lets the user edit, cancel and run a waiting run, and not one that is settled', async () => {
     const conversation = await conversations.create('claude', [])
     const scheduled = schedules.create({ kind: 'conversation', conversationId: conversation.id, text: 'first draft' }, clock + HOUR)

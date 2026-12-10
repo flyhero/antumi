@@ -14,7 +14,7 @@ import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
 import { Rejection } from '../../rejection'
 import { codexCommand, codexCommands, codexMessageSkills, commandRequest, requestText, type CodexSkill } from './codex-commands'
-import { offeredCommand } from '../../agent-commands'
+import { offeredCommand, selectedSkills } from '../../agent-commands'
 import { windowOf } from './codex-usage'
 import { mergeUsageReports, type UsageReport } from '../../usage-source'
 import { referencePathIn } from '../../reference-paths'
@@ -570,7 +570,7 @@ export class CodexAppServer implements ChatDriver {
   constructor(stageId: string, private readonly options: ChatStageOptions) {
     this.items = new ChatItems(stageId)
     this.antumi = new AntumiRequests(this.items)
-    this.state = new StageState(this.items, !this.options.lockdown)
+    this.state = new StageState(this.items)
     // A stage that only plans runs every turn in plan mode, whatever was remembered.
     this.chosen = { ...options.preferred, ...(options.lockdown ? { permissionMode: 'readOnly' } : options.planOnly ? { permissionMode: PLAN_MODE } : options.readOnly ? { permissionMode: 'readOnly' } : {}) }
     // On a provider, its models stand in for what model/list offers, which knows only OpenAI's.
@@ -720,6 +720,7 @@ export class CodexAppServer implements ChatDriver {
     if (this.turn) throw new Rejection('chat-busy', 'the agent is still working on the last message')
     const command = this.options.lockdown || hasLeadingChatReference(text, references) ? null : codexCommand(text, this.skills ?? [])
     if (command && command.kind !== 'skill') {
+      if (selectedSkills(text, references).length) throw new Rejection('chat-skill-limit', '当前命令无法同时调用所选技能')
       if (images.length > 0) throw new Rejection('chat-command-images', `/${command.kind} takes no images`)
       const frame = commandRequest(command, `antumi-turn-${this.turns + 1}`, this.threadId)
       return { wire: frame, logged: frame }

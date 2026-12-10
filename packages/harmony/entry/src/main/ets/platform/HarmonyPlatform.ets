@@ -150,7 +150,7 @@ function appVersion(): string {
 // What the computer's phone list shows for this one: the phone's market name, as Android does.
 function hello(): MobileHello {
   const name = deviceInfo.marketName.length > 0 ? deviceInfo.marketName : deviceInfo.productModel;
-  return { name: name.length > 0 ? name.slice(0, 100) : 'HarmonyOS', platform: 'other', app: `harmony ${appVersion()}`.slice(0, 50) };
+  return { name: name.length > 0 ? name.slice(0, 100) : 'HarmonyOS', platform: 'other', app: `harmony ${appVersion()}`.slice(0, 50), reads: ['inline-skill-references'] };
 }
 
 let shared: Session | null = null;

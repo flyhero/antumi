@@ -1,6 +1,6 @@
 import { editAgentProfile, openAgentProfile } from './AgentProfiles'
 import { t } from '../i18n'
-import { agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, isLocked, shortTaskId, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation } from '@antumi/protocol'
+import { compatibleChatReferences, agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, isLocked, shortTaskId, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation } from '@antumi/protocol'
 import { loadAgentProfiles, openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showError, showView, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
 import { performStart } from '../start-report'
 import { proposeHandoff } from '../chat-handoff'
@@ -101,7 +101,7 @@ export async function openWithFirstMessage(created: Conversation, text: string, 
     return true
   }
   const ids = images.map((image) => image.id)
-  const sent = await perform((rpc) => rpc.call('conversations.send', { id: created.id, text, ...(rpc.features.includes('chat-references') ? { references } : {}), ...(ids.length ? { images: ids } : {}) }))
+  const sent = await perform((rpc) => rpc.call('conversations.send', { id: created.id, text, ...(rpc.features.includes('chat-references') ? { references: compatibleChatReferences(references ?? [], rpc.features) } : {}), ...(ids.length ? { images: ids } : {}) }))
   selectConversation(created.id)
   return sent !== null
 }

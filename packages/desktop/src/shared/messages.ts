@@ -2949,6 +2949,10 @@ export const MESSAGES = {
     "zh": "技能",
     "en": "Skills"
   },
+  "ChatCommandMenu.completeOrClose": {
+    "zh": "{tab} 补全 {esc} 关闭",
+    "en": "{tab} Complete {esc} Close"
+  },
   "ChatCommandMenu.navigateSelectCompleteClose": {
     "zh": "{value1} 选择 {value2} 选用 {value3} 补全 {value4} 关闭",
     "en": "{value1} Navigate {value2} Select {value3} Complete {value4} Close"

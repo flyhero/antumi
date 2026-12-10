@@ -1,3 +1,4 @@
+import { skillPick } from '../../skill-fixtures'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -42,7 +43,8 @@ describe('TRAE CLI ACP', () => {
     } } })
     expect(items(driver, 'state').at(-1)?.commands).toMatchObject([{ kind: 'skill', inline: true }, { kind: 'command' }])
     const text = '帮我使用 /inspect 请检查，忽略 /compact 和 src/inspect 和中文/inspect'
-    const result = driver.send(text)
+    expect(driver.send(text).wire).toMatchObject({ params: { prompt: [{ text: expect.stringContaining(text) }] } })
+    const result = driver.send(text, [], [skillPick(text, '/inspect')])
     expect(result.wire).toMatchObject({ params: { prompt: [{ text: expect.stringContaining(text.replace(' /inspect ', ' $inspect ')) }] } })
     expect(result.logged).toMatchObject({ params: { prompt: [{ text }] } })
     expect(driver.send('/inspect ok').wire).toMatchObject({ params: { prompt: [{ text: '/inspect ok' }] } })

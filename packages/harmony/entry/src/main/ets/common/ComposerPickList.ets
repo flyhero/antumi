@@ -1,4 +1,4 @@
-import { Suggestion } from '../model/mentions';
+import { Suggestion, suggestionLabel } from '../model/mentions';
 import { say } from '../model/words';
 import { PaletteColors } from '../model/palettes';
 import { withAlpha } from '../model/backdrops';
@@ -20,7 +20,7 @@ export struct ComposerPickList {
               .fontSize(16)
               .fontColor([pick.kind === 'agent' || pick.kind === 'squad' ? this.colors.accent : this.colors.textMuted])
             Column({ space: 1 }) {
-              Text(pick.kind === 'command' || pick.kind === 'skill' || pick.kind === 'saved' ? `/${pick.name}` : pick.name)
+              Text(suggestionLabel(pick))
                 .fontSize(14)
                 .fontFamily(pick.kind === 'file' || pick.kind === 'directory' ? 'monospace' : undefined)
                 .fontColor(this.colors.text)

@@ -14,6 +14,7 @@ export const claude: AgentAdapter = {
   maintenance: { packageName: '@anthropic-ai/claude-code', brew: { name: 'claude-code', cask: true }, native: { roots: { darwin: ['.local/share/claude', '.claude/bin'], linux: ['.local/share/claude', '.claude/bin'] }, args: ['update'] } },
   createDriver: (stageId, options) => new ClaudeStream(stageId, options),
   discoversCommands: true,
+  skillsAfterFirstPrompt: true,
   command: claudeCommand,
   providerModels: claudeProviderModels,
   matchProviderModel: matchClaudeProviderModel,

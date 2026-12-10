@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import { agentDescriptor, chatReferencesFor, conversationReference, type AgentGroup, type ChatReference, type ChatReferenceTarget, type AgentKind, type Conversation, type ProjectFileMatch } from '@antumi/protocol'
+import { agentDescriptor, validChatReferences, chatReferencesFor, conversationReference, type AgentGroup, type ChatReference, type ChatReferenceTarget, type AgentKind, type Conversation, type ProjectFileMatch } from '@antumi/protocol'
 import { UNGROUPED, groupSections } from './agent-groups'
 
 const MAX_PROJECTS = 8
@@ -34,7 +34,7 @@ export function mentionQuery(text: string, caret: number, mentions: readonly Pic
 // shorter path reads the same to it.
 export type MentionTarget = ChatReferenceTarget
 
-export function fileTarget(match: ProjectFileMatch, cwd: string | null): MentionTarget {
+export function fileTarget(match: ProjectFileMatch, cwd: string | null) {
   return { kind: match.kind, path: match.path, relative: match.root === cwd ? match.relative : null }
 }
 
@@ -47,7 +47,7 @@ export function pathTarget(path: string, kind: 'file' | 'directory', cwd: string
 // Claude Code reads `@path` itself, attaching the file (a folder's listing); Codex has no file
 // mentions, so it gets the path to read. A project is only named, for either. A long paste is a
 // path for every agent: attached whole, it would be the long message it was taken out of.
-export function mentionText(target: MentionTarget, agent: AgentKind): string {
+export function mentionText(target: Exclude<MentionTarget, { kind: 'skill' }>, agent: AgentKind): string {
   if (target.kind === 'conversation') return conversationReference(target.id, target.title)
   if (target.kind === 'agent') return `@${target.name}`
   if (target.kind === 'squad') return conversationReference(target.id, `@${target.name}`).replace('antumi://conversation/', 'antumi://squad/')
@@ -77,6 +77,7 @@ export type MentionedText = { text: string; mentions: readonly Mention[] }
 
 // The name a pick shows in the input: the file's, folder's or project's own, a folder's with a slash.
 export function mentionLabel(target: MentionTarget): string {
+  if (target.kind === 'skill') return `/${target.name}`
   if (target.kind === 'agent' || target.kind === 'squad') return target.name
   if (target.kind === 'conversation') return target.title.replace(/\s+/g, ' ').trim() || target.id
   if (target.kind === 'file' && target.pasted) return t('chatMentions.pastedText', { lines: target.pasted.lines })
@@ -138,14 +139,14 @@ export function writeMentionedText(value: MentionedText, agent: AgentKind): { te
   let written = ''
   const references: ChatReference[] = []
   let at = 0
-  for (const mention of [...value.mentions].sort((a, b) => a.start - b.start)) {
+  for (const mention of validChatReferences(value.text, value.mentions)) {
     written += value.text.slice(at, mention.start)
     const next = value.text[mention.end]
     const lead = written === '' || /\s$/.test(written) ? '' : ' '
     const trail = next === undefined || /\s/.test(next) ? '' : ' '
     written += lead
     const start = written.length
-    written += mentionText(mention.target, agent)
+    written += mention.target.kind === 'skill' ? value.text.slice(mention.start, mention.end) : mentionText(mention.target, agent)
     references.push({ start, end: written.length, target: mention.target })
     written += trail
     at = mention.end
@@ -166,10 +167,10 @@ export function readMentionedText(text: string, references: readonly ChatReferen
   let shown = ''
   let at = 0
   const mentions: Mention[] = []
-  for (const reference of references) {
+  for (const reference of validChatReferences(text, references)) {
     shown += text.slice(at, reference.start)
     const start = shown.length
-    shown += mentionLabel(reference.target)
+    shown += reference.target.kind === 'skill' ? text.slice(reference.start, reference.end) : mentionLabel(reference.target)
     mentions.push({ start, end: shown.length, target: reference.target })
     at = reference.end
   }

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { CONTEXT_COMPACTED, RESERVED_MCP_SERVER_NAME, type ApprovalChoice, type ChatDecision, type ChatImage, type ChatModel, type ChatModelRequest, type ChatOption, type ChatReference, type ChatTodo, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { antumiReadTools } from '../../agent-command'
-import { offeredCommand, skillPrompt } from '../../agent-commands'
+import { inlineCommands, offeredCommand, skillPrompt } from '../../agent-commands'
 import { startNote } from '../../agent-prompt'
 import { AntumiRequests } from '../../antumi-requests'
 import { claudeGrants } from '../../approval-choices'
@@ -140,7 +140,7 @@ export class ZCodeAppServer implements ChatDriver {
 
   constructor(stageId: string, private readonly options: ChatStageOptions, private readonly catalogOnly = false) {
     this.items = new ChatItems(stageId)
-    this.state = new StageState(this.items, !this.options.lockdown)
+    this.state = new StageState(this.items)
     this.antumi = new AntumiRequests(this.items)
     this.sessionId = options.resume
     this.persisted = Boolean(options.resume)
@@ -717,10 +717,10 @@ export class ZCodeAppServer implements ChatDriver {
       const resumed = ResumedSession.safeParse(frame.result).data
       this.settings = resumed?.settings ?? null
       this.settingsRead = true
-      this.state.set({ commands: (resumed?.slashCommands ?? []).map(command => {
+      this.state.set({ commands: inlineCommands((resumed?.slashCommands ?? []).map(command => {
         const entry = offeredCommand(command.name, command.description, command.inputHint)
-        return command.source === 'skill' ? { ...entry, kind: 'skill' as const } : entry
-      }) })
+        return command.source === 'skill' ? { ...entry, kind: 'skill' } : entry
+      }), !this.options.lockdown) })
       if (this.catalogOnly) this.state.set({ models: this.offered() })
       return
     }

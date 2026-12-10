@@ -20,12 +20,14 @@ import {
   conversationWaiting,
   base64Url,
   chatReferencesIn,
+  compatibleChatReferences,
   decodePairingCode,
   mergeChatItems,
   normalizeProjectColors,
   prependChatItems,
   replaceChatStage,
   shiftChatReferences,
+  validChatReferences,
   type AgentCall,
   type AgentProfile,
   type AgentWork,
@@ -66,6 +68,7 @@ import { applyLook } from './theme'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type Settings } from './storage'
 import { todosShown } from './conversation-todos'
 import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from './uploaded-files'
+import type { SavedExpansion, SkillSelection } from '../../harmony/entry/src/main/ets/model/mentions'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
 // reads everything again rather than catching up (docs/MOBILE.md, 断线恢复与冲突).
@@ -330,7 +333,7 @@ function hello(): MobileHello {
   return {
     name: Device.deviceName ?? Device.modelName ?? 'Phone',
     platform: Platform.OS === 'android' ? 'android' : Platform.OS === 'ios' ? 'ios' : 'other',
-    app: Application.nativeApplicationVersion ?? ''
+    app: Application.nativeApplicationVersion ?? '', reads: ['inline-skill-references']
   }
 }
 
@@ -1467,23 +1470,38 @@ export function setDraft(id: string, change: (draft: Draft) => Draft): void {
   })
 }
 
-export function setDraftText(id: string, text: string): void {
+export function editedReferences(before: string, after: string, references: readonly ChatReference[] = [], picked?: SkillSelection): ChatReference[] {
+  const shifted = shiftChatReferences(before, after, references)
+  if (!picked) return shifted
+  const kept = shifted.filter(ref => ref.end <= picked.start || ref.start >= picked.end)
+  return validChatReferences(after, [...kept, { start: picked.start, end: picked.end, target: { kind: 'skill', name: picked.name } }])
+}
+
+export function setDraftText(id: string, text: string, picked?: SkillSelection): void {
   setDraft(id, (draft) => ({
-    ...draft, text, ...(draft.references ? { references: shiftChatReferences(draft.text, text, draft.references) } : {})
+    ...draft, text, ...(draft.references || picked ? { references: editedReferences(draft.text, text, draft.references, picked) } : {})
   }))
 }
 
 // While a turn runs, the message waits its turn (queue); otherwise the agent must be idle.
 export async function send(id: string, text: string, images: readonly string[] = [], queue = false, references: readonly ChatReference[] = []): Promise<boolean> {
   if (images.length > MAX_CHAT_IMAGES) { say(t('draftImagesFull', { count: MAX_CHAT_IMAGES })); return false }
+  const features = connection?.welcome.features ?? []
+  const compatible = features.includes('chat-references') ? compatibleChatReferences(references, features) : []
   return (await call('conversations.send', {
-    id, text, ref: randomUUID(), ...(images.length ? { images: [...images] } : {}), ...(queue ? { queue: true } : {}), ...(references.length ? { references: [...references] } : {})
+    id, text, ref: randomUUID(), ...(images.length ? { images: [...images] } : {}), ...(queue ? { queue: true } : {}), ...(compatible.length ? { references: compatible } : {})
   })) !== null
 }
 
 // Keep requests ordered, including starting a stopped conversation, without holding the input.
 const outgoing = new Map<string, Promise<void>>()
-export function submitDraft(id: string, expandedText?: string, steer = false): void {
+export function expandedReferences(expansion: SavedExpansion, references: readonly ChatReference[] = []): ChatReference[] {
+  const delta = expansion.argumentsAt - expansion.argumentsFrom
+  return validChatReferences(expansion.text, references.filter(ref => ref.start >= expansion.argumentsFrom)
+    .map(ref => ({ ...ref, start: ref.start + delta, end: ref.end + delta })))
+}
+
+export function submitDraft(id: string, expanded?: SavedExpansion, steer = false): void {
   const draft = useSession.getState().drafts[id] ?? EMPTY_DRAFT
   const files = draft.files ?? []
   if (!draft.text.trim() && !draft.images.length && files.length === 0) return
@@ -1494,8 +1512,8 @@ export function submitDraft(id: string, expandedText?: string, steer = false): v
   const conversation = conversations[id]
   if (files.length > 0 && !conversation) return
   const computer = computerOf()
-  const written = expandedText ?? draft.text.trim()
-  const writtenReferences = expandedText === undefined ? chatReferencesIn(draft.text, written, draft.references) : shiftChatReferences(draft.text, written, draft.references ?? [])
+  const written = expanded?.text ?? draft.text.trim()
+  const writtenReferences = expanded ? expandedReferences(expanded, draft.references) : chatReferencesIn(draft.text, written, draft.references)
   const composed = files.length > 0 && conversation ? appendUploadedFiles(written, files, conversation.agent) : { text: written, references: [] }
   const references = [...writtenReferences, ...composed.references]
   const message: ChatDelivery = { ref: randomUUID(), text: composed.text, images: [...draft.images], ...(references.length ? { references } : {}), at: Date.now(), phase: 'sending', error: null }
@@ -1529,10 +1547,11 @@ export function submitDraft(id: string, expandedText?: string, steer = false): v
       }
       if (connection !== link) throw new Error(t('offline'))
       submitting = true
+      const references = compatibleChatReferences(message.references ?? [], link.welcome.features)
       await link.call('conversations.send', {
         id, ref: message.ref, text: message.text, images: message.images.map((image) => image.id),
         ...(steer ? { steer: true } : { queue: true }),
-        ...(message.references?.length && link.welcome.features.includes('chat-references') ? { references: message.references } : {})
+        ...(link.welcome.features.includes('chat-references') && references.length ? { references } : {})
       })
       if (useSession.getState().current === origin) update('sent', null)
     } catch (error) {
@@ -1774,6 +1793,7 @@ export async function handOff(id: string, options: {
 // nothing half made.
 export async function startConversation(options: {
   agent: Conversation['agent']; projectPaths: readonly string[]; worktree: boolean; text: string; images: readonly string[]
+  references?: readonly ChatReference[]
   files?: readonly { name: string; read: () => Promise<Uint8Array> }[]
   permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null
 }): Promise<string | null> {
@@ -1802,7 +1822,7 @@ export async function startConversation(options: {
   useSession.setState((state) => ({ conversations: { ...state.conversations, [created.id]: created } }))
   if (!(await call('conversations.continue', { id: created.id }))) return created.id
   const composed = appendUploadedFiles(options.text, uploaded, options.agent)
-  await send(created.id, composed.text, options.images, false, composed.references)
+  await send(created.id, composed.text, options.images, false, [...(options.references ?? []), ...composed.references])
   return created.id
 }
 

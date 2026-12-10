@@ -68,6 +68,10 @@ function items(resumed = false): ChatItem[] {
     queue: withdrawn || upload || leading || resume || query.has('copy') ? [] : [queue], models: [], permissionModes: [],
     permissionMode: null, model: null, effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, steerable: false,
     commands: resume ? ((resume === 'removed') !== resumed ? [compact] : [])
+      : leading === 'skill' ? [
+          ...codexCommands(['review', 'inspect', 'docs'].map(name => ({ name, description: name, path: '/skills/' + name + '/SKILL.md' }))),
+          { name: 'single', kind: 'skill', inline: true, description: 'One per turn', argumentHint: null }
+        ]
       : leading === 'agent-command' ? [compact]
       : leading ? codexCommands([{ name: 'simplify', description: 'Simplify code.', path: '/skills/simplify/SKILL.md' }]) : []
   }]
@@ -161,13 +165,16 @@ const client = createRpcClient((raw) => {
 })
 const rpc = {
   ...client,
-  features: [...(query.has('legacy') ? [] : ['deferred-conversation-start']), 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt', ...(upload ? ['pasted-text', 'file-mentions'] : []), ...(interrupt && interrupt !== 'legacy' ? ['chat-interrupt-recovery'] : [])],
+  features: [...(leading === 'skill' && !query.has('legacy') ? ['inline-skill-references'] : []), ...(query.has('legacy') ? [] : ['deferred-conversation-start']), 'chat-options', 'chat-images', 'chat-references', 'chat-queue-edit-receipt', 'conversation-fork', 'conversation-rewind', 'chat-send-attempt', ...(upload ? ['pasted-text', 'file-mentions'] : []), ...(interrupt && interrupt !== 'legacy' ? ['chat-interrupt-recovery'] : [])],
   close() {}, closed: new Promise<void>(() => {})
 }
 useCore.setState({ rpc, conversations: { [id]: conversation }, tasks: { [taskId]: task }, chatCommands: leading ? [{
   id: 'a0000000-0000-4000-8000-000000000026', name: 'inspect', description: 'Inspect locally',
   prompt: 'Inspect: $ARGUMENTS', projectPath: null, createdAt: 0
-}] : [] })
+}, ...(leading === 'skill' ? [{
+  id: 'a0000000-0000-4000-8000-000000000027', name: 'audit', description: 'Audit template',
+  prompt: 'Check $ARGUMENTS then summarize.', projectPath: null, createdAt: 0
+}] : [])] : [] })
 useChat.setState({ [id]: { items: items(), before: null } })
 if (leading === 'literal' || leading === 'command' || leading === 'agent-command') saveComposerDraft(id, {
   text: '', images: [], mentions: [], quotes: [originalQuote]

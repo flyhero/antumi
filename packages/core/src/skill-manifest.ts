@@ -1,4 +1,4 @@
-import { skillCommandKey } from './agent-commands'
+import { openAsBlob } from 'node:fs'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { SkillName, type LocalSkill, type SkillEntry } from '@antumi/protocol'
@@ -173,32 +173,32 @@ export async function readPluginManifest(source: SkillSource): Promise<{ name: s
   }
 }
 
-export async function skillsIn(dir: string, descriptionLimit = Infinity, limit = Infinity): Promise<LocalSkill[]> {
+const LOCAL_SKILL_LIMIT = 500
+
+async function installedSkillFields(file: string, headerBytes?: number): Promise<Record<string, string> | null> {
+  const blob = await openAsBlob(file)
+  const header = blob.slice(0, headerBytes)
+  const text = normalizedLineEndings(decodeSkillText(new Uint8Array(await header.arrayBuffer())))
+  // A truncated line beginning with "---" must not look like a closing fence.
+  return parseSkillFrontmatter(header.size === blob.size ? text : text.slice(0, text.lastIndexOf('\n') + 1))
+}
+
+export async function skillsIn(
+  dir: string, { descriptionLimit = Infinity, headerBytes }: { descriptionLimit?: number; headerBytes?: number }
+): Promise<LocalSkill[]> {
   const names = await readdir(dir).catch(() => [])
   const found: LocalSkill[] = []
   for (const name of names.sort()) {
-    if (found.length >= limit) break
+    if (found.length >= LOCAL_SKILL_LIMIT) break
     if (name.startsWith('.')) continue
     const folder = path.join(dir, name)
     // Followed: a skill linked in from elsewhere is as much the agent's.
     const manifest = path.join(folder, 'SKILL.md')
     if (!(await stat(manifest).catch(() => null))?.isFile()) continue
-    const text = await readFile(manifest).then(decodeSkillText, () => null)
-    if (text === null) continue
-    const fields = parseSkillFrontmatter(text)
+    const fields = await installedSkillFields(manifest, headerBytes).catch(() => undefined)
+    if (fields === undefined) continue
     const description = (fields?.description ?? '').replace(/\s+/g, ' ').trim()
     found.push({ name: fields?.name?.trim() || name, description: description.length > descriptionLimit ? `${description.slice(0, descriptionLimit)}…` : description, dir: folder })
   }
   return found
-}
-
-// The first matching manifest wins in the agent's search order; a plugin can namespace its names.
-export async function skillFilesIn(dirs: readonly { dir: string; prefix?: string }[]): Promise<Map<string, string>> {
-  const lists = await Promise.all(dirs.map(async ({ dir, prefix = '' }) =>
-    (await skillsIn(dir)).map(skill => [skillCommandKey(prefix + skill.name, skill.description), path.join(skill.dir, 'SKILL.md')] as const)))
-  const files = new Map<string, string>()
-  for (const list of lists) {
-    for (const [key, file] of list) if (!files.has(key)) files.set(key, file)
-  }
-  return files
 }

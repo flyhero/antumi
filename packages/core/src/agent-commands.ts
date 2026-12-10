@@ -1,4 +1,5 @@
-import { commandOf, parseQuotes, type ChatCommand, type ChatReference } from '@antumi/protocol'
+import { Rejection } from './rejection'
+import { commandOf, parseQuotes, validChatReferences, type ChatCommand, type ChatReference } from '@antumi/protocol'
 
 // A skill's description is written for the model and runs to paragraphs; the composer's list
 // shows a line, and the stage state carries every command on each update.
@@ -19,56 +20,54 @@ export function skillCommandKey(name: string, description: string): string {
   return name + '\n' + description.replace(/\s+/g, ' ').trim()
 }
 
-// Match the same standalone skill words the composer offers, skipping quoted replies and file chips.
-export function* skillMentions(text: string, references: readonly ChatReference[]) {
-  if (!/[/$]/.test(text)) return
+// Only the composer can say which words the user picked. Resolve those ranges against the
+// original message before adding startup notes or translating the agent's wire syntax.
+export function selectedSkills(text: string, references: readonly ChatReference[] = []) {
+  if (!references.some(ref => ref.target.kind === 'skill')) return []
   const { body } = parseQuotes(text)
-  const offset = text.lastIndexOf(body)
-  for (const match of body.matchAll(/(?:^|\s)[/$]([^\s/]+)(?=\s|$)/g)) {
-    const name = match[1]!
-    const end = offset + match.index + match[0].length
-    const start = end - name.length - 1
-    if (!references.some(ref => ref.start < end && ref.end > start)) yield { name, start }
-  }
+  const bodyStart = text.lastIndexOf(body)
+  return validChatReferences(text, references).flatMap(({ start, end, target }) =>
+    target.kind === 'skill' && start >= bodyStart ? [{ name: target.name, start, end }] : [])
 }
 
-// Only the wire prompt is translated. The log keeps what the composer supplied, including references.
-// Agents with prefix-only skills receive the same native slash invocation as a leading pick.
+// The driver opts in after classifying its catalog. Prefix-only skills that would invoke a
+// different control command cannot be picked. File and native skill inputs disambiguate them.
+export function inlineCommands(commands: ChatCommand[], allowed: boolean, multiple = false, files?: ReadonlyMap<string, string>): ChatCommand[] {
+  const controls = new Set(commands.filter(command => command.kind !== 'skill').map(command => command.name))
+  const seen = new Set<string>()
+  return commands.flatMap(command => {
+    if (command.kind !== 'skill') return [command]
+    if (seen.has(command.name) || (controls.has(command.name) && !multiple && !files?.has(skillCommandKey(command.name, command.description)))) return []
+    seen.add(command.name)
+    return [allowed ? { ...command, inline: true, ...(multiple ? { inlineMultiple: true } : {}) } : command]
+  })
+}
+
 export function skillPrompt(
   text: string, commands: readonly ChatCommand[], references: readonly ChatReference[] = [],
-  { note = '', files, dollar = false, literal = false }: {
-    note?: string; files?: ReadonlyMap<string, string>; dollar?: boolean; literal?: boolean
-  } = {}
+  { note = '', files, dollar = false }: { note?: string; files?: ReadonlyMap<string, string>; dollar?: boolean } = {}
 ): string {
-  if (!commands.length || !/[/$]/.test(text)) return note + text
-  const firstWord = text.search(/\S/)
-  let leadingSkillEnd = 0
-  let message = text
-  const paths = new Set<string>()
-  const names = new Set<string>()
-  for (const { name, start } of skillMentions(text, references)) {
-    const skill = commands.find(command => command.inline && command.name === name)
-    if (!skill) continue
-    if (start === firstWord && text[start] === '/' && !literal && !note) continue
-    if (dollar) {
-      if (text[start] === '/') message = message.slice(0, start) + '$' + message.slice(start + 1)
-      continue
-    }
-    const file = files?.get(skillCommandKey(name, skill.description))
-    if (file) paths.add(file)
-    else {
-      if (start === firstWord) leadingSkillEnd = start + name.length + 1
-      names.add(name)
-    }
+  const picks = selectedSkills(text, references)
+  if (!picks.length) return note + text
+  const selected = picks.map(pick => {
+    const skill = commands.find(command => command.inline && command.name === pick.name)
+    if (!skill) throw new Rejection('chat-skill-unavailable', '当前会话已无法使用技能 /' + pick.name)
+    return { ...pick, skill }
+  })
+  if (dollar) {
+    let message = text
+    for (const { start } of selected) message = message.slice(0, start) + '$' + message.slice(start + 1)
+    return note + message
   }
-  const [first, ...rest] = names
-  // Preserve a leading command or file path. Where names clash, the native slash could run the command.
-  const invoke = first && !literal && (leadingSkillEnd > 0 || !commandOf(text))
-    && !commands.some(command => command.name === first && command.kind !== 'skill')
-  const args = note + (invoke && leadingSkillEnd ? text.slice(leadingSkillEnd).trimStart() : message)
-  message = invoke ? '/' + first + (args ? ' ' + args : '') : args
-  if (paths.size) message += '\n\nRead and use the skills requested above:\n' + [...paths].map(file => '- ' + JSON.stringify(file)).join('\n')
-  const additional = invoke ? rest : [...names]
-  if (additional.length) message += '\n\nUse these requested skills: ' + additional.map(name => '/' + name).join(', ')
-  return message
+  if (selected.length > 1) throw new Rejection('chat-skill-limit', '当前 Agent 每条消息只支持选择一个技能')
+  const { name, start, end, skill } = selected[0]!
+  const file = files?.get(skillCommandKey(name, skill.description))
+  if (file) return note + 'Read and use the requested skill at ' + JSON.stringify(file) + '.\n\n' + text
+  const atHead = start === text.search(/\S/)
+  const leading = atHead ? null : commandOf(text)
+  if (leading && commands.some(command => command.name === leading.name)
+    && !references.some(ref => ref.start === text.search(/\S/) && ref.target.kind !== 'skill'))
+    throw new Rejection('chat-skill-limit', '当前 Agent 无法同时执行开头命令和所选技能')
+  const args = note + (atHead ? text.slice(end).trimStart() : text)
+  return '/' + name + (args ? ' ' + args : '')
 }

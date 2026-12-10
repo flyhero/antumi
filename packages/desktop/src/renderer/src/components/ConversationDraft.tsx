@@ -3,7 +3,7 @@ import { mergeComposerImages } from '../browser-context'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
+import { compatibleChatReferences, hasLeadingChatReference, agentDescriptor, agentMode, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
 import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
@@ -417,7 +417,7 @@ export function ConversationDraft() {
     if (!agent || !issue || !await quotaAllows(agent)) return
     const note = written.trim()
     const opened = await perform(async (rpc) => canSubmit(rpc) ? rpc.call('sources.investigate', {
-      provider: issue.provider, instance: issue.instance, key: issue.key, agent, ...where, ...(note ? { note } : {}), ...(imagesSupported && attached.images.length > 0 ? { images: attached.images.map((image) => image.id) } : {}), ...(rpc.features.includes('chat-references') ? { references: messageReferences(writtenMessage, note) } : {}), ...startOptions(), ...chosen
+      provider: issue.provider, instance: issue.instance, key: issue.key, agent, ...where, ...(note ? { note } : {}), ...(imagesSupported && attached.images.length > 0 ? { images: attached.images.map((image) => image.id) } : {}), ...(rpc.features.includes('chat-references') ? { references: compatibleChatReferences(messageReferences(writtenMessage, note), rpc.features) } : {}), ...startOptions(), ...chosen
     }) : null)
     if (!opened) return
     rememberInvestigationProjects(inboxKey(issue), projectPaths)
@@ -428,9 +428,9 @@ export function ConversationDraft() {
   // Open before launching; the first message keeps its own delivery and retry state.
   const send = async () => {
     if (sending.current) return
-    const expanded = commandMenu.expand(written)
+    const expanded = hasLeadingChatReference(written, writtenMessage.references) ? null : commandMenu.expand(written, writtenMessage.references)
     if (expanded !== null) {
-      setText(expanded)
+      setValue(expanded)
       return
     }
     if (!canSend) return

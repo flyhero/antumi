@@ -1,3 +1,4 @@
+import { skillPick } from '../../skill-fixtures'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@antumi/protocol'
@@ -496,6 +497,22 @@ describe('ClaudeStream slash commands', () => {
     expect(stateOf(replay(records))?.commands).toEqual([{ name: 'review-pr', description: 'Review a pull request.', argumentHint: '<pr#>' }])
   })
 
+  it('consults the previous stage only for an explicit pick before the first skill report', () => {
+    let reads = 0
+    const read = () => { reads++; return [{ name: 'review-pr', description: 'Review a pull request.', argumentHint: '<pr#>', kind: 'skill' as const, inline: true }] }
+    const driver = replay([init, answer([skill, { name: 'compact' }])], { ...OPTIONS, previousSkills: read })
+    const text = 'Use $review-pr here'
+    expect(driver.send(text).wire).toMatchObject({ message: { content: text } })
+    expect(reads).toBe(0)
+    const refs = [skillPick(text, '$review-pr')]
+    expect(driver.send(text, [], refs).wire).toMatchObject({ message: { content: '/review-pr ' + text } })
+    expect(reads).toBe(1)
+    expect(() => driver.send('Use $compact', [], [skillPick('Use $compact', '$compact')])).toThrow('无法使用')
+    driver.apply({ dir: 'in', at: 3, frame: { type: 'system', subtype: 'init', skills: [] } })
+    expect(() => driver.send(text, [], refs)).toThrow('无法使用')
+    expect(reads).toBe(1)
+  })
+
   it('keeps reported skill names across refresh and replay', () => {
     const live = new ClaudeStream('stage-1', OPTIONS)
     const system = { type: 'system', subtype: 'init', skills: ['rp'] }
@@ -505,11 +522,12 @@ describe('ClaudeStream slash commands', () => {
     expect(stateOf(driver)?.commands.map(row => [row.name, row.inline])).toEqual([['review-pr', true], ['compact', undefined]])
     for (const mark of ['/', '$']) {
       const text = '帮我使用 ' + mark + 'review-pr 请检查'
-      expect(driver.send(text)).toMatchObject({
+      const refs = [skillPick(text, mark + 'review-pr')]
+      expect(driver.send(text, [], refs)).toMatchObject({
         wire: { message: { content: '/review-pr ' + text } },
         logged: { message: { content: text } }
       })
-      expect(driver.steer(text).wire).toMatchObject({ message: { content: '/review-pr ' + text } })
+      expect(driver.steer(text, [], refs).wire).toMatchObject({ message: { content: '/review-pr ' + text } })
     }
   })
 

@@ -1,11 +1,11 @@
-import { hasLeadingChatReference, parseQuotes, type ChatReference, type ChatQueued, type FileRewind, type ChatDecision, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatPermissionMode, type ChatTurnActivity, type KnowledgeBase } from '@antumi/protocol'
+import { hasLeadingChatReference, parseQuotes, type ChatCommand, type ChatReference, type ChatQueued, type FileRewind, type ChatDecision, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatPermissionMode, type ChatTurnActivity, type KnowledgeBase } from '@antumi/protocol'
 import type { AttachmentFile } from './attachment-store'
 import type { ChatItems } from './chat-items'
 import type { UsageReport } from './usage-source'
 import type { AgentMcpServer, McpServer } from './agent-command'
 
 export function isLiteralSlashPrompt(text: string, references?: readonly ChatReference[]): boolean {
-  return hasLeadingChatReference(text, references) || parseQuotes(text).quotes.length > 0
+  return hasLeadingChatReference(text, references?.filter(ref => ref.target.kind !== 'skill')) || parseQuotes(text).quotes.length > 0
 }
 
 // What happened in a chat stage, in order: a frame from the agent or to it, a note Antumi made,
@@ -87,6 +87,10 @@ export type ChatAnswer = { decision: ChatDecision; choice?: string; mode?: ChatP
 export const WHOLE_SESSION_FORK = 'whole-session'
 
 export type ChatStageOptions = {
+  // The preceding stage on this same route and workspace, for a CLI that reports skills late.
+  previousSkills?: () => readonly ChatCommand[]
+  // For an agent whose catalog does not distinguish local skills from ordinary commands.
+  skillFiles?: ReadonlyMap<string, string>
   // The runtime backend selected for this stage.
   backend?: string | null
   // An external asker's conversation: only the channel tools, with no local environment access.
@@ -168,9 +172,9 @@ export interface ChatDriver {
   // Stable per attempted turn in this process, including while its start request awaits a reply.
   interruptTurnKey?(): string | null
   providerSessionId(): string | null
+  // Build the user frame without sending it, so a checkpoint edit can be checked before files change.
+  prepareUserMessage?(text: string, images: readonly ChatImageFile[], references?: readonly ChatReference[]): ChatOutgoing
   // Frames for the user's actions; each throws a Rejection when the stage cannot take it now.
-  // ACP can report just a name and description. Match that catalog against known skill files.
-  setSkillFiles?(files: ReadonlyMap<string, string>): void
   send(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing
   // A message into the running turn, for an agent that takes one (canSteer); a Rejection otherwise.
   steer(text: string, images?: readonly ChatImageFile[], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing

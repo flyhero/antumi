@@ -363,7 +363,7 @@ export function commandsOf(value: JsonValue | undefined): AgentCommand[] {
   for (const command of recordsOf(value)) {
     const name = textOrNull(command['name'])
     if (name === null) continue
-    out.push({ name: name, description: textOf(command['description'], ''), argumentHint: textOrNull(command['argumentHint']), skill: command['kind'] === 'skill', inline: flagOf(command['inline']) })
+    out.push({ name: name, description: textOf(command['description'], ''), argumentHint: textOrNull(command['argumentHint']), skill: command['kind'] === 'skill', inline: flagOf(command['inline']), inlineMultiple: flagOf(command['inlineMultiple']) })
   }
   return out
 }
@@ -399,7 +399,7 @@ function cachedStateOf(record: JsonRecord): StageState {
   for (const command of recordsOf(record['commands'])) {
     const name = textOrNull(command['name'])
     if (name === null) continue
-    commands.push({ name: name, description: textOf(command['description'], ''), argumentHint: textOrNull(command['argumentHint']), skill: flagOf(command['skill']), inline: flagOf(command['inline']) })
+    commands.push({ name: name, description: textOf(command['description'], ''), argumentHint: textOrNull(command['argumentHint']), skill: flagOf(command['skill']), inline: flagOf(command['inline']), inlineMultiple: flagOf(command['inlineMultiple']) })
   }
   return {
     permissionMode: textOrNull(record['permissionMode']),

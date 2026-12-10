@@ -3,7 +3,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { ComposerPickList } from '../common/ComposerPickList';
 import { ChatImageView } from '../common/ChatImageView';
 import { ChatImage, commandsOf } from '../model/chat';
-import { SavedCommand, Suggestion, Trigger, agentPicks, commandPicks, expandSaved, filePicks, placeSuggestion, rankPicks, savedCommands, squadPicks,
+import { SavedCommand, SkillSelection, Suggestion, Trigger, agentPicks, commandPicks, expandSaved, expandedSkills, filePicks, placeSuggestion, rankPicks, savedCommands, shiftSkillSelections, squadPicks,
   triggerAt } from '../model/mentions';
 import { FileToSend, Session } from '../session/session';
 import { agentName, folderName } from '../model/conversation';
@@ -56,6 +56,7 @@ struct NewPage {
   @State title: string = '';
   // The first message, or a task's details.
   @State text: string = '';
+  @State skills: SkillSelection[] = [];
   @State caret: number = 0;
   @State suggestions: Suggestion[] = [];
   @State projects: string[] | null = null;
@@ -167,7 +168,7 @@ struct NewPage {
       const saved = savedCommands(await session.savedCommands(), projects);
       if (version !== this.queryVersion) return;
       this.saved = saved;
-      this.suggestions = commandPicks(trigger, commandsOf(result['commands']), saved).slice(0, 30);
+      this.suggestions = commandPicks(trigger, commandsOf(result['commands']), saved, this.skills.map((skill: SkillSelection) => skill.name), session.inlineSkillsSupported()).slice(0, 30);
     } else {
       const targets = agentPicks(result['agents'] ?? null).concat(squadPicks(result['squads'] ?? null));
       this.suggestions = rankPicks(targets, trigger.query).concat(filePicks(result['files'] ?? null, agent, projects[0])).slice(0, 30);
@@ -179,6 +180,7 @@ struct NewPage {
     if (trigger === null || !this.live().draftCompletionsSupported()) return;
     const placed = placeSuggestion(this.text, trigger, pick);
     ++this.queryVersion;
+    this.skills = shiftSkillSelections(this.text, placed.text, this.skills, placed.skill);
     this.text = placed.text;
     this.caret = placed.caret;
     this.suggestions = [];
@@ -285,8 +287,10 @@ struct NewPage {
       if (created !== null && this.pathStack !== null) this.pathStack.replacePathByName('task', created.id);
       return;
     }
+    const expanded = expandSaved(this.text, this.saved, this.skills.map((skill: SkillSelection) => skill.start));
     const id = await session.startConversation({
-      agent: agent, projectPaths: this.picked, worktree: this.worktree && this.worktreeOffered(), text: expandSaved(this.text, this.saved) ?? this.text.trim(),
+      agent: agent, projectPaths: this.picked, worktree: this.worktree && this.worktreeOffered(), text: expanded?.text ?? this.text,
+      skills: expanded === null ? this.skills : expandedSkills(expanded, this.skills),
       images: images.map((image: NewImage): ChatImage => ({ id: image.id, width: image.width, height: image.height })),
       files: carried.files.map((file: PickedFile): FileToSend => ({ name: file.name, read: (): Uint8Array => readPickedFile(file.uri, MAX_FILE_BYTES) })),
       permissionMode: this.pick.shownMode(), modelProvider: this.pick.provider, model: this.pick.pickedModel(), effort: this.pick.pickedEffort()
@@ -547,6 +551,7 @@ struct NewPage {
         .accessibilityText(this.task() ? $r('app.string.task_details_placeholder') : $r('app.string.what_to_do'))
         .onChange((value: string) => {
           if (this.caret >= this.text.length) this.caret = value.length;
+          this.skills = shiftSkillSelections(this.text, value, this.skills);
           this.text = value;
           this.lookUp();
         })

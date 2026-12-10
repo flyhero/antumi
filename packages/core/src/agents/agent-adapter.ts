@@ -5,7 +5,6 @@ import type { ResetCreditUse, UsageSource } from '../usage-source'
 import type { QuickAnswer } from '../model-metering'
 import type { ProviderLaunch } from '../provider-launch'
 import type { TranscriptSource } from '../agent-transcripts'
-import type { ChatStage } from '../chat-host'
 import type { Rejection } from '../rejection'
 
 // What a chat stage's agent starts with, which its adapter turns into its own command line. The
@@ -144,18 +143,25 @@ export type AgentStage = { sessionsRoot: string; conversationId: string; stageId
 // leadingArgs go before the command's own (the script a runtime runs), args after them.
 type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
 
-// Context passed when enriching a finished turn's request metrics from agent-local storage.
-export type TurnRequestContext = {
+// Where this stage's agent keeps its files, on its account or on its provider route.
+type AgentSessionLocation = {
   sessionsRoot: string
   conversationId: string
   backend?: string | null
   accountHome?: string
   route?: { providerId: string; baseUrl: string } | null
+}
+
+// Context passed when enriching a finished turn's request metrics from agent-local storage.
+export type TurnRequestContext = AgentSessionLocation & {
   providerSessionId: string
   turnStartedAt: number | null
   turnEndedAt: number
   requests: readonly ChatModelRequest[]
 }
+
+// The launched workspace and agent home, also available when reattaching to a running stage.
+export type SkillFileContext = AgentSessionLocation & Pick<ChatStageOptions, 'cwd' | 'extraDirs'>
 
 // Everything core knows of one agent beyond its descriptor: how to start it, speak to it, find it
 // and read its limits. Core asks the adapter rather than the agent's name, so an agent is added by
@@ -195,7 +201,7 @@ export interface AgentAdapter {
   // whenever it changes.
   chooseBackend?(choice: string): void
   // Match a live agent's untyped command catalog against its installed skills.
-  inlineSkillFiles?: 'reported' | ((stage: ChatStage, sessionsRoot: string) => Promise<ReadonlyMap<string, string>>)
+  inlineSkillFiles?(context: SkillFileContext): Promise<ReadonlyMap<string, string>>
   createDriver(stageId: string, options: ChatStageOptions): ChatDriver
   command(launch: AgentLaunch): AgentCommand
   // Antumi's modes it can start in; a start asking another is refused before anything runs.
@@ -260,6 +266,8 @@ export interface AgentAdapter {
   // Its chat protocol lists commands and skills before any session or thread is opened, so a chat
   // not yet started can offer them; one that opens a session to list them would leave one behind.
   readonly discoversCommands?: boolean
+  // Its initialize reply lists commands, but their skill identities arrive after the first prompt.
+  readonly skillsAfterFirstPrompt?: boolean
   // How the environment check finds it; without it, its kind on PATH, asked for --version.
   detect?(pathEnv: string, platform: NodeJS.Platform): Promise<AgentDetection>
   // null: it could not tell.

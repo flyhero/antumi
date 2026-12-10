@@ -12,39 +12,32 @@ import { t } from '../i18n'
 import { CloseIcon } from './icons'
 
 const EMPTY: MentionedText = { text: '', mentions: [] }
-// How many of the texts the input held are kept with their mentions, for undo to find again.
-const RECALLED = 100
 
 // `caret`: where the caret is after the change, when the user made it by typing.
 export type SetText = (next: string | ((current: string) => string), caret?: number | null) => void
 type SetMentionedText = (next: MentionedText | ((current: MentionedText) => MentionedText)) => void
 
 // What the input holds: its text and the mentions in it, kept in step however the text changes
-// (typing, a pick, a queued message put back). Undo and redo bring back a text the input held, so
-// a text met before gets back the mentions it had.
+// (typing, a pick, a queued message put back). CodeMirror restores picks on undo and redo.
 export function useMentionedText(initial: MentionedText = EMPTY): { value: MentionedText; setText: SetText; setValue: SetMentionedText } {
   const [value, setState] = useState<MentionedText>(initial)
   const latest = useRef(value)
-  const held = useRef(new Map<string, readonly Mention[]>([[initial.text, initial.mentions]]))
   const setValue = useCallback<SetMentionedText>((change) => {
     const next = typeof change === 'function' ? change(latest.current) : change
     latest.current = next
-    held.current.delete(next.text)
-    held.current.set(next.text, next.mentions)
-    const oldest = held.current.keys().next().value
-    if (held.current.size > RECALLED && oldest !== undefined) held.current.delete(oldest)
     setState(next)
   }, [])
   const setText = useCallback<SetText>((next, caret = null) => {
     const current = latest.current
     const text = typeof next === 'function' ? next(current.text) : next
     if (text === current.text) return
-    setValue({ text, mentions: held.current.get(text) ?? shiftMentions(current.mentions, current.text, text, caret) })
+    setValue({ text, mentions: shiftMentions(current.mentions, current.text, text, caret) })
   }, [setValue])
   return { value, setText, setValue }
 }
 
 const setMentions = StateEffect.define<readonly Mention[]>()
+export const addMention = StateEffect.define<Mention>()
 const external = Annotation.define<boolean>()
 
 function mapMentions(mentions: readonly Mention[], changes: ChangeDesc): Mention[] {
@@ -61,14 +54,20 @@ const referenceState = StateField.define<readonly Mention[]>({
   create: () => [],
   update: (mentions, transaction) => {
     const replacement = transaction.effects.find((effect) => effect.is(setMentions))
-    return replacement?.value ?? (transaction.docChanged ? mapMentions(mentions, transaction.changes) : mentions)
+    const added = transaction.effects.find((effect) => effect.is(addMention))
+    if (!transaction.docChanged && !added && !replacement) return mentions
+    const kept = replacement?.value ?? mapMentions(mentions, transaction.changes)
+    const next = added ? [...kept, added.value] : kept
+    // Joining a skill to a word or path turns it back into literal text.
+    return next.some(ref => ref.target.kind === 'skill') ? validChatReferences(transaction.newDoc.toString(), next) : next
   }
 })
 
 const widgetRoots = new WeakMap<HTMLElement, Root>()
-function WidgetContent({ mention, readOnly, view, open }: { mention: Mention; readOnly: boolean; view: EditorView; open: (target: MentionTarget) => void }) {
+function WidgetContent({ mention, spelling, readOnly, view, open }: { mention: Mention; spelling?: string; readOnly: boolean; view: EditorView; open: (target: MentionTarget) => void }) {
   useLayoutEffect(() => { view.requestMeasure() }, [view])
   const { target, start, end } = mention
+  if (target.kind === 'skill') return <ReferenceMark target={target}>{spelling}</ReferenceMark>
   const mark = <ReferenceMark target={target} tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={() => open(target)} />
   if (readOnly || (target.kind !== 'file' && target.kind !== 'directory')) return mark
   const label = t('ChatMentionField.removeFile', { name: mentionLabel(target) })
@@ -84,14 +83,14 @@ function WidgetContent({ mention, readOnly, view, open }: { mention: Mention; re
 }
 
 class ReferenceWidget extends WidgetType {
-  constructor(readonly mention: Mention, readonly readOnly: boolean, readonly open: (target: MentionTarget) => void) { super() }
-  override eq(other: ReferenceWidget): boolean { return this.readOnly === other.readOnly && JSON.stringify(this.mention) === JSON.stringify(other.mention) }
+  constructor(readonly mention: Mention, readonly readOnly: boolean, readonly open: (target: MentionTarget) => void, readonly spelling?: string) { super() }
+  override eq(other: ReferenceWidget): boolean { return this.readOnly === other.readOnly && this.spelling === other.spelling && JSON.stringify(this.mention) === JSON.stringify(other.mention) }
   override toDOM(view: EditorView): HTMLElement {
     const element = document.createElement('span')
     element.className = 'cm-reference'
     const root = createRoot(element)
     widgetRoots.set(element, root)
-    root.render(<WidgetContent mention={this.mention} readOnly={this.readOnly} view={view} open={this.open} />)
+    root.render(<WidgetContent mention={this.mention} spelling={this.spelling} readOnly={this.readOnly} view={view} open={this.open} />)
     return element
   }
   override destroy(element: HTMLElement): void {
@@ -170,7 +169,8 @@ export function MentionField({ value, setValue, input, onSelectionChange, placeh
       update: (_, transaction) => {
         const mentions = transaction.state.field(referenceState)
         return Decoration.set([...mentions.map((mention) =>
-          Decoration.replace({ widget: new ReferenceWidget(mention, transaction.state.readOnly, (target) => handlers.current.open(target)) }).range(mention.start, mention.end)),
+          Decoration.replace({ widget: new ReferenceWidget(mention, transaction.state.readOnly, (target) => handlers.current.open(target),
+            mention.target.kind === 'skill' ? transaction.state.sliceDoc(mention.start, mention.end) : undefined) }).range(mention.start, mention.end)),
         ...linkRanges(transaction.state, mentions)], true)
       },
       provide: (field) => [EditorView.decorations.from(field), EditorView.atomicRanges.of((view) => view.state.field(field))]

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { addedPatch, CHAT_PERMISSION_MODES, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatModelRequest, type ChatReference, type ChatQueued, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
-import { skillCommandKey, skillPrompt } from '../../agent-commands'
+import { inlineCommands, skillCommandKey, skillPrompt } from '../../agent-commands'
 import { ChatItems, clip } from '../../chat-items'
 import { StageState } from '../../chat-stage-state'
 import { ChatQueue } from '../../chat-queue'
@@ -268,17 +268,12 @@ export class AcpDriver implements ChatDriver {
   // Plans offered from a reply (AcpDialect.replyPlan) and waiting, by request id, until answered.
   private readonly plans = new Map<string, string>()
 
-  private skillFiles?: ReadonlyMap<string, string>
   private activeSkillFiles = new Map<string, string>()
-
-  setSkillFiles(files: ReadonlyMap<string, string>): void {
-    this.skillFiles = files
-  }
 
   private skillOf(command: NonNullable<z.infer<typeof Update>['availableCommands']>[number]) {
     const key = skillCommandKey(command.name, command.description)
     const file = (command.kind === 'skill' && command.skillPath)
-      || (command.description.trim() && (this.skillFiles?.get(key) ?? this.activeSkillFiles.get(key)))
+      || (command.description.trim() && this.options.skillFiles?.get(key))
     const typed = command.kind === undefined ? this.dialect.isSkill?.(command) : command.kind === 'skill'
     const skill = typed ?? (command.source === 'skill'
       || (this.dialect.dollarSkillHint !== undefined && command.input?.hint === this.dialect.dollarSkillHint)
@@ -289,7 +284,7 @@ export class AcpDriver implements ChatDriver {
   constructor(private readonly dialect: AcpDialect, private readonly stageId: string, private readonly options: ChatStageOptions, private readonly catalogOnly = false) {
     this.todos = dialect.createTodos?.()
     this.items = new ChatItems(stageId)
-    this.state = new StageState(this.items, !this.options.lockdown)
+    this.state = new StageState(this.items)
     this.antumi = new AntumiRequests(this.items)
     // Without a model listing of its own, the session config is all there is to read.
     this.modelsRead = !dialect.models
@@ -481,7 +476,7 @@ export class AcpDriver implements ChatDriver {
     const metadata = literal ? { ...meta, [ACP_LITERAL_PROMPT]: true } : meta
     const id = this.id(`steer-${this.steers + 1}`)
     const params = (prompt: unknown[]) => ({ sessionId: this.session, [key]: prompt, ...(metadata ? { _meta: metadata } : {}) })
-    const wire = rpc(id, method, params([{ type: 'text', text: this.inlineSkills(text, references, literal) }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))]))
+    const wire = rpc(id, method, params([{ type: 'text', text: this.inlineSkills(text, references) }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))]))
     this.assertWireSize(wire)
     return { wire, logged: rpc(id, method, params([{ type: 'text', text }])) }
   }
@@ -506,16 +501,16 @@ export class AcpDriver implements ChatDriver {
     const note = `${start ? `${start}\n\n` : ''}${this.planNote(text, literal)}`
     const wire = rpc(this.id(`prompt-${this.turns + 1}`), 'session/prompt', {
       ...base,
-      prompt: [{ type: 'text', text: this.inlineSkills(text, references, literal, note) }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))],
+      prompt: [{ type: 'text', text: this.inlineSkills(text, references, note) }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))],
       ...(literal ? { _meta: { [ACP_LITERAL_PROMPT]: true } } : {})
     })
     this.assertWireSize(wire)
     return { wire, logged }
   }
 
-  private inlineSkills(text: string, references: readonly ChatReference[] | undefined, literal: boolean, note = ''): string {
+  private inlineSkills(text: string, references: readonly ChatReference[] | undefined, note = ''): string {
     return skillPrompt(text, this.state.current.commands, references, {
-      note, literal, files: this.activeSkillFiles, dollar: Boolean(this.dialect.dollarSkillHint)
+      note, files: this.activeSkillFiles, dollar: Boolean(this.dialect.dollarSkillHint)
     })
   }
 
@@ -726,14 +721,6 @@ export class AcpDriver implements ChatDriver {
     // while keeping post-setup idle control chunks such as Gemini's [MODE_UPDATE].
     if (update && !this.setup && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'session_info_update'].includes(update.update.sessionUpdate)) return null
     if (update && update.sessionId !== this.session && this.subagents.has(update.sessionId) && !['agent_message_chunk', 'tool_call', 'subagent_spawned'].includes(update.update.sessionUpdate)) return null
-    if (update?.update.sessionUpdate === 'available_commands_update' && this.activeSkillFiles.size) {
-      // Preserve file-backed picks when replay has no access to the original launch's skill bundle.
-      const availableCommands = update.update.availableCommands?.map(command => {
-        const skill = this.skillOf(command)
-        return skill?.file ? { ...command, kind: 'skill', skillPath: skill.file } : command
-      })
-      return { ...parsed.data, params: { ...update, update: { ...update.update, availableCommands } } }
-    }
     const kept = id === undefined ? this.kept.get(JSON.stringify(frame)) : undefined
     this.kept.delete(JSON.stringify(frame))
     // ACP has no final full-text message: every delta is needed for recovery.
@@ -1407,10 +1394,11 @@ export class AcpDriver implements ChatDriver {
       const commands = catalog.filter(command => !own(command.name)).map(command => {
         const skill = this.skillOf(command)
         if (skill?.file) files.set(skill.key, skill.file)
-        return { name: command.name, description: command.description, argumentHint: command.input?.hint ?? null, kind: skill ? 'skill' as const : 'command' as const }
+        const entry = { name: command.name, description: command.description, argumentHint: command.input?.hint ?? null }
+        return { ...entry, kind: skill ? 'skill' as const : 'command' as const }
       })
       this.activeSkillFiles = files
-      this.state.set({ commands })
+      this.state.set({ commands: inlineCommands(commands, !this.options.lockdown, Boolean(this.dialect.dollarSkillHint), files) })
       return
     }
     // Compactions past are replayed too, before the session is set up.

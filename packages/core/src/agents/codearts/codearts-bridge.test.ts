@@ -1,3 +1,4 @@
+import { skillPick } from '../../skill-fixtures'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -141,14 +142,14 @@ describe('CodeArts bridge', () => {
         }
       }
       const text = '$compact 请检查'
-      const message = driver.send(text)
+      const message = driver.send(text, [], [skillPick(text, '$compact')])
       expect(message.logged).toMatchObject({ params: { prompt: [{ text }] } })
       const running = bridge.receive(message.wire)
       await flush()
       const part = calls.findLast(call => call.path === '/session/ses_1/prompt_async')?.body
       await event('session.idle', { sessionID: 'ses_1' })
       await running
-      expect(part).toMatchObject({ parts: [{ text: expect.stringContaining(text + '\n\nRead and use') }] })
+      expect(part).toMatchObject({ parts: [{ text: expect.stringContaining('\n\n' + text) }] })
       expect(part).toMatchObject({ parts: [{ text: expect.stringContaining(JSON.stringify(path.join(root, 'compact', 'SKILL.md'))) }] })
     } finally {
       rmSync(root, { recursive: true, force: true })

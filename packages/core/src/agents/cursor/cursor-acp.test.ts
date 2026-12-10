@@ -1,3 +1,4 @@
+import { skillPick } from '../../skill-fixtures'
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
@@ -43,7 +44,7 @@ it('offers skills from the captured Cursor catalog inside prose', () => {
   expect(commands.find(command => command.name === 'create-rule')).toMatchObject({ kind: 'skill', inline: true })
   expect(commands.find(command => command.name === 'copy-request-id')).toMatchObject({ kind: 'command' })
   const text = '帮我使用 /create-rule 请检查'
-  expect(driver.send(text)).toMatchObject({ wire: { params: { prompt: [{ text: expect.stringMatching(/^\/create-rule [\s\S]*帮我使用 \/create-rule 请检查$/) }] } }, logged: { params: { prompt: [{ text }] } } })
+  expect(driver.send(text, [], [skillPick(text, '/create-rule')])).toMatchObject({ wire: { params: { prompt: [{ text: expect.stringMatching(/^\/create-rule [\s\S]*帮我使用 \/create-rule 请检查$/) }] } }, logged: { params: { prompt: [{ text }] } } })
 })
 
 describe('Cursor usage updates', () => {

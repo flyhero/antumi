@@ -76,17 +76,21 @@ describe('initial message delivery', () => {
     expect(useInitialMessages.getState()[id]?.startReport).toBeFalsy()
   })
 
-  it('restores reference targets after a reload and delivers them separately from the native prompt', async () => {
-    const { rpc, sent, reply } = connection(['deferred-conversation-start', 'chat-references'])
-    const references: ChatReference[] = [{ start: 0, end: 6, target: { kind: 'file', path: '/workspace/src/a.ts', relative: 'src/a.ts' } }]
-    keepInitialMessage(id, 'a.ts 文件', [], references)
+  it.each([false, true])('restores references after reload and negotiates skill support again on delivery (%s)', async (skills) => {
+    const { rpc, sent, reply } = connection(['deferred-conversation-start', 'chat-references', ...(skills ? ['inline-skill-references'] : [])])
+    const references: ChatReference[] = [
+      { start: 0, end: 8, target: { kind: 'file', path: '/workspace/src/a.ts', relative: 'src/a.ts' } },
+      { start: 9, end: 16, target: { kind: 'skill', name: 'review' } }
+    ]
+    const text = 'src/a.ts $review'
+    keepInitialMessage(id, text, [], references)
     const restored = restoredInitialMessages(JSON.stringify(useInitialMessages.getState()))
     expect(restored[id]?.references).toEqual(references)
     useInitialMessages.setState(restored, true)
     const delivery = sendInitialMessage(id, rpc)
     reply(0, conversation)
     await settle()
-    expect(sent[1]).toMatchObject({ params: { text: 'a.ts 文件', references } })
+    expect(sent[1]).toMatchObject({ params: { text, references: skills ? references : [references[0]] } })
     reply(1, { ok: true })
     await delivery
   })

@@ -108,6 +108,22 @@ const fontFile: MentionTarget = { kind: 'file', path: '/repo/src/font.ts', relat
 const orca: MentionTarget = { kind: 'project', path: '/work/orca', relative: null }
 const at = (start: number, end: number, target: MentionTarget = fontFile): Mention => ({ start, end, target })
 
+describe('picked skills', () => {
+  it('round-trips the exact tokens through drafts, quotes and history alongside short file labels', () => {
+    const text = 'font.ts /one $two $two'
+    const mentions: Mention[] = [at(0, 7), at(8, 12, { kind: 'skill', name: 'one' }), at(18, 22, { kind: 'skill', name: 'two' })]
+    const written = writeMentionedText({ text, mentions }, 'claude')
+    expect(written.text).toBe('@src/font.ts /one $two $two')
+    expect(written.references.map(ref => [ref.start, written.text.slice(ref.start, ref.end)])).toEqual([[0, '@src/font.ts'], [13, '/one'], [23, '$two']])
+    expect(readMentionedText(written.text, written.references)).toEqual({ text, mentions })
+    const joined = writeMentionedText({ text: text + '/path', mentions }, 'claude')
+    expect(joined.text).toBe(written.text + '/path')
+    expect(joined.references).toEqual(written.references.slice(0, 2))
+    const quoted = 'quote\n\n' + written.text
+    expect(messageReferences(written, quoted).map(ref => quoted.slice(ref.start, ref.end))).toEqual(['@src/font.ts', '/one', '$two'])
+  })
+})
+
 describe('mentionLabel', () => {
   it('names a file, folder or project by its last part, a folder with a slash', () => {
     expect(mentionLabel(fontFile)).toBe('font.ts')

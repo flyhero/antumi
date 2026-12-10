@@ -10,7 +10,7 @@ export function ChatUserText({ text, references }: { text: string; references?: 
   let at = 0
   for (const [index, reference] of validChatReferences(text, references).entries()) {
     parts.push(<LiteralText key={`text:${index}`} text={text.slice(at, reference.start)} />)
-    parts.push(<ChatReferenceLink key={`reference:${index}`} target={reference.target} />)
+    parts.push(<ChatReferenceLink key={`reference:${index}`} target={reference.target}>{reference.target.kind === 'skill' ? text.slice(reference.start, reference.end) : undefined}</ChatReferenceLink>)
     at = reference.end
   }
   parts.push(<LiteralText key="tail" text={text.slice(at)} />)

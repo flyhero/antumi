@@ -5,6 +5,7 @@ import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mo
 import type { NetworkSnapshot } from './android-connection'
 import type { NotificationTarget } from './conversation-notifications'
 import { t } from './i18n'
+import { expandSaved } from '../../harmony/entry/src/main/ets/model/mentions'
 
 type ServiceEvent = { owner: number; type: 'started' | 'stopped' | 'network'; available?: boolean }
 const native = vi.hoisted(() => ({
@@ -758,6 +759,37 @@ describe('sending from a task chat', () => {
       await session.disconnect()
     }
   })
+})
+
+it.each([true, false])('sends only selected skills to a compatible core (supported=%s)', async supported => {
+  const phone = link()
+  phone.connection.welcome.access = 'operate'
+  phone.connection.welcome.features.push('chat-references')
+  if (supported) phone.connection.welcome.features.push('inline-skill-references')
+  const id = '21d98f36-e912-44ca-b990-bbac0f48895b'
+  await session.boot()
+  session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+  transport.mockResolvedValue(phone.connection)
+  try {
+    await session.connect(computer.key)
+    session.setDraftText(id, '用 $review 解释 $review', { name: 'review', start: 2, end: 9 })
+    session.setDraftText(id, '  请用 $review 解释 $review')
+    session.submitDraft(id)
+    await vi.waitFor(() => expect(phone.call).toHaveBeenCalledWith('conversations.send', {
+      id, ref: expect.any(String), text: '请用 $review 解释 $review', queue: true, images: [],
+      ...(supported ? { references: [{ start: 3, end: 10, target: { kind: 'skill', name: 'review' } }] } : {})
+    }))
+    const command = { name: 'wrap', description: '', projectPath: null, prompt: 'before $review $ARGUMENTS after' }
+    const draft = '/wrap 用 $review 检查'
+    session.setDraftText(id, draft, { name: 'review', start: 8, end: 15 })
+    session.submitDraft(id, expandSaved(draft, [command])!, true)
+    await vi.waitFor(() => expect(phone.call).toHaveBeenCalledWith('conversations.send', {
+      id, ref: expect.any(String), text: 'before $review 用 $review 检查 after', steer: true, images: [],
+      ...(supported ? { references: [{ start: 17, end: 24, target: { kind: 'skill', name: 'review' } }] } : {})
+    }))
+  } finally {
+    await session.disconnect()
+  }
 })
 
 it('keeps an explicitly rejected message and its references when new images fill the input', async () => {

@@ -25,7 +25,7 @@ export type PullRequestRepo = z.infer<typeof PullRequestRepo>
 // links on a host a client does not name out of what it sends that client, as an older client's
 // schema refuses them, and with them every link in the same answer.
 export const PULL_REQUEST_GITLAB = 'pull-requests-gitlab'
-export const CLIENT_READS = [PULL_REQUEST_GITLAB] as const
+export const CLIENT_READS = [PULL_REQUEST_GITLAB, 'inline-skill-references'] as const
 
 // What the host calls one, in the interface's words: GitLab's are merge requests.
 export const pullRequestNoun = (host: PullRequestHostKind | undefined): 'PR' | 'MR' => (host === 'gitlab' ? 'MR' : 'PR')

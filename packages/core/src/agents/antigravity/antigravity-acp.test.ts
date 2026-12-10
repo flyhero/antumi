@@ -73,17 +73,16 @@ describe('Antigravity inline skills', () => {
         await writeFile(path.join(dir, 'SKILL.md'), '---\nname: inspect\ndescription: Review the changes.\n---\n')
       }
       const files = await antigravityInlineSkillFiles({
-        agent: 'antigravity', stageId: 'stage', conversationId: 'conversation',
-        accountHome, options: { cwd, extraDirs: [], resume: null, backend: 'agy-cli' }
-      }, root)
+        sessionsRoot: root, conversationId: 'conversation', accountHome, cwd, extraDirs: [], backend: 'agy-cli'
+      })
       expect(await realpath(files.get(skillCommandKey('inspect', 'Review the changes.'))!)).toBe(await realpath(path.join(projectSkill, 'SKILL.md')))
     } finally { await rm(root, { recursive: true, force: true }) }
   })
 
   it('offers only reported skills backed by files and attaches the selected file on the wire', () => {
     const file = '/project/.agents/skills/inspect/SKILL.md'
-    const { driver, receive } = start({}, antigravityAgyCliDialect)
-    driver.setSkillFiles(new Map([[skillCommandKey('inspect', 'Review code'), file], [skillCommandKey('disabled', ''), '/unused']]))
+    const skillFiles = new Map([[skillCommandKey('inspect', 'Review code'), file], [skillCommandKey('disabled', ''), '/unused']])
+    const { driver, receive } = start({ skillFiles }, antigravityAgyCliDialect)
     const catalog = { method: 'session/update', params: { sessionId: opened.sessionId, update: {
       sessionUpdate: 'available_commands_update', availableCommands: [
         { name: 'inspect', description: 'Built-in command' }, { name: 'inspect', description: 'Review code' }, { name: 'compact', description: 'Compact context' }
@@ -92,14 +91,13 @@ describe('Antigravity inline skills', () => {
     receive(catalog)
     expect(items(driver, 'state').at(-1)?.commands).toMatchObject([{ name: 'inspect', kind: 'command' }, { name: 'inspect', kind: 'skill', inline: true }, { name: 'compact', kind: 'command' }])
     const text = '帮我使用 /inspect 请检查'
-    const result = driver.send(text)
+    const at = text.indexOf('/inspect')
+    const selection = [{ start: at, end: at + '/inspect'.length, target: { kind: 'skill' as const, name: 'inspect' } }]
+    const result = driver.send(text, [], selection)
     expect(result.wire).toMatchObject({ params: { prompt: [{ text: expect.stringContaining(file) }] } })
     expect(result.logged).toMatchObject({ params: { prompt: [{ text }] } })
-    expect(JSON.stringify(driver.send('帮我使用 $inspect 请检查').wire)).toContain(file)
-    const restored = start({}, antigravityAgyCliDialect)
-    restored.receive(driver.logged(catalog))
-    restored.receive(catalog)
-    expect(JSON.stringify(restored.driver.send(text).wire)).toContain(file)
+    expect(JSON.stringify(driver.send('帮我使用 $inspect 请检查', [], selection).wire)).toContain(file)
+    expect(driver.logged(catalog)).toEqual(catalog)
     expect(JSON.stringify(driver.send('帮我使用/inspect 请检查').wire)).not.toContain(file)
     expect(JSON.stringify(driver.send('请阅读 /inspect', [], [{ start: 4, end: 12, target: { kind: 'file', path: '/inspect', relative: null } }]).wire)).not.toContain(file)
     expect(JSON.stringify(driver.send('<!-- quote 1 -->\n> /inspect 是什么？\n\n\n请回答').wire)).not.toContain(file)

@@ -13,6 +13,7 @@ import { SourceQuestionLoop } from './source-question-loop'
 import { SourceQuestionStore } from './source-question-store'
 import { git as readGit, gitOrNull } from './git-changes'
 import { linksFor } from './pull-request-readers'
+import { chatItemsFor, scheduledRunFor } from './skill-reference-readers'
 import type { WorkFailureNotice } from '@antumi/protocol'
 import { SquadCallService } from './squad-call-service'
 import { SquadCallStore } from './squad-call-store'
@@ -215,10 +216,16 @@ const pullRequests: { current: PullRequestService | null } = { current: null }
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
 
 const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage?: string) => {
-  let mobileUpdates: ChatItem[][] | undefined
+  const views = new Map<boolean, { items: ChatItem[]; mobile?: ChatItem[][] }>()
   for (const connection of server?.connections ?? []) {
     if (!connection.watching.has(conversationId)) continue
-    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(items, replaceStage)]) : [items]
+    const readsSkills = connection.reads?.has('inline-skill-references') === true
+    let view = views.get(readsSkills)
+    if (!view) {
+      view = { items: chatItemsFor(connection, items) }
+      views.set(readsSkills, view)
+    }
+    const batches = connection.mobile ? (view.mobile ??= [...mobileChatUpdates(view.items, replaceStage)]) : [view.items]
     for (const batch of batches) {
       connection.notify('conversations.chatItems', { conversationId, items: batch, ...(replaceStage ? { replaceStage } : {}) })
     }
@@ -694,7 +701,7 @@ const schedules = new ScheduleService(paths.database, {
   // Made further down; a routine's run reads its agent only once it starts.
   profiles: { saved: (id) => profiles.saved(id), heldMode: (profile) => profiles.heldMode(profile), openHome: (id) => profiles.openHome(id) },
   emit: (runs) => {
-    server?.broadcast('schedules.changed', { runs })
+    server?.connections.forEach(connection => connection.notify('schedules.changed', { runs: runs.map(run => scheduledRunFor(connection, run)) }))
     refreshAwake()
   },
   limitChanged: (conversationId, limit) => limits.announce(conversationId, limit),

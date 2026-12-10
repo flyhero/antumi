@@ -219,8 +219,10 @@ export const ChatCommand = z.object({
   argumentMode: z.enum(['none', 'single', 'any']).optional(),
   // A command of its own, or one of its skills. Older cores leave it out.
   kind: z.enum(['command', 'skill']).optional(),
-  // The driver can attach this skill anywhere in the message alongside other skills.
-  inline: z.boolean().optional()
+  // The driver can invoke an explicitly selected skill inside a message.
+  inline: z.boolean().optional(),
+  // The driver can deliver it together with other selected skills in the same turn.
+  inlineMultiple: z.boolean().optional()
 })
 export type ChatCommand = z.infer<typeof ChatCommand>
 

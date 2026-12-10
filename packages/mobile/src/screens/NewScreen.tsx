@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { File as ExpoFile } from 'expo-file-system'
 import { Brain, Cpu, Folder, GitBranch, Plus, ShieldCheck, X } from 'lucide-react-native'
-import { MAX_CHAT_FILES, type AgentKind } from '@antumi/protocol'
+import { MAX_CHAT_FILES, chatReferencesIn, type AgentKind, type ChatReference } from '@antumi/protocol'
 import { AttachmentStrip, useAttachmentPicker } from '../components/attachment-picker'
 import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
 import { AgentMark } from '../components/agent-mark'
@@ -15,7 +15,8 @@ import { t } from '../i18n'
 import { agentName, effortName, folderName, modeName } from '../labels'
 import { pop, push } from '../navigation'
 import { exhaustedText } from '../quota-text'
-import { createTask, isGitProject, startConversation, useSession } from '../session'
+import { createTask, editedReferences, expandedReferences, isGitProject, startConversation, useSession } from '../session'
+import type { SkillSelection } from '../../../harmony/entry/src/main/ets/model/mentions'
 import { NEW_IMAGE_LIMIT, carriedAttachments, filesOffered, taskImageRefs, type NewImage, type NewKind, type PickedFile } from '../new-attachments'
 import { newTaskMode, offersStartChoice, runModesOf, type NewTaskStart } from '../task-start'
 import { radius, space, type, useTheme } from '../theme'
@@ -46,7 +47,10 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
   // choice does not flicker away while it is asked.
   const [git, setGit] = useState<Record<string, boolean>>({})
   const [title, setTitle] = useState('')
-  const [text, setText] = useState('')
+  const [{ text, references }, setMessage] = useState<{ text: string; references: ChatReference[] }>({ text: '', references: [] })
+  const setText = (next: string, picked?: SkillSelection) => setMessage(current => ({
+    text: next, references: editedReferences(current.text, next, current.references, picked)
+  }))
   const [start, setStart] = useState<NewTaskStart>('plan')
   const [busy, setBusy] = useState(false)
   const [sheet, setSheet] = useState<'projects' | 'agent' | StartOptionKind | null>(null)
@@ -116,8 +120,11 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
       return
     }
     if (!options) return setBusy(false)
+    const expanded = expandSaved(text, saved, references.filter(ref => ref.target.kind === 'skill').map(ref => ref.start))
+    const firstMessage = expanded?.text ?? text.trim()
     const id = await startConversation({
-      agent, projectPaths: picked, worktree: worktree && worktreeOffered, text: expandSaved(text, saved) ?? text.trim(), images: carried.images.map((image) => image.id),
+      agent, projectPaths: picked, worktree: worktree && worktreeOffered, text: firstMessage, images: carried.images.map((image) => image.id),
+      references: expanded ? expandedReferences(expanded, references) : chatReferencesIn(text, firstMessage, references),
       files: carried.files.map((file) => ({ name: file.name, read: () => new ExpoFile(file.uri).bytes() })),
       permissionMode: options.mode, ...options.picked
     })
@@ -156,6 +163,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
                       accessibilityLabel={t('taskDetailsPlaceholder')} value={text} onChangeText={setText} multiline />
                   ) : (
                     <ComposerInput key="message" agent={agent} projects={picked} saved={saved} provider={options?.modelProvider} mode={options?.mode}
+                      selectedSkills={references.flatMap(ref => ref.target.kind === 'skill' ? [ref.target.name] : [])}
                       style={[styles.input, styles.multiline, { color: theme.text }]} placeholder={t('whatToDo')} placeholderTextColor={theme.text3}
                       accessibilityLabel={t('whatToDo')} value={text} onChangeText={setText} multiline autoFocus />
                   )}

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { addedPatch, browserToolKind, CONTEXT_COMPACTED, editPatch, takeImageMarkers, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatReference, type ChatTurnActivity, type ChatTurnState, type ModelTokens } from '@antumi/protocol'
 import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
-import { offeredCommand, skillPrompt } from '../../agent-commands'
+import { inlineCommands, offeredCommand, skillPrompt } from '../../agent-commands'
 import { AntumiRequests } from '../../antumi-requests'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { withoutCost } from '../../model-metering'
@@ -185,7 +185,7 @@ export class PiRpc implements ChatDriver {
 
   constructor(private readonly stageId: string, private readonly options: ChatStageOptions, private readonly catalogOnly = false) {
     this.items = new ChatItems(stageId)
-    this.state = new StageState(this.items, !this.options.lockdown)
+    this.state = new StageState(this.items)
     this.antumi = new AntumiRequests(this.items)
     this.mode = piStartMode(options)
   }
@@ -570,7 +570,10 @@ export class PiRpc implements ChatDriver {
         return
       case 'get_commands': {
         const commands = Commands.safeParse(response.data).data?.commands ?? []
-        this.state.set({ commands: commands.filter((command) => command.name !== PI_MODE_COMMAND).map((command) => ({ ...offeredCommand(command.name, command.description, null), ...(command.source === 'skill' ? { kind: 'skill' as const } : {}) })) })
+        this.state.set({ commands: inlineCommands(commands.filter(command => command.name !== PI_MODE_COMMAND).map(command => {
+          const entry = offeredCommand(command.name, command.description, null)
+          return command.source === 'skill' ? { ...entry, kind: 'skill' } : entry
+        }), !this.options.lockdown) })
         return
       }
       case 'set_model': {

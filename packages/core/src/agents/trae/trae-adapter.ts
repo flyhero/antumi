@@ -10,7 +10,6 @@ import { readTraeUsage } from './trae-usage'
 
 export const trae: AgentAdapter = {
   kind: 'trae',
-  inlineSkillFiles: 'reported',
   nativeRuleFiles: (env) => {
     const root = env.TRAE_HOME || path.join(os.homedir(), '.trae')
     return [

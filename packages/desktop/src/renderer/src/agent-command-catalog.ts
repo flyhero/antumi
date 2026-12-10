@@ -21,20 +21,21 @@ export function loadAgentCommands(rpc: RpcConnection, params: CommandQuery, envi
 export function useAgentCommands(params: CommandQuery | null, enabled: boolean, environment = ''): { commands: readonly ChatCommand[] | null; loading: boolean } {
   const rpc = useCore((state) => state.rpc)
   const key = JSON.stringify([params, environment])
-  const [offered, setOffered] = useState<{ key: string; commands: ChatCommand[] | null } | null>(null)
+  const [offered, setOffered] = useState<{ rpc: RpcConnection; key: string; commands: ChatCommand[] | null } | null>(null)
   useEffect(() => {
     if (!enabled || !params || !rpc?.features.includes('chat-command-discovery')) return
     let current = true
     void loadAgentCommands(rpc, params, environment).then(
-      (commands) => { if (current) setOffered({ key, commands }) },
-      () => { if (current) setOffered({ key, commands: null }) }
+      (commands) => { if (current) setOffered({ rpc, key, commands }) },
+      () => { if (current) setOffered({ rpc, key, commands: null }) }
     )
     return () => { current = false }
     // The serialized query includes every choice; edits to the slash query do not restart a read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rpc, key, enabled])
+  const current = offered?.rpc === rpc && offered?.key === key ? offered : null
   return {
-    commands: offered?.key === key ? offered.commands : null,
-    loading: Boolean(enabled && params && rpc?.features.includes('chat-command-discovery') && offered?.key !== key)
+    commands: current?.commands ?? null,
+    loading: Boolean(enabled && params && rpc?.features.includes('chat-command-discovery') && !current)
   }
 }

@@ -1,8 +1,6 @@
 import { stripAnsi } from './ansi-text'
 import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import path from 'node:path'
-import { skillFilesIn } from './skill-manifest'
 import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatModelRequest, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
 import { NO_FILES_TO_REWIND, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
@@ -206,22 +204,17 @@ export class ChatHost {
   // Takes over the process a chat stage runs: its log is replayed first, then whatever the daemon
   // holds past it, while output arriving meanwhile waits so nothing is read twice or out of order.
   // With waitForStart it resolves once the agent can take a message.
-  async open(stage: ChatStage, sessionId: string, consumed: number, waitForStart: boolean, skillBundle?: string): Promise<void> {
+  async open(stage: ChatStage, sessionId: string, consumed: number, waitForStart: boolean): Promise<void> {
     const open = this.lives.get(sessionId)
     if (open) return this.catchUp(open)
-    const driver = createDriver(stage)
-    const adapter = adapterOf(stage.agent)
-    if (driver.setSkillFiles && !stage.options.lockdown && adapter.inlineSkillFiles !== 'reported') {
-      if (adapter.inlineSkillFiles) {
-        driver.setSkillFiles(await adapter.inlineSkillFiles(stage, this.sessionsRoot))
-      } else {
-        const env = stage.accountHome ? { ...process.env, ...adapter.accounts?.env(stage.accountHome) } : process.env
-        const globals = stage.route ? [] : adapter.globalSkillDirs?.(env) ?? []
-        const projects = [stage.options.cwd, ...stage.options.extraDirs].map(dir => path.join(dir, '.agents', 'skills'))
-        const dirs = new Set([...projects, ...globals])
-        if (skillBundle) dirs.add(path.join(skillBundle, '.agents', 'skills'))
-        driver.setSkillFiles(await skillFilesIn([...dirs].map(dir => ({ dir }))))
-      }
+    const loadSkills = adapterOf(stage.agent).inlineSkillFiles
+    if (loadSkills && !stage.options.lockdown) {
+      const { cwd, extraDirs, backend } = stage.options
+      const skillFiles = await loadSkills({
+        cwd, extraDirs, backend, sessionsRoot: this.sessionsRoot,
+        conversationId: stage.conversationId, accountHome: stage.accountHome, route: stage.route
+      })
+      stage = { ...stage, options: { ...stage.options, skillFiles } }
       const attached = this.lives.get(sessionId)
       if (attached) return this.catchUp(attached)
     }
@@ -237,6 +230,7 @@ export class ChatHost {
       }
     }
     const log = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId)
+    const driver = createDriver(stage)
     const { records, end } = log.read()
     records.forEach((record) => driver.apply(record))
     driver.takeTurnRequests?.()
@@ -898,6 +892,12 @@ export class ChatHost {
   // The checkpoint an agent took of the files as a message went out (ChatDriver.checkpointOf).
   checkpoint(stage: ChatStage, ref: string): string | null {
     return this.driverOf(stage).checkpointOf?.(ref) ?? null
+  }
+
+  checkSkillEdit(conversationId: string, text: string, images: readonly ChatImage[], references: readonly ChatReference[]): void {
+    const driver = this.running(conversationId).driver
+    if (!driver.prepareUserMessage) throw new Error('the agent cannot prepare a skill edit')
+    driver.prepareUserMessage(text, this.files(images), references)
   }
 
   // Has the running agent put its files back as they were at a checkpoint, or with dryRun only say

@@ -4,7 +4,7 @@ import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOut
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatReference, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
-import { offeredCommand, skillPrompt } from '../../agent-commands'
+import { inlineCommands, offeredCommand, selectedSkills, skillPrompt } from '../../agent-commands'
 import { claudeBashRules, claudeChoices, claudeGrants } from '../../approval-choices'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { keepImageBlocks, markKeptImages, stripImageBytes } from '../../image-frames'
@@ -468,7 +468,8 @@ export class ClaudeStream implements ChatDriver {
   // What the stage runs: the CLI's model catalog, the model it reports, and its context window.
   private catalog: ModelRow[] = []
   private commandCatalog: ReturnType<typeof commandRows> = []
-  private skillNames = new Set<string>()
+  private skillNames: Set<string> | null = null
+  private previousSkills?: Map<string, ChatCommand>
   private reportedModel: string | null = null
   private contextWindow: number | null = null
   private permissionMode: string | null = null
@@ -482,7 +483,7 @@ export class ClaudeStream implements ChatDriver {
   constructor(stageId: string, private readonly options: ChatStageOptions) {
     this.items = new ChatItems(stageId)
     this.antumi = new AntumiRequests(this.items)
-    this.state = new StageState(this.items, !this.options.lockdown)
+    this.state = new StageState(this.items)
     this.sessionId = options.resume
     if (options.providerModels) this.catalog = providerRows(options.providerModels)
   }
@@ -592,14 +593,14 @@ export class ClaudeStream implements ChatDriver {
   send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', 'the agent is still starting')
     if (this.turn) throw new Rejection('chat-busy', 'the agent is still working on the last message')
-    return this.userMessage(text, images, references)
+    return this.prepareUserMessage(text, images, references)
   }
 
   // The CLI takes a user message while a turn runs and works it in after the step under way.
   // Between turns, while subagents work in the background, the message starts a turn as usual.
   steer(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', 'the agent is still starting')
-    return this.userMessage(text, images, references)
+    return this.prepareUserMessage(text, images, references)
   }
 
   canSteer(): boolean {
@@ -608,8 +609,10 @@ export class ClaudeStream implements ChatDriver {
 
   // Each message goes with an id of its own, which names the checkpoint Claude takes of the files
   // as it goes; never a ref, which a retry sends again and Claude would drop as a repeat.
-  private userMessage(text: string, images: readonly ChatImageFile[], references?: readonly ChatReference[]): ChatOutgoing {
+  prepareUserMessage(text: string, images: readonly ChatImageFile[], references?: readonly ChatReference[]): ChatOutgoing {
     const logged = { type: 'user', message: { role: 'user', content: text }, uuid: randomUUID() }
+    if (!this.skillNames && !this.previousSkills && selectedSkills(text, references).length)
+      this.refreshCommands(this.commandCatalog, true)
     const prompt = skillPrompt(text, this.state.current.commands, references)
     if (images.length === 0) return { wire: { ...logged, message: { ...logged.message, content: prompt } }, logged }
     const blocks = images.map((image) => {
@@ -803,11 +806,18 @@ export class ClaudeStream implements ChatDriver {
   }
 
   // The skill list can arrive after the catalog and may name a plugin alias instead of its slash name.
-  private refreshCommands(rows = this.commandCatalog): void {
+  private refreshCommands(rows = this.commandCatalog, recoverSkills = false): void {
     this.commandCatalog = rows
-    this.state.set({ commands: rows.map(({ aliases, ...command }) =>
-      this.skillNames.has(command.name) || aliases?.some(name => this.skillNames.has(name))
-        ? { ...command, kind: 'skill' as const } : command) })
+    const names = this.skillNames
+    if (recoverSkills && rows.length && !names && !this.previousSkills)
+      this.previousSkills = new Map(this.options.previousSkills?.().map(skill => [skill.name, skill]))
+    this.state.set({ commands: inlineCommands(rows.map(({ aliases, ...command }) => {
+      const previous = this.previousSkills?.get(command.name)
+      const skill = names
+        ? names.has(command.name) || aliases?.some(name => names.has(name))
+        : previous && previous.description === command.description && previous.argumentHint === command.argumentHint
+      return skill ? { ...command, kind: 'skill' } : command
+    }), !this.options.lockdown) })
   }
 
   // The options the stage offers follow from the catalog, the model and the mode reported.

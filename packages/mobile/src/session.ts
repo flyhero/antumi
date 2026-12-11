@@ -63,7 +63,8 @@ import { quotaProviders } from './quota-text'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from './appearance-choice'
 import { applyLook } from './theme'
-import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ProjectFilterTab, type Settings } from './storage'
+import { dropCache, dropDrafts, loadComputers, loadSettings, phoneKey, readCache, readDrafts, saveComputers, saveSettings, writeCache, writeDrafts, type Computer, type ProjectFilterTab, type Settings } from './storage'
+import { draftHasContent, EMPTY_DRAFT, mergeRestoredDrafts, type Draft, type DraftImage, type StoredDrafts } from './chat-drafts'
 import { todosShown } from './conversation-todos'
 import { closeSshTunnel, forgetSshPassword, listSshKeys, openSshTunnel, runSshHelper, saveSshPassword, sshAvailable, sshError, type SshTunnelInfo } from './ssh'
 import type { SshConfig, SshEndpoint } from './ssh-config'
@@ -76,10 +77,7 @@ import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type Uplo
 
 export type LinkStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'disconnected' | 'revoked'
 export type ChatView = { items: ChatItem[]; before: string | null; truncated: boolean }
-// Images in a draft are already uploaded, so they belong to the computer they went to.
-export type DraftImage = { id: string; width: number; height: number }
-export type Draft = { text: string; images: DraftImage[]; files?: UploadedFile[]; references?: ChatReference[] }
-export const EMPTY_DRAFT: Draft = { text: '', images: [] }
+export { EMPTY_DRAFT, type Draft, type DraftImage }
 
 type State = {
   ready: boolean
@@ -160,6 +158,11 @@ let serviceOwner = 0
 let generation = 0
 let attempt = 0
 let cacheTimer: ReturnType<typeof setTimeout> | null = null
+let draftTimer: ReturnType<typeof setTimeout> | null = null
+let pendingDraftComputer: string | null = null
+const draftTimes = new Map<string, number>()
+const draftTouched = new Set<string>()
+let draftWrites = Promise.resolve()
 let backgroundAt: number | null = null
 // A conversation can be open in more than one place at once: a chat screen and the caller's
 // handed-out card. Only the last watcher may stop the server-side watch.
@@ -457,6 +460,7 @@ export async function boot(): Promise<void> {
       refreshNetwork()
       resumeLink()
     } else {
+      flushDraftsNow()
       backgroundAt ??= Date.now()
       if (Platform.OS === 'android' && !mayConnect()) suspendLink()
     }
@@ -863,14 +867,23 @@ export async function disconnect(): Promise<void> {
 }
 
 async function showCached(computerKey: string, owner: number): Promise<void> {
-  const cached = await readCache(computerKey, {
-    conversation: (raw) => Conversation.safeParse(raw).data ?? null,
-    item: (raw) => ChatItem.safeParse(raw).data ?? null
-  })
+  const [cached, restoredDrafts] = await Promise.all([
+    readCache(computerKey, {
+      conversation: (raw) => Conversation.safeParse(raw).data ?? null,
+      item: (raw) => ChatItem.safeParse(raw).data ?? null
+    }),
+    readDrafts(computerKey).catch((): StoredDrafts => ({}))
+  ])
   if (generation !== owner || useSession.getState().current !== computerKey) return
-  useSession.setState({
-    conversations: Object.fromEntries(cached.conversations.map((conversation) => [conversation.id, conversation])),
-    chats: Object.fromEntries(Object.entries(cached.chats).map(([id, items]) => [id, { items, before: null, truncated: true }]))
+  useSession.setState((state) => {
+    for (const [id, stored] of Object.entries(restoredDrafts)) {
+      if (!draftTouched.has(id) && !(id in state.drafts)) draftTimes.set(id, stored.updatedAt)
+    }
+    return {
+      conversations: Object.fromEntries(cached.conversations.map((conversation) => [conversation.id, conversation])),
+      chats: Object.fromEntries(Object.entries(cached.chats).map(([id, items]) => [id, { items, before: null, truncated: true }])),
+      drafts: mergeRestoredDrafts(state.drafts, restoredDrafts, draftTouched)
+    }
   })
 }
 
@@ -940,6 +953,8 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
   handshake = abort
   if (switching || explicit) attempt = 0
   if (switching) {
+    if (previous && pendingDraftComputer === previous.key) flushDraftsNow(previous.key)
+    resetDraftTracking()
     stopBackground()
     clearImages()
     watched.clear()
@@ -1013,6 +1028,9 @@ function revoked(computerKey: string): void {
   stopBackground()
   clearImages()
   dropCache(computerKey)
+  cancelPendingDrafts(computerKey)
+  if (useSession.getState().current === computerKey) resetDraftTracking()
+  dropDrafts(computerKey)
   forgetPush(computerKey)
   useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
   void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
@@ -1052,12 +1070,18 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     if (connection !== link) return
     updates.deleted(id)
     clearConversationNotices(computer.key, id)
+    let hadDraft = false
     useSession.setState((state) => {
       const { [id]: _gone, ...conversations } = state.conversations
       const { [id]: _chat, ...chats } = state.chats
       const { [id]: _deliveries, ...deliveries } = state.deliveries
-      return { conversations, chats, deliveries }
+      const { [id]: removedDraft, ...drafts } = state.drafts
+      hadDraft = removedDraft !== undefined
+      return { conversations, chats, deliveries, ...(hadDraft ? { drafts } : {}) }
     })
+    draftTimes.delete(id)
+    draftTouched.add(id)
+    if (hadDraft) saveDraftsSoon(true)
     saveCacheSoon()
   })
   link.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => {
@@ -1541,6 +1565,57 @@ function saveCacheSoon(): void {
   }, 1_000)
 }
 
+const DRAFT_SAVE_DELAY_MS = 350
+
+function snapshotStoredDrafts(drafts: Readonly<Record<string, Draft>>): StoredDrafts {
+  const now = Date.now()
+  return Object.fromEntries(Object.entries(drafts).map(([id, draft]) => [id, { ...draft, updatedAt: draftTimes.get(id) ?? now }]))
+}
+
+function cancelPendingDrafts(computerKey?: string): void {
+  if (computerKey && pendingDraftComputer !== computerKey) return
+  if (draftTimer) {
+    clearTimeout(draftTimer)
+    draftTimer = null
+  }
+  pendingDraftComputer = null
+}
+
+function resetDraftTracking(): void {
+  cancelPendingDrafts()
+  draftTimes.clear()
+  draftTouched.clear()
+}
+
+function flushDraftsNow(computerKey?: string | null): void {
+  const target = computerKey ?? pendingDraftComputer ?? useSession.getState().current
+  if (draftTimer) {
+    clearTimeout(draftTimer)
+    draftTimer = null
+  }
+  pendingDraftComputer = null
+  const state = useSession.getState()
+  if (!target || forgetting.has(target) || state.status === 'revoked' || state.current !== target) return
+  const stored = snapshotStoredDrafts(state.drafts)
+  draftWrites = draftWrites.catch(() => {}).then(() => writeDrafts(target, stored)).catch(() => {})
+}
+
+function saveDraftsSoon(immediate = false): void {
+  const state = useSession.getState()
+  const current = state.current
+  if (!current || forgetting.has(current) || state.status === 'revoked') return
+  if (immediate) {
+    flushDraftsNow(current)
+    return
+  }
+  pendingDraftComputer = current
+  if (draftTimer) clearTimeout(draftTimer)
+  draftTimer = setTimeout(() => {
+    draftTimer = null
+    flushDraftsNow(current)
+  }, DRAFT_SAVE_DELAY_MS)
+}
+
 type ComposerMethod = 'mobile.draftCompletions' | 'conversations.searchFiles' | 'agentCalls.targets' | 'squadCalls.targets' | 'chatCommands.list'
 
 // Lookups are optional while typing; a disconnected phone can keep editing its draft.
@@ -1588,13 +1663,24 @@ async function call<M extends RpcMethod>(method: M, params: RpcParams<M>): Promi
 
 // A function of the current draft, so an upload finishing after the chat was left still lands.
 export function setDraft(id: string, change: (draft: Draft) => Draft): void {
+  let immediate = false
   useSession.setState((state) => {
-    const next = change(state.drafts[id] ?? EMPTY_DRAFT)
+    const previous = state.drafts[id] ?? EMPTY_DRAFT
+    const next = change(previous)
     const drafts = { ...state.drafts }
-    if (next.text || next.images.length > 0 || (next.files?.length ?? 0) > 0) drafts[id] = next
-    else delete drafts[id]
+    if (draftHasContent(next)) {
+      drafts[id] = next
+      draftTimes.set(id, Date.now())
+      immediate = next.images !== previous.images || next.files !== previous.files
+    } else {
+      delete drafts[id]
+      draftTimes.delete(id)
+      immediate = true
+    }
+    draftTouched.add(id)
     return { drafts }
   })
+  saveDraftsSoon(immediate)
 }
 
 export function setDraftText(id: string, text: string): void {
@@ -1697,6 +1783,9 @@ export function restoreDelivery(id: string, ref: string): void {
     drafts: { ...drafts, [id]: { text: prefix + restoredText, images, ...(files.length ? { files } : {}), ...(references.length ? { references } : {}) } },
     deliveries: { ...deliveries, [id]: pending.filter((each) => each.ref !== ref) }
   })
+  draftTimes.set(id, Date.now())
+  draftTouched.add(id)
+  saveDraftsSoon(true)
 }
 
 export async function synchronizeDelivery(id: string, ref: string): Promise<void> {
@@ -1767,7 +1856,20 @@ export async function unarchiveConversation(id: string): Promise<boolean> {
 }
 
 export async function deleteConversation(id: string): Promise<boolean> {
-  return (await call('conversations.delete', { id })) !== null
+  const removed = (await call('conversations.delete', { id })) !== null
+  if (removed) {
+    let hadDraft = false
+    useSession.setState((state) => {
+      if (!(id in state.drafts)) return {}
+      hadDraft = true
+      const { [id]: _gone, ...drafts } = state.drafts
+      return { drafts }
+    })
+    draftTimes.delete(id)
+    draftTouched.add(id)
+    if (hadDraft) saveDraftsSoon(true)
+  }
+  return removed
 }
 
 // A free conversation, as the computer's list pins it: the row moves to the pinned section.
@@ -2123,6 +2225,10 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0
+    const activeComputer = useSession.getState().current
+    if (activeComputer && pendingDraftComputer === activeComputer) flushDraftsNow(activeComputer)
+    resetDraftTracking()
+    if (replaced?.paused === 'revoked') dropDrafts(code.key)
     useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
@@ -2278,6 +2384,7 @@ export async function forget(computerKey: string): Promise<void> {
       clearOfflineTimer()
       stopBackground()
       clearImages()
+      resetDraftTracking()
       useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
     }
     sshPasswords.delete(computerKey)
@@ -2285,6 +2392,8 @@ export async function forget(computerKey: string): Promise<void> {
     try {
       forgetPush(computerKey)
       dropCache(computerKey)
+      cancelPendingDrafts(computerKey)
+      dropDrafts(computerKey)
     } finally {
       await saved
     }

@@ -1,10 +1,29 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { getItemAsync, setItemAsync } from 'expo-secure-store'
-import { loadComputers, loadSettings, saveComputers } from './storage'
+import { dropDrafts, loadComputers, loadSettings, readDrafts, saveComputers, writeDrafts } from './storage'
+
+const files = new Map<string, string>()
 
 vi.mock('expo-secure-store', () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }))
-vi.mock('expo-file-system', () => ({ File: class {}, Paths: { document: '' } }))
-beforeEach(() => vi.clearAllMocks())
+vi.mock('expo-file-system', () => ({
+  Paths: { document: '/doc' },
+  File: class {
+    private readonly key: string
+    constructor(dir: string, name: string) { this.key = `${dir}/${name}` }
+    get exists() { return files.has(this.key) }
+    async text() {
+      const value = files.get(this.key)
+      if (value === undefined) throw new Error('ENOENT')
+      return value
+    }
+    async write(content: string) { files.set(this.key, content) }
+    delete() { files.delete(this.key) }
+  }
+}))
+beforeEach(() => {
+  vi.clearAllMocks()
+  files.clear()
+})
 
 it('keeps the app lock when settings carry a list setting this version no longer has', async () => {
   vi.mocked(getItemAsync).mockResolvedValue(JSON.stringify({ lock: true, conversationAlerts: true, conversationLists: { pc: { view: 'project', sort: 'created', folded: [] } } }))
@@ -45,4 +64,34 @@ it('keeps a saved SSH configuration and drops only a broken one', async () => {
   expect(computers[0]!.ssh?.endpoint.port).toBe(22)
   expect(computers[0]!.ssh?.gatewayPort).toBe(7820)
   expect(computers[1]!.ssh).toBeUndefined()
+})
+
+it('persists drafts per computer, removes the file when empty or dropped, and falls back quietly on corruption', async () => {
+  const now = 1_760_000_000_000
+  await writeDrafts('computer-a', {
+    c1: {
+      text: 'draft for A',
+      images: [{ id: 'img-a', width: 100, height: 100 }],
+      files: [{ path: '/a/doc.md', name: 'doc.md', size: 42 }],
+      updatedAt: now
+    }
+  }, now)
+  await writeDrafts('computer-b', {
+    c1: { text: 'draft for B', images: [], updatedAt: now }
+  }, now)
+
+  expect(await readDrafts('computer-a', now)).toMatchObject({ c1: { text: 'draft for A', images: [{ id: 'img-a' }] } })
+  expect(await readDrafts('computer-b', now)).toMatchObject({ c1: { text: 'draft for B', images: [] } })
+
+  // Writing empty drafts removes that computer's draft file without touching the other computer.
+  await writeDrafts('computer-a', {}, now)
+  expect(await readDrafts('computer-a', now)).toEqual({})
+  expect(await readDrafts('computer-b', now)).toMatchObject({ c1: { text: 'draft for B' } })
+
+  // Corrupt file falls back quietly to empty.
+  files.set('/doc/drafts-computer-b.json', '{corrupt')
+  expect(await readDrafts('computer-b', now)).toEqual({})
+
+  dropDrafts('computer-b')
+  expect(files.has('/doc/drafts-computer-b.json')).toBe(false)
 })

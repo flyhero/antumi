@@ -39,7 +39,7 @@ class SshTunnels(
         val remotePort = (config["remotePort"] as? Number)?.toInt()
             ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The gateway port is missing")
         var jumpSession: Session? = null
-        var jumpChannel: ChannelDirectTCPIP? = null
+        var jumpChannel: JumpChannel? = null
         try {
             val session = if (jump != null) {
                 val jumpConnection = connectSession(JSch(), jump, jump.host, jump.port)
@@ -63,7 +63,7 @@ class SshTunnels(
             events(mapOf("id" to id, "state" to "open"))
             return mapOf("id" to id, "localPort" to localPort)
         } catch (error: Exception) {
-            jumpChannel?.let { runCatching { it.disconnect() } }
+            jumpChannel?.let { runCatching { it.channel.disconnect() } }
             jumpSession?.disconnect()
             throw error
         }
@@ -71,30 +71,36 @@ class SshTunnels(
 
     // A direct-tcpip channel on the jump host: the second session's socket is this channel, not a
     // loopback port on the phone.
-    private fun directChannel(jump: Session, target: Endpoint): ChannelDirectTCPIP = try {
+    private data class JumpChannel(val channel: ChannelDirectTCPIP, val input: InputStream, val output: OutputStream)
+
+    private fun directChannel(jump: Session, target: Endpoint): JumpChannel = try {
         val channel = jump.openChannel("direct-tcpip") as ChannelDirectTCPIP
         channel.setHost(target.host)
         channel.setPort(target.port)
         channel.setOrgIPAddress("127.0.0.1")
         channel.setOrgPort(0)
+        // The channel's pipes must exist before it opens: the target's SSH banner can arrive before
+        // the first read, and a pipe made afterwards would miss it.
+        val input = channel.inputStream
+        val output = channel.outputStream
         channel.connect(CONNECT_TIMEOUT_MS)
-        channel
+        JumpChannel(channel, input, output)
     } catch (error: Exception) {
         throw SshFailure("forwarding", "ERR_SSH_FORWARDING", "The jump host did not allow port forwarding")
     }
 
-    private fun channelSocketFactory(channel: ChannelDirectTCPIP) = object : SocketFactory {
-        override fun createSocket(host: String, port: Int): Socket = ChannelSocket(channel)
+    private fun channelSocketFactory(jump: JumpChannel) = object : SocketFactory {
+        override fun createSocket(host: String, port: Int): Socket = ChannelSocket(jump)
         override fun getInputStream(socket: Socket): InputStream = socket.getInputStream()
         override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
     }
 
-    private class ChannelSocket(private val channel: ChannelDirectTCPIP) : Socket() {
-        override fun getInputStream(): InputStream = channel.inputStream
-        override fun getOutputStream(): OutputStream = channel.outputStream
-        override fun close() { runCatching { channel.disconnect() } }
-        override fun isConnected(): Boolean = channel.isConnected
-        override fun isClosed(): Boolean = !channel.isConnected
+    private class ChannelSocket(private val jump: JumpChannel) : Socket() {
+        override fun getInputStream(): InputStream = jump.input
+        override fun getOutputStream(): OutputStream = jump.output
+        override fun close() { runCatching { jump.channel.disconnect() } }
+        override fun isConnected(): Boolean = jump.channel.isConnected
+        override fun isClosed(): Boolean = !jump.channel.isConnected
         override fun setTcpNoDelay(on: Boolean) {}
         override fun setSoTimeout(timeout: Int) {}
         override fun connect(endpoint: SocketAddress?) {}

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Conversation, Task, type TodoGroup } from '@antumi/protocol'
 import {
-  completeOverviewTodos, filterOverviewTodos, groupTodosByProject, overviewTodos,
-  pruneTodoSelection, selectableTodoTargets, selectedConversationCount, STALE_TODO_MS, todoKey
+  chunkTodoTargetsByConversation, classifyBatchFailures, completeOverviewTodos, filterOverviewTodos,
+  groupTodosByProject, overviewTodos, pruneTodoSelection, selectableTodoTargets, selectedConversationCount,
+  STALE_TODO_MS, todoKey
 } from './overview-todos'
 
 const now = new Date(2026, 9, 15, 12).getTime()
@@ -182,5 +183,45 @@ describe('overview to-dos', () => {
     expect(updated).toHaveBeenCalledTimes(2)
     expect(updated).toHaveBeenCalledWith(id(1), groupsA)
     expect(updated).toHaveBeenCalledWith(id(2), groupsC)
+  })
+
+  it('uses batch RPC when supported, packs chunks without splitting conversations, and classifies failures against live state', async () => {
+    const targets = [
+      { key: todoKey(id(1), 'g1', 'a'), conversationId: id(1), groupId: 'g1', itemId: 'a' },
+      { key: todoKey(id(1), 'g1', 'b'), conversationId: id(1), groupId: 'g1', itemId: 'b' },
+      { key: todoKey(id(2), 'g2', 'c'), conversationId: id(2), groupId: 'g2', itemId: 'c' }
+    ]
+    const chunks = chunkTodoTargetsByConversation(targets, 2)
+    expect(chunks.map((chunk) => chunk.map((target) => target.itemId))).toEqual([['a', 'b'], ['c']])
+
+    const updated = vi.fn()
+    const singleCheck = vi.fn()
+    const groups1 = [group('g1', [['a', 'user', true], ['b', 'user', true]])]
+    const batchCheck = vi.fn().mockResolvedValue({
+      updated: [{ conversationId: id(1), groups: groups1 }],
+      failed: [{ conversationId: id(2), groupId: 'g2', itemId: 'c', reason: 'todo-not-found' }]
+    })
+
+    const result = await completeOverviewTodos(targets, singleCheck, updated, batchCheck)
+    expect(singleCheck).not.toHaveBeenCalled()
+    expect(batchCheck).toHaveBeenCalledTimes(1)
+    expect(updated).toHaveBeenCalledTimes(1)
+    expect(updated).toHaveBeenCalledWith(id(1), groups1)
+    expect(result.succeeded.map((target) => target.itemId)).toEqual(['a', 'b'])
+    expect(result.failed).toEqual([expect.objectContaining({ itemId: 'c', reason: 'todo-not-found' })])
+
+    const conversations = { [id(1)]: chat(1), [id(2)]: chat(2) }
+    const classified = classifyBatchFailures([
+      { key: todoKey(id(1), 'g1', 'open'), conversationId: id(1), groupId: 'g1', itemId: 'open' },
+      { key: todoKey(id(1), 'g1', 'done'), conversationId: id(1), groupId: 'g1', itemId: 'done' },
+      { key: todoKey(id(1), 'g1', 'gone'), conversationId: id(1), groupId: 'g1', itemId: 'gone' },
+      { key: todoKey(id(2), 'g2', 'reported-gone'), conversationId: id(2), groupId: 'g2', itemId: 'reported-gone', reason: 'todo-not-found' }
+    ], {
+      [id(1)]: [group('g1', [['open', 'user', false], ['done', 'user', true]])],
+      [id(2)]: [group('g2', [['reported-gone', 'user', false]])]
+    }, conversations)
+    expect(classified.retryable.map((target) => target.itemId)).toEqual(['open'])
+    expect(classified.alreadyDone.map((target) => target.itemId)).toEqual(['done'])
+    expect(classified.unavailable.map((target) => target.itemId)).toEqual(['gone', 'reported-gone'])
   })
 })

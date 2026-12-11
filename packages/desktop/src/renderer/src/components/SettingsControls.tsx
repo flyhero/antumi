@@ -41,22 +41,25 @@ export function Segmented<T extends string>({
   labelId,
   value,
   options,
-  onChange
+  onChange,
+  disabled = false
 }: {
   labelId: string
   value: T
   options: readonly { value: T; label: string }[]
   onChange: (value: T) => void
+  disabled?: boolean
 }) {
   return (
-    <div className="segmented" role="radiogroup" aria-labelledby={labelId}>
+    <div className="segmented" role="radiogroup" aria-labelledby={labelId} aria-disabled={disabled || undefined}>
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           role="radio"
           aria-checked={option.value === value}
-          onClick={() => onChange(option.value)}
+          disabled={disabled}
+          onClick={() => { if (!disabled) onChange(option.value) }}
         >
           {option.label}
         </button>

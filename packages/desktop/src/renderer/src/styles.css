@@ -5491,6 +5491,19 @@ div.inspector-empty > p { margin: 0 0 8px; }
   color: var(--text);
 }
 
+.segmented button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.segmented button:disabled:hover {
+  color: var(--text-muted);
+}
+
+.segmented button[aria-checked='true']:disabled:hover {
+  color: var(--text);
+}
+
 .segmented button[aria-checked='true'] {
   background: var(--surface);
   color: var(--text);
@@ -10674,6 +10687,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .overview-member > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .overview-day { display: block; margin: 0 0 4px; padding: 0; font-size: 12px; font-weight: 500; color: var(--text-muted); }
 .overview-disclosure { margin-bottom: 12px; border: 0; background: transparent; font-family: var(--font); cursor: pointer; }
+.overview-disclosure:disabled { cursor: default; opacity: 0.5; }
 .overview-disclosure::before { content: '▸ '; }
 .overview-disclosure[aria-expanded='true']::before { content: '▾ '; }
 .overview-timeline { position: relative; margin: 0 0 12px; padding: 0; list-style: none; }

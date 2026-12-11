@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { getLocale, localized, t, tr } from '../i18n'
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { ChatDecision } from '@antumi/protocol'
+import { RpcError, type ChatDecision } from '@antumi/protocol'
 import { quickApproval, type ActionableItem } from '../attention'
 import {
   openAttentionItem, perform, refreshAttentionSummaries, selectConversation, selectTask, setConversationInspectorOpen,
@@ -11,11 +11,11 @@ import {
 import { DashboardPanel } from './DashboardPanel'
 import { Segmented } from './SettingsControls'
 import { addQuote } from '../chat-quotes'
-import { receiveTodos, useAllTodos, useTodoOverviewShown } from '../conversation-todos'
+import { getAllTodos, receiveTodos, useAllTodos, useTodoOverviewShown } from '../conversation-todos'
 import {
-  completeOverviewTodos, filterOverviewTodos, groupTodosByProject, overviewTodos, pruneTodoSelection,
-  selectableTodoTargets, selectedConversationCount, todoKey,
-  type TodoEntry, type TodoGrouping, type TodoLine, type TodoOwnerFilter, type TodoProjectGroup
+  classifyBatchFailures, completeOverviewTodos, filterOverviewTodos, groupTodosByProject, overviewTodos,
+  pruneTodoSelection, selectableTodoTargets, selectedConversationCount, todoKey,
+  type TodoCheckOutcome, type TodoEntry, type TodoGrouping, type TodoLine, type TodoOwnerFilter, type TodoProjectGroup
 } from '../overview-todos'
 import { agentLabel, agoText, chatDayAndTime, timeOfDay } from '../labels'
 import { laterByDay, waitBreakdown, type OverviewRow } from '../overview'
@@ -580,20 +580,59 @@ export function OverviewView() {
       return next
     })
     try {
+      const supportsBatch = useCore.getState().rpc?.features.includes('todo-batch-check') ?? false
+      const checkOne = async (target: typeof targets[number]): Promise<TodoCheckOutcome> => {
+        let missingReason: string | undefined
+        const groups = await perform(async (rpc) => {
+          try {
+            return await rpc.call('todos.check', { id: target.conversationId, groupId: target.groupId, itemId: target.itemId, done: true })
+          } catch (error) {
+            if (error instanceof RpcError && (error.reason === 'todo-not-found' || error.reason === 'conversation-not-found')) {
+              missingReason = error.reason
+              return null
+            }
+            throw error
+          }
+        })
+        return groups ? { ok: true, groups } : { ok: false, reason: missingReason }
+      }
+      const checkMany = supportsBatch
+        ? (chunk: readonly typeof targets[number][]) => perform((rpc) => rpc.call('todos.checkMany', {
+            items: chunk.map(({ conversationId, groupId, itemId }) => ({ conversationId, groupId, itemId })),
+            done: true
+          }))
+        : undefined
       const { succeeded, failed } = await completeOverviewTodos(
         targets,
-        (target) => perform((rpc) => rpc.call('todos.check', { id: target.conversationId, groupId: target.groupId, itemId: target.itemId, done: true })),
-        (conversationId, groups) => receiveTodos(conversationId, groups)
+        checkOne,
+        (conversationId, groups) => receiveTodos(conversationId, groups),
+        checkMany
       )
       if (failed.length > 0) {
-        const failedKeys = new Set(failed.map((target) => target.key))
-        setKept((current) => {
-          const next = new Set(current)
-          for (const key of failedKeys) next.delete(key)
-          return next
-        })
-        setSelectedTodos(failedKeys)
-        setBatchNotice(t('OverviewView.batchCompletePartialFailure', { value1: succeeded.length, value2: failed.length }))
+        const { retryable, unavailable, alreadyDone } = classifyBatchFailures(failed, getAllTodos(), useCore.getState().conversations)
+        const unkept = new Set([...retryable, ...unavailable].map((target) => target.key))
+        if (unkept.size > 0) {
+          setKept((current) => {
+            const next = new Set(current)
+            for (const key of unkept) next.delete(key)
+            return next
+          })
+        }
+        const completedCount = succeeded.length + alreadyDone.length
+        if (retryable.length > 0) {
+          setSelectedTodos(new Set(retryable.map((target) => target.key)))
+          setBatchNotice(unavailable.length > 0
+            ? t('OverviewView.batchCompletePartialFailureAndUnavailable', { value1: completedCount, value2: retryable.length, value3: unavailable.length })
+            : t('OverviewView.batchCompletePartialFailure', { value1: completedCount, value2: retryable.length }))
+        } else {
+          setSelectedTodos(new Set())
+          setBatchMode(false)
+          if (unavailable.length > 0) {
+            setBatchNotice(completedCount > 0
+              ? t('OverviewView.batchCompleteSomeUnavailable', { value1: completedCount, value2: unavailable.length })
+              : t('OverviewView.batchCompleteUnavailable', { value1: unavailable.length }))
+          }
+        }
       } else {
         setSelectedTodos(new Set())
         setBatchMode(false)
@@ -635,17 +674,24 @@ export function OverviewView() {
         className={batchMode ? 'button' : 'button ghost'}
         aria-pressed={batchMode}
         disabled={batchBusy || (!batchMode && counts.todos === 0)}
-        onClick={() => batchMode ? exitBatchMode() : setBatchMode(true)}
+        onClick={() => {
+          if (batchMode) exitBatchMode()
+          else {
+            setBatchMode(true)
+            setBatchNotice(null)
+          }
+        }}
       >
         {t('OverviewView.batchComplete')}
       </button>
     </>
   ) : undefined
-  const todoPanel = todosShown && (!filter || filter === 'todos') && (todos.entries.length > 0 || todos.archived > 0) && (
+  const todoPanel = todosShown && (!filter || filter === 'todos') && (todos.entries.length > 0 || todos.archived > 0 || batchNotice !== null) && (
     <Panel title={t('chatTools.toDos')} count={filteredTodoCount} actions={todoPanelActions}>
-      {todos.entries.length > 0 && <KeepChecked.Provider value={keep}>
+      {todos.entries.length > 0 ? <KeepChecked.Provider value={keep}>
         <div className="overview-todo-toolbar">
-          <Segmented labelId="overview-todo-owner" value={todoOwner} options={TODO_OWNERS} onChange={(next) => {
+          <Segmented labelId="overview-todo-owner" value={todoOwner} options={TODO_OWNERS} disabled={batchBusy} onChange={(next) => {
+            if (batchBusy) return
             setTodoOwner(next)
             setSelectedTodos((current) => pruneTodoSelection(current, selectableTodoTargets(filterOverviewTodos(todos.entries, next))))
             setBatchNotice(null)
@@ -713,11 +759,14 @@ export function OverviewView() {
               onClick={() => setMoreConversations(!moreConversations)}>{t('OverviewView.remainingConversations', { value1: foldedConversations })}</button>}
           </>
         )}
-      </KeepChecked.Provider>}
+      </KeepChecked.Provider> : batchNotice && <p className="overview-todo-notice" role="alert">{batchNotice}</p>}
       {todos.archived > 0 && <button type="button" className="overview-day overview-disclosure" aria-expanded={withArchived}
+        disabled={batchBusy}
         onClick={() => {
+          if (batchBusy) return
           const next = !withArchived
           setWithArchived(next)
+          setBatchNotice(null)
           if (!next) {
             const visible = overviewTodos(allTodos, conversations, tasks, now, false, kept)
             setSelectedTodos((current) => pruneTodoSelection(current, selectableTodoTargets(filterOverviewTodos(visible.entries, todoOwner))))

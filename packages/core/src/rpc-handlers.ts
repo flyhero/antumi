@@ -1132,6 +1132,28 @@ export function createRpcHandlers(
     },
     'todos.add': ({ id, ...group }) => todosOf(id).add(id, group),
     'todos.check': ({ id, groupId, itemId, done }) => todosOf(id).check(id, groupId, itemId, done),
+    'todos.checkMany': ({ items, done }) => {
+      if (!todos) throw new Rejection('todos-unavailable')
+      const valid: typeof items = []
+      const failed: Array<{ conversationId: string; groupId: string; itemId: string; reason: string }> = []
+      const known = new Map<string, boolean>()
+      for (const item of items) {
+        let exists = known.get(item.conversationId)
+        if (exists === undefined) {
+          try {
+            conversations.get(item.conversationId)
+            exists = true
+          } catch {
+            exists = false
+          }
+          known.set(item.conversationId, exists)
+        }
+        if (exists) valid.push(item)
+        else failed.push({ ...item, reason: 'conversation-not-found' })
+      }
+      const result = valid.length > 0 ? todos.checkMany(valid, done) : { updated: [], failed: [] }
+      return { updated: result.updated, failed: [...failed, ...result.failed] }
+    },
     'todos.edit': ({ id, groupId, itemId, text }) => todosOf(id).edit(id, groupId, itemId, text),
     'todos.remove': ({ id, groupId, itemId }) => todosOf(id).remove(id, groupId, itemId),
     'conversations.setArchived': ({ id, archived }) => { notChannel(id); return conversations.setArchived(id, archived) },

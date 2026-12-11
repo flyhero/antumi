@@ -1,4 +1,4 @@
-import { conversationProject, isHelper, projectColorKey, type AgentKind, type Conversation, type Task, type TodoGroup, type TodoItem, type TodoOwner } from '@antumi/protocol'
+import { MAX_TODO_BATCH_ITEMS, conversationProject, isHelper, projectColorKey, type AgentKind, type Conversation, type Task, type TodoBatchFailure, type TodoGroup, type TodoItem, type TodoOwner } from '@antumi/protocol'
 
 // A list nobody has touched for this long is called out, so old ones do not bury new ones.
 export const STALE_TODO_MS = 7 * 86_400_000
@@ -53,9 +53,26 @@ export type TodoProjectGroup = {
   stale: boolean
 }
 
+export type FailedTodoTarget = TodoTarget & { reason?: string }
+
+export type TodoCheckOutcome =
+  | { ok: true; groups: readonly TodoGroup[] }
+  | { ok: false; reason?: string }
+
+export type TodoBatchCheckResponse = {
+  updated: readonly { conversationId: string; groups: readonly TodoGroup[] }[]
+  failed: readonly TodoBatchFailure[]
+}
+
 export type BatchCompleteResult = {
   succeeded: TodoTarget[]
-  failed: TodoTarget[]
+  failed: FailedTodoTarget[]
+}
+
+export type BatchFailureClassification = {
+  retryable: TodoTarget[]
+  unavailable: TodoTarget[]
+  alreadyDone: TodoTarget[]
 }
 
 export function todoKey(conversationId: string, groupId: string, itemId: string): string {
@@ -209,13 +226,109 @@ export function selectedConversationCount(selected: ReadonlySet<string>, targets
   return conversations.size
 }
 
-// Run updates sequentially within each conversation so core writes and client snapshots stay in
-// strict order, while allowing independent conversations to finish in parallel.
+const UNAVAILABLE_TODO_REASONS = new Set(['todo-not-found', 'conversation-not-found'])
+
+// Pack targets into chunks of whole conversations so a single session is never split across batch calls.
+export function chunkTodoTargetsByConversation(
+  targets: readonly TodoTarget[],
+  maxItems = MAX_TODO_BATCH_ITEMS
+): TodoTarget[][] {
+  const byConversation = new Map<string, TodoTarget[]>()
+  for (const target of targets) {
+    const list = byConversation.get(target.conversationId) ?? []
+    list.push(target)
+    byConversation.set(target.conversationId, list)
+  }
+  const chunks: TodoTarget[][] = []
+  let current: TodoTarget[] = []
+  for (const list of byConversation.values()) {
+    if (list.length > maxItems) {
+      if (current.length > 0) {
+        chunks.push(current)
+        current = []
+      }
+      for (let i = 0; i < list.length; i += maxItems) {
+        chunks.push(list.slice(i, i + maxItems))
+      }
+      continue
+    }
+    if (current.length > 0 && current.length + list.length > maxItems) {
+      chunks.push(current)
+      current = []
+    }
+    current.push(...list)
+  }
+  if (current.length > 0) chunks.push(current)
+  return chunks
+}
+
+// Separate batch failures against live state so only surviving undone items stay selected for retry.
+export function classifyBatchFailures(
+  failed: readonly FailedTodoTarget[],
+  todos: Readonly<Record<string, readonly TodoGroup[]>>,
+  conversations: Readonly<Record<string, Conversation>>
+): BatchFailureClassification {
+  const retryable: TodoTarget[] = []
+  const unavailable: TodoTarget[] = []
+  const alreadyDone: TodoTarget[] = []
+  for (const target of failed) {
+    if (target.reason && UNAVAILABLE_TODO_REASONS.has(target.reason)) {
+      unavailable.push(target)
+      continue
+    }
+    const conversation = conversations[target.conversationId]
+    const groups = todos[target.conversationId]
+    const item = groups?.find((group) => group.id === target.groupId)?.items.find((each) => each.id === target.itemId)
+    if (!conversation || !item) {
+      unavailable.push(target)
+    } else if (item.done) {
+      alreadyDone.push(target)
+    } else {
+      retryable.push(target)
+    }
+  }
+  return { retryable, unavailable, alreadyDone }
+}
+
+// Use core's batched check RPC when supported so each changed conversation saves and broadcasts once,
+// falling back to sequential per-conversation todos.check on older cores.
 export async function completeOverviewTodos(
   targets: readonly TodoTarget[],
-  check: (target: TodoTarget) => Promise<readonly TodoGroup[] | null>,
-  onConversationUpdated: (conversationId: string, groups: readonly TodoGroup[]) => void
+  check: (target: TodoTarget) => Promise<readonly TodoGroup[] | TodoCheckOutcome | null>,
+  onConversationUpdated: (conversationId: string, groups: readonly TodoGroup[]) => void,
+  checkMany?: (targets: readonly TodoTarget[]) => Promise<TodoBatchCheckResponse | null>
 ): Promise<BatchCompleteResult> {
+  if (checkMany) {
+    const succeededKeys = new Set<string>()
+    const failedReasons = new Map<string, string | undefined>()
+    for (const chunk of chunkTodoTargetsByConversation(targets)) {
+      const response = await checkMany(chunk)
+      if (!response) {
+        for (const target of chunk) failedReasons.set(target.key, undefined)
+        continue
+      }
+      for (const entry of response.updated) {
+        onConversationUpdated(entry.conversationId, entry.groups)
+      }
+      const chunkFailed = new Map<string, string>()
+      for (const failure of response.failed) {
+        chunkFailed.set(todoKey(failure.conversationId, failure.groupId, failure.itemId), failure.reason)
+      }
+      for (const target of chunk) {
+        if (chunkFailed.has(target.key)) failedReasons.set(target.key, chunkFailed.get(target.key))
+        else succeededKeys.add(target.key)
+      }
+    }
+    return {
+      succeeded: targets.filter((target) => succeededKeys.has(target.key)),
+      failed: targets
+        .filter((target) => !succeededKeys.has(target.key))
+        .map((target) => {
+          const reason = failedReasons.get(target.key)
+          return reason ? { ...target, reason } : target
+        })
+    }
+  }
   const byConversation = new Map<string, TodoTarget[]>()
   for (const target of targets) {
     const list = byConversation.get(target.conversationId) ?? []
@@ -223,17 +336,30 @@ export async function completeOverviewTodos(
     byConversation.set(target.conversationId, list)
   }
   const succeededKeys = new Set<string>()
+  const failedReasons = new Map<string, string | undefined>()
   await Promise.all([...byConversation.values()].map(async (list) => {
     for (const target of list) {
-      const groups = await check(target)
-      if (groups) {
-        onConversationUpdated(target.conversationId, groups)
+      const outcome = await check(target)
+      if (Array.isArray(outcome)) {
+        onConversationUpdated(target.conversationId, outcome)
         succeededKeys.add(target.key)
+      } else if (outcome && 'ok' in outcome) {
+        if (outcome.ok) {
+          onConversationUpdated(target.conversationId, outcome.groups)
+          succeededKeys.add(target.key)
+        } else {
+          failedReasons.set(target.key, outcome.reason)
+        }
       }
     }
   }))
   return {
     succeeded: targets.filter((target) => succeededKeys.has(target.key)),
-    failed: targets.filter((target) => !succeededKeys.has(target.key))
+    failed: targets
+      .filter((target) => !succeededKeys.has(target.key))
+      .map((target) => {
+        const reason = failedReasons.get(target.key)
+        return reason ? { ...target, reason } : target
+      })
   }
 }

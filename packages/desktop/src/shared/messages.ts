@@ -8214,6 +8214,18 @@ export const MESSAGES = {
     "zh": "已完成 {value1} 项，仍有 {value2} 项未完成，可重试",
     "en": "Completed {value1}, {value2} failed — you can retry"
   },
+  "OverviewView.batchCompleteUnavailable": {
+    "zh": "{value1} 项待办已不可用",
+    "en": "{value1} {value1, plural, one {to-do is} other {to-dos are}} no longer available"
+  },
+  "OverviewView.batchCompleteSomeUnavailable": {
+    "zh": "已完成 {value1} 项，另有 {value2} 项已不可用",
+    "en": "Completed {value1}; {value2} no longer available"
+  },
+  "OverviewView.batchCompletePartialFailureAndUnavailable": {
+    "zh": "已完成 {value1} 项，仍有 {value2} 项未完成可重试，另有 {value3} 项已不可用",
+    "en": "Completed {value1}; {value2} failed — you can retry; {value3} no longer available"
+  },
   "PanelSeparator.resize": {
     "zh": "调整{panelName}宽度",
     "en": "Resize {panelName}"

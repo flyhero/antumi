@@ -49,6 +49,7 @@ export type ChatSink = {
   maySendQueued?: (sessionId: string) => boolean
   // Changed items after their messages have been persisted, for background work on finished rounds.
   settled?(stage: ChatStage, items: ChatItem[]): void
+  describeMemberFailure?(stage: ChatStage, turn: Extract<ChatItem, { kind: 'turn' }>, live: boolean): string
   turnFailed?(stage: ChatStage, turn: Extract<ChatItem, { kind: 'turn' }>): void
   items(conversationId: string, items: ChatItem[]): void
   delta(conversationId: string, stageId: string, itemId: string, append: string): void
@@ -221,7 +222,7 @@ export class ChatHost {
     const log = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId)
     const driver = createDriver(stage)
     const { records, end } = log.read()
-    records.forEach((record) => driver.apply(record))
+    this.replay(stage, driver, records)
     driver.takeTurnRequests?.()
     const pendingReceipts = new Set<string>()
     for (const record of records) {
@@ -308,9 +309,10 @@ export class ChatHost {
     live.queued = []
     live.attached = true
     if (!snapshot.exited && !live.exitedEarly) this.pump(live)
-    this.flush(live)
+    // A buffered frame gets a processing time, which cannot date the failure itself.
+    this.flush(live, false)
     const exitCode = snapshot.exited ? snapshot.exitCode : live.exitedEarly?.code
-    if (exitCode !== undefined) this.end(live, exitCode)
+    if (exitCode !== undefined) this.end(live, exitCode, false)
   }
 
   handleData(sessionId: string, offset: number, data: string): boolean {
@@ -338,15 +340,25 @@ export class ChatHost {
     if (live.attached) this.tap(live, [{ dir: 'stderr', text: data }])
   }
 
-  handleExit(sessionId: string, exitCode: number | null): void {
+  handleExit(sessionId: string, exitCode: number | null, stopping = false): string | undefined {
     const live = this.lives.get(sessionId)
     if (!live) return
+    const member = live.options.manualMemberRecovery
+    const failed = () => live.driver.items.list().findLast((item) => item.kind === 'turn')?.state === 'failed'
+    // A requested stop can itself interrupt a turn. Separate failure cleanup from a normal stop.
+    const failedBeforeStop = member && stopping && (() => {
+      const ref = live.driver.activeTurnRef?.()
+      const items = live.driver.items
+      if (ref) return items.delivery(ref) === 'uncertain' && Boolean(items.get('send-failed:' + ref))
+      return failed()
+    })()
     // The attach reply may predate the exit; open() finishes the stage once it has the buffer.
     if (!live.attached) {
       live.exitedEarly = { code: exitCode ?? -1 }
-      return
+      return member && (!stopping || failedBeforeStop) ? live.stageId : undefined
     }
     this.end(live, exitCode)
+    if (member && (stopping ? failedBeforeStop : failed())) return live.stageId
   }
 
   activity(conversationId: string): ChatTurnActivity | null {
@@ -490,11 +502,20 @@ export class ChatHost {
       this.history.delete(stage.stageId)
     } else {
       driver = createDriver(stage)
-      const replayed = driver
-      ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records.forEach((record) => replayed.apply(record))
+      this.replay(stage, driver, ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records)
     }
     this.remember(stage.stageId, driver)
     return driver
+  }
+
+  private replay(stage: ChatStage, driver: ChatDriver, records: readonly LoggedRecord[]): void {
+    for (const record of records) driver.apply(record)
+    if (!stage.options.manualMemberRecovery || !this.sink.describeMemberFailure) return
+    const saved = new Set(records.flatMap((record) => record.dir === 'item' && record.item.kind === 'turn' ? [record.item.id] : []))
+    for (const turn of driver.items.list()) {
+      if (turn.kind !== 'turn' || turn.state !== 'failed' || saved.has(turn.id)) continue
+      driver.items.put({ ...turn, error: this.sink.describeMemberFailure(stage, turn, false) }, turn.at)
+    }
   }
 
   queueEditRecorded(stage: ChatStage, ref: string): boolean {
@@ -1109,16 +1130,25 @@ export class ChatHost {
     this.wire?.record(live.conversationId, live.stageId, entries)
   }
 
-  private flush(live: Live): void {
+  private flush(live: Live, includeLiveFailureReading = true): void {
     const changed = live.driver.items.drain()
     const failedTurns: Extract<ChatItem, { kind: 'turn' }>[] = []
     const previousTurn = live.lastTurn
-    for (const item of changed.items) {
+    for (const [index, item] of changed.items.entries()) {
       if (item.kind !== 'turn' || live.settledTurns.has(item.id)) continue
       live.settledTurns.add(item.id)
       live.lastTurn = { stageId: item.stageId, id: item.id, state: item.state }
+      if (item.state !== 'failed') continue
+      let turn = item
+      if (live.options.manualMemberRecovery && this.sink.describeMemberFailure) {
+        turn = { ...item, error: this.sink.describeMemberFailure(live, item, includeLiveFailureReading), revision: item.revision + 1 }
+        live.log.append([{ dir: 'item', at: item.at, item: turn }])
+        live.driver.items.restore(turn)
+        live.driver.items.drain()
+        changed.items[index] = turn
+      }
       // A usage limit has its own card, from which core goes on by itself: not a failure to tell of.
-      if (item.state === 'failed' && !live.driver.items.get(`limit:${item.id.replace(/^turn:/, '')}`)) failedTurns.push(item)
+      if (!live.driver.items.get(`limit:${item.id.replace(/^turn:/, '')}`)) failedTurns.push(turn)
     }
     const ref = live.driver.activeTurnRef?.()
     const turnStartedAt = ref ? live.driver.items.get(`u:${ref}`)?.at ?? null : null
@@ -1170,7 +1200,7 @@ export class ChatHost {
     }
   }
 
-  private end(live: Live, code: number | null): void {
+  private end(live: Live, code: number | null, includeLiveFailureReading = true): void {
     if (live.silence) clearTimeout(live.silence.timer)
     this.clearWatchTimer(live)
     const last = live.framer.flush()
@@ -1186,7 +1216,7 @@ export class ChatHost {
     // Before flush, which would fail the start as if the agent were still running.
     live.started?.reject(this.startFailure(live, live.driver.failure() ?? 'exited'))
     live.started = null
-    this.flush(live)
+    this.flush(live, includeLiveFailureReading)
     this.lives.delete(live.sessionId)
     this.clearSilence(live)
     this.remember(live.stageId, live.driver)

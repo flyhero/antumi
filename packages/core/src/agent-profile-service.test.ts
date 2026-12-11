@@ -4,9 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import { agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
+import { agentUpdateMessage, connectRpc, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
 import { AgentProfileService, readyAgents, type ReadyAgent } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { AgentMemoryStore } from './agent-memory-store'
@@ -17,7 +18,13 @@ import { ProjectRegistry } from './project-registry'
 import { AttachmentStore } from './attachment-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { STEER_TIMING } from './chat-host'
+import { UsageLimitResumes } from './usage-limit-resume'
 import { antigravity } from './agents/antigravity/antigravity-adapter'
+import { createRpcHandlers } from './rpc-handlers'
+import { startRpcServer } from './rpc-server'
+import { TaskService } from './task-service'
+import { WorktreeService } from './worktree-service'
+import { SourceService } from './source-service'
 
 describe('reusable agent roles and delegated work', () => {
   let root: string
@@ -50,6 +57,21 @@ describe('reusable agent roles and delegated work', () => {
     const message = typeof frame === 'object' && frame !== null && Reflect.get(frame, 'type') === 'user' ? Reflect.get(frame, 'message') : null
     return message ? [String(Reflect.get(message, 'content'))] : []
   })
+  function rpcHandlers() {
+    const attachments = new AttachmentStore(path.join(root, 'attachments'))
+    const taskService = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachments, chats)
+    const worktrees = new WorktreeService(path.join(root, 'worktrees'), taskService, () => {})
+    const sources = new SourceService([], undefined!, undefined!, undefined!, taskService, tasks, attachments, undefined!)
+    return createRpcHandlers(
+      taskService, chats, projects, undefined!, daemon, undefined!, sources,
+      { store: attachments, uploads: undefined! }, undefined!, worktrees,
+      undefined!, undefined!, undefined!, new UsageLimitResumes(undefined!, chats, { list: () => [] }, () => {}), undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!, undefined!,
+      undefined!, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      profiles, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined
+    )
+  }
   // A command the agent runs on in the background after its turn, as a dev server does.
   const background = (sessionId: string, id: string, command: string) => {
     daemon.emit(sessionId, { type: 'assistant', uuid: `a-${id}`, message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'Bash', input: { command, run_in_background: true } }] }, parent_tool_use_id: null })
@@ -1725,6 +1747,150 @@ describe('reusable agent roles and delegated work', () => {
   describe('going on with a call that stopped short', () => {
     const later = () => new Promise((resolve) => setTimeout(resolve, 5))
 
+    it.each(['failure before reply', 'failure after reply queued', 'failure on the next round'] as const)('settles a TRAE delegation with %s', async (timing) => {
+      daemon.answerAcp = true
+      const member = profiles.save({ name: 'TRAE reviewer', agent: 'trae', capability: 'readOnly', permissions: { mode: 'acceptEdits' } })
+      const call = await profiles.dispatch(parentId, member.id, 'Review the change')
+      await waitFor(() => store.call(call.id).state === 'running')
+      const session = chats.get(call.conversationId).sessionId!
+      const prompts = () => daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes('"method":"session/prompt"'))
+      const promptId = () => z.object({ id: z.string() }).parse(prompts().at(-1)?.frame).id
+      let question = await profiles.ask(call.conversationId, 'Which result should I use?')
+      await waitFor(() => store.call(call.id).questions?.[0]?.delivered === true)
+      const tick = vi.spyOn(profiles, 'tick').mockImplementation(() => {})
+      const rpcServer = await startRpcServer({ port: 0, token: 'rpc-token', handlers: rpcHandlers() })
+      const rpc = await connectRpc(`ws://127.0.0.1:${rpcServer.port}/?token=rpc-token`)
+      const reply = (answer: string) => rpc.call('agentCalls.reply', { id: parentId, callId: call.id, questionId: question.id, answer, by: 'caller' })
+      try {
+        if (timing !== 'failure before reply') {
+          expect(await reply('Use the current result')).toMatchObject({ state: 'queued', attempt: 0 })
+          await profiles.reconcile()
+          expect(prompts()).toHaveLength(1)
+        }
+        if (timing === 'failure on the next round') {
+          daemon.emit(session, { id: promptId(), result: { stopReason: 'end_turn' } })
+          await profiles.reconcile()
+          expect(prompts()).toHaveLength(2)
+          expect(prompts().at(-1)?.sessionId).toBe(session)
+          expect(JSON.stringify(prompts().at(-1)?.frame)).toContain('Use the current result')
+          expect(store.call(call.id)).toMatchObject({ state: 'running', attempt: 0 })
+          question = await profiles.ask(call.conversationId, 'Should I include a summary?')
+          expect(await reply('Include a summary')).toMatchObject({ state: 'queued', attempt: 0 })
+        }
+        daemon.emit(session, { id: promptId(), error: { code: -32603, message: 'Internal error', data: { details: 'Bearer secret-value' } } })
+        daemon.exit(session, 1)
+        if (timing === 'failure before reply') {
+          await expect(reply('Use the current result')).rejects.toMatchObject({ reason: 'agent-call-reply-failed' })
+          expect(store.call(call.id)).toMatchObject({ state: 'awaiting', questions: [{ id: question.id, answer: null }] })
+        }
+        await profiles.reconcile()
+        expect(prompts()).toHaveLength(timing === 'failure on the next round' ? 2 : 1)
+        expect(store.call(call.id)).toMatchObject({ state: 'failed', attempt: 0, error: expect.stringContaining('自动续跑已暂停') })
+        expect(store.call(call.id).error).not.toContain('secret-value')
+        expect(chats.chatPage(call.conversationId).items.filter((item) => item.kind === 'turn' && item.state === 'failed')).toHaveLength(1)
+
+        complete(chats.get(parentId).sessionId!, 'Checked the tool status')
+        await waitFor(() => store.call(call.id).delivered)
+        await profiles.reconcile()
+        expect(chats.messages(parentId).filter((message) => message.text.includes('自动续跑已暂停'))).toHaveLength(1)
+      } finally {
+        rpc.close()
+        await rpc.closed
+        await rpcServer.close()
+        tick.mockRestore()
+      }
+    })
+
+    it('returns a TRAE member failure through ordinary delegation', async () => {
+      daemon.answerAcp = true
+      const member = profiles.save({ name: 'TRAE reviewer', agent: 'trae', capability: 'readOnly', permissions: { mode: 'acceptEdits' }, instructions: 'Inspect the change.' })
+      const call = await profiles.dispatch(parentId, member.id, 'Review the reminder change')
+      await waitFor(() => store.call(call.id).state === 'running')
+      const session = chats.get(call.conversationId).sessionId!
+      const stage = chats.stages(call.conversationId).at(-1)!
+      conversations.addMessage({ conversationId: call.conversationId, stageId: stage.id, role: 'assistant', agent: stage.agent, text: 'Previous result', eventKey: 'older-result', complete: true })
+      const prompt = z.object({ id: z.string() }).parse(daemon.written(session).findLast((frame) => JSON.stringify(frame).includes('"method":"session/prompt"')))
+      daemon.emit(session, { id: prompt.id, error: { code: -32603, message: 'Internal error', data: { details: 'Bearer secret-value' } } })
+      await waitFor(() => store.call(call.id).delivered)
+      const failed = store.call(call.id)
+      expect(failed).toMatchObject({ state: 'failed', attempt: 0, result: null })
+      expect(failed.error).toContain('额度读取 未知')
+      expect(failed.error).toContain('在委派记录打开子会话')
+      const rpcServer = await startRpcServer({ port: 0, token: 'rpc-token', handlers: rpcHandlers() })
+      const endpoint = `ws://127.0.0.1:${rpcServer.port}/?token=rpc-token`
+      const rpc = await connectRpc(endpoint)
+      try {
+        await expect(rpc.call('agentCalls.resume', { id: parentId, callId: call.id })).rejects.toMatchObject({ reason: 'member-resume-paused' })
+        await expect(rpc.call('agentCalls.resume', { id: parentId, callId: call.id, ...{ by: 'user' } }))
+          .rejects.toMatchObject({ reason: 'member-resume-paused' })
+        const records = await rpc.call('agentCalls.list', { id: parentId })
+        expect(records).toContainEqual(failed)
+        await expect(rpc.call('conversations.continue', { id: call.conversationId })).rejects.toMatchObject({ reason: 'agent-call-managed' })
+        const delegatedAgain = await rpc.call('agentCalls.dispatch', {
+          id: parentId, profileId: member.id, instruction: 'Inspect the saved output', ref: 'new-work'
+        })
+        expect(delegatedAgain).toMatchObject({ parentId, profile: { id: member.id }, state: 'queued' })
+        expect(delegatedAgain.conversationId).not.toBe(call.conversationId)
+        await waitFor(() => store.call(delegatedAgain.id).state === 'running')
+        const newSession = chats.get(delegatedAgain.conversationId).sessionId!
+        expect(JSON.stringify(daemon.written(newSession))).toContain('Inspect the saved output')
+        expect(store.call(call.id)).toEqual(failed)
+      } finally {
+        rpc.close()
+        await rpc.closed
+        await rpcServer.close()
+      }
+      expect(failed.error).not.toContain('secret-value')
+      expect(chats.messages(parentId).some((message) => message.text.includes('自动续跑已暂停'))).toBe(true)
+      expect(chats.messages(parentId).some((message) => message.text.includes('Previous result'))).toBe(false)
+    })
+
+    it('blocks Agent MCP recovery after a TRAE tool call', async () => {
+      daemon.answerAcp = true
+      const member = profiles.save({ name: 'TRAE developer', agent: 'trae', capability: 'develop', permissions: { mode: 'acceptEdits' } })
+      const call = await profiles.dispatch(parentId, member.id, 'Edit the implementation')
+      await waitFor(() => store.call(call.id).state === 'running')
+      const session = chats.get(call.conversationId).sessionId!
+      const prompt = z.object({ id: z.string() }).parse(daemon.written(session).findLast((frame) => JSON.stringify(frame).includes('"method":"session/prompt"')))
+      daemon.emit(session, { method: 'session/update', params: { sessionId: 'provider-session', update: {
+        sessionUpdate: 'tool_call', toolCallId: 'write', title: 'write file', kind: 'execute', status: 'completed'
+      } } })
+      daemon.emit(session, { id: prompt.id, error: { code: -32603, message: 'Internal error' } })
+      await waitFor(() => store.call(call.id).delivered)
+
+      const rpcServer = await startRpcServer({ port: 0, token: 'rpc-token', handlers: rpcHandlers() })
+      const agentRpc = await connectRpc(`ws://127.0.0.1:${rpcServer.port}/?token=rpc-token`)
+      try {
+        await expect(agentRpc.call('agentCalls.resume', { id: parentId, callId: call.id })).rejects.toMatchObject({ reason: 'member-resume-paused' })
+        expect(store.call(call.id)).toMatchObject({ state: 'failed', attempt: 0 })
+        expect(daemon.written(session).filter((frame) => JSON.stringify(frame).includes('"method":"session/prompt"'))).toHaveLength(1)
+      } finally {
+        agentRpc.close()
+        await agentRpc.closed
+        await rpcServer.close()
+      }
+    })
+
+    it('keeps an unconfirmed TRAE prompt write paused', async () => {
+      daemon.answerAcp = true
+      const member = profiles.save({ name: 'TRAE developer', agent: 'trae', capability: 'develop', permissions: { mode: 'acceptEdits' } })
+      const request = daemon.request
+      vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+        const result = await request(method, params)
+        if (method === 'write' && JSON.stringify(params).includes('session/prompt')) throw new Error('write acknowledgement was lost')
+        return result
+      })
+      const call = await profiles.dispatch(parentId, member.id, 'Update the implementation')
+      await waitFor(() => store.call(call.id).state === 'failed')
+      const failed = store.call(call.id)
+      expect(failed.error).toContain('提交结果未能确认')
+      expect(failed.error).not.toContain('write acknowledgement was lost')
+      expect(chats.delegationReceipt(call.conversationId, 'agent-call:' + call.id)).toBe('uncertain')
+      await expect(profiles.resume(parentId, call.id)).rejects.toMatchObject({ reason: 'member-resume-paused' })
+      expect(store.call(call.id)).toEqual(failed)
+      expect(daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes('"method":"session/prompt"'))).toHaveLength(1)
+    })
+
     it('goes on in its own conversation, telling it what changed since and the caller what came back', async () => {
       const call = await profiles.dispatch(parentId, reviewer.id, 'Review the reminder change')
       await waitFor(() => store.call(call.id).state === 'running')
@@ -1739,7 +1905,16 @@ describe('reusable agent roles and delegated work', () => {
       complete(chats.get(parentId).sessionId!, 'renamed')
       expect(profiles.resumeCheck(parentId, call.id)).toEqual({ blocker: null, turnsSince: 1, redoneBy: null })
 
-      const resumed = await profiles.resume(parentId, call.id, '接口改名了，按新名字看')
+      const rpcServer = await startRpcServer({ port: 0, token: 'rpc-token', handlers: rpcHandlers() })
+      const agentRpc = await connectRpc(`ws://127.0.0.1:${rpcServer.port}/?token=rpc-token`)
+      let resumed: Awaited<ReturnType<typeof profiles.resume>>
+      try {
+        resumed = await agentRpc.call('agentCalls.resume', { id: parentId, callId: call.id, note: '接口改名了，按新名字看' })
+      } finally {
+        agentRpc.close()
+        await agentRpc.closed
+        await rpcServer.close()
+      }
       expect(resumed).toMatchObject({ state: 'queued', attempt: 1, delivered: false, resumedFrom: { state: 'failed', error: 'the run broke', turnsSince: 1, note: '接口改名了，按新名字看' } })
       await waitFor(() => store.call(call.id).state === 'running')
       const child = chats.get(call.conversationId)

@@ -35,6 +35,7 @@ export function fakeChatDaemon() {
     deliver: (_event: DaemonEvent) => {},
     // Whether a new session answers the initialize request by itself, and with which models.
     answerInit: true,
+    answerAcp: false,
     models: FAKE_MODELS,
     // A stubborn process lets stop-sequence tests observe escalation before ending it explicitly.
     exitOnKill: true,
@@ -100,6 +101,14 @@ export function fakeChatDaemon() {
         const frame: unknown = JSON.parse(line)
         writes.push({ sessionId, frame })
         const text = JSON.stringify(frame)
+        if (fake.answerAcp && typeof frame === 'object' && frame !== null && 'method' in frame && 'id' in frame) {
+          const { method, id } = frame
+          if (method === 'initialize') queueMicrotask(() => fake.emit(sessionId, { id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } }))
+          else if (method === 'session/new' || method === 'session/load') queueMicrotask(() => fake.emit(sessionId, { id, result: {
+            sessionId: 'provider-session', modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Workspace Edit' }, { id: 'auto', name: 'Auto' }] }
+          } }))
+          else if (method === 'session/set_mode' || method === 'session/set_config_option') queueMicrotask(() => fake.emit(sessionId, { id, result: {} }))
+        }
         if (text.includes('"subtype":"initialize"') && fake.answerInit) {
           queueMicrotask(() => fake.emit(sessionId, { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init', response: { models: fake.models } } }))
         }

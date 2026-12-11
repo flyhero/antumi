@@ -62,6 +62,15 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     expect(creditRate('x0.29')).toBeNull()
   })
 
+  it('keeps the quota card on WorkBuddy process exit', () => {
+    const driver = new AcpDriver(workbuddyDialect, 'stage', options)
+    recording.forEach((record) => driver.apply(record))
+    driver.apply({ dir: 'out', at: 5, frame: driver.send('go').logged })
+    driver.apply({ dir: 'exit', at: 6, code: 1, stderr: 'Quota exceeded: credit exhausted' })
+    expect(items(driver, 'turn').at(-1)).toMatchObject({ state: 'failed', error: 'Quota exceeded: credit exhausted' })
+    expect(items(driver, 'usageLimit')).toMatchObject([{ status: 'waiting', resetsAt: null }])
+  })
+
   it('takes a turn ended by the account running out of credits as a usage limit, and a rate limit as a plain failure', () => {
     // Its own words for an account with nothing left (the CLI's error classifier), in either language.
     // The ones in the CLI's own list of quota stops (2.176.0): exceeded your current quota, insufficient_quota, credit balance is too

@@ -27,6 +27,26 @@ describe('UsageService', () => {
     expect(service.list().find((u) => u.agent === 'claude')).toMatchObject({ windows: [window], plan: 'max' })
   })
 
+  it('skips failed-member exit reads and keeps reads for other exits', async () => {
+    let failedExitReads = 0
+    const failedExit = setup(async () => {
+      failedExitReads++
+      return { signedIn: true, windows: [window], plan: null }
+    })
+    failedExit.service.refreshAfterAgentExit(true)
+    await failedExit.service.stop()
+    expect(failedExitReads).toBe(0)
+
+    let normalExitReads = 0
+    const normalExit = setup(async () => {
+      normalExitReads++
+      return { signedIn: true, windows: [window], plan: null }
+    })
+    normalExit.service.refreshAfterAgentExit(false)
+    await normalExit.service.stop()
+    expect(normalExitReads).toBe(1)
+  })
+
   it('keeps the last numbers, marked stale, when a refresh fails', async () => {
     let fail = false
     const { service, advance } = setup(async () => {

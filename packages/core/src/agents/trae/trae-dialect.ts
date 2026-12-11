@@ -64,6 +64,17 @@ export const traeDialect: AcpDialect = {
     return PlanExit.safeParse(request).success ? { kind: 'plan', text: '（没有写出计划，批准后切回工作区编辑继续）', runMode: 'acceptEdits' } : null
   },
   usageLimit: traeUsageLimit,
+  safeError: ({ code, message, data }) => {
+    if (code === -32000) {
+      return message.trim() === 'Authentication required'
+        ? { summary: 'TRAE 账号需要登录（ACP -32000）', authenticationRequired: true }
+        : { summary: 'TRAE 请求失败（ACP -32000）' }
+    }
+    const reason = z.looseObject({ trae_error_info: z.string() }).safeParse(data).data?.trae_error_info
+    if (reason === 'usageLimitExceeded') return { summary: `TRAE 账号额度已耗尽（usageLimitExceeded，ACP ${code}）` }
+    if (traeUsageLimit(message)) return { summary: `TRAE 账号额度已耗尽（ACP ${code}）` }
+    return { summary: code === -32603 ? 'Internal error（ACP -32603）' : `TRAE 请求失败（ACP ${code}）` }
+  },
   lastRequestTokens: (result) => {
     const last = LastTokens.safeParse(result).data?._meta['_trae/tokenUsage'].last
     return last ? { outputTokens: last.outputTokens, thoughtTokens: last.thoughtTokens ?? null } : null

@@ -154,6 +154,35 @@ describe('TRAE CLI ACP', () => {
   it('says to sign in when TRAE refuses the session', () => {
     expect(replay(unsigned).failure()).toBe('TRAE CLI 未登录，请先在终端里登录后重试')
   })
+  it.each([
+    [{ message: 'Authentication required' }, 'TRAE 账号需要登录（ACP -32000）'],
+    [{ message: 'Internal error', data: { message: 'Authentication required', token: 'secret-value' } }, 'TRAE 请求失败（ACP -32000）'],
+    [{ message: 'Authentication required: secret-value' }, 'TRAE 请求失败（ACP -32000）'],
+    [{ message: 'Quota exceeded', data: { trae_error_info: 'usageLimitExceeded' } }, 'TRAE 请求失败（ACP -32000）'],
+    [{}, 'TRAE 请求失败（ACP -32000）']
+  ])('requires the canonical auth error in a managed prompt response (%j)', (payload, error) => {
+    const driver = opened(session, { manualMemberRecovery: true })
+    const prompt = driver.send('go')
+    send(driver, prompt.logged)
+    const { id } = Frame.parse(prompt.logged)
+    receive(driver, { id, error: { code: -32000, ...payload } })
+    expect(items(driver, 'turn')).toMatchObject([{ state: 'failed', error }])
+    expect(items(driver, 'usageLimit')).toHaveLength(0)
+  })
+
+  it.each([{ message: 'Internal error: secret-value' }, {}])('redacts an ambiguous -32000 during session opening (%j)', (payload) => {
+    const driver = replay(unsigned.slice(0, -1), { manualMemberRecovery: true })
+    receive(driver, { id: 'trae-session', error: { code: -32000, ...payload } })
+    expect(driver.failure()).toBe('session/new: TRAE 请求失败（ACP -32000）')
+  })
+
+  it('still recognizes a lost session without disclosing the provider detail', () => {
+    const driver = replay(resumed.slice(0, 3), { resume: 'old-session', manualMemberRecovery: true })
+    receive(driver, { id: 'trae-session', error: { code: -32000, message: 'Session old-session not found' } })
+    expect(driver.sessionLost()).toBe(true)
+    expect(driver.failure()).toBe('session/load: TRAE 请求失败（ACP -32000）')
+  })
+
   // A turn the account's allowance stopped ends as a usage limit, which core can wait out or move off
   // to another account; a rate limit or a billing switch is an ordinary failed turn.
   it('ends a turn stopped by the account’s quota as a usage limit, and any other failure as a plain one', () => {

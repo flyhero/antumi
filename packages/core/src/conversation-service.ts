@@ -27,6 +27,7 @@ import { folderChanges, folderDiff, folderHead } from './conversation-changes'
 import { projectGroupPath, projectGroupPaths } from './git-workspaces'
 import { adapterOf, checkUnattended } from './agents'
 import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
+import { accountUsage, quotaVerdict, type AgentUsage } from '@antumi/protocol'
 import type { AgentMcpServer, McpServer } from './agent-command'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
@@ -381,6 +382,7 @@ export class ConversationService {
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
       settled: (stage, items) => this.titles.observe(stage.conversationId, items),
+      describeMemberFailure: (chat, turn, live) => this.memberFailureSummary(chat, turn, live),
       turnFailed: (stage, turn) => {
         const conversation = this.store.get(stage.conversationId)
         if (!conversation?.sessionId || this.stopping.has(conversation.sessionId) || !this.hasOwnFailureNotice(conversation)) return
@@ -512,6 +514,58 @@ export class ConversationService {
   private accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>> | null = null
   setModelProviders(providers: ModelProviderStore): void { this.providers = providers }
   setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>>): void { this.accounts = accounts }
+  private memberUsage: () => AgentUsage[] = () => []
+  setMemberUsage(read: () => AgentUsage[]): void { this.memberUsage = read }
+
+  private memberFailureSummary(chat: Pick<ChatStage, 'conversationId' | 'stageId' | 'agent' | 'route'>, turn: Extract<ChatItem, { kind: 'turn' }>, live: boolean): string {
+    const stage = this.store.stage(chat.stageId)
+    const account = stage?.account ?? null
+    const collected = live && stage && account && !stage.route ? accountUsage(this.memberUsage(), stage.agent, account) : undefined
+    const reading = collected && collected.updatedAt <= turn.at ? collected : undefined
+    const active = live && stage && account && !stage.route ? this.accounts?.activeOf(stage.agent) : undefined
+    const relation = active ? (active === account ? '主账号' : '非主账号') : '与主账号关系未知'
+    const verdict = quotaVerdict(reading, turn.at, turn.modelSettings?.model)
+    const state = verdict.window ? { ok: '可用', tight: '接近上限', exhausted: '已耗尽', unknown: '未知' }[verdict.state] : '未知'
+    const status = reading?.status === 'error' ? '最近一次额度读取失败'
+      : reading ? { ok: '成功', 'signed-out': '未登录' }[reading.status] : '额度读取 未知'
+    const hasReading = Boolean(reading && (reading.windows.length || reading.wallet || reading.subscription))
+    const date = reading && hasReading
+      ? new Date(reading.updatedAt).toISOString() : '未知'
+    const quota = reading?.status === 'error'
+      ? `旧额度 ${hasReading ? state : '未知'} · 旧额度数据时间 ${date}`
+      : `数据时间 ${date} · 额度 ${state}${verdict.stale && verdict.window ? '（旧读数）' : ''}`
+    const actions = this.store.get(chat.conversationId)?.squadRunId
+      ? '请用户在团队工作面板查看会话，核对工具、写入和送达结果后再重试。'
+      : '请在委派记录打开子会话，核对工具、文件改动和送达状态。需要补做时，由用户在主会话发起一项新委派。'
+    return [
+      turn.error ?? '请求失败',
+      `失败当时快照 · 失败账号 ${account ?? '未知'}（${relation}） · ${status} · ${quota}`,
+      `本地日志 sessions/${chat.conversationId}/stages/${chat.stageId}.jsonl · 失败时间 ${new Date(turn.at).toISOString()}`,
+      `自动续跑已暂停，无法确认可安全重放。${actions}`
+    ].join('\n')
+  }
+
+  manualMemberRecovery(id: string, stageId: string, fallback?: AgentKind): boolean {
+    const conversation = this.store.get(id)
+    if (!conversation) return false
+    const stage = this.store.stage(stageId)
+    return this.memberRecovery(conversation, stage?.conversationId === id ? stage.agent : fallback ?? conversation.agent)
+  }
+
+  memberFailureNeedsReview(id: string, ref: string): boolean {
+    if (!this.store.get(id)) return false
+    const items = this.chatPage(id).items
+    const sent = items.findIndex((item) => item.id === 'u:' + ref)
+    const turn = sent < 0 ? undefined : items.findLast((item, index) => index > sent && item.kind === 'turn')
+    if (turn?.kind === 'turn' && turn.state === 'failed') return this.manualMemberRecovery(id, turn.stageId)
+    if (!this.manualMemberRecovery(id, turn?.stageId ?? this.store.stages(id).at(-1)?.id ?? '')) return false
+    // An unconfirmed write may end as interrupted by cleanup. A missing log proves nothing.
+    return !turn || this.delegationReceipt(id, ref) === 'uncertain'
+  }
+
+  private memberRecovery(conversation: Conversation, agent: AgentKind): boolean {
+    return Boolean((conversation.squadRunId || conversation.agentCallId) && adapterOf(agent).manualMemberRecovery)
+  }
 
   // What the agent started beside its own process on this home, asked to go before the home itself does:
   // a gateway left running keeps serving on the key the conversation started it with. An agent that starts
@@ -2693,6 +2747,7 @@ export class ConversationService {
       ...(accountHome ? { accountHome } : {}),
       ...(stage.route ? { route: { providerId: stage.route.providerId, baseUrl: stage.route.baseUrl } } : {}),
       options: {
+        ...(this.memberRecovery(conversation, stage.agent) ? { manualMemberRecovery: true } : {}),
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(locked ? { lockdown: true } : {}),
         ...(this.withoutNativeMemory(conversation) ? { nativeMemory: 'off' as const } : {}),
@@ -4298,17 +4353,18 @@ export class ConversationService {
     this.chats.handleStderr(sessionId, data)
   }
 
-  handleExit(sessionId: string, exitCode: number | null): void {
-    this.chats.handleExit(sessionId, exitCode)
+  handleExit(sessionId: string, exitCode: number | null): boolean {
+    const stopped = this.stopping.has(sessionId)
+    const failedStageId = this.chats.handleExit(sessionId, exitCode, stopped)
+    const failedMember = Boolean(failedStageId)
     this.readied.delete(sessionId)
     const current = this.store.bySession(sessionId)
     const pending = current && this.store.pendingLaunch(current.id)?.stage
     if (pending && pending.sessionId === sessionId && !this.launching.has(pending.conversationId)) {
       void this.releaseFailedLaunch(pending, sessionId).catch((error: unknown) => this.failedLaunchRecovery(pending.conversationId, error))
-      return
+      return failedMember
     }
     this.releaseLaunch(sessionId)
-    const stopped = this.stopping.has(sessionId)
     if (current) {
       const stage = this.store.activeStage(current.id)
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
@@ -4317,6 +4373,7 @@ export class ConversationService {
     }
     this.exitWaiters.get(sessionId)?.()
     if (current) this.capacityReleased?.()
+    return failedMember
   }
 
   workingCount(): number {

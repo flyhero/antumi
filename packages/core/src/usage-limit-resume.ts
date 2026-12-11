@@ -1,7 +1,7 @@
 import { quotaVerdict, type AgentKind, type AgentUsage, type ChatItem, type Conversation, type LimitRef } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { Rejection } from './rejection'
-import { GRACE_MS, ScheduleService, type LimitRun } from './schedule-service'
+import { GRACE_MS, MEMBER_RESUME_PAUSED, ScheduleService, type LimitRun } from './schedule-service'
 
 // A limit item older than this when core first sees it was replayed from a log written before
 // core knew to act on it: it is shown, not acted on.
@@ -25,7 +25,7 @@ export const AUTO_CONTINUE_STOPPED = 'auto-continue-stopped'
 export class UsageLimitResumes {
   constructor(
     private readonly schedules: ScheduleService,
-    private readonly conversations: Pick<ConversationService, 'get' | 'chatItem' | 'stages'>,
+    private readonly conversations: Pick<ConversationService, 'get' | 'chatItem' | 'stages'> & Partial<Pick<ConversationService, 'manualMemberRecovery'>>,
     private readonly usage: { list(): AgentUsage[] },
     // Items with core's plan for them, for the clients watching the conversation.
     private readonly emit: (conversationId: string, items: ChatItem[]) => void,
@@ -44,6 +44,7 @@ export class UsageLimitResumes {
     for (const item of items) {
       if (item.kind === 'turn' && item.state === 'completed') this.streaks.delete(conversationId)
       if (item.kind !== 'usageLimit' || this.now() - item.at >= FRESH_MS || this.schedules.runForLimit(refOf(item))) continue
+      if (this.conversations.manualMemberRecovery?.(conversationId, item.stageId)) continue
       const conversation = this.conversation(conversationId)
       if (!conversation) continue
       const streak = (this.streaks.get(conversationId) ?? 0) + 1
@@ -78,6 +79,7 @@ export class UsageLimitResumes {
     if (run?.limitRetired) throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
     const open = run !== null && (run.status === 'waiting' || run.status === 'starting')
     if (autoContinue) {
+      if (this.conversations.manualMemberRecovery?.(conversationId, stageId)) throw new Rejection('member-resume-paused', MEMBER_RESUME_PAUSED)
       if (open) return
       if (run?.status === 'started') throw new Rejection('usage-limit-settled', 'this usage limit was already continued')
       const item = this.conversations.chatItem(conversationId, stageId, itemId)
@@ -96,6 +98,7 @@ export class UsageLimitResumes {
   // Goes on now, the way the timer would, but without waiting to see the limit lifted: the user
   // may know better. Resolves once the message is out, or rejects with why it is not.
   async retry(conversationId: string, stageId: string, itemId: string): Promise<void> {
+    if (this.conversations.manualMemberRecovery?.(conversationId, stageId)) throw new Rejection('member-resume-paused', MEMBER_RESUME_PAUSED)
     const limit = { stageId, itemId }
     const run = this.schedules.runForLimit(limit)
     if (run?.limitRetired) throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
@@ -157,6 +160,7 @@ function refOf(item: LimitItem): LimitRef {
 // unchecked once it gave up, so the user can still retry; continued once it went out.
 function withRun(item: LimitItem, run: LimitRun | null): LimitItem {
   if (!run) return { ...item, autoContinue: false, status: 'cancelled', continueAt: null, continuedAt: null, error: null, runId: null }
+  if (run.error === MEMBER_RESUME_PAUSED) return { ...item, autoContinue: false, status: 'cancelled', continueAt: null, continuedAt: null, error: null, runId: run.id }
   const resetsAt = run.resetsAt ?? item.resetsAt
   const switchedTo = run.target.kind === 'resume' ? run.target.switchedTo ?? null : null
   const base = { ...item, resetsAt, runId: run.id, continuedAt: null, continueAt: null, switchedTo }

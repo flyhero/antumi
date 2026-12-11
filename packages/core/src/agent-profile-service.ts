@@ -4,6 +4,7 @@ import { adapterOf } from './agents'
 import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, agentCallModeSource, callerFenced, callerMode, checkCallerMode, handedOutMode, handedOutModeSource, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DelegationWriter, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
+import { turnReply } from './chat-items'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
 import { committedHead, describeWorktreeOutcome, isGitCheckout, layOutDelegationWorktree, readWorktreeOutcome, worktreeMemberNote } from './delegation-worktree'
 import type { TrustedSetup } from './project-config'
@@ -13,7 +14,7 @@ import type { WorktreeSetup } from './worktree-setup'
 import { worktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 
 type DeletionDependencies = (conversations: readonly Conversation[]) => AgentProfileDeletionBlocker[]
-type Chats = Pick<ConversationService, 'get' | 'listAll' | 'create' | 'setPinned' | 'setArchived' | 'awaitingMessage' | 'continue' | 'resumeDelegation' | 'send' | 'stop' | 'interrupt' | 'chatPage' | 'messages' | 'capacityAvailable' | 'validateStartOptions' | 'turnOver' | 'agentIdle' | 'allowsBypass' | 'steerUnsettled' | 'steer' | 'followCallerMode'>
+type Chats = Pick<ConversationService, 'get' | 'listAll' | 'create' | 'setPinned' | 'setArchived' | 'awaitingMessage' | 'continue' | 'resumeDelegation' | 'send' | 'stop' | 'interrupt' | 'chatPage' | 'messages' | 'capacityAvailable' | 'validateStartOptions' | 'turnOver' | 'manualMemberRecovery' | 'memberFailureNeedsReview' | 'agentIdle' | 'allowsBypass' | 'steerUnsettled' | 'steer' | 'followCallerMode'>
 // What the user set an agent up as, apart from when they last saved it and the face it shows,
 // which its agent never sees.
 const configured = ({ updatedAt: _at, avatar: _face, ...profile }: AgentProfile) => JSON.stringify(profile)
@@ -23,8 +24,19 @@ const refOf = (call: Pick<AgentCall, 'id' | 'attempt'>) => call.attempt > 0 ? `a
 // The message the member's current step went as: the answer to its latest question of this go,
 // once given, or else the call's own. The step's turn ending is what ends the call.
 const stepRef = (call: AgentCall) => {
-  const answered = answerToSend(call)
-  return answered ? `agent-reply:${call.id}#${answered.number}` : refOf(call)
+  const latest = latestQuestion(call)
+  return latest && latest.question.answer !== null ? `agent-reply:${call.id}#${latest.number}` : refOf(call)
+}
+const failedManualTurn = (chats: Pick<ConversationService, 'chatPage' | 'manualMemberRecovery'>, call: AgentCall) => {
+  if (!adapterOf(call.profile.agent).manualMemberRecovery) return null
+  const { items } = chats.chatPage(call.conversationId)
+  const sentAt = (ref: string) => items.findLastIndex((item) => item.id === `u:${ref}`)
+  let sent = sentAt(stepRef(call))
+  const answer = answerToSend(call)
+  // Until the answer is sent, its question still belongs to the preceding step of this attempt.
+  if (sent < 0 && answer) sent = sentAt(stepRef({ ...call, questions: call.questions?.slice(0, answer.number - 1) }))
+  const turn = sent < 0 ? undefined : items.findLast((item, index) => index > sent && item.kind === 'turn')
+  return turn?.kind === 'turn' && turn.state === 'failed' && chats.manualMemberRecovery(call.conversationId, turn.stageId) ? { items, turn } : null
 }
 
 // An agent ready to be called as it is, and the provider it runs on when not on its own account.
@@ -61,6 +73,10 @@ export function readerMode(agent: AgentKind, mode: string, allowBypass: boolean)
 }
 const busy = (conversation: Conversation) => conversation.starting || conversation.chat?.turn === 'running' || conversation.chat?.turn === 'awaiting'
 const failure = (error: unknown) => error instanceof Error ? error.message : String(error)
+const memberSendFailure = (agent: AgentKind, error: unknown) =>
+  adapterOf(agent).manualMemberRecovery && error instanceof Rejection && error.reason === 'delivery-uncertain'
+    ? '提交结果未能确认，原委派续跑已暂停。请在委派记录核对工具、文件改动和送达状态，需要补做时由用户发起新委派。'
+    : failure(error)
 // A call with a member at work, or about to be.
 const underway = (call: Pick<AgentCall, 'state'>) => ['starting', 'running', 'awaiting'].includes(call.state)
 const conversationRoots = (conversation: Conversation) => conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath]
@@ -679,6 +695,10 @@ export class AgentProfileService {
   async resume(parentId: string, callId: string, note?: string): Promise<AgentCall> {
     return this.serially(async () => {
       const call = this.store.call(callId)
+      if (call.parentId !== parentId) throw new Rejection('agent-call-forbidden')
+      if (adapterOf(call.profile.agent).manualMemberRecovery && call.state === 'failed' && this.chats.memberFailureNeedsReview(call.conversationId, stepRef(call))) {
+        throw new Rejection('member-resume-paused', '原委派续跑已暂停。请在委派记录核对工具、文件改动和送达状态，需要补做时由用户发起新委派。')
+      }
       // Going on would need the worktree laid out and set up again, and its branch checked; not yet.
       if (call.workspace === 'worktree') throw new Rejection('agent-call-resume-worktree', 'worktree 委派不支持续跑，请重新委派')
       const check = this.resumeCheck(parentId, callId)
@@ -718,6 +738,10 @@ export class AgentProfileService {
       const call = this.store.call(callId)
       if (call.parentId !== parentId) throw new Rejection('agent-call-forbidden')
       const parent = this.lookup(parentId)
+      if (failedManualTurn(this.chats, call)) {
+        this.tick()
+        throw new Rejection('agent-call-reply-failed', '成员当前回合已失败，旧问题不能继续该委派。请核对结果，需要补做时发起新委派。')
+      }
       const blocker = checkAnswerQuestion(call, questionId ?? null, by, parent && parent.archivedAt == null ? { readOnly: callerReadOnly(parent) } : null)
       const question = questionId ? call.questions?.find((each) => each.id === questionId) : latestQuestion(call)?.question
       if (blocker === 'answered' && question) throw new Rejection('agent-call-reply-answered', `这个问题已经由${question.answeredBy === 'user' ? '用户' : '主会话'}回答过：${question.answer ?? ''}`)
@@ -829,8 +853,15 @@ export class AgentProfileService {
       }
       return
     }
-    for (const call of this.store.calls(id).filter((each) => agentCallOpen(each) && each.state !== 'queued')) {
+    for (const call of this.store.calls(id).filter(agentCallOpen)) {
+      if (call.state === 'queued' && !answerToSend(call)) continue
       const child = this.lookup(call.conversationId)
+      const failed = child && failedManualTurn(this.chats, call)
+      if (failed) {
+        await this.finishTurn(call, failed.items, failed.turn)
+        continue
+      }
+      if (call.state === 'queued') continue
       if (!child) { await this.end(call.id, { state: 'failed', error: AGENT_CALL_NOT_STARTED }); continue }
       if (child.chat?.turn === 'awaiting' || child.chat?.request?.async) {
         if (call.state !== 'awaiting') this.patch(call.id, { state: 'awaiting' })
@@ -851,18 +882,9 @@ export class AgentProfileService {
       const sent = at >= 0
       const ended = sent ? items.slice(at + 1).findLast((item) => item.kind === 'turn') : null
       if (ended?.kind === 'turn') {
-        const result = this.chats.messages(child.id).findLast((message) => message.role === 'assistant' && message.complete)?.text ?? ''
-        // The member's own leftovers go with it; its result may still speak of them as running.
-        const left = backgroundWork(items)
-        await this.stopChild(call)
-        const stopped = left.length ? `\n\n（委派结束时，已停止成员留在后台的命令：${left.join('；')}）` : ''
-        const finished = await this.end(call.id, { state: ended.state === 'completed' && result.trim() ? 'completed' : 'failed', result: result.trim() ? `${result.trim()}${stopped}` : null,
-          error: ended.state === 'completed' ? (result.trim() ? null : '没有返回结果') : ended.error ?? ended.state })
-        const { worktree } = finished
-        if (finished.result && worktree?.outcome) this.patch(call.id, { result: `${finished.result}\n\n${describeWorktreeOutcome(worktree.branch, worktree.outcome)}` })
+        await this.finishTurn(call, items, ended)
       } else if (!sent && child.sessionId) {
-        await this.chats.send(child.id, this.message(call, parent), [], false, false, stepRef(call))
-        this.patch(call.id, { state: 'running' })
+        await this.sendStep(call, parent, false)
       } else if (!child.sessionId && !child.starting) {
         await this.stopChild(call)
         await this.end(call.id, { state: 'failed', error: '运行已中断，完成状态无法确认' })
@@ -906,30 +928,18 @@ export class AgentProfileService {
           if (!this.settingUp.has(call.id)) await this.resumeSetup(call)
           continue
         }
-        this.patch(call.id, { state: 'starting' })
-        try {
-          await this.followCaller(call, true)
-          await this.chats.continue(call.conversationId)
-          const now = this.store.call(call.id)
-          await this.chats.send(call.conversationId, this.message(now, current), [], false, false, stepRef(now))
-          this.patch(call.id, { state: 'running' })
-        } catch (error) {
-          await this.stopChild(call)
-          await this.end(call.id, { state: 'failed', error: failure(error) })
-        }
-        continue
       }
       this.patch(call.id, { state: 'starting' })
       // Taken up again, or answered: its own conversation goes on, its agent's session with it where it can.
-      if ((call.attempt > 0 || answerToSend(call)) && this.lookup(call.conversationId)) {
+      if (call.workspace === 'worktree' || ((call.attempt > 0 || answerToSend(call)) && this.lookup(call.conversationId))) {
         try {
           await this.followCaller(call, true)
-          await this.chats.continue(call.conversationId)
-          await this.chats.send(call.conversationId, this.message(call, current), [], false, false, stepRef(call))
-          this.patch(call.id, { state: 'running' })
+          await this.sendStep(call, current, true)
         } catch (error) {
           await this.stopChild(call)
-          this.patch(call.id, { state: 'failed', error: failure(error) })
+          const patch = { state: 'failed', error: memberSendFailure(call.profile.agent, error) } as const
+          if (call.workspace === 'worktree') await this.end(call.id, patch)
+          else this.patch(call.id, patch)
         }
         continue
       }
@@ -944,10 +954,41 @@ export class AgentProfileService {
         this.patch(call.id, { state: 'running' })
       } catch (error) {
         await this.stopChild(call)
-        this.patch(call.id, { state: 'failed', error: failure(error) })
+        this.patch(call.id, { state: 'failed', error: memberSendFailure(call.profile.agent, error) })
       }
     }
   }
+  private async finishTurn(call: AgentCall, items: ChatItem[], ended: Extract<ChatItem, { kind: 'turn' }>): Promise<void> {
+    const result = ended.state === 'failed' && this.chats.manualMemberRecovery(call.conversationId, ended.stageId) ? turnReply(items, ended)
+      : this.chats.messages(call.conversationId).findLast((message) => message.role === 'assistant' && message.complete)?.text ?? ''
+    // The member's own leftovers go with it; its result may still speak of them as running.
+    const left = backgroundWork(items)
+    await this.stopChild(call)
+    const stopped = left.length ? `\n\n（委派结束时，已停止成员留在后台的命令：${left.join('；')}）` : ''
+    const finished = await this.end(call.id, { state: ended.state === 'completed' && result.trim() ? 'completed' : 'failed', result: result.trim() ? `${result.trim()}${stopped}` : null,
+      error: ended.state === 'completed' ? (result.trim() ? null : '没有返回结果') : ended.error ?? ended.state })
+    const { worktree } = finished
+    if (finished.result && worktree?.outcome) this.patch(call.id, { result: `${finished.result}\n\n${describeWorktreeOutcome(worktree.branch, worktree.outcome)}` })
+  }
+
+  private async sendStep(call: AgentCall, parent: Conversation, start: boolean): Promise<void> {
+    const guard = answerToSend(call) && adapterOf(call.profile.agent).manualMemberRecovery ? () => {
+      if (failedManualTurn(this.chats, call)) throw new Rejection('agent-call-reply-failed')
+    } : undefined
+    try {
+      guard?.()
+      if (start) await this.chats.continue(call.conversationId, undefined, undefined, false, false, guard)
+      const current = start && call.workspace === 'worktree' ? this.store.call(call.id) : call
+      await this.chats.send(call.conversationId, this.message(current, parent), [], false, false, stepRef(current), undefined, false, guard)
+    } catch (error) {
+      const failed = guard && failedManualTurn(this.chats, call)
+      if (!failed) throw error
+      await this.finishTurn(call, failed.items, failed.turn)
+      return
+    }
+    this.patch(call.id, { state: 'running' })
+  }
+
   // Lays a worktree member's worktree out and opens its conversation there, with the project's
   // setup to follow outside the chain. A repository busy with a git operation of the user's keeps
   // the call queued; anything else that fails ends it, and what was laid out stays.

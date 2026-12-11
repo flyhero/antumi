@@ -324,6 +324,8 @@ export interface AgentAdapter {
     }
   }
   // How its turns are handled beyond what its driver does.
+  // Member turns need manual recovery when the CLI cannot verify replay safety.
+  readonly manualMemberRecovery?: boolean
   readonly turns?: {
     // Sends and retries wait for one another: its process cannot take them interleaved.
     serialized?: boolean

@@ -87,6 +87,11 @@ export interface AcpDialect {
   readonly formOtherSuffix?: string
   // The words for a failed prompt, from the detail its error carries (data.message or data.details).
   promptError?(detail: string): string
+  // Shareable diagnostics for a managed prompt or an auth response during session opening.
+  safeError?(error: { code: number; message: string; data?: unknown }): {
+    summary: string
+    authenticationRequired?: boolean
+  }
   // Its adapter puts the start note in its system prompt at launch, so none goes ahead of a message.
   readonly noteAtLaunch?: boolean
   // MCP servers its own configuration names, which its ACP leaves to the client to send: read as

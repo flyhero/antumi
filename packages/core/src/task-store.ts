@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
+import { databaseSchemaChecks } from './database-schema'
 import { Rejection } from './rejection'
 import { SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
 
 const TASK_AUTO_RUN_MIGRATION = 'ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;'
 
 // Append-only: each entry upgrades PRAGMA user_version by one.
+// Backfills whose results are required belong in migrationDataChecks.
 export const MIGRATIONS = [
   `CREATE TABLE tasks (
      id TEXT PRIMARY KEY,
@@ -674,6 +676,14 @@ export const MIGRATIONS = [
 ]
 
 
+const schema = databaseSchemaChecks(MIGRATIONS)
+const migrationDataChecks: Readonly<Record<number, { sql: string; description: string }>> = {
+  11: {
+    sql: 'SELECT 1 FROM conversations WHERE managed_workspace = 0 AND project_paths IS NOT json_array(workspace_path) LIMIT 1',
+    description: 'selected conversation projects were not backfilled'
+  }
+}
+
 const SELECT = `SELECT id, title, slug, details, status, agent, squad_id AS squadId, profile_id AS profileId,
   derived_from AS derivedFrom, abandon_reason AS abandonReason, source, source_snapshot AS sourceSnapshot, channel_source AS channelSource, images,
   awaiting_input AS awaitingInput, auto_run AS autoRun, plan, launch, attempts,
@@ -820,28 +830,42 @@ export class TaskStore {
     private readonly now: () => number = Date.now
   ) {
     this.db = new DatabaseSync(file)
-    this.db.exec('PRAGMA journal_mode = WAL')
-    this.db.exec('PRAGMA foreign_keys = ON')
-    this.migrate()
+    try {
+      this.db.exec('PRAGMA journal_mode = WAL')
+      this.db.exec('PRAGMA foreign_keys = ON')
+      this.migrate()
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
   }
 
   private migrate(): void {
-    let version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-    // Parallel development builds used version 50 for either auto-run or session imports.
-    if (version === 50 && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_imports'").get()) {
-      this.transaction(() => {
+    const current = Number(this.db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+    if (current >= MIGRATIONS.length) {
+      schema.verify(this.db, MIGRATIONS.length, current)
+      return
+    }
+    this.transaction(() => {
+      let version = current
+      // Parallel builds used version 50 for either auto-run or session imports.
+      if (version === 50 && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_imports'").get()) {
         if (!this.db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'auto_run'").get()) {
           this.db.exec(TASK_AUTO_RUN_MIGRATION)
         }
-        this.db.exec('PRAGMA user_version = 51')
-      })
-      version = 51
-    }
-    MIGRATIONS.slice(version).forEach((sql, offset) => {
-      this.transaction(() => {
+        version = 51
+      }
+      for (const sql of MIGRATIONS.slice(version)) {
         this.db.exec(sql)
-        this.db.exec(`PRAGMA user_version = ${version + offset + 1}`)
-      })
+        version++
+        schema.verifyMigration(this.db, version, current)
+        const dataCheck = migrationDataChecks[version]
+        if (dataCheck && this.db.prepare(dataCheck.sql).get()) {
+          throw new Error(`Antumi database migration ${version} (user_version=${current}): ${dataCheck.description}`)
+        }
+      }
+      schema.verify(this.db, version, current)
+      this.db.exec(`PRAGMA user_version = ${version}`)
     })
   }
 

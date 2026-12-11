@@ -165,7 +165,7 @@ export struct Composer {
 
   private lookUp(): void {
     const trigger = this.trigger();
-    const key = trigger === null ? '' : `${trigger.kind}:${trigger.start}:${trigger.query}`;
+    const key = trigger === null ? '' : `${trigger.kind}:${trigger.start}:${this.draft.slice(trigger.start, trigger.end)}`;
     if (key === this.suggestionsFor) return;
     this.suggestionsFor = key;
     if (this.lookTimer >= 0) clearTimeout(this.lookTimer);

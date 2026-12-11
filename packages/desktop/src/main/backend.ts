@@ -7,6 +7,7 @@ import {
   backendToStart,
   coreGone,
   daemonToStart,
+  installBlockers as installBlockersAt,
   runningCore,
   stopBackendForInstall as stopBackendForInstallAt,
   type BackendStop,
@@ -24,6 +25,11 @@ export type { BackendStop, InstallBlocker }
 // The rules themselves are in backend-lifecycle, which a backend inside WSL runs too.
 export function stopBackendForInstall(confirmed?: readonly string[]): Promise<BackendStop> {
   return serialized(() => stopBackendForInstallAt(app.getVersion(), undefined, confirmed))
+}
+
+// The sessions an install would stop, named before anything stops.
+export function installBlockers(): Promise<InstallBlocker[] | null> {
+  return installBlockersAt()
 }
 
 async function launch(names: ('daemon' | 'core')[]): Promise<void> {
@@ -104,8 +110,8 @@ export async function restoreCore(): Promise<void> {
   await ensureBackend()
 }
 
-// A daemon an update left running still runs from the old bundle, which a macOS update renamed
-// and then trashed: it asks for folder access again under that name, and the old code keeps serving. Busy
+// A daemon left running when the app was replaced under it (a dmg dragged over it) still runs
+// from the old bundle: it asks for folder access again under that name, and the old code keeps serving. Busy
 // at launch, it is asked again while the app runs, and replaced once it runs nothing. A daemon that
 // is gone altogether (it crashed, or was killed) is started again too. Core reconnects to the new
 // one by itself.

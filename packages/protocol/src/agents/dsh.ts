@@ -16,6 +16,14 @@ export const dsh: AgentDescriptor = {
   startModes: ['ask', 'acceptEdits', 'plan', 'readOnly'],
   defaultStartMode: 'ask',
   discussionMode: 'readOnly',
+  bypassWithReferences: false,
+  modelIdLabel: (id) => {
+    try {
+      const parts: unknown = JSON.parse(id)
+      if (Array.isArray(parts) && parts.length === 2 && typeof parts[0] === 'string' && typeof parts[1] === 'string') return parts[1]
+    } catch { /* Older records can contain a plain model ID. */ }
+    return id
+  },
   readOnlyMode: 'readOnly',
   capabilities: { isolatedHistory: 'agent', unattended: true, bypass: true, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, modelProviders: ['openai-chat', 'openai-responses', 'anthropic'], accounts: false, managedSteer: true, turnMetrics: { tps: true } },
   environment: {

@@ -3156,6 +3156,23 @@ body.side-panel-resizing * {
 .file-markdown-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .file-markdown { color: var(--text); font-size: var(--chat-font-size, 14px); line-height: 1.7; overflow-wrap: anywhere; }
 .file-markdown img { max-width: 100%; height: auto; }
+.file-markdown-image { display: inline-block; max-width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; vertical-align: middle; }
+.file-markdown-image:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+.file-markdown-image img { display: block; }
+.file-frontmatter { box-sizing: border-box; width: 100%; max-width: min(100%, var(--reading-width)); margin: 0 auto 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--fill); font-family: var(--font); font-size: var(--chat-font-small, 12px); line-height: 1.5; }
+.file-frontmatter-summary { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 12px; color: var(--text-muted); cursor: pointer; list-style: none; user-select: none; }
+.file-frontmatter-summary::-webkit-details-marker { display: none; }
+.file-frontmatter-summary::before { content: '›'; flex-shrink: 0; color: var(--text-3); transition: transform 120ms; }
+.file-frontmatter[open] > .file-frontmatter-summary::before { transform: rotate(90deg); }
+.file-frontmatter-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius); }
+.file-frontmatter-label { flex-shrink: 0; white-space: nowrap; }
+.file-frontmatter-keys { flex: 1; min-width: 0; color: var(--text-3); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-frontmatter-list { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 12px; margin: 0; padding: 8px 12px 12px; border-top: 1px solid var(--border); }
+.file-frontmatter-row { display: contents; }
+.file-frontmatter-list dt { max-width: 180px; color: var(--text-muted); font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-frontmatter-list dd { margin: 0; color: var(--text); min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.file-frontmatter-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.file-frontmatter-tag { padding: 0 8px; border-radius: var(--radius-xs); background: var(--fill-2); color: var(--text); }
 .file-notice { display: flex; align-items: center; flex-wrap: wrap; flex-shrink: 0; gap: 4px 12px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--fill); color: var(--warning); font-size: var(--chat-font-small, 12px); }
 .file-notice > span { flex: 1; min-width: 0; }
 .file-notice .link-button { margin: 0; }
@@ -3184,7 +3201,7 @@ body.side-panel-resizing * {
 .file-tree-detail { margin-left: 8px; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; text-align: right; }
 .file-tree-empty { padding: 8px; font-size: var(--chat-font-small, 12px); }
 @media (prefers-reduced-motion: reduce) {
-  .file-tree-chevron, .file-fold-marker { transition: none; }
+  .file-tree-chevron, .file-fold-marker, .file-frontmatter-summary::before { transition: none; }
 }
 .file-source > .cm-editor { flex: 1; min-height: 0; }
 .file-search { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; font-family: var(--font); font-size: var(--chat-font-small, 12px); }
@@ -4094,6 +4111,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .update-error { color: var(--danger); }
 .update-blockers { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text); }
 .update-blockers li { display: flex; align-items: center; gap: 8px; }
+.update-blockers .link-button { margin: 0; white-space: nowrap; }
+.update-blocker-closed { color: var(--text-muted); }
 .update-blocker-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-progress { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted); }
 .update-progress progress { width: 100%; height: 4px; accent-color: var(--accent); }
@@ -5422,6 +5441,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+.config-transfer-item [data-permission-warning] {
+  color: var(--warning-text);
+  font-weight: 600;
 }
 
 .settings-row-control {

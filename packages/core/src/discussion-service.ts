@@ -252,11 +252,13 @@ export class DiscussionService {
     const { conversations } = this.deps
     const { agent, model, effort } = member
     const provider = member.modelProvider ?? undefined
-    if (member.permissionMode) {
+    // Group chats always pass a protected attachment directory.
+    const bypass = agentDescriptor(agent).bypassWithReferences !== false
+    if (member.permissionMode && (bypass || member.permissionMode !== 'bypass')) {
       await conversations.validateStartOptions(agent, { permissionMode: member.permissionMode, model, effort, requirePermissionMode: true }, provider)
       return member.permissionMode
     }
-    for (const wanted of ['bypass', 'acceptEdits'] as const) {
+    for (const wanted of bypass ? ['bypass', 'acceptEdits'] as const : ['acceptEdits'] as const) {
       const mode = await conversations.unattendedStartMode(agent, wanted, model, provider).catch(() => null)
       if (!mode) continue
       try {

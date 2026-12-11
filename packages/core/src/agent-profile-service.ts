@@ -127,8 +127,9 @@ export class AgentProfileService {
     if (forChannels(profile)) throw new Rejection('profile-for-channels', '这个智能体只在聊天平台上回答，不能用在会话、委派或团队里')
     return profile
   }
-  // groupId: the group a new profile goes in; an existing one stays in its own.
-  save(fields: AgentProfileFields, id?: string, groupId?: string | null): AgentProfile {
+  // groupId: the group a new profile goes in; an existing one stays in its own. createWithId: an
+  // import keeps the id it came with, so references to it in the same file stay whole.
+  save(fields: AgentProfileFields, id?: string, groupId?: string | null, options: { createWithId?: boolean } = {}): AgentProfile {
     if (this.list().some((profile) => profile.id !== id && profile.name.toLocaleLowerCase() === fields.name.trim().toLocaleLowerCase())) throw new Rejection('profile-name-taken', '已有同名智能体')
     for (const target of fields.callableProfiles ?? []) {
       if (target === id) throw new Rejection('profile-self-call', '不能调用自己')
@@ -148,8 +149,10 @@ export class AgentProfileService {
     const unfit = channels ? checkChannelConnections(permitted, id ? this.connections(id) : []) : null
     if (unfit) throw new Rejection(unfit, `${agentDescriptor(fields.agent).label} 不能接入聊天平台`)
     if (id && this.onChannel(id) && !channels) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
-    if (!id && groupId) this.store.group(groupId)
-    const profile = this.store.save(permitted, id, id ? undefined : groupId ?? null)
+    // A profile being created files into its group, including one an import names an id for. An
+    // existing one keeps the group it is in.
+    if (!existing && groupId) this.store.group(groupId)
+    const profile = this.store.save(permitted, id, groupId ?? null, options)
     this.events.profile(profile)
     if (profile.homeConversationId) {
       this.staleHomes.add(profile.homeConversationId)

@@ -30,6 +30,8 @@ export interface AcpDialect {
   // Starts the id of every request Antumi sends. Logs keep the ids and replay matches on them, so
   // an agent's prefix never changes.
   readonly idPrefix: string
+  // The input hint the agent uses for skills it can read as $name in plain text.
+  readonly inlineSkillHint?: string
   // Prefer resume when advertised, avoiding the full replay of session/load.
   readonly preferResume?: boolean
   // Extra _meta sent on session/load and session/resume (e.g. Kiro V3's strict existing-session check).
@@ -115,9 +117,9 @@ export interface AcpDialect {
   readonly ownMcpOnCommand?: boolean
   // The auth method Antumi starts the agent with; an agent naming others is signed in elsewhere.
   readonly authMethod?: string
-  // A model's cost and window where its agent puts them in the model's own _meta (WorkBuddy's credits), rather than as
-  // costRate and contextWindow: what to show of it, or null where the _meta says nothing.
-  modelMeta?(meta: unknown): { costRate: string | null; contextWindow: number | null }
+  // A model's cost, window and reasoning levels where its agent puts them in the model's own _meta
+  // (WorkBuddy's credits and effortOptions), rather than as standard fields: null/undefined where _meta says nothing.
+  modelMeta?(meta: unknown): { costRate: string | null; contextWindow: number | null; efforts?: string[] }
   // A request listing models with their reasoning levels, which the session config may leave out.
   readonly models?: { method: string; parse(result: unknown): AcpModel[] | null }
   // A selectable effort sent as an empty string on the agent's wire needs a nonempty client value.

@@ -32,6 +32,19 @@ const receive = (driver: AcpDriver, frame: unknown) => driver.apply({ dir: 'in',
 const send = (driver: AcpDriver, frame: unknown) => driver.apply({ dir: 'out', at: 99, frame })
 
 describe('TRAE CLI ACP', () => {
+  it('offers only skills with the native inline hint and sends their text verbatim', () => {
+    const driver = opened(session)
+    receive(driver, { method: 'session/update', params: { sessionId: driver.providerSessionId(), update: {
+      sessionUpdate: 'available_commands_update', availableCommands: [
+        { name: 'inspect', description: 'Review code', input: { hint: 'optional skill instructions' } },
+        { name: 'compact', description: 'Compact context' }
+      ]
+    } } })
+    expect(items(driver, 'state').at(-1)?.commands).toMatchObject([{ kind: 'skill', inline: true }, { kind: 'command' }])
+    const text = '帮我使用 $inspect 请检查'
+    expect(driver.send(text).wire).toMatchObject({ params: { prompt: [{ text }] } })
+  })
+
   it('opens a session, says it takes forms, and maps its four modes', () => {
     expect(session[0]!.frame).toMatchObject({ method: 'initialize', params: { clientCapabilities: { elicitation: { form: {} } } } })
     const driver = opened(session)

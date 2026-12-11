@@ -41,6 +41,14 @@ describe('DSH launch configuration', () => {
     expect(dshRuntimeConfig({ ...launch, knowledgeBase: { path: '/vault', write: true } })).toMatchObject({ workDirs: ['/extra', '/vault'], noEdit: [] })
   })
 
+  it('starts in automatic mode when a protected reference makes bypass unavailable', () => {
+    const bypass = { ...launch, allowBypass: true, preferred: { permissionMode: 'bypass' } }
+    expect(dshRuntimeConfig(bypass)).toMatchObject({ mode: 'bypass', allowBypass: true })
+    expect(dshRuntimeConfig({ ...bypass, references: ['/pasted-text'] }))
+      .toMatchObject({ mode: 'acceptEdits', allowBypass: false, noEdit: ['/pasted-text'] })
+    expect(dshRuntimeConfig({ ...bypass, allowBypass: false })).toMatchObject({ mode: 'ask', allowBypass: false })
+  })
+
   it('installs the default npm release on each supported host platform', () => {
     expect(dshInstallation('win32')).toMatchObject({ agent: 'dsh', shell: 'powershell', command: 'npm install -g @deepseek-ai/dsh' })
     expect(dshInstallation('linux')?.shell).toBe('bash')

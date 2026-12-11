@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Conversation, Task, type TodoGroup } from '@antumi/protocol'
-import { overviewTodos, STALE_TODO_MS } from './overview-todos'
+import {
+  completeOverviewTodos, filterOverviewTodos, groupTodosByProject, overviewTodos,
+  pruneTodoSelection, selectableTodoTargets, selectedConversationCount, STALE_TODO_MS, todoKey
+} from './overview-todos'
 
 const now = new Date(2026, 9, 15, 12).getTime()
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
@@ -65,5 +68,119 @@ describe('overview to-dos', () => {
     const all = overviewTodos(checked(['a', 'b']), conversations, {}, now, false, new Set(['a', 'b']))
     expect(all.entries.map((entry) => [entry.conversationId, entry.mine])).toEqual([[id(2), 1], [id(1), 0]])
     expect(overviewTodos(checked(['a', 'b']), conversations, {}, now).entries.map((entry) => entry.conversationId)).toEqual([id(2)])
+  })
+
+  it('keeps scoped todoKey entries isolated when distinct conversations reuse an item id', () => {
+    const conversations = { [id(1)]: chat(1), [id(2)]: chat(2) }
+    const todos = {
+      [id(1)]: [group('g', [['a', 'user', true]])],
+      [id(2)]: [group('g', [['a', 'user', true], ['b', 'user', false]])]
+    }
+    const result = overviewTodos(todos, conversations, {}, now, false, new Set([todoKey(id(1), 'g', 'a')]))
+    expect(result.entries.map((entry) => [entry.conversationId, entry.lines.map((line) => line.item.text)])).toEqual([
+      [id(1), ['a']],
+      [id(2), ['b']]
+    ])
+  })
+
+  it('groups multi-session to-dos by normalized project, preserving source entries and duplicate texts', () => {
+    const task = Task.parse({
+      id: 'task', title: '验收发布', details: '', status: 'running',
+      repos: [{ path: '/w/antumi', worktreePath: null, branch: null }],
+      dependsOn: [], agent: 'codex', createdAt: now, updatedAt: now
+    })
+    const conversations = {
+      [id(1)]: chat(1, { title: '方案设计', projectPaths: ['/w/antumi'] }),
+      [id(2)]: chat(2, { title: '开发实现', projectPaths: ['/worktrees/wt-1'], projectGroupPath: '/w/antumi/' }),
+      [id(3)]: chat(3, { title: '任务聊天', taskId: 'task' }),
+      [id(4)]: chat(4, { title: '独立工具', projectPaths: ['/w/cli'] }),
+      [id(5)]: chat(5, { title: '随手问', projectPaths: [] })
+    }
+    const overview = overviewTodos({
+      [id(1)]: [group('方案', [['补测试', 'agent'], ['确认文案', 'user']], now - 3000)],
+      [id(2)]: [group('开发', [['补测试', 'agent']], now - 2000)],
+      [id(3)]: [group('验收', [['核对回滚', 'user']], now - STALE_TODO_MS - 10)],
+      [id(4)]: [group('清理', [['整理脚本', 'agent']], now - 500)],
+      [id(5)]: [group('杂项', [['发周报', 'user']], now - 100)]
+    }, conversations, { task }, now)
+
+    const groups = groupTodosByProject(overview.entries)
+    expect(groups.map((each) => [each.projectPath, each.conversationCount, each.mine, each.agents, each.stale])).toEqual([
+      ['/w/antumi', 3, 2, 2, false],
+      [null, 1, 1, 0, false],
+      ['/w/cli', 1, 0, 1, false]
+    ])
+    // User items come before agent items, and two identical texts from separate sessions stay distinct.
+    expect(groups[0]?.items.map((item) => [item.entry.title, item.line.item.text])).toEqual([
+      ['方案设计', '确认文案'],
+      ['验收发布', '核对回滚'],
+      ['方案设计', '补测试'],
+      ['开发实现', '补测试']
+    ])
+    expect(new Set(groups[0]?.items.map((item) => item.key)).size).toBe(4)
+
+    const onlyStale = groupTodosByProject(overview.entries.filter((entry) => entry.conversationId === id(3)))
+    expect(onlyStale[0]?.stale).toBe(true)
+  })
+
+  it('filters by owner and prunes selection to currently open matching targets', () => {
+    const conversations = { [id(1)]: chat(1), [id(2)]: chat(2) }
+    const overview = overviewTodos({
+      [id(1)]: [group('上线前', [['通知运营', 'user'], ['补测试', 'agent'], ['已勾掉', 'user', true]])],
+      [id(2)]: [group('可选', [['整理文档', 'agent']])]
+    }, conversations, {}, now, false, new Set(['已勾掉']))
+
+    const mineOnly = filterOverviewTodos(overview.entries, 'user')
+    expect(mineOnly.map((entry) => [entry.conversationId, entry.mine, entry.agents, entry.lines.map((line) => line.item.text)])).toEqual([
+      [id(1), 1, 0, ['通知运营', '已勾掉']]
+    ])
+    const agentOnly = filterOverviewTodos(overview.entries, 'agent')
+    expect(agentOnly.map((entry) => [entry.conversationId, entry.mine, entry.agents, entry.lines.map((line) => line.item.text)])).toEqual([
+      [id(1), 0, 1, ['补测试']],
+      [id(2), 0, 1, ['整理文档']]
+    ])
+
+    const allTargets = selectableTodoTargets(overview.entries)
+    expect(allTargets.map((target) => target.itemId)).toEqual(['通知运营', '补测试', '整理文档'])
+    const selected = new Set(allTargets.map((target) => target.key))
+    expect(selectedConversationCount(selected, allTargets)).toBe(2)
+
+    const agentTargets = selectableTodoTargets(agentOnly)
+    const pruned = pruneTodoSelection(selected, agentTargets)
+    expect([...pruned]).toEqual(agentTargets.map((target) => target.key))
+    expect(selectedConversationCount(pruned, agentTargets)).toBe(2)
+  })
+
+  it('batch completes sequentially per conversation, concurrently across conversations, and isolates failures', async () => {
+    const targets = [
+      { key: todoKey(id(1), 'g', 'a'), conversationId: id(1), groupId: 'g', itemId: 'a' },
+      { key: todoKey(id(1), 'g', 'b'), conversationId: id(1), groupId: 'g', itemId: 'b' },
+      { key: todoKey(id(2), 'g', 'c'), conversationId: id(2), groupId: 'g', itemId: 'c' }
+    ]
+    const started: string[] = []
+    const resolvers = new Map<string, (value: readonly TodoGroup[] | null) => void>()
+    const updated = vi.fn()
+
+    const pending = completeOverviewTodos(targets, (target) => {
+      started.push(target.itemId)
+      return new Promise((resolve) => { resolvers.set(target.itemId, resolve) })
+    }, updated)
+
+    // First item of conv 1 and conv 2 start right away; conv 1's second item waits for its first.
+    expect(started).toEqual(['a', 'c'])
+    const groupsA = [group('g', [['a', 'user', true], ['b', 'user', false]])]
+    const groupsC = [group('g', [['c', 'user', true]])]
+    resolvers.get('a')?.(groupsA)
+    resolvers.get('c')?.(groupsC)
+    await vi.waitFor(() => expect(started).toEqual(['a', 'c', 'b']))
+    // Simulate a failure on item 'b' while 'a' and 'c' succeeded.
+    resolvers.get('b')?.(null)
+
+    const result = await pending
+    expect(result.succeeded.map((target) => target.itemId)).toEqual(['a', 'c'])
+    expect(result.failed.map((target) => target.itemId)).toEqual(['b'])
+    expect(updated).toHaveBeenCalledTimes(2)
+    expect(updated).toHaveBeenCalledWith(id(1), groupsA)
+    expect(updated).toHaveBeenCalledWith(id(2), groupsC)
   })
 })

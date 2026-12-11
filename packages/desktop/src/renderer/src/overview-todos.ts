@@ -1,9 +1,18 @@
-import { isHelper, type AgentKind, type Conversation, type Task, type TodoGroup, type TodoItem } from '@antumi/protocol'
+import { conversationProject, isHelper, projectColorKey, type AgentKind, type Conversation, type Task, type TodoGroup, type TodoItem, type TodoOwner } from '@antumi/protocol'
 
 // A list nobody has touched for this long is called out, so old ones do not bury new ones.
 export const STALE_TODO_MS = 7 * 86_400_000
 
 export type TodoLine = { groupId: string; group: string; note: string | null; item: TodoItem }
+export type TodoGrouping = 'conversation' | 'project'
+export type TodoOwnerFilter = 'all' | TodoOwner
+
+export type TodoTarget = {
+  key: string
+  conversationId: string
+  groupId: string
+  itemId: string
+}
 
 // One conversation's open to-dos in the overview: the user's first, then what its agent can take on
 // when asked, each in the order of its list. Lines checked off while the overview is open stay, done,
@@ -13,6 +22,7 @@ export type TodoEntry = {
   taskId: string | null
   title: string
   agent: AgentKind
+  projectPath: string | null
   lines: TodoLine[]
   mine: number
   agents: number
@@ -23,6 +33,34 @@ export type TodoEntry = {
 }
 
 export type OverviewTodos = { entries: TodoEntry[]; mine: number; agents: number; archived: number }
+
+export type TodoProjectItem = {
+  key: string
+  entry: TodoEntry
+  line: TodoLine
+}
+
+export type TodoProjectGroup = {
+  key: string
+  projectPath: string | null
+  entries: TodoEntry[]
+  items: TodoProjectItem[]
+  mine: number
+  agents: number
+  conversationCount: number
+  updatedAt: number
+  addedAt: number
+  stale: boolean
+}
+
+export type BatchCompleteResult = {
+  succeeded: TodoTarget[]
+  failed: TodoTarget[]
+}
+
+export function todoKey(conversationId: string, groupId: string, itemId: string): string {
+  return `${conversationId}\0${groupId}\0${itemId}`
+}
 
 // What is left to do across conversations and task chats. A conversation that is part of another
 // (a helper, a group chat's member, a squad's member) or a routine's run is not listed on its own;
@@ -41,7 +79,8 @@ export function overviewTodos(
   for (const [conversationId, groups] of Object.entries(todos)) {
     const conversation = conversations[conversationId]
     if (!conversation || isHelper(conversation) || conversation.discussionId || conversation.squadRunId || conversation.parentConversationId || conversation.routineId) continue
-    const shown = groups.flatMap((group) => group.items.filter((item) => !item.done || kept.has(item.id))
+    const shown = groups.flatMap((group) => group.items
+      .filter((item) => !item.done || kept.has(item.id) || kept.has(todoKey(conversationId, group.id, item.id)))
       .map((item) => ({ groupId: group.id, group: group.title, note: group.note, item })))
     const open = shown.filter((line) => !line.item.done).length
     if (shown.length === 0) continue
@@ -51,7 +90,8 @@ export function overviewTodos(
     }
     const lines = [...shown.filter((line) => line.item.owner === 'user'), ...shown.filter((line) => line.item.owner === 'agent')]
     const task = conversation.taskId ? tasks[conversation.taskId] : undefined
-    const live = groups.filter((group) => group.items.some((item) => !item.done || kept.has(item.id)))
+    const projectPath = task?.repos[0]?.path ?? conversationProject(conversation) ?? null
+    const live = groups.filter((group) => group.items.some((item) => !item.done || kept.has(item.id) || kept.has(todoKey(conversationId, group.id, item.id))))
     const updatedAt = Math.max(...live.map((group) => group.updatedAt))
     const addedAt = Math.max(...live.flatMap((group) => group.items.map((item) => item.createdAt)))
     entries.push({
@@ -59,6 +99,7 @@ export function overviewTodos(
       taskId: task?.id ?? null,
       title: task?.title ?? conversation.title,
       agent: conversation.agent,
+      projectPath,
       lines,
       mine: lines.filter((line) => line.item.owner === 'user' && !line.item.done).length,
       agents: lines.filter((line) => line.item.owner === 'agent' && !line.item.done).length,
@@ -75,5 +116,124 @@ export function overviewTodos(
     mine: entries.reduce((sum, entry) => sum + entry.mine, 0),
     agents: entries.reduce((sum, entry) => sum + entry.agents, 0),
     archived
+  }
+}
+
+export function filterOverviewTodos(entries: readonly TodoEntry[], owner: TodoOwnerFilter): TodoEntry[] {
+  if (owner === 'all') return [...entries]
+  return entries.flatMap((entry) => {
+    const lines = entry.lines.filter((line) => line.item.owner === owner)
+    if (lines.length === 0) return []
+    return [{
+      ...entry,
+      lines,
+      mine: lines.filter((line) => line.item.owner === 'user' && !line.item.done).length,
+      agents: lines.filter((line) => line.item.owner === 'agent' && !line.item.done).length
+    }]
+  })
+}
+
+// Group conversations belonging to the same project into one card while preserving every item and
+// its source conversation so similar items stay individually actionable.
+export function groupTodosByProject(entries: readonly TodoEntry[]): TodoProjectGroup[] {
+  const buckets = new Map<string, { projectPath: string | null; entries: TodoEntry[] }>()
+  for (const entry of entries) {
+    const normalized = entry.projectPath ? projectColorKey(entry.projectPath) : ''
+    const projectPath = normalized ? entry.projectPath : null
+    const bucket = buckets.get(normalized) ?? { projectPath, entries: [] }
+    bucket.entries.push(entry)
+    buckets.set(normalized, bucket)
+  }
+  const groups: TodoProjectGroup[] = []
+  for (const [key, bucket] of buckets) {
+    const allItems = bucket.entries.flatMap((entry) =>
+      entry.lines.map((line) => ({
+        key: todoKey(entry.conversationId, line.groupId, line.item.id),
+        entry,
+        line
+      }))
+    )
+    const items = [
+      ...allItems.filter((item) => item.line.item.owner === 'user'),
+      ...allItems.filter((item) => item.line.item.owner === 'agent')
+    ]
+    groups.push({
+      key,
+      projectPath: bucket.projectPath,
+      entries: bucket.entries,
+      items,
+      mine: bucket.entries.reduce((sum, entry) => sum + entry.mine, 0),
+      agents: bucket.entries.reduce((sum, entry) => sum + entry.agents, 0),
+      conversationCount: bucket.entries.length,
+      updatedAt: Math.max(...bucket.entries.map((entry) => entry.updatedAt)),
+      addedAt: Math.max(...bucket.entries.map((entry) => entry.addedAt)),
+      stale: bucket.entries.every((entry) => entry.stale)
+    })
+  }
+  const forUser = (group: TodoProjectGroup) => group.items.some((item) => item.line.item.owner === 'user')
+  groups.sort((a, b) =>
+    Number(forUser(b)) - Number(forUser(a))
+    || Number(b.projectPath !== null) - Number(a.projectPath !== null)
+    || b.addedAt - a.addedAt
+  )
+  return groups
+}
+
+export function selectableTodoTargets(entries: readonly TodoEntry[]): TodoTarget[] {
+  return entries.flatMap((entry) => entry.lines
+    .filter((line) => !line.item.done)
+    .map((line) => ({
+      key: todoKey(entry.conversationId, line.groupId, line.item.id),
+      conversationId: entry.conversationId,
+      groupId: line.groupId,
+      itemId: line.item.id
+    })))
+}
+
+export function pruneTodoSelection(selected: ReadonlySet<string>, targets: readonly TodoTarget[]): Set<string> {
+  if (selected.size === 0) return new Set()
+  const allowed = new Set(targets.map((target) => target.key))
+  const next = new Set<string>()
+  for (const key of selected) {
+    if (allowed.has(key)) next.add(key)
+  }
+  return next
+}
+
+export function selectedConversationCount(selected: ReadonlySet<string>, targets: readonly TodoTarget[]): number {
+  if (selected.size === 0) return 0
+  const conversations = new Set<string>()
+  for (const target of targets) {
+    if (selected.has(target.key)) conversations.add(target.conversationId)
+  }
+  return conversations.size
+}
+
+// Run updates sequentially within each conversation so core writes and client snapshots stay in
+// strict order, while allowing independent conversations to finish in parallel.
+export async function completeOverviewTodos(
+  targets: readonly TodoTarget[],
+  check: (target: TodoTarget) => Promise<readonly TodoGroup[] | null>,
+  onConversationUpdated: (conversationId: string, groups: readonly TodoGroup[]) => void
+): Promise<BatchCompleteResult> {
+  const byConversation = new Map<string, TodoTarget[]>()
+  for (const target of targets) {
+    const list = byConversation.get(target.conversationId) ?? []
+    list.push(target)
+    byConversation.set(target.conversationId, list)
+  }
+  const succeededKeys = new Set<string>()
+  await Promise.all([...byConversation.values()].map(async (list) => {
+    for (const target of list) {
+      const groups = await check(target)
+      if (groups) {
+        onConversationUpdated(target.conversationId, groups)
+        succeededKeys.add(target.key)
+      }
+    }
+  }))
+  return {
+    succeeded: targets.filter((target) => succeededKeys.has(target.key)),
+    failed: targets.filter((target) => !succeededKeys.has(target.key))
   }
 }

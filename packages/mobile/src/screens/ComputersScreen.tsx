@@ -6,6 +6,7 @@ import { Button, EmptyState, IconButton, Screen } from '../components/ui'
 import { t } from '../i18n'
 import { push, reset } from '../navigation'
 import { useSession } from '../session'
+import { sshAvailable } from '../ssh'
 
 // Shown while no computer is picked: pairing the first one, or picking one of those paired. A
 // computer picked opens the home screen in its place, so nothing is left under it.
@@ -23,7 +24,7 @@ export function ComputersScreen() {
           action={(
             <View style={styles.actions}>
               <Button label={t('scanToPair')} kind="primary" icon={QrCode} onPress={() => push({ name: 'pair' })} style={styles.cta} />
-              <Button label={t('addViaSsh')} icon={Terminal} onPress={() => push({ name: 'sshPair' })} style={styles.cta} />
+              {sshAvailable ? <Button label={t('addViaSsh')} icon={Terminal} onPress={() => push({ name: 'sshPair' })} style={styles.cta} /> : null}
             </View>
           )}
         />

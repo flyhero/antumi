@@ -9,7 +9,6 @@ import { locale, t } from '../i18n'
 import { pop } from '../navigation'
 import { useSession } from '../session'
 import { deleteSshKey, generateSshKey, importSshKey, listSshKeys, type SshKeyInfo } from '../ssh'
-import { computerLabel } from '../storage'
 import { radius, space, type, useTheme } from '../theme'
 
 export function SshKeysScreen() {
@@ -45,7 +44,15 @@ export function SshKeysScreen() {
       if (result.canceled) return
       const asset = result.assets[0]
       if (!asset) return
-      const content = await new File(asset.uri).text()
+      const file = new File(asset.uri)
+      let content: string
+      try {
+        content = await file.text()
+      } finally {
+        // The picker leaves a plain-text copy of the private key in the cache; it goes as soon as
+        // it has been read, whether reading worked or not.
+        try { file.delete() } catch { /* The cache may have evicted it already. */ }
+      }
       setPending({ content, name: asset.name })
       setPassphrase('')
     } catch (error) {
@@ -78,7 +85,7 @@ export function SshKeysScreen() {
     const used = computers.filter((computer) =>
       (computer.ssh?.endpoint.auth.kind === 'key' && computer.ssh.endpoint.auth.keyId === key.id) ||
       (computer.ssh?.jump?.auth.kind === 'key' && computer.ssh.jump.auth.keyId === key.id)
-    ).map(computerLabel)
+    ).map((computer) => computer.name)
     const inUse = used.length > 0 ? `\n\n${t('sshKeyInUse', { names: used.join(locale === 'zh' ? '、' : ', ') })}` : ''
     Alert.alert(t('sshDelete'), `${t('sshDeleteConfirm', { name: key.fingerprint })}${inUse}`, [
       { text: t('sshCancel'), style: 'cancel' },
@@ -128,7 +135,7 @@ export function SshKeysScreen() {
         ))}
       </ListGroup>
       <Muted>{t('sshRestrictHint')}</Muted>
-      <Muted>{'restrict,port-forwarding,permitopen="127.0.0.1:7820" ssh-ed25519 AAAA… antumi-phone'}</Muted>
+      <Muted>{'command="~/.antumi/bin/antumi-phone",restrict,port-forwarding,permitopen="127.0.0.1:7820" ssh-ed25519 AAAA… antumi-phone'}</Muted>
     </Screen>
   )
 }

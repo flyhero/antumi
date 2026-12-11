@@ -16,8 +16,6 @@ export const Computer = z.object({
   // The computer's public key, base64url: who it is.
   key: z.string(),
   name: z.string(),
-  // What the phone calls it, when the computer's own name is not what the user wants to see.
-  customName: z.string().optional(),
   port: z.number().int(),
   hosts: z.array(z.string()),
   // Full ws:// URLs through the computer's bridge; none saved before there were bridges.
@@ -41,14 +39,9 @@ export const Computer = z.object({
 export type Computer = z.infer<typeof Computer>
 export type ProjectFilterTab = keyof NonNullable<Computer['projectFilters']>
 
-export const computerLabel = (computer: Pick<Computer, 'name' | 'customName'>): string =>
-  computer.customName?.trim() || computer.name
-
 const Settings = z.object({
   lock: z.boolean().catch(false),
   backgroundConnection: z.boolean().catch(false),
-  // After a reconnect, fetch the latest page of the chats the phone kept, not only the open one.
-  refreshChatsOnReconnect: z.boolean().optional().catch(true),
   conversationAlerts: z.boolean().catch(false),
   // Missing means the default; one this version does not know (from a newer one) reads as missing.
   palette: z.enum(PALETTE_NAMES).optional().catch(undefined),
@@ -121,7 +114,7 @@ const Cache = z.object({
 })
 export type CachedChats = { conversations: Conversation[]; chats: Record<string, ChatItem[]> }
 
-export const CACHED_CHATS = 5
+const CACHED_CHATS = 5
 const CACHED_ITEMS = 100
 
 function cacheFile(computerKey: string): File {

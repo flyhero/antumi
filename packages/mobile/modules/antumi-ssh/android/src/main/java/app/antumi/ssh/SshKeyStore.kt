@@ -3,13 +3,13 @@ package app.antumi.ssh
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.KeyPair
-import java.security.KeyPairGenerator
+import java.security.SecureRandom
 import java.security.Security
 import java.util.UUID
+import org.bouncycastle.crypto.generators.Ed25519KeyPairGenerator
+import org.bouncycastle.crypto.params.Ed25519KeyGenerationParameters
 import org.bouncycastle.crypto.util.OpenSSHPrivateKeyUtil
 import org.bouncycastle.crypto.util.OpenSSHPublicKeyUtil
-import org.bouncycastle.crypto.util.PrivateKeyFactory
-import org.bouncycastle.crypto.util.PublicKeyFactory
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import org.bouncycastle.util.encoders.Base64
 
@@ -35,11 +35,14 @@ class SshKeyStore(private val box: SecretBox, private val store: TextStore) {
 
     @Synchronized
     fun generate(): SshKeyInfo {
-        val generator = KeyPairGenerator.getInstance("Ed25519", "BC")
+        // The lightweight API, not JCA's "BC": Android ships its own cut-down provider under that
+        // name, which has no Ed25519, and the full one would never be picked.
+        val generator = Ed25519KeyPairGenerator()
+        generator.init(Ed25519KeyGenerationParameters(SecureRandom()))
         val pair = generator.generateKeyPair()
-        val blob = OpenSSHPublicKeyUtil.encodePublicKey(PublicKeyFactory.createKey(pair.public.encoded))
+        val blob = OpenSSHPublicKeyUtil.encodePublicKey(pair.public)
         // JSch writes Ed25519 private keys in this format and reads it back, unlike PKCS#8.
-        val privateBlob = OpenSSHPrivateKeyUtil.encodePrivateKey(PrivateKeyFactory.createKey(pair.private.encoded))
+        val privateBlob = OpenSSHPrivateKeyUtil.encodePrivateKey(pair.private)
         return add(pem("OPENSSH PRIVATE KEY", privateBlob), null, "ssh-ed25519", blob)
     }
 

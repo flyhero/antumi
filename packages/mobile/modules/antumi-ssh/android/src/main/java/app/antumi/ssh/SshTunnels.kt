@@ -1,15 +1,20 @@
 package app.antumi.ssh
 
+import com.jcraft.jsch.ChannelDirectTCPIP
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
+import com.jcraft.jsch.SocketFactory
 import com.jcraft.jsch.UserInfo
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.io.ByteArrayOutputStream
+import java.net.SocketAddress
 import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -34,20 +39,19 @@ class SshTunnels(
         val remotePort = (config["remotePort"] as? Number)?.toInt()
             ?: throw SshFailure("internal", "ERR_SSH_CONFIG", "The gateway port is missing")
         var jumpSession: Session? = null
+        var jumpChannel: ChannelDirectTCPIP? = null
         try {
-            var connectHost = target.host
-            var connectPort = target.port
-            if (jump != null) {
+            val session = if (jump != null) {
                 val jumpConnection = connectSession(JSch(), jump, jump.host, jump.port)
                 jumpSession = jumpConnection
-                connectPort = try {
-                    jumpConnection.setPortForwardingL("127.0.0.1", 0, target.host, target.port)
-                } catch (error: JSchException) {
-                    throw SshFailure("forwarding", "ERR_SSH_FORWARDING", "The jump host did not allow port forwarding")
-                }
-                connectHost = "127.0.0.1"
+                val channel = directChannel(jumpConnection, target)
+                jumpChannel = channel
+                // The second session runs over the jump host's direct-tcpip channel, so no port is
+                // opened on the phone that another app could borrow.
+                connectSession(JSch(), target, target.host, target.port, channelSocketFactory(channel))
+            } else {
+                connectSession(JSch(), target, target.host, target.port)
             }
-            val session = connectSession(JSch(), target, connectHost, connectPort)
             val localPort = try {
                 session.setPortForwardingL("127.0.0.1", 0, remoteHost, remotePort)
             } catch (error: JSchException) {
@@ -59,9 +63,44 @@ class SshTunnels(
             events(mapOf("id" to id, "state" to "open"))
             return mapOf("id" to id, "localPort" to localPort)
         } catch (error: Exception) {
+            jumpChannel?.let { runCatching { it.disconnect() } }
             jumpSession?.disconnect()
             throw error
         }
+    }
+
+    // A direct-tcpip channel on the jump host: the second session's socket is this channel, not a
+    // loopback port on the phone.
+    private fun directChannel(jump: Session, target: Endpoint): ChannelDirectTCPIP = try {
+        val channel = jump.openChannel("direct-tcpip") as ChannelDirectTCPIP
+        channel.setHost(target.host)
+        channel.setPort(target.port)
+        channel.setOrgIPAddress("127.0.0.1")
+        channel.setOrgPort(0)
+        channel.connect(CONNECT_TIMEOUT_MS)
+        channel
+    } catch (error: Exception) {
+        throw SshFailure("forwarding", "ERR_SSH_FORWARDING", "The jump host did not allow port forwarding")
+    }
+
+    private fun channelSocketFactory(channel: ChannelDirectTCPIP) = object : SocketFactory {
+        override fun createSocket(host: String, port: Int): Socket = ChannelSocket(channel)
+        override fun getInputStream(socket: Socket): InputStream = socket.getInputStream()
+        override fun getOutputStream(socket: Socket): OutputStream = socket.getOutputStream()
+    }
+
+    private class ChannelSocket(private val channel: ChannelDirectTCPIP) : Socket() {
+        override fun getInputStream(): InputStream = channel.inputStream
+        override fun getOutputStream(): OutputStream = channel.outputStream
+        override fun close() { runCatching { channel.disconnect() } }
+        override fun isConnected(): Boolean = channel.isConnected
+        override fun isClosed(): Boolean = !channel.isConnected
+        override fun setTcpNoDelay(on: Boolean) {}
+        override fun setSoTimeout(timeout: Int) {}
+        override fun connect(endpoint: SocketAddress?) {}
+        override fun connect(endpoint: SocketAddress?, timeout: Int) {}
+        override fun shutdownInput() {}
+        override fun shutdownOutput() {}
     }
 
     fun close(id: String) {
@@ -128,8 +167,9 @@ class SshTunnels(
         false
     }
 
-    private fun connectSession(jsch: JSch, endpoint: Endpoint, host: String, port: Int): Session {
+    private fun connectSession(jsch: JSch, endpoint: Endpoint, host: String, port: Int, socketFactory: SocketFactory? = null): Session {
         val session = jsch.getSession(endpoint.username, host, port)
+        if (socketFactory != null) session.setSocketFactory(socketFactory)
         val repository = Repository(endpoint.host, endpoint.port, hostKeys)
         session.setConfig("StrictHostKeyChecking", "yes")
         session.setConfig("server_host_key", HOST_KEY_ALGORITHMS)

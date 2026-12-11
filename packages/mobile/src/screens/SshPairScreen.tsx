@@ -24,6 +24,7 @@ function errorText(error: unknown): string {
       case 'ERR_BACKEND_START': return t('sshHelperStartFailed')
       case 'ERR_NO_NODE': return t('sshHelperNoNode')
       case 'ERR_GATEWAY': return t('sshHelperGateway')
+      case 'ERR_PHONE_ACCESS_OFF': return t('sshPhoneAccessOff')
       case 'ERR_PAIRING_TIMEOUT': return t('sshPairTimeout')
       case 'ERR_PAIRING_GONE': return t('sshPairGone')
       case 'ERR_PAIRING_LINK': return t('sshPairBadLink')

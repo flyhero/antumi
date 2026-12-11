@@ -81,13 +81,12 @@ vi.mock('./android-connection', () => ({
 }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 const sshNative = vi.hoisted(() => ({
-  openSshTunnel: vi.fn(), runSshHelper: vi.fn(), closeSshTunnel: vi.fn(async () => {}), listSshKeys: vi.fn(async () => []), sshError: vi.fn(() => null),
+  openSshTunnel: vi.fn(), runSshHelper: vi.fn(), closeSshTunnel: vi.fn(async () => {}), listSshKeys: vi.fn(async () => []), sshError: vi.fn((): unknown => null),
   saveSshPassword: vi.fn(async () => {}), forgetSshPassword: vi.fn(async () => {})
 }))
 vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
-  CACHED_CHATS: 5,
-  phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false, refreshChatsOnReconnect: true })),
+  phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {})
 }))
@@ -1125,63 +1124,50 @@ it('starts the backend when an SSH reconnect finds no gateway', async () => {
   expect(session.useSession.getState().status).toBe('offline')
 })
 
-it('syncs imported sessions when refreshing on an operate link', async () => {
+it('does not start an SSH backend the helper reports as running', async () => {
   await session.boot()
-  session.useSession.setState({ computers: [computer] })
-  const phone = link()
-  const operating = { ...phone.connection, welcome: { ...phone.connection.welcome, access: 'operate' as const } }
-  transport.mockResolvedValueOnce(operating)
-  phone.call.mockImplementation(async (method) => {
-    if (method === 'sessionImports.list') return { sessions: [{ agent: 'claude', sessionId: 's1', status: 'updated', conversationId: 'c1' }] }
-    if (method === 'sessionImports.import') return { conversations: [] }
-    return []
+  const server = {
+    ...computer,
+    ssh: {
+      enabled: true, mode: 'ssh' as const, gatewayPort: 7820,
+      endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'key' as const, keyId: 'k1' } }
+    }
+  }
+  session.useSession.setState({ computers: [server] })
+  sshNative.openSshTunnel.mockResolvedValue({ id: 't1', localPort: 4599 })
+  sshNative.runSshHelper.mockResolvedValue({ stdout: '{"event":"status","running":true}\n', stderr: '', code: 0 })
+  transport.mockRejectedValue(new Error('gateway not listening'))
+
+  await session.connect(server.key)
+
+  expect(sshNative.runSshHelper).not.toHaveBeenCalledWith('t1', 'start', undefined, 90_000)
+})
+
+it('stops retrying after a host key changed', async () => {
+  await session.boot()
+  const server = {
+    ...computer,
+    ssh: {
+      enabled: true, mode: 'ssh' as const, gatewayPort: 7820,
+      endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'key' as const, keyId: 'k1' } }
+    }
+  }
+  session.useSession.setState({ computers: [server] })
+  sshNative.openSshTunnel.mockRejectedValue(new Error('host key changed'))
+  sshNative.sshError.mockReturnValue({
+    layer: 'host-key', code: 'ERR_HOST_KEY_CHANGED',
+    hostKey: { host: 'srv', port: 22, algorithm: 'ssh-ed25519', fingerprint: 'SHA256:new', oldFingerprint: 'SHA256:old' }
   })
-
-  await session.connect(computer.key)
-
-  expect(phone.call).toHaveBeenCalledWith('sessionImports.import', { sessions: [{ agent: 'claude', sessionId: 's1' }] })
+  try {
+    await session.connect(server.key)
+    expect(session.useSession.getState().status).toBe('offline')
+    await new Promise((resolve) => setTimeout(resolve, 1_300))
+    expect(sshNative.openSshTunnel).toHaveBeenCalledTimes(1)
+  } finally {
+    sshNative.sshError.mockReturnValue(null)
+  }
 })
 
-it('refreshes the chats it kept when reconnecting with the setting on', async () => {
-  await session.boot()
-  session.useSession.setState({ computers: [computer] })
-  const phone = link()
-  transport.mockResolvedValueOnce(phone.connection)
-  await session.connect(computer.key)
-  session.useSession.setState((state) => ({ chats: { ...state.chats, kept: { items: [], before: null, truncated: false } } }))
-
-  await session.refresh()
-
-  expect(phone.call).toHaveBeenCalledWith('conversations.watchChat', expect.objectContaining({ id: 'kept' }))
-})
-
-it('leaves the kept chats alone when refreshing on reconnect is off', async () => {
-  await session.boot()
-  session.useSession.setState({ computers: [computer] })
-  const phone = link()
-  transport.mockResolvedValueOnce(phone.connection)
-  await session.connect(computer.key)
-  session.useSession.setState((state) => ({
-    settings: { ...state.settings, refreshChatsOnReconnect: false },
-    chats: { ...state.chats, kept: { items: [], before: null, truncated: false } }
-  }))
-  phone.call.mockClear()
-
-  await session.refresh()
-
-  expect(phone.call).not.toHaveBeenCalledWith('conversations.watchChat', expect.anything())
-})
-
-it('renames a computer only on this phone', async () => {
-  await session.boot()
-  session.useSession.setState({ computers: [computer] })
-
-  await session.renameComputer(computer.key, '  Studio  ')
-
-  expect(session.useSession.getState().computers.find((each) => each.key === computer.key))
-    .toMatchObject({ name: 'Computer', customName: 'Studio' })
-  expect(saveComputers).toHaveBeenLastCalledWith([expect.objectContaining({ key: computer.key, customName: 'Studio' })])
-})
 
 describe('phone link ownership', () => {
   describe('offline notice timing', () => {

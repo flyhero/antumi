@@ -156,6 +156,11 @@ async function runningPhone() {
   const ep = await start()
   const client = await rpc(ep)
   const initial = await client.call('mobile.status', {})
+  // Phone access is the user's switch on the computer; a phone must not turn it on.
+  if (!initial.enabled) {
+    client.close()
+    fail('ERR_PHONE_ACCESS_OFF', 'Phone access is off on the computer. Turn it on there first.')
+  }
   if (initial.state !== 'running') await client.call('mobile.setEnabled', { enabled: true })
   const until = Date.now() + 30_000
   do {

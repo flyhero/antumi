@@ -63,7 +63,7 @@ import { quotaProviders } from './quota-text'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from './appearance-choice'
 import { applyLook } from './theme'
-import { CACHED_CHATS, computerLabel, dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ProjectFilterTab, type Settings } from './storage'
+import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ProjectFilterTab, type Settings } from './storage'
 import { todosShown } from './conversation-todos'
 import { closeSshTunnel, forgetSshPassword, listSshKeys, openSshTunnel, runSshHelper, saveSshPassword, sshAvailable, sshError, type SshTunnelInfo } from './ssh'
 import type { SshConfig, SshEndpoint } from './ssh-config'
@@ -199,7 +199,7 @@ async function configureComputerPush(computer: Computer): Promise<void> {
   if (!computerNotices.pushAvailable) return
   const preference = offlinePushPreferences(computer)
   await computerNotices.configurePush(offlinePairing(computer), preference.enabled, preference.recovery,
-    preference.revision, computerLabel(computer), computer.lastOnlineAt ?? 0)
+    preference.revision, computer.name, computer.lastOnlineAt ?? 0)
 }
 
 async function syncOfflinePush(link: MobileConnection, computer: Computer): Promise<void> {
@@ -707,10 +707,6 @@ export function startBackgroundConnection(): void {
   void backgroundService.start(owner).then((requested) => { if (!requested) fail() }, fail)
 }
 
-export async function setRefreshChatsOnReconnect(enabled: boolean): Promise<void> {
-  await updateSettings({ refreshChatsOnReconnect: enabled }).catch(() => say(t('settingsSaveFailed')))
-}
-
 export async function setBackgroundConnection(enabled: boolean): Promise<void> {
   const saved = updateSettings({ backgroundConnection: enabled })
   if (enabled) startBackgroundConnection()
@@ -897,6 +893,7 @@ function sshNotice(error: unknown): string | null {
       case 'ERR_BACKEND_START': return t('sshHelperStartFailed')
       case 'ERR_NO_NODE': return t('sshHelperNoNode')
       case 'ERR_GATEWAY': return t('sshHelperGateway')
+      case 'ERR_PHONE_ACCESS_OFF': return t('sshPhoneAccessOff')
       case 'ERR_PAIRING_TIMEOUT': return t('sshPairTimeout')
       case 'ERR_PAIRING_GONE': return t('sshPairGone')
       case 'ERR_PAIRING_LINK': return t('sshPairBadLink')
@@ -910,7 +907,7 @@ function sshNotice(error: unknown): string | null {
   const host = failure.hostKey ? `${failure.hostKey.host}:${failure.hostKey.port}` : ''
   switch (failure.layer) {
     case 'host-key':
-      return failure.code === 'ERR_HOST_KEY_CHANGED' ? t('sshHostKeyChanged', { host }) : t('sshHostKeyUnknown', { host })
+      return failure.code === 'ERR_HOST_KEY_CHANGED' ? t('sshHostKeyChangedNotice', { host }) : t('sshHostKeyUnknownNotice', { host })
     case 'connect': return t('sshErrorConnect')
     case 'auth': return t('sshErrorAuth')
     case 'forwarding': return t('sshErrorForwarding')
@@ -974,7 +971,12 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
       closeTunnel: (opened) => { void closeSshTunnel(opened.id).catch(() => {}) },
       // The tunnel survives a reboot of the server; the backend does not. Starting it once the
       // gateway is down turns the next retry into a connection rather than another wait.
-      startBackend: async (opened) => { await runSshHelper(opened.id, 'start', undefined, 90_000) }
+      startBackend: async (opened) => {
+        const status = await runSshHelper(opened.id, 'status', undefined, 90_000)
+        // Only a backend that is not running is started: one the user stopped stays stopped.
+        if (helperEvents(status.stdout).some((event) => event.event === 'status' && event.running === true)) return
+        await runSshHelper(opened.id, 'start', undefined, 90_000)
+      }
     })
     if (generation !== owner) {
       result.link.close()
@@ -996,8 +998,9 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
     if (ssh) say(ssh)
     useSession.setState({ status: 'offline' })
     markUnreachable()
-    // A refused login will not fix itself; the user changes the settings, which reconnects.
-    if (failure?.layer !== 'auth') retryLater(computerKey)
+    // A refused login, or a host key the user has to confirm, will not fix itself; changing the
+    // SSH settings reconnects.
+    if (failure?.layer !== 'auth' && failure?.layer !== 'host-key') retryLater(computerKey)
   }
 }
 
@@ -1220,19 +1223,6 @@ export async function pushTurnedOff(): Promise<void> {
   await stopPush(connection)
 }
 
-// A session imported from a terminal is read from its transcript file. The computer's own sync
-// re-imports it; so does this, for sessions already imported, before the list is read.
-async function syncImportedSessions(link: MobileConnection): Promise<void> {
-  try {
-    const listed = await link.call('sessionImports.list', {})
-    const updated = (listed?.sessions ?? [])
-      .filter((session) => session.status === 'updated' && session.conversationId)
-      .slice(0, 20)
-    if (updated.length === 0) return
-    await link.call('sessionImports.import', { sessions: updated.map(({ agent, sessionId }) => ({ agent, sessionId })) })
-  } catch {}
-}
-
 // Everything again, from scratch: the list, the tasks, and each chat being looked at.
 // What an open chat's conversation is now, where the list no longer carries it. One that cannot be
 // read keeps the copy the page already shows.
@@ -1248,10 +1238,6 @@ export async function refresh(): Promise<void> {
   if (!link) return
   const id = ++refreshId
   useSession.setState({ listsReady: false })
-  if ((useSession.getState().settings.refreshChatsOnReconnect ?? true) && link.welcome.access === 'operate') {
-    await syncImportedSessions(link)
-    if (connection !== link || id !== refreshId) return
-  }
   const merge = conversationUpdates.snapshot()
   try {
     const hasDefaultMode = link.welcome.features.includes('default-permission-mode')
@@ -1292,17 +1278,7 @@ export async function refresh(): Promise<void> {
     const byId = mergeTasks(tasks)
     useSession.setState({ tasks: byId, listsReady: true })
     for (const task of Object.values(byId)) showTaskNotices(task)
-    // The open chat always catches up. The chats kept for a quick open do too when the user wants
-    // the content they read offline to be current, newest first so a long list stays bounded.
-    const targets = new Set(watched.keys())
-    if (useSession.getState().settings.refreshChatsOnReconnect ?? true) {
-      for (const id of opened.slice(-CACHED_CHATS)) targets.add(id)
-      for (const id of Object.keys(useSession.getState().chats)) {
-        if (targets.size >= CACHED_CHATS) break
-        targets.add(id)
-      }
-    }
-    await Promise.all([...targets].map((id) => loadChat(id).catch(() => {})))
+    await Promise.all([...watched.keys()].map((id) => loadChat(id)))
     saveCacheSoon()
   } catch (error) {
     if (connection === link) say(failure(error))
@@ -2281,15 +2257,6 @@ async function unregisterPush(link: MobileConnection): Promise<void> {
   } finally {
     cancelDeadline()
   }
-}
-
-// A label only this phone uses: the computer keeps calling itself whatever it does.
-export async function renameComputer(computerKey: string, name: string): Promise<void> {
-  const label = name.trim()
-  if (!label) return
-  await updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, customName: label } : each))
-  const computer = useSession.getState().computers.find((each) => each.key === computerKey)
-  if (computer) void configureComputerPush(computer).catch(() => {})
 }
 
 export async function forget(computerKey: string): Promise<void> {

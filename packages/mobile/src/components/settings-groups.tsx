@@ -9,7 +9,7 @@ import { push, reset, useNavigation } from '../navigation'
 import { APPEARANCES, PALETTE_NAMES, appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from '../appearance-choice'
 import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setAppearance, setBackgroundConnection, setConversationAlerts, setLock, setPalette, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
 import { quotaNotices, openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
-import { computerLabel, type Computer } from '../storage'
+import type { Computer } from '../storage'
 import { sshAvailable } from '../ssh'
 import { sshSummary } from '../ssh-config'
 import { PALETTES, radius, type, useTheme } from '../theme'
@@ -204,7 +204,7 @@ export function ThisComputerGroup({ computer }: { computer: Computer }) {
   const theme = useTheme()
   const status = useSession((s) => s.status)
   const unpair = () => {
-    Alert.alert(t('forget'), t('forgetConfirm', { name: computerLabel(computer) }), [
+    Alert.alert(t('forget'), t('forgetConfirm', { name: computer.name }), [
       { text: t('back'), style: 'cancel' },
       { text: t('forget'), style: 'destructive', onPress: () => {
         const route = useNavigation.getState().stack.at(-1)
@@ -216,7 +216,7 @@ export function ThisComputerGroup({ computer }: { computer: Computer }) {
   }
   return (
     <ListGroup title={t('thisComputer')}>
-      <ListRow icon={Laptop} title={computerLabel(computer)} subtitle={computer.hosts.join(' · ')} chevron={false} />
+      <ListRow icon={Laptop} title={computer.name} subtitle={computer.hosts.join(' · ')} chevron={false} />
       <ListRow icon={Shield} title={t('access')} chevron={false}
         trailing={<Text style={[type.rowSub, { color: theme.textMuted }]}>{computer.access === 'operate' ? t('accessOperate') : t('accessView')}</Text>} />
       {sshAvailable ? (

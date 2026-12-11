@@ -3999,6 +3999,21 @@ describe('ConversationService', () => {
     } finally { catalog.mockRestore() }
   })
 
+  it('lists Codex models again for another active account', async () => {
+    const listed = (id: string) => ({ models: [{ id, label: id, description: null, efforts: [], isDefault: true, serviceTiers: [] }] })
+    let active = 'default'
+    service.setAccounts({ launch: async () => null, activeOf: () => active, exists: () => true })
+    const catalog = vi.fn().mockResolvedValueOnce(listed('first')).mockResolvedValueOnce(listed('second'))
+    codex.catalog = catalog
+    try {
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('first')
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('first')
+      active = 'work'
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('second')
+      expect(catalog).toHaveBeenCalledTimes(2)
+    } finally { delete codex.catalog }
+  })
+
   it('re-probes the whole OpenCode catalog when local config files change at runtime or after a restart', async () => {
     const model = (id: string) => ({ id, label: id, description: null, efforts: [], isDefault: false })
     const envKeys = ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG'] as const

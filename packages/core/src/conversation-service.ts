@@ -168,6 +168,8 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
 type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void>; cancel?: Rejection }
 type CatalogCacheEntry = {
+  // The active account it was listed for, where an agent's speed tiers depend on it.
+  account?: string
   promise: Promise<ChatCatalog | null>
   // Timestamp (ms) of the probe or stage start that produced this catalog, compared against config mtime.
   observedAt: number
@@ -3046,13 +3048,14 @@ export class ConversationService {
   }
 
   private resolveNativeCatalog(agent: AgentKind, adapter: AgentAdapter, configModifiedAt: number | null, refresh: boolean): Promise<ChatCatalog | null> {
+    const account = agentDescriptor(agent).capabilities.serviceTiers ? this.accounts?.activeOf(agent) : undefined
     if (refresh) {
       // Re-invalidate after awaiting stat so an interleaved non-refresh probe cannot hijack an explicit refresh.
       this.invalidateCli(agent)
     } else {
       const known = this.catalogs.get(agent)
       if (known) {
-        if (configModifiedAt === null || configModifiedAt < known.observedAt) return known.promise
+        if (known.account === account && (configModifiedAt === null || configModifiedAt < known.observedAt)) return known.promise
         this.invalidateCli(agent)
       }
     }
@@ -3066,6 +3069,7 @@ export class ConversationService {
     }
     const probedAt = Date.now()
     const entry: CatalogCacheEntry = {
+      account,
       promise: Promise.resolve(null),
       // Advance past configModifiedAt on probes so same-ms edits or ahead-of-clock mtimes reuse the probe instead of looping.
       observedAt: found ? found.startedAt : configModifiedAt !== null ? Math.max(probedAt, configModifiedAt + 1) : probedAt
@@ -3215,8 +3219,10 @@ export class ConversationService {
     if (configModifiedAt !== null && configModifiedAt >= stage.startedAt) return null
     const conversation = this.store.get(stage.conversationId)
     const catalog = conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
-    // Listed before Codex advertised speed tiers: ask again so its tiers show.
-    if (agentDescriptor(agent).capabilities.serviceTiers && !catalog?.models.some((model) => model.serviceTiers)) return null
+    // Speed tiers are the account's: another account's chat, or one listed before Codex advertised
+    // them, is asked again.
+    if (agentDescriptor(agent).capabilities.serviceTiers &&
+      ((stage.account ?? undefined) !== this.accounts?.activeOf(agent) || !catalog?.models.some((model) => model.serviceTiers))) return null
     return catalog ? { catalog, startedAt: stage.startedAt } : null
   }
 
@@ -3249,10 +3255,12 @@ export class ConversationService {
     this.noteEfforts(agent, catalog.models)
     const active = this.store.activeStage(conversationId)
     if (!active || active.route || Boolean(active.isolatedHistory) !== Boolean(this.isolatedHistory[agent]) || agentDescriptor(agent).partialStageCatalog) return
+    const account = agentDescriptor(agent).capabilities.serviceTiers ? this.accounts?.activeOf(agent) : undefined
+    if (account !== undefined && active.account !== account) return
     const existing = this.catalogs.get(agent)
     // Do not let an older running stage overwrite a fresher probe or newer stage's catalog.
     if (existing && existing.observedAt > active.startedAt) return
-    this.catalogs.set(agent, { promise: Promise.resolve(catalog), observedAt: active.startedAt })
+    this.catalogs.set(agent, { promise: Promise.resolve(catalog), observedAt: active.startedAt, account })
   }
 
   // Lists read a small saved summary instead of replaying every conversation's chat log.

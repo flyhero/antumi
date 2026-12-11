@@ -10,6 +10,7 @@ import { bars, radius, space, type, useTheme } from '../theme'
 import { ComputerSheet, linkColor } from './computers'
 import { LinkBanner, ScrollBody, tap } from './ui'
 import { NEEDS_YOU_HEIGHT } from './waiting'
+import { Ticking } from './ticking'
 
 // A tab of the home screen: the computer button and actions in the bar, the page title under it.
 
@@ -20,6 +21,11 @@ export function useTabShown(tab: HomeTab): boolean {
   const picked = useHomeTabs((s) => s.tab === tab)
   const locked = useSession((s) => s.locked)
   return focused && picked && !locked
+}
+
+// A tab's timers and rings move only while it is shown.
+export function TabTicking({ tab, children }: { tab: HomeTab; children: ReactNode }) {
+  return <Ticking.Provider value={useTabShown(tab)}>{children}</Ticking.Provider>
 }
 
 // The current computer and how its link stands; tapped, the sheet to switch computers.

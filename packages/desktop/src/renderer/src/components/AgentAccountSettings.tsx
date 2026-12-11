@@ -1,11 +1,12 @@
 import { getLocale, t } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, DEFAULT_ACCOUNT, accountUsage, accountsSupported, activeAccount, agentDescriptor, isAgentKind, type AccountCredits, type AccountKey, type AgentAccount, type AgentKind, type WorkbuddyPlugin } from '@antumi/protocol'
-import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInSupported, setSettingsOpen, showTerminal, signInAccount, useAccountCreditsSupported, useAccountKeysSupported, useCore } from '../core-store'
+import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInSupported, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountKeysSupported, useCore } from '../core-store'
 import { accountName, accountsOf } from '../agent-accounts'
 import { filesHere } from '../desktop-bridge'
 import { agentLabel } from '../labels'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
+import { AccountCheckinRow } from './AccountCheckin'
 import { accountDetail } from './AccountPicker'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { FIRST_LOOK_MS, SEARCH_MS, START as POLL_START, WATCH_MS, afterLook, type PollState } from './sign-in-link-poll'
@@ -127,11 +128,12 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
   const [givingCredits, setGivingCredits] = useState(false)
   const [browsing, setBrowsing] = useState(false)
   const browserSupported = useAccountBrowserSignInSupported()
-  // Whether this agent reads credits with a token the user gives, and whether its site has a check-in.
   const credits = agentDescriptor(account.agent).accountCredits
   const creditsSupported = useAccountCreditsSupported()
+  const checkinSupported = useAccountCheckinStatusSupported()
   const takesCredits = Boolean(credits) && creditsSupported && Boolean(account.edition)
   const hasCheckin = takesCredits && (credits?.checkinEditions ?? []).includes(account.edition ?? '')
+  const showsCheckin = hasCheckin && checkinSupported
   const [busy, setBusy] = useState(false)
   const own = account.id === DEFAULT_ACCOUNT
   const keyed = Boolean(account.edition)
@@ -182,8 +184,10 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
           </ContextMenu>}
         </div>
       </div>
-      <UsageSummary account={account} />
-      {takesCredits && !account.credits && account.signedIn && <span className="settings-quota-note">{t('AgentAccounts.creditsNone')}</span>}
+      {takesCredits && !account.credits
+        ? (account.signedIn || showsCheckin) && <span className="settings-quota-note">{t(showsCheckin ? 'AgentAccounts.creditsNoneCheckin' : 'AgentAccounts.creditsNone')}</span>
+        : <UsageSummary account={account} />}
+      {showsCheckin && account.credits && <AccountCheckinRow key={account.creditsUpdatedAt} account={account} />}
       {hasCheckin && account.credits && <SettingsRow
         label={t('AgentAccounts.creditsCheckin')}
         description={t('AgentAccounts.creditsCheckinHint')}

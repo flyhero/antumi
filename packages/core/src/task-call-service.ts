@@ -37,7 +37,10 @@ export type TaskDispatch = {
 }
 
 // Why a start goes back to the queue rather than failing: something to wait for, not a reason.
-const WAIT_TO_START = new Set(['agent-capacity', 'run-in-progress', 'git-busy'])
+const WAIT_TO_START = new Set(['agent-capacity', 'run-in-progress', 'git-busy', 'provider-route-busy'])
+// How long a call waits before asking again after a route was still shutting down: the old gateway takes
+// that long to go, so asking at once would only queue up refusals.
+const ROUTE_RETRY_MS = 5_000
 // Why handing a turn in waits for another try: the task or its conversation is busy with something.
 const WAIT_TO_SUBMIT = new Set(['agent-working', 'run-in-progress', 'check-running', 'agent-call-writing', 'squad-busy', 'not-running'])
 const reasonOf = (error: unknown) => error instanceof Rejection ? error.reason : null
@@ -433,6 +436,7 @@ export class TaskCallService {
       return
     }
     const ref = `task-call:${call.id}`
+    let delayed = false
     this.starting.add(call.id)
     this.patch(call.id, { state: 'starting', step: ref, steps: Math.max(call.steps, 1) })
     void this.tasks.start(task.id, call.allowBypass, undefined, { permissionMode: call.planning ? 'plan' : call.permissionMode }, undefined, false, undefined, { deliveryRef: ref })
@@ -441,10 +445,20 @@ export class TaskCallService {
       }), (error: unknown) => this.serially(async () => {
         if (this.closed) return
         const now = this.store.get(call.id)
-        if (WAIT_TO_START.has(reasonOf(error) ?? '')) this.patch(call.id, { state: 'queued' })
-        else this.patch(call.id, { state: 'failed', error: failure(error), version: now.version + 1 })
+        const reason = reasonOf(error) ?? ''
+        if (WAIT_TO_START.has(reason)) {
+          this.patch(call.id, { state: 'queued' })
+          // The old gateway is on its way down, so asking again at once would only be refused again.
+          delayed = reason === 'provider-route-busy'
+        } else {
+          this.patch(call.id, { state: 'failed', error: failure(error), version: now.version + 1 })
+        }
       }))
-      .finally(() => { this.starting.delete(call.id); this.tick() })
+      .finally(() => {
+        this.starting.delete(call.id)
+        if (delayed) setTimeout(() => this.tick(), ROUTE_RETRY_MS).unref()
+        else this.tick()
+      })
   }
 
   // Back at review: its agent's last word and what each repo holds, read from git.

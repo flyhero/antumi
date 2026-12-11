@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerFenced, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, agentCallModeSource, callerFenced, callerMode, checkCallerMode, handedOutMode, handedOutModeSource, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DelegationWriter, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -13,7 +13,7 @@ import type { WorktreeSetup } from './worktree-setup'
 import { worktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 
 type DeletionDependencies = (conversations: readonly Conversation[]) => AgentProfileDeletionBlocker[]
-type Chats = Pick<ConversationService, 'get' | 'listAll' | 'create' | 'setPinned' | 'setArchived' | 'awaitingMessage' | 'continue' | 'resumeDelegation' | 'send' | 'stop' | 'interrupt' | 'chatPage' | 'messages' | 'capacityAvailable' | 'validateStartOptions' | 'turnOver' | 'agentIdle' | 'allowsBypass' | 'steerUnsettled' | 'steer'>
+type Chats = Pick<ConversationService, 'get' | 'listAll' | 'create' | 'setPinned' | 'setArchived' | 'awaitingMessage' | 'continue' | 'resumeDelegation' | 'send' | 'stop' | 'interrupt' | 'chatPage' | 'messages' | 'capacityAvailable' | 'validateStartOptions' | 'turnOver' | 'agentIdle' | 'allowsBypass' | 'steerUnsettled' | 'steer' | 'followCallerMode'>
 // What the user set an agent up as, apart from when they last saved it and the face it shows,
 // which its agent never sees.
 const configured = ({ updatedAt: _at, avatar: _face, ...profile }: AgentProfile) => JSON.stringify(profile)
@@ -335,7 +335,8 @@ export class AgentProfileService {
       acknowledge: (entries) => { for (const entry of entries) { const call = this.store.call(entry.key); if (call.attempt === entry.version && !call.delivered) this.patch(call.id, { delivered: true }) } },
       active: (id) => this.store.calls(id).some((call) => ['queued', 'starting', 'running'].includes(call.state)),
       writing: (id) => this.store.calls(id).some((call) =>
-        !call.readOnly && underway(call) && call.workspace === 'shared' && !this.allowsCallerTurn(call))
+        !call.readOnly && underway(call) && call.workspace === 'shared' && !this.allowsCallerTurn(call)),
+      writingBlockers: (id) => this.writingBlockers(id)
     }
   }
   // A member's open question, handed to its caller after the caller's turn, as a result is, but in
@@ -478,23 +479,70 @@ export class AgentProfileService {
       if (fencedCaller && !agentSupportsReadOnly(profile.agent)) {
         throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(profile.agent).label} 不支持只读模式，当前会话只能委派支持只读的智能体`)
       }
-      const adapter = adapterOf(profile.agent)
-      const onProvider = Boolean(profile.modelProvider)
-      const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
       // Read-only is a role, held by the member's instructions: it works in the mode the caller
       // named, or else the caller's, so it asks no more than the caller would. Under a caller fenced
       // in a read-only mode, its agent's read-only mode fences it.
       const permissionMode = fencedCaller ? agentDescriptor(profile.agent).readOnlyMode
-        : handedOutMode({ user: agentMode(profile), picked, caller: parent.chatOptions?.permissionMode, allowsBypass: this.chats.allowsBypass(id), offered: adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes })
+        : handedOutMode({ user: agentMode(profile), picked, caller: parent.chatOptions?.permissionMode, allowsBypass: this.chats.allowsBypass(id), offered: await this.offeredModes(profile) })
+      const modeSource = handedOutModeSource({ user: agentMode(profile), picked, fenced: fencedCaller })
       await this.chats.validateStartOptions(profile.agent, { permissionMode, model: profile.model, effort: profile.effort }, profile.modelProvider ?? undefined)
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()
       const call = AgentCall.parse({ id: randomUUID(), parentId: id, conversationId: randomUUID(), profile, instruction, workspace, worktree: null,
-        permissionMode, readOnly, ...(readOnly && !fencedCaller ? { readOnlyByInstruction: true } : {}), ref: ref ?? null, scope: scoped, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at })
+        permissionMode, modeSource, readOnly, ...(readOnly && !fencedCaller ? { readOnlyByInstruction: true } : {}), ref: ref ?? null, scope: scoped, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at })
       this.announce(this.store.saveCall(call))
       this.tick()
       return call
     })
+  }
+  // The modes its agent can start in, where it runs as the profile has it.
+  private async offeredModes(profile: AgentProfile): Promise<readonly string[]> {
+    const adapter = adapterOf(profile.agent)
+    const onProvider = Boolean(profile.modelProvider)
+    const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
+    return adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes
+  }
+  // A caller's mode or leave to bypass changed (ConversationStore.onModeChange): its open members on
+  // its mode follow it. Cards already waiting stay the user's; each agent takes the mode when it
+  // applies one, which for some (Codex) is its next turn.
+  callerModeChanged(id: string): void {
+    if (this.closed) return
+    void this.serially(async () => {
+      for (const call of this.store.calls(id).filter(agentCallOpen)) await this.followCaller(call)
+    }).catch((error: unknown) => console.error('[antumi-core] members following their caller\'s mode failed', error))
+  }
+  // Once a start: open members that should be on their caller's mode and are not (a caller switched
+  // under a core that did not follow) take it, and calls from before modeSource get it written.
+  private followedAtStart = false
+  async followCallers(): Promise<void> {
+    if (this.followedAtStart) return
+    this.followedAtStart = true
+    await this.serially(async () => {
+      if (this.closed) return
+      for (const call of this.store.calls().filter(agentCallOpen)) await this.followCaller(call)
+    })
+  }
+  // A member on its caller's mode takes the one the caller's mode gives it now (handedOutMode),
+  // on the call and in its own conversation: at once where its agent runs, else at its next start.
+  // restarting: its agent is about to start again, which takes the mode its conversation holds, so
+  // that is put right even where the call's was (an agent that refused the switch while it ran).
+  private async followCaller(call: AgentCall, restarting = false): Promise<void> {
+    const source = agentCallModeSource(call)
+    if (!call.modeSource) call = this.patch(call.id, { modeSource: source })
+    if (source !== 'caller') return
+    const parent = this.lookup(call.parentId)
+    // A caller that plans or reads for a while has not asked its members to change how they work.
+    if (!parent || parent.archivedAt != null || callerReadOnly(parent)) return
+    const allowsBypass = this.chats.allowsBypass(parent.id)
+    const mode = handedOutMode({ caller: parent.chatOptions?.permissionMode, allowsBypass, offered: await this.offeredModes(call.profile) })
+    const changed = mode !== this.store.call(call.id).permissionMode
+    if (changed) this.patch(call.id, { permissionMode: mode })
+    const member = this.lookup(call.conversationId)
+    if (!member || !(changed || (restarting && !member.sessionId && member.chatOptions?.permissionMode !== mode))) return
+    // An agent that refuses the mode while it runs (one started without leave to bypass) keeps
+    // the one it has until it next starts.
+    await this.chats.followCallerMode(member.id, mode, allowsBypass && mode === 'bypass')
+      .catch((error: unknown) => console.error('[antumi-core] switching a member\'s mode failed', error))
   }
   // The caller's one writable project, which a member's worktree would come from.
   private writableProjects(parent: Conversation): string[] {
@@ -547,7 +595,7 @@ export class AgentProfileService {
     const writers = this.writersOver(conversation)
     if (!writers.length) return null
     const where = writers.map(({ call, roots }) => `${call.profile.name} 在 ${roots.join('、')}`)
-    if (!byUser && !writers.every(({ call }) => call.parentId === conversation.id && this.allowsCallerTurn(call))) {
+    if (!byUser && this.blockingWriters(conversation, writers).length) {
       throw new Rejection('agent-call-writing', `委派的成员正在修改文件（${where.join('；')}），完成后才能继续当前会话`)
     }
     return where
@@ -558,20 +606,45 @@ export class AgentProfileService {
     const child = this.lookup(call.conversationId)
     return child !== null && !child.chat?.request && !this.working(child)
   }
-  // The members editing directories that lie in, or hold, one of the conversation's, with where each edits.
-  private writersOver(conversation: Conversation): { call: AgentCall; roots: string[] }[] {
-    return this.store.calls().flatMap((call) => {
+  // Overlapping shared writers that hold off an automatic turn on `conversation`. Shared between
+  // `guard` and delivery's `writingBlockers` so automatic checks never drift apart.
+  private blockingWriters(conversation: Conversation, writers = this.writersOver(conversation)): { call: AgentCall; roots: string[] }[] {
+    if (!writers.length || callerFenced(conversation)) return []
+    return writers.filter(({ call }) => !(call.parentId === conversation.id && this.allowsCallerTurn(call)))
+  }
+  // Shared writers currently holding directories that block automatic delivery to `parentId`.
+  private writingBlockers(parentId: string): DelegationWriter[] {
+    const parent = this.lookup(parentId)
+    if (!parent) return []
+    return this.blockingWriters(parent).map(({ call, roots }) => ({
+      name: call.profile.name, roots, ...(call.parentId === parent.id ? { own: true } : {})
+    }))
+  }
+  // Active non-read-only calls with their writable roots, pre-filtered from SQLite so delivery
+  // checks do not scan completed history.
+  private activeWriters(): { call: AgentCall; roots: string[] }[] {
+    return this.store.underwayCalls().flatMap((call) => {
       const owner = !call.readOnly && underway(call) ? this.lookup(call.parentId) : null
       const roots = owner ? this.writableRoots(call, owner) : []
-      return overlapping(roots, conversationRoots(conversation)) ? [{ call, roots }] : []
+      return roots.length ? [{ call, roots }] : []
     })
   }
-  // The directories a developing member edits: its scope, or else the caller's own; or its
-  // worktree alone, none until that is laid out.
+  // The members editing directories that lie in, or hold, one of the conversation's writable ones,
+  // keeping only the overlapping roots so unrelated projects are not blamed.
+  private writersOver(conversation: Conversation): { call: AgentCall; roots: string[] }[] {
+    const targetRoots = this.callerWritable(conversation)
+    if (!targetRoots.length) return []
+    return this.activeWriters().flatMap(({ call, roots }) => {
+      const overlap = roots.filter((root) => overlapping([root], targetRoots))
+      return overlap.length ? [{ call, roots: overlap }] : []
+    })
+  }
+  // The directories a developing member edits: its scope, or else the caller's writable ones; or
+  // its worktree alone, none until that is laid out.
   private writableRoots(call: AgentCall, owner: Conversation): string[] {
     if (call.readOnly) return []
     if (call.workspace === 'worktree') return call.worktree ? [call.worktree.dir] : []
-    return call.scope ?? conversationRoots(owner)
+    return call.scope ?? this.callerWritable(owner)
   }
   async cancel(parentId: string, callId: string): Promise<AgentCall> {
     return this.serially(async () => {
@@ -838,6 +911,7 @@ export class AgentProfileService {
         }
         this.patch(call.id, { state: 'starting' })
         try {
+          await this.followCaller(call, true)
           await this.chats.continue(call.conversationId)
           const now = this.store.call(call.id)
           await this.chats.send(call.conversationId, this.message(now, current), [], false, false, stepRef(now))
@@ -852,6 +926,7 @@ export class AgentProfileService {
       // Taken up again, or answered: its own conversation goes on, its agent's session with it where it can.
       if ((call.attempt > 0 || answerToSend(call)) && this.lookup(call.conversationId)) {
         try {
+          await this.followCaller(call, true)
           await this.chats.continue(call.conversationId)
           await this.chats.send(call.conversationId, this.message(call, current), [], false, false, stepRef(call))
           this.patch(call.id, { state: 'running' })

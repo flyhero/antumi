@@ -1,4 +1,4 @@
-import { AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, isAgentKind, validateAgentProxySettings } from '@antumi/protocol'
+import { ANTUMI_TOOL_DEFAULTS, AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, antumiToolsOn, isAgentKind, validateAgentProxySettings } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import path from 'node:path'
 import { z } from 'zod'
@@ -8,7 +8,8 @@ import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
 // message is rarely a good one; scheduled runs allowed everything, with nobody told of it
 // (unattendedWidened, see load); an agent that can drives the user's own browser; agents may read the user's
-// history in Antumi; no knowledge base until the user picks one; nothing archived on its own, while
+// history in Antumi, and have every group of Antumi's tools but managing Antumi itself
+// (ANTUMI_TOOL_DEFAULTS); no knowledge base until the user picks one; nothing archived on its own, while
 // worktrees that provably hold nothing go a week after their conversation was put away; the
 // resets services announce for everyone shown with the usage; every agent on until the desktop says
 // otherwise; worktrees under Antumi's home; every agent at the default limit, so none listed (see
@@ -30,6 +31,7 @@ const DEFAULTS = {
   isolatedHistory: false,
   isolatedHistoryByAgent: {},
   userTodos: true,
+  antumiTools: { ...ANTUMI_TOOL_DEFAULTS },
   knowledgeBase: null,
   autoArchiveDays: null,
   worktreeCleanDays: DEFAULT_WORKTREE_CLEAN_DAYS,
@@ -62,6 +64,8 @@ const Saved = z.object({
   isolatedHistory: z.boolean().catch(DEFAULTS.isolatedHistory),
   isolatedHistoryByAgent: ChatSettings.shape.isolatedHistoryByAgent.catch(undefined),
   userTodos: z.boolean().catch(DEFAULTS.userTodos),
+  // Each group falls back on its own.
+  antumiTools: z.record(z.string(), z.unknown()).transform(antumiToolsOn).catch(DEFAULTS.antumiTools),
   knowledgeBase: KnowledgeBase.nullable().catch(DEFAULTS.knowledgeBase),
   autoArchiveDays: ChatSettings.shape.autoArchiveDays.unwrap().catch(DEFAULTS.autoArchiveDays),
   worktreeCleanDays: ChatSettings.shape.worktreeCleanDays.unwrap().catch(DEFAULTS.worktreeCleanDays),
@@ -171,6 +175,7 @@ export class ChatSettingsStore {
       isolatedHistory: isolatedHistoryByAgent.codex ?? false,
       isolatedHistoryByAgent,
       userTodos: patch.userTodos ?? this.settings.userTodos,
+      antumiTools: antumiToolsOn({ ...this.settings.antumiTools, ...patch.antumiTools }),
       knowledgeBase,
       autoArchiveDays: patch.autoArchiveDays === undefined ? this.settings.autoArchiveDays : patch.autoArchiveDays,
       worktreeCleanDays: patch.worktreeCleanDays === undefined ? this.settings.worktreeCleanDays : patch.worktreeCleanDays,

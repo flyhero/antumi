@@ -10,6 +10,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, ne
 import { z } from 'zod'
 import { AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, resolveUiLocale, UiLocale } from '@antumi/protocol'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
+import { decodePreviewRequestPath } from '../shared/preview-path'
 import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSystemTray } from '../shared/close-behavior'
 import { readCloseBehavior, writeCloseBehavior } from './close-behavior-store'
 import { launchesAtLogin, supportsLoginItem, type LoginItemState } from '../shared/login-item'
@@ -262,9 +263,8 @@ function previewResponse(real: string, body: Buffer, source = `${PREVIEW_SCHEME}
 }
 
 async function servePreview(request: Request): Promise<Response> {
-  const url = new URL(request.url)
-  const named = decodeURIComponent(url.pathname)
-  if (url.host !== 'file') return new Response('not found', { status: 404 })
+  const named = decodePreviewRequestPath(request.url, false)
+  if (!named) return new Response('not found', { status: 404 })
   // A file of a backend this machine has no path to is read through its way there.
   const remote = backend.files()?.read(named, PREVIEW_MAX_BYTES)
   if (remote) {
@@ -272,7 +272,8 @@ async function servePreview(request: Request): Promise<Response> {
     return found.kind === 'file' ? previewResponse(found.real, found.bytes) : new Response('not found', { status: 404 })
   }
   // A Windows path comes as /C:/x (see urlPath in the renderer).
-  const spelled = process.platform === 'win32' && /^\/[a-zA-Z]:\//.test(named) ? named.slice(1) : named
+  const spelled = decodePreviewRequestPath(request.url, process.platform === 'win32')
+  if (!spelled) return new Response('not found', { status: 404 })
   // A file of a backend in WSL is read where this machine reaches it.
   const path = backend.fromBackendPath(spelled)
   if (!path || !isAbsolute(path)) return new Response('not found', { status: 404 })

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { takeImageMarkers } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { pngBytes } from './image-fixtures'
-import { checkPreviewFile, conversationToolLimits, createMcpHandler, storingPreview } from './mcp-server'
+import { checkPreviewFile, conversationToolLimits, createMcpHandler, serveMcpLines, storingPreview, type McpResponse } from './mcp-server'
 
 const frame = (method: string, params?: unknown) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
 const notification = (method: string) => JSON.stringify({ jsonrpc: '2.0', method })
@@ -163,5 +163,41 @@ describe('antumi MCP server', () => {
     expect((await handle(frame('tools/call', { name: 'rm_rf' })))?.error?.code).toBe(-32602)
     expect((await handle(frame('resources/list')))?.error?.code).toBe(-32601)
     expect((await handle('{oops'))?.error?.code).toBe(-32700)
+  })
+
+  it('does not hold a later MCP request behind a pending tool call', async () => {
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    const lines = (async function* () {
+      yield JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'show_preview', arguments: { path: 'C:\\page.html' } } })
+      yield JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
+    })()
+    const output: McpResponse[] = []
+    const handler = createMcpHandler({ preview: async () => pending })
+    const serving = serveMcpLines(lines, handler, (response) => { output.push(response) })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(output).toHaveLength(1)
+    expect(output[0]).toMatchObject({ jsonrpc: '2.0', id: 2, result: { tools: expect.any(Array) } })
+    release()
+    await serving
+    expect(output[1]).toMatchObject({ jsonrpc: '2.0', id: 1, result: { isError: false } })
+  })
+
+  it('returns an internal error for a failed request and continues serving later requests', async () => {
+    const lines = (async function* () {
+      yield JSON.stringify({ jsonrpc: '2.0', id: 'broken', method: 'fail' })
+      yield JSON.stringify({ jsonrpc: '2.0', id: 'next', method: 'tools/list' })
+    })()
+    const output: McpResponse[] = []
+    const handler = async (line: string): Promise<McpResponse | null> => {
+      const request = JSON.parse(line) as { id: string; method: string }
+      if (request.id === 'broken') throw new Error('private details')
+      return { jsonrpc: '2.0', id: request.id, result: request.method }
+    }
+    await serveMcpLines(lines, handler, (response) => { output.push(response) })
+    expect(output).toEqual([
+      { jsonrpc: '2.0', id: 'broken', error: { code: -32603, message: 'internal error' } },
+      { jsonrpc: '2.0', id: 'next', result: 'tools/list' }
+    ])
   })
 })

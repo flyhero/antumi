@@ -131,6 +131,33 @@ export type McpResponse = {
   error?: { code: number; message: string }
 }
 
+export async function serveMcpLines(
+  lines: AsyncIterable<string>,
+  handle: (line: string) => Promise<McpResponse | null>,
+  write: (response: McpResponse) => void
+): Promise<void> {
+  const inFlight = new Set<Promise<void>>()
+  for await (const line of lines) {
+    if (!line.trim()) continue
+    const task = Promise.resolve().then(() => handle(line)).then((response) => {
+      if (response) write(response)
+    }, (error: unknown) => {
+      console.error(`antumi mcp: request failed: ${describe(error)}`)
+      try {
+        const request = Message.safeParse(JSON.parse(line))
+        if (request.success && request.data.id !== undefined) {
+          write({ jsonrpc: '2.0', id: request.data.id, error: { code: -32603, message: 'internal error' } })
+        }
+      } catch {
+        // Malformed requests have no id to answer.
+      }
+    })
+    inFlight.add(task)
+    void task.then(() => inFlight.delete(task), () => inFlight.delete(task))
+  }
+  await Promise.all(inFlight)
+}
+
 type McpResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError: boolean }
 type WithCore = <T>(action: (rpc: RpcConnection) => Promise<T>) => Promise<T>
 
@@ -439,12 +466,5 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(history ? { history: historyToolsOverCore(withCore, conversationId ?? null) } : {})
   })
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })
-  for await (const line of lines) {
-    if (line.trim()) {
-      const response = await handle(line)
-      if (response) {
-        process.stdout.write(`${JSON.stringify(response)}\n`)
-      }
-    }
-  }
+  await serveMcpLines(lines, handle, (response) => { process.stdout.write(`${JSON.stringify(response)}\n`) })
 }

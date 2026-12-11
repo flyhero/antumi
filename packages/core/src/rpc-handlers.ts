@@ -749,10 +749,10 @@ export function createRpcHandlers(
     },
     'agentCalls.targets': ({ id }) => profileService().targets(id),
     'conversations.mentionTargets': (options) => ({ agents: profileService().draftTargets(options.profileId), squads: teamCalls().draftTargets(options) }),
-    'agentCalls.dispatch': ({ id, profileId, agent, modelProvider, model, effort, capability, instruction, ref, workspace, scope, permissionMode }) => {
+    'agentCalls.dispatch': ({ id, profileId, agent, modelProvider, model, effort, capability, instruction, ref, workspace, scope, permissionMode, serviceTier }) => {
       const target = profileId && !agent ? profileId : agent && !profileId ? { agent, modelProvider, model, effort, capability } : null
       if (!target) throw new Rejection('invalid-params', '请指定 profileId 或 agent 之一')
-      return profileService().dispatch(id, target, instruction, ref, workspace, scope, permissionMode, capability)
+      return profileService().dispatch(id, target, instruction, ref, workspace, scope, permissionMode, capability, serviceTier)
     },
     'agentCalls.cancel': ({ id, callId }) => profileService().cancel(id, callId),
     'agentCalls.resumeCheck': ({ id, callId }) => profileService().resumeCheck(id, callId),

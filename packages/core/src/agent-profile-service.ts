@@ -415,7 +415,8 @@ export class AgentProfileService {
     const reads = (agent: AgentKind) => !fenced || agentSupportsReadOnly(agent)
     return [
       ...profiles.map((profile) => ({ profileId: profile.id, name: profile.name, description: profile.description, agent: profile.agent,
-        capability: profile.capability, readOnly: reads(profile.agent), quota: this.quota(profile.agent, profile.model, profile.modelProvider) })),
+        capability: profile.capability, readOnly: reads(profile.agent), quota: this.quota(profile.agent, profile.model, profile.modelProvider),
+        ...(agentDescriptor(profile.agent).capabilities.serviceTiers ? { model: profile.model, modelProvider: profile.modelProvider } : {}) })),
       ...agents.map(({ agent, modelProvider }) => ({ profileId: null, name: agentDescriptor(agent).label, description: '', agent,
         capability: null, readOnly: reads(agent), quota: this.quota(agent, null, modelProvider), modelProvider }))
     ]
@@ -446,7 +447,7 @@ export class AgentProfileService {
   // picked: the mode the caller names for the member, never wider than its own (handedOutMode).
   // asked: the capability the caller names for a saved profile; it may only narrow, so a developing
   // profile asked to read does, and a reading one stays reading however it is asked.
-  async dispatch(id: string, target: string | DirectAgentCall, instruction: string, ref?: string, workspace: AgentCallWorkspace = 'shared', scope?: readonly string[], picked?: DelegationMode, asked?: 'readOnly' | 'develop'): Promise<AgentCall> {
+  async dispatch(id: string, target: string | DirectAgentCall, instruction: string, ref?: string, workspace: AgentCallWorkspace = 'shared', scope?: readonly string[], picked?: DelegationMode, asked?: 'readOnly' | 'develop', serviceTier?: string): Promise<AgentCall> {
     return this.serially(async () => {
       const parent = this.chats.get(id)
       if (!this.canDelegate(parent)) throw new Rejection('agent-call-unavailable', '当前会话不能委派子任务')
@@ -456,13 +457,16 @@ export class AgentProfileService {
       if (existing) {
         const same = typeof target === 'string' ? existing.profile.id === target
           : existing.profile.agent === target.agent && !this.list().some((profile) => profile.id === existing.profile.id)
-        if (!same || existing.instruction !== instruction.trim() || existing.workspace !== workspace || !sameScope(existing.scope, scoped)) throw new Rejection('invalid-params', '委派引用已经用于其他工作')
+        if (!same || existing.instruction !== instruction.trim() || existing.workspace !== workspace || !sameScope(existing.scope, scoped) || existing.serviceTier !== serviceTier) throw new Rejection('invalid-params', '委派引用已经用于其他工作')
         return existing
       }
       const profile = typeof target === 'string' ? this.available(id).find((each) => each.id === target) : this.direct(id, target)
       const named = typeof target === 'string' ? this.store.find(target) : null
       if (!profile && named && !takesWork(named)) throw new Rejection('profile-coordinator', `「${named.name}」只协调，不接委派；代码活用 antumi_task_dispatch 派给别的智能体`)
       if (!profile) throw new Rejection('agent-call-forbidden', `此会话不能调用这个智能体。${this.callable(id)}`)
+      if (serviceTier && (!agentDescriptor(profile.agent).capabilities.serviceTiers || profile.modelProvider)) {
+        throw new Rejection('invalid-params', '只有使用 Codex 自带账号的委派可以指定速度档')
+      }
       const quota = this.quota(profile.agent, profile.model, profile.modelProvider)
       if (quota.state === 'exhausted') {
         const reset = quota.window?.resetsAt ? `，${resetClock(quota.window.resetsAt)} 重置` : ''
@@ -489,7 +493,7 @@ export class AgentProfileService {
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()
       const call = AgentCall.parse({ id: randomUUID(), parentId: id, conversationId: randomUUID(), profile, instruction, workspace, worktree: null,
-        permissionMode, modeSource, readOnly, ...(readOnly && !fencedCaller ? { readOnlyByInstruction: true } : {}), ref: ref ?? null, scope: scoped, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at })
+        permissionMode, modeSource, readOnly, serviceTier, ...(readOnly && !fencedCaller ? { readOnlyByInstruction: true } : {}), ref: ref ?? null, scope: scoped, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at })
       this.announce(this.store.saveCall(call))
       this.tick()
       return call
@@ -939,7 +943,7 @@ export class AgentProfileService {
       try {
         const profile = call.profile
         await this.chats.create(profile.agent, current.projectPaths.length ? current.projectPaths : [current.workspacePath], call.permissionMode === 'bypass',
-          { permissionMode: call.permissionMode, model: profile.model ?? undefined, effort: profile.effort ?? undefined,
+          { permissionMode: call.permissionMode, model: profile.model ?? undefined, effort: profile.effort ?? undefined, serviceTier: call.serviceTier,
             modelProvider: profile.modelProvider ?? undefined, profile, parentId: id, callId: call.id, readOnly: call.readOnly, readOnlyByInstruction: call.readOnlyByInstruction,
             referencePaths: current.referencePaths, deferStart: true }, null, call.conversationId)
         await this.chats.continue(call.conversationId)
@@ -974,7 +978,7 @@ export class AgentProfileService {
     try {
       const profile = call.profile
       await this.chats.create(profile.agent, [layout.dir], call.permissionMode === 'bypass',
-        { permissionMode: call.permissionMode, model: profile.model ?? undefined, effort: profile.effort ?? undefined,
+        { permissionMode: call.permissionMode, model: profile.model ?? undefined, effort: profile.effort ?? undefined, serviceTier: call.serviceTier,
           modelProvider: profile.modelProvider ?? undefined, profile, parentId: current.id, callId: call.id, readOnly: call.readOnly, readOnlyByInstruction: call.readOnlyByInstruction,
           referencePaths: current.referencePaths, deferStart: true, unlisted: true }, null, call.conversationId)
     } catch (error) {

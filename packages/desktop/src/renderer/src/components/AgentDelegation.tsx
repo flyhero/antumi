@@ -18,7 +18,7 @@ import { ChatPicker } from './ChatPicker'
 import { useChatSurface } from './chat-surface'
 import { ProviderPicker } from './ProviderPicker'
 import { AgentModelPicker } from './AgentModelPicker'
-import { useProviderCatalog, type ModelChoice } from '../agent-models'
+import { resolveModel, useProviderCatalog, type ModelChoice } from '../agent-models'
 import { useConversationPane } from './conversation-pane'
 import { AgentAvatar, ProfileAvatar } from './AgentAvatar'
 import { AgentIcon, ChevronRightIcon, CloseIcon, SquadIcon } from './icons'
@@ -41,6 +41,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   const rpc = useCore((state) => state.rpc)
   const [providerPick, setProviderPick] = useState<string | null | undefined>()
   const [modelChoice, setModelChoice] = useState<ModelChoice>({})
+  const [serviceTier, setServiceTier] = useState<string | null>(null)
   const profiles = useCore((state) => state.agentProfiles)
   const groups = useCore((state) => state.agentGroups)
   const [targets, setTargets] = useState<DelegationTarget[]>([])
@@ -85,6 +86,10 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   ]
   const modelProvider = direct ? providerPick !== undefined ? providerPick : direct.modelProvider ?? null : selected?.profileId ? profiles[selected.profileId]?.modelProvider ?? null : null
   const catalog = useProviderCatalog(selected?.agent ?? null, modelProvider)
+  const choice = direct ? modelChoice : { model: selected?.profileId ? profiles[selected.profileId]?.model ?? undefined : undefined,
+    effort: selected?.profileId ? profiles[selected.profileId]?.effort ?? undefined : undefined }
+  const serviceTiers = !modelProvider && rpc?.features.includes('delegation-service-tier')
+    ? resolveModel(catalog, choice).model?.serviceTiers : undefined
   const edits = direct ? develop || !direct.readOnly : selected?.capability === 'develop'
   // A member that edits may work in a worktree of its own, where core lays them out and the
   // conversation has one writable project to branch from. Core checks the rest (committed, git).
@@ -100,7 +105,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
       const target = selected.profileId ? { profileId: selected.profileId } : { agent: selected.agent, modelProvider, ...modelChoice, capability: edits ? 'develop' as const : 'readOnly' as const }
       const workspace = worktreeOffered && inWorktree ? { workspace: 'worktree' as const } : {}
       // The project's setup, asked about and tried again, as a start in a worktree is.
-      await withProjectTrust(rpc, (connection) => connection.call('agentCalls.dispatch', { id: conversation.id, ...target, ...workspace, instruction: [goal.trim(), context.trim()].filter(Boolean).join('\n\n'), ref: requestRef.current }))
+      await withProjectTrust(rpc, (connection) => connection.call('agentCalls.dispatch', { id: conversation.id, ...target, ...workspace, ...(serviceTier ? { serviceTier } : {}), instruction: [goal.trim(), context.trim()].filter(Boolean).join('\n\n'), ref: requestRef.current }))
       onHistory()
       onClose()
     } catch (reason) {
@@ -114,11 +119,16 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
       <p className="delegation-hint muted">{t('AgentProfiles.dispatchHint')}</p>
       <div className="delegation-field"><span>{t('AgentProfiles.role')}</span><ChatPicker label={t('AgentProfiles.role')} value={profileId} placeholder={t('AgentProfiles.chooseRole')} size="field" placement="below" disabled={busy || loading} options={listed.map((item) => ({ value: valueOf(item), label: item.name, disabled: Boolean(item.profileId && item.quota.state === 'exhausted'), icon: item.profileId ? <ProfileAvatar profile={{ id: item.profileId, agent: item.agent }} /> : <AgentIcon agent={item.agent} />, section: item.section,
         description: [item.profileId ? item.description || agentLabel(item.agent) : t('AgentProfiles.engine'), direct && valueOf(item) === valueOf(direct) && modelProvider ? t('ProviderPicker.provider') : delegationQuotaText(item.quota, display, now)].filter(Boolean).join(' · ') }))}
-        onChange={(value) => { setProfileId(value); setProviderPick(undefined); setModelChoice({}); requestRef.current = crypto.randomUUID() }} /></div>
+        onChange={(value) => { setProfileId(value); setProviderPick(undefined); setModelChoice({}); setServiceTier(null); requestRef.current = crypto.randomUUID() }} /></div>
       {selected && rpc?.features.includes('provider-selection-v2') && <div className="delegation-field">
-        <ProviderPicker agent={selected.agent} value={modelProvider} disabled={busy || Boolean(selected.profileId)} size="field" placement="below" onChange={(value) => { setProviderPick(value); setModelChoice({}); requestRef.current = crypto.randomUUID() }} />
-        <AgentModelPicker catalog={catalog} choice={direct ? modelChoice : { model: selected.profileId ? profiles[selected.profileId]?.model ?? undefined : undefined, effort: selected.profileId ? profiles[selected.profileId]?.effort ?? undefined : undefined }} disabled={busy || Boolean(selected.profileId)} size="field" onChange={(value) => { setModelChoice(value); requestRef.current = crypto.randomUUID() }} />
+        <ProviderPicker agent={selected.agent} value={modelProvider} disabled={busy || Boolean(selected.profileId)} size="field" placement="below" onChange={(value) => { setProviderPick(value); setModelChoice({}); setServiceTier(null); requestRef.current = crypto.randomUUID() }} />
+        <AgentModelPicker catalog={catalog} choice={choice} disabled={busy || Boolean(selected.profileId)} size="field" onChange={(value) => { if (value.model !== modelChoice.model) setServiceTier(null); setModelChoice(value); requestRef.current = crypto.randomUUID() }} />
       </div>}
+      {serviceTiers && <div className="delegation-field"><span>{t('AgentProfiles.speed')}</span>
+        <ChatPicker label={t('AgentProfiles.speed')} placeholder={t('AgentProfiles.defaultSpeed')} value={serviceTier ?? ''} size="field" placement="below" disabled={busy}
+          options={[{ value: '', label: t('AgentProfiles.defaultSpeed') }, { value: 'default', label: 'Standard' },
+            ...serviceTiers.filter((tier) => tier.id !== 'default').map((tier) => ({ value: tier.id, label: tier.name, description: tier.description }))]}
+          onChange={(value) => { setServiceTier(value || null); requestRef.current = crypto.randomUUID() }} /></div>}
       {!loading && !offered.length && <p className="muted">{t('AgentProfiles.noAvailable')}</p>}
       {direct && <label className="delegation-check"><input type="checkbox" checked={edits} disabled={busy || !direct.readOnly} onChange={(event) => { setDevelop(event.target.checked); requestRef.current = crypto.randomUUID() }} />{t('AgentProfiles.allowEdits')}</label>}
       {worktreeOffered && <div className="delegation-check-group"><label className="delegation-check"><input type="checkbox" checked={inWorktree} disabled={busy} onChange={(event) => { setInWorktree(event.target.checked); requestRef.current = crypto.randomUUID() }} />{t('AgentProfiles.inWorktree')}</label><p className="delegation-check-hint muted">{t('AgentProfiles.inWorktreeHint')}</p></div>}

@@ -1010,7 +1010,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; readOnlyByInstruction?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string; codingRulesDisabled?: boolean; codingRuleIds?: readonly string[] } = {},
+    start: { permissionMode?: string; model?: string; effort?: string; serviceTier?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; readOnlyByInstruction?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string; codingRulesDisabled?: boolean; codingRuleIds?: readonly string[] } = {},
     routine: { id: string; title: string } | null = null,
     id: string = randomUUID(),
     discussion: { id: string; title: string } | null = null,
@@ -1109,7 +1109,9 @@ export class ConversationService {
     if (squad?.referencePaths?.length) this.store.setReferencePaths(id, squad.referencePaths)
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
     if (permissionMode) this.store.setChatOptions(id, { permissionMode })
-    if (model || effort || start.account) this.store.setChatOptions(id, { [agent]: { model, effort, ...(start.account ? { account: start.account } : {}) } })
+    // Only a delegation picks a speed tier for now.
+    const serviceTier = start.callId ? start.serviceTier : undefined
+    if (model || effort || serviceTier || start.account) this.store.setChatOptions(id, { [agent]: { model, effort, ...(serviceTier ? { serviceTier } : {}), ...(start.account ? { account: start.account } : {}) } })
     // The paths as picked, not resolved: the same strings a task stores for them. Not a worktree
     // Antumi laid out for a delegated member (start.unlisted): no one picks that again.
     if (!start.unlisted) this.projects.remember(start.projectGroupPath ? [start.projectGroupPath] : picked)
@@ -2737,7 +2739,7 @@ export class ConversationService {
   // the provider no longer serves is dropped, so the stage starts on its default model rather than
   // fail, and its effort goes too unless that model takes it. Never another provider's or the
   // agent's own account: the stage stays on its provider's models.
-  private rememberedOnProvider(remembered: { model?: string; effort?: string } | undefined, offered: readonly ChatModel[] | undefined, adapter?: AgentAdapter): { preferred: { model?: string; effort?: string }; dropped: string | null; instead: string | null } {
+  private rememberedOnProvider(remembered: { model?: string; effort?: string; serviceTier?: string } | undefined, offered: readonly ChatModel[] | undefined, adapter?: AgentAdapter): { preferred: { model?: string; effort?: string; serviceTier?: string }; dropped: string | null; instead: string | null } {
     const preferred = remembered ?? {}
     if (!offered || !preferred.model) return { preferred, dropped: null, instead: null }
     const matched = offered.find((model) => model.id === preferred.model) ?? adapter?.matchProviderModel?.(preferred.model, offered)
@@ -3213,6 +3215,8 @@ export class ConversationService {
     if (configModifiedAt !== null && configModifiedAt >= stage.startedAt) return null
     const conversation = this.store.get(stage.conversationId)
     const catalog = conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
+    // Listed before Codex advertised speed tiers: ask again so its tiers show.
+    if (agentDescriptor(agent).capabilities.serviceTiers && !catalog?.models.some((model) => model.serviceTiers)) return null
     return catalog ? { catalog, startedAt: stage.startedAt } : null
   }
 

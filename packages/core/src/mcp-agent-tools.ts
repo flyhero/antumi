@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AGENT_CALL_TOOLS, AgentCallScope, DelegationMode, CallerAnswerText, CallerQuestionOptions, CallerQuestionText, AgentCallWorkspace, DirectAgentCall, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, MemoryInput, MemoryScope, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, AgentCallScope, DelegationMode, CallerAnswerText, CallerQuestionOptions, CallerQuestionText, AgentCallWorkspace, ChatServiceTierId, DirectAgentCall, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, MemoryInput, MemoryScope, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
 import { memoryNoteText } from './mcp-memory-tools'
 import { mcpInputSchema } from './mcp-schema'
 
@@ -35,16 +35,22 @@ function quotaSummary(quota: DelegationQuota) {
 // The models an agent called as it is takes, by id, with the efforts each takes: what dispatch's
 // model and effort may be. null when the agent lists none.
 const modelsOf = (catalog: ChatCatalog | null) => catalog?.models.length
-  ? catalog.models.map((model) => ({ id: model.id, label: model.label, ...model.isDefault ? { default: true } : {}, ...model.efforts.length ? { efforts: model.efforts } : {} })) : null
-const listed = (target: DelegationTarget, catalog: ChatCatalog | null) => target.profileId
-  ? { id: target.profileId, name: target.name, description: target.description, agent: target.agent, capability: target.capability, quota: quotaSummary(target.quota) }
-  : { name: target.name, agent: target.agent, readOnly: target.readOnly, quota: quotaSummary(target.quota), models: modelsOf(catalog) }
-// Each direct agent's catalog, asked once per agent and provider.
+  ? catalog.models.map((model) => ({ id: model.id, label: model.label, ...model.isDefault ? { default: true } : {}, ...model.efforts.length ? { efforts: model.efforts } : {},
+    ...(model.serviceTiers ? { serviceTiers: model.serviceTiers } : {}) })) : null
+function listed(target: DelegationTarget, catalog: ChatCatalog | null) {
+  const { profileId, name, agent, model } = target
+  const quota = quotaSummary(target.quota)
+  if (!profileId) return { name, agent, readOnly: target.readOnly, quota, models: modelsOf(catalog) }
+  const selected = catalog?.models.find((entry) => model ? entry.id === model : entry.isDefault)
+  return { id: profileId, name, agent, description: target.description, capability: target.capability, quota,
+    ...(selected?.serviceTiers ? { model: selected.id, serviceTiers: selected.serviceTiers } : {}) }
+}
+// A direct target's catalog, or a saved target's speed tiers, asked once per agent and provider.
 async function catalogsFor(rpc: RpcConnection, targets: readonly DelegationTarget[]): Promise<Map<DelegationTarget, ChatCatalog | null>> {
   const found = new Map<string, Promise<ChatCatalog | null>>()
   const out = new Map<DelegationTarget, ChatCatalog | null>()
   for (const target of targets) {
-    if (target.profileId) continue
+    if (target.profileId && (target.model === undefined || target.modelProvider)) continue
     const key = `${target.agent}|${target.modelProvider ?? ''}`
     const asked = found.get(key) ?? rpc.call('conversations.chatCatalog', { agent: target.agent, ...(target.modelProvider ? { modelProvider: target.modelProvider } : {}) }).catch(() => null)
     found.set(key, asked)
@@ -84,11 +90,15 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
   const redirects = features.includes('agent-call-redirect')
   const answers = features.includes('agent-call-questions')
   const modes = scopes && features.includes('caller-permission-mode')
-  const describe = (kind: CallKind) => kind === 'dispatch' && worktrees ? `${descriptions.dispatch}${descriptions.workspace}${scopes ? descriptions.scope : ''}${modes ? descriptions.permissionMode : ''}`
+  const speed = features.includes('delegation-service-tier')
+  const dispatchSchema = modes ? argumentsFor.dispatchInMode : scopes ? argumentsFor.dispatchInScope : worktrees ? argumentsFor.dispatchInWorktree : argumentsFor.dispatch
+  const serviceTier = ChatServiceTierId.optional()
+  const dispatchWithSpeed = dispatchSchema.extend({ serviceTier })
+  const describe = (kind: CallKind) => kind === 'dispatch' ? [descriptions.dispatch, worktrees && descriptions.workspace, scopes && descriptions.scope, modes && descriptions.permissionMode,
+    speed && 'Codex 自带账号可用 serviceTier 指定这次委派的速度档（选 antumi_agent_list 返回的 serviceTiers 中的 id；default 为 Standard）。未传则跟随 Codex 默认。'].filter(Boolean).join(' ')
+    : kind === 'list' && speed ? `${descriptions.list} Codex 模型的 serviceTiers 是可用的速度档；存在时也可指定 default（Standard）。`
     : kind === 'steer' && redirects ? `${descriptions.steer}${descriptions.interrupt}` : descriptions[kind]
-  const schema = (kind: CallKind) => kind === 'dispatch' && modes ? argumentsFor.dispatchInMode
-    : kind === 'dispatch' && scopes ? argumentsFor.dispatchInScope
-    : kind === 'dispatch' && worktrees ? argumentsFor.dispatchInWorktree
+  const schema = (kind: CallKind) => kind === 'dispatch' ? speed ? dispatchWithSpeed : dispatchSchema
     : kind === 'steer' && redirects ? argumentsFor.steerOrInterrupt : argumentsFor[kind]
   // What the user says of a member's work is said to its caller; on a core that keeps agents'
   // memories the caller can leave it with the member.
@@ -121,11 +131,12 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
           return targets.map((target) => listed(target, catalogs.get(target) ?? null))
         })
         else if (kind === 'dispatch') {
-          const parsed = argumentsFor.dispatchInMode.parse(raw)
+          const parsed = argumentsFor.dispatchInMode.extend({ serviceTier }).parse(raw)
           if (parsed.workspace === 'worktree' && !worktrees) throw new Error('这个 core 不支持 worktree 委派，请不传 workspace')
           if (parsed.scope && !scopes) throw new Error('这个 core 不支持 scope，请不传 scope')
           if (parsed.permissionMode && !modes) throw new Error('这个 core 不支持指定成员的权限模式，请不传 permissionMode')
-          result = await withCore((rpc) => rpc.call('agentCalls.dispatch', { id, ...(modes ? parsed : scopes ? argumentsFor.dispatchInScope.parse(raw) : worktrees ? argumentsFor.dispatchInWorktree.parse(raw) : argumentsFor.dispatch.parse(raw)) })).catch((error: unknown) => { throw new Error(untrusted(error) ?? (error instanceof Error ? error.message : String(error))) })
+          if (parsed.serviceTier && !speed) throw new Error('这个 core 不支持指定委派的速度档，请不传 serviceTier')
+          result = await withCore((rpc) => rpc.call('agentCalls.dispatch', { id, ...(speed ? dispatchWithSpeed : dispatchSchema).parse(raw) })).catch((error: unknown) => { throw new Error(untrusted(error) ?? (error instanceof Error ? error.message : String(error))) })
         }
         else if (kind === 'status') result = await withCore((rpc) => rpc.call('agentCalls.list', { id, read: true }))
         else if (kind === 'cancel') result = await withCore((rpc) => rpc.call('agentCalls.cancel', { id, ...argumentsFor.cancel.parse(raw) }))

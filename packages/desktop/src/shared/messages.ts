@@ -1104,6 +1104,8 @@ export const MESSAGES = {
   "AgentProfiles.noSearchMatches": {"zh": "没有匹配「{query}」的智能体。", "en": "No agents match “{query}”."},
   "ListSearch.byNameOrDescription": {"zh": "按名称或描述搜索", "en": "Search by name or description"},
   "AgentProfiles.role": {"zh": "智能体", "en": "Agent"},
+  "AgentProfiles.speed": {"zh": "速度档", "en": "Speed"},
+  "AgentProfiles.defaultSpeed": {"zh": "跟随默认", "en": "Follow default"},
   "AgentProfiles.configure": {"zh": "配置智能体", "en": "Configure agent"},
   "AgentProfiles.description": {"zh": "保存指令、模型与工具配置，直接聊天、加入团队或接受委派。", "en": "Save instructions, models and tools for conversations, teams and delegated work."},
   "AgentProfiles.create": {"zh": "新建智能体", "en": "New agent"},

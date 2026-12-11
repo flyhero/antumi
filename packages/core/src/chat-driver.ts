@@ -136,7 +136,7 @@ export type ChatStageOptions = {
   providerModels?: readonly ChatModel[]
 }
 
-export type ChatPreferences = { permissionMode?: string; model?: string; effort?: string }
+export type ChatPreferences = { permissionMode?: string; model?: string; effort?: string; serviceTier?: string }
 
 // What a frame means to the turn Antumi watches: going out, the prompt that starts one, a session
 // being opened, or a cancel; coming in, a frame that belongs to it.

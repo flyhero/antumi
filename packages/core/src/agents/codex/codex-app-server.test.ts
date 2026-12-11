@@ -401,6 +401,30 @@ describe('CodexAppServer commands', () => {
     return { initialized, open }
   }
 
+  it.each([['priority', null, 'thread/start'], ['default', 'saved', 'thread/resume']] as const)('opens with service tier %s and keeps effort independent', (serviceTier, resume, method) => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, resume, preferred: { model: 'gpt-6.2-sol', effort: 'low', serviceTier } })
+    const { open } = handshake(driver, 'thread-1', { model: 'gpt-6.2-sol', serviceTier })
+    expect(open).toMatchObject({ method, params: { model: 'gpt-6.2-sol', serviceTier } })
+    const serviceTiers = [{ id: 'priority', name: 'Fast', description: 'Increased usage' }]
+    expect(driver.ready()).toBe(false)
+    const frame = { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers }] } }
+    driver.apply({ dir: 'in', at, frame })
+    expect(driver.items.list().findLast((item) => item.kind === 'state')).toMatchObject({ models: [{ serviceTiers }] })
+    expect(driver.ready()).toBe(true)
+    expect(driver.send('go').wire).toMatchObject({ params: { effort: 'low' } })
+  })
+
+  it('refuses an explicit Fast tier when Codex opens at a different tier or the model does not offer it', () => {
+    for (const [confirmed, serviceTiers] of [['default', [{ id: 'priority', name: 'Fast', description: '' }]], ['priority', []]] as const) {
+      const driver = new CodexAppServer('stage-1', { ...OPTIONS, preferred: { serviceTier: 'priority' } })
+      handshake(driver, 'thread-1', { model: 'gpt-6.2-sol', serviceTier: confirmed })
+      driver.apply({ dir: 'in', at, frame: { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers }] } } })
+      expect(driver.ready()).toBe(false)
+      expect(driver.failure()).toContain(serviceTiers.length ? 'Fast' : 'priority')
+    }
+    expect(handshake(new CodexAppServer('stage-1', OPTIONS)).open).not.toHaveProperty('params.serviceTier')
+  })
+
   // A thread in plan mode whose first turn ended with a plan.
   const planned = (options = OPTIONS) => {
     const driver = new CodexAppServer('stage-1', options)

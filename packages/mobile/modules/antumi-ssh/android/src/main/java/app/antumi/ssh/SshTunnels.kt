@@ -17,7 +17,10 @@ import java.net.Socket
 import java.net.SocketAddress
 import java.net.SocketTimeoutException
 import java.util.UUID
+import java.util.Timer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.timerTask
 
 // One SSH session (or a jump plus a target session) with a loopback port forward to the gateway.
 // Authentication, host-key trust and forwarding errors keep their layer so the UI can say what to fix.
@@ -25,6 +28,7 @@ class SshTunnels(
     private val keys: SshKeyStore,
     private val hostKeys: SshHostKeys,
     private val passwords: SshPasswords,
+    private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
     private val events: (Map<String, Any?>) -> Unit
 ) {
     private data class Endpoint(val host: String, val port: Int, val username: String, val auth: Map<*, *>)
@@ -48,7 +52,7 @@ class SshTunnels(
                 jumpChannel = channel
                 // The second session runs over the jump host's direct-tcpip channel, so no port is
                 // opened on the phone that another app could borrow.
-                connectSession(JSch(), target, target.host, target.port, channelSocketFactory(channel))
+                connectThroughJump(target, channel)
             } else {
                 connectSession(JSch(), target, target.host, target.port)
             }
@@ -69,6 +73,25 @@ class SshTunnels(
         }
     }
 
+    // JSch bounds a handshake with the socket's read timeout, which a channel does not have: a target
+    // that accepts but never answers would hold the attempt forever, so the channel is closed instead.
+    private fun connectThroughJump(target: Endpoint, channel: JumpChannel): Session {
+        val timedOut = AtomicBoolean(false)
+        val watchdog = Timer("antumi-ssh-jump", true)
+        watchdog.schedule(timerTask {
+            timedOut.set(true)
+            runCatching { channel.channel.disconnect() }
+        }, connectTimeoutMs.toLong())
+        try {
+            return connectSession(JSch(), target, target.host, target.port, channelSocketFactory(channel))
+        } catch (error: SshFailure) {
+            if (timedOut.get()) throw SshFailure("connect", "ERR_SSH_TIMEOUT", "${target.host}:${target.port} did not answer through the jump host")
+            throw error
+        } finally {
+            watchdog.cancel()
+        }
+    }
+
     // A direct-tcpip channel on the jump host: the second session's socket is this channel, not a
     // loopback port on the phone.
     private data class JumpChannel(val channel: ChannelDirectTCPIP, val input: InputStream, val output: OutputStream)
@@ -83,7 +106,7 @@ class SshTunnels(
         // the first read, and a pipe made afterwards would miss it.
         val input = channel.inputStream
         val output = channel.outputStream
-        channel.connect(CONNECT_TIMEOUT_MS)
+        channel.connect(connectTimeoutMs)
         JumpChannel(channel, input, output)
     } catch (error: Exception) {
         throw SshFailure("forwarding", "ERR_SSH_FORWARDING", "The jump host did not allow port forwarding")
@@ -102,6 +125,7 @@ class SshTunnels(
         override fun isConnected(): Boolean = jump.channel.isConnected
         override fun isClosed(): Boolean = !jump.channel.isConnected
         override fun setTcpNoDelay(on: Boolean) {}
+        // Bounded by connectThroughJump instead.
         override fun setSoTimeout(timeout: Int) {}
         override fun connect(endpoint: SocketAddress?) {}
         override fun connect(endpoint: SocketAddress?, timeout: Int) {}
@@ -204,7 +228,7 @@ class SshTunnels(
         }
 
         try {
-            session.connect(CONNECT_TIMEOUT_MS)
+            session.connect(connectTimeoutMs)
         } catch (error: JSchException) {
             session.disconnect()
             throw repository.lastFailure ?: classify(error, endpoint)

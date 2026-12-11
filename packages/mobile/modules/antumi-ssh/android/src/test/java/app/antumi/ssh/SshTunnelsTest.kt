@@ -150,6 +150,32 @@ class SshTunnelsTest {
         }
     }
 
+    @Test
+    fun givesUpOnATargetThatNeverAnswersThroughTheJumpHost() {
+        val quick = SshTunnels(
+            SshKeyStore(InMemorySecretBox(), MemoryStore()),
+            hostKeys,
+            SshPasswords(InMemorySecretBox(), MemoryStore()),
+            connectTimeoutMs = 1_000
+        ) { }
+        val jump = startServer()
+        val jumpConfig = mapOf(
+            "host" to "127.0.0.1",
+            "port" to jump.port,
+            "username" to "phone",
+            "auth" to mapOf("kind" to "password", "password" to "secret")
+        )
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { silent ->
+            // Accepts the connection and never sends an SSH banner.
+            trust(failure { quick.open(config(silent.localPort, jump = jumpConfig)) })
+            val started = System.nanoTime()
+            val failure = failure { quick.open(config(silent.localPort, jump = jumpConfig)) }
+            assertEquals("connect", failure.layer)
+            assertEquals("ERR_SSH_TIMEOUT", failure.code)
+            assertTrue((System.nanoTime() - started) / 1_000_000 < 10_000)
+        }
+    }
+
     private fun config(port: Int, remotePort: Int = echo.port, jump: Map<String, Any?>? = null, password: String = "secret") = mapOf(
         "endpoint" to mapOf(
             "host" to "127.0.0.1",

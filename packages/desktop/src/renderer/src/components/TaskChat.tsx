@@ -193,7 +193,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
             <WorkingSummary activity={activity} detail={false} />
           </button>
         )}
-        <TaskToolbar task={task} view="chat" />
+        <TaskToolbar task={task} view="chat" chat={memberChatId ? memberConversation ?? null : undefined} />
       </header>
       {memberChatId && <div className="squad-member-nav"><button type="button" className="button ghost" onClick={() => setMemberChatId(null)}>{t('TaskChat.backToLeader')}</button><span>{memberConversation?.title ?? t('TaskChat.loadingMemberConversation')}</span></div>}
       <div className="terminal-body">

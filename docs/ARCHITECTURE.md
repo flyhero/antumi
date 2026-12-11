@@ -110,13 +110,17 @@
 
 ### Pull Request
 
-执行过的任务在头部有「创建 PR」（core 声明 `pull-requests`），把任务分支在 github.com 上开成 pull request；origin 在 GitLab 上（gitlab.com 或自建实例，core 声明 `pull-requests-gitlab`）时开的是 merge request，界面上叫 MR，流程相同。所有托管访问都在 core（`pull-request-service.ts`），渲染进程只看 `PullRequestLink`。服务只认 `PullRequestHost` 接口（`pull-request-host.ts`：凭据是否在手、默认分支、读/按分支找/创建、检查、评审、评论、任务日志、合并），按 `PullRequestRepo.host` 选 `GitHubClient`（`github-client.ts`）或 `GitLabClient`（`gitlab-client.ts`）；token 不出 RPC。
+执行过的任务在头部有「创建 PR」（core 声明 `pull-requests`），把任务分支在 github.com 上开成 pull request；origin 在 GitLab 上（gitlab.com 或自建实例，core 声明 `pull-requests-gitlab`）时开的是 merge request，界面上叫 MR，流程相同。所有托管访问都在 core（`pull-request-service.ts`），渲染进程只看 `PullRequestLink`。服务只认 `PullRequestHost` 接口（`pull-request-host.ts`：凭据是否在手、默认分支、读/按分支找/创建、检查、评审、评论、任务日志、合并），按 `PullRequestRepo.host` 选 `GitHubClient`（`github-client.ts`）、`GitLabClient`（`gitlab-client.ts`）或 `CnbClient`（`cnb-client.ts`）；token 不出 RPC。
 
 GitHub 的凭据是 gh 登录的每一个账号（`gh auth status --json hosts` 列出，`gh auth token --user` 取，活跃的排前面），再加 GitHub 来源插件存的 token；每个仓库用第一个对它有推送权限的（和 owner 同名的账号先试），都没有就用第一个能读的，选定后缓存一小时。这样同时登录公司和个人账号时，个人仓库不会用只能读的公司账号去开 PR。请求固定发往 `api.github.com`，不跟随重定向，15 秒超时；小时额度剩不到 50 次时停止读取，直到窗口重置。
 
 GitLab 的凭据按序是 GitLab 来源插件（来源 ID `gitlab`）每个实例存的 token（`{kind:'token', payload:{token}}`，实例设置 `baseUrl` 规范成 `scheme://host[:port][/子路径]`，默认 `https://gitlab.com`；core 用 `SourceService.instanceSettings` 读它），然后是 glab 对这个主机的配置（`glab config get token|api_protocol|api_host --host <主机>`；调用时去掉 `GITLAB_TOKEN` 等环境变量，免得 glab 把一个通用 token 当成任意主机的）。token 只发往配置它的实例：请求一律是 `<实例>/api/v4/…`，不跟随重定向，15 秒超时；每个项目用第一个有 Developer（`access_level` ≥ 30）以上权限的，没有就用能读的。`RateLimit-Remaining` 低于 50 或窗口的十分之一时停读到 `RateLimit-Reset`，429 按 `Retry-After` 等。`PullRequestRepo` 对 GitLab 的 `owner` 是可嵌套的命名空间（`group/sub`），`origin` 是 gitlab.com 以外的实例地址。
 
-**托管的识别**（`pull-request-remote.ts`）：读 `remote.origin.url`（`insteadOf` 改写之前的），接受 `git@host:路径`、`ssh://`、`http(s)://` 带端口和任意层级路径；ssh 主机别名（`git@github-personal:o/r`）用 `ssh -G` 解析出真实 hostname。github.com 按原来的规则；gitlab.com 直接认；其他主机只有在某个插件实例的 `baseUrl` 与之同主机（https 还要同端口、路径以实例子路径开头，去掉后才是项目路径；ssh 只比主机）或 glab 有这个主机的 token 时才算 GitLab。陌生主机一律不认，从不拿 token 去试。
+CNB 仓库（core 声明 `pull-requests-cnb`）同样可从任务创建、发现并跟踪 PR。需先安装 CNB 来源插件（来源 ID `cnb`），登录相应站点；使用插件凭据中绑定的 `baseUrl` / `apiBaseUrl`，每次使用前都与实例当前设置比较。旧的仅含 token 的凭据只用于公有云 `https://cnb.cool` / `https://api.cnb.cool`。更改站点或 API 地址后须重新登录；选择有 Developer/Master/Owner 角色的凭据，失败时仍可用能读的凭据查看状态。令牌还需 `repo-basic-info:r`、`repo-code:r`、`repo-pr:r`、`repo-pr:rw`、`repo-notes:r`，私有仓库需授权资源；Git 推送仍使用用户已有的 Git 认证。默认分支取 `/-/git/head`，PR 按仓库完整路径和 head 分支匹配并排除 fork。请求固定发往绑定的 API，不跟随重定向，15 秒超时、单次响应上限 5 MiB；429 按 `Retry-After` 退避。按分支发现 PR 时读取最近 3 页，读不完则返回已找到的结果，创建请求由 CNB 的冲突响应兜底；评审和评论等需要完整结果的分页最多读取 1000 条，超限时报错，不把未完整读取当成没有 PR。
+
+CNB 检查来自确切 head SHA 的 `/-/git/commit-statuses/{sha}`，未知状态保持待检查；评审及普通、行内评论来自 PR 的 reviews/comments 接口。失败检查交回时附上检查链接，暂不抓取构建日志。CNB OpenAPI 的创建表单没有草稿字段，界面只提供普通 PR，core 在推送前拒绝草稿请求。合并表单没有预期 head SHA 参数，无法保证合并的正是用户确认的提交，因此 `mergeMethodsFor('cnb')` 返回空数组，界面引导到 CNB 页面合并；在 CNB 合并后仍会跟踪状态、支持任务验收。
+
+**托管的识别**（`pull-request-remote.ts`）：读 `remote.origin.url`（`insteadOf` 改写之前的），接受 `git@host:路径`、`ssh://`、`http(s)://` 带端口和任意层级路径；ssh 主机别名（`git@github-personal:o/r`）用 `ssh -G` 解析出真实 hostname。github.com 按原来的规则；gitlab.com、cnb.cool 直接认；优先匹配已登录 CNB 站点（https 同协议、端口和路径前缀），再尝试 GitLab。其他主机只有在某个插件实例的 `baseUrl` 与之同主机（https 还要同端口、路径以实例子路径开头，去掉后才是项目路径；ssh 只比主机）或 glab 有这个主机的 token 时才算 GitLab。陌生主机一律不认，从不拿 token 去试。
 
 **创建**（`pullRequests.check` → `draft` → `create`）：先按序检查 origin 是否在支持的托管上（blocker 仍叫 `not-github`）、是否检出分支、有没有该托管的凭据、分支是否就是默认分支、分支是否已有 PR、有没有未提交的改动、有没有新提交、起点分支在不在远端（依赖任务的分支没推送时改为合入默认分支并说明）。base 取任务分支的起点（`TaskRepo.start.ref` 去掉 `origin/`），项目的 `.antumi/project.json` 可用 `pullRequest.base`、`pullRequest.draft` 改默认值（不算进信任哈希）。标题和说明由小模型拟（`pull-request-draft.ts`，用量记为 `pullRequest`）：读分支提交、diffstat、任务标题/详情/方案、`.github/pull_request_template.md`（GitLab 先找 `.gitlab/merge_request_templates/Default.md`）和 AGENTS/CONTRIBUTING 里关于 PR/MR 的一节，全部围在标签里当作要描述的内容而不是指令；从同一仓库的 GitHub issue 导入的任务，说明末尾加 `Fixes owner/repo#n`，同一项目的 GitLab issue（键是 `<项目完整路径>#<iid>`）加 `Closes group/project#n`。GitLab 的草稿是标题前加 `Draft: `。创建前远端没有分支的提交就先推送（走 `pushBranch`，带仓库锁和 Agent 空闲检查），对话框里看到的分支和当前不符会拒绝（`git-branch-changed`）。多项目任务每个仓库各开一个，说明里互相链接。
 
@@ -132,7 +136,7 @@ GitLab 的凭据按序是 GitLab 来源插件（来源 ID `gitlab`）每个实�
 
 **Agent 的工具**：`antumi_pull_request_status`（只读）和 `antumi_pull_request_create`（`repoPath` 可以是项目路径或它的 worktree，按真实路径比较；创建时的推送不等 Agent 空闲，因为发起的正是这一轮的 Agent）；创建走 `pullRequests.agentCreate`，不自己询问 MCP 权限的 Agent（`mcpApproval === 'antumi'`）由 Antumi 在聊天里先问（`AgentPullRequests`，和终端命令的确认一样，20 秒没答复返回「等待用户确认」，之后再调一次即可）。两个工具名不变，GitLab 上同样可用。
 
-**新旧客户端**：旧客户端的 schema 不认 `host: 'gitlab'`，一条这样的链接会让它整个 `pullRequests.listAll` 解析失败、丢掉全部链接。所以客户端在 `system.hello` 里用 `reads` 声明读得懂什么（`CLIENT_READS`，现在是 `pull-requests-gitlab`；旧 core 会忽略这个字段），core 记在连接上，`pull-request-readers.ts` 据此过滤：没声明的连接收不到 GitLab 的链接（`list`、`listAll`、`refresh`、`pullRequests.changed` 按连接分别发），`check` 对它把 GitLab 仓库报成 `not-github`，`create` 在推送之前就拒绝。不升 `PROTOCOL_VERSION`；手机不调用这些方法，不受影响。
+**新旧客户端**：旧客户端的 schema 不认 `host: 'gitlab'`，一条这样的链接会让它整个 `pullRequests.listAll` 解析失败、丢掉全部链接。所以客户端在 `system.hello` 里用 `reads` 声明读得懂什么（`CLIENT_READS`，现在是 `pull-requests-gitlab` 和 `pull-requests-cnb`，两者独立声明；旧 core 会忽略这个字段），core 记在连接上，`pull-request-readers.ts` 据此过滤：没声明的连接收不到 GitLab 的链接（`list`、`listAll`、`refresh`、`pullRequests.changed` 按连接分别发），`check` 对它把 GitLab 仓库报成 `not-github`，`create` 在推送之前就拒绝。CNB 同样按独立声明过滤，能读 GitLab 的旧客户端仍收不到 CNB 链接。不升 `PROTOCOL_VERSION`；手机不调用这些方法，不受影响。
 
 **已知的限制**：GitLab 的外部提交状态（不在流水线 job 里的 commit status）不算进检查；子路径安装的实例要靠插件的 `baseUrl` 才认得出 https remote 的子路径，glab 只按主机认；glab 把 token 放在系统钥匙串时 `glab config get token` 可能取不到；GitLab 的 token 没有登录名，`accountFor` 为空。
 
@@ -358,7 +362,7 @@ OpenCode 发消息时不告诉 Antumi 用户消息的 ID，只有回复的块带
 
 ### 统一编码规则
 
-「设置 → 编码规则」管理跨 Agent 共享的全局和项目级编码规范，默认关闭（`ChatSettings.codingRulesEnabled = false`），关闭时零开销、不触碰启动指令。Antumi 不修改任何项目仓库或 Agent 原生配置文件（如 `CLAUDE.md`、`AGENTS.md`、`GEMINI.md`），仅以只读方式探测并展示各 Agent 的原生规则文件，并支持将 Markdown、纯文本、`.docx`、HTML、JSON/YAML 或已探测的原生规则文件一键导入到平台规则库。
+「设置 → 项目 → 编码规则」管理跨 Agent 共享的全局和项目级编码规范，默认关闭（`ChatSettings.codingRulesEnabled = false`），关闭时零开销、不触碰启动指令。Antumi 不修改任何项目仓库或 Agent 原生配置文件（如 `CLAUDE.md`、`AGENTS.md`、`GEMINI.md`），仅以只读方式探测并展示各 Agent 的原生规则文件，并支持将 Markdown、纯文本、`.docx`、HTML、JSON/YAML 或已探测的原生规则文件一键导入到平台规则库。
 
 - **存储与匹配**：规则持久化在 `coding_rules` 表，每条可按作用域（全局 / 项目，项目路径经 Git 主 checkout 归一化以兼容 worktree）、适用 Agent（全部或子集）、工作模式（全部 / 开发 / 只读）与冲突策略（`supplement` 与项目文件共存 / `override` 强约束）配置。新建会话页可在弹窗内按条勾选或临时启用规则（保存在 `conversations.coding_rule_ids`），不影响全局设置；已保存智能体可通过 `inheritCodingRules` 单独选择是否继承。
 - **注入、预算与缓存稳定**：按 `AgentDescriptor.instructionDelivery` 走既有 `roleInstructions` 通道（Claude/Pi/OMP 经系统指令追加，Codex 经 `developer_instructions`，其余 ACP 系经首条消息双轨注入且不污染聊天记录与导入）。规则排在启动指令最前面，按 `override → supplement`、`global → project` 与顺序确定性打包，硬预算 10,000 字且为智能体记忆预留 2,000 字（整条打包不截断，转义 `</antumi_rules>` 围栏）。每个阶段启动时冻结快照至 `conversation_rule_snapshots`。续接原会话（`resume`）或原生分叉的阶段不重算，沿用那段会话开始时的快照，开始时没有规则的就一直没有：续接的会话只认它最初拿到的启动指令（Claude Code 2.1.310、codex-cli 0.173 实测，续接时换掉系统指令不生效），快照写的必须是它真正拿到的。编辑规则后旧快照标为「已变更」，新规则在新会话或换 Agent 开出的新会话里生效。
@@ -581,7 +585,7 @@ Claude Code 以 `claude -p --input-format stream-json --output-format stream-jso
 - **通知**：窗口不在前台时，Agent 等你允许或回答、这一轮做完、异常退出，都发一条系统通知，点它回到那条会话或任务（任务的聊天用任务的标题）。Dock 图标上的数字是等你处理的会话和任务有几个：Agent 在等你、你没看到的做完的回合、任务里等你回复的 Agent，一个任务的聊天只算一次（macOS 和 Linux；Windows 没有角标）。设置 → 通知 可以关掉通知，角标不受影响。macOS 第一次会问要不要允许 Antumi 通知。
 - **记录**：每个聊天阶段把收发的每一帧写进 `sessions/<id>/stages/<阶段 id>.jsonl`，聊天界面就是从它重建的。用户消息和最终回复也记进会话消息，标题、搜索和移交都靠它们。Cursor 的 ACP 流式增量落盘，用于重建中途停止的回复；其他 Agent 的增量依各自协议处理，Codex 被中断的回合里只流式显示过的半截回复，重新打开后就没有了。
 - **和 Agent 自己的终端界面的区别**：没有 Agent 自己的快捷键；斜杠命令在输入框里输入 / 选用（Codex 只有 /compact、/review 和技能）。Claude Code 在 `-p` 模式下不会弹出「是否信任这个目录」的确认，请只在你信任的项目里用 Antumi。Codex 的 app-server 还在实验阶段，版本太旧、没有 app-server 时会明确提示。
-- **固定的聊天命令**（core 声明 `chat-command-pins`）：设置 → 聊天命令 里每条命令可以「固定」，最多 3 条，按全部命令合计（`MAX_PINNED_CHAT_COMMANDS`，core 的 `chatCommands.pin` 拒绝第 4 条），固定时间 `pinnedAt` 决定先后，编辑命令不影响固定。它们排在会话输入框上方那一行、消息列表按钮左边（`ChatPinnedCommands`），项目命令只在该项目的会话里显示；输入框被审批卡片、归档或另一栏占住时不显示，紧凑模式没有这一行。提示词里有 `$ARGUMENTS` 的，点击后把 `/名称 ` 填到输入框开头（原有的字留在后面当参数），光标停在名称后；没有的直接把提示词发出去，Agent 正忙就排队，输入框里写的不动，此刻发不了（比如正在启动）就改为填进输入框。点击经 `composer-command-runs` 交给那条会话的输入框执行，因为只有它知道里面写了什么、能不能发。放不下时从右往左收进「更多」菜单，按隐藏的一份副本量出的宽度计算。
+- **固定的聊天命令**（core 声明 `chat-command-pins`）：设置 → 会话 → 聊天命令 里每条命令可以「固定」，最多 3 条，按全部命令合计（`MAX_PINNED_CHAT_COMMANDS`，core 的 `chatCommands.pin` 拒绝第 4 条），固定时间 `pinnedAt` 决定先后，编辑命令不影响固定。它们排在会话输入框上方那一行、消息列表按钮左边（`ChatPinnedCommands`），项目命令只在该项目的会话里显示；输入框被审批卡片、归档或另一栏占住时不显示，紧凑模式没有这一行。提示词里有 `$ARGUMENTS` 的，点击后把 `/名称 ` 填到输入框开头（原有的字留在后面当参数），光标停在名称后；没有的直接把提示词发出去，Agent 正忙就排队，输入框里写的不动，此刻发不了（比如正在启动）就改为填进输入框。点击经 `composer-command-runs` 交给那条会话的输入框执行，因为只有它知道里面写了什么、能不能发。放不下时从右往左收进「更多」菜单，按隐藏的一份副本量出的宽度计算。
 - **需要新的 daemon**：聊天界面依赖 daemon 的新方法。如果运行中的 daemon 是更早的版本，新建会话会提示重启它（`pnpm dev:daemon`）；重启 daemon 会结束它正在托管的 Agent 和终端。
 - **提交并推送**：会话空闲时，点标题旁的分支，在项目下选择「Commit & Push」，确认提交信息后即可提交这个仓库的全部改动并推送当前分支；没有 upstream 时自动使用 origin。多项目会话分别操作每个仓库。
 
@@ -645,7 +649,7 @@ Codex 首条消息未送达时，线程可能尚无 rollout 文件。恢复若�
 
 ### 导入外部 Agent 的会话
 
-设置 → 导入会话、新手引导和总览共用 `SessionImports`。扫描和解析由各 adapter 的 `transcripts` 提供，core 只读来源，不启动 CLI、不改来源数据库或日志；desktop 只展示与调用 RPC。勾选后导入成不启动的普通会话，下一条消息才恢复或移交；导入后也可切换 Agent。扫描失败按来源报告，其他来源仍可使用。
+设置 → 会话 → 导入会话、新手引导和总览共用 `SessionImports`。扫描和解析由各 adapter 的 `transcripts` 提供，core 只读来源，不启动 CLI、不改来源数据库或日志；desktop 只展示与调用 RPC。勾选后导入成不启动的普通会话，下一条消息才恢复或移交；导入后也可切换 Agent。扫描失败按来源报告，其他来源仍可使用。
 
 Core 从原工作目录查找 Git 主检出目录，以可选的 `projectGroupPath` 返回给导入页并记录到会话。导入页和会话侧栏按完整项目路径分组，侧栏的「＋」与新导入的最近项目记录使用主检出目录。新手引导和总览按项目各选最近一条；原 `cwd` 仍可在导入页查看和搜索，续聊、文件访问与 Git 检视使用原工作目录。普通目录、没有主检出的裸仓库及 Git 无法识别的目录沿用原路径。Antumi 自己建的会话同样记录归属：创建、延后准备好工作区、给无项目会话加上项目时，都按主项目目录查主检出目录，所以在工作树里开的会话和所属仓库列在同一组；fork 沿用来源会话的归属。Core 启动后在后台给还没有归属的会话（导入的和自建的）按现存工作目录补齐，通过 `conversations.changed` 刷新侧栏，与来源日志是否还在无关；工作树已被清理的，用清理时记下的所属仓库。已保存的归属在工作树消失后仍可显示，目录缺失的导入限制照旧。
 
@@ -734,7 +738,7 @@ Core 从原工作目录查找 Git 主检出目录，以可选的 `projectGroupPa
 1. **protocol**：在 `packages/protocol/src/agent.ts` 的 `AGENT_KINDS` 里加 id，新建 `packages/protocol/src/agents/<id>.ts` 写一个 `AgentDescriptor`，再登记进 `agents/index.ts` 的 `AGENT_DESCRIPTORS`。descriptor 是纯数据，core 和各客户端共用，内容包括名称、它怎么称呼 Antumi 的权限模式、新会话的起始模式、分析事项用的只读模式（`discussionMode`）、能力开关（`unattended`、`bypass`、`autoMode`、`pathMentions`、`optionsWhileBusy`）、统一编码规则的注入通道（`instructionDelivery`，缺省按 `first-message` 随首条消息双轨注入）、安装和登录提示、用量重置在哪里用，以及它在 limitreset.net 上对应的产品（`resetTracker`，可选）。core 每小时请求一次 `https://limitreset.net/api/v1/status`（手动刷新用量时也请求，至少隔 5 分钟）；它的 Codex 数据转自 Codex Resets，所以当它连不上，或它自己同步 Codex Resets 失败、超过 6 小时没成功（`discovery`）时，Codex 改问 `https://codex-resets.com/api/v1/status`（没有概率，其余照常），两边都失败就保留上次的结果。把各产品最近一次全员重置、已预告但未生效的重置、48 小时内再次重置的估算概率，作为 `AgentUsage.globalResets` 随用量推给客户端；设置 → 用量额度里可以关掉（`ChatSettings.resetAnnouncements`，默认开），关掉后不再发请求。数据由社区汇总自 X 上的公告，未经核实，界面注明非官方并按 LimitReset 的要求注明来源。界面只读这些数据，不自己编码规则。
 2. **core**：新建 `packages/core/src/agents/<id>/`，写一个 `AgentAdapter`（`agents/agent-adapter.ts`），再登记进 `agents/index.ts` 的 `AGENT_ADAPTERS`。adapter 负责以下几项，大多可选，没给就走默认实现：
    - 必填：driver（实现 `ChatDriver`）、启动命令（argv 数组，需要时加环境变量 `env`）、能用的权限模式、会话策略（是否预先指定会话 id、会话是否绑定目录、原生 fork 能从任意一轮、只能整个会话复制（只用于从最新一轮分叉），还是不支持）。
-   - 可选：模型目录、环境检测、登录检查、用量读取、使用重置卡（`useResetCredit`，没有它就只能在 Agent 自己的应用里用）、CLI 安装命令、应用发现、原生规则文件清单（`nativeRuleFiles`，用于在「设置 → 编码规则」与检查器中只读展示该 Agent 的用户级原生规则文件）。
+   - 可选：模型目录、环境检测、登录检查、用量读取、使用重置卡（`useResetCredit`，没有它就只能在 Agent 自己的应用里用）、CLI 安装命令、应用发现、原生规则文件清单（`nativeRuleFiles`，用于在「设置 → 项目 → 编码规则」与检查器中只读展示该 Agent 的用户级原生规则文件）。
    - 可选 hooks，用于命令行之外的特殊需求：启动前后的准备（`launch`，`prepare` 可以换可执行文件，也可以追加它刚写出的文件的参数，比如 Pi 的扩展）、回合处理（`turns`：串行发送、取消后分阶段停止进程、首帧超时、换新进程重试、拒绝理由作为消息发送）。注册时 `checkAdapter()` 会检查这些 hooks 是否配套，比如声明了首帧超时，就必须同时能停进程、能重试。
    - 可选的多个后端（如 Antigravity 的 agy 原生 ACP 和独立 ACP 服务）：descriptor 写 `backendModes`（各后端的权限模式，键即后端 id）、`backendNames`（设置里的名称）和 `legacyBackend`（有选择之前用的后端），adapter 写 `chooseBackend`（接收用户的选择或 `auto`）和 `resolveBackend`（新阶段实际用哪个）。选择存在聊天设置的 `agentBackends`，取值规则在 protocol 的 `agent-backend.ts`：新装机写 `auto`，老装机没选过时用 `legacyBackend`。设置 → 外部智能体按 descriptor 显示「运行后端」切换，core 启动时和每次改动时把选择交给 adapter；每个阶段记下自己跑在哪个后端上，已有对话不随全局选择改变。
 3. **desktop**：放一个图标资源，登记进 `components/icons.tsx` 的 `AGENT_MARKS`。
@@ -812,7 +816,7 @@ desktop 在首次连接且环境、供应商和任务来源数据到齐后启动
 
 `setup-progress.ts` 计算当前步骤，本机偏好保存状态、所选 Agent、原生配置确认、接着聊和任务来源选择。原生配置未知时用户可自行确认；确认按 Agent、实际路径和版本绑定，不改写检测事实，不能越过已知未登录、检测失败或版本不兼容。首次使用才授权的 Agent 可以明确推迟授权，不为此创建会话。已看过旧指导或已有任务、会话的用户不会自动触发，完成或主动退出后也不会自动重弹，可从左下角帮助 → 检查使用环境手动继续。任务来源凭证及必填设置保存后即可完成，是否启用同步、同步成功和导入任务不属于完成条件。
 
-Agent 可用之后、任务来源之前是「接着聊」一步：从零用一个新工具，不如在已有的工作上接着做。引导一开始就在后台调 `sessionImports.list`（`external-sessions.ts`，失败不报错，当作没有），到这一步时多半已有结果；还没回来时停在这一步显示「正在找」，不先跳到任务来源再跳回来。可接着聊的会话（`resumable-sessions.ts`）是未导入、目录还在、所属 Agent 已启用且没被确认未登录的；数量按全部算，列出最新的 3 个，每个目录只取一个。点「接着聊」导入这一个并打开它，「查看全部」去设置 → 导入会话，「从新会话开始」跳过；没有可接着聊的会话或 core 不支持导入时整步跳过。总览在还没有任何任务和会话时显示同样的「接着聊」卡片，引导这一步还没做完时不显示，免得重复；退出了引导，它还在。
+Agent 可用之后、任务来源之前是「接着聊」一步：从零用一个新工具，不如在已有的工作上接着做。引导一开始就在后台调 `sessionImports.list`（`external-sessions.ts`，失败不报错，当作没有），到这一步时多半已有结果；还没回来时停在这一步显示「正在找」，不先跳到任务来源再跳回来。可接着聊的会话（`resumable-sessions.ts`）是未导入、目录还在、所属 Agent 已启用且没被确认未登录的；数量按全部算，列出最新的 3 个，每个目录只取一个。点「接着聊」导入这一个并打开它，「查看全部」去设置 → 会话 → 导入会话，「从新会话开始」跳过；没有可接着聊的会话或 core 不支持导入时整步跳过。总览在还没有任何任务和会话时显示同样的「接着聊」卡片，引导这一步还没做完时不显示，免得重复；退出了引导，它还在。
 
 宠物引导浮在状态栏上方，不占工作区高度，卡片以外仍可操作；进入设置仍可见，输入、弹层和终端保持原有交互。开启引导时暂停普通宠物，关闭宠物则只显示文字和按钮。设置页导航读取 store 中的目标，支持引导在设置已打开时切换到正确章节。左下角齿轮旁的帮助菜单提供「使用指南」和「检查使用环境」；关于页只保留版本及产品信息。使用指南是静态配置与功能查阅，不读取完成状态、不创建会话。阅读时暂时隐藏宠物引导并保留进度，离开文档后恢复；从帮助启动环境检查会关闭文档。技巧的场景提示独立于首次引导。
 
@@ -868,9 +872,32 @@ Agent 可用之后、任务来源之前是「接着聊」一步：从零用一�
 
 智能体和聊天命令的创建参数不接受更新用的 `id`，其余沿用对应 RPC 的字段和默认值；修改走单独的 `*_update` 工具，`id` 必填、只传要改的字段。智能体、团队和聊天命令的保存 RPC 是整体替换，修改工具先从对应的 list 读出当前值，把给出的字段盖上去再保存，没给的字段保持原值而不是回到新建时的默认值；数组和 `members` 仍整体替换。预约和例程的 update RPC 本身就是部分修改，直接转发：预约只能改还在等待的，任务预约不能改发送内容。智能体配置查询返回全部保存的配置（含归档状态），不改变 `antumi_agent_list` 按当前会话权限列出可委派智能体的行为；创建配置不会启动会话或团队任务。一次性预约的 `notBefore` 是 Unix 毫秒时间戳或 null，支持已有任务和会话目标；周期例程按 core 所在机器的本地时间执行，每次新开会话，交给智能体的也可以发到它的常驻会话。安装技能仓库后默认不启用，通过独立的启用工具显式选择技能和适用 Agent；启用策略是完整替换，冲突和生效时机与设置页一致。不开放归档、删除、取消或立即执行等其他管理操作。
 
-只有未归档的普通主会话及单 Agent 任务会话可用；规划、只读模式和只读工作区仅提供查询工具。团队成员与队长（包括还未产生团队运行记录的规划阶段）、委派子会话、群聊成员、例程和小助手均不提供这些工具。服务器启动时根据会话范围、模式和 core 的 feature 列表筛选工具；每次调用在同一条 RPC 连接里重新检查范围和模式，再调用业务 RPC。切到规划或只读后，旧工具调用也会被拒绝；读取会话或检查权限失败时不继续操作。未开启的工具在下次启动 MCP 时重新确定。
+权限只由用户设：智能体的权限、委派模式、只协调、常驻会话的项目、聊天平台和头像，以及团队成员的权限模式（成员自己的模式先于团队的，Agent 能设就能让成员全部放行），工具都不收，传了报参数不对。修改团队时整份传入的成员按 id 保留用户给各成员选的模式，新成员没有自己的模式，按团队的走。
+
+只有未归档的普通主会话及单 Agent 任务会话可用；规划、只读模式和只读工作区仅提供查询工具。团队成员与队长（包括还未产生团队运行记录的规划阶段）、委派子会话、群聊成员、例程和小助手均不提供这些工具。服务器启动时根据会话范围、模式和 core 的 feature 列表筛选工具；每次调用在同一条 RPC 连接里重新检查范围和模式，再调用业务 RPC。切到规划或只读后，旧工具调用也会被拒绝；读取会话或检查权限失败时不继续操作。未开启的工具在下次启动 MCP 时重新确定。整组默认关闭，用户在 设置 → 运行与权限 → 内置工具 打开后才提供（见下节）。
 
 新增查询工具列入 `antumiReadTools`（Claude 启动时就不问）。其余 Antumi 工具 Agent 来问时由 core 替用户允许（`antumiToolAnswer`，在 `ConversationService` 的各种自动回答之后，无人值守和锁死的会话先按它们自己的规则答）：它们只在 Antumi 里动作，要用户拿主意的地方 Antumi 自己会问（比如浏览器打开新网站）。只有越出 Antumi 的三个照旧按权限模式由 Agent 问：`terminal_run`（等同于跑 shell 命令）、创建 PR（发到代码托管平台）、安装技能（从外面下载）。Codex 本来就不为 MCP 工具发审批。MCP annotations 分别标明只读、重复调用和外部访问：创建与安装不标幂等，技能启用和各修改工具标幂等，修改工具另标 `destructiveHint`（覆盖已有值），市场搜索与仓库安装标记访问外部资源。参数错误和 core 的业务拒绝以工具错误返回，不自动重试写操作。历史工具的读取开关独立，管理工具不额外提供任务或会话历史查询；预约目标须来自已知 ID 或用户允许读取的历史。
+
+### Antumi 工具的开关与体积
+
+Antumi 的 MCP 工具定义（名称、说明和参数 schema）每一轮都占 Agent 的上下文：没有延迟加载工具的 Agent 每轮都要付，有的 Agent 所有 MCP 服务器共用一份工具预算，超了就静默丢掉最大的几个工具。所以工具表要小，也让用户能关掉用不上的。
+
+**开关**：设置 → 运行与权限 → 内置工具，一组一个开关，从 Agent 下次启动起生效（关掉的组不进工具表，也不建）。待办和读取 Antumi 记录沿用原来的 `userTodos`、`readHistory`，关闭后立即生效（每次调用先问 core）；其余各组存在聊天设置的 `antumiTools`（按 `AntumiToolGroup` 取键，缺的取默认，`antumiToolsOn`）。core 在每次启动 Agent 时把关掉的组交给 MCP 服务的命令行（如 `--off terminal,profiles`，没有就是全开，和旧版一样）。
+
+| 组 | 工具 | 默认 |
+| --- | --- | --- |
+| 待办（`userTodos`） | `user_todo_*` | 开 |
+| 读取 Antumi 记录（`readHistory`） | `history_*` | 开 |
+| 终端（`terminal`） | `terminal_*` | 开 |
+| Pull Request（`pullRequests`） | `antumi_pull_request_*` | 开 |
+| 内置浏览器（`browser`） | `browser_*`，含收藏 `browser_bookmarks` | 开 |
+| 管理：智能体（`profiles`）、团队（`squads`）、预约（`schedules`）、例程（`routines`）、技能（`skills`）、聊天命令（`chatCommands`） | 见上节 Antumi 管理工具，按类分组（`MANAGEMENT_GROUP_TOOLS`） | 关 |
+
+预览、委派、派出的活、看板任务、团队、向主会话提问、团队运行、记忆、任务来源和步骤清单不在开关里，总是按会话的条件提供。管理类合计最多（19 个工具），绝大多数会话用不上，所以各类默认都关，升级上来的也一样；设置里折叠成一行「管理」，展开后按类单独打开，比如只让 Agent 帮忙配例程。默认值只在 protocol 的 `ANTUMI_TOOL_DEFAULTS` 一处。
+
+**体积**：参数 schema 都经 `mcp-schema.ts` 压缩后再列出（手写的也在 `createMcpHandler` 里过一遍），调用照旧用完整的 zod schema 校验，错误信息会说哪里不对。去掉的是只保护 core 的边界和照抄的标识形状：`minLength: 1`、200 以上的 `maxLength`、50 以上的 `maxItems`、`minItems: 1`、`format: uuid`、以 slug 或哈希字符类开头的 `pattern`、`additionalProperties`、值为 null、空数组或空字符串的 `default`；默认值是 null 的字段去掉 null 分支（null 有别的意思的，比如修改时清空，保留）；带默认值的字段按 zod 的输入形状列为可选。留下的是调用方必须遵守的：所有 `minimum`/`maximum`、24 以内的 `maxItems`、大于 1 的 `minItems`、200 以下的 `maxLength`、HH:MM 这样的业务格式、有意义的默认值。智能体 id 不再列出整个枚举，写成字符串并指向 `antumi_agent_list`，传错时报错列出可用的 id。何时用一个工具写在启动说明（`agent-prompt.ts`）里，工具说明只写怎么调用；`show_preview` 的说明仍写明本会话的产物目录：不是每个 Agent 都读 MCP 服务的 instructions，不知道目录就会把样稿写到会话外，每次要用户授权；不带参数调用也会返回目录。
+
+`mcp-schema.test.ts` 列出所有组都在时的完整工具表，限定总字节数和单个工具的大小，并检查留下的业务限制还在；加工具或加长说明超了预算，先看能不能删，再考虑放宽。
 
 ### 用户的 MCP 服务器
 

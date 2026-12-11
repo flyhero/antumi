@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { agentCallOpen, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -63,6 +63,7 @@ import type { PullRequestService } from './pull-request-service'
 import { PetLibrary } from './pet-library'
 import { DanmakuCorpusStore } from './danmaku-corpus'
 import { createRpcHandlers } from './rpc-handlers'
+import { ConfigImportStore, ConfigTransferService } from './config-transfer'
 import { SessionImports } from './session-imports'
 import { SquadService } from './squad-service'
 import { SquadStore } from './squad-store'
@@ -291,6 +292,8 @@ const conversations = new ConversationService(
       memories.forgetConversation(event.id)
       workNotes?.forget(event.id)
       void browser.closeForConversation(event.id)
+      // In the background: a command may take seconds to stop, and the conversation is gone already.
+      void terminals.closeForConversation(event.id).catch((error: unknown) => console.error('[antumi-core] stopping a deleted conversation\'s terminals failed', error))
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
     }
     else if (event.type === 'workFailed') notifyWorkFailure(event.notice)
@@ -341,8 +344,8 @@ const conversations = new ConversationService(
   },
   projects,
   attachments,
-  // Read at each agent start, so turning history or to-dos off holds from the next start.
-  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, todos: chatSettings.current().userTodos }),
+  // Read at each agent start, so turning history, to-dos or a group of tools off holds from the next start.
+  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, todos: chatSettings.current().userTodos, off: antumiToolsOff(chatSettings.current().antumiTools) }),
   worktreeRoots,
   wire
 )
@@ -812,6 +815,7 @@ squads.setProfiles((id) => profiles.get(id))
 discussions.setProfiles({ saved: (id) => profiles.saved(id), heldMode: (profile) => profiles.heldMode(profile) })
 conversations.setProfiles((id) => profiles.saved(id))
 conversations.setCallCleanup((id) => profiles.cancelForParent(id))
+conversations.setDelegationOpen((id) => profiles.busy(id))
 service.setDelegationBusy((id) => profiles.busy(id) || Boolean(squadCalls?.summary(id).open))
 conversations.setDelegationStatus((id) => {
   const agents = profiles.summary(id)
@@ -1076,6 +1080,11 @@ const modelProviders = new ModelProviderStore(paths.modelProviders, credentials,
   planUsage.sync()
 }, undefined, (id) => conversations.providerCredentialsChanged(id))
 await modelProviders.load()
+const configTransfer = new ConfigTransferService({
+  profiles, squads, presets: discussionPresets, chatCommands, providers: modelProviders, mcp: mcpServers,
+  registry: new ConfigImportStore(path.join(paths.home, 'config-imports.json')),
+  version: packageJson.version, platform: process.platform
+})
 conversations.setModelProviders(modelProviders)
 // Handed through Antumi's launcher, so no secret is in an agent's command line or Antumi's logs.
 conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(agent).capabilities.userMcp ? mcpServers.forAgent(agent).filter((server) => selected == null || selected.includes(server.name)).map((server) => userMcpServer(paths.home, server, readOnly)) : [])
@@ -1494,7 +1503,7 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules)
+    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)

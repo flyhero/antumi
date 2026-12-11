@@ -75,6 +75,14 @@ export type AccountSession = { access: string; refresh: string; expires: number;
 // a browser sign-in was made as, sent with its calls; none with a token the user gave.
 export type CreditsAuth = { origin: string; token: string; userId: string; client?: Record<string, string> }
 
+// Null fields are unknown to the service or absent from its response.
+export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null }
+
+// Claiming today: `already-claimed` and the two refusals are answers, not failures.
+export type CheckinClaim =
+  | { claimed: true; credit: number | null; streakDays: number | null }
+  | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' }
+
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
   // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
@@ -85,6 +93,12 @@ export type AccountSupport = {
     origin(edition: string | null | undefined): string | null
     renewalDue(session: AccountSession, now: number): boolean
     sessionEnded(session: AccountSession, now: number): boolean
+  }
+  // The timezone defines which day the service counts as today.
+  checkin?: {
+    timezone: string
+    status(auth: CreditsAuth): Promise<CheckinReading | null>
+    claim(auth: CreditsAuth): Promise<CheckinClaim>
   }
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.

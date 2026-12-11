@@ -1374,9 +1374,20 @@ void app.whenReady().then(async () => {
     OLD_DAEMON_CHECK_MS
   ).unref()
   app.on('activate', () => {
-    if (!mainWindow) {
+    if (!mainWindowInitialized || appQuitting) return
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow()
+      return
     }
+    const win = bringMainWindowUp()
+    if (!win || win.isFocused()) return
+    // macOS can give a floating panel focus while switching Spaces. Wait for the
+    // transition, and leave focus alone if the user has switched to another app.
+    setTimeout(() => {
+      if (appQuitting || mainWindow !== win) return
+      const focused = BrowserWindow.getFocusedWindow()
+      if (focused && (requestPopup.owns(focused.webContents) || desktopPet.owns(focused.webContents))) win.focus()
+    }, 500).unref()
   })
 })
 

@@ -248,6 +248,9 @@ export class ConversationService {
   refreshDelegation(id: string): void { const conversation = this.store.get(id); if (conversation) this.changed(conversation) }
   private delegationAvailable: ((id: string) => boolean) | null = null
   setDelegationAvailable(available: (id: string) => boolean): void { this.delegationAvailable = available }
+  // Whether delegations it made are still open: archiving would cancel them and drop their results.
+  private delegationOpen: ((id: string) => boolean) | null = null
+  setDelegationOpen(open: (id: string) => boolean): void { this.delegationOpen = open }
   private callCleanup: ((id: string) => Promise<void>) | null = null
   setCallCleanup(cleanup: (id: string) => Promise<void>): void { this.callCleanup = cleanup }
   // Refuses a start or a message the conversation may not take now. byUser: the user's own doing,
@@ -784,6 +787,17 @@ export class ConversationService {
     this.get(parentId)
     const helper = this.store.helper(parentId)
     return helper ? this.withChat(helper) : null
+  }
+
+  // The members these delegated to, at any depth: what goes with them when they are deleted.
+  delegatesOf(ids: readonly string[]): string[] {
+    const seen = new Set(ids)
+    const found: string[] = []
+    for (let next = [...seen]; next.length > 0;) {
+      next = next.flatMap((id) => this.store.children(id).map((child) => child.id)).filter((id) => !seen.has(id))
+      for (const id of next) { seen.add(id); found.push(id) }
+    }
+    return found
   }
 
   // Every conversation, including helpers and group members: who else works in a folder.
@@ -1388,6 +1402,7 @@ export class ConversationService {
     if (archived) {
       if (this.launching.has(id)) throw new Rejection('conversation-running')
       if (current.sessionId && !this.chats.idle(id)) throw new Rejection('chat-busy', 'the agent is still working')
+      if (this.delegationOpen?.(id)) throw new Rejection('delegation-running', '还有委派在进行，等它结束或先取消再归档')
       this.retiring.add(id)
       try {
         await this.callCleanup?.(id)
@@ -2652,8 +2667,13 @@ export class ConversationService {
     const { fallbackMode, launch, providerModels } = adapter
     // A member read-only by its instructions runs as its caller does, bypass included.
     const fenced = hasReadOnlyFence(conversation)
-    const allowBypass = !stage.planOnly && !fenced && (chosen.allowBypass ?? false)
+    const protectedReferences = agentDescriptor(stage.agent).bypassWithReferences === false &&
+      Boolean(conversation.discussionId || conversation.referencePaths?.length || knowledgeBase?.write === false)
+    const allowBypass = !stage.planOnly && !fenced && !protectedReferences && (chosen.allowBypass ?? false)
     const permissionModes = adapter.permissionModesFor?.(stage.backend, Boolean(stage.route)) ?? adapter.permissionModes
+    if (protectedReferences && permissionMode === 'bypass') {
+      permissionMode = unattendedPermission(stage.agent, 'acceptEdits', permissionModes) ?? fallbackMode ?? 'ask'
+    }
     const restartModes: readonly string[] = adapter.restartForModes?.(stage.backend) ?? []
     if (!allowBypass && permissionMode === 'bypass' && restartModes.includes('bypass')) permissionMode = fallbackMode ?? 'ask'
     if (fallbackMode && (!permissionMode || !permissionModes.includes(permissionMode))) permissionMode = fallbackMode

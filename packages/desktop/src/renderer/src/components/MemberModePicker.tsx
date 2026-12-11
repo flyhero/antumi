@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { ChatPermissionMode, heldMode, startModes, type AgentKind, type AgentProfile, type ChatModel } from '@antumi/protocol'
+import { agentDescriptor, ChatPermissionMode, heldMode, startModes, type AgentKind, type AgentProfile, type ChatModel } from '@antumi/protocol'
 import { t } from '../i18n'
 import { memberMode } from '../discussion-member-mode'
 import { modeDescription, modeOptions, modeTone, useAgentBackend } from './ChatOptionsBar'
@@ -57,5 +57,7 @@ export function MemberModePicker({ agent, model, onProvider, loading, value, dis
 // A group chat member's: what the user picked, else the mode the saved agent it is holds it to,
 // else the one its agent asks least in.
 export function DiscussionMemberModePicker({ profile, ...props }: Props & { profile?: Pick<AgentProfile, 'permissions' | 'delegationMode'> | null }) {
-  return <MemberModePicker {...props} settle={(offered) => memberMode(props.agent, offered, props.value ?? (profile ? heldMode(profile, offered) : null))} />
+  return <MemberModePicker {...props}
+    offer={agentDescriptor(props.agent).bypassWithReferences === false ? (modes) => modes.filter((mode) => mode !== 'bypass') : undefined}
+    settle={(offered) => memberMode(props.agent, offered, props.value ?? (profile ? heldMode(profile, offered) : null))} />
 }

@@ -44,7 +44,21 @@ describe('DeepSeek Harness ACP', () => {
     expect(driver.catalogComplete()).toBe(false)
     driver.apply({ dir: 'in', at: 3, frame: { id: 'dsh-models', result: { models: [] } } })
     expect(driver.catalogComplete()).toBe(true)
+    expect(driver.failure()).toBeNull()
     expect(driver.due()).toEqual([])
+  })
+
+  it.each([
+    [{ error: { code: -32602, message: 'Invalid params', data: { message: 'No API key' } } }, 'No API key'],
+    [{ result: {} }, 'DeepSeek Harness 返回了无效的模型列表']
+  ])('distinguishes a failed catalog response %j from an empty list', (response, message) => {
+    const driver = new AcpDriver(dshDialect, 'catalog', { cwd: '/project', extraDirs: [], resume: null }, true)
+    for (const frame of driver.due()) driver.apply({ dir: 'out', at: 0, frame })
+    driver.apply({ dir: 'in', at: 1, frame: { id: 'dsh-init', result: initialized } })
+    for (const frame of driver.due()) driver.apply({ dir: 'out', at: 2, frame })
+    driver.apply({ dir: 'in', at: 3, frame: { id: 'dsh-models', ...response } })
+    expect(driver.catalogComplete()).toBe(true)
+    expect(driver.failure()).toBe(message)
   })
 
   it('offers provider default as a selectable effort and sends its native empty value', () => {

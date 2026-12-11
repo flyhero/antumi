@@ -827,6 +827,19 @@ describe('ConversationService', () => {
     expect(store.get(child.id)?.archivedAt).toBeNull()
   })
 
+  it('will not put a caller away while a delegation it made is open, so its result is not lost', async () => {
+    const parent = await service.create('claude', [root], false, { deferStart: true })
+    const child = await delegateOf(parent.id)
+    let open = true
+    service.setDelegationOpen((id) => id === parent.id && open)
+    await expect(service.setArchived(parent.id, true)).rejects.toMatchObject({ reason: 'delegation-running' })
+    expect(store.get(parent.id)?.archivedAt).toBeNull()
+    expect(store.get(child.id)?.archivedAt).toBeNull()
+    open = false
+    await service.setArchived(parent.id, true)
+    expect(store.get(child.id)?.archivedAt).toEqual(expect.any(Number))
+  })
+
   it('deletes delegated members with their caller', async () => {
     const parent = await service.create('claude', [root], false, { deferStart: true })
     const child = await delegateOf(parent.id)
@@ -836,6 +849,47 @@ describe('ConversationService', () => {
     expect(store.get(child.id)).toBeNull()
     expect(store.get(other.id)).not.toBeNull()
     expect(daemon.killed).toHaveLength(1)
+  })
+
+  it('names the members that go with their callers, at any depth', async () => {
+    const parent = await service.create('claude', [], false, { deferStart: true })
+    const child = await delegateOf(parent.id)
+    const grandchild = await delegateOf(child.id)
+    const second = await service.create('claude', [], false, { deferStart: true })
+    const sibling = await delegateOf(second.id)
+    await delegateOf((await service.create('claude', [], false, { deferStart: true })).id)
+    expect(service.delegatesOf([parent.id]).sort()).toEqual([child.id, grandchild.id].sort())
+    expect(service.delegatesOf([parent.id, second.id, child.id]).sort()).toEqual([grandchild.id, sibling.id].sort())
+    expect(service.delegatesOf([grandchild.id])).toEqual([])
+  })
+
+  it('says what retiring conversations touches: members at any depth, those still at work, and running terminals', async () => {
+    const parent = await service.create('claude', [root], false, { deferStart: true })
+    const child = await delegateOf(parent.id)
+    const grandchild = await delegateOf(child.id)
+    const records = new AgentProfileStore(path.join(root, 'antumi.db'))
+    const profiles = new AgentProfileService(records, service, { profile() {}, call() {} })
+    const terminals = new TerminalService(path.join(root, 'antumi.db'), daemon, () => {})
+    try {
+      const profile = profiles.save({ name: 'Reviewer', agent: 'claude', capability: 'readOnly' })
+      const call = (parentId: string, conversationId: string, state: 'running' | 'completed') => records.saveCall(AgentCall.parse({
+        id: randomUUID(), parentId, conversationId, profile, instruction: 'Review',
+        permissionMode: 'readOnly', readOnly: true, state, result: null, error: null, delivered: false, createdAt: 1, updatedAt: 1
+      }))
+      call(parent.id, child.id, 'completed')
+      call(child.id, grandchild.id, 'running')
+      await terminals.run(grandchild.id, root, 'pnpm dev')
+      const finished = await terminals.run(parent.id, root, 'pnpm test')
+      terminals.handleExit(finished.sessionId, 0)
+      await terminals.run((await service.create('claude', [], false, { deferStart: true })).id, root, 'pnpm dev')
+      await withLimits(async (limits) => {
+        const impact = await chatRpc(limits, profiles, terminals)['conversations.retireImpact']({ ids: [parent.id] }, connection)
+        expect({ ...impact, delegates: [...impact.delegates].sort() }).toEqual({ delegates: [child.id, grandchild.id].sort(), runningDelegates: 1, dispatched: 0, terminals: 1 })
+      })
+    } finally {
+      terminals.close()
+      await profiles.close()
+    }
   })
 
   it('tidies members a caller left behind: deleted with a deleted one, put away with an archived one', async () => {

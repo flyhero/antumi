@@ -2,7 +2,7 @@ import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, Workbud
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -60,7 +60,13 @@ import {
   type SquadRun,
   type SquadPlanRef,
   type PullRequestLink,
-  type PluginInfo
+  type PluginInfo,
+  type ConfigTransferBundle,
+  type ConfigTransferCategory,
+  type ConfigTransferImportRequest,
+  type ConfigTransferImportResult,
+  type ConfigTransferPathMapping,
+  type ConfigTransferPreview
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
 import { forgetPluginPageFiles } from './plugin-page-files'
@@ -223,6 +229,7 @@ export type CoreState = {
   settingsOpen: boolean
   // Which settings section to show when settings open; null keeps the first.
   settingsSection: string | null
+  settingsCodingRulesProject: string | null
   // The source inbox takes the right-hand pane instead of a task.
   inboxOpen: boolean
   // The inbox tab last shown, as an inboxKey; the tabs appear once two sources are signed in.
@@ -381,6 +388,7 @@ export const useCore = create<CoreState>()(() => ({
   startingTasks: [],
   settingsOpen: false,
   settingsSection: null,
+  settingsCodingRulesProject: null,
   inboxOpen: false,
   inboxTab: null,
   gitPanelOpen: false,
@@ -577,6 +585,10 @@ export function openCodingRulesSettings(): void {
   setSettingsOpen(true, 'coding-rules')
 }
 
+export function openProjectCodingRules(projectPath: string): void {
+  setSettingsOpen(true, 'coding-rules', projectPath)
+}
+
 export function showSourceUpdates(target: SourceUpdateTarget): void {
   useCore.setState(target.kind === 'task'
     ? { inspectorOpen: true, taskInspectorTab: 'source' }
@@ -720,6 +732,13 @@ export async function releaseIdleChats(): Promise<void> {
 // The list updates when core says so, through terminals.changed.
 export function closeTerminal(id: string): void {
   void perform((rpc) => rpc.call('terminals.close', { id }))
+}
+
+// Stopped, not closed: each tab keeps what it printed. Not waited on, as a command may take a while to end.
+export function stopTerminals(terminals: readonly Terminal[]): void {
+  for (const { id, conversationId } of terminals) {
+    if (conversationId) void perform((rpc) => rpc.call('terminals.stop', { conversationId, id }))
+  }
 }
 
 export function selectTerminal(id: string): void {
@@ -1393,8 +1412,8 @@ export function setNewTaskOpen(open: boolean, draft: NewTaskDraft | null = null)
   useCore.setState({ newTaskOpen: open, newTaskDraft: open ? draft : null })
 }
 
-export function setSettingsOpen(open: boolean, section: string | null = null): void {
-  useCore.setState({ settingsOpen: open, settingsSection: section, ...(open ? { overviewOpen: false } : {}) })
+export function setSettingsOpen(open: boolean, section: string | null = null, codingRulesProject: string | null = null): void {
+  useCore.setState({ settingsOpen: open, settingsSection: section, settingsCodingRulesProject: codingRulesProject, ...(open ? { overviewOpen: false } : {}) })
 }
 
 export function openGit(workspace?: string): void {
@@ -1647,6 +1666,20 @@ export async function clearAccountCredits(agent: AgentKind, id: string): Promise
 
 export async function setAccountCheckin(agent: AgentKind, id: string, checkin: boolean): Promise<void> {
   await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
+}
+
+// Today's check-in as core read it from the service; null when this core cannot read one.
+export async function accountCheckinStatus(agent: AgentKind, id: string): Promise<AccountCheckin | null> {
+  return await perform((rpc) => rpc.call('accounts.checkinStatus', { agent, id }))
+}
+
+// Claims today's, waiting for core to read the balance again when it did.
+export async function claimAccountCheckin(agent: AgentKind, id: string): Promise<AccountCheckinClaim | null> {
+  return await perform((rpc) => rpc.call('accounts.claimCheckin', { agent, id }))
+}
+
+export function useAccountCheckinStatusSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-checkin-status') ?? false)
 }
 
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
@@ -1944,6 +1977,22 @@ export function testAgentProxy(params: RpcParams<'system.testAgentProxy'> = {}):
 
 export function useModelProvidersSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('model-providers') ?? false)
+}
+
+export function useConfigTransferSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('config-transfer') ?? false)
+}
+
+export function exportConfigTransfer(categories?: ConfigTransferCategory[]): Promise<ConfigTransferBundle | null> {
+  return perform((rpc) => rpc.call('config.export', categories ? { categories } : {}))
+}
+
+export function previewConfigTransfer(content: string, pathMappings?: ConfigTransferPathMapping[]): Promise<ConfigTransferPreview | null> {
+  return perform((rpc) => rpc.call('config.previewImport', pathMappings?.length ? { content, pathMappings } : { content }))
+}
+
+export function importConfigTransfer(params: ConfigTransferImportRequest): Promise<ConfigTransferImportResult | null> {
+  return perform((rpc) => rpc.call('config.import', params))
 }
 
 export function useSessionImportSupported(): boolean {

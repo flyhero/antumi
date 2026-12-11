@@ -6,7 +6,7 @@ import { TurnPerformance } from './TurnPerformance'
 import { addQuote } from '../chat-quotes'
 import { focusChatInput } from '../helper-conversations'
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { agentDescriptor, CODEX_IMAGE_GENERATION, cursorProviderError, isBrowserTool, isLocked, isPlanApproval, isPreviewTool, chatReferencesIn, parseHandoffMessage, scheduledRunIn, toolImagePath, type AgentKind, type ChatItem, type Conversation, type ConversationStage } from '@antumi/protocol'
+import { agentDescriptor, antigravityProviderError, CODEX_IMAGE_GENERATION, cursorProviderError, isBrowserTool, isLocked, isPlanApproval, isPreviewTool, chatReferencesIn, parseHandoffMessage, scheduledRunIn, toolImagePath, type AgentKind, type ChatItem, type Conversation, type ConversationStage } from '@antumi/protocol'
 import { ChatBrowserTabs, firstBrowserCall, shouldOpenBrowser, useWatchBrowserTabs } from '../browser-state'
 import { ChatBrowserCard, ChatBrowserRun, ChatShotCard } from './ChatBrowserCard'
 import { chatBlocks, chatPageCursor, olderChatParams, disclosuresOfTools, finalReplies, itemKey, pathShortener, prependChatPage, previousTodos, saidText, stageAgents, thoughtDurations, timeline, useChat, type ChatBlock, type TimelineEntry, type TurnAgent, type TurnFile } from '../chat-state'
@@ -511,8 +511,11 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
   const replyAgent = byStage.get(item.stageId)?.agent ?? current.agent
   const visualization = agentDescriptor(replyAgent).inlineVisualizations === 'codex' ? { conversationId, stageId: item.stageId } : undefined
   const foldedTurns = useContext(FoldedTurns)
-  // A stored reply can still end in Cursor's raw transport error. Say what happened instead.
-  const failure = item.streaming ? null : cursorProviderError(item.text, getLocale())
+  // A stored reply can still end in Cursor's or Antigravity's raw execution error. Say what happened instead.
+  const failure = item.streaming ? null : (
+    cursorProviderError(item.text, getLocale())
+    ?? (replyAgent === 'antigravity' ? antigravityProviderError(item.text, getLocale()) : null)
+  )
   const text = failure ? failure.rest : item.text
   const parentId = useCore((s) => s.conversations[conversationId]?.helperOf)
   const box = useRef<HTMLDivElement>(null)

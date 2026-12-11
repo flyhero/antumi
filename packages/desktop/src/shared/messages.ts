@@ -1828,6 +1828,8 @@ export const MESSAGES = {
   "InstalledAgentsSettings.backendAuto": {"zh":"自动","en":"Auto"},
   "InstalledAgentsSettings.backendActive": {"zh":"当前使用：{active} · 切换后对新对话生效","en":"Active: {active} · applies to new conversations"},
   "InstalledAgentsSettings.backendHint": {"zh":"切换后对新对话生效；已有会话保持原后端。","en":"Applies to new conversations; existing chats stay on their current backend."},
+  "InstalledAgentsSettings.backendUpgradeHint": {"zh":"检测到本机已安装 {preferred}，建议切换以获得更新的运行时修复（对新对话生效）。","en":"{preferred} is installed on this machine. Switching is recommended for newer runtime fixes (applies to new conversations)."},
+  "InstalledAgentsSettings.backendSwitchTo": {"zh":"切换到 {preferred}","en":"Switch to {preferred}"},
   "InstalledAgentsSettings.details": {"zh": "详情", "en": "Details"},
   "InstalledAgentsSettings.ready": {"zh": "已就绪", "en": "Ready"},
   "InstalledAgentsSettings.needsSignIn": {"zh": "需登录", "en": "Sign-in required"},

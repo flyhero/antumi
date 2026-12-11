@@ -34,13 +34,17 @@ function Fix({ label, command }: { label: string; command: string }) {
 }
 
 // For an agent with more than one backend: which new conversations run on (agent-backend.ts).
-function BackendControl({ kind, active }: { kind: AgentKind; active?: string | null }) {
+function BackendControl({ kind, runtime }: { kind: AgentKind; runtime?: EnvironmentCheck['runtime'] }) {
   const labelId = useId()
   const settings = useCore((s) => s.chatSettings)
   // An older core keeps no choice.
   if (!settings?.agentBackends) return null
-  const { backendNames } = agentDescriptor(kind, getLocale())
+  const { backendNames, legacyBackend } = agentDescriptor(kind, getLocale())
   const name = (backend: string) => backend === AUTO_BACKEND ? t('InstalledAgentsSettings.backendAuto') : backendNames?.[backend] ?? backend
+  const active = runtime?.active
+  const preferred = legacyBackend && active === legacyBackend
+    ? runtime?.available.find((candidate) => candidate !== legacyBackend) ?? null
+    : null
   return (
     <div>
       <div className="agent-install-actions">
@@ -55,6 +59,20 @@ function BackendControl({ kind, active }: { kind: AgentKind; active?: string | n
       <p className="settings-row-description">
         {active ? t('InstalledAgentsSettings.backendActive', { active: name(active) }) : t('InstalledAgentsSettings.backendHint')}
       </p>
+      {preferred && (
+        <div className="agent-install-actions" role="status">
+          <span className="settings-row-description">
+            {t('InstalledAgentsSettings.backendUpgradeHint', { preferred: name(preferred) })}
+          </span>
+          <button
+            type="button"
+            className="button ghost"
+            onClick={() => void setChatSettings({ agentBackends: { [kind]: preferred } })}
+          >
+            {t('InstalledAgentsSettings.backendSwitchTo', { preferred: name(preferred) })}
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -254,7 +272,7 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
             </span>
           </div>
         ) : (readiness.state === 'needs-account' || readiness.state === 'needs-provider' || readiness.state === 'unknown-auth' || readiness.state === 'authorize-on-use') && <Fix label={t('InstalledAgentsSettings.signIn')} command={agentDescriptor(kind, getLocale()).environment.signIn} />}
-        {backendChoices(kind).length > 0 && <BackendControl kind={kind} active={check.runtime?.active} />}
+        {backendChoices(kind).length > 0 && <BackendControl kind={kind} runtime={check.runtime} />}
         <CliMaintenance kind={kind} check={check} />
       </div>
       <div className="settings-row-control">
@@ -295,7 +313,7 @@ function MissingAgentRow({ kind, installation }: { kind: AgentKind; installation
           <span className="agent-row-pill">{environment.missing?.status ?? (appFound ? t('InstalledAgentsSettings.cliNotFound') : t('AgentPicker.notInstalled'))}</span>
         </div>
         <p className="settings-row-description">{environment.missing?.hint ?? (appFound ? t('InstalledAgentsSettings.appDetectedInstallItsCliToUseIt', { value1: agentLabel(kind) }) : environment.role)}</p>
-        {backendChoices(kind).length > 0 && <BackendControl kind={kind} active={null} />}
+        {backendChoices(kind).length > 0 && <BackendControl kind={kind} />}
         {!installation && <Fix label={t('InstalledAgentsSettings.install')} command={environment.install} />}
         {installation && (
           <div className="agent-install-actions">

@@ -243,6 +243,8 @@ export class AcpDriver implements ChatDriver {
     usage?: AccumulatedTokens
     interrupted?: boolean
     error?: string | null
+    runtimeError?: { summary: string; detail: string } | null
+    runtimeErrorRetryTools?: Set<string>
     separateText?: boolean
     plan?: boolean
   } | null = null
@@ -775,6 +777,8 @@ export class AcpDriver implements ChatDriver {
       if (stop === 'refusal') this.turn.error ??= `${this.name} 拒绝了请求`
       this.attributeSegmentTokens(result)
       this.turn.usage = mergeTurnTokens(this.turn.usage, this.responseTokens(result))
+      this.turn.runtimeError = null
+      this.turn.runtimeErrorRetryTools?.clear()
     }
   }
 
@@ -1100,13 +1104,14 @@ export class AcpDriver implements ChatDriver {
         return
       }
       // Some CLI releases report provider failures as a text chunk followed by end_turn, after any
-      // reply they already wrote. The raw line is not the answer.
+      // reply they already wrote, or via a harness-level failed tool_call_update before end_turn.
       const provider = this.peelProviderError(at)
+      const failure = provider ?? this.turn.runtimeError ?? null
       const ref = this.turn?.ref ?? null
-      const error = stop === 'refusal' ? `${this.name} 拒绝了请求` : provider?.summary ?? this.turn.error ?? null
+      const error = stop === 'refusal' ? `${this.name} 拒绝了请求` : failure?.summary ?? this.turn.error ?? null
       this.finish(this.stopping || this.turn.interrupted || stop === 'cancelled' ? 'interrupted' : error ? 'failed' : 'completed', error, at, this.turnMetering(frame.result), frame.result)
-      if (provider && ref) {
-        this.items.notice('warning', provider.detail, at, {
+      if (failure && ref) {
+        this.items.notice('warning', failure.detail, at, {
           id: `${this.id('provider')}:${ref}`,
           action: { kind: 'retryTurn', userItemId: `u:${ref}` }
         })
@@ -1446,13 +1451,19 @@ export class AcpDriver implements ChatDriver {
     if (!update.toolCallId) return
     if (this.turn) {
       const settled = update.status === 'completed' || update.status === 'failed'
+      const wasActive = this.turn.activeTools.has(update.toolCallId)
+      const alreadySettled = this.turn.settledTools.has(update.toolCallId)
       if (!settled) {
-        if (!this.turn.settledTools.has(update.toolCallId)) {
+        if (!alreadySettled) {
           const req = this.ensureTurnRequest()
           if (req) req.hadToolCall = true
+          if (this.turn.runtimeError && !wasActive) {
+            this.turn.runtimeErrorRetryTools ??= new Set()
+            this.turn.runtimeErrorRetryTools.add(update.toolCallId)
+          }
           this.turn.activeTools.add(update.toolCallId)
         }
-      } else if (!this.turn.settledTools.has(update.toolCallId)) {
+      } else if (!alreadySettled) {
         this.turn.settledTools.add(update.toolCallId)
         this.turn.activeTools.delete(update.toolCallId)
         const req = this.ensureTurnRequest()
@@ -1460,6 +1471,16 @@ export class AcpDriver implements ChatDriver {
         if (this.turn.activeTools.size === 0 && this.pending.size === 0 && !this.antumi.pending) {
           this.closeTurnRequest()
         }
+      }
+      if (update.status === 'failed') {
+        const runtimeError = this.dialect.toolRuntimeError?.(update.rawOutput) ?? null
+        if (runtimeError) {
+          this.turn.runtimeError = runtimeError
+          this.turn.runtimeErrorRetryTools?.clear()
+        }
+      } else if (update.status === 'completed' && this.turn.runtimeError && (this.turn.runtimeErrorRetryTools?.has(update.toolCallId) || (!wasActive && !alreadySettled))) {
+        this.turn.runtimeError = null
+        this.turn.runtimeErrorRetryTools?.clear()
       }
     }
     const block = this.turn?.block ? this.items.get(this.turn.block) : null

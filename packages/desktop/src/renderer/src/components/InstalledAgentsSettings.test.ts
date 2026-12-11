@@ -116,4 +116,25 @@ describe('InstalledAgentsSettings', () => {
     expect(render()).toContain('尚未确认登录状态')
     expect(render()).not.toContain('验证本机模型')
   })
+
+  it('guides legacy managed-acp users to switch when agy native ACP is already installed', () => {
+    const antigravityEnv = (active: string, available: string[]): Environment => ({
+      checks: [{ tool: 'antigravity', status: 'ok', signedIn: true, version: active === 'managed-acp' ? '1.4.1' : '1.5.15', path: '/bin/agy', runtime: { active, available } }],
+      checkedAt: 0,
+      searchPath: []
+    })
+    useCore.setState({
+      environment: antigravityEnv('managed-acp', ['agy-cli', 'managed-acp']),
+      chatSettings: { ...useCore.getState().chatSettings, version: 1, agentBackends: { antigravity: 'managed-acp' } } as ReturnType<typeof useCore.getState>['chatSettings']
+    })
+    const html = render()
+    expect(html).toContain('检测到本机已安装 agy 原生 ACP')
+    expect(html).toContain('切换到 agy 原生 ACP')
+
+    useCore.setState({ environment: antigravityEnv('agy-cli', ['agy-cli', 'managed-acp']) })
+    expect(render()).not.toContain('检测到本机已安装 agy 原生 ACP')
+
+    useCore.setState({ environment: antigravityEnv('managed-acp', ['managed-acp']) })
+    expect(render()).not.toContain('检测到本机已安装 agy 原生 ACP')
+  })
 })

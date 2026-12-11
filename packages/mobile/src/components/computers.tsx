@@ -1,15 +1,12 @@
-import { useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { Check, ChevronRight, Laptop, ScanLine } from 'lucide-react-native'
 import { ago, t } from '../i18n'
 import { push } from '../navigation'
-import { connect, renameComputer, useSession, type LinkStatus } from '../session'
+import { connect, useSession, type LinkStatus } from '../session'
 import { computerLabel, type Computer } from '../storage'
 import { radius, space, type, useTheme, type Theme } from '../theme'
-import { Dialog } from './dialog'
 import { Sheet } from './sheet'
-import { SwipeActions } from './swipe-actions'
-import { Button, ListGroup, Muted, RowDivider, ROW_PADDING, tap } from './ui'
+import { ListGroup, RowDivider, ROW_PADDING, tap } from './ui'
 
 // The paired computers as rows, and the sheet the header's computer button opens to switch.
 
@@ -76,52 +73,20 @@ function PairRow({ onPress }: { onPress: () => void }) {
   )
 }
 
-
 // Every paired computer, the current one checked, then pairing or adding one over SSH. separatePair:
 // those rows in a card of their own, as the sheet has it, rather than under the computers.
 export function ComputerList({ onPick, onPair, title, separatePair = false }: { onPick: (computer: Computer) => void; onPair: () => void; title?: string; separatePair?: boolean }) {
-  const theme = useTheme()
   const computers = useSession((s) => s.computers)
   const current = useSession((s) => s.current)
-  const [openKey, setOpenKey] = useState<string | null>(null)
-  const [renaming, setRenaming] = useState<Computer | null>(null)
-  const [renameText, setRenameText] = useState('')
   const rows = computers.map((computer) => (
-    <SwipeActions key={computer.key} open={openKey === computer.key}
-      onOpenChange={(open) => setOpenKey(open ? computer.key : null)}
-      actions={[
-        { label: t('renameComputer'), onPress: () => { setRenameText(computerLabel(computer)); setRenaming(computer) } }
-      ]}>
-      <ComputerRow computer={computer} checked={computer.key === current} onPress={() => { setOpenKey(null); onPick(computer) }} />
-    </SwipeActions>
+    <ComputerRow key={computer.key} computer={computer} checked={computer.key === current} onPress={() => onPick(computer)} />
   ))
-  const add = (
-    <>
-      <PairRow onPress={onPair} />
-    </>
-  )
-  const dialog = renaming ? (
-    <Dialog title={t('renameComputer')} onClose={() => setRenaming(null)}>
-      <TextInput value={renameText} onChangeText={setRenameText} autoFocus
-        style={[type.body, styles.rename, { color: theme.text, backgroundColor: theme.sunken }]}
-        placeholder={renaming.name} placeholderTextColor={theme.text3} />
-      <Muted>{t('renameComputerHint')}</Muted>
-      <View style={styles.dialogActions}>
-        <Button label={t('back')} onPress={() => setRenaming(null)} style={styles.dialogButton} />
-        <Button label={t('save')} kind="primary" disabled={!renameText.trim()} style={styles.dialogButton} onPress={() => {
-          const target = renaming
-          setRenaming(null)
-          void renameComputer(target.key, renameText)
-        }} />
-      </View>
-    </Dialog>
-  ) : null
-  if (!separatePair) return <><ListGroup title={title}>{rows}{add}</ListGroup>{dialog}</>
+  const add = <PairRow onPress={onPair} />
+  if (!separatePair) return <ListGroup title={title}>{rows}{add}</ListGroup>
   return (
     <>
       {rows.length > 0 ? <ListGroup title={title}>{rows}</ListGroup> : null}
       <ListGroup>{add}</ListGroup>
-      {dialog}
     </>
   )
 }
@@ -146,8 +111,5 @@ const styles = StyleSheet.create({
   main: { flex: 1, gap: 2 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: radius.pill },
-  check: { width: 20, alignItems: 'center' },
-  rename: { borderRadius: radius.control, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: 42 },
-  dialogActions: { flexDirection: 'row', gap: space.sm },
-  dialogButton: { flex: 1 }
+  check: { width: 20, alignItems: 'center' }
 })

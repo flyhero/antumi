@@ -1,5 +1,6 @@
 import os from 'node:os'
 import path from 'node:path'
+import { probeChatCatalog } from '../../chat-catalog'
 import { parseCodexQuick } from '../../model-metering'
 import { codexWarmupArgs } from './codex-warmup'
 import type { AgentAdapter } from '../agent-adapter'
@@ -25,6 +26,12 @@ export const codex: AgentAdapter = {
   createDriver: (stageId, options) => new CodexAppServer(stageId, options),
   discoversCommands: true,
   command: codexCommand,
+  // The CLI the check found, as a launch names it (prepare): a desktop-only one is on no PATH.
+  catalog: async (cwd, account) => probeChatCatalog(
+    new CodexAppServer('catalog', { cwd, extraDirs: [], resume: null }),
+    { ...codexCommand({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [], ...(account?.env ? { account: { id: account.id, env: account.env } } : {}) }), command: await codexExecutable() },
+    cwd, undefined, 'codex'
+  ),
   launch: {
     mcp: (server) => server,
     prepare: async (stage, _mcp, launch) => {

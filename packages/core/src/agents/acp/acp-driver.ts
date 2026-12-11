@@ -1019,7 +1019,8 @@ export class AcpDriver implements ChatDriver {
             return
           }
           const detail = errorDetail(frame.error.data)
-          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', detail && this.dialect.promptError ? this.dialect.promptError(detail) : frame.error.message, at, this.turnMetering(null))
+          const said = this.dialect.promptError ? this.dialect.promptError(detail, frame.error) : detail && detail !== frame.error.message ? `${frame.error.message}：${detail}` : frame.error.message
+          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', said, at, this.turnMetering(null))
         }
       }
       else if (!this.setup || String(frame.id).startsWith(this.id('initial-')) || OPENING.has(request.method)) {

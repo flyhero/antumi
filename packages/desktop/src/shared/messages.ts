@@ -1104,6 +1104,8 @@ export const MESSAGES = {
   "AgentProfiles.noSearchMatches": {"zh": "没有匹配「{query}」的智能体。", "en": "No agents match “{query}”."},
   "ListSearch.byNameOrDescription": {"zh": "按名称或描述搜索", "en": "Search by name or description"},
   "AgentProfiles.role": {"zh": "智能体", "en": "Agent"},
+  "AgentProfiles.speed": {"zh": "速度档", "en": "Speed"},
+  "AgentProfiles.defaultSpeed": {"zh": "跟随默认", "en": "Follow default"},
   "AgentProfiles.configure": {"zh": "配置智能体", "en": "Configure agent"},
   "AgentProfiles.description": {"zh": "保存指令、模型与工具配置，直接聊天、加入团队或接受委派。", "en": "Save instructions, models and tools for conversations, teams and delegated work."},
   "AgentProfiles.create": {"zh": "新建智能体", "en": "New agent"},
@@ -1157,6 +1159,8 @@ export const MESSAGES = {
   "AgentProfiles.callable": {"zh": "允许调用的智能体", "en": "Agents it can call"},
   "AgentProfiles.skills": {"zh": "技能", "en": "Skills"},
   "AgentProfiles.inherit": {"zh": "沿用所选外部智能体的设置", "en": "Inherit this external agent’s settings"},
+  "AgentProfiles.skillsUnsupported": {"zh": "{agent} 暂不支持技能库里的技能", "en": "{agent} cannot use skills from the skills library yet"},
+  "AgentProfiles.skillsUnsupportedShort": {"zh": "不支持", "en": "Not supported"},
   "AgentProfiles.delegationMode": {"zh": "委派时的权限", "en": "Permission when delegated"},
   "AgentProfiles.delegationModeCaller": {"zh": "跟随主会话", "en": "Same as the calling conversation"},
   "AgentProfiles.searchSkills": {"zh": "搜索技能、描述或仓库", "en": "Search skills, descriptions or repositories"},
@@ -1166,6 +1170,7 @@ export const MESSAGES = {
   "GroupedChecklist.pickGroup": {"zh": "全选 {name}", "en": "Select all of {name}"},
   "GroupedChecklist.count": {"zh": "已选 {picked} / 共 {total}", "en": "{picked} of {total}"},
   "GroupedChecklist.noMatches": {"zh": "没有匹配的项", "en": "Nothing matches"},
+  "GroupedChecklist.unavailable": {"zh": "{name}（已不可用）", "en": "{name} (unavailable)"},
   "AgentProfiles.customMember": {"zh": "单独配置成员", "en": "Configure this member"},
   "AgentProfiles.noRole": {"zh": "直接使用外部智能体", "en": "Use an external agent directly"},
   "AgentProfiles.saveFromConversation": {"zh": "保存为智能体", "en": "Save as agent"},
@@ -3628,6 +3633,7 @@ export const MESSAGES = {
     "zh": "沿用本次团队配置",
     "en": "Use this team's configuration"
   },
+  "ChatOptionsBar.changeSpeedAfterThisTurn": {"zh": "回合结束后才能换速度档", "en": "Change the speed after this turn ends"},
   "ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn": {
     "zh": "回合结束后才能换模型和推理强度",
     "en": "Change model and reasoning effort after this turn ends"
@@ -14215,10 +14221,6 @@ export const MESSAGES = {
     "zh": "停止并安装",
     "en": "Stop and install"
   },
-  "AppUpdate.confirmStop": {
-    "zh": "停止以下进程并安装更新？\n正在执行的操作会被中断，未保存的内容可能丢失。已保存的任务、聊天记录和工作树会保留。\n\n{list}",
-    "en": "Stop these processes and install the update?\nRunning work will be interrupted and unsaved changes may be lost. Saved tasks, chat history and worktrees will be kept.\n\n{list}"
-  },
   "AppUpdate.blockerTask": {
     "zh": "任务：{title}",
     "en": "Task: {title}"
@@ -14230,6 +14232,10 @@ export const MESSAGES = {
   "AppUpdate.daemonUnresponsive": {
     "zh": "未能确认 Antumi 进程管理服务已退出，请重试",
     "en": "could not confirm the Antumi session daemon has exited. Try again"
+  },
+  "AppUpdate.blockerClosed": {
+    "zh": "{label}（已关闭）",
+    "en": "{label} (closed)"
   },
   "AppUpdate.blockerTerminal": {
     "zh": "终端：{title}",
@@ -14256,8 +14262,8 @@ export const MESSAGES = {
     "en": "Close"
   },
   "AppUpdate.sessionsInTheWay": {
-    "zh": "下面的 Agent 或终端还在运行，停止后才能安装。",
-    "en": "These agents or terminals are still running; they must stop before installing."
+    "zh": "以下 Agent 或终端还在运行，安装前会停止它们。正在执行的操作会中断，未保存的内容可能丢失；任务、聊天记录和工作树会保留。",
+    "en": "These agents or terminals are still running and will be stopped before installing. Work in progress is interrupted and unsaved changes may be lost; tasks, chat history and worktrees are kept."
   },
   "AppUpdate.errorAgentsRunning": {
     "zh": "仍有 Agent 或终端在运行",
@@ -15074,6 +15080,10 @@ export const MESSAGES = {
   "labels.conversationInUseArchiveOrDeleteBeforeCleaning": {"zh": "会话还在使用，归档或删除会话后才能清理它的 worktree", "en": "The conversation is still in use. Archive or delete it before cleaning its worktree"},
   "BranchHolder.heldByArchivedConversationCleanable": {"zh": "「{branch}」仍被已归档会话「{title}」的 worktree 占用。清理那个 worktree 就能释放这个分支，分支和提交都保留，之后取出那个会话会重新建好。", "en": "{branch} is still checked out in the worktree of archived “{title}”. Cleaning up that worktree frees the branch; the branch and its commits stay, and unarchiving the conversation lays it out again."},
   "BranchHolder.cleanAndSwitch": {"zh": "清理那个 worktree 并切换", "en": "Clean up that worktree and switch"},
+  "ClaudeAutoCompactSettings.runtime": {"zh": "运行设置", "en": "Runtime settings"},
+  "ClaudeAutoCompactSettings.runtimeTitle": {"zh": "Claude Code 运行设置", "en": "Claude Code runtime settings"},
+  "ClaudeAutoCompactSettings.window": {"zh": "自动压缩窗口", "en": "Auto-compaction window"},
+  "ClaudeAutoCompactSettings.description": {"zh": "留空沿用 Claude Code 设置。填写后为使用本机配置的会话指定压缩窗口，优先于 Claude Code 保存的窗口，在下次启动进程时生效。", "en": "Leave blank to use Claude Code’s settings. A custom window takes precedence over Claude Code’s saved window for conversations using the local configuration, starting with the next process launch."},
   "WorktreeCleanSettings.cleanUpUnusedWorktrees": {"zh": "自动清理用不上的 worktree", "en": "Clean up unused worktrees automatically"},
   "WorktreeCleanSettings.description": {"zh": "已归档、已删除的会话和已删除任务的 worktree，到期后自动清理。有未提交的改动、只在那里的提交，或你自己放的被忽略文件时会保留。分支始终保留。", "en": "Worktrees of archived or deleted conversations and of deleted tasks are cleaned up once due. One with uncommitted changes, commits found nowhere else, or ignored files of your own is kept. Branches always stay."},
   "WorktreeCleanSettings.after": {"zh": "清理时间", "en": "Clean up after"},
@@ -15607,6 +15617,8 @@ export const MESSAGES = {
   "CloseConfirm.minimizeToTray": {"zh": "最小化到托盘", "en": "Minimize to tray"},
   "SettingsPage.general": {"zh": "通用", "en": "General"},
   "SettingsPage.generalDescription": {"zh": "管理界面语言和 Antumi 的常用偏好。", "en": "Manage the interface language and everyday Antumi preferences."},
+  "SettingsPage.pauseBackgroundAnimations": {"zh": "后台暂停循环动画", "en": "Pause background animations"},
+  "SettingsPage.pauseBackgroundAnimationsDescription": {"zh": "在窗口失去焦点或隐藏时暂停循环动画，减少资源占用。", "en": "Pause looping animations when the window loses focus or is hidden to save resources."},
   "WindowTray.title": {"zh": "窗口与托盘", "en": "Window & tray"},
   "WindowTray.closeActionLabel": {"zh": "点击关闭按钮时", "en": "When closing the window"},
   "WindowTray.closeActionDescription": {"zh": "最小化到系统托盘会保持通知和内置浏览器运行，可从托盘图标重新打开；直接退出仅关闭桌面窗口，后台运行的 Agent 不受影响。", "en": "Minimizing to the system tray keeps notifications and the built-in browser running and lets you reopen from the tray icon. Quitting closes only the desktop window; Agents running in the background are not affected."},

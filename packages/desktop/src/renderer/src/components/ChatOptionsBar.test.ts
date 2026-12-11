@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem, Conversation } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { useCore } from '../core-store'
-import { ChatOptionsBar, switchesProvider } from './ChatOptionsBar'
+import { ChatOptionsBar, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
 
 vi.mock('../agent-models', () => ({ useAgentCatalog: vi.fn() }))
 
@@ -130,5 +130,22 @@ describe('a team member at work', () => {
     const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: member, state: working, permissionOnly: true }))
     expect(html).toContain('aria-label="权限模式：自动接受编辑"')
     expect(html).not.toContain('GLM Flash')
+  })
+})
+
+describe('speed tier', () => {
+  const tiers = [{ id: 'priority', name: 'Fast', description: '2x speed' }]
+
+  it('offers Standard and the model’s tiers for Codex on its own account', () => {
+    expect(serviceTierOptions(true, 'codex', false, { serviceTiers: tiers })).toEqual([
+      { value: 'default', label: 'Standard' }, { value: 'priority', label: 'Fast', description: '2x speed' }])
+    expect(serviceTierOptions(true, 'codex', false, { serviceTiers: [] })).toEqual([{ value: 'default', label: 'Standard' }])
+  })
+
+  it('offers none on an older core, another agent, a provider or a model with no tiers', () => {
+    expect(serviceTierOptions(false, 'codex', false, { serviceTiers: tiers })).toBeNull()
+    expect(serviceTierOptions(true, 'claude', false, { serviceTiers: tiers })).toBeNull()
+    expect(serviceTierOptions(true, 'codex', true, { serviceTiers: tiers })).toBeNull()
+    expect(serviceTierOptions(true, 'codex', false, {})).toBeNull()
   })
 })

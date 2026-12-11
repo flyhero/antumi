@@ -1912,14 +1912,15 @@ export async function handOff(id: string, options: {
 export async function startConversation(options: {
   agent: Conversation['agent']; projectPaths: readonly string[]; worktree: boolean; text: string; images: readonly string[]
   files?: readonly { name: string; read: () => Promise<Uint8Array> }[]
-  permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null
+  permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null; serviceTier?: string
 }): Promise<string | null> {
   if (connection && useSession.getState().defaultPermissionMode === undefined) return null
   const computer = computerOf()
   const created = await call('conversations.create', {
     agent: options.agent, projectPaths: [...options.projectPaths], deferStart: true, allowBypass: true, permissionMode: options.permissionMode,
     ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
-    ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}), ...(options.worktree ? { worktree: true } : {})
+    ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}), ...(options.worktree ? { worktree: true } : {}),
+    ...(options.serviceTier ? { serviceTier: options.serviceTier } : {})
   })
   if (!created) return null
   const uploaded: UploadedFile[] = []

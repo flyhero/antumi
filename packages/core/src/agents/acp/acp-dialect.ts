@@ -87,8 +87,9 @@ export interface AcpDialect {
   readonly formFieldDescriptions?: boolean
   // The suffix of a form field that takes a question's custom answer.
   readonly formOtherSuffix?: string
-  // The words for a failed prompt, from the detail its error carries (data.message or data.details).
-  promptError?(detail: string): string
+  // The words for a failed prompt, from the detail its error carries (data.message or data.details)
+  // and the error itself.
+  promptError?(detail: string | null, error: { message: string; data?: unknown }): string
   // Its adapter puts the start note in its system prompt at launch, so none goes ahead of a message.
   readonly noteAtLaunch?: boolean
   // MCP servers its own configuration names, which its ACP leaves to the client to send: read as

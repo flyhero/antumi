@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { AgentKind, AgentProfile, ChatContextUse, Conversation, ConversationChannel, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@antumi/protocol'
+import { AgentKind, AgentProfile, ChatContextUse, ChatServiceTierId, Conversation, ConversationChannel, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@antumi/protocol'
 import { isSqliteBusy } from './sqlite-busy'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
@@ -32,9 +32,9 @@ const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provi
 const MESSAGE_SELECT = `SELECT sequence, conversation_id AS conversationId, stage_id AS stageId,
   role, agent, text, event_key AS eventKey, complete, created_at AS createdAt FROM conversation_messages`
 
-// A model and effort name one agent's catalog, and an account one agent's accounts, so each agent
-// keeps its own; the permission mode and the bypass allowance are the conversation's.
-const AgentChoice = z.object({ model: z.string().optional(), effort: z.string().optional(), account: z.string().optional() })
+// A model, effort and speed tier name one agent's catalog, and an account one agent's accounts, so
+// each agent keeps its own; the permission mode and the bypass allowance are the conversation's.
+const AgentChoice = z.object({ model: z.string().optional(), effort: z.string().optional(), serviceTier: ChatServiceTierId.optional(), account: z.string().optional() })
 const ChatOptions = z.object({
   permissionMode: z.string().optional(),
   providerExplicit: z.boolean().optional(),

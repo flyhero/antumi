@@ -4111,6 +4111,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .update-error { color: var(--danger); }
 .update-blockers { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text); }
 .update-blockers li { display: flex; align-items: center; gap: 8px; }
+.update-blockers .link-button { margin: 0; white-space: nowrap; }
+.update-blocker-closed { color: var(--text-muted); }
 .update-blocker-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-progress { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted); }
 .update-progress progress { width: 100%; height: 4px; accent-color: var(--accent); }
@@ -5445,6 +5447,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
   color: var(--warning-text);
   font-weight: 600;
 }
+
+.settings-number { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 12px; }
+.settings-number .input { width: 120px; min-width: 0; min-height: 32px; height: 32px; text-align: right; font-variant-numeric: tabular-nums; }
 
 .settings-row-control {
   flex-shrink: 0;
@@ -9266,6 +9271,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-picker[aria-expanded='true'] { background: var(--surface-muted); color: var(--text); }
 .chat-picker:disabled { cursor: default; opacity: 0.6; }
 .chat-picker-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-picker-button-icon-value { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; vertical-align: middle; }
+.chat-picker-button-icon-value > span:first-child { display: flex; flex-shrink: 0; }
+.chat-picker-button-icon-value > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 /* An option's mark: an agent's logo before its name, in full colour while the label is tinted. */
 .chat-picker-icon { display: inline-grid; place-items: center; flex-shrink: 0; vertical-align: -2px; margin-right: 5px; }
 .chat-picker-icon .agent-mark, .chat-picker-icon .agent-avatar { width: 13px; height: 13px; }
@@ -10509,6 +10517,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .font-picker-note { margin: 4px 8px; color: var(--text-3); font-size: 12px; }
 .agent-list-note { margin: 4px 0 0; }
 .agent-row { justify-content: flex-start; }
+.agent-row > .settings-row-control { display: flex; align-items: center; gap: 8px; }
 .agent-row:has(.agent-cli-maintenance) { align-items: flex-start; }
 .agent-row:has(.agent-cli-maintenance) .settings-row-control { padding-top: 4px; }
 .agent-cli-maintenance { margin-top: 4px; }

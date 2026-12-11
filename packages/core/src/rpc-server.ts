@@ -186,7 +186,15 @@ export function startRpcServer(options: {
     })
     socket.on('close', () => {
       connections.delete(connection)
-      closeListeners.forEach((listener) => listener())
+      // One failing listener must not crash core or skip cleanup for the rest.
+      for (const listener of closeListeners) {
+        try {
+          listener()
+        } catch (error) {
+          console.error('[antumi-core] close listener failed', error)
+        }
+      }
+      closeListeners.clear()
     })
   })
 

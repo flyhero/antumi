@@ -177,6 +177,34 @@ it('renames a computer only on this phone', async () => {
   expect(saveComputers).toHaveBeenLastCalledWith([expect.objectContaining({ key: computer.key, customName: 'Studio' })])
 })
 
+it('asks the computer to remove this phone when unpairing with revoke', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+  const phone = link()
+  transport.mockResolvedValueOnce(phone.connection)
+  await session.connect(computer.key)
+  phone.call.mockClear()
+
+  const removed = await session.forget(computer.key, { revoke: true })
+
+  expect(removed).toBe(true)
+  expect(phone.call).toHaveBeenCalledWith('mobile.revoke', { deviceId: computer.deviceId })
+})
+
+it('unpairs locally without touching the computer', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+  const phone = link()
+  transport.mockResolvedValueOnce(phone.connection)
+  await session.connect(computer.key)
+  phone.call.mockClear()
+
+  const removed = await session.forget(computer.key)
+
+  expect(removed).toBe(true)
+  expect(phone.call).not.toHaveBeenCalledWith('mobile.revoke', expect.anything())
+})
+
 describe('project filters on a paired computer', () => {
   it('keeps rapid choices, including All, separate across tabs and computers', async () => {
     await session.boot()

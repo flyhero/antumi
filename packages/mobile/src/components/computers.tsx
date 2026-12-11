@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { Check, ChevronRight, Laptop, ScanLine } from 'lucide-react-native'
 import { ago, t } from '../i18n'
 import { push } from '../navigation'
-import { connect, forget, renameComputer, useSession, type LinkStatus } from '../session'
+import { connect, renameComputer, useSession, type LinkStatus } from '../session'
 import { computerLabel, type Computer } from '../storage'
 import { radius, space, type, useTheme, type Theme } from '../theme'
 import { Dialog } from './dialog'
@@ -86,18 +86,11 @@ export function ComputerList({ onPick, onPair, title, separatePair = false }: { 
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<Computer | null>(null)
   const [renameText, setRenameText] = useState('')
-  const remove = (computer: Computer) => {
-    Alert.alert(t('deleteComputer'), t('deleteComputerConfirm', { name: computerLabel(computer) }), [
-      { text: t('back'), style: 'cancel' },
-      { text: t('deleteComputer'), style: 'destructive', onPress: () => { void forget(computer.key) } }
-    ])
-  }
   const rows = computers.map((computer) => (
     <SwipeActions key={computer.key} open={openKey === computer.key}
       onOpenChange={(open) => setOpenKey(open ? computer.key : null)}
       actions={[
-        { label: t('renameComputer'), onPress: () => { setRenameText(computerLabel(computer)); setRenaming(computer) } },
-        { label: t('deleteComputer'), tone: 'danger', onPress: () => remove(computer) }
+        { label: t('renameComputer'), onPress: () => { setRenameText(computerLabel(computer)); setRenaming(computer) } }
       ]}>
       <ComputerRow computer={computer} checked={computer.key === current} onPress={() => { setOpenKey(null); onPick(computer) }} />
     </SwipeActions>

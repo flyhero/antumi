@@ -201,15 +201,17 @@ export function SecurityGroup() {
 export function ThisComputerGroup({ computer }: { computer: Computer }) {
   const theme = useTheme()
   const status = useSession((s) => s.status)
+  const leave = async (revoke: boolean) => {
+    const route = useNavigation.getState().stack.at(-1)
+    const removed = await forget(computer.key, { revoke })
+    if (revoke && !removed) Alert.alert(t('forget'), t('forgetRevokeFailed'))
+    if (!useSession.getState().current && useNavigation.getState().stack.at(-1) === route) reset({ name: 'computers' })
+  }
   const unpair = () => {
     Alert.alert(t('forget'), t('forgetConfirm', { name: computerLabel(computer) }), [
       { text: t('back'), style: 'cancel' },
-      { text: t('forget'), style: 'destructive', onPress: () => {
-        const route = useNavigation.getState().stack.at(-1)
-        void forget(computer.key).then(() => {
-          if (!useSession.getState().current && useNavigation.getState().stack.at(-1) === route) reset({ name: 'computers' })
-        })
-      } }
+      { text: t('forgetLocal'), onPress: () => void leave(false) },
+      { text: t('forgetRevoke'), style: 'destructive', onPress: () => void leave(true) }
     ])
   }
   return (

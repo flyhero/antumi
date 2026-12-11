@@ -902,7 +902,10 @@ export function createRpcHandlers(
     'mobile.cancelPairing': () => mobileService().cancelPairing(),
     'mobile.confirmPairing': ({ pairingId, access }) => mobileService().confirmPairing(pairingId, access),
     'mobile.setAccess': ({ deviceId, access }) => mobileService().setAccess(deviceId, access),
-    'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
+    'mobile.revoke': ({ deviceId }, connection) => {
+      if (connection.mobile && connection.mobile.deviceId !== deviceId) throw new Rejection('mobile-self-only', 'A phone can only remove its own pairing')
+      return mobileService().revoke(deviceId)
+    },
     'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
     'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
     'mobile.setOfflineAlerts': (preferences, connection) => mobileService().setOfflineAlerts(connection, preferences),

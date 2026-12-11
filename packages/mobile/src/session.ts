@@ -2040,11 +2040,20 @@ export async function renameComputer(computerKey: string, name: string): Promise
   if (computer) void configureComputerPush(computer).catch(() => {})
 }
 
-export async function forget(computerKey: string): Promise<void> {
-  if (forgetting.has(computerKey)) return
+export async function forget(computerKey: string, options: { revoke?: boolean } = {}): Promise<boolean> {
+  if (forgetting.has(computerKey)) return false
   forgetting.add(computerKey)
   const current = useSession.getState().current === computerKey
   if (pairing?.computer === computerKey) pairing.cancel()
+  const computer = useSession.getState().computers.find((each) => each.key === computerKey)
+  // A phone may remove its own device from the computer before the link goes; the computer then
+  // closes this link, so the answer is not guaranteed to arrive.
+  let revoked = true
+  if (options.revoke) {
+    const revoking = current ? connection : null
+    revoked = Boolean(revoking && computer?.deviceId)
+    if (revoking && computer?.deviceId) await revoking.call('mobile.revoke', { deviceId: computer.deviceId }).catch(() => {})
+  }
   // Keep the old transport only long enough to unregister on the computer.
   const link = current ? detachLink() : null
   const closed = link ? unregisterPush(link).finally(() => link.close()) : undefined
@@ -2052,7 +2061,6 @@ export async function forget(computerKey: string): Promise<void> {
   void closed?.catch(() => {})
   try {
     clearConversationNotices(computerKey)
-    const computer = useSession.getState().computers.find((each) => each.key === computerKey)
     if (computer) discardOfflineNotice(computer)
     if (current) {
       clearOfflineTimer()
@@ -2074,6 +2082,7 @@ export async function forget(computerKey: string): Promise<void> {
       forgetting.delete(computerKey)
     }
   }
+  return revoked
 }
 
 export function dismissNotice(): void {

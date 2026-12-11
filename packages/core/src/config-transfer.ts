@@ -12,6 +12,7 @@ import {
   DiscussionPresetFields,
   SquadFields,
   agentMode,
+  compareVersions,
   configTransferCommandKey,
   configTransferNameKey,
   delegatesUnattended,
@@ -135,7 +136,9 @@ type CommandPlan = {
 
 // The server an import would write. Preview and import both read this one plan, so a folder that
 // was not mapped reports, and leaves, the same disabled server.
-type McpPlan = { transport: ConfigTransferMcpServer['transport']; incomplete: boolean; enabled: boolean }
+// moved: this home has a server of that name that runs elsewhere. Taking the file's would drop the
+// values saved here for it, so it is the user's to settle, as a same name under another id is.
+type McpPlan = { transport: ConfigTransferMcpServer['transport']; incomplete: boolean; enabled: boolean; moved: boolean }
 
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : 'unexpected'
 const emptyMatch = <T>(): Match<T> => ({ action: 'create', target: null, targetId: null })
@@ -280,6 +283,11 @@ export class ConfigTransferService {
       // Said by category only: an issue path names a field, never a value from the file.
       const duplicate = parsed.error.issues.some((issue) => issue.code === 'custom' && issue.params?.reason === 'config-transfer-duplicate')
       if (duplicate) throw new Rejection('config-transfer-duplicate', '配置文件里同一类别有重复的条目，无法导入')
+      // A newer app may write a value this one does not know yet, such as a new agent.
+      const from = z.object({ source: z.object({ appVersion: z.string() }) }).safeParse(raw)
+      if (from.success && this.deps.version && compareVersions(from.data.source.appVersion, this.deps.version) > 0) {
+        throw new Rejection('config-transfer-newer', `这个配置文件来自更新的 Antumi ${from.data.source.appVersion}，请先把这台电脑上的 Antumi 升级到这个版本或更新`)
+      }
       throw new Rejection('config-transfer-invalid', '配置文件内容不完整或已损坏')
     }
     const bundle = parsed.data
@@ -408,6 +416,10 @@ export class ConfigTransferService {
       const match = matches.mcp.get(server.name) ?? emptyMatch<McpServer>()
       const plan = mcpPlans.get(server.name)
       if (!plan) continue
+      if (match.action === 'conflict' && choices.get(entryKey('mcpServers', server.name)) !== 'overwrite') {
+        result.skipped.push({ category: 'mcpServers', sourceId: server.name, name: server.name, reason: 'conflict-kept' })
+        continue
+      }
       try {
         // The file's own enabled flag never turns a server on: a new or changed one waits, disabled,
         // for the user to check it in the MCP settings. Its secrets follow it only where its
@@ -662,8 +674,15 @@ export class ConfigTransferService {
     return plan
   }
 
+  // A server's name is its identity, so a same name is found as an update; one that runs elsewhere
+  // here becomes a conflict instead, kept unless the user chooses the file's.
   private planMcpServers(bundle: Bundle, matches: Matches, mappings: Map<string, string>): Map<string, McpPlan> {
-    return new Map(bundle.mcpServers.map((server) => [server.name, this.planMcp(server, matches.mcp.get(server.name)?.target ?? null, mappings)]))
+    const plans = new Map(bundle.mcpServers.map((server) => [server.name, this.planMcp(server, matches.mcp.get(server.name)?.target ?? null, mappings)]))
+    for (const [name, plan] of plans) {
+      const match = matches.mcp.get(name)
+      if (plan.moved && match?.target) matches.mcp.set(name, { ...match, action: 'conflict' })
+    }
+    return plans
   }
 
   private planMcp(server: ConfigTransferMcpServer, target: McpServer | null, mappings: Map<string, string>): McpPlan {
@@ -683,8 +702,13 @@ export class ConfigTransferService {
     if (transport.type === 'http') transport = { ...transport, url: withoutUserinfo(transport.url) }
     // An address this home cannot reach is reported by the import itself, one server at a time.
     let enabled = false
-    try { enabled = this.deps.mcp.planImport({ name: server.name, enabled: false, agents: server.agents, transport, incomplete }).enabled } catch { /* the import reports it */ }
-    return { transport, incomplete, enabled }
+    let moved = target !== null
+    try {
+      const plan = this.deps.mcp.planImport({ name: server.name, enabled: false, agents: server.agents, transport, incomplete })
+      enabled = plan.enabled
+      moved = plan.moved
+    } catch { /* the import reports it */ }
+    return { transport, incomplete, enabled, moved }
   }
 
   private itemNotes(category: ConfigTransferCategory, bundle: Bundle, sourceId: string, match: Match<unknown>, mcp: McpPlan | null): ConfigTransferNote[] {
@@ -715,6 +739,11 @@ export class ConfigTransferService {
       if (!server) return notes
       const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
       if (keys.length) notes.push({ code: 'credential-missing', message: `有 ${keys.length} 项环境变量或请求头的值不会随配置文件过来。` })
+      const local = match.action === 'conflict' ? this.deps.mcp.list().find((entry) => entry.name === server.name) ?? null : null
+      if (local) {
+        const saved = local.transport.type === 'stdio' ? local.transport.envKeys.length : local.transport.headerKeys.length
+        notes.push({ code: 'conflict', message: saved ? `本机的同名服务器命令、参数、目录或地址不同；选择覆盖会清除这台电脑上已保存的 ${saved} 项值，并先停用。` : '本机的同名服务器命令、参数、目录或地址不同；选择覆盖会改成文件里的设置，并先停用。' })
+      }
       if (mcp && !mcp.enabled) notes.push({ code: 'transport-disabled', message: '导入后会先停用，请在这台电脑的 MCP 设置里检查并启用。' })
       if (server.transport.type === 'stdio' && server.transport.cwd) notes.push({ code: 'path-missing', message: '工作目录可以在这台电脑上重新选择；没有映射时会沿用本机已有的目录，否则改为不指定并先停用。' })
     }

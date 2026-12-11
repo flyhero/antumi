@@ -26,8 +26,7 @@ describe('config transfer preview counts', () => {
 
   it('says what the file carries besides dedicated credential values', () => {
     const hint = t('ConfigTransfer.exportHint')
-    expect(hint).toContain('专用凭据字段')
-    expect(hint).toContain('命令参数')
-    expect(hint).toContain('路径和查询')
+    expect(hint).toContain('不含 API Key')
+    expect(hint).toContain('MCP 参数或地址')
   })
 })

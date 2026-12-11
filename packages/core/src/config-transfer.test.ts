@@ -33,7 +33,7 @@ const models = [model]
 
 let harnesses: Array<{ dir: string; close: () => void }> = []
 
-function harness() {
+function harness(version = 'test') {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-config-portable-'))
   let clock = 1_000
   const now = () => clock++
@@ -70,7 +70,7 @@ function harness() {
   }
   const service = new ConfigTransferService({
     profiles, squads: team, presets: presetService, chatCommands: commandStore, providers, mcp, registry,
-    version: 'test', platform: 'test', now, isDirectory: (candidate) => {
+    version, platform: 'test', now, isDirectory: (candidate) => {
       checkedPaths.push(candidate)
       return knownPaths.has(candidate)
     }
@@ -320,15 +320,24 @@ describe('portable config transfer', () => {
     github.transport.args = ['-y', 'server-github-v2']
     const changedContent = JSON.stringify(changed)
     const preview = target.service.preview(changedContent)
-    const result = await target.service.import({ token: preview.token })
+    expect(preview.items.find((item) => item.category === 'mcpServers' && item.sourceId === 'github')).toMatchObject({ action: 'conflict' })
+    const result = await target.service.import({ token: preview.token, conflicts: [{ category: 'mcpServers', sourceId: 'github', choice: 'overwrite' }] })
     expect(result.failed).toEqual([])
     expect(target.providers.resolve(local.id)).toBeNull()
     expect(target.providers.list()[0]?.hasKey).toBe(false)
-    expect(target.mcp.resolve('github')?.transport).toMatchObject({ env: {} })
+    expect(target.mcp.resolve('github')?.transport).toEqual(expect.objectContaining({ env: {} }))
     expect(result.notes).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'credential-missing', message: expect.stringContaining('API Key') }),
       expect.objectContaining({ code: 'transport-disabled' })
     ]))
+  })
+
+  it('asks for an upgrade when a newer app wrote a value this one does not know', () => {
+    const target = harness('0.23.1')
+    const file = { schemaVersion: 1, kind: 'antumi-config', createdAt: 1, source: { appVersion: '0.24.0' }, agents: [{ sourceId: '00000000-0000-4000-8000-000000000001', groupName: null, fields: { name: 'New', agent: 'future-agent' } }] }
+    expect(() => target.service.preview(JSON.stringify(file))).toThrow(expect.objectContaining({ reason: 'config-transfer-newer' }))
+    const same = { ...file, source: { appVersion: '0.23.1' } }
+    expect(() => target.service.preview(JSON.stringify(same))).toThrow(expect.objectContaining({ reason: 'config-transfer-invalid' }))
   })
 
   it('warns about full-access members in teams and group chat presets', async () => {
@@ -449,7 +458,7 @@ describe('portable config transfer', () => {
     expect(() => target.service.preview(content)).toThrow(expect.objectContaining({ reason: 'config-transfer-target-collision' }))
   })
 
-  it('drops an unmapped MCP folder as a change, clearing local secrets and leaving it disabled', async () => {
+  it('asks before an unmapped MCP folder replaces a local server, and clears its secrets only when overwritten', async () => {
     const source = harness()
     await source.mcp.save({
       name: 'github', previousName: null, enabled: true, agents: ['claude'],
@@ -463,11 +472,21 @@ describe('portable config transfer', () => {
     })
     await target.mcp.setEnabled('github', true)
     const preview = target.service.preview(content)
-    expect(preview.items[0]?.notes).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'transport-disabled' })]))
-    const result = await target.service.import({ token: preview.token })
+    expect(preview.items[0]).toMatchObject({ action: 'conflict' })
+    expect(preview.items[0]?.notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'transport-disabled' }),
+      expect.objectContaining({ code: 'conflict', message: expect.stringContaining('1 项值') })
+    ]))
+    const kept = await target.service.import({ token: preview.token })
+    expect(kept.skipped).toEqual([expect.objectContaining({ category: 'mcpServers', reason: 'conflict-kept' })])
+    expect(target.mcp.list().find((server) => server.name === 'github')?.enabled).toBe(true)
+    expect(target.mcp.resolve('github')?.transport).toEqual(expect.objectContaining({ env: { GITHUB_TOKEN: 'local-token' } }))
+
+    const again = target.service.preview(content)
+    const result = await target.service.import({ token: again.token, conflicts: [{ category: 'mcpServers', sourceId: 'github', choice: 'overwrite' }] })
     expect(result.failed).toEqual([])
     expect(target.mcp.list().find((server) => server.name === 'github')?.enabled).toBe(false)
-    expect(target.mcp.resolve('github')?.transport).toMatchObject({ env: {} })
+    expect(target.mcp.resolve('github')?.transport).toEqual(expect.objectContaining({ env: {} }))
   })
 
   it('keeps a local MCP secret when the imported folder is mapped to where it already runs', async () => {

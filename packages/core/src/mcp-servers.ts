@@ -235,6 +235,8 @@ export type McpImportPlan = {
   values: Record<string, string>
   missing: string[]
   enabled: boolean
+  // A server of this name is here and runs elsewhere (command, arguments, folder or address).
+  moved: boolean
 }
 
 function planMcpImport(
@@ -272,7 +274,7 @@ function planMcpImport(
     (transport.type === 'stdio'
       ? previous.transport.type === 'stdio' && sameArgs(previous.transport.envKeys, transport.envKeys)
       : previous.transport.type === 'http' && sameArgs(previous.transport.headerKeys, transport.headerKeys))
-  return { transport, values, missing, enabled: unchanged && previous?.enabled === true && missing.length === 0 }
+  return { transport, values, missing, enabled: unchanged && previous?.enabled === true && missing.length === 0, moved: previous !== null && !sameDestination }
 }
 
 // Plain http to any host, as a machine on the user's own network may serve no TLS; the settings

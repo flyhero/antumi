@@ -63,7 +63,7 @@ import { quotaProviders } from './quota-text'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from './appearance-choice'
 import { applyLook } from './theme'
-import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ProjectFilterTab, type Settings } from './storage'
+import { computerLabel, dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ProjectFilterTab, type Settings } from './storage'
 import { todosShown } from './conversation-todos'
 import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from './uploaded-files'
 
@@ -189,7 +189,7 @@ async function configureComputerPush(computer: Computer): Promise<void> {
   if (!computerNotices.pushAvailable) return
   const preference = offlinePushPreferences(computer)
   await computerNotices.configurePush(offlinePairing(computer), preference.enabled, preference.recovery,
-    preference.revision, computer.name, computer.lastOnlineAt ?? 0)
+    preference.revision, computerLabel(computer), computer.lastOnlineAt ?? 0)
 }
 
 async function syncOfflinePush(link: MobileConnection, computer: Computer): Promise<void> {
@@ -2029,6 +2029,15 @@ async function unregisterPush(link: MobileConnection): Promise<void> {
   } finally {
     cancelDeadline()
   }
+}
+
+// A label only this phone uses: the computer keeps calling itself whatever it does.
+export async function renameComputer(computerKey: string, name: string): Promise<void> {
+  const label = name.trim()
+  if (!label) return
+  await updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, customName: label } : each))
+  const computer = useSession.getState().computers.find((each) => each.key === computerKey)
+  if (computer) void configureComputerPush(computer).catch(() => {})
 }
 
 export async function forget(computerKey: string): Promise<void> {

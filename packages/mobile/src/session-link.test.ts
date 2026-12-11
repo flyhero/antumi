@@ -165,6 +165,18 @@ it('probes an open link on iOS when the app comes back', async () => {
   }
 })
 
+
+it('renames a computer only on this phone', async () => {
+  await session.boot()
+  session.useSession.setState({ computers: [computer] })
+
+  await session.renameComputer(computer.key, '  Studio  ')
+
+  expect(session.useSession.getState().computers.find((each) => each.key === computer.key))
+    .toMatchObject({ name: 'Computer', customName: 'Studio' })
+  expect(saveComputers).toHaveBeenLastCalledWith([expect.objectContaining({ key: computer.key, customName: 'Studio' })])
+})
+
 describe('project filters on a paired computer', () => {
   it('keeps rapid choices, including All, separate across tabs and computers', async () => {
     await session.boot()

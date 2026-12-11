@@ -104,7 +104,10 @@ export const Conversation = z.object({
     effort: z.string().nullable(),
     // The account chosen for it (conversations.setAccount); null: the agent's active one. Older
     // cores leave it out.
-    account: z.string().nullable().optional()
+    account: z.string().nullable().optional(),
+    // The speed tier chosen for it ('default' is Standard); null: Codex's own default. Older cores
+    // leave it out.
+    serviceTier: z.string().nullable().optional()
   }).optional(),
   // The task this conversation runs, which keeps it out of the free conversations. Older cores leave it out.
   taskId: z.string().nullable().optional(),

@@ -4,6 +4,7 @@ import { base64Url, MobileAccess, type ChatItem, type Conversation } from '@antu
 import { generateKeyPair, keyPairFromPrivate, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { z } from 'zod'
 import { APPEARANCES, PALETTE_NAMES } from './appearance-choice'
+import { SshConfig } from './ssh-config'
 
 // What the phone keeps. Its key and the computers it paired with go in the Keystore / Keychain,
 // this device only, never into a backup: a new phone pairs again. Conversations seen lately are
@@ -31,6 +32,8 @@ export const Computer = z.object({
     conversations: z.string().nullable().optional(),
     tasks: z.string().nullable().optional()
   }).optional().catch(undefined),
+  // A transport choice, not part of the pairing; a broken value drops only itself.
+  ssh: SshConfig.optional().catch(undefined),
   paused: z.enum(['disconnected', 'revoked']).optional()
 })
 export type Computer = z.infer<typeof Computer>

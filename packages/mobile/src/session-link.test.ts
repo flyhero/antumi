@@ -80,6 +80,11 @@ vi.mock('./android-connection', () => ({
   networkChanges: network
 }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
+const sshNative = vi.hoisted(() => ({
+  openSshTunnel: vi.fn(), runSshHelper: vi.fn(), closeSshTunnel: vi.fn(async () => {}), listSshKeys: vi.fn(async () => []), sshError: vi.fn((): unknown => null),
+  saveSshPassword: vi.fn(async () => {}), forgetSshPassword: vi.fn(async () => {})
+}))
+vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
@@ -123,6 +128,9 @@ beforeEach(async () => {
   vi.resetModules()
   vi.clearAllMocks()
   transport.mockReset()
+  sshNative.openSshTunnel.mockReset()
+  sshNative.runSshHelper.mockReset()
+  sshNative.closeSshTunnel.mockReset()
   pushNative.distributor.mockReset()
   pushNative.registration.mockReset()
   pushNative.failurePayloadVersion.mockReset()
@@ -1048,6 +1056,118 @@ describe('task actions from the Android session', () => {
     }
   })
 })
+
+it('adds a computer over SSH and pairs through the tunnel', async () => {
+  await session.boot()
+  const pairing = encodePairingCode({
+    v: MOBILE_PROTOCOL_VERSION, name: 'Server', key: computer.key, pairing: 'pair', psk: computer.key,
+    port: 8000, hosts: []
+  })
+  sshNative.openSshTunnel.mockResolvedValue({ id: 't1', localPort: 4599 })
+  sshNative.runSshHelper.mockResolvedValue({ stdout: `${JSON.stringify({ event: 'pairing', id: 'pair', uri: pairing })}\n`, stderr: '', code: 0 })
+  const phone = link()
+  transport.mockResolvedValueOnce(phone.connection)
+
+  const config = {
+    enabled: true, mode: 'auto' as const, gatewayPort: 7820,
+    endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'key' as const, keyId: 'k1' } }
+  }
+  await session.pairOverSsh(config, 'operate')
+
+  expect(sshNative.openSshTunnel).toHaveBeenCalledWith(config, {})
+  expect(sshNative.runSshHelper).toHaveBeenCalledWith('t1', 'pair', 'operate', 90_000)
+  expect(transport).toHaveBeenCalledWith(expect.objectContaining({
+    urls: ['ws://127.0.0.1:4599/'], mode: 'pair', pairing: { id: 'pair', psk: base64Url.decode(computer.key) }
+  }))
+  expect(session.useSession.getState().computers.find((each) => each.key === computer.key)?.ssh?.endpoint.host).toBe('srv')
+})
+
+it('uses the password typed for an SSH pairing, and saves it when asked', async () => {
+  await session.boot()
+  const pairing = encodePairingCode({
+    v: MOBILE_PROTOCOL_VERSION, name: 'Server', key: computer.key, pairing: 'pair', psk: computer.key,
+    port: 8000, hosts: []
+  })
+  sshNative.openSshTunnel.mockResolvedValue({ id: 't1', localPort: 4599 })
+  sshNative.runSshHelper.mockResolvedValue({ stdout: `${JSON.stringify({ event: 'pairing', id: 'pair', uri: pairing })}\n`, stderr: '', code: 0 })
+  const phone = link()
+  transport.mockResolvedValueOnce(phone.connection)
+
+  const config = {
+    enabled: true, mode: 'auto' as const, gatewayPort: 7820,
+    endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'password' as const, save: true } }
+  }
+  await session.pairOverSsh(config, 'operate', { endpoint: 'secret' })
+
+  expect(sshNative.openSshTunnel).toHaveBeenCalledWith(config, { endpoint: 'secret' })
+  expect(sshNative.saveSshPassword).toHaveBeenCalledWith(config.endpoint, 'secret')
+})
+
+it('starts the backend when an SSH reconnect finds no gateway', async () => {
+  await session.boot()
+  const server = {
+    ...computer,
+    ssh: {
+      enabled: true, mode: 'ssh' as const, gatewayPort: 7820,
+      endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'key' as const, keyId: 'k1' } }
+    }
+  }
+  session.useSession.setState({ computers: [server] })
+  sshNative.openSshTunnel.mockResolvedValue({ id: 't1', localPort: 4599 })
+  sshNative.runSshHelper.mockResolvedValue({ stdout: '', stderr: '', code: 0 })
+  transport.mockRejectedValue(new Error('gateway not listening'))
+
+  await session.connect(server.key)
+
+  expect(sshNative.runSshHelper).toHaveBeenCalledWith('t1', 'start', undefined, 90_000)
+  expect(transport).toHaveBeenCalledTimes(2)
+  expect(session.useSession.getState().status).toBe('offline')
+})
+
+it('does not start an SSH backend the helper reports as running', async () => {
+  await session.boot()
+  const server = {
+    ...computer,
+    ssh: {
+      enabled: true, mode: 'ssh' as const, gatewayPort: 7820,
+      endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'key' as const, keyId: 'k1' } }
+    }
+  }
+  session.useSession.setState({ computers: [server] })
+  sshNative.openSshTunnel.mockResolvedValue({ id: 't1', localPort: 4599 })
+  sshNative.runSshHelper.mockResolvedValue({ stdout: '{"event":"status","running":true}\n', stderr: '', code: 0 })
+  transport.mockRejectedValue(new Error('gateway not listening'))
+
+  await session.connect(server.key)
+
+  expect(sshNative.runSshHelper).not.toHaveBeenCalledWith('t1', 'start', undefined, 90_000)
+})
+
+it('stops retrying after a host key changed', async () => {
+  await session.boot()
+  const server = {
+    ...computer,
+    ssh: {
+      enabled: true, mode: 'ssh' as const, gatewayPort: 7820,
+      endpoint: { host: 'srv', port: 22, username: 'u', auth: { kind: 'key' as const, keyId: 'k1' } }
+    }
+  }
+  session.useSession.setState({ computers: [server] })
+  sshNative.openSshTunnel.mockRejectedValue(new Error('host key changed'))
+  sshNative.sshError.mockReturnValue({
+    layer: 'host-key', code: 'ERR_HOST_KEY_CHANGED',
+    hostKey: { host: 'srv', port: 22, algorithm: 'ssh-ed25519', fingerprint: 'SHA256:new', oldFingerprint: 'SHA256:old' }
+  })
+  try {
+    await session.connect(server.key)
+    expect(session.useSession.getState().status).toBe('offline')
+    await new Promise((resolve) => setTimeout(resolve, 1_300))
+    expect(sshNative.openSshTunnel).toHaveBeenCalledTimes(1)
+  } finally {
+    sshNative.sshError.mockReturnValue(null)
+  }
+})
+
 
 describe('phone link ownership', () => {
   describe('offline notice timing', () => {
@@ -2804,6 +2924,7 @@ const other = { ...computer, key: otherKey, name: 'Other' }
       './screens/DelegationsScreen': 'DelegationsScreen', './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
       './screens/PairScreen': 'PairScreen', './screens/RoutineScreen': 'RoutineScreen', './screens/SettingsScreen': 'SettingsScreen',
       './screens/NewTaskScreen': 'NewTaskScreen', './screens/TaskScreen': 'TaskScreen', './screens/TasksScreen': 'TasksScreen',
+      './screens/SshScreen': 'SshScreen', './screens/SshPairScreen': 'SshPairScreen', './screens/SshKeysScreen': 'SshKeysScreen',
       'expo-local-authentication': 'authenticateAsync', './status-bar': 'restoreStatusBar', './updates': 'checkDaily'
     }
     for (const [path, name] of Object.entries(mocks)) vi.doMock(path, () => ({ [name]: () => null }))

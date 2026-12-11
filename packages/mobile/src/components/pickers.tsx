@@ -10,6 +10,7 @@ import { requestFailure } from '../request-failure'
 import { t } from '../i18n'
 import { agentName, effortName, folderName, globalPermissionModeName, modeDescription, modeName } from '../labels'
 import { resolveStartPermissionMode } from '../start-permission'
+import { keptStartTier, serviceTierChoices } from '../service-tier'
 import { agentCatalog, readyAgents, projectFolders, recentProjects, useSession, rememberProvider } from '../session'
 import { radius, space, type, useTheme } from '../theme'
 
@@ -136,8 +137,9 @@ function FolderBrowser({ path, onOpen, onPick }: {
 }
 
 const EMPTY_PROVIDER_DEFAULTS: Record<string, string | null> = {}
+const EMPTY_FEATURES: readonly string[] = []
 
-type StartPick = { model?: string; effort?: string; mode?: ChatPermissionMode }
+type StartPick = { model?: string; effort?: string; mode?: ChatPermissionMode; serviceTier?: string }
 
 // What a new chat starts with, as on the computer: the agent's default model and mode unless one is
 // picked, and an effort only once picked (the model's own otherwise). Picks are kept per agent, so
@@ -152,6 +154,7 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   const key = `${agent}|${providerId ?? ''}|${selected?.revision ?? ''}`
   const [catalogs, setCatalogs] = useState<Record<string, ChatCatalog | null>>({})
   const [picks, setPicks] = useState<Record<string, StartPick>>({})
+  const features = useSession((state) => state.welcome?.features ?? EMPTY_FEATURES)
   useEffect(() => {
     if (!agent || key in catalogs) return
     let live = true
@@ -167,6 +170,9 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   const onProvider = Boolean(selected && providerEndpoint(selected, agent))
   const modes = startModes(agent, model ?? undefined, from.backend, onProvider)
   const efforts = model?.efforts ?? []
+  // Codex's speed tiers on its own account; unpicked, the computer starts at Codex's default.
+  const serviceTiers = serviceTierChoices(features, agent, Boolean(providerId), model)
+  const serviceTier = serviceTiers ? keptStartTier(model, pick.serviceTier) ?? null : null
   const loading = !(key in catalogs)
   const resolvedMode = resolveStartPermissionMode({
     agent,
@@ -190,10 +196,15 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
     defaultModeFallback: resolvedMode.fallbackFrom,
     efforts,
     effort: pick.effort && efforts.includes(pick.effort) ? pick.effort : null,
+    // Only a new conversation takes one (conversations.create), so it stays out of picked.
+    serviceTiers,
+    serviceTier,
     // Sent only when picked: left out, the computer starts the agent's own.
     picked: { modelProvider: providerId ?? null, model: pick.model && model?.id === pick.model ? pick.model : undefined, effort: pick.effort && efforts.includes(pick.effort) ? pick.effort : undefined },
-    pickModel: (id: string) => set({ model: id }),
+    // A speed tier the new model does not offer goes with the old one, as on the computer.
+    pickModel: (id: string) => set({ model: id, serviceTier: keptStartTier(models.find((each) => each.id === id), pick.serviceTier) }),
     pickEffort: (effort: string) => set({ effort }),
+    pickServiceTier: (tier: string | null) => set({ serviceTier: tier ?? undefined }),
     pickMode: (mode: ChatPermissionMode) => set({ mode })
   }
 }
@@ -237,7 +248,7 @@ export function ProviderChoice({ agent, value, onChange, disabled = false, chip 
 }
 
 export type StartOptions = NonNullable<ReturnType<typeof useStartOptions>>
-export type StartOptionKind = 'mode' | 'model' | 'effort'
+export type StartOptionKind = 'mode' | 'model' | 'effort' | 'serviceTier'
 
 // What the picked mode means, and a warning when the default one could not be had or it lets the
 // agent do anything.
@@ -264,6 +275,9 @@ export function StartOptionSheet({ agent, options, picking, onClose, modes = opt
       ) : picking === 'model' ? (
         <ChoiceList choices={options.models.map((each) => ({ value: each.id, label: each.label, detail: each.description }))} current={options.model?.id ?? null}
           onPick={(id) => { options.pickModel(id); onClose() }} />
+      ) : picking === 'serviceTier' ? (
+        <ChoiceList choices={[{ value: '', label: t('followDefault') }, ...options.serviceTiers ?? []]} current={options.serviceTier ?? ''}
+          onPick={(tier) => { options.pickServiceTier(tier || null); onClose() }} />
       ) : (
         <ChoiceList choices={options.efforts.map((effort) => ({ value: effort, label: effortName(effort) }))} current={options.effort}
           onPick={(effort) => { options.pickEffort(effort); onClose() }} />

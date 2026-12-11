@@ -1125,6 +1125,14 @@
       "value": "推理强度"
     },
     {
+      "name": "service_tier",
+      "value": "速度档"
+    },
+    {
+      "name": "follow_default",
+      "value": "跟随默认"
+    },
+    {
       "name": "agent_default",
       "value": "默认"
     },
@@ -2299,6 +2307,10 @@
     {
       "name": "chip_effort",
       "value": "强度"
+    },
+    {
+      "name": "chip_speed",
+      "value": "速度"
     },
     {
       "name": "mode_desc_claude_ask",

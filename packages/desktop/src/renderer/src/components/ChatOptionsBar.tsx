@@ -10,6 +10,7 @@ import { askConfirm } from '../confirm-dialog'
 import { AccountPicker } from './AccountPicker'
 import { ChatModelPicker, ChatPicker, modelMeta, type PickerOption } from './ChatPicker'
 import { ContextUsage } from './ContextUsage'
+import { BrainIcon, ShieldCheckIcon, SpeedIcon } from './icons'
 
 export type StateItem = Extract<ChatItem, { kind: 'state' }>
 // note: which mode the agent the draft goes to is set to, shown beside the picker.
@@ -98,6 +99,14 @@ export function effortLabel(effort: string): string {
   return EFFORT_LABEL[effort] ?? effort
 }
 
+// A model's speed tiers as Codex names them, Standard ('default') first; null where none is
+// offered: an older core, another agent, a model provider, or a model that lists none.
+export function serviceTierOptions(supported: boolean, agent: AgentKind, onProvider: boolean, model: Pick<ChatModel, 'serviceTiers'> | undefined): PickerOption[] | null {
+  if (!supported || !agentDescriptor(agent).capabilities.serviceTiers || onProvider || !model?.serviceTiers) return null
+  return [{ value: 'default', label: 'Standard' },
+    ...model.serviceTiers.filter((tier) => tier.id !== 'default').map((tier) => ({ value: tier.id, label: tier.name, description: tier.description || null }))]
+}
+
 // A choice the stage reports but does not list (a mode Antumi has no name for) still shows.
 function withCurrent(values: readonly string[], current: string | null): string[] {
   return current && !values.includes(current) ? [current, ...values] : [...values]
@@ -132,6 +141,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const running = conversation.sessionId !== null
   const switchingPermission = usePermissionSwitching(id) !== null
   const providerSwitchable = useCore((s) => switchesProvider(conversation, s.rpc?.features ?? []))
+  const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const [switchingProvider, setSwitchingProvider] = useState(false)
   const providers = useCore((s) => s.modelProviders)
   const activeProvider = providerFor(providers, conversation.modelProvider, agent)
@@ -169,6 +179,10 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const models = model || !modelId
     ? availableModels
     : [{ id: modelId, label: modelId, description: null, efforts: [], isDefault: false }, ...availableModels]
+  // Codex's speed tier, on its own account, where the model lists tiers.
+  const tierModel = model ?? (modelId ? undefined : availableModels.find((each) => each.isDefault))
+  const tiers = serviceTierOptions(tiersSupported, agent, Boolean(activeProvider), tierModel)
+  const serviceTier = (running ? state?.serviceTier : next?.serviceTier ?? (next?.model && next.model !== state?.model ? null : state?.serviceTier)) ?? 'default'
   const later = running ? null : t('ChatOptionsBar.appliesWhenYouSendTheNextMessage')
   const permission = repairPermission ?? {
     value: permissionMode,
@@ -184,6 +198,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       {(repairPermission || modes.length > 0) && (
         <ChatPicker
           {...permission}
+          buttonIcon={<ShieldCheckIcon />}
           label={permissionLabel}
           placeholder={permissionLabel}
           tone={modeTone(permission.value)}
@@ -215,6 +230,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       <span className="chat-dock-spacer" />
       {models.length > 0 && (
         <ChatModelPicker
+          lead={<BrainIcon />}
           models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
           model={modelId}
           effort={effort}
@@ -222,6 +238,19 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
           title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? (idle ? undefined : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
           onModel={(value) => set('model', value)}
           onEffort={(value) => set('effort', value)}
+        />
+      )}
+      {tiers && (
+        <ChatPicker
+          lead={<SpeedIcon />}
+          label={t('AgentProfiles.speed')}
+          placeholder={t('AgentProfiles.speed')}
+          value={serviceTier}
+          options={tiers}
+          align="end"
+          disabled={managed || switchingProvider || switchingPermission || !idle}
+          title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? (idle ? undefined : t('ChatOptionsBar.changeSpeedAfterThisTurn'))}
+          onChange={(value) => set('serviceTier', value)}
         />
       )}
       {!compact && state?.context && <ContextUsage context={state.context} />}

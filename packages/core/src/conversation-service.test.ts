@@ -255,8 +255,10 @@ describe('ConversationService', () => {
     service.setUserMcpProvider(mcp)
     service.setAccounts({ launch: account, activeOf: () => 'default', exists: () => true })
     const command = vi.spyOn(codex, 'command')
+    const driver = vi.spyOn(codex, 'createDriver')
     const probe = vi.spyOn(chatCatalog, 'probeChatCommands').mockResolvedValue([])
     expect(await service.chatCommands('codex', [root, extra], { profile, account: 'default' })).toEqual([])
+    expect(driver).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ skills: { dir: path.join(root, 'skills') } }))
     expect(skills).toHaveBeenCalledWith('codex', [])
     expect(mcp).toHaveBeenCalledWith('codex', true, [])
     expect(account).toHaveBeenCalledWith('codex', 'default')
@@ -264,6 +266,16 @@ describe('ConversationService', () => {
     expect(probe.mock.calls[0]?.[2]).toBe(realpathSync(root))
     expect(service.list()).toEqual([])
     expect(daemon.spawns).toEqual([])
+  })
+
+  it('gives a Codex conversation the skills its agent selected, as a skills root', async () => {
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Writer', agent: 'codex', capability: 'develop', skills: [{ repo: 'notes-repo', skill: 'notes' }], mcpServers: [], archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const bundle = path.join(root, 'bundle')
+    const skills = vi.fn(async () => ({ dir: bundle }))
+    service.setSkillsProvider(skills)
+    const chat = await codexOpens(service.create('codex', [], undefined, { profile }))
+    expect(skills).toHaveBeenCalledWith('codex', [{ repo: 'notes-repo', skill: 'notes' }])
+    expect(daemon.written(chat.sessionId!)).toContainEqual({ id: 'antumi-skill-roots', method: 'skills/extraRoots/set', params: { extraRoots: [path.join(bundle, '.agents', 'skills')] } })
   })
 
   it('reads an environment’s commands once for a while, and none from an agent that would open a session to list them', async () => {
@@ -914,6 +926,15 @@ describe('ConversationService', () => {
     await expect(service.send(created.id, 'start')).rejects.toThrow('Git is busy')
     expect(service.isGitPending(created.id)).toBe(false)
     expect(daemon.spawns).toHaveLength(0)
+  })
+
+  it('hands Claude the configured auto-compaction window', async () => {
+    service.setClaudeAutoCompactWindow(200_000)
+    await service.create('claude', [])
+    expect(daemon.spawns[0]?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000')
+    service.setClaudeAutoCompactWindow(null)
+    await service.create('claude', [])
+    expect(daemon.spawns[1]?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined()
   })
 
   it('keeps a Codex thread in its original history directory after changing the setting and restarting core', async () => {
@@ -3988,6 +4009,48 @@ describe('ConversationService', () => {
       expect(service.chatCatalogProblem('dsh')).toBeNull()
       expect(await service.chatCatalog('dsh')).toEqual(fresh)
     } finally { catalog.mockRestore() }
+  })
+
+  it('keeps a speed tier a Codex model lists, for the conversation’s next start', async () => {
+    const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+    const sol = { id: 'gpt-6.2-sol', label: 'Sol', description: null, efforts: ['low'], isDefault: true, serviceTiers: tiers }
+    const mini = { id: 'gpt-mini', label: 'Mini', description: null, efforts: [], isDefault: false, serviceTiers: [] }
+    const old = { id: 'gpt-old', label: 'Old', description: null, efforts: [], isDefault: false }
+    codex.catalog = vi.fn().mockResolvedValue({ models: [sol, mini, old] })
+    try {
+      const created = await service.create('codex', [], undefined, { serviceTier: 'priority', deferStart: true })
+      expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'priority' })
+      await expect(service.create('codex', [], undefined, { serviceTier: 'ultra', deferStart: true })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.create('claude', [], undefined, { serviceTier: 'priority', deferStart: true })).rejects.toMatchObject({ reason: 'invalid-params' })
+
+      await service.setOption(created.id, 'serviceTier', 'default')
+      expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'default' })
+      await expect(service.setOption(created.id, 'serviceTier', 'ultra')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await service.setOption(created.id, 'serviceTier', 'priority')
+      // A model with only Standard keeps that; one with no tiers keeps none, which would not start.
+      await service.setOption(created.id, 'model', 'gpt-mini')
+      expect(service.get(created.id).chatOptions).toMatchObject({ model: 'gpt-mini', serviceTier: 'default' })
+      await service.setOption(created.id, 'model', 'gpt-old')
+      expect(service.get(created.id).chatOptions).not.toHaveProperty('serviceTier')
+
+      const plain = await service.create('claude', [], undefined, { deferStart: true })
+      await expect(service.setOption(plain.id, 'serviceTier', 'priority')).rejects.toMatchObject({ reason: 'invalid-params' })
+    } finally { delete codex.catalog }
+  })
+
+  it('lists Codex models again for another active account', async () => {
+    const listed = (id: string) => ({ models: [{ id, label: id, description: null, efforts: [], isDefault: true, serviceTiers: [] }] })
+    let active = 'default'
+    service.setAccounts({ launch: async () => null, activeOf: () => active, exists: () => true })
+    const catalog = vi.fn().mockResolvedValueOnce(listed('first')).mockResolvedValueOnce(listed('second'))
+    codex.catalog = catalog
+    try {
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('first')
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('first')
+      active = 'work'
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('second')
+      expect(catalog).toHaveBeenCalledTimes(2)
+    } finally { delete codex.catalog }
   })
 
   it('re-probes the whole OpenCode catalog when local config files change at runtime or after a restart', async () => {

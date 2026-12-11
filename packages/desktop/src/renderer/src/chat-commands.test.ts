@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SavedChatCommand } from '@antumi/protocol'
-import { agentEntries, commandNames, commandSpelling, commandQuery, commandRange, commandSelection, expandCommandArguments, expandPrompt, antumiEntries, insertCommand, isAgentCommand, matchCommands, offeredCommands, pinnedCommands, typedAntumiCommand } from './chat-commands'
+import { agentEntries, commandQuery, commandRange, commandSelection, expandPrompt, antumiEntries, insertCommand, isAgentCommand, matchCommands, offeredCommands, pinnedCommands, typedAntumiCommand } from './chat-commands'
 
 const saved = (name: string, prompt: string, projectPath: string | null = null): SavedChatCommand => ({
   id: `00000000-0000-4000-8000-${name.padStart(12, '0').slice(-12)}`,
@@ -16,14 +16,14 @@ describe('commandQuery & commandRange', () => {
     expect(commandQuery('/')).toBe('')
     expect(commandQuery('/rev')).toBe('rev')
     expect(commandQuery('/review main')).toBeNull()
-    expect(commandRange('/', 1)).toEqual({ start: 0, end: 1, query: '', leading: true })
-    expect(commandRange('/rev 检查方案', 4)).toEqual({ start: 0, end: 4, query: 'rev', leading: true })
-    expect(commandRange('hi /rev', 7)).toEqual({ start: 3, end: 7, query: 'rev', leading: false })
-    expect(commandRange('先用 /rev检查方案', 7)).toEqual({ start: 3, end: 7, query: 'rev', leading: false })
+    expect(commandRange('/', 1)).toEqual({ start: 0, end: 1, query: '', leadingSlash: true })
+    expect(commandRange('/rev 检查方案', 4)).toEqual({ start: 0, end: 4, query: 'rev', leadingSlash: true })
+    expect(commandRange('hi /rev', 7)).toEqual({ start: 3, end: 7, query: 'rev', leadingSlash: false })
+    expect(commandRange('先用 /rev检查方案', 7)).toEqual({ start: 3, end: 7, query: 'rev', leadingSlash: false })
     expect(commandRange('先用/rev检查方案', 6)).toBeNull()
     expect(commandRange('前端/后端', 5)).toBeNull()
     expect(commandRange('(/rev', 5)).toBeNull()
-    expect(commandRange('/skill-a /sk', 12)).toEqual({ start: 9, end: 12, query: 'sk', leading: false })
+    expect(commandRange('/skill-a /sk', 12)).toEqual({ start: 9, end: 12, query: 'sk', leadingSlash: false })
     expect(commandRange('请检查 /tmp/rev', 12)).toBeNull()
     expect(commandRange('https://example.com/docs', 24)).toBeNull()
     expect(commandRange('src/app.ts', 10)).toBeNull()
@@ -32,7 +32,7 @@ describe('commandQuery & commandRange', () => {
     expect(commandRange('//', 2)).toBeNull()
     expect(commandRange('', 0)).toBeNull()
     expect(commandRange('文档/', 3, [{ start: 0, end: 3 }])).toBeNull()
-    expect(commandRange('a.ts /sk', 8, [{ start: 0, end: 4 }])).toEqual({ start: 5, end: 8, query: 'sk', leading: false })
+    expect(commandRange('a.ts /sk', 8, [{ start: 0, end: 4 }])).toEqual({ start: 5, end: 8, query: 'sk', leadingSlash: false })
   })
 })
 
@@ -53,28 +53,15 @@ describe('offeredCommands & insertCommand', () => {
     expect(offeredCommands(entries, middle).map((entry) => entry.name)).toEqual(['skill-a'])
   })
 
-  it('uses the current catalog to enforce which picked skills can be combined', () => {
-    const skills = agentEntries(['one', 'a', 'b'].map(name => ({
-      name, kind: 'skill', description: '', argumentHint: null, inline: true, inlineMultiple: name !== 'one'
-    })))
-    const offered = (...names: string[]) => offeredCommands(skills, commandRange('use $')!, names.map(name => ({
-      start: 0, end: name.length + 1, target: { kind: 'skill', name }
-    }))).map(entry => entry.name)
-    expect(offered()).toEqual(['one', 'a', 'b'])
-    expect(offered('one')).toEqual([])
-    expect(offered('a')).toEqual(['b'])
-    expect(offered('a', 'b')).toEqual([])
-    expect(offered('no-longer-available')).toEqual([])
-  })
-
-  it.each(['/', '$'])('offers skills at a spaced %s and preserves text after the caret', (mark) => {
-    const prefix = '帮我使用 '
-    const draft = prefix + mark + 'sk 请检查'
-    const range = commandRange(draft, prefix.length + 3)!
-    expect(offeredCommands(entries, range).map(entry => entry.name)).toEqual(['skill-a'])
-    expect(insertCommand(draft, range, '/skill-a ').text).toBe('帮我使用 /skill-a 请检查')
-    expect(commandRange('帮我使用' + mark + 'sk 请检查', prefix.length + 2)).toBeNull()
-    if (mark === '$') expect(offeredCommands(entries, commandRange('$')!).map(entry => entry.name)).toEqual(['skill-a'])
+  it.each(['/', '$'])('completes an inline %s query as native skill text', (sign) => {
+    const text = `帮我使用 ${sign}skill 请检查`
+    const range = commandRange(text, text.indexOf(' 请检查'))!
+    const picks = offeredCommands(entries, range)
+    expect(picks.map(entry => entry.name)).toEqual(['skill-a'])
+    const pick = commandSelection(picks[0]!, false, '$')
+    expect(insertCommand(text, range, pick.text).text).toBe('帮我使用 $skill-a 请检查')
+    expect(commandRange(`帮我使用${sign}skill`)).toBeNull()
+    expect(offeredCommands(entries, commandRange('$')!)).toEqual(picks)
   })
 
   it('replaces only the active /query, preserves surrounding text, and supports consecutive skill picks', () => {
@@ -145,14 +132,6 @@ describe('command selection before the first message', () => {
     expect(commandSelection(skill, true)).toEqual({ text: '/review ', send: false })
   })
 
-  it('keeps a picked skill distinct from a saved command of the same name', () => {
-    const skill = agentEntries([{ name: 'review', description: '', argumentHint: null, kind: 'skill', inline: true }])[0]!
-    const entries = [...antumiEntries([saved('Review', 'another prompt')], []), skill]
-    const { text } = commandSelection(skill, false, commandSpelling(skill, commandNames(entries), '/'))
-    expect(text).toBe('$review ')
-    expect(typedAntumiCommand(text, entries)).toBeNull()
-  })
-
   it('completes a draft command even when its agent does not distinguish skills', () => {
     const command = agentEntries([{ name: 'review-pr', description: '', argumentHint: null }])[0]!
     expect(commandSelection(command, true)).toEqual({ text: '/review-pr ', send: false })
@@ -214,18 +193,6 @@ describe('pinnedCommands', () => {
 })
 
 describe('expandPrompt', () => {
-  it('moves argument picks to the inserted text, including repeated placeholders, and leaves identical template text literal', () => {
-    const skill = { start: 0, end: 5, target: { kind: 'skill' as const, name: 'docs' } }
-    const file = { start: 6, end: 13, target: { kind: 'file' as const, path: '/repo/a.ts', relative: 'a.ts' } }
-    const args = '$docs @a/file'
-    const result = expandCommandArguments(' $docs literal. Check $ARGUMENTS then summarize $ARGUMENTS', args, [skill, file])
-    expect(result.text).toBe('$docs literal. Check $docs @a/file then summarize $docs @a/file')
-    expect(result.references.map(ref => [ref.start, result.text.slice(ref.start, ref.end), ref.target.kind])).toEqual([
-      [21, '$docs', 'skill'], [27, '@a/file', 'file'], [56, '@a/file', 'file']
-    ])
-    expect(expandCommandArguments('Check', '$docs', [skill])).toEqual({ text: 'Check\n\n$docs', references: [{ ...skill, start: 7, end: 12 }] })
-  })
-
   it('puts what was typed in each place the prompt leaves for it', () => {
     expect(expandPrompt('Fix $ARGUMENTS, then test $ARGUMENTS', ' login ')).toBe('Fix login, then test login')
     expect(expandPrompt('Fix $ARGUMENTS', '')).toBe('Fix')

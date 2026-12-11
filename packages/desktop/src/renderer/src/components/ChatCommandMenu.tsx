@@ -2,19 +2,16 @@ import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject, type TextareaHTMLAttributes } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { isolateHistory } from '@codemirror/commands'
-import { commandNames, commandRange, commandSelection, commandSpelling, expandCommandArguments, insertCommand, matchCommands, offeredCommands, typedAntumiCommand, type CommandEntry } from '../chat-commands'
-import { readMentionedText, type Mention, type MentionedText } from '../chat-mentions'
-import { chatReferencesIn } from '@antumi/protocol'
-import { addMention } from './ChatMentionField'
-import { useCore } from '../core-store'
+import { commandRange, commandSelection, expandPrompt, insertCommand, matchCommands, offeredCommands, typedAntumiCommand, type CommandEntry } from '../chat-commands'
+import type { Mention } from '../chat-mentions'
 
 const ANTUMI_LABEL = () => t('ChatCommandMenu.myCommands')
 
 type InputProps = Pick<TextareaHTMLAttributes<HTMLTextAreaElement>, 'aria-autocomplete' | 'aria-expanded' | 'aria-controls' | 'aria-activedescendant'>
 
-function CommandOption({ entry, spelling, id, active, onHover, onPick }: {
+function CommandOption({ entry, prefix, id, active, onHover, onPick }: {
   entry: CommandEntry
-  spelling: string
+  prefix: '/' | '$'
   id: string
   active: boolean
   onHover: () => void
@@ -40,7 +37,7 @@ function CommandOption({ entry, spelling, id, active, onHover, onPick }: {
       }}
       onClick={onPick}
     >
-      <span className="chat-command-option-name mono">{spelling}</span>
+      <span className="chat-command-option-name mono">{prefix}{entry.name}</span>
       {entry.argumentHint && <span className="chat-command-option-hint mono">{entry.argumentHint}</span>}
       <span className="chat-command-option-description">{entry.description}</span>
     </li>
@@ -55,7 +52,7 @@ function CommandOption({ entry, spelling, id, active, onHover, onPick }: {
 export function useChatCommandMenu({ text, caret = text.length, mentions = [], entries, agentLabel, input, sendCommand, completeOnly = false, loading = false, suppressed = false }: {
   text: string
   caret?: number
-  mentions?: readonly Mention[]
+  mentions?: readonly Pick<Mention, 'start' | 'end'>[]
   entries: readonly CommandEntry[]
   agentLabel: string
   input: RefObject<EditorView | null>
@@ -68,57 +65,45 @@ export function useChatCommandMenu({ text, caret = text.length, mentions = [], e
   inputProps: InputProps
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => boolean
   onPaste: (text: string) => void
-  expand: (text: string, references: readonly Mention[]) => MentionedText | null
+  expand: (text: string) => string | null
 } {
   const listId = useId()
   const [highlight, setHighlight] = useState(0)
   const [closedAt, setClosedAt] = useState<string | null>(null)
   const range = commandRange(text, caret, mentions)
   const query = range?.query ?? null
-  const inlineReferences = useCore(s => s.rpc?.features.includes('inline-skill-references') ?? false)
-  const trigger = range ? text[range.start] : '/'
-  const names = useMemo(() => commandNames(entries), [entries])
-  const spelling = (entry: CommandEntry) => inlineReferences ? commandSpelling(entry, names, trigger ?? '/') : '/' + entry.name
-  const legacyPrefix = !inlineReferences && range !== null && !text.slice(0, range.start).trim()
-  const bareDollar = trigger === '$' && query === ''
+  const prefix = range?.leadingSlash ? '/' : '$'
+  const bareDollar = range !== null && query === '' && text[range.start] === '$'
   const shown = useMemo(() => {
-    if (!range) return []
-    const offered = offeredCommands(entries, range, inlineReferences ? mentions : [])
-    // An older core interprets a leading /name as the command. Its mid-text slash remains a skill.
-    const matches = matchCommands(legacyPrefix ? offered.filter(entry =>
-      entry.source !== 'agent' || entry.kind !== 'skill' || !names.has(entry.name.toLowerCase())) : offered, range.query)
+    const matches = range === null ? [] : matchCommands(offeredCommands(entries, range), range.query)
     const agent = matches.flatMap((entry) => entry.source === 'agent' ? [entry] : [])
     return [...matches.filter((entry) => entry.source === 'antumi'), ...agent.filter((entry) => entry.kind !== 'skill'), ...agent.filter((entry) => entry.kind === 'skill')]
-  }, [entries, range?.leading, query, mentions, inlineReferences, legacyPrefix, names, getLocale()])
+  }, [entries, range?.leadingSlash, query, getLocale()])
   // Mid-text, a list still loading would take the Enter meant to send the message.
-  const open = !suppressed && query !== null && text !== closedAt && (shown.length > 0 || (loading && range?.leading === true))
+  const open = !suppressed && query !== null && text !== closedAt && (shown.length > 0 || (loading && range?.leadingSlash === true))
   const active = Math.min(highlight, shown.length - 1)
-  useEffect(() => setHighlight(0), [query, range?.leading])
+  useEffect(() => setHighlight(0), [query, range?.leadingSlash])
   useEffect(() => {
     if (query === null) setClosedAt(null)
   }, [query])
 
-  const replace = (next: string, skill?: string) => {
+  const replace = (next: string) => {
     const view = input.current
     if (!view || !range) return
     const placed = insertCommand(view.state.doc.toString(), range, next)
     // Complete the text and place the caret together; mapping an insertion keeps it before the suffix.
-    view.dispatch({
-      changes: { from: placed.from, to: placed.to, insert: placed.insert }, selection: { anchor: placed.caret },
-      effects: skill ? addMention.of({ start: range.start, end: range.start + skill.length + 1, target: { kind: 'skill', name: skill } }) : [],
-      annotations: isolateHistory.of('full'), userEvent: 'input.complete'
-    })
+    view.dispatch({ changes: { from: placed.from, to: placed.to, insert: placed.insert }, selection: { anchor: placed.caret }, annotations: isolateHistory.of('full'), userEvent: 'input.complete' })
     view.focus()
   }
   const pick = (entry: CommandEntry, complete: boolean) => {
     if (!range) return
     const hasTrailing = text.slice(range.end).trim() !== ''
-    const selected = commandSelection(entry, complete || ((completeOnly || !range.leading || hasTrailing) && entry.source === 'agent'), spelling(entry))
+    const selected = commandSelection(entry, complete || ((completeOnly || !range.leadingSlash || hasTrailing) && entry.source === 'agent'), prefix)
     if (selected.send) {
       setClosedAt(selected.text)
       sendCommand(selected.text)
     } else {
-      replace(selected.text, inlineReferences && entry.source === 'agent' && entry.kind === 'skill' && entry.inline ? entry.name : undefined)
+      replace(selected.text)
     }
   }
 
@@ -152,12 +137,11 @@ export function useChatCommandMenu({ text, caret = text.length, mentions = [], e
   }
 
   // Before a message goes, the user's own command it names expands into the input instead.
-  const expand = (value: string, references: readonly Mention[]): MentionedText | null => {
+  const expand = (value: string): string | null => {
     const typed = typedAntumiCommand(value, entries)
     if (!typed) return null
-    const args = chatReferencesIn(value, typed.args, references)
-    const expanded = expandCommandArguments(typed.command.prompt, typed.args, args)
-    return expanded.text === value.trim() ? null : readMentionedText(expanded.text, expanded.references)
+    const expanded = expandPrompt(typed.command.prompt, typed.args)
+    return expanded === value.trim() ? null : expanded
   }
 
   const optionId = (index: number) => `${listId}-${index}`
@@ -172,7 +156,7 @@ export function useChatCommandMenu({ text, caret = text.length, mentions = [], e
             <CommandOption
               key={`${id}:${entry.name}`}
               entry={entry}
-              spelling={spelling(entry)}
+              prefix={prefix}
               id={optionId(index)}
               active={index === active}
               onHover={() => setHighlight(index)}

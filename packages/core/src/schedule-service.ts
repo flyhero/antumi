@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import {
   hasReadOnlyFence,
-  shiftChatReferences,
   agentDescriptor,
   checkRoutineProfile,
   isPlanApproval,
@@ -277,8 +276,7 @@ export class ScheduleService {
     if (patch.notBefore !== undefined) values.not_before = patch.notBefore
     if (patch.text !== undefined) {
       if (run.target.kind !== 'conversation') throw new Rejection('schedule-no-text', 'only a conversation run sends a message')
-      const references = run.target.references && shiftChatReferences(run.target.text, patch.text, run.target.references)
-      values.target = JSON.stringify({ ...run.target, text: patch.text, references })
+      values.target = JSON.stringify({ ...run.target, text: patch.text })
     }
     this.settle(run, values)
     void this.tick()

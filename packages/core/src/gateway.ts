@@ -374,11 +374,11 @@ export class Gateway {
     }
     session.deviceId = device.id
     session.access = device.access
-    await this.bridge(session, link, device, early, hello.reads)
+    await this.bridge(session, link, device, early)
   }
 
   // One loopback connection to core per phone connection, declared as that device's.
-  private async bridge(session: Session, link: MobileLink, device: { id: string; access: MobileAccess }, early: Uint8Array[], reads?: string[]): Promise<void> {
+  private async bridge(session: Session, link: MobileLink, device: { id: string; access: MobileAccess }, early: Uint8Array[]): Promise<void> {
     const core = new WebSocket(this.options.coreUrl, { maxPayload: 16 * 1024 * 1024 })
     session.core = core
     await new Promise<void>((resolve, reject) => {
@@ -395,7 +395,7 @@ export class Gateway {
           reject(error)
         }
       })
-      core.send(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'system.hello', params: { protocolVersion: PROTOCOL_VERSION, reads, client: { kind: 'mobile', deviceId: device.id } } }))
+      core.send(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'system.hello', params: { protocolVersion: PROTOCOL_VERSION, client: { kind: 'mobile', deviceId: device.id } } }))
     })
     this.options.onSeen?.(device.id)
     link.send(JSON.stringify({

@@ -1,6 +1,5 @@
-import { Rejection } from '../../rejection'
-import { CODEX_CHAT_COMMANDS, commandMatches, commandOf, hasLeadingChatReference, type ChatReference, type ChatCommand } from '@antumi/protocol'
-import { inlineCommands, offeredCommand, selectedSkills } from '../../agent-commands'
+import { CODEX_CHAT_COMMANDS, commandMatches, commandOf, parseQuotes, type ChatReference, type ChatCommand } from '@antumi/protocol'
+import { offeredCommand } from '../../agent-commands'
 
 // The app server expands no slash command: Antumi offers the TUI's /compact and /review as the
 // methods behind them, and each skill as a message that carries it.
@@ -9,11 +8,12 @@ export type CodexSkill = { name: string; description: string; path: string }
 
 export function codexCommands(skills: readonly CodexSkill[]): ChatCommand[] {
   const builtIn = Object.values(CODEX_CHAT_COMMANDS)
+  const taken = new Set<string>(builtIn.map((command) => command.name))
   // A skill with the same name can still take arguments that the built-in refuses.
-  return inlineCommands([
+  return [
     ...builtIn.map((command): ChatCommand => skills.some((skill) => skill.name === command.name) ? { ...command, argumentMode: 'any' } : command),
-    ...skills.map(skill => ({ ...offeredCommand(skill.name, skill.description, null), kind: 'skill' as const }))
-  ], true, true)
+    ...skills.filter((skill) => !taken.has(skill.name)).map((skill) => ({ ...offeredCommand(skill.name, skill.description, null), kind: 'skill' as const, inline: true }))
+  ]
 }
 
 export type CodexCommand =
@@ -32,16 +32,25 @@ export function codexCommand(text: string, skills: readonly CodexSkill[]): Codex
   return skill ? { kind: 'skill', skill } : null
 }
 
-// Keep the native leading slash command and attach only explicit skill picks from the body.
+// Resolve complete slash words to enabled skills, in message order. Paths in references and text
+// copied from a quoted reply aren't instructions from the composer.
 export function codexMessageSkills(text: string, skills: readonly CodexSkill[], references: readonly ChatReference[]): CodexSkill[] {
-  const leading = hasLeadingChatReference(text, references) ? null : codexCommand(text, skills)
-  const selected = new Set<CodexSkill>(leading?.kind === 'skill' ? [leading.skill] : [])
-  for (const { name } of selectedSkills(text, references)) {
-    const skill = skills.find(entry => entry.name === name)
-    if (!skill) throw new Rejection('chat-skill-unavailable', '当前会话已无法使用技能 /' + name)
-    selected.add(skill)
+  if (!skills.length || !text.includes('/')) return []
+  const { body } = parseQuotes(text)
+  const offset = text.lastIndexOf(body)
+  const selected: CodexSkill[] = []
+  for (const match of body.matchAll(/(?:^|\s)\/([^\s/]+)(?=\s|$)/g)) {
+    const name = match[1]!
+    const end = offset + match.index + match[0].length
+    const start = end - name.length - 1
+    if (references.some((ref) => ref.start < end && ref.end > start)) continue
+    if (Object.hasOwn(CODEX_CHAT_COMMANDS, name)) {
+      if (start !== text.length - text.trimStart().length || codexCommand(text, skills)?.kind !== 'skill') continue
+    }
+    const skill = skills.find((each) => each.name === name)
+    if (skill && !selected.includes(skill)) selected.push(skill)
   }
-  return [...selected]
+  return selected
 }
 
 // The request a command makes, as the frame `thread/compact/start` or `review/start` would be.

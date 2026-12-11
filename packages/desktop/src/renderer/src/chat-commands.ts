@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import { CHAT_COMMAND_ARGUMENTS, chatReferencesIn, commandMatches, commandOf, type ChatCommand, type ChatReference, type SavedChatCommand } from '@antumi/protocol'
+import { CHAT_COMMAND_ARGUMENTS, commandMatches, commandOf, type ChatCommand, type SavedChatCommand } from '@antumi/protocol'
 import { isInside } from './terminal-commands'
 
 // A command the composer offers: the user's own, which it expands into the input, or the agent's,
@@ -41,19 +41,10 @@ export function isAgentCommand(text: string, entries: readonly CommandEntry[]): 
   return input !== null && entries.some((entry) => entry.source === 'agent' && commandMatches(entry, input))
 }
 
-export function commandNames(entries: readonly CommandEntry[]): Set<string> {
-  return new Set(entries.filter(entry => entry.source === 'antumi' || entry.kind === 'command').map(entry => entry.name.toLowerCase()))
-}
-
-export function commandSpelling(entry: CommandEntry, commands: ReadonlySet<string>, trigger: string): string {
-  const skill = entry.source === 'agent' && entry.kind === 'skill' && entry.inline
-  return `${skill && (trigger === '$' || commands.has(entry.name.toLowerCase())) ? '$' : '/'}${entry.name}`
-}
-
 // Drafts only complete names; skills always wait for the user's task before being sent.
-export function commandSelection(entry: CommandEntry, complete: boolean, spelling = `/${entry.name}`): { text: string; send: boolean } {
+export function commandSelection(entry: CommandEntry, complete: boolean, prefix: '/' | '$' = '/'): { text: string; send: boolean } {
   if (complete || (entry.source === 'antumi' && entry.argumentHint) || (entry.source === 'agent' && entry.kind === 'skill')) {
-    return { text: spelling + ' ', send: false }
+    return { text: `${prefix}${entry.name} `, send: false }
   }
   return entry.source === 'antumi'
     ? { text: expandPrompt(entry.command.prompt, ''), send: false }
@@ -64,7 +55,7 @@ export function takesArguments(command: Pick<SavedChatCommand, 'prompt'>): boole
   return command.prompt.includes(CHAT_COMMAND_ARGUMENTS)
 }
 
-export type CommandRange = { start: number; end: number; query: string; leading: boolean }
+export type CommandRange = { start: number; end: number; query: string; leadingSlash: boolean }
 
 // The /name or $name the caret is in: at the start of the input or after whitespace, so URLs, paths like
 // /tmp/rev, @/path mentions and prose like 前端/后端 stay literal. Only up to the caret is replaced
@@ -75,12 +66,12 @@ export function commandRange(
   mentions: readonly { start: number; end: number }[] = []
 ): CommandRange | null {
   const end = Math.max(0, Math.min(caret, text.length))
-  const match = /(?:^|\s)[/$]([^\s/]*)$/.exec(text.slice(0, end))
+  const match = /(?:^|\s)[/$]([^\s/$]*)$/.exec(text.slice(0, end))
   if (!match) return null
   const query = match[1] ?? ''
   const start = end - query.length - 1
   if (mentions.some((mention) => mention.start < end && mention.end > start)) return null
-  return { start, end, query, leading: start === 0 && text[start] === '/' }
+  return { start, end, query, leadingSlash: start === 0 && text[0] === '/' }
 }
 
 export function commandQuery(
@@ -91,16 +82,9 @@ export function commandQuery(
   return commandRange(text, caret, mentions)?.query ?? null
 }
 
-// Only a leading slash offers saved and agent commands. A dollar sign always looks up a skill.
-export function offeredCommands(entries: readonly CommandEntry[], range: CommandRange, mentions: readonly ChatReference[] = []): CommandEntry[] {
-  const selected = new Set(mentions.flatMap(({ target }) => target.kind === 'skill' ? [target.name] : []))
-  const canAdd = [...selected].every(name => entries.some(entry =>
-    entry.source === 'agent' && entry.kind === 'skill' && entry.name === name && entry.inlineMultiple))
-  return entries.filter(entry => {
-    if (entry.source !== 'agent' || entry.kind !== 'skill') return range.leading
-    if (!range.leading && !entry.inline) return false
-    return selected.size === 0 || (canAdd && entry.inlineMultiple === true && !selected.has(entry.name))
-  })
+// Only a leading / offers commands. Other triggers complete a native $skill mention.
+export function offeredCommands(entries: readonly CommandEntry[], range: CommandRange): CommandEntry[] {
+  return range.leadingSlash ? [...entries] : entries.filter((entry) => entry.source === 'agent' && entry.kind === 'skill' && entry.inline === true)
 }
 
 // Replace only the active /query, adding spaces around it where neighboring text would run into it,
@@ -141,34 +125,11 @@ export function matchCommands(entries: readonly CommandEntry[], query: string): 
     .map((each) => each.entry)
 }
 
-// Keep the origin of each substituted argument. Identical text in the template stays literal.
-export function expandCommandArguments(prompt: string, args: string, references: readonly ChatReference[]) {
-  const parts = prompt.split(CHAT_COMMAND_ARGUMENTS)
-  if (parts.length === 1) {
-    const offset = prompt.length + 2
-    return { text: args ? prompt + '\n\n' + args : prompt,
-      references: references.map(ref => ({ ...ref, start: ref.start + offset, end: ref.end + offset })) }
-  }
-  let text = parts[0]!
-  const expanded: ChatReference[] = []
-  for (const part of parts.slice(1)) {
-    for (const ref of references) expanded.push({ ...ref, start: text.length + ref.start, end: text.length + ref.end })
-    text += args + part
-  }
-  const trimmed = text.trim()
-  const skills = new Set<string>()
-  // Repeating an argument in the prompt still selects its skill just once.
-  const kept = chatReferencesIn(text, trimmed, expanded).filter(({ target }) => {
-    if (target.kind !== 'skill') return true
-    if (skills.has(target.name)) return false
-    skills.add(target.name)
-    return true
-  })
-  return { text: trimmed, references: kept }
-}
-
+// A prompt with what followed the command's name in place of $ARGUMENTS, or after it when it has none.
 export function expandPrompt(prompt: string, args: string): string {
-  return expandCommandArguments(prompt, args.trim(), []).text
+  const typed = args.trim()
+  if (prompt.includes(CHAT_COMMAND_ARGUMENTS)) return prompt.split(CHAT_COMMAND_ARGUMENTS).join(typed).trim()
+  return typed ? `${prompt}\n\n${typed}` : prompt
 }
 
 // The user's own command a message names, with what follows it: `/name args`.

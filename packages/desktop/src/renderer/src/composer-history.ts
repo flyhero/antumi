@@ -54,8 +54,6 @@ function sameTarget(left: Mention['target'], right: Mention['target']): boolean 
     case 'directory':
     case 'project':
       return (right.kind === left.kind) && left.path === right.path && left.relative === right.relative
-    case 'skill':
-      return right.kind === 'skill' && left.name === right.name
     case 'conversation':
       return right.kind === 'conversation' && left.id === right.id && left.title === right.title
     case 'agent':

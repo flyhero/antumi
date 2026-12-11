@@ -9,7 +9,7 @@ import { ChatImage, ChatModel, StageState, latestState } from '../model/chat';
 import { modeName } from '../model/chat-text';
 import { composerAction, composerShape, optionsEntry } from '../model/composer-state';
 import { Conversation } from '../model/conversation';
-import { SavedCommand, SkillSelection, Suggestion, Trigger, agentPicks, commandPicks, expandSaved, expandedSkills, filePicks, placeSuggestion, rankPicks, savedCommands, shiftSkillSelections, squadPicks,
+import { SavedCommand, Suggestion, Trigger, agentPicks, commandPicks, expandSaved, filePicks, placeSuggestion, rankPicks, savedCommands, squadPicks,
   triggerAt } from '../model/mentions';
 import { PaletteColors } from '../model/palettes';
 import { effortName } from '../model/usage';
@@ -48,7 +48,6 @@ export struct Composer {
   @StorageProp(LOCKED_KEY) locked: boolean = false;
   @Prop version: number = 0;
   @Link draft: string;
-  @Link draftSkills: SkillSelection[];
   // Pictures already uploaded for the message being written.
   @Link draftImages: ChatImage[];
   // Files already kept in the conversation's folder for it.
@@ -149,13 +148,11 @@ export struct Composer {
     if (!this.canSend() || (steer && !this.canInsert)) return;
     confirmTap();
     // The user's own command goes as its prompt; the agent's own goes as typed.
-    const expanded = this.saved !== null ? expandSaved(this.draft, this.saved, this.draftSkills.map((skill: SkillSelection) => skill.start)) : null;
-    const skills = expanded === null ? this.draftSkills : expandedSkills(expanded, this.draftSkills);
-    this.live().submit(this.conversationId, expanded?.text ?? this.draft, this.draftImages, steer && this.canInsert, this.draftFiles, skills);
+    const expanded = this.saved !== null ? expandSaved(this.draft, this.saved) : null;
+    this.live().submit(this.conversationId, expanded ?? this.draft, this.draftImages, steer && this.canInsert, this.draftFiles);
     this.suggestions = [];
     this.suggestionsFor = '';
     this.draft = '';
-    this.draftSkills = [];
     this.draftImages = [];
     this.draftFiles = [];
     this.onSent();
@@ -168,7 +165,7 @@ export struct Composer {
 
   private lookUp(): void {
     const trigger = this.trigger();
-    const key = trigger === null ? '' : `${trigger.kind}:${trigger.skillsOnly === true}:${trigger.start}:${trigger.query}`;
+    const key = trigger === null ? '' : `${trigger.kind}:${trigger.start}:${this.draft.slice(trigger.start, trigger.end)}`;
     if (key === this.suggestionsFor) return;
     this.suggestionsFor = key;
     if (this.lookTimer >= 0) clearTimeout(this.lookTimer);
@@ -191,7 +188,7 @@ export struct Composer {
     if (trigger.kind === 'command') {
       if (this.saved === null) this.saved = savedCommands(await session.savedCommands(), conversation.projectPaths);
       const stage = this.stage();
-      return commandPicks(trigger, stage !== null ? stage.commands : [], this.saved, this.draftSkills.map((skill: SkillSelection) => skill.name), session.inlineSkillsSupported());
+      return commandPicks(trigger, stage !== null ? stage.commands : [], this.saved);
     }
     if (this.targets === null) this.targets = await session.callTargets(this.conversationId);
     const called = rankPicks(agentPicks(this.targets.agents).concat(squadPicks(this.targets.squads)), trigger.query);
@@ -205,7 +202,6 @@ export struct Composer {
     tap();
     const placed = placeSuggestion(this.draft, trigger, pick);
     ++this.lookFor;
-    this.draftSkills = shiftSkillSelections(this.draft, placed.text, this.draftSkills, placed.skill);
     this.draft = placed.text;
     this.caret = placed.caret;
     this.suggestions = [];
@@ -526,7 +522,6 @@ export struct Composer {
             .onChange((value: string) => {
               // Typing at the end keeps the caret there, whether or not the keyboard reports it.
               const atEnd = this.caret >= this.draft.length;
-              this.draftSkills = shiftSkillSelections(this.draft, value, this.draftSkills);
               this.draft = value;
               if (atEnd) this.caret = value.length;
               this.lookUp();

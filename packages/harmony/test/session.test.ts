@@ -141,8 +141,8 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
   let catalogs: string[]
   const sessions: Session[] = []
 
-  function session(store: SessionStore = new MemoryStore(), reads?: string[]): Session {
-    const made = new Session({ socket: nodeSocket, random, store, hello: { ...HELLO, reads }, now: () => Date.now() })
+  function session(store: SessionStore = new MemoryStore()): Session {
+    const made = new Session({ socket: nodeSocket, random, store, hello: HELLO, now: () => Date.now() })
     sessions.push(made)
     made.boot()
     return made
@@ -291,12 +291,6 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     const again = session(store)
     await until(() => (again.status === 'online' ? true : undefined))
     expect(again.welcome?.deviceId).toBe(phone.welcome?.deviceId)
-  })
-
-  it.each([false, true])('passes the phone’s own skill reading capability through its gateway (supported=%s)', async supported => {
-    await paired(session(new MemoryStore(), supported ? ['inline-skill-references'] : undefined))
-    const reader = [...computer.server.connections].find(connection => connection.mobile)
-    expect(reader?.reads?.has('inline-skill-references')).toBe(supported)
   })
 
   it('shows a chat as it streams, sends in order, and answers an approval', async () => {
@@ -1418,7 +1412,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
         return { path: `/home/me/.antumi/attachments/pasted/${params.conversationId}/uploads/${params.name}`, size: Buffer.concat(chunks).length }
       }
     }
-    computer = await startComputer(implemented, null, ['mobile-file-attachments', 'chat-references', 'inline-skill-references'])
+    computer = await startComputer(implemented, null, ['mobile-file-attachments', 'chat-references'])
     const phone = session()
     await paired(phone)
     await until(() => (phone.conversations.size > 0 ? true : undefined))
@@ -1444,15 +1438,13 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     // A new conversation: made, its file put in its folder, then started and the first message sent.
     order.length = 0
     const id = await phone.startConversation({
-      agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '  读这个 $check', skills: [{ start: 6, end: 12, name: 'check' }],
-      images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
+      agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
       permissionMode: 'ask', modelProvider: null, model: null, effort: null
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sends.length === 2 ? true : undefined))
     expect(order).toEqual(['create', 'upload spec.pdf', 'continue', 'send'])
-    expect(sends[1]!.text).toBe(`读这个 $check\n\n@/home/me/.antumi/attachments/pasted/${NEW_ID}/uploads/spec.pdf`)
-    expect(sends[1]!.references).toContainEqual({ start: 4, end: 10, target: { kind: 'skill', name: 'check' } })
+    expect(sends[1]!.text).toBe(`读这个\n\n@/home/me/.antumi/attachments/pasted/${NEW_ID}/uploads/spec.pdf`)
     // One that cannot be put there takes the conversation away again, and says why.
     order.length = 0
     failCommit = true

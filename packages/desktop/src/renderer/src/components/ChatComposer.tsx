@@ -6,7 +6,7 @@ import { getLocale, t, tr } from '../i18n'
 import { HelperStartOptions } from './HelperModelPicker'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { EditorView } from '@codemirror/view'
-import { compatibleChatReferences, hasReadOnlyFence, chatReferencesIn, chatReferencesFor, hasLeadingChatReference, commandOf, type ChatReference, agentDescriptor, canReuseConversation, channelPlatform, isLocked, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
+import { hasReadOnlyFence, chatReferencesIn, chatReferencesFor, hasLeadingChatReference, commandOf, type ChatReference, agentDescriptor, canReuseConversation, channelPlatform, isLocked, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { useComposerFiles } from '../composer-files'
 import { useComposerHistory } from '../composer-history'
@@ -493,20 +493,18 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact && !editing && !hidden
   const canSendNew = reusable && !voice.active && !handingOff && !busy && !starting && !switchingPermission && attached.uploading === 0 && files.pasting === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   const chatCommands = useCore((s) => s.chatCommands)
-  const builtInCommands = isLocked(conversation) ? undefined : agentDescriptor(handingOff ?? conversation.agent).builtInChatCommands
+  const builtInCommands = isLocked(conversation) ? undefined : agentDescriptor(conversation.agent).builtInChatCommands
   // An open platform conversation is the owner's to speak in too, but what they say there stays here.
   const channelNote = conversation.channel && !isLocked(conversation) ? t('ChatComposer.channelNotPosted', { send: sendHint, platform: channelPlatform(conversation.channel.platform).label }) : null
   const commandDiscoverySupported = useCore((s) => s.rpc?.features.includes('chat-command-discovery') ?? false)
   const discoverable = commandDiscoverySupported && surface.inspector === 'conversation' && !conversation.taskId && !conversation.discussionId && !isLocked(conversation)
   const discoveredCommands = useAgentCommands(
-    handingOff ? { agent: handingOff, projectPaths: conversation.projectPaths, modelProvider: handoff.target?.options.modelProvider ?? undefined }
-      : discoverable ? { id } : null,
-    (stopped || Boolean(handingOff)) && !starting && !inputHistory.browsing && commandQuery(text, mentionMenu.caret, value.mentions) !== null,
+    discoverable ? { id } : null,
+    stopped && !starting && !handingOff && !inputHistory.browsing && commandQuery(text, mentionMenu.caret, value.mentions) !== null,
     JSON.stringify([conversation.agent, conversation.projectPaths, conversation.workspacePath, conversation.profile, conversation.chatOptions?.account, conversation.modelProvider])
   )
   // What the last run offered stays on offer until a read of the agent as it is now comes back.
-  const commands = handingOff ? discoveredCommands.commands ?? builtInCommands
-    : (stopped && discoverable ? discoveredCommands.commands : null) ?? state?.commands ?? builtInCommands
+  const commands = (stopped && discoverable ? discoveredCommands.commands : null) ?? state?.commands ?? builtInCommands
   const commandEntries = useMemo(
     () => [...antumiEntries(chatCommands, conversation.projectPaths), ...agentEntries(commands ?? [], builtInCommands)],
     [chatCommands, conversation.projectPaths, commands, builtInCommands, getLocale()]
@@ -520,11 +518,10 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
     caret: mentionMenu.caret,
     mentions: value.mentions,
     entries: commandEntries,
-    agentLabel: agentLabel(handingOff ?? conversation.agent),
+    agentLabel: agentLabel(conversation.agent),
     input: mentionMenu.inputProps.input,
     loading: discoveredCommands.loading,
     suppressed: inputHistory.browsing,
-    completeOnly: Boolean(handingOff),
     sendCommand: (command) => void send(false, command)
   })
   const shouldQuote = (message: string, startsWithReference: boolean, entries = commandEntries) =>
@@ -534,9 +531,9 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   // The user's own command expands into the input to be read over, rather than going.
   const send = async (steer = false, message = written, interrupting = false) => {
     const startsWithReference = message === written && leadingReference
-    const expanded = startsWithReference ? null : commandMenu.expand(message, message === written ? writtenMessage.references : [])
+    const expanded = startsWithReference ? null : commandMenu.expand(message)
     if (expanded !== null) {
-      setValue(expanded)
+      setText(expanded)
       return
     }
     if (!canTake || submitting.current || (!message.trim() && !quotes.length && !attached.images.length) || (steer && !canSteer) || (interrupting && !canInterruptSend)) return
@@ -549,7 +546,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
       const sent = await perform((rpc) => rpc.call('conversations.rewind', {
         id, stageId: editing.stageId, itemId: editing.itemId, text: composed,
         ...(images.length ? { images: images.map((image) => image.id) } : {}),
-        references: compatibleChatReferences(messageReferences(writtenMessage, composed), rpc.features),
+        references: messageReferences(writtenMessage, composed),
         ...(editing.restoreFiles ? { restoreFiles: true } : {})
       }))
       if (sent) {
@@ -592,7 +589,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         const sent = ready && await perform((rpc) => rpc.call('conversations.send', {
           id, text: composed,
           ...(steer ? { steer: true } : queueable || stopped ? { queue: true } : {}),
-          ...(rpc.features.includes('chat-references') ? { references: compatibleChatReferences(messageReferences(writtenMessage, composed), rpc.features) } : {}),
+          ...(rpc.features.includes('chat-references') ? { references: messageReferences(writtenMessage, composed) } : {}),
           ...(images.length ? { images: images.map((image) => image.id) } : {})
         }))
         if (sent) clear()
@@ -639,9 +636,9 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   useComposerCommandRuns(hidden ? null : id, (command) => void runPinned(command))
   // The view moves to the new conversation as it opens, so the input is cleared in storage too.
   const sendNew = async () => {
-    const expanded = leadingReference ? null : commandMenu.expand(written, writtenMessage.references)
+    const expanded = leadingReference ? null : commandMenu.expand(written)
     if (expanded !== null) {
-      setValue(expanded)
+      setText(expanded)
       return
     }
     const quoting = shouldQuote(written, leadingReference)

@@ -197,11 +197,11 @@ Antigravity 在浏览器中授权 Google 账号，终端显示进度。可分别
 
 遇到相关场景时，可以在这里查阅。
 
-### 在消息里选择技能
+### 在正文里选技能
 
-在消息开头或空格后输入 `$`，输入框会列出当前 Agent 可用的正文技能。`/` 也能补全技能，在消息开头还会列出普通命令。从候选中选取后，技能会随消息发给 Agent，前后文字都会保留。手打的名称按原文发送，由 Agent 按自己的语法处理。Codex 和 TRAE 支持在一条消息中选择多个技能。
+在 TRAE 或 Codex 会话里，文字后留一个空格，再输入 `/` 或 `$` 就能选技能。比如输入「帮我使用 /sim 请检查」，在菜单里选中 `$simplify` 后，发出的是「帮我使用 $simplify 请检查」。
 
-![在聊天正文里选择 Cursor 的 create-rule 技能](assets/guide/inline-skill.png)
+![在 Codex 会话正文里选择技能](assets/guide/inline-skill.png)
 
 ### 无缝移交
 

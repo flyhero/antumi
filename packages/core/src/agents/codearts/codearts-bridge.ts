@@ -234,7 +234,8 @@ export class CodeartsBridge {
         const fields = parseSkillFrontmatter(content)
         const display = (fields?.name ?? folder).trim()
         const name = display.replace(/\s+/g, '-')
-        if (!name || seen.has(name)) continue
+        // A skill named as one of its commands could never be picked: the command expands first.
+        if (!name || seen.has(name) || this.commands.some((command) => command.name === name)) continue
         seen.add(name)
         this.skills.push({ name, display, description: (fields?.description ?? '').replace(/\s+/g, ' ').trim(), path: path.join(at, 'SKILL.md') })
       }
@@ -243,8 +244,8 @@ export class CodeartsBridge {
 
   private announce(session: SessionState): void {
     const availableCommands = [
-      ...this.commands.map((command) => ({ name: command.name, description: command.description, kind: 'command' })),
-      ...this.skills.map((skill) => ({ name: skill.name, description: skill.description, kind: 'skill', skillPath: skill.path }))
+      ...this.commands.map((command) => ({ name: command.name, description: command.description })),
+      ...this.skills.map((skill) => ({ name: skill.name, description: skill.description, kind: 'skill' }))
     ]
     if (availableCommands.length) this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: session.id, update: { sessionUpdate: 'available_commands_update', availableCommands } } })
   }

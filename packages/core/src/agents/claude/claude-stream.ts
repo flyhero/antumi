@@ -3,8 +3,8 @@ import type { ChatModelRequest, FileRewind, ModelMetering } from '@antumi/protoc
 import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatReference, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
-import { inlineCommands, offeredCommand, selectedSkills, skillPrompt } from '../../agent-commands'
+import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { offeredCommand } from '../../agent-commands'
 import { claudeBashRules, claudeChoices, claudeGrants } from '../../approval-choices'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { keepImageBlocks, markKeptImages, stripImageBytes } from '../../image-frames'
@@ -125,7 +125,7 @@ const ModelRow = z.looseObject({
   supportsAutoMode: z.boolean().optional()
 })
 type ModelRow = z.infer<typeof ModelRow>
-const CommandRow = z.looseObject({ name: z.string().min(1), description: z.string().nullish(), argumentHint: z.string().nullish(), aliases: z.array(z.string()).optional().catch(undefined) })
+const CommandRow = z.looseObject({ name: z.string().min(1), description: z.string().nullish(), argumentHint: z.string().nullish() })
 const InitResponse = z.looseObject({
   current_permission_mode: z.string().optional(),
   models: z.array(z.unknown()).catch([]).optional(),
@@ -274,12 +274,12 @@ function providerRows(models: readonly ChatModel[]): ModelRow[] {
 }
 
 // Names with a leading __ are the CLI's own plumbing, not for a person to type.
-function commandRows(value: unknown): (ChatCommand & { aliases?: string[] })[] {
+function commandRows(value: unknown, skillNames?: ReadonlySet<string>): ChatCommand[] {
   return (Array.isArray(value) ? value : []).flatMap((row) => {
     const parsed = CommandRow.safeParse(row)
     if (!parsed.success || parsed.data.name.startsWith('__')) return []
     const command = offeredCommand(parsed.data.name, parsed.data.description, parsed.data.argumentHint)
-    return [parsed.data.aliases?.length ? { ...command, aliases: parsed.data.aliases } : command]
+    return [skillNames?.has(command.name) ? { ...command, kind: 'skill' } : command]
   })
 }
 
@@ -467,9 +467,8 @@ export class ClaudeStream implements ChatDriver {
   private settingsSent = false
   // What the stage runs: the CLI's model catalog, the model it reports, and its context window.
   private catalog: ModelRow[] = []
-  private commandCatalog: ReturnType<typeof commandRows> = []
-  private skillNames: Set<string> | null = null
-  private previousSkills?: Map<string, ChatCommand>
+  private commands: ChatCommand[] = []
+  private skillNames = new Set<string>()
   private reportedModel: string | null = null
   private contextWindow: number | null = null
   private permissionMode: string | null = null
@@ -590,17 +589,17 @@ export class ClaudeStream implements ChatDriver {
 
   // The API takes an image's bytes in the message, before the text it asks about; the log keeps
   // the text alone, since the record names the images.
-  send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
+  send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', 'the agent is still starting')
     if (this.turn) throw new Rejection('chat-busy', 'the agent is still working on the last message')
-    return this.prepareUserMessage(text, images, references)
+    return this.userMessage(text, images)
   }
 
   // The CLI takes a user message while a turn runs and works it in after the step under way.
   // Between turns, while subagents work in the background, the message starts a turn as usual.
-  steer(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
+  steer(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', 'the agent is still starting')
-    return this.prepareUserMessage(text, images, references)
+    return this.userMessage(text, images)
   }
 
   canSteer(): boolean {
@@ -609,18 +608,15 @@ export class ClaudeStream implements ChatDriver {
 
   // Each message goes with an id of its own, which names the checkpoint Claude takes of the files
   // as it goes; never a ref, which a retry sends again and Claude would drop as a repeat.
-  prepareUserMessage(text: string, images: readonly ChatImageFile[], references?: readonly ChatReference[]): ChatOutgoing {
+  private userMessage(text: string, images: readonly ChatImageFile[]): ChatOutgoing {
     const logged = { type: 'user', message: { role: 'user', content: text }, uuid: randomUUID() }
-    if (!this.skillNames && !this.previousSkills && selectedSkills(text, references).length)
-      this.refreshCommands(this.commandCatalog, true)
-    const prompt = skillPrompt(text, this.state.current.commands, references)
-    if (images.length === 0) return { wire: { ...logged, message: { ...logged.message, content: prompt } }, logged }
+    if (images.length === 0) return { wire: logged, logged }
     const blocks = images.map((image) => {
       const bytes = image.read()
       if (bytes.byteLength > MAX_IMAGE_BYTES) throw new Rejection('chat-image-too-large', `Claude takes an image up to ${MAX_IMAGE_BYTES} bytes`)
       return { type: 'image', source: { type: 'base64', media_type: image.mime, data: Buffer.from(bytes).toString('base64') } }
     })
-    const content = prompt ? [...blocks, { type: 'text', text: prompt }] : blocks
+    const content = text ? [...blocks, { type: 'text', text }] : blocks
     return { wire: { type: 'user', message: { role: 'user', content }, uuid: logged.uuid }, logged }
   }
 
@@ -805,21 +801,6 @@ export class ClaudeStream implements ChatDriver {
     return response.request_id.startsWith(OPTION_PREFIX) && response.response !== undefined ? { response: response.response } : {}
   }
 
-  // The skill list can arrive after the catalog and may name a plugin alias instead of its slash name.
-  private refreshCommands(rows = this.commandCatalog, recoverSkills = false): void {
-    this.commandCatalog = rows
-    const names = this.skillNames
-    if (recoverSkills && rows.length && !names && !this.previousSkills)
-      this.previousSkills = new Map(this.options.previousSkills?.().map(skill => [skill.name, skill]))
-    this.state.set({ commands: inlineCommands(rows.map(({ aliases, ...command }) => {
-      const previous = this.previousSkills?.get(command.name)
-      const skill = names
-        ? names.has(command.name) || aliases?.some(name => names.has(name))
-        : previous && previous.description === command.description && previous.argumentHint === command.argumentHint
-      return skill ? { ...command, kind: 'skill' } : command
-    }), !this.options.lockdown) })
-  }
-
   // The options the stage offers follow from the catalog, the model and the mode reported.
   private refreshOptions(): void {
     const defaultRow = this.catalog.find((each) => each.value === 'default')
@@ -844,6 +825,7 @@ export class ClaudeStream implements ChatDriver {
       queued: this.queue.first,
       queue: this.queue.view,
       steerable: true,
+      commands: this.commands,
       models,
       model: current?.value ?? this.reportedModel,
       billingModel: current?.resolvedModel ?? this.reportedModel,
@@ -970,7 +952,7 @@ export class ClaudeStream implements ChatDriver {
     const { subtype, session_id, model, permissionMode, detail, compact_metadata, mcp_servers } = system.data
     if (subtype === 'init' && system.data.skills) {
       this.skillNames = new Set(system.data.skills)
-      this.refreshCommands()
+      this.commands = commandRows(this.commands, this.skillNames)
     }
     if (subtype === 'init' && session_id) this.sessionId = session_id
     if (subtype === 'init') unreachableMcp(mcp_servers).forEach((server) => this.items.mcpUnreachable(server.name, at))
@@ -1004,7 +986,7 @@ export class ClaudeStream implements ChatDriver {
       this.state.set({ context: left === undefined ? null : { used: left, window: this.contextWindow ?? this.guessedWindow() } })
     }
     const changed = CommandsChanged.safeParse(frame)
-    if (changed.success) this.refreshCommands(commandRows(changed.data.commands))
+    if (changed.success) this.commands = commandRows(changed.data.commands, this.skillNames)
   }
 
   private stream(frame: unknown, at: number): void {
@@ -1505,7 +1487,7 @@ export class ClaudeStream implements ChatDriver {
     const init = InitResponse.safeParse(response)
     if (!init.success) return
     this.catalog = this.options.providerModels ? providerRows(this.options.providerModels) : modelRows(init.data.models)
-    this.refreshCommands(commandRows(init.data.commands))
+    this.commands = commandRows(init.data.commands, this.skillNames)
     const mode = init.data.current_permission_mode
     if (mode) this.permissionMode = PERMISSION_MODES[mode] ?? mode
   }

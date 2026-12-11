@@ -1,4 +1,3 @@
-import { skillPick } from '../../skill-fixtures'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -33,7 +32,7 @@ const receive = (driver: AcpDriver, frame: unknown) => driver.apply({ dir: 'in',
 const send = (driver: AcpDriver, frame: unknown) => driver.apply({ dir: 'out', at: 99, frame })
 
 describe('TRAE CLI ACP', () => {
-  it('offers reported skills inline and sends TRAE a native skill mention only for standalone slash words', () => {
+  it('offers only skills with the native inline hint and sends their text verbatim', () => {
     const driver = opened(session)
     receive(driver, { method: 'session/update', params: { sessionId: driver.providerSessionId(), update: {
       sessionUpdate: 'available_commands_update', availableCommands: [
@@ -42,12 +41,8 @@ describe('TRAE CLI ACP', () => {
       ]
     } } })
     expect(items(driver, 'state').at(-1)?.commands).toMatchObject([{ kind: 'skill', inline: true }, { kind: 'command' }])
-    const text = '帮我使用 /inspect 请检查，忽略 /compact 和 src/inspect 和中文/inspect'
-    expect(driver.send(text).wire).toMatchObject({ params: { prompt: [{ text: expect.stringContaining(text) }] } })
-    const result = driver.send(text, [], [skillPick(text, '/inspect')])
-    expect(result.wire).toMatchObject({ params: { prompt: [{ text: expect.stringContaining(text.replace(' /inspect ', ' $inspect ')) }] } })
-    expect(result.logged).toMatchObject({ params: { prompt: [{ text }] } })
-    expect(driver.send('/inspect ok').wire).toMatchObject({ params: { prompt: [{ text: '/inspect ok' }] } })
+    const text = '帮我使用 $inspect 请检查'
+    expect(driver.send(text).wire).toMatchObject({ params: { prompt: [{ text }] } })
   })
 
   it('opens a session, says it takes forms, and maps its four modes', () => {

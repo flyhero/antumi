@@ -27,7 +27,6 @@ import type { Task } from '../model/task'
 import type { TaskImageRef } from '../model/new-attachments'
 import { appendUploadedFiles, fileReferenceJson, MAX_FILE_BYTES } from '../model/uploaded-files'
 import type { ComposedMessage, FileReference, UploadedFile } from '../model/uploaded-files'
-import { offsetSkills, type SkillSelection } from '../model/mentions'
 import { LiveList, parseAgentCall, parseAgentCalls, parseTaskCall, parseTaskCalls } from '../model/handed-out'
 import type { AgentCall, TaskCall } from '../model/handed-out'
 import { parseTodoGroups } from '../model/todos'
@@ -76,7 +75,6 @@ export interface Delivery {
   error: string | null
   // The files it carries, written after its text.
   references: FileReference[]
-  skills: SkillSelection[]
 }
 
 // Where the phone keeps what it must: its key in the system's secret store, the rest in its own
@@ -1153,7 +1151,7 @@ export class Session {
     if (started === null) return created.id
     this.conversations.set(started.id, started)
     this.changed()
-    if (options.text.length > 0 || options.images.length > 0 || uploaded.length > 0) this.submit(created.id, options.text, options.images, false, uploaded, options.skills)
+    if (options.text.length > 0 || options.images.length > 0 || uploaded.length > 0) this.submit(created.id, options.text, options.images, false, uploaded)
     return created.id
   }
 
@@ -1221,10 +1219,6 @@ export class Session {
   // Whether the computer tells a phone what an @ or a / in the input offers (mobile-mentions).
   mentionsSupported(): boolean {
     return this.welcome !== null && this.welcome.features.indexOf('mobile-mentions') >= 0 && this.canOperate()
-  }
-
-  inlineSkillsSupported(): boolean {
-    return this.hasFeature('inline-skill-references') && this.hasFeature('chat-references')
   }
 
   // A lookup for the @ and / menus: quiet when it fails, the menu then showing less. null where the
@@ -1639,15 +1633,14 @@ export class Session {
   // steer: into the turn running now, for an agent that takes it (the stage's steerable), rather
   // than waiting in the queue for the turn's end.
   // files: kept by core for this conversation already (uploadFile), their paths written after the text.
-  submit(id: string, text: string, images: ChatImage[] = [], steer: boolean = false, files: UploadedFile[] = [], skills: SkillSelection[] = []): void {
+  submit(id: string, text: string, images: ChatImage[] = [], steer: boolean = false, files: UploadedFile[] = []): void {
     const trimmed = text.trim()
     const held = this.conversations.get(id)
     if (files.length > 0 && held === undefined) return
     const composed: ComposedMessage = files.length > 0 && held !== undefined ? appendUploadedFiles(trimmed, files, held.agent) : { text: trimmed, references: [] }
     if (composed.text.length === 0 && images.length === 0) return
     const message: Delivery = {
-      ref: uuidV4(this.platform.random), text: composed.text, images: images, at: this.platform.now(), phase: 'sending', error: null,
-      references: composed.references, skills: offsetSkills(skills, text.trimStart().length - text.length)
+      ref: uuidV4(this.platform.random), text: composed.text, images: images, at: this.platform.now(), phase: 'sending', error: null, references: composed.references
     }
     const rpc = this.rpc
     this.deliveries.set(id, (this.deliveries.get(id) ?? []).concat([message]))
@@ -1655,7 +1648,7 @@ export class Session {
     const update = (phase: string, error: string | null): void => {
       const messages = this.deliveries.get(id)
       if (messages === undefined) return
-      this.deliveries.set(id, messages.map((each: Delivery) => each.ref !== message.ref ? each : { ref: each.ref, text: each.text, images: each.images, at: each.at, phase: phase, error: error, references: each.references, skills: each.skills }))
+      this.deliveries.set(id, messages.map((each: Delivery) => each.ref !== message.ref ? each : { ref: each.ref, text: each.text, images: each.images, at: each.at, phase: phase, error: error, references: each.references }))
       this.reconcile(id)
       this.changed()
     }
@@ -1688,13 +1681,7 @@ export class Session {
         const params: JsonRecord = { id: id, ref: message.ref, text: message.text, images: message.images.map((image: ChatImage) => image.id) }
         if (steer) params['steer'] = true
         else params['queue'] = true
-        if (this.hasFeature('chat-references')) {
-          const references = message.references.map(fileReferenceJson)
-          if (this.inlineSkillsSupported()) {
-            for (const skill of message.skills) references.push({ start: skill.start, end: skill.end, target: { kind: 'skill', name: skill.name } })
-          }
-          if (references.length) params['references'] = references
-        }
+        if (message.references.length > 0 && this.hasFeature('chat-references')) params['references'] = message.references.map(fileReferenceJson)
         await rpc.call('conversations.send', params)
         update('sent', null)
       } catch (error) {
@@ -1926,7 +1913,6 @@ export interface StartOptions {
   projectPaths: string[]
   worktree: boolean
   text: string
-  skills?: SkillSelection[]
   images: ChatImage[]
   files: FileToSend[]
   permissionMode: string

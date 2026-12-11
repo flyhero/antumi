@@ -34,7 +34,6 @@ import { ComposerChips } from '../chat/ComposerChips';
 import { BackgroundSheet } from '../chat/BackgroundSheet';
 import { QueuedMessages } from '../chat/QueuedMessages';
 import { Composer } from '../chat/Composer';
-import { SkillSelection, offsetSkills } from '../model/mentions';
 import { CallerQuestions, DelegationQuestions, DelegationResults, TaskReviewCard, WaiterDock } from '../chat/HandedOut';
 import { AskedQuestion, TaskReview, askedIn, delegationsOffered, taskCallsToReview } from '../model/handed-out';
 import { agentQuestionCallIds, agentResultCallIds } from '../model/delegation-delivery';
@@ -62,7 +61,6 @@ struct ChatPage {
   @StorageProp(WINDOW_KEY) windowHeight: number = 0;
   @State version: number = 0;
   @State draft: string = '';
-  @State draftSkills: SkillSelection[] = [];
   // Pictures already uploaded for the message being written.
   @State draftImages: ChatImage[] = [];
   // Files already kept in the conversation's folder for it.
@@ -476,9 +474,7 @@ struct ChatPage {
                 const message = this.live().takeBack(this.conversationId, this.delivery(item)!.ref);
                 if (message === null) return;
                 const text = textWithoutUploadedFiles(message.text, message.references);
-                const prefix = this.draft.length > 0 && text.length > 0 ? this.draft + '\n' : this.draft;
-                this.draftSkills = this.draftSkills.concat(offsetSkills(message.skills, prefix.length));
-                this.draft = prefix + text;
+                this.draft = this.draft.length > 0 && text.length > 0 ? `${this.draft}\n${text}` : this.draft + text;
                 const held = new Set<string>(this.draftImages.map((each: ChatImage) => each.id));
                 this.draftImages = this.draftImages.concat(message.images.filter((each: ChatImage) => !held.has(each.id)));
                 const files = new Set<string>(this.draftFiles.map((each: UploadedFile) => each.path));
@@ -1064,7 +1060,7 @@ struct ChatPage {
             QueuedMessages({ queue: this.stage()!.queue, canInsert: this.canInsert(), conversationId: this.conversationId, session: this.live() })
           }
           Composer({
-            version: this.version, draft: $draft, draftSkills: $draftSkills, draftImages: $draftImages, draftFiles: $draftFiles, turnRunning: this.turnRunning(), canInsert: this.canInsert(),
+            version: this.version, draft: $draft, draftImages: $draftImages, draftFiles: $draftFiles, turnRunning: this.turnRunning(), canInsert: this.canInsert(),
             optionsOffered: this.optionsOffered(), conversationId: this.conversationId, controller: this.inputController,
             onSent: () => {
               this.scroller.scrollEdge(Edge.Bottom);

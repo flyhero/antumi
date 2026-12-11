@@ -9,7 +9,6 @@ export interface AgentCommand {
   argumentHint: string | null
   skill: boolean
   inline?: boolean
-  inlineMultiple?: boolean
 }
 
 // What an @ or a / at the caret in the input offers, as the desktop's composer has them
@@ -26,11 +25,12 @@ export function readsPathMentions(agent: string): boolean {
   return PATH_MENTIONS.indexOf(agent) >= 0
 }
 
-// @ can follow Chinese prose but not an email name. / and $ need whitespace or the start of the input.
+// The @word or /word the caret is in, and where it runs: an @ not right after a letter, digit, dot
+// or dash (me@host is no mention; 看看@README is one), a / at the start or following whitespace.
 export interface Trigger {
-  // mention or command
+  // Only a leading slash offers saved and native commands.
+  leadingSlash: boolean
   kind: string
-  skillsOnly?: boolean
   start: number
   end: number
   query: string
@@ -39,14 +39,12 @@ export interface Trigger {
 export function triggerAt(text: string, caret: number): Trigger | null {
   const end = Math.max(0, Math.min(caret, text.length))
   const before = text.slice(0, end)
-  const command = /(?:^|\s)[/$]([^\s/]*)$/.exec(before)
+  const command = /(?:^|\s)[/$]([^\s/$]*)$/.exec(before)
   const match = command ?? /(?:^|[^\w.-])@(\S*)$/.exec(before)
   if (match === null) return null
   const query = match[1] ?? ''
   const start = end - query.length - 1
-  const trigger: Trigger = { kind: command === null ? 'mention' : 'command', start: start, end: end, query: query }
-  if (text[start] === '$') trigger.skillsOnly = true
-  return trigger
+  return { kind: command === null ? 'mention' : 'command', leadingSlash: start === 0 && before[0] === '/', start, end, query }
 }
 
 export interface Suggestion {
@@ -59,19 +57,12 @@ export interface Suggestion {
   text: string
   // A saved command that takes what follows its name: the name goes in, for the rest to be typed.
   takesArguments: boolean
-  inlineSkill?: boolean
 }
 
 interface Ranked {
   pick: Suggestion
   index: number
   rank: number
-}
-
-export function suggestionLabel(pick: Suggestion): string {
-  if (pick.kind === 'skill') return pick.text
-  if (pick.kind === 'command' || pick.kind === 'saved') return '/' + pick.name
-  return pick.name
 }
 
 // Names that start with the query first, then names with it inside, then details with it.
@@ -116,46 +107,6 @@ export function squadText(id: string, name: string): string {
 export interface Placed {
   text: string
   caret: number
-  skill?: SkillSelection
-}
-
-export interface SkillSelection {
-  name: string
-  start: number
-  end: number
-}
-
-export function offsetSkills(skills: SkillSelection[], delta: number): SkillSelection[] {
-  return skills.map(skill => ({ name: skill.name, start: skill.start + delta, end: skill.end + delta }))
-}
-
-// Retain only whole selected words outside the edited span. Typing the same word elsewhere
-// never makes it a selection.
-export function shiftSkillSelections(before: string, after: string, skills: SkillSelection[], picked?: SkillSelection): SkillSelection[] {
-  if (!skills.length) return picked ? [picked] : []
-  if (before === after && !picked) return skills
-  const limit = Math.min(before.length, after.length)
-  let left = 0
-  while (left < limit && before[left] === after[left]) left++
-  let right = 0
-  while (right < limit - left && before[before.length - right - 1] === after[after.length - right - 1]) right++
-  const kept: SkillSelection[] = []
-  for (const skill of skills) {
-    if (skill.end > left && skill.start < before.length - right) continue
-    const delta = skill.end <= left ? 0 : after.length - before.length
-    const start = skill.start + delta
-    const end = skill.end + delta
-    if (picked && start < picked.end && end > picked.start) continue
-    if (standalone(after, start, end)) {
-      kept.push({ name: skill.name, start: start, end: end })
-    }
-  }
-  if (picked) kept.push(picked)
-  return kept
-}
-
-function standalone(text: string, start: number, end: number): boolean {
-  return (start === 0 || /\s/.test(text.charAt(start - 1))) && (end === text.length || /\s/.test(text.charAt(end)))
 }
 
 export function placePick(text: string, trigger: Trigger, inserted: string): Placed {
@@ -170,12 +121,14 @@ export function placeSuggestion(text: string, trigger: Trigger, pick: Suggestion
   if (pick.kind === 'saved' && !pick.takesArguments && trigger.start === 0 && trigger.end === text.length) {
     return { text: pick.text, caret: pick.text.length }
   }
-  const placed = placePick(text, trigger, pick.text)
-  if (pick.inlineSkill) {
-    const end = placed.caret - 1
-    placed.skill = { name: pick.name, start: end - pick.text.length, end: end }
-  }
-  return placed
+  return placePick(text, trigger, pick.text)
+}
+
+// A saved command's prompt with what followed its name in place of $ARGUMENTS, or after it.
+export function expandPrompt(prompt: string, args: string): string {
+  const typed = args.trim()
+  if (prompt.indexOf('$ARGUMENTS') >= 0) return prompt.split('$ARGUMENTS').join(typed).trim()
+  return typed.length > 0 ? `${prompt}\n\n${typed}` : prompt
 }
 
 export interface SavedCommand {
@@ -185,8 +138,8 @@ export interface SavedCommand {
   projectPath: string | null
 }
 
-export function commandPicks(trigger: Trigger, offered: AgentCommand[], saved: SavedCommand[], selected: string[] = [], supportsReferences = true): Suggestion[] {
-  const leading = trigger.start === 0 && !trigger.skillsOnly
+export function commandPicks(trigger: Trigger, offered: AgentCommand[], saved: SavedCommand[]): Suggestion[] {
+  const leading = trigger.leadingSlash
   const picks: Suggestion[] = []
   if (leading) {
     for (const command of saved) {
@@ -195,16 +148,10 @@ export function commandPicks(trigger: Trigger, offered: AgentCommand[], saved: S
         text: takes ? `/${command.name}` : command.prompt, takesArguments: takes })
     }
   }
-  const canAdd = selected.every(name => offered.some(command => command.name === name && command.skill && command.inlineMultiple === true))
-  const commandNames = new Set(saved.map(command => command.name.toLowerCase()))
-  for (const command of offered) if (!command.skill) commandNames.add(command.name.toLowerCase())
   for (const command of offered) {
-    const inline = supportsReferences && command.skill && command.inline === true
-    if (command.skill && selected.length && (!canAdd || !inline || !command.inlineMultiple || selected.includes(command.name))) continue
-    if (leading || inline) {
-      const collision = inline && commandNames.has(command.name.toLowerCase())
+    if (leading || (command.skill && command.inline)) {
       picks.push({ kind: command.skill ? 'skill' : 'command', name: command.name, detail: command.description,
-        text: `${collision || trigger.skillsOnly ? '$' : '/'}${command.name}`, takesArguments: command.skill || command.argumentHint !== null, inlineSkill: inline })
+        text: `${leading ? '/' : '$'}${command.name}`, takesArguments: command.skill || command.argumentHint !== null })
     }
   }
   return rankPicks(picks, trigger.query)
@@ -227,32 +174,14 @@ export function savedCommands(value: JsonValue | null, projectPaths: string[]): 
   return out
 }
 
-export interface SavedExpansion {
-  text: string
-  argumentsFrom: number
-  argumentsAt: number
-}
-
-// The arguments keep their selected references at their first insertion in the template.
-export function expandSaved(text: string, commands: SavedCommand[], skillStarts: number[] = []): SavedExpansion | null {
-  // The saved catalog may have changed since a leading /skill was picked.
-  if (skillStarts.includes(text.length - text.trimStart().length)) return null
+// A message that names one of the user's own commands, /name and what follows: its prompt, with
+// that in place; null when it names none of them.
+export function expandSaved(text: string, commands: SavedCommand[]): string | null {
   const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
   if (match === null) return null
   const name = (match[1] ?? '').toLowerCase()
   const command = commands.find((each: SavedCommand) => each.name.toLowerCase() === name)
-  if (command === undefined) return null
-  const args = (match[2] ?? '').trim()
-  const argumentsFrom = text.trimEnd().length - args.length
-  const parts = command.prompt.split('$ARGUMENTS')
-  if (parts.length > 1) return { text: parts.join(args).trim(), argumentsFrom, argumentsAt: command.prompt.trimStart().indexOf('$ARGUMENTS') }
-  return { text: args ? command.prompt + '\n\n' + args : command.prompt, argumentsFrom, argumentsAt: command.prompt.length + 2 }
-}
-
-export function expandedSkills(expansion: SavedExpansion, skills: SkillSelection[]): SkillSelection[] {
-  const argumentsOnly = skills.filter(skill => skill.start >= expansion.argumentsFrom)
-  return offsetSkills(argumentsOnly, expansion.argumentsAt - expansion.argumentsFrom)
-    .filter(skill => standalone(expansion.text, skill.start, skill.end))
+  return command === undefined ? null : expandPrompt(command.prompt, match[2] ?? '')
 }
 
 // What a file search found, as picks.

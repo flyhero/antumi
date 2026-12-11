@@ -1,7 +1,6 @@
-import { openAsBlob } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { SkillName, type LocalSkill, type SkillEntry } from '@antumi/protocol'
+import { SkillName, type SkillEntry } from '@antumi/protocol'
 
 const SKILL_ROOTS = ['skills', '.agents/skills', '.claude/skills', '.codex/skills']
 const MAX_DESCRIPTION = 1024
@@ -171,34 +170,4 @@ export async function readPluginManifest(source: SkillSource): Promise<{ name: s
   } catch {
     return null
   }
-}
-
-const LOCAL_SKILL_LIMIT = 500
-
-async function installedSkillFields(file: string, headerBytes?: number): Promise<Record<string, string> | null> {
-  const blob = await openAsBlob(file)
-  const header = blob.slice(0, headerBytes)
-  const text = normalizedLineEndings(decodeSkillText(new Uint8Array(await header.arrayBuffer())))
-  // A truncated line beginning with "---" must not look like a closing fence.
-  return parseSkillFrontmatter(header.size === blob.size ? text : text.slice(0, text.lastIndexOf('\n') + 1))
-}
-
-export async function skillsIn(
-  dir: string, { descriptionLimit = Infinity, headerBytes }: { descriptionLimit?: number; headerBytes?: number }
-): Promise<LocalSkill[]> {
-  const names = await readdir(dir).catch(() => [])
-  const found: LocalSkill[] = []
-  for (const name of names.sort()) {
-    if (found.length >= LOCAL_SKILL_LIMIT) break
-    if (name.startsWith('.')) continue
-    const folder = path.join(dir, name)
-    // Followed: a skill linked in from elsewhere is as much the agent's.
-    const manifest = path.join(folder, 'SKILL.md')
-    if (!(await stat(manifest).catch(() => null))?.isFile()) continue
-    const fields = await installedSkillFields(manifest, headerBytes).catch(() => undefined)
-    if (fields === undefined) continue
-    const description = (fields?.description ?? '').replace(/\s+/g, ' ').trim()
-    found.push({ name: fields?.name?.trim() || name, description: description.length > descriptionLimit ? `${description.slice(0, descriptionLimit)}…` : description, dir: folder })
-  }
-  return found
 }

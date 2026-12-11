@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { addedPatch, CHAT_PERMISSION_MODES, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatModelRequest, type ChatReference, type ChatQueued, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
-import { inlineCommands, skillCommandKey, skillPrompt } from '../../agent-commands'
 import { ChatItems, clip } from '../../chat-items'
 import { StageState } from '../../chat-stage-state'
 import { ChatQueue } from '../../chat-queue'
@@ -41,7 +40,7 @@ const Update = z.looseObject({
   sessionUpdate: z.string(), content: z.unknown().optional(), toolCallId: z.string().optional(), name: z.string().optional(), title: z.string().optional(), kind: z.string().optional(),
   messageId: z.string().optional(), status: z.string().optional(), rawInput: z.unknown().optional(), rawOutput: z.unknown().optional(), locations: z.array(z.looseObject({ path: z.string(), line: z.number().optional() })).optional(),
   entries: z.array(z.looseObject({ content: z.string(), status: z.string() })).optional(), currentModeId: z.string().optional(), configOptions: AcpConfigs.optional(),
-  availableCommands: z.array(z.looseObject({ name: z.string(), description: z.string(), kind: z.string().optional(), source: z.string().optional(), skillPath: z.string().optional(), input: z.looseObject({ hint: z.string().optional() }).nullish() })).optional()
+  availableCommands: z.array(z.looseObject({ name: z.string(), description: z.string(), kind: z.string().optional(), input: z.looseObject({ hint: z.string().optional() }).nullish() })).optional()
 })
 const Permission = z.looseObject({ toolCall: Update.omit({ sessionUpdate: true }), options: z.array(z.looseObject({ optionId: z.string(), name: z.string(), kind: z.enum(['allow_once', 'allow_always', 'reject_once', 'reject_always']) })).min(1) })
 const Questions = z.looseObject({ title: z.string().optional(), toolCallId: z.string(), questions: z.array(z.looseObject({ id: z.string(), prompt: z.string(), allowMultiple: z.boolean().optional(), options: z.array(z.looseObject({ id: z.string(), label: z.string() })).catch([]) })).min(1) })
@@ -268,19 +267,6 @@ export class AcpDriver implements ChatDriver {
   // Plans offered from a reply (AcpDialect.replyPlan) and waiting, by request id, until answered.
   private readonly plans = new Map<string, string>()
 
-  private activeSkillFiles = new Map<string, string>()
-
-  private skillOf(command: NonNullable<z.infer<typeof Update>['availableCommands']>[number]) {
-    const key = skillCommandKey(command.name, command.description)
-    const file = (command.kind === 'skill' && command.skillPath)
-      || (command.description.trim() && this.options.skillFiles?.get(key))
-    const typed = command.kind === undefined ? this.dialect.isSkill?.(command) : command.kind === 'skill'
-    const skill = typed ?? (command.source === 'skill'
-      || (this.dialect.dollarSkillHint !== undefined && command.input?.hint === this.dialect.dollarSkillHint)
-      || (command.source === undefined && Boolean(file)))
-    return skill ? { key, file } : null
-  }
-
   constructor(private readonly dialect: AcpDialect, private readonly stageId: string, private readonly options: ChatStageOptions, private readonly catalogOnly = false) {
     this.todos = dialect.createTodos?.()
     this.items = new ChatItems(stageId)
@@ -476,7 +462,7 @@ export class AcpDriver implements ChatDriver {
     const metadata = literal ? { ...meta, [ACP_LITERAL_PROMPT]: true } : meta
     const id = this.id(`steer-${this.steers + 1}`)
     const params = (prompt: unknown[]) => ({ sessionId: this.session, [key]: prompt, ...(metadata ? { _meta: metadata } : {}) })
-    const wire = rpc(id, method, params([{ type: 'text', text: this.inlineSkills(text, references) }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))]))
+    const wire = rpc(id, method, params([{ type: 'text', text }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))]))
     this.assertWireSize(wire)
     return { wire, logged: rpc(id, method, params([{ type: 'text', text }])) }
   }
@@ -501,17 +487,11 @@ export class AcpDriver implements ChatDriver {
     const note = `${start ? `${start}\n\n` : ''}${this.planNote(text, literal)}`
     const wire = rpc(this.id(`prompt-${this.turns + 1}`), 'session/prompt', {
       ...base,
-      prompt: [{ type: 'text', text: this.inlineSkills(text, references, note) }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))],
+      prompt: [{ type: 'text', text: `${note}${text}` }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))],
       ...(literal ? { _meta: { [ACP_LITERAL_PROMPT]: true } } : {})
     })
     this.assertWireSize(wire)
     return { wire, logged }
-  }
-
-  private inlineSkills(text: string, references: readonly ChatReference[] | undefined, note = ''): string {
-    return skillPrompt(text, this.state.current.commands, references, {
-      note, files: this.activeSkillFiles, dollar: Boolean(this.dialect.dollarSkillHint)
-    })
   }
 
   // What leads a message in plan mode where the agent plans in its reply (AcpDialect.replyPlan).
@@ -1399,16 +1379,12 @@ export class AcpDriver implements ChatDriver {
     if (update.sessionUpdate === 'available_commands_update') {
       // The extension's mode command is Antumi's to send: picked by hand, the mode would change behind the chat's back.
       const own = (name: string) => CHAT_PERMISSION_MODES.some((mode) => { const value = this.dialect.modes[mode]; return value !== undefined && Boolean(this.dialect.modeCommand?.(value).startsWith(`/${name} `)) })
-      const catalog = update.availableCommands ?? []
-      const files = new Map<string, string>()
-      const commands = catalog.filter(command => !own(command.name)).map(command => {
-        const skill = this.skillOf(command)
-        if (skill?.file) files.set(skill.key, skill.file)
+      const commands = (update.availableCommands ?? []).filter(command => !own(command.name)).map(command => {
         const entry = { name: command.name, description: command.description, argumentHint: command.input?.hint ?? null }
-        return { ...entry, kind: skill ? 'skill' as const : 'command' as const }
+        if (entry.argumentHint === this.dialect.inlineSkillHint) return { ...entry, kind: 'skill' as const, inline: true }
+        return { ...entry, kind: command.kind === 'skill' ? 'skill' as const : 'command' as const }
       })
-      this.activeSkillFiles = files
-      this.state.set({ commands: inlineCommands(commands, !this.options.lockdown, Boolean(this.dialect.dollarSkillHint), files) })
+      this.state.set({ commands })
       return
     }
     // Compactions past are replayed too, before the session is set up.

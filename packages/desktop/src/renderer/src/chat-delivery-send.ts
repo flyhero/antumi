@@ -1,4 +1,3 @@
-import { compatibleChatReferences } from '@antumi/protocol'
 import { acknowledgeChatDeliveries, deliverChatMessage, reconcileChatSendAttempt, useChatDeliveries } from './chat-deliveries'
 import { acknowledgeInitialMessage, reconcileInitialSendAttempt, useInitialMessages } from './initial-messages'
 import { chatPageCursor, olderChatParams, prependChatPage, receiveChatItems, useChat, watchChatParams } from './chat-state'
@@ -23,7 +22,7 @@ export function sendChatDelivery(id: string, ref: string, prepareSend: (stopped:
         id, ref, text: message.text,
         ...(connection.features.includes('chat-send-attempt') ? { deliveryAttempt: message.attempt } : {}),
         ...(message.images.length ? { images: message.images.map((image) => image.id) } : {}),
-        ...(connection.features.includes('chat-references') ? { references: compatibleChatReferences(message.references ?? [], connection.features) } : {}),
+        ...(connection.features.includes('chat-references') ? { references: message.references } : {}),
         ...(message.steer ? { steer: true } : working && connection.features.includes('chat-options') ? { queue: true } : {})
       })
     }).catch((error: unknown) => {

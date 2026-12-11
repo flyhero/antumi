@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,7 +9,6 @@ import { ChatHost, STEER_TIMING, type ChatSink, type ChatStage } from './chat-ho
 import { AttachmentStore } from './attachment-store'
 import { ChatLog } from './chat-log'
 import { fakeChatDaemon } from './fake-chat-agent'
-import { antigravityProviderHome } from './agents/antigravity/antigravity-provider'
 import { pngBytes } from './image-fixtures'
 import { WireLog } from './wire-log'
 import { Rejection } from './rejection'
@@ -62,52 +61,6 @@ describe('ChatHost', () => {
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true })
-  })
-
-  it.each(['account', 'provider'])('reattaches agy with its %s skills and original ACP catalog', async location => {
-    const accountHome = path.join(root, 'account')
-    const route = location === 'provider' ? { providerId: 'test', baseUrl: 'https://example.test/api' } : null
-    const stage: ChatStage = { ...STAGE, agent: 'antigravity', accountHome, route,
-      options: { cwd: root, extraDirs: [], resume: null, backend: 'agy-cli' } }
-    const home = route ? antigravityProviderHome(root, stage.conversationId, route) : accountHome
-    const skillDir = path.join(home, 'config', 'skills', 'inspect')
-    mkdirSync(skillDir, { recursive: true })
-    writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: inspect\ndescription: Review changes\n---\n')
-    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
-    daemon.deliver = event => {
-      if (event.event === 'data') host.handleData(event.sessionId, event.offset, event.data)
-    }
-    const { sessionId } = await daemon.request('spawnPipe', { command: 'agy', args: [], cwd: root, env: {} })
-    await host.open(stage, sessionId, 0, false)
-    const catalog = { method: 'session/update', params: { sessionId: 'fixture', update: {
-      sessionUpdate: 'available_commands_update', availableCommands: [
-        { name: 'inspect', description: 'Review changes' }, { name: 'compact', description: 'Compact context' }
-      ]
-    } } }
-    daemon.emit(sessionId, catalog)
-    const { records, end } = ChatLog.of(root, stage.conversationId, stage.stageId).read()
-    expect(records.filter(record => record.dir === 'in').map(record => record.frame)).toContainEqual(catalog)
-    const reattached = new ChatHost(daemon, root, attachments, recordingSink().sink)
-    await reattached.open(stage, sessionId, end, false)
-    for (const chat of [host, reattached]) {
-      expect(chat.items(stage).find(item => item.kind === 'state')).toMatchObject({
-        commands: [{ name: 'inspect', kind: 'skill', inline: true }, { name: 'compact', kind: 'command' }]
-      })
-    }
-  })
-
-  it('keeps untyped commands from other ACP agents even when a local manifest has the same name and description', async () => {
-    const stage: ChatStage = { ...STAGE, agent: 'kimi', options: { ...STAGE.options, cwd: root } }
-    const dir = path.join(root, '.agents', 'skills', 'review')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: review\ndescription: Review changes\n---')
-    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
-    const { sessionId } = await daemon.request('spawnPipe', { command: 'kimi', args: [], cwd: root, env: {} })
-    daemon.emit(sessionId, { method: 'session/update', params: { sessionId: 'fixture', update: {
-      sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'review', description: 'Review changes' }]
-    } } })
-    await host.open(stage, sessionId, 0, false)
-    expect(host.items(stage).find(item => item.kind === 'state')).toMatchObject({ commands: [{ name: 'review', kind: 'command' }] })
   })
 
   async function started(sink: ChatSink = recordingSink().sink, now: () => number = Date.now) {

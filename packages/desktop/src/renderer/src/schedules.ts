@@ -1,5 +1,5 @@
 import { localized, t } from './i18n'
-import { compatibleChatReferences, isScheduleOpen, type RequestedTarget, type ScheduledRun, type Task, type UnattendedMode } from '@antumi/protocol'
+import { isScheduleOpen, type RequestedTarget, type ScheduledRun, type Task, type UnattendedMode } from '@antumi/protocol'
 import type { Notice } from './attention'
 import { perform } from './core-store'
 import { dayAndTime, reasonText } from './labels'
@@ -11,9 +11,7 @@ export const UNATTENDED_LABEL: Record<UnattendedMode, string> = localized(() => 
 const NIGHT_HOUR = 1
 
 export function createSchedule(target: RequestedTarget, notBefore: number | null): Promise<ScheduledRun | null> {
-  return perform((rpc) => rpc.call('schedules.create', {
-    target: target.kind === 'conversation' && target.references ? { ...target, references: compatibleChatReferences(target.references, rpc.features) } : target, notBefore
-  }))
+  return perform((rpc) => rpc.call('schedules.create', { target, notBefore }))
 }
 
 export function rescheduleRun(id: string, notBefore: number | null): Promise<ScheduledRun | null> {

@@ -179,7 +179,7 @@ export type SessionSettings = z.infer<typeof SessionSettings>
 // of session/read, of the same shape, only the one the session runs.
 export const ResumedSession = z.looseObject({
   settings: SessionSettings.optional(),
-  slashCommands: z.array(z.looseObject({ name: z.string(), description: z.string().optional(), inputHint: z.string().optional(), source: z.string().optional() })).catch([]).optional()
+  slashCommands: z.array(z.looseObject({ name: z.string(), description: z.string().optional(), inputHint: z.string().optional() })).catch([]).optional()
 })
 
 export const StorageState = z.looseObject({ phase: z.string(), error: z.unknown().optional() })

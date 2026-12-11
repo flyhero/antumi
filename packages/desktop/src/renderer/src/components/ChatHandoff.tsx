@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { compatibleChatReferences, checkTaskHandoff, ChatPermissionMode, type ChatImage, type ChatReference, type AgentKind, type ChatModel, type Conversation, type ModelProvider, type TaskLaunchOptions } from '@antumi/protocol'
+import { checkTaskHandoff, ChatPermissionMode, type ChatImage, type ChatReference, type AgentKind, type ChatModel, type Conversation, type ModelProvider, type TaskLaunchOptions } from '@antumi/protocol'
 import { resolveModel, useAgentCatalog } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { cancelHandoff, chooseHandoffMode, chooseHandoffModel, chooseHandoffProvider, proposeHandoff, useHandoffs, type PendingHandoff } from '../chat-handoff'
@@ -98,8 +98,8 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
     if (!target.options.modelProvider && !targetProvider && !await confirmQuota(target.agent, modelText(target.model))) return false
     const attachments = images.length ? { images: images.map((image) => image.id) } : {}
     const result = task
-      ? await perform((rpc) => rpc.call('tasks.handoff', { id: task.id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references: compatibleChatReferences(references ?? [], rpc.features) } : {}), ...startOptions(), ...target.options }))
-      : await perform((rpc) => rpc.call('conversations.handoff', { id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references: compatibleChatReferences(references ?? [], rpc.features) } : {}), stopRunning: stopsRunning, ...startOptions(), ...target.options }))
+      ? await perform((rpc) => rpc.call('tasks.handoff', { id: task.id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references } : {}), ...startOptions(), ...target.options }))
+      : await perform((rpc) => rpc.call('conversations.handoff', { id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references } : {}), stopRunning: stopsRunning, ...startOptions(), ...target.options }))
     if (result) cancelHandoff(id)
     return result !== null
   }

@@ -1,4 +1,3 @@
-import { skillPick } from '../../skill-fixtures'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@antumi/protocol'
@@ -491,21 +490,8 @@ describe('CodexAppServer commands', () => {
     expect(ofKind(driver.items.list(), 'state')[0]?.commands).toEqual([
       { name: 'compact', description: expect.any(String), argumentHint: null, argumentMode: 'none' },
       { name: 'review', description: expect.any(String), argumentHint: '[分支]', argumentMode: 'any' },
-      { name: 'simplify', description: 'Simplify code.', argumentHint: null, kind: 'skill', inline: true, inlineMultiple: true },
-      { name: 'review', description: 'Shadowed', argumentHint: null, kind: 'skill', inline: true, inlineMultiple: true }
+      { name: 'simplify', description: 'Simplify code.', argumentHint: null, kind: 'skill', inline: true }
     ])
-  })
-
-  it('offers only the invocable path when two enabled skills share a slash name', () => {
-    const entry = skillsReply.result.data[0]!
-    const driver = withSkills({ ...skillsReply, result: { data: [{ ...entry, skills: [
-      ...entry.skills, { ...entry.skills[0]!, path: '/other/simplify/SKILL.md' }
-    ] }] } })
-    expect(ofKind(driver.items.list(), 'state')[0]?.commands.filter(command => command.name === 'simplify')).toHaveLength(1)
-    const text = 'Use /simplify here'
-    expect(driver.send(text, [], [skillPick(text, '/simplify')]).wire).toMatchObject({ params: {
-      input: [{ type: 'text' }, { type: 'skill', path: entry.skills[0]!.path }]
-    } })
   })
 
   it('waits for the first skill catalog when the thread opens first, including an unsupported catalog', () => {
@@ -562,11 +548,6 @@ describe('CodexAppServer commands', () => {
       params: { input: [{ type: 'text', text: '/simplify calc.py' }, { type: 'skill', name: 'simplify', path: '/home/.codex/skills/simplify/SKILL.md' }] }
     })
     expect(driver.send('/old').wire).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '/old' }] } })
-    expect(driver.send('$review main', [], [skillPick('$review main', '$review')]).wire).toMatchObject({
-      method: 'turn/start', params: { input: [{ type: 'text', text: '$review main' }, { type: 'skill', name: 'review' }] }
-    })
-    const mixed = '/review $simplify'
-    expect(() => driver.send(mixed, [], [skillPick(mixed, '$simplify')])).toThrow('当前命令')
     expect(driver.send('/review is this right?').wire).toMatchObject({
       method: 'turn/start',
       params: { input: [{ type: 'text', text: '/review is this right?' }, { type: 'skill', name: 'review', path: '/home/.codex/skills/review/SKILL.md' }] }
@@ -579,13 +560,12 @@ describe('CodexAppServer commands', () => {
     ] }] } })
     const text = '先用 /check 再用 /simplify /check @/check /other/check'
     const input = [{ type: 'text', text }, { type: 'skill', name: 'check' }, { type: 'skill', name: 'simplify' }]
-    const refs = [skillPick(text, '/check'), skillPick(text, '/simplify')]
-    const { wire } = driver.send(text, [], refs)
+    const { wire } = driver.send(text)
     expect(wire).toMatchObject({ params: { input } })
     driver.apply({ dir: 'out', at, frame: wire, ref: 'ref-1' })
     driver.apply({ dir: 'in', at, frame: { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 't-1' } } } })
-    expect(driver.steer(text, [], refs).wire).toMatchObject({ params: { input } })
-    expect(driver.steer('/check /simplify', [], [{ start: 0, end: 6, target: { kind: 'file', path: '/check', relative: null } }, skillPick('/check /simplify', '/simplify')]).wire)
+    expect(driver.steer(text).wire).toMatchObject({ params: { input } })
+    expect(driver.steer('/check /simplify', [], [{ start: 0, end: 6, target: { kind: 'file', path: '/check', relative: null } }]).wire)
       .toMatchObject({ params: { input: [{ type: 'text' }, { type: 'skill', name: 'simplify' }] } })
   })
 

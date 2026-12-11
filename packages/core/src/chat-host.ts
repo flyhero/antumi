@@ -207,17 +207,6 @@ export class ChatHost {
   async open(stage: ChatStage, sessionId: string, consumed: number, waitForStart: boolean): Promise<void> {
     const open = this.lives.get(sessionId)
     if (open) return this.catchUp(open)
-    const loadSkills = adapterOf(stage.agent).inlineSkillFiles
-    if (loadSkills && !stage.options.lockdown) {
-      const { cwd, extraDirs, backend } = stage.options
-      const skillFiles = await loadSkills({
-        cwd, extraDirs, backend, sessionsRoot: this.sessionsRoot,
-        conversationId: stage.conversationId, accountHome: stage.accountHome, route: stage.route
-      })
-      stage = { ...stage, options: { ...stage.options, skillFiles } }
-      const attached = this.lives.get(sessionId)
-      if (attached) return this.catchUp(attached)
-    }
     for (const previous of this.lives.values()) {
       if (previous.conversationId !== stage.conversationId) continue
       try {
@@ -875,8 +864,8 @@ export class ChatHost {
   async rewindTo(conversationId: string, target: unknown, text: string, files: boolean, ref: string = randomUUID(), references?: ChatReference[]): Promise<boolean> {
     const live = this.running(conversationId)
     if (!live.driver.rewindTo || !live.driver.rewound) throw new Rejection('rewind-unsupported', 'this agent cannot take its session back')
-    const { frame, logged = frame, sends } = live.driver.rewindTo(target, text, files, references)
-    const sent = sends ? this.dispatch(live, { wire: frame, logged }, ref, [], references) : this.write(live, frame)
+    const { frame, sends } = live.driver.rewindTo(target, text, files)
+    const sent = sends ? this.dispatch(live, { wire: frame, logged: frame }, ref, [], references) : this.write(live, frame)
     this.flush(live)
     await sent
     const until = Date.now() + 30_000
@@ -894,12 +883,6 @@ export class ChatHost {
   // The checkpoint an agent took of the files as a message went out (ChatDriver.checkpointOf).
   checkpoint(stage: ChatStage, ref: string): string | null {
     return this.driverOf(stage).checkpointOf?.(ref) ?? null
-  }
-
-  checkSkillEdit(conversationId: string, text: string, images: readonly ChatImage[], references: readonly ChatReference[]): void {
-    const driver = this.running(conversationId).driver
-    if (!driver.prepareUserMessage) throw new Error('the agent cannot prepare a skill edit')
-    driver.prepareUserMessage(text, this.files(images), references)
   }
 
   // Has the running agent put its files back as they were at a checkpoint, or with dryRun only say

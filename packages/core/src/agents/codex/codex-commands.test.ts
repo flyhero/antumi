@@ -1,7 +1,6 @@
-import { skillPick } from '../../skill-fixtures'
 import { describe, expect, it } from 'vitest'
 import { commandOf } from '@antumi/protocol'
-import { codexCommand, codexMessageSkills, requestText } from './codex-commands'
+import { codexCommand, requestText } from './codex-commands'
 
 const skills = [{ name: 'simplify', description: '', path: '/s/SKILL.md' }]
 
@@ -27,13 +26,6 @@ describe('codexCommand', () => {
     expect(codexCommand('/review', skills)).toEqual({ kind: 'review', branch: null })
     expect(codexCommand('/simplify x', skills)).toMatchObject({ kind: 'skill', skill: { name: 'simplify' } })
     expect(codexCommand('/other', skills)).toBeNull()
-  })
-
-  it.each(['/', '$'])('attaches a skill after whitespace when introduced with %s', (mark) => {
-    const text = '帮我使用 ' + mark + 'simplify 请检查'
-    expect(codexMessageSkills(text, skills, [])).toEqual([])
-    expect(codexMessageSkills(text, skills, [skillPick(text, mark + 'simplify')])).toEqual(skills)
-    expect(codexMessageSkills('帮我使用' + mark + 'simplify 请检查', skills, [])).toEqual([])
   })
 
   it('shows a request as the command it stands for', () => {

@@ -276,8 +276,7 @@ export function decodeChatLink(text: string): MobileChatLink | null {
 export const MobileHello = z.object({
   name: z.string().trim().min(1).max(100).catch('Phone'),
   platform: MobilePlatform,
-  app: z.string().max(50).catch(''),
-  reads: z.array(z.string().max(100)).max(100).optional()
+  app: z.string().max(50).catch('')
 })
 export type MobileHello = z.infer<typeof MobileHello>
 

@@ -1,6 +1,6 @@
 // From the repository root: node packages/desktop/scripts/smoke-chat-edit.mjs
 // Use ANTUMI_CHROMIUM for a locally installed Chromium or Chrome executable.
-// Use --uploads, --drafts, --commands, --skills, --resume-commands, --quotes or --interrupt to run one group.
+// Use --uploads, --drafts, --commands, --resume-commands, --quotes or --interrupt to run one group.
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -98,9 +98,8 @@ try {
   ].map((entry) => ({ ...entry, name: `resume ${entry.resume}${entry.legacy ? ' with legacy delivery' : ''}${entry.task ? ' in task chat' : ''}` }))
   const interruptCases = ['ignored', 'completed', 'next-turn', 'legacy'].map((interrupt) => ({ name: 'interrupt: ' + interrupt, interrupt }))
   const quoteCases = ['win32', 'darwin'].map((quote) => ({ quote, name: 'quote selected chat text on ' + quote }))
-  const skillCases = [false, true].map(legacy => ({ name: 'skill selection, legacy=' + legacy, leading: 'skill', legacy }))
-  const cases = process.argv.includes('--skills') ? skillCases : process.argv.includes('--quotes') ? quoteCases : process.argv.includes('--interrupt') ? interruptCases : process.argv.includes('--resume-commands') ? resumeCases : process.argv.includes('--uploads') ? uploadCases : process.argv.includes('--drafts') ? draftCases
-    : process.argv.includes('--commands') ? commandCases : [...draftCases, ...uploadCases, ...commandCases, ...resumeCases, ...interruptCases, ...quoteCases, ...skillCases]
+  const cases = process.argv.includes('--quotes') ? quoteCases : process.argv.includes('--interrupt') ? interruptCases : process.argv.includes('--resume-commands') ? resumeCases : process.argv.includes('--uploads') ? uploadCases : process.argv.includes('--drafts') ? draftCases
+    : process.argv.includes('--commands') ? commandCases : [...draftCases, ...uploadCases, ...commandCases, ...resumeCases, ...interruptCases, ...quoteCases]
 
   const atMiddle = async (editor) => {
     await editor.press('Home')
@@ -471,82 +470,6 @@ try {
       }
       if (resume) {
         await runResumedCommand(page, entry)
-        console.log('PASS', name)
-        continue
-      }
-      if (leading === 'skill') {
-        const editor = input(page)
-        await editor.fill('价格 $')
-        const options = page.getByRole('option')
-        await options.first().waitFor()
-        await editor.press('Enter')
-        await page.waitForFunction(() => window.trace.some(call => call.method === 'conversations.send'))
-        assert.equal((await calls(page, 'conversations.send'))[0].text, '价格 $')
-        await editor.fill('/rev')
-        if (legacy) {
-          await options.first().waitFor()
-          assert.equal(await options.count(), 1, 'only the leading review command is unambiguous')
-          await editor.fill('/insp')
-          await options.filter({ hasText: 'Inspect locally' }).waitFor()
-          assert.equal(await options.count(), 1, 'the saved command is the only leading match')
-          await editor.fill('please $insp')
-          await options.filter({ hasText: '/inspect' }).click()
-        } else {
-          await options.filter({ hasText: '$review' }).click()
-        }
-        await showText(page, legacy ? 'please /inspect ' : '$review ')
-        await editor.pressSequentially('$')
-        await options.first().waitFor()
-        assert.equal((await options.allTextContents()).some(row => row.includes('single')), legacy)
-        await editor.pressSequentially('doc')
-        await editor.press('Tab')
-        const text = legacy ? 'please /inspect /docs' : '$review $docs'
-        await showText(page, text + ' ')
-        if (!legacy) {
-          await page.reload()
-          await showText(page, text + ' ')
-          const chips = composer(page).locator('[data-reference-kind="skill"]')
-          assert.deepEqual(await chips.allTextContents(), ['$review', '$docs'])
-          await editor.press('End')
-          await editor.press('Backspace')
-          await editor.press('Backspace')
-          await showText(page, '$review ')
-          await editor.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
-          await chips.nth(1).waitFor()
-          await editor.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
-          const copied = await editor.evaluate(element => {
-            const clipboardData = new DataTransfer()
-            element.dispatchEvent(new ClipboardEvent('cut', { bubbles: true, cancelable: true, clipboardData }))
-            return { text: clipboardData.getData('text/plain'), refs: clipboardData.getData('application/x-antumi-references') }
-          })
-          assert.equal(copied.text.trim(), text)
-          await editor.locator('.cm-placeholder').waitFor()
-          await editor.evaluate((element, { text, refs }) => {
-            const clipboardData = new DataTransfer()
-            clipboardData.setData('text/plain', text)
-            clipboardData.setData('application/x-antumi-references', refs)
-            element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
-          }, copied)
-          await chips.nth(1).waitFor()
-        }
-        await editor.press('Enter')
-        await page.waitForFunction(expected => window.trace.some(call => call.method === 'conversations.send' && call.params.text === expected), text)
-        const sent = (await calls(page, 'conversations.send')).at(-1)
-        assert.deepEqual(sent.references, legacy ? [] : [
-          { start: 0, end: 7, target: { kind: 'skill', name: 'review' } },
-          { start: 8, end: 13, target: { kind: 'skill', name: 'docs' } }
-        ])
-        if (!legacy) {
-          await editor.fill('/audit $doc')
-          await options.filter({ hasText: '$docs' }).click()
-          await editor.press('Enter')
-          await showText(page, 'Check $docs then summarize.')
-          assert.equal(await composer(page).locator('[data-reference-kind="skill"]').count(), 1)
-          await editor.press('Enter')
-          await page.waitForFunction(() => window.trace.some(call => call.method === 'conversations.send' && call.params.text === 'Check $docs then summarize.'))
-          assert.deepEqual((await calls(page, 'conversations.send')).at(-1).references,
-            [{ start: 6, end: 11, target: { kind: 'skill', name: 'docs' } }])
-        }
         console.log('PASS', name)
         continue
       }

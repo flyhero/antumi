@@ -13,7 +13,6 @@ const SubagentSpawned = z.looseObject({ _meta: z.looseObject({ cursor: z.looseOb
 export const cursorDialect: AcpDialect = {
   name: 'Cursor',
   idPrefix: 'cursor',
-  isSkill: command => /\((?:user|builtin|project) skill\)$/.test(command.description) || undefined,
   // Antumi's ask is Cursor's Agent mode, readOnly its Ask mode. Auto and bypass are
   // --auto-review / --force at process launch, not ACP session modes Cursor can switch in place.
   modes: { ask: 'agent', plan: 'plan', readOnly: 'ask' },

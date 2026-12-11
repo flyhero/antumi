@@ -14,7 +14,7 @@ import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
 import { Rejection } from '../../rejection'
 import { codexCommand, codexCommands, codexMessageSkills, commandRequest, requestText, type CodexSkill } from './codex-commands'
-import { offeredCommand, selectedSkills } from '../../agent-commands'
+import { offeredCommand } from '../../agent-commands'
 import { windowOf } from './codex-usage'
 import { mergeUsageReports, type UsageReport } from '../../usage-source'
 import { referencePathIn } from '../../reference-paths'
@@ -720,7 +720,6 @@ export class CodexAppServer implements ChatDriver {
     if (this.turn) throw new Rejection('chat-busy', 'the agent is still working on the last message')
     const command = this.options.lockdown || hasLeadingChatReference(text, references) ? null : codexCommand(text, this.skills ?? [])
     if (command && command.kind !== 'skill') {
-      if (selectedSkills(text, references).length) throw new Rejection('chat-skill-limit', '当前命令无法同时调用所选技能')
       if (images.length > 0) throw new Rejection('chat-command-images', `/${command.kind} takes no images`)
       const frame = commandRequest(command, `antumi-turn-${this.turns + 1}`, this.threadId)
       return { wire: frame, logged: frame }

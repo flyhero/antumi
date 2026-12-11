@@ -96,7 +96,6 @@ import { GitHubClient } from './github-client'
 import { GitLabClient } from './gitlab-client'
 import { CnbClient } from './cnb-client'
 import { eligibilityFor, hostsRead, linkFor, linksFor } from './pull-request-readers'
-import { chatCommandsFor, chatItemsFor, scheduledRunFor } from './skill-reference-readers'
 import { AgentPullRequests } from './agent-pull-requests'
 import { parsePullRequestDraft, pullRequestPrompt } from './pull-request-draft'
 import { PullRequestService } from './pull-request-service'
@@ -416,7 +415,7 @@ export function createRpcHandlers(
   // A page of chat items as clients see them: a usage limit with what core means to do about it.
   const page = (id: string, before: string | undefined, limit: number | undefined, connection: Connection, beforeItem?: string) => {
     const result = conversations.chatPage(id, before, limit, beforeItem)
-    const decorated = { ...result, items: chatItemsFor(connection, limits.decorate(smallModels?.decorate(result.items) ?? result.items)) }
+    const decorated = { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
     return connection.mobile ? fitMobileChatPage(decorated) : decorated
   }
   // The user going on with a conversation themselves: core no longer continues it after a limit.
@@ -1102,20 +1101,18 @@ export function createRpcHandlers(
     },
     'conversations.chatCatalog': ({ agent, modelProvider, refresh }, connection) => conversations.chatCatalog(agent, modelProvider, !connection.mobile && refresh),
     'conversations.chatCatalogProblem': ({ agent }) => conversations.chatCatalogProblem(agent),
-    'conversations.chatCommands': async (params, connection) => {
+    'conversations.chatCommands': (params) => {
       if ('id' in params) {
         const conversation = conversations.get(params.id)
         if (conversation.taskId || conversation.discussionId || isLocked(conversation) || conversation.archivedAt != null) return null
-        const commands = await conversations.chatCommands(conversation.agent, conversation.projectPaths, {
+        return conversations.chatCommands(conversation.agent, conversation.projectPaths, {
           cwd: conversation.workspacePath, profile: conversation.profile ?? undefined,
           account: conversation.chatOptions?.account ?? undefined, modelProvider: conversation.modelProvider ?? undefined
         })
-        return commands && chatCommandsFor(connection, commands)
       }
       const profile = params.profileId ? profileService().get(params.profileId) : undefined
       if (profile && profile.agent !== params.agent) throw new Rejection('invalid-params', '智能体配置与会话不匹配')
-      const commands = await conversations.chatCommands(params.agent, params.projectPaths, { ...params, profile })
-      return commands && chatCommandsFor(connection, commands)
+      return conversations.chatCommands(params.agent, params.projectPaths, { ...params, profile })
     },
     'conversations.translate': ({ id, text, to, model }) => translations.translate(conversations.get(id).agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) }, conversations.quickProvider(id)),
     'conversations.setAdditionalProjects': ({ id, projectPaths }) => conversations.setAdditionalProjects(id, projectPaths),
@@ -1473,10 +1470,10 @@ export function createRpcHandlers(
     'projects.findFile': ({ roots, path }) => findFiles(roots, path),
     'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),
     'projects.icon': ({ path }) => projectIcon(path),
-    'mobile.draftCompletions': async ({ agent, projectPaths, modelProvider, permissionMode, kind, query }, connection) => {
+    'mobile.draftCompletions': async ({ agent, projectPaths, modelProvider, permissionMode, kind, query }) => {
       const recent = projects.recent()
       const roots = await Promise.all(projectPaths.map((folder) => phoneProject(folder, recent)))
-      if (kind === 'command') return { commands: chatCommandsFor(connection, await conversations.chatCommands(agent, roots, { modelProvider }) ?? []) }
+      if (kind === 'command') return { commands: await conversations.chatCommands(agent, roots, { modelProvider }) ?? [] }
       return {
         files: await searchFiles(roots, query), agents: profiles?.draftTargets() ?? [],
         squads: squadCalls?.draftTargets({ permissionMode, allowBypass: true }).filter((target) => target.reason === null) ?? []
@@ -1519,12 +1516,12 @@ export function createRpcHandlers(
       const since = dashboardSince(options)
       return summarizeDashboard(runs.endedSince(since), turns.endedSince(since), options, includeSmallModels ? smallModels?.statsSince(since) : undefined)
     },
-    'schedules.list': (_, connection) => schedules.list().map(run => scheduledRunFor(connection, run)),
-    'schedules.create': ({ target, notBefore }, connection) => scheduledRunFor(connection, schedules.create(target, notBefore)),
-    'schedules.update': ({ id, notBefore, text }, connection) => scheduledRunFor(connection, schedules.update(id, { notBefore, text })),
+    'schedules.list': () => schedules.list(),
+    'schedules.create': ({ target, notBefore }) => schedules.create(target, notBefore),
+    'schedules.update': ({ id, notBefore, text }) => schedules.update(id, { notBefore, text }),
     'schedules.reorder': ({ ids }) => { schedules.reorder(ids); return OK },
-    'schedules.cancel': ({ id }, connection) => scheduledRunFor(connection, schedules.cancel(id)),
-    'schedules.runNow': async ({ id }, connection) => scheduledRunFor(connection, await schedules.runNow(id)),
+    'schedules.cancel': ({ id }) => schedules.cancel(id),
+    'schedules.runNow': ({ id }) => schedules.runNow(id),
     'schedules.clear': () => { schedules.clear(); return OK },
     'mobile.routines': () => routines.list().map(routineSummary),
     'routines.list': () => routines.list(),

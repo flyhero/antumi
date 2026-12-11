@@ -11,14 +11,13 @@ import { useChatFiles } from './ChatContextMenu'
 import { openAgentProfile } from './AgentProfiles'
 import { AgentAvatar } from './AgentAvatar'
 import { FileTypeIcon } from './FileTypeIcon'
-import { AgentIcon, BoltIcon, ChatIcon, FolderIcon, GlobeIcon, SquadIcon } from './icons'
+import { AgentIcon, ChatIcon, FolderIcon, GlobeIcon, SquadIcon } from './icons'
 import './chat-reference.css'
 
 // The icon the mention menu showed for it: an agent's own mark, a file's type.
 export function ReferenceIcon({ target }: { target: ChatReferenceTarget }) {
   const agent = useCore((state) => target.kind === 'agent' ? state.agentProfiles[target.id]?.agent ?? null : null)
   const dark = useSyncExternalStore(onThemeChange, isDarkTheme, () => false)
-  if (target.kind === 'skill') return <BoltIcon />
   if (target.kind === 'conversation') return <ChatIcon />
   if (target.kind === 'squad') return <SquadIcon />
   // A saved agent's face; one no longer saved keeps the plain agent mark.
@@ -38,7 +37,7 @@ export function ReferenceMark({ target, children, title, disabled, onClick, onMo
 }) {
   const label = children ?? mentionLabel(target)
   const content = <><span className="chat-reference-icon" aria-hidden="true"><ReferenceIcon target={target} /></span><span className="chat-reference-name">{label}</span></>
-  const hint = title ?? (target.kind === 'conversation' ? target.title : target.kind === 'agent' || target.kind === 'squad' || target.kind === 'skill' ? target.name
+  const hint = title ?? (target.kind === 'conversation' ? target.title : target.kind === 'agent' || target.kind === 'squad' ? target.name
     : isHeldPaste(target) || (target.kind === 'file' && target.uploaded) ? mentionLabel(target) : target.path)
   return onClick ? <button type="button" className="chat-reference" data-reference-kind={target.kind}
     data-file-path={target.kind === 'file' || target.kind === 'directory' || target.kind === 'project' ? target.path : undefined}
@@ -52,7 +51,7 @@ export function useOpenReference(): (target: ChatReferenceTarget) => void {
   const scope = useChatFiles()
   return (target) => {
     // A draft's paste is no file until its conversation is made.
-    if (target.kind === 'skill' || isHeldPaste(target)) return
+    if (isHeldPaste(target)) return
     if (target.kind === 'conversation') {
       if (useCore.getState().conversations[target.id]) selectConversation(target.id)
     }
@@ -66,7 +65,6 @@ export function useOpenReference(): (target: ChatReferenceTarget) => void {
 export function ChatReferenceLink({ target, children }: { target: ChatReferenceTarget; children?: ReactNode }) {
   const open = useOpenReference()
   const available = useCore((state) => target.kind === 'conversation' ? Boolean(state.conversations[target.id]) : target.kind === 'agent' ? Boolean(state.agentProfiles[target.id]) : target.kind === 'squad' ? Boolean(state.squads[target.id]) : true)
-  if (target.kind === 'skill') return <ReferenceMark target={target}>{children}</ReferenceMark>
   return <ReferenceMark target={target} disabled={!available} title={target.kind === 'conversation' && !available ? t('ConversationReference.unavailable') : undefined} onClick={() => open(target)}>{children}</ReferenceMark>
 }
 

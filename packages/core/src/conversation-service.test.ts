@@ -24,7 +24,7 @@ import { ChatLog } from './chat-log'
 import { Rejection } from './rejection'
 import { AttachmentStore } from './attachment-store'
 import { fakeChatDaemon } from './fake-chat-agent'
-import { jpegBytes, pngBytes } from './image-fixtures'
+import { pngBytes } from './image-fixtures'
 import { ProjectRegistry } from './project-registry'
 import { GitService } from './git-service'
 import { GitFavoriteStore } from './git-favorite-store'
@@ -5806,44 +5806,6 @@ describe('ConversationService', () => {
       expect(args).not.toContain('--resume')
       expect(userTexts(fork.id)).toEqual([])
       expect(JSON.stringify(daemon.written(service.get(fork.id).sessionId ?? ''))).not.toContain('移交文件')
-    })
-
-    it.each(['available', 'changed', 'missing image', 'large image'])('checks a Claude skill edit before rewinding its files or history (%s)', async scenario => {
-      const command = { name: 'docs', description: 'Read the documentation', argumentHint: '' }
-      const reply = daemon.reply
-      daemon.reply = (id, text) => {
-        daemon.emit(id, { type: 'system', subtype: 'init', skills: ['docs'] })
-        daemon.emit(id, { type: 'system', subtype: 'commands_changed', commands: [command] })
-        reply(id, text)
-      }
-      const source = await twoTurns()
-      const stage = stageOf(source.id)
-      const first = service.chatPage(source.id).items.find(item => item.kind === 'user' && item.text === 'first')!
-      const refs = [{ start: 4, end: 9, target: { kind: 'skill' as const, name: 'docs' } }]
-      daemon.answerInit = false
-      const images = scenario === 'missing image' ? ['a'.repeat(64) + '.png'] : []
-      if (scenario === 'large image') {
-        const jpg = jpegBytes(2, 2)
-        const bytes = Buffer.concat([jpg.subarray(0, -2), Buffer.alloc(5 * 1024 * 1024), jpg.subarray(-2)])
-        images.push((await attachmentsAt(root).put(bytes)).id)
-      }
-      const reason = scenario === 'changed' ? 'chat-skill-unavailable' : scenario === 'missing image' ? 'attachment-not-found' : 'chat-image-too-large'
-      const edit = service.rewind(source.id, stage.id, first.id, 'Use $docs here', images, refs, true)
-      const done = scenario === 'available' ? edit : expect(edit).rejects.toMatchObject({ reason })
-      await vi.waitFor(() => expect(daemon.written('pipe-2')).toContainEqual(expect.objectContaining({ request_id: 'antumi-init' })))
-      daemon.emit('pipe-2', { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init',
-        response: { commands: [scenario === 'changed' ? { ...command, description: 'A different command' } : command] } } })
-      await done
-      await settle()
-      if (scenario === 'available') {
-        expect(userTexts(source.id)).toEqual(['Use $docs here'])
-        expect(daemon.written('pipe-2')).toContainEqual(expect.objectContaining({ type: 'user', message: { role: 'user', content: '/docs Use $docs here' } }))
-      } else {
-        expect(userTexts(source.id)).toEqual(['first', 'second'])
-        expect(service.stages(source.id)).toHaveLength(1)
-        expect(store.messages(source.id).map(message => message.text)).toEqual(['first', 'echo: first', 'second', 'echo: second'])
-        expect(JSON.stringify(daemon.written('pipe-2'))).not.toContain('rewind_files')
-      }
     })
 
     it('edits a message where it is: the chat from it taken back, the session from the turn before, the files put back', async () => {

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { z } from 'zod'
-import { CONTEXT_COMPACTED, RESERVED_MCP_SERVER_NAME, type ApprovalChoice, type ChatDecision, type ChatImage, type ChatModel, type ChatModelRequest, type ChatOption, type ChatReference, type ChatTodo, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { CONTEXT_COMPACTED, RESERVED_MCP_SERVER_NAME, type ApprovalChoice, type ChatDecision, type ChatImage, type ChatModel, type ChatModelRequest, type ChatOption, type ChatTodo, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { antumiReadTools } from '../../agent-command'
-import { inlineCommands, offeredCommand, skillPrompt } from '../../agent-commands'
+import { offeredCommand } from '../../agent-commands'
 import { startNote } from '../../agent-prompt'
 import { AntumiRequests } from '../../antumi-requests'
 import { claudeGrants } from '../../approval-choices'
@@ -226,12 +226,12 @@ export class ZCodeAppServer implements ChatDriver {
 
   supportsImageInput(): boolean { return this.currentModel()?.images ?? false }
 
-  send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
+  send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
     if (!this.ready() || !this.sessionId) throw new Rejection('chat-starting', 'ZCode 尚未就绪')
     if (this.turn) throw new Rejection('chat-busy', 'ZCode 正在处理上一条消息')
     if (this.changing()) throw new Rejection('chat-option-changing', '请等待 ZCode 确认配置变更')
     const note = this.turns === 0 ? startNote({ instructions: this.options.instructions, knowledgeBase: this.options.knowledgeBase, todos: Boolean(this.options.mcp) && this.options.todos !== false }) : null
-    const wired = skillPrompt(text, this.state.current.commands, references, { note: note ? note + '\n\n' : '' })
+    const wired = note ? `${note}\n\n${text}` : text
     if (images.length) {
       if (!this.currentModel()?.images) throw new Rejection('chat-images-unsupported', '当前 ZCode 模型不支持图片输入')
       // V4 takes images only as an upload of their bytes; the older session/send reads them from
@@ -250,17 +250,14 @@ export class ZCodeAppServer implements ChatDriver {
 
   // editUserQuery cuts the session at the message's turn and runs the new text there as a turn of its
   // own; ZCode takes it for the latest message only, and with rewind puts that turn's files back.
-  rewindTo(target: unknown, text: string, files: boolean, references?: readonly ChatReference[]) {
+  rewindTo(target: unknown, text: string, files: boolean): { frame: unknown; sends: boolean } {
     const row = RowTarget.safeParse(target).data
     if (!row) throw new Rejection('rewind-unsupported', 'ZCode 不能在原处编辑这条消息')
     if (!this.ready()) throw new Rejection('chat-starting', 'ZCode 尚未就绪')
     if (this.turn) throw new Rejection('chat-busy', 'ZCode 正在处理上一条消息')
     // A command on a row names the state and the log it was read from, which ZCode checks.
     const base = { baseRevision: this.session.revision ?? 0, ...(this.logEpoch ? { baseLogEpoch: this.logEpoch } : {}) }
-    const payload = { target: row, newText: text, workspaceMode: files ? 'rewind' : 'preserve' }
-    const logged = this.command('editUserQuery', payload, base)
-    const newText = skillPrompt(text, this.state.current.commands, references)
-    return { frame: { ...logged, params: { ...logged.params, payload: { ...payload, newText } } }, logged, sends: true }
+    return { frame: this.command('editUserQuery', { target: row, newText: text, workspaceMode: files ? 'rewind' : 'preserve' }, base), sends: true }
   }
 
   rewound(frame: unknown): string | null | 'pending' {
@@ -269,12 +266,11 @@ export class ZCodeAppServer implements ChatDriver {
     return answer === undefined ? 'pending' : answer
   }
 
-  steer(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[]): ChatOutgoing {
+  steer(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
     if (!this.canSteer()) throw new Rejection('chat-no-steer', '没有可以追加消息的回合')
     if (images.length) throw new Rejection('chat-images-unsupported', '向正在执行的回合追加消息时不能带图片')
     const frame = this.command('sendText', { text, requestedDelivery: 'guide' })
-    const prompt = skillPrompt(text, this.state.current.commands, references)
-    return { wire: { ...frame, params: { ...frame.params, payload: { text: prompt, requestedDelivery: 'guide' } } }, logged: frame }
+    return { wire: frame, logged: frame }
   }
 
   setOption(option: ChatOption, value: string): unknown[] {
@@ -717,10 +713,7 @@ export class ZCodeAppServer implements ChatDriver {
       const resumed = ResumedSession.safeParse(frame.result).data
       this.settings = resumed?.settings ?? null
       this.settingsRead = true
-      this.state.set({ commands: inlineCommands((resumed?.slashCommands ?? []).map(command => {
-        const entry = offeredCommand(command.name, command.description, command.inputHint)
-        return command.source === 'skill' ? { ...entry, kind: 'skill' } : entry
-      }), !this.options.lockdown) })
+      this.state.set({ commands: (resumed?.slashCommands ?? []).map((command) => offeredCommand(command.name, command.description, command.inputHint)) })
       if (this.catalogOnly) this.state.set({ models: this.offered() })
       return
     }

@@ -12,8 +12,7 @@ export const ChatReferenceTarget = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), path: z.string(), relative: z.string().nullable() }),
   z.object({ kind: z.literal('conversation'), id: z.string().uuid(), title: z.string() }),
   z.object({ kind: z.literal('agent'), id: z.string().uuid(), name: z.string() }),
-  z.object({ kind: z.literal('squad'), id: z.string().uuid(), name: z.string() }),
-  z.object({ kind: z.literal('skill'), name: z.string().min(1) })
+  z.object({ kind: z.literal('squad'), id: z.string().uuid(), name: z.string() })
 ])
 export type ChatReferenceTarget = z.infer<typeof ChatReferenceTarget>
 
@@ -34,20 +33,9 @@ export function validChatReferences(text: string, references: readonly ChatRefer
   let end = 0
   return [...references].sort((a, b) => a.start - b.start).filter((reference) => {
     if (reference.start < end || reference.end > text.length || reference.start >= reference.end) return false
-    if (reference.target.kind === 'skill') {
-      const word = text.slice(reference.start, reference.end)
-      if (!['/', '$'].includes(word[0] ?? '') || word.slice(1) !== reference.target.name
-        || (reference.start > 0 && !/\s/.test(text[reference.start - 1]!))
-        || (reference.end < text.length && !/\s/.test(text[reference.end]!))) return false
-    }
     end = reference.end
     return true
   })
-}
-
-// Older cores reject unknown reference kinds at the RPC boundary.
-export function compatibleChatReferences(references: readonly ChatReference[], features: readonly string[]): ChatReference[] {
-  return features.includes('inline-skill-references') ? [...references] : references.filter(ref => ref.target.kind !== 'skill')
 }
 
 // The unchanged edges of a plain-text edit keep their references.
@@ -60,8 +48,8 @@ export function shiftChatReferences(before: string, after: string, references: r
   while (start + suffix < max && before[before.length - suffix - 1] === after[after.length - suffix - 1]) suffix++
   const end = before.length - suffix
   const delta = after.length - before.length
-  return validChatReferences(after, references.flatMap((reference) => reference.end <= start ? [reference]
-    : reference.start >= end ? [{ ...reference, start: reference.start + delta, end: reference.end + delta }] : []))
+  return references.flatMap((reference) => reference.end <= start ? [reference]
+    : reference.start >= end ? [{ ...reference, start: reference.start + delta, end: reference.end + delta }] : [])
 }
 
 // Quotes and handoff notes wrap the user's text; only references wholly inside a slice survive.

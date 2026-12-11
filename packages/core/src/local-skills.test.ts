@@ -3,7 +3,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { adapterOf } from './agents'
-import { skillsIn } from './skill-manifest'
 import { localSkillFolders } from './local-skills'
 
 describe('localSkillFolders', () => {
@@ -31,15 +30,6 @@ describe('localSkillFolders', () => {
       { name: 'code-review', description: 'Reviews a diff for bugs.', dir: path.join(claude, 'review') },
       { name: 'utf16-skill', description: 'Works on Windows.', dir: path.join(claude, 'utf16') }
     ] }])
-  })
-
-  it('limits agent startup reads without truncating the local skills catalog', async () => {
-    const dir = path.join(root, 'skills')
-    const prefix = '---\nname: actual-name\n---'
-    skill(dir, 'notes', prefix + 'not-a-fence\ndescription: From the rest of the header\n---\nBody')
-    expect(await skillsIn(dir, { headerBytes: prefix.length })).toMatchObject([{ name: 'notes', description: '' }])
-    const [folder] = await localSkillFolders(agent => agent === 'claude' ? [dir] : [])
-    expect(folder?.skills).toEqual([{ dir: path.join(dir, 'notes'), name: 'actual-name', description: 'From the rest of the header' }])
   })
 
   it('names a folder once, with every agent that loads it, however it is linked', async () => {

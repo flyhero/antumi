@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, type TextInputProps } from 'react-native'
 import type { AgentKind, ChatCommand, ChatPermissionMode, RpcResult } from '@antumi/protocol'
-import { agentPicks, commandPicks, expandSaved, filePicks, placeSuggestion, rankPicks, savedCommands, squadPicks, suggestionLabel, triggerAt,
-  type SavedCommand, type SkillSelection, type Suggestion } from '../../../harmony/entry/src/main/ets/model/mentions'
+import { agentPicks, commandPicks, expandSaved, filePicks, placeSuggestion, rankPicks, savedCommands, squadPicks, triggerAt,
+  type SavedCommand, type Suggestion } from '../../../harmony/entry/src/main/ets/model/mentions'
 import { t } from '../i18n'
 import { composerLookup, useSession } from '../session'
 import { radius, space, type, useTheme } from '../theme'
@@ -27,7 +27,7 @@ export function useSavedCommands(projects: string[]) {
   return useMemo(() => result && result.welcome === welcome ? savedCommands(result.rows, projects) : NO_SAVED, [result, welcome, projects])
 }
 
-type Props = Omit<TextInputProps, 'onChangeText'> & {
+type Props = TextInputProps & {
   id?: string
   agent: AgentKind | null
   projects: string[]
@@ -36,11 +36,10 @@ type Props = Omit<TextInputProps, 'onChangeText'> & {
   commands?: ChatCommand[]
   saved: SavedCommand[]
   value: string
-  selectedSkills: string[]
-  onChangeText: (text: string, picked?: SkillSelection) => void
+  onChangeText: (text: string) => void
 }
 
-export function ComposerInput({ id, agent, projects, provider, mode, commands = NO_COMMANDS, saved, value, selectedSkills, onChangeText, ...props }: Props) {
+export function ComposerInput({ id, agent, projects, provider, mode, commands = NO_COMMANDS, saved, value, onChangeText, ...props }: Props) {
   const theme = useTheme()
   const input = useRef<React.ComponentRef<typeof TextInput>>(null)
   const welcome = useSession((s) => s.welcome)
@@ -82,8 +81,7 @@ export function ComposerInput({ id, agent, projects, provider, mode, commands = 
   if (enabled && agent && trigger) {
     if (kind === 'command') {
       const offered = id ? commands : rows?.commands ?? NO_COMMANDS
-      picks = commandPicks(trigger, offered.map((row) => ({ ...row, skill: row.kind === 'skill' })), saved,
-        selectedSkills, welcome.features.includes('inline-skill-references'))
+      picks = commandPicks(trigger, offered.map((row) => ({ ...row, skill: row.kind === 'skill' })), saved)
     } else if (rows) {
       const targets = agentPicks(rows.agents ?? null).concat(squadPicks(rows.squads ?? null))
       picks = rankPicks(targets, trigger.query).concat(filePicks(rows.files ?? null, agent, projects[0] ?? ''))
@@ -93,14 +91,14 @@ export function ComposerInput({ id, agent, projects, provider, mode, commands = 
   const choose = (pick: Suggestion) => {
     if (!trigger) return
     const placed = placeSuggestion(value, trigger, pick)
-    onChangeText(placed.text, placed.skill)
+    onChangeText(placed.text)
     setCaret(placed.caret)
     requestAnimationFrame(() => input.current?.setSelection(placed.caret, placed.caret))
   }
   return <>
     {trigger && picks.length > 0 ? <ScrollView keyboardShouldPersistTaps="always" nestedScrollEnabled style={[styles.menu, { backgroundColor: theme.raised }]}>
       {picks.slice(0, 30).map((pick) => <Pressable key={JSON.stringify([pick.kind, pick.name, pick.text, pick.detail])} accessibilityRole="button" style={styles.row} onPress={() => choose(pick)}>
-        <Text style={[type.secondary, { color: theme.text }]} numberOfLines={1}>{suggestionLabel(pick)}{pick.kind === 'skill' ? ` · ${t('composerSkill')}` : ''}</Text>
+        <Text style={[type.secondary, { color: theme.text }]} numberOfLines={1}>{pick.kind === 'skill' ? pick.text : kind === 'command' ? `/${pick.name}` : pick.name}{pick.kind === 'skill' ? ` · ${t('composerSkill')}` : ''}</Text>
         {pick.detail ? <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>{pick.detail}</Text> : null}
       </Pressable>)}
     </ScrollView> : null}

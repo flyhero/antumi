@@ -1,10 +1,9 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { agentDescriptor, agentSupportsReadOnly, subagentBrief, type ChatItem } from '@antumi/protocol'
-import { skillCommandKey } from '../../agent-commands'
 import type { AgentLaunch } from '../agent-adapter'
 import { antigravityAccounts } from './antigravity-account'
 import type { ChatRecord, ChatStageOptions } from '../../chat-driver'
@@ -13,7 +12,6 @@ import type { AcpDialect } from '../acp/acp-dialect'
 import { parseChatRecord } from '../../chat-log'
 import { antigravityDialect, antigravityAgyCliDialect, dialectForBackend, normalizeAntigravityPath } from './antigravity-dialect'
 import { antigravity } from './antigravity-adapter'
-import { antigravityInlineSkillFiles } from './antigravity-skills'
 import * as antigravityRuntime from './antigravity-runtime'
 import * as chatCatalog from '../../chat-catalog'
 import { DatabaseSync } from 'node:sqlite'
@@ -59,50 +57,6 @@ function start(options: Partial<ChatStageOptions> = {}, dialect: AcpDialect = an
   sent.push(...due())
   return { driver, apply, receive, due, sent, records }
 }
-
-describe('Antigravity inline skills', () => {
-  it('resolves a project skill with its advertised name ahead of a global skill', async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'agy-inline-'))
-    const cwd = path.join(root, 'project')
-    const accountHome = path.join(root, 'home')
-    const projectSkill = path.join(cwd, '.agents', 'skills', 'local-folder')
-    const globalSkill = path.join(accountHome, 'config', 'skills', 'inspect')
-    try {
-      for (const dir of [projectSkill, globalSkill]) {
-        await mkdir(dir, { recursive: true })
-        await writeFile(path.join(dir, 'SKILL.md'), '---\nname: inspect\ndescription: Review the changes.\n---\n')
-      }
-      const files = await antigravityInlineSkillFiles({
-        sessionsRoot: root, conversationId: 'conversation', accountHome, cwd, extraDirs: [], backend: 'agy-cli'
-      })
-      expect(await realpath(files.get(skillCommandKey('inspect', 'Review the changes.'))!)).toBe(await realpath(path.join(projectSkill, 'SKILL.md')))
-    } finally { await rm(root, { recursive: true, force: true }) }
-  })
-
-  it('offers only reported skills backed by files and attaches the selected file on the wire', () => {
-    const file = '/project/.agents/skills/inspect/SKILL.md'
-    const skillFiles = new Map([[skillCommandKey('inspect', 'Review code'), file], [skillCommandKey('disabled', ''), '/unused']])
-    const { driver, receive } = start({ skillFiles }, antigravityAgyCliDialect)
-    const catalog = { method: 'session/update', params: { sessionId: opened.sessionId, update: {
-      sessionUpdate: 'available_commands_update', availableCommands: [
-        { name: 'inspect', description: 'Built-in command' }, { name: 'inspect', description: 'Review code' }, { name: 'compact', description: 'Compact context' }
-      ]
-    } } }
-    receive(catalog)
-    expect(items(driver, 'state').at(-1)?.commands).toMatchObject([{ name: 'inspect', kind: 'command' }, { name: 'inspect', kind: 'skill', inline: true }, { name: 'compact', kind: 'command' }])
-    const text = '帮我使用 /inspect 请检查'
-    const at = text.indexOf('/inspect')
-    const selection = [{ start: at, end: at + '/inspect'.length, target: { kind: 'skill' as const, name: 'inspect' } }]
-    const result = driver.send(text, [], selection)
-    expect(result.wire).toMatchObject({ params: { prompt: [{ text: expect.stringContaining(file) }] } })
-    expect(result.logged).toMatchObject({ params: { prompt: [{ text }] } })
-    expect(JSON.stringify(driver.send('帮我使用 $inspect 请检查', [], selection).wire)).toContain(file)
-    expect(driver.logged(catalog)).toEqual(catalog)
-    expect(JSON.stringify(driver.send('帮我使用/inspect 请检查').wire)).not.toContain(file)
-    expect(JSON.stringify(driver.send('请阅读 /inspect', [], [{ start: 4, end: 12, target: { kind: 'file', path: '/inspect', relative: null } }]).wire)).not.toContain(file)
-    expect(JSON.stringify(driver.send('<!-- quote 1 -->\n> /inspect 是什么？\n\n\n请回答').wire)).not.toContain(file)
-  })
-})
 
 describe('Antigravity captured activity frames', () => {
   const options = [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }]

@@ -15,7 +15,6 @@ import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
 import { isLiteralSlashPrompt, NO_FILES_TO_REWIND, WHOLE_SESSION_FORK, type ChatAnswer, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog, probeChatCommands } from './chat-catalog'
-import { selectedSkills } from './agent-commands'
 import { ChatHost, type ChatStage } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { ChatStartReports, type ChatStartSnapshot } from './chat-start-report'
@@ -151,8 +150,7 @@ type GitPreparation = <T>(dirs: readonly string[], run: () => Promise<T>, option
 // neither null means a session the agent can fork, else the fork starts afresh.
 // latest: the point is the last the agent's session holds, so the session forked whole is the same.
 // routeKey: the route that session was opened on (ProviderRoute.key), null on the agent's own account.
-type SkillEdit = { text: string; imageIds: readonly string[]; references: ChatReference[]; kept: () => ConversationMessage[] }
-type ForkPoint = { providerSessionId: string | null; at: string | null; latest: boolean; routeKey: string | null; account: string | null; isolatedHistory: boolean; newConversation?: boolean; skillEdit?: SkillEdit }
+type ForkPoint = { providerSessionId: string | null; at: string | null; latest: boolean; routeKey: string | null; account: string | null; isolatedHistory: boolean; newConversation?: boolean }
 // Where a chat is cut for a fork (cutPoint): the stages through the cut one, what of it is kept,
 // and the agent whose session the fork goes on from.
 type ForkCut = { stages: ConversationStage[]; index: number; cutStage: ConversationStage; kept: ChatItem[]; fork: ForkPoint; agent: AgentKind }
@@ -1901,19 +1899,14 @@ export class ConversationService {
       if (!sent) await this.send(id, text, imageIds, false, false, undefined, references, true)
       return { files: null }
     }
-    // Claude identifies skills after its first prompt. Check the restarted CLI's own catalog
-    // before an edit rewinds files, and retain the original history until the new send succeeds.
-    const skillEdit = references && adapterOf(agent).skillsAfterFirstPrompt && selectedSkills(text, references).length
-      ? { text, imageIds, references, kept: () => this.forkMessages(point.conversation, point) } : undefined
-    if (!skillEdit) takeBack()
-    await this.start(id, agent, '', false, { fork: { ...fork, skillEdit }, byUser: true })
+    takeBack()
+    await this.start(id, agent, '', false, { fork, byUser: true })
     let files: FileRewind | null = null
     if (restoreFiles && checkpoint) {
       files = await this.restoreFiles(id, checkpoint).catch((error: unknown) => ({ canRewind: false, files: [], insertions: 0, deletions: 0, error: error instanceof Error ? error.message : String(error) }))
       this.chats.note(id, files.error || !files.canRewind ? 'warning' : 'info', files.error || !files.canRewind ? `文件没能撤回：${files.error ?? '没有这条消息时的检查点'}` : files.files.length ? `已撤回 ${files.files.length} 个文件的改动` : '之后没有改过文件，没有可撤回的')
     }
     await this.send(id, text, imageIds, false, false, undefined, references, true)
-    if (skillEdit) takeBack()
     return { files }
   }
 
@@ -2219,7 +2212,7 @@ export class ConversationService {
     const providerSessionId = native ? fork.providerSessionId : session.preassignedId ? randomUUID() : null
     // Without a session to fork, the copied chat reaches the agent the way a handoff does.
     let handoffPath: string | null = null
-    const messages = native ? [] : fork.skillEdit?.kept() ?? this.store.messages(current.id)
+    const messages = native ? [] : this.store.messages(current.id)
     if (messages.length > 0) {
       const directory = path.join(this.sessionsRoot, current.id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -2228,7 +2221,7 @@ export class ConversationService {
     }
     const stage = this.store.startStage(current.id, agent, providerSessionId, this.store.maxSequence(current.id), randomUUID(), false, route, account?.id ?? null, backend, null, isolatedHistory)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
-    return this.startChat(current, stage, native, handoffPath === null ? null : { path: handoffPath, note: '' }, [], whole ? WHOLE_SESSION_FORK : native ? fork.at : null, provider, account, undefined, undefined, fork.skillEdit)
+    return this.startChat(current, stage, native, handoffPath === null ? null : { path: handoffPath, note: '' }, [], whole ? WHOLE_SESSION_FORK : native ? fork.at : null, provider, account)
   }
 
   // Runs the stage's agent over stdio, driven by the chat host, and waits until it can take a message.
@@ -2245,8 +2238,7 @@ export class ConversationService {
     // The agent account it runs on otherwise; the stage's account says which.
     account?: AccountLaunch | null,
     beforeStart?: () => void,
-    recoveryFailure?: Rejection,
-    skillEdit?: SkillEdit
+    recoveryFailure?: Rejection
   ): Promise<Conversation> {
     const { id } = current
     const { agent } = stage
@@ -2429,7 +2421,6 @@ export class ConversationService {
       if (pending) pending.opening = opening
       try {
         await this.chats.open(opened, sessionId, 0, true)
-        if (skillEdit) this.chats.checkSkillEdit(id, skillEdit.text, await this.chatImages(skillEdit.imageIds), skillEdit.references)
         checkingReady = true
         await launch?.ready(agentStage, opening.abort.signal)
         checkingReady = false
@@ -2471,7 +2462,7 @@ export class ConversationService {
     }
     if (retry) {
       const replacement = this.store.startStage(id, agent, stage.providerSessionId, stage.receivedSequence, randomUUID(), stage.planOnly, stage.route, stage.account, stage.backend, stage.workspacePath, stage.isolatedHistory)
-      return this.startChat(current, replacement, resume, handoff, readable, forkAt, provider, account, beforeStart, retry, skillEdit)
+      return this.startChat(current, replacement, resume, handoff, readable, forkAt, provider, account, beforeStart, retry)
     }
     // Only move queued messages after startup can no longer delete the new stage on rollback.
     const previous = this.store.stages(id).filter((candidate) => candidate.id !== stage.id).at(-1)
@@ -2666,15 +2657,6 @@ export class ConversationService {
     return Boolean(isLocked(conversation) || conversation.profile || conversation.squadRunId || this.squadLeader?.(conversation))
   }
 
-  private previousSkills(conversation: Conversation, stage: ConversationStage): ChatCommand[] {
-    const stages = this.store.stages(conversation.id)
-    const previous = stages[stages.findIndex(candidate => candidate.id === stage.id) - 1]
-    if (!previous || previous.agent !== stage.agent || previous.account !== stage.account || previous.route?.key !== stage.route?.key
-      || previous.backend !== stage.backend || previous.workspacePath !== stage.workspacePath) return []
-    const state = this.chats.items(this.chatStage(conversation, previous)).findLast(item => item.kind === 'state')
-    return state?.commands.filter(command => command.kind === 'skill' && command.inline) ?? []
-  }
-
   private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, knowledgeBase?: KnowledgeBase, userMcp: readonly AgentMcpServer[] = []): ChatStage {
     const chosen = this.store.chatOptions(conversation.id)
     // Locked down for an asker: the channel it answers, whose tools and prompt it runs with.
@@ -2716,7 +2698,6 @@ export class ConversationService {
       ...(accountHome ? { accountHome } : {}),
       ...(stage.route ? { route: { providerId: stage.route.providerId, baseUrl: stage.route.baseUrl } } : {}),
       options: {
-        ...(adapter.skillsAfterFirstPrompt && !locked ? { previousSkills: () => this.previousSkills(conversation, stage) } : {}),
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(locked ? { lockdown: true } : {}),
         ...(this.withoutNativeMemory(conversation) ? { nativeMemory: 'off' as const } : {}),

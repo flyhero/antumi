@@ -280,9 +280,10 @@ function Composer({ conversation, state, canInsert, onOptions, tucked }: { conve
   const theme = useTheme()
   const insets = useSafeAreaInsets()
   const keyboardOpen = useKeyboardCovers()
-  const { text, images, files = [], references = [] } = useSession((s) => s.drafts[conversation.id]) ?? EMPTY_DRAFT
+  const { text, images, files = [] } = useSession((s) => s.drafts[conversation.id]) ?? EMPTY_DRAFT
   const supportsFiles = useSession((s) => Boolean(s.welcome?.features.includes('mobile-file-attachments') && s.welcome.features.includes('chat-references')))
   const saved = useSavedCommands(conversation.projectPaths)
+  const setText = (next: string) => setDraftText(conversation.id, next)
   const [focused, setFocused] = useState(false)
   const picker = useAttachmentPicker({
     images: {
@@ -335,8 +336,7 @@ function Composer({ conversation, state, canInsert, onOptions, tucked }: { conve
   const submit = (steer = false) => {
     if (picker.busy() || !canSend || (steer && !canInsert)) return
     confirmTap()
-    const expanded = expandSaved(text, saved, references.filter(ref => ref.target.kind === 'skill').map(ref => ref.start))
-    submitDraft(conversation.id, expanded ?? undefined, steer)
+    submitDraft(conversation.id, expandSaved(text, saved) ?? undefined, steer)
   }
   const plus = (
     <Pressable key="plus" accessibilityRole="button" accessibilityLabel={t(supportsFiles ? 'addAttachment' : 'addImage')} disabled={uploading} hitSlop={4}
@@ -378,8 +378,7 @@ function Composer({ conversation, state, canInsert, onOptions, tucked }: { conve
           placeholder={running ? t('queuePlaceholder') : t('replyPlaceholder')}
           placeholderTextColor={theme.text3}
           value={text}
-          selectedSkills={references.flatMap(ref => ref.target.kind === 'skill' ? [ref.target.name] : [])}
-          onChangeText={(next, picked) => setDraftText(conversation.id, next, picked)}
+          onChangeText={setText}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           multiline

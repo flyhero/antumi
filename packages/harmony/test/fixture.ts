@@ -117,8 +117,7 @@ export async function startComputer(implemented: Partial<RpcHandlers>, harmonyPu
   let mobile: MobileService
   let port = 0
   const all: Partial<RpcHandlers> = {
-    'system.hello': ({ client, reads }, connection) => {
-      connection.reads = new Set(reads ?? [])
+    'system.hello': ({ client }, connection) => {
       if (client?.kind === 'mobile') mobile.authorize(connection, client.deviceId)
       return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: [...(harmonyPush ? ['mobile', 'mobile-push', 'mobile-push-harmony'] : ['mobile']), ...features] }
     },

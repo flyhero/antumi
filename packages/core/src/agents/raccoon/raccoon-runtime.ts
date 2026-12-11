@@ -10,20 +10,45 @@ import { raccoonSignedIn } from './raccoon-home'
 
 const execute = promisify(execFile)
 
-// The desktop app's uninstall entry (its installer's product code), which names where it was installed.
-const WINDOWS_UNINSTALL = String.raw`Software\Microsoft\Windows\CurrentVersion\Uninstall\{90a89ad7-4216-5774-8cbd-d2255d0e6f3b}`
+// The desktop app's uninstall entry, by its installer's product code: some installers write the
+// key with the GUID's braces and some without, so both spellings are looked for.
+const WINDOWS_UNINSTALL = String.raw`Software\Microsoft\Windows\CurrentVersion\Uninstall`
+const PRODUCT_CODES = ['{90a89ad7-4216-5774-8cbd-d2255d0e6f3b}', '90a89ad7-4216-5774-8cbd-d2255d0e6f3b'] as const
 
 type Run = (file: string, args: string[]) => Promise<string>
 const run: Run = async (file, args) => (await execute(file, args, { timeout: 5_000, windowsHide: true })).stdout
 
 // Where the app was installed on Windows, per its uninstall entry for this user or the machine.
+// A custom install may leave InstallLocation empty; its UninstallString and DisplayIcon both
+// name a file inside the install, so the folder comes from whichever one it does name.
 export async function windowsInstallLocations(read: Run = run): Promise<string[]> {
-  const keys = [`HKCU\\${WINDOWS_UNINSTALL}`, `HKLM\\${WINDOWS_UNINSTALL}`, `HKLM\\${WINDOWS_UNINSTALL.replace('Software\\', 'Software\\WOW6432Node\\')}`]
-  const found = await Promise.all(keys.map((key) => read('reg', ['query', key, '/v', 'InstallLocation']).then(
-    (printed) => /InstallLocation\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(printed)?.[1]?.trim() ?? null,
-    () => null
-  )))
-  return found.filter((dir): dir is string => Boolean(dir))
+  const hives = [`HKCU\\${WINDOWS_UNINSTALL}`, `HKLM\\${WINDOWS_UNINSTALL}`, `HKLM\\${WINDOWS_UNINSTALL.replace('Software\\', 'Software\\WOW6432Node\\')}`]
+  const keys = hives.flatMap((hive) => PRODUCT_CODES.map((code) => `${hive}\\${code}`))
+  const printed = await Promise.all(keys.map((key) => read('reg', ['query', key]).then((out) => out, () => null)))
+  const locations: string[] = []
+  for (const out of printed) {
+    if (!out) continue
+    const value = (name: string) => new RegExp(`\\s${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.+)`).exec(out)?.[1]?.trim() ?? null
+    const location = value('InstallLocation')
+    if (location) {
+      locations.push(location)
+      continue
+    }
+    for (const name of ['UninstallString', 'DisplayIcon']) {
+      const named = commandPath(value(name))
+      const dir = named ? path.win32.dirname(named) : null
+      if (dir) locations.push(dir)
+    }
+  }
+  return [...new Set(locations)]
+}
+
+// The file an uninstall entry's command names, without its quotes or trailing arguments.
+function commandPath(printed: string | null): string | null {
+  if (!printed) return null
+  const quoted = /^"([^"]+)"/.exec(printed)
+  const file = quoted?.[1] ?? printed.split(/\s+/)[0] ?? null
+  return file ? file.replace(/,\d+$/, '') : null
 }
 
 // The box-agent-acp the desktop app runs, where it may be: the app is never on PATH, and Linux has

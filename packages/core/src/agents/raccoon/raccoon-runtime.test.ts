@@ -17,8 +17,22 @@ describe('finding box-agent-acp', () => {
       throw new Error('ERROR: The system was unable to find the specified registry key or value.')
     })
     expect(locations).toEqual(['D:\\Apps\\raccoonoffice-desktop'])
-    expect(asked[0]).toEqual(['reg', 'query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{90a89ad7-4216-5774-8cbd-d2255d0e6f3b}', '/v', 'InstallLocation'])
-    expect(asked[2]![2]).toContain('Software\\WOW6432Node\\Microsoft')
+    expect(asked[0]).toEqual(['reg', 'query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{90a89ad7-4216-5774-8cbd-d2255d0e6f3b}'])
+    expect(asked.some((each) => each[2]!.includes('Software\\WOW6432Node\\Microsoft'))).toBe(true)
+    expect(asked.some((each) => each[2]!.endsWith('Uninstall\\90a89ad7-4216-5774-8cbd-d2255d0e6f3b'))).toBe(true)
+  })
+
+  it('finds a custom install whose entry has no braces and no InstallLocation', async () => {
+    const locations = await windowsInstallLocations(async (_file, args) => {
+      if (args[1]!.includes('{90a89ad7')) throw new Error('ERROR: The system was unable to find the specified registry key or value.')
+      return [
+        'HKEY_LOCAL_MACHINE\\Software\\...\\Uninstall\\90a89ad7-4216-5774-8cbd-d2255d0e6f3b',
+        '    DisplayName    REG_SZ    商汤小浣熊',
+        '    UninstallString    REG_SZ    "D:\\Apps\\raccoonoffice-desktop\\@raccoonoffice-desktop\\Uninstall 商汤小浣熊.exe" /allusers',
+        '    DisplayIcon    REG_SZ    D:\\Apps\\raccoonoffice-desktop\\@raccoonoffice-desktop\\uninstallerIcon.ico'
+      ].join('\r\n')
+    })
+    expect(locations).toEqual(['D:\\Apps\\raccoonoffice-desktop\\@raccoonoffice-desktop'])
   })
 
   it('looks in the app\'s runtime on macOS and Windows, never in an author\'s folders', async () => {

@@ -5,7 +5,7 @@ import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { backendToStart, coreGone, daemonPresence, daemonToStart, retireOldDaemon, runningCore, stopBackendForInstall } from './backend-lifecycle'
+import { backendToStart, coreGone, daemonPresence, daemonToStart, installBlockers, retireOldDaemon, runningCore, stopBackendForInstall } from './backend-lifecycle'
 import { writeCoreEndpoint } from './core-endpoint'
 import { antumiPaths } from './paths'
 
@@ -49,6 +49,7 @@ type FakeDaemon = {
   live?: number
   blockers?: { sessionId: string; agent?: 'claude' }[]
   knowsRetire?: boolean
+  sessions?: { sessionId: string; exited: boolean; exitCode: number | null; agent?: 'claude' }[]
   onKill?: (id: string, force: boolean) => void
   onRetire?: () => void
 }
@@ -73,6 +74,7 @@ async function fakeDaemon(fake: FakeDaemon): Promise<{ asked: string[] }> {
         socket.write(`${JSON.stringify({ event: 'exit', sessionId: 'other', exitCode: 0 })}\n`)
         const reply = (body: object) => socket.write(`${JSON.stringify({ id, ...body })}\n`)
         if (method === 'info') reply({ result: { version: fake.version, ...(fake.pid === undefined ? {} : { pid: fake.pid }) } })
+        else if (method === 'list' && fake.sessions) reply({ result: { sessions: fake.sessions } })
         else if (method === 'kill' || method === 'requestSessionExit') {
           fake.onKill?.(params.sessionId, params.force === true)
           reply({ result: { ok: true } })
@@ -426,4 +428,25 @@ describe('stopping confirmed sessions for an update', () => {
     fake.live = 0
     expect(await stopBackendForInstall(APP, home, ['stuck'])).toEqual({ stopped: true })
   }, 15_000)
+
+  describe('installBlockers', () => {
+    it('is empty when no daemon runs', async () => {
+      expect(await installBlockers(home)).toEqual([])
+    })
+
+    it('names the sessions still running without asking the daemon to leave', async () => {
+      const daemon = await fakeDaemon({ version: APP, sessions: [
+        { sessionId: 'chat', exited: false, exitCode: null, agent: 'claude' },
+        { sessionId: 'shell', exited: false, exitCode: null },
+        { sessionId: 'done', exited: true, exitCode: 0 }
+      ] })
+      expect(await installBlockers(home)).toEqual([{ sessionId: 'chat', agent: 'claude' }, { sessionId: 'shell' }])
+      expect(daemon.asked).toEqual(['list'])
+    })
+
+    it('is null when the daemon does not answer the list', async () => {
+      await fakeDaemon({ version: APP })
+      expect(await installBlockers(home)).toBeNull()
+    })
+  })
 })

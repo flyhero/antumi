@@ -722,7 +722,7 @@ export async function installAgentCli(agent: AgentKind): Promise<Terminal | null
   return terminal
 }
 
-// Before an update on Windows, which needs every agent process gone: the idle ones go now, as they
+// Before an update on Windows or macOS, which needs every agent process gone: the idle ones go now, as they
 // would after their idle wait. A core without it leaves them, and the install names them.
 export async function releaseIdleChats(): Promise<void> {
   if (!useCore.getState().rpc?.features.includes('release-idle-chats')) return

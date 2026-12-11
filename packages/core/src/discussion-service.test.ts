@@ -123,14 +123,14 @@ describe('DiscussionService', () => {
   const textFile = async (name: string, content: string) => ({ id: await attachments.putDiscussionText(Buffer.from(content)), name })
   const kinds = (posts: DiscussionPost[]) => posts.map((post) => `${post.round}:${post.kind}:${post.state}`)
 
-  async function addProvider(smallModelImages?: boolean): Promise<string> {
+  async function addProvider(smallModelImages?: boolean, agents: ModelProviderInput['agents'] = ['claude']): Promise<string> {
     const credentials = new CredentialStore(path.join(root, 'credentials.json'))
     await credentials.load()
     const providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
     await providers.load()
     conversations.setModelProviders(providers)
     const input: ModelProviderInput = {
-      id: null, name: 'Gateway', preset: 'custom', agents: ['claude'], apiKey: 'sk-test',
+      id: null, name: 'Gateway', preset: 'custom', agents, apiKey: 'sk-test',
       anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'auth_token', env: {} }, openai: null,
       models: [
         { id: 'gw-big', label: 'GW Big', contextWindow: null, maxOutput: null, efforts: [] },
@@ -475,6 +475,19 @@ describe('DiscussionService', () => {
     expect(dee.permissionMode).toBe('plan')
     expect(conversations.get(dee.conversationId).chatOptions?.permissionMode).toBe('plan')
     expect(conversations.allowsBypass(dee.conversationId)).toBe(false)
+  })
+
+  it('uses DSH automatic mode for a new or imported group member requesting bypass', async () => {
+    const provider = await addProvider(undefined, ['dsh'])
+    const discussion = await discussions.create(fields())
+    await until(() => state(discussion.id) === 'done')
+    for (const [name, permissionMode] of [['Default', undefined], ['Imported', 'bypass']] as const) {
+      const joined = await discussions.addMember(discussion.id, { agent: 'dsh', name, modelProvider: provider, permissionMode })
+      const member = by(joined, name)
+      expect(member.permissionMode).toBe('acceptEdits')
+      expect(conversations.get(member.conversationId).chatOptions?.permissionMode).toBe('acceptEdits')
+      expect(conversations.allowsBypass(member.conversationId)).toBe(false)
+    }
   })
 
   it('refuses a mode the member\'s agent does not offer, making nothing', async () => {

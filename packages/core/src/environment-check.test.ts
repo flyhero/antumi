@@ -6,6 +6,7 @@ import { EnvironmentService, findOnPath, parseVersion } from './environment-chec
 import { codebuddy } from './agents/codebuddy/codebuddy-adapter'
 import { codebuddyAuthDir } from './agents/codebuddy/codebuddy-account'
 import { zcode } from './agents/zcode/zcode-adapter'
+import { antigravity } from './agents/antigravity/antigravity-adapter'
 import { AgentAccountStore } from './agent-accounts'
 import type { CredentialRecord } from './credential-store'
 import { writeTestNodeCommand } from './test-node-command'
@@ -37,10 +38,21 @@ describe('environment check', () => {
     vi.stubEnv('KIRO_CLI_BIN', '')
     // ZCode's adapter also scans /Applications, outside the supplied applicationDirs.
     vi.spyOn(zcode, 'detect').mockResolvedValue({ status: 'missing', version: null, path: null, signedIn: null })
+    // Antigravity also probes fixed Homebrew paths outside the fixture's PATH and home.
+    vi.spyOn(antigravity, 'detect').mockResolvedValue({ status: 'missing', version: null, path: null, signedIn: null })
   })
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) })
   // These agents offer installation even when no companion app is present.
   const others = (installations: readonly { agent: string }[] = []) => installations.filter((each) => each.agent !== 'antigravity' && each.agent !== 'kimi' && each.agent !== 'gemini' && each.agent !== 'codebuddy' && each.agent !== 'codearts' && each.agent !== 'trae' && each.agent !== 'omp' && each.agent !== 'workbuddy' && each.agent !== 'mcode' && each.agent !== 'qoder' && each.agent !== 'qodercn' && each.agent !== 'kiro')
+
+  it('keeps runtime details returned by the Antigravity detector', async () => {
+    const runtime = { active: 'managed-acp' as const, available: ['agy-cli' as const] }
+    vi.spyOn(antigravity, 'detect').mockResolvedValue({ status: 'missing', version: null, path: null, signedIn: null, runtime })
+    const service = new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [root], signedIn: {} })
+    expect((await service.check()).checks.find((check) => check.tool === 'antigravity')).toEqual({
+      tool: 'antigravity', status: 'missing', version: null, path: null, signedIn: null, runtime
+    })
+  })
 
   it('reads the first dotted triple as the version', () => {
     expect(parseVersion('git version 2.39.3 (Apple Git-145)')).toBe('2.39.3')

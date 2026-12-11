@@ -107,6 +107,8 @@ export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility,
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
   'chat-catalog-empty': t('labels.chatCatalogEmpty'),
+  'dsh-catalog-empty': t('labels.dshCatalogEmpty'),
+  'dsh-catalog-no-api-key': t('labels.dshCatalogNoApiKey'),
   'dsh-cli-missing': t('Readiness.missing'),
   'dsh-standalone-cli-required': t('environmentText.standaloneCliRequired'),
   'dsh-version-probe-failed': t('Readiness.probe-failed'),

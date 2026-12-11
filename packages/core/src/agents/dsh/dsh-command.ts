@@ -31,11 +31,13 @@ export function dshProvider(provider: ProviderLaunch): Record<string, unknown> {
 export function dshRuntimeConfig(launch: AgentLaunch): DshRuntimeConfig {
   const lock = launch.planOnly ? 'plan' : launch.readOnly ? 'readOnly' : null
   const wanted = DshMode.safeParse(launch.preferred?.permissionMode)
-  const mode = lock ?? (wanted.success && (wanted.data !== 'bypass' || launch.allowBypass) ? wanted.data : 'ask')
+  const noEdit = [...(launch.planOnly?.dirs ?? launch.readOnly?.dirs ?? []), ...(launch.references ?? []), ...(launch.knowledgeBase && !launch.knowledgeBase.write ? [launch.knowledgeBase.path] : [])]
+  const allowBypass = Boolean(launch.allowBypass) && !lock && !noEdit.length
+  const preferred = wanted.data === 'bypass' && !allowBypass ? (launch.allowBypass ? 'acceptEdits' : 'ask') : wanted.data
   return {
-    mode, lock, allowBypass: Boolean(launch.allowBypass) && !lock,
+    mode: lock ?? preferred ?? 'ask', lock, allowBypass,
     workDirs: [...launch.extraProjects, ...(launch.knowledgeBase?.write ? [launch.knowledgeBase.path] : [])],
-    noEdit: [...(launch.planOnly?.dirs ?? launch.readOnly?.dirs ?? []), ...(launch.references ?? []), ...(launch.knowledgeBase && !launch.knowledgeBase.write ? [launch.knowledgeBase.path] : [])],
+    noEdit,
     readTools: antumiReadTools(launch.todos !== false).map((tool) => `mcp__antumi__${tool}`),
     skills: launch.skills ? [path.join(launch.skills.dir, '.agents', 'skills')] : [],
     ...(launch.provider ? { initialModel: { provider: providerName(launch.provider), model: launch.provider.defaultModel } } : {})

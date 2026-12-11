@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { askConfirm } from '../confirm-dialog'
 import type { UpdateState } from '../../../shared/app-update'
 import { t } from '../i18n'
-import { checkForUpdate, installUpdate, setUpdateAutomatic, setUpdatePrerelease, skipUpdate, useUpdate } from '../update-state'
+import { canStopForInstall, checkForUpdate, installUpdate, setUpdateAutomatic, setUpdatePrerelease, skipUpdate, useUpdate } from '../update-state'
 import { closeTerminal, selectConversation, showTerminal, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { SettingsRow, Toggle } from './SettingsControls'
@@ -31,29 +31,44 @@ export function updateErrorText(error: string): string {
 
 const isMac = () => window.antumi?.platform === 'darwin'
 
+type Blocker = UpdateState['blockers'][number]
+type Named = Pick<ReturnType<typeof useCore.getState>, 'terminals' | 'conversations' | 'tasks'>
+
+// A blocking session as the app shows it: its terminal, task or conversation.
+function describeBlocker({ sessionId, agent }: Blocker, { terminals, conversations, tasks }: Named) {
+  const terminal = terminals.find((each) => each.sessionId === sessionId)
+  const conversation = Object.values(conversations).find((each) => each.sessionId === sessionId)
+  const task = conversation?.taskId ? tasks[conversation.taskId] : null
+  const label = terminal ? t('AppUpdate.blockerTerminal', { title: terminal.title })
+    : task ? t('AppUpdate.blockerTask', { title: task.title })
+    : conversation ? t('AppUpdate.blockerConversation', { title: conversation.title })
+    : [agent ? t('AppUpdate.blockerAgent', { agent: agentLabel(agent) }) : t('AppUpdate.blockerUnknown'), sessionId].join(' · ')
+  return { sessionId, label, terminal, conversation }
+}
+
+// The consent covers only the sessions listed: one that starts meanwhile blocks the install again.
+async function stopAndInstall(blockers: readonly Blocker[]): Promise<void> {
+  const list = blockers.map((blocker) => `• ${describeBlocker(blocker, useCore.getState()).label}`).join('\n')
+  if (await askConfirm({ message: t('AppUpdate.confirmStop', { list }), confirm: t('AppUpdate.stopAndInstall'), danger: true })) {
+    await installUpdate(blockers.map(({ sessionId }) => sessionId))
+  }
+}
+
+// Asks before stopping anything: what would be interrupted is named in the confirmation, and a
+// refusal leaves the list to deal with one by one.
+async function startInstall(): Promise<void> {
+  const blockers = await installUpdate()
+  if (blockers.length > 0 && canStopForInstall()) await stopAndInstall(blockers)
+}
+
 // What kept the update from installing, each named as the app shows it, with what to do about it.
 function InstallBlockers({ blockers }: { blockers: UpdateState['blockers'] }) {
   const terminals = useCore((s) => s.terminals)
   const conversations = useCore((s) => s.conversations)
   const tasks = useCore((s) => s.tasks)
   if (blockers.length === 0) return null
-  const rows = blockers.map(({ sessionId, agent }) => {
-    const terminal = terminals.find((each) => each.sessionId === sessionId)
-    const conversation = Object.values(conversations).find((each) => each.sessionId === sessionId)
-    const task = conversation?.taskId ? tasks[conversation.taskId] : null
-    const label = terminal ? t('AppUpdate.blockerTerminal', { title: terminal.title })
-      : task ? t('AppUpdate.blockerTask', { title: task.title })
-      : conversation ? t('AppUpdate.blockerConversation', { title: conversation.title })
-      : [agent ? t('AppUpdate.blockerAgent', { agent: agentLabel(agent) }) : t('AppUpdate.blockerUnknown'), sessionId].join(' · ')
-    return { sessionId, label, terminal, conversation }
-  })
-  const stopAndInstall = async () => {
-    const list = rows.map(({ label }) => `• ${label}`).join('\n')
-    if (await askConfirm({ message: t('AppUpdate.confirmStop', { list }), confirm: t('AppUpdate.stopAndInstall'), danger: true })) {
-      await window.antumi?.installUpdate?.(rows.map(({ sessionId }) => sessionId))
-    }
-  }
-  return <>
+  const rows = blockers.map((blocker) => describeBlocker(blocker, { terminals, conversations, tasks }))
+  return (
     <ul className="update-blockers">
       {rows.map(({ sessionId, label, terminal, conversation }) => <li key={sessionId}>
         <span className="update-blocker-label">{label}</span>
@@ -63,8 +78,7 @@ function InstallBlockers({ blockers }: { blockers: UpdateState['blockers'] }) {
         </> : conversation && <button type="button" className="button" onClick={() => selectConversation(conversation.id)}>{t('AppUpdate.open')}</button>}
       </li>)}
     </ul>
-    {window.antumi?.platform === 'win32' && <button type="button" className="button danger" onClick={() => void stopAndInstall()}>{t('AppUpdate.stopAndInstall')}</button>}
-  </>
+  )
 }
 
 // What can be done about the newer version: install it in place where main can, else fetch the
@@ -83,22 +97,26 @@ export function UpdateActions({ state, onSkip }: { state: UpdateState; onSkip?: 
   }
   if (state.status === 'installing') return <div className="update-progress" role="status">{t('AppUpdate.installing')}</div>
   const failedInstall = state.status === 'error' && state.canInstall
+  const blocked = state.status === 'error' && state.error === 'agents-running'
   return (
     <>
       {state.status === 'ready' && state.automatic && <p className="update-hint" role="status">{t('AppUpdate.installOnNextLaunch')}</p>}
-      {state.error && state.status === 'error' && <p className="update-error">{t('AppUpdate.failed', { reason: updateErrorText(state.error) })}<SupportActions error={updateErrorText(state.error)} /></p>}
+      {/* Sessions in the way are a question for the user, not a failure to report. */}
+      {blocked ? <p className="update-hint">{t('AppUpdate.sessionsInTheWay')}</p>
+        : state.error && state.status === 'error' && <p className="update-error">{t('AppUpdate.failed', { reason: updateErrorText(state.error) })}<SupportActions error={updateErrorText(state.error)} /></p>}
       {state.status === 'error' && <InstallBlockers blockers={state.blockers} />}
       {!state.canInstall && <p className="update-hint">{isMac() ? t('AppUpdate.manualMac') : t('AppUpdate.manualWindows')}</p>}
       <div className="update-actions">
         {state.canInstall ? (
-          <button type="button" className="button primary" onClick={installUpdate}>{failedInstall ? t('AppUpdate.retry') : state.status === 'ready' ? t('AppUpdate.installDownloaded') : t('AppUpdate.installAndRestart')}</button>
+          <button type="button" className="button primary" onClick={() => void startInstall()}>{failedInstall ? t('AppUpdate.retry') : state.status === 'ready' ? t('AppUpdate.installDownloaded') : t('AppUpdate.installAndRestart')}</button>
         ) : (
           latest.download && <a className="button primary" href={latest.download} target="_blank" rel="noreferrer">{t('AppUpdate.downloadInstaller')}</a>
         )}
         <a className="button" href={latest.page} target="_blank" rel="noreferrer">{t('AppUpdate.releasePage')}</a>
         {onSkip && <button type="button" className="button update-skip" onClick={onSkip}>{t('AppUpdate.skipVersion')}</button>}
       </div>
-      {state.canInstall && <p className="update-hint">{isMac() ? t('AppUpdate.restartNote') : t('AppUpdate.restartNoteWindows')}</p>}
+      {/* Once sessions are named above, the note would say the same again. */}
+      {state.canInstall && !blocked && <p className="update-hint">{isMac() ? t('AppUpdate.restartNote') : t('AppUpdate.restartNoteWindows')}</p>}
     </>
   )
 }

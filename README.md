@@ -361,6 +361,11 @@ ANTUMI_HOME=~/.antumi-demo pnpm dev
 
 Antumi 免费开源。如果它帮到了你，欢迎赞助支持。赞助会用于 Antumi 的持续开发，包括中继服务，以及全端研发与证书。
 
+### 感谢赞助
+
+- **经费支持**　[聚天地之灵气](https://github.com/dashangxue)、[侯明汕](https://aircompressor.work)、云、深山鹧鸪、铭川Milo、小纽扣
+- **中转服务支持**　[urzeye](https://github.com/urzeye)
+
 <table>
   <tr>
     <th>微信赞赏</th>

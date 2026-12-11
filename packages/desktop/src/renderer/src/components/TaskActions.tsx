@@ -24,6 +24,8 @@ import {
   type TaskStatus
 } from '@antumi/protocol'
 import { openChatWhileStarting, perform, selectTask, setInspectorOpen, setSchedulesOpen, showTaskChanges, showView, updateTask, useChatOptionsSupported, useCodingRulesEnabled, useConversationRuleSnapshots, useCore, useSchedulesSupported, useTaskCancelSupported, useTaskLaunchSupported, useTaskRedoInPlace, useTaskRowsSupported, useWireLogShown, useWorktreesSupported, type TaskView } from '../core-store'
+import { readTaskChatMarkdown } from '../task-chat-markdown'
+import { downloadMarkdown } from '../download-markdown'
 import { performStart } from '../start-report'
 import { summarizeConversationRules } from '../coding-rules-presentation'
 import { resolveModel, useAgentCatalog } from '../agent-models'
@@ -38,7 +40,7 @@ import { OtherProjectsHint } from './OtherProjectsHint'
 import { PickerItem } from './ChatPicker'
 import { effortLabel, modeLabel, modeOptions } from './ChatOptionsBar'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
-import { ArrowUpIcon, ChatIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CopyIcon, DocumentIcon, FolderRemoveIcon, InspectorIcon, LinkIcon, MergeIcon, MoreIcon, PencilIcon, PinIcon, PlayIcon, RefreshIcon, ReopenIcon, SubmitIcon, TrashIcon } from './icons'
+import { ArrowUpIcon, ChatIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderRemoveIcon, InspectorIcon, LinkIcon, MergeIcon, MoreIcon, PencilIcon, PinIcon, PlayIcon, RefreshIcon, ReopenIcon, SubmitIcon, TrashIcon } from './icons'
 import { CreatePullRequestDialog } from './CreatePullRequestDialog'
 import { livePullRequests, openPullRequest, pullRequestsHost, refreshPullRequests, unlinkPullRequests, usePullRequests, usePullRequestsSupported } from '../pull-requests'
 import { pinConversation } from './ConversationActions'
@@ -539,12 +541,26 @@ function useWorktreeCleaning(task: Task): (() => void) | null {
   return () => void cleanWithConfirm(paths, paths.length > 1 ? t('TaskActions.thisTaskSWorktrees', { value1: paths.length }) : t('TaskActions.thisTaskSWorktree'))
 }
 
-function MoreMenu({ task }: { task: Task }) {
+type TaskChatExport = Pick<Conversation, 'id' | 'title'>
+
+function MoreMenu({ task, chat }: { task: Task; chat: TaskChatExport | null }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
+  const [exporting, setExporting] = useState(false)
+  const exportSupported = useCore((state) => state.rpc?.features.includes('chat-export'))
   const clean = useWorktreeCleaning(task)
   const cancelling = useCancelling(task)
   const pullRequests = usePullRequests(task.id)
+  const exportChat = async ({ id, title }: TaskChatExport) => {
+    close()
+    setExporting(true)
+    await perform(async (rpc) => {
+      const markdown = await readTaskChatMarkdown(rpc, id, title)
+      const member = id === task.conversationId ? '' : `-${shortTaskId(id)}`
+      downloadMarkdown(`task-${shortTaskId(task.id)}${member}.md`, markdown)
+    })
+    setExporting(false)
+  }
   return (
     <span className="menu-anchor">
       <button
@@ -568,6 +584,11 @@ function MoreMenu({ task }: { task: Task }) {
               copyTaskId(task.id)
             }}
           >{tr('TaskActions.copyTaskId', { value1: <span className="menu-item-icon"><CopyIcon /></span>, value2: <span className="menu-item-path mono">{shortTaskId(task.id)}…</span> })}</button>
+          {chat && exportSupported && (
+            <button type="button" className="menu-item" disabled={exporting} onClick={() => void exportChat(chat)}>
+              <span className="menu-item-icon"><DownloadIcon /></span>{t('TaskActions.exportChatMarkdown')}
+            </button>
+          )}
           {clean && (
             <button
               type="button"
@@ -750,7 +771,11 @@ function PullRequestButton({ task, labelled }: { task: Task; labelled: boolean }
 // The task's header. The chat has no title row of its own, so the steps ride in it there; the
 // details have theirs under the title. Where to look and closing end the row in both panes, so
 // switching between them never moves those.
-export function TaskToolbar({ task, view }: { task: Task; view: TaskView }) {
+export function TaskToolbar({ task, view, chat = task.conversationId ? { id: task.conversationId, title: task.title } : null }: {
+  task: Task
+  view: TaskView
+  chat?: TaskChatExport | null
+}) {
   const sourceUpdates = useSourceUpdateSummary(task.source ? { kind: 'task', id: task.id } : null)
   const parent = useCore((state) => state.conversations[task.conversationId ?? ''])
   const delegationSupported = useAgentCallsSupported(parent)
@@ -768,7 +793,7 @@ export function TaskToolbar({ task, view }: { task: Task; view: TaskView }) {
       {view === 'chat' && <TaskSteps task={task} />}
       {task.conversationId && (calls?.length || helper || worktree || wire || todosShown || sourceUpdates || rulesVisible) ? <InspectorToggle view={view} conversationId={task.conversationId} /> : null}
       {task.conversationId && <ViewToggle view={view} />}
-      <MoreMenu task={task} />
+      <MoreMenu task={task} chat={chat} />
       <span className="toolbar-separator" aria-hidden="true" />
       <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={() => selectTask(null)}>
         <CloseIcon />

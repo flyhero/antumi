@@ -10,6 +10,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, ne
 import { z } from 'zod'
 import { AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, resolveUiLocale, UiLocale } from '@antumi/protocol'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
+import { decodePreviewRequestPath } from '../shared/preview-path'
 import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSystemTray } from '../shared/close-behavior'
 import { readCloseBehavior, writeCloseBehavior } from './close-behavior-store'
 import { launchesAtLogin, supportsLoginItem, type LoginItemState } from '../shared/login-item'
@@ -17,7 +18,7 @@ import { trayIconPath, trayMenuTemplate, WindowCloseController } from './system-
 import { applicationMenu } from './application-menu'
 import type { BackendFileRead } from './linux-backend/backend-elsewhere'
 import { ShortcutAction, ShortcutSettings } from '../shared/keyboard-shortcuts'
-import { ensureBackend, stopBackendForInstall } from './backend'
+import { ensureBackend, installBlockers, stopBackendForInstall } from './backend'
 import { AppBackend } from './app-backend'
 import { BackendLocation, SaveBackendServer, sameLocation } from '../shared/backend-location'
 import { NoticeTarget, openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend, type WatchedBackendRef } from './watched-backends'
@@ -34,6 +35,7 @@ import { installedApps, openWith, type InstalledApp } from './open-with'
 import { AppUpdater, InstallBlocked } from './app-update'
 import { bundleOf, leftovers, relaunchBundle, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
+import { replaceMacBundle } from './mac-update-backend'
 import { VisualizationPages } from './visualization-pages'
 import { AgentPreviewPages } from './agent-preview-pages'
 import { PluginPageBundles } from './plugin-page-bundles'
@@ -262,9 +264,8 @@ function previewResponse(real: string, body: Buffer, source = `${PREVIEW_SCHEME}
 }
 
 async function servePreview(request: Request): Promise<Response> {
-  const url = new URL(request.url)
-  const named = decodeURIComponent(url.pathname)
-  if (url.host !== 'file') return new Response('not found', { status: 404 })
+  const named = decodePreviewRequestPath(request.url, false)
+  if (!named) return new Response('not found', { status: 404 })
   // A file of a backend this machine has no path to is read through its way there.
   const remote = backend.files()?.read(named, PREVIEW_MAX_BYTES)
   if (remote) {
@@ -272,7 +273,8 @@ async function servePreview(request: Request): Promise<Response> {
     return found.kind === 'file' ? previewResponse(found.real, found.bytes) : new Response('not found', { status: 404 })
   }
   // A Windows path comes as /C:/x (see urlPath in the renderer).
-  const spelled = process.platform === 'win32' && /^\/[a-zA-Z]:\//.test(named) ? named.slice(1) : named
+  const spelled = decodePreviewRequestPath(request.url, process.platform === 'win32')
+  if (!spelled) return new Response('not found', { status: 404 })
   // A file of a backend in WSL is read where this machine reaches it.
   const path = backend.fromBackendPath(spelled)
   if (!path || !isAbsolute(path)) return new Response('not found', { status: 404 })
@@ -1201,10 +1203,17 @@ const updater = app.isPackaged || updateApi ? new AppUpdater({
     if (process.platform === 'linux') return installAppImage(installer)
     const bundle = bundleOf(app.getPath('exe'))
     if (!bundle) throw new Error('not-a-bundle')
+    // Named before staging, so the user is asked before the new version is copied out.
+    if (!confirmed) {
+      const blockers = await installBlockers()
+      if (blockers?.length) throw new InstallBlocked(blockers)
+    }
     const staged = await stageFromDmg(installer, bundle, version)
-    await swapInto(bundle, staged)
-    // The daemon and core outlive the app (backend.ts): agents keep running, and the new version
-    // takes core over when it starts.
+    await replaceMacBundle({
+      stop: () => stopBackendForInstall(confirmed),
+      restore: ensureBackend,
+      replaceBundle: () => swapInto(bundle, staged)
+    })
     try {
       await relaunchBundle(bundle)
     } catch (error) {
@@ -1266,7 +1275,8 @@ ipcMain.handle('antumi:update-check', () => updater?.check())
 ipcMain.handle('antumi:update-install', (event, confirmed: unknown) => {
   if (event.sender !== mainWindow?.webContents) return
   const ids = z.array(z.string().min(1)).nonempty().optional().safeParse(confirmed)
-  if (ids.success) return updater?.install(ids.data)
+  // The state it leaves, so the window that asked can offer to stop what blocked it.
+  if (ids.success) return updater?.install(ids.data).then(() => updater.current())
 })
 ipcMain.handle('antumi:update-skip', (_event, version: unknown) => updater?.skip(typeof version === 'string' ? version : null))
 ipcMain.handle('antumi:update-automatic', (event, automatic: unknown) => {
@@ -1374,9 +1384,20 @@ void app.whenReady().then(async () => {
     OLD_DAEMON_CHECK_MS
   ).unref()
   app.on('activate', () => {
-    if (!mainWindow) {
+    if (!mainWindowInitialized || appQuitting) return
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow()
+      return
     }
+    const win = bringMainWindowUp()
+    if (!win || win.isFocused()) return
+    // macOS can give a floating panel focus while switching Spaces. Wait for the
+    // transition, and leave focus alone if the user has switched to another app.
+    setTimeout(() => {
+      if (appQuitting || mainWindow !== win) return
+      const focused = BrowserWindow.getFocusedWindow()
+      if (focused && (requestPopup.owns(focused.webContents) || desktopPet.owns(focused.webContents))) win.focus()
+    }, 500).unref()
   })
 })
 

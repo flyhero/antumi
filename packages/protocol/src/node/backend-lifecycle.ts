@@ -75,7 +75,7 @@ function parsedLine(line: string): unknown {
 
 // One request to the daemon over its socket, as core speaks to it: a JSON line out, the line
 // with the same id back. Null when no daemon answers, or this one does not know the method.
-function daemonCall<M extends 'info' | 'retire' | 'requestSessionExit' | 'kill'>(method: M, home: string | undefined, params: DaemonParams<M>): Promise<Record<string, unknown> | null> {
+function daemonCall<M extends 'info' | 'list' | 'retire' | 'requestSessionExit' | 'kill'>(method: M, home: string | undefined, params: DaemonParams<M>): Promise<Record<string, unknown> | null> {
   return new Promise((resolve) => {
     const socket = net.connect(antumiPaths(home).daemonSocket)
     const settle = (value: Record<string, unknown> | null) => {
@@ -193,6 +193,18 @@ export type BackendStop = { stopped: true } | { stopped: false; blockers: Instal
 
 async function retireForInstall(home?: string): Promise<DaemonResult<'retire'> | undefined> {
   return daemonSchemas.retire.result.safeParse(await daemonCall('retire', home, {})).data
+}
+
+// The sessions an install would stop, asked without retiring anything, so an app can name them
+// before it starts. Null when the daemon does not answer: the install itself then decides.
+export async function installBlockers(home?: string): Promise<InstallBlocker[] | null> {
+  const presence = await daemonPresence(home)
+  if (presence === 'gone') return []
+  if (presence === 'unknown') return null
+  const listed = daemonSchemas.list.result.safeParse(await daemonCall('list', home, {}))
+  if (!listed.success) return null
+  return listed.data.sessions.filter((session) => session.exitCode === null)
+    .map(({ sessionId, agent }) => (agent ? { sessionId, agent } : { sessionId }))
 }
 
 // Each poll asks for an atomic retire: when the last session goes, the daemon refuses new spawns.

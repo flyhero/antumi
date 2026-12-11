@@ -37,6 +37,7 @@ export function traeUsageLimit(message: string): { resetsAt: number | null } | n
 export const traeDialect: AcpDialect = {
   name: 'TRAE CLI',
   idPrefix: 'trae',
+  inlineSkillHint: 'optional skill instructions',
   modes: { acceptEdits: 'default', plan: 'plan', auto: 'auto', bypass: 'bypass_permissions' },
   toolName: (_input, _name, title, toolCallId) => {
     const mcp = title?.match(MCP_TOOL)

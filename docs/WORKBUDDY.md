@@ -37,6 +37,8 @@ WorkBuddy 桌面应用的安装包里带着一份 CodeBuddy 命令行（`@genie/
 
 命令行在 `session/new` 的每个模型里带着它的积分倍率（`_meta.credits`，如 `x0.29 credits`）和最大上下文（`_meta.maxInputTokens`）。Antumi 把它们读成模型的费用倍率和上下文窗口，在模型选择里显示成「1M · x0.29」。倍率是命令行自己给的原话，不是 Antumi 算的；`x0.00` 表示不扣积分的模型。
 
+每个模型的思考强度也在它的 `_meta.effortOptions` 里，Antumi 用它在模型选择、团队成员和智能体里列出没切换过的模型的强度。切换到这个模型后，列表换成命令行当时给的选项，通常多一个默认的「On」（`enabled`），所以切换前后可能不完全一样。
+
 ## 余额、自动换号和每日签到
 
 余额和签到走 WorkBuddy 登录后的私有接口（`/billing/meter/get-user-resource-summary` 读余额，`/v2/billing/meter/daily-checkin` 签到；国内版发到 copilot.tencent.com，国际版发到 workbuddy.ai），只有浏览器登录或手填了令牌的账号才有，只有 API Key 的账号读不到余额。

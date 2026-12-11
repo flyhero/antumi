@@ -5,6 +5,7 @@ import { generateKeyPair, keyPairFromPrivate, type NoiseKeyPair } from '@antumi/
 import { z } from 'zod'
 import { APPEARANCES, PALETTE_NAMES } from './appearance-choice'
 import { SshConfig } from './ssh-config'
+import { parseStoredDrafts, serializeStoredDrafts, type StoredDraft, type StoredDrafts } from './chat-drafts'
 
 // What the phone keeps. Its key and the computers it paired with go in the Keystore / Keychain,
 // this device only, never into a backup: a new phone pairs again. Conversations seen lately are
@@ -148,4 +149,36 @@ export async function writeCache(computerKey: string, conversations: readonly Co
 export function dropCache(computerKey: string): void {
   const file = cacheFile(computerKey)
   if (file.exists) file.delete()
+}
+
+// Unsent chat drafts, kept per paired computer so one computer's uploaded attachments never cross
+// to another. Corrupt or expired files fall back quietly to empty.
+function draftsFile(computerKey: string): File {
+  return new File(Paths.document, `drafts-${computerKey.slice(0, 43)}.json`)
+}
+
+export async function readDrafts(computerKey: string, now = Date.now()): Promise<StoredDrafts> {
+  try {
+    const file = draftsFile(computerKey)
+    if (!file.exists) return {}
+    return parseStoredDrafts(await file.text(), now)
+  } catch {
+    return {}
+  }
+}
+
+export async function writeDrafts(computerKey: string, drafts: Readonly<Record<string, StoredDraft>>, now = Date.now()): Promise<void> {
+  const body = serializeStoredDrafts(drafts, now)
+  if (!body) {
+    dropDrafts(computerKey)
+    return
+  }
+  await draftsFile(computerKey).write(body)
+}
+
+export function dropDrafts(computerKey: string): void {
+  try {
+    const file = draftsFile(computerKey)
+    if (file.exists) file.delete()
+  } catch {}
 }

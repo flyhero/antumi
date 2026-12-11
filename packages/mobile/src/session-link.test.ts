@@ -88,10 +88,12 @@ vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
-  dropCache: vi.fn(), writeCache: vi.fn(async () => {})
+  dropCache: vi.fn(), writeCache: vi.fn(async () => {}),
+  readDrafts: vi.fn(async () => ({})), writeDrafts: vi.fn(async () => {}), dropDrafts: vi.fn()
 }))
 
-import { loadComputers, loadSettings, readCache, saveComputers, saveSettings } from './storage'
+import { dropDrafts, loadComputers, loadSettings, readCache, readDrafts, saveComputers, saveSettings, writeDrafts } from './storage'
+import type { StoredDrafts } from './chat-drafts'
 
 const computer = { key: base64Url.encode(new Uint8Array(32)), name: 'Computer', port: 8000, hosts: ['localhost'], bridges: [], deviceId: 'phone', access: 'view' as const, pairedAt: 1, lastOnlineAt: null }
 const pairingCode = encodePairingCode({ v: MOBILE_PROTOCOL_VERSION, ...computer, pairing: 'pair', psk: computer.key })
@@ -2900,6 +2902,43 @@ const other = { ...computer, key: otherKey, name: 'Other' }
       await session.disconnect()
       await booting
     }
+  })
+
+  it('restores drafts per paired computer on restart and switch, and drops them when unpairing', async () => {
+    const now = Date.now()
+    const savedByComputer = new Map<string, StoredDrafts>([
+      [computer.key, { 'c-a': { text: 'computer A draft', images: [{ id: 'img-a', width: 20, height: 20 }], updatedAt: now } }],
+      [other.key, { 'c-b': { text: 'computer B draft', images: [], updatedAt: now } }]
+    ])
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer, other])
+    vi.mocked(readDrafts).mockImplementation(async (key) => savedByComputer.get(key) ?? {})
+    vi.mocked(writeDrafts).mockImplementation(async (key, drafts) => {
+      savedByComputer.set(key, { ...drafts })
+    })
+    transport.mockResolvedValueOnce(link().connection).mockResolvedValueOnce(link().connection)
+
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().drafts['c-a']).toEqual({
+      text: 'computer A draft',
+      images: [{ id: 'img-a', width: 20, height: 20 }]
+    }))
+    expect(session.useSession.getState().drafts['c-b']).toBeUndefined()
+
+    // Edit computer A's draft (debounced), then switch immediately to computer B: A flushes before B loads.
+    session.setDraftText('c-a', 'computer A edited')
+    await session.connect(other.key)
+    await vi.waitFor(() => expect(session.useSession.getState().drafts['c-b']).toEqual({
+      text: 'computer B draft',
+      images: []
+    }))
+    expect(session.useSession.getState().drafts['c-a']).toBeUndefined()
+    expect(savedByComputer.get(computer.key)?.['c-a']?.text).toBe('computer A edited')
+
+    // Unpairing computer B drops its persisted drafts cleanly without affecting computer A.
+    await session.forget(other.key)
+    expect(dropDrafts).toHaveBeenCalledWith(other.key)
+    expect(dropDrafts).not.toHaveBeenCalledWith(computer.key)
+    await session.disconnect()
   })
 
   it('opens ntfy and local notification taps through the App entry point', async () => {

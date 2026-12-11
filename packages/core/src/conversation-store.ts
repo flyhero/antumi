@@ -367,7 +367,7 @@ export class ConversationStore {
       return
     }
     try {
-      this.writeChatOptions(id, patch)
+      if (this.writeChatOptions(id, patch)) this.modeChanged(id)
     } catch (error) {
       if (!isSqliteBusy(error)) throw error
       this.pendingChatOptions.set(id, [patch])
@@ -375,26 +375,39 @@ export class ConversationStore {
     }
   }
 
-  private writeChatOptions(id: string, patch: ChatOptions): void {
+  // Whether the conversation's mode changed, so the caller announces it only after the write lands.
+  private writeChatOptions(id: string, patch: ChatOptions): boolean {
     const before = this.storedChatOptions(id)
     this.db.prepare('UPDATE conversations SET chat_options = ? WHERE id = ?')
       .run(JSON.stringify({ ...before, ...patch }), id)
-    if ((patch.permissionMode !== undefined && patch.permissionMode !== before.permissionMode)
-      || (patch.allowBypass !== undefined && patch.allowBypass !== (before.allowBypass ?? false))) this.modeChanged(id)
+    return (patch.permissionMode !== undefined && patch.permissionMode !== before.permissionMode)
+      || (patch.allowBypass !== undefined && patch.allowBypass !== (before.allowBypass ?? false))
   }
 
   private retryChatOptions(): void {
     this.chatOptionsRetry = setTimeout(() => {
       this.chatOptionsRetry = null
       for (const [id, patches] of this.pendingChatOptions) {
-        try {
-          for (const patch of patches) this.writeChatOptions(id, patch)
-        } catch (error) {
-          if (isSqliteBusy(error)) {
-            this.retryChatOptions()
-            break
+        let busy = false
+        for (const patch of patches) {
+          let changed = false
+          try {
+            changed = this.writeChatOptions(id, patch)
+          } catch (error) {
+            if (isSqliteBusy(error)) {
+              busy = true
+              break
+            }
+            console.error('[antumi-core] saving chat options failed:', error)
           }
-          console.error('[antumi-core] saving chat options failed:', error)
+          // A listener must not take the rest of this conversation's changes with it.
+          if (changed) {
+            try { this.modeChanged(id) } catch (error) { console.error('[antumi-core] announcing chat options failed:', error) }
+          }
+        }
+        if (busy) {
+          this.retryChatOptions()
+          break
         }
         this.pendingChatOptions.delete(id)
       }
@@ -503,8 +516,11 @@ export class ConversationStore {
   setStageContext(id: string, context: ChatContextUse | null): boolean {
     const value = JSON.stringify(context)
     try {
-      return this.db.prepare('UPDATE conversation_stages SET context_usage = ? WHERE id = ? AND context_usage IS NOT ?')
+      const changed = this.db.prepare('UPDATE conversation_stages SET context_usage = ? WHERE id = ? AND context_usage IS NOT ?')
         .run(value, id, value).changes > 0
+      // This newer value has landed, so a queued older one must not overwrite it later.
+      this.pendingStageContexts.delete(id)
+      return changed
     } catch (error) {
       if (!isSqliteBusy(error)) throw error
       this.pendingStageContexts.set(id, value)

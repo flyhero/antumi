@@ -42,6 +42,9 @@ export type AgentDescriptor = {
   // picked with it and starts here only where the agent has neither bypass nor a careful unattended
   // mode; members keep read-only by their prompt whatever the mode.
   discussionMode: ChatPermissionMode
+  // Whether bypass can coexist with protected reference directories.
+  bypassWithReferences?: false
+  modelIdLabel?: (id: string) => string
   // What it works in as a squad's leader or read-only member: its folders stay read-only whatever
   // the mode, so not a planning mode, in which it would propose a plan rather than do the work.
   readOnlyMode: ChatPermissionMode

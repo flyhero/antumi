@@ -361,6 +361,11 @@ ANTUMI_HOME=~/.antumi-demo pnpm dev
 
 Antumi is free and open source. If it helps you, consider sponsoring it. Sponsorship goes to Antumi's ongoing development, including relay services, plus development and certificates on every platform.
 
+### Thanks to our sponsors
+
+- **Financial support** — [聚天地之灵气](https://github.com/dashangxue), [侯明汕](https://aircompressor.work), 云, 深山鹧鸪, 铭川Milo, and 小纽扣
+- **Relay service support** — [urzeye](https://github.com/urzeye)
+
 <table>
   <tr>
     <th>WeChat Reward</th>

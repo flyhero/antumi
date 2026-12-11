@@ -1007,9 +1007,13 @@ export class AcpDriver implements ChatDriver {
     const probing = String(frame.id).startsWith(this.id('probe-'))
     if (request.method === this.dialect.models?.method) {
       this.modelsRead = true
-      const listed = this.dialect.models.parse(frame.result)
+      const listed = frame.error ? null : this.dialect.models.parse(frame.result)
       if (listed) this.readModels(listed)
-      if (this.catalogOnly) this.state.set({ models: this.models })
+      if (this.catalogOnly) {
+        if (frame.error) this.startError = errorDetail(frame.error.data) ?? frame.error.message
+        else if (!listed) this.startError = `${this.name} 返回了无效的模型列表`
+        this.state.set({ models: this.models })
+      }
       else if (this.setup) {
         this.nextInitial(at)
         this.publishConfig()

@@ -2685,8 +2685,13 @@ export class ConversationService {
     const { fallbackMode, launch, providerModels } = adapter
     // A member read-only by its instructions runs as its caller does, bypass included.
     const fenced = hasReadOnlyFence(conversation)
-    const allowBypass = !stage.planOnly && !fenced && (chosen.allowBypass ?? false)
+    const protectedReferences = agentDescriptor(stage.agent).bypassWithReferences === false &&
+      Boolean(conversation.discussionId || conversation.referencePaths?.length || knowledgeBase?.write === false)
+    const allowBypass = !stage.planOnly && !fenced && !protectedReferences && (chosen.allowBypass ?? false)
     const permissionModes = adapter.permissionModesFor?.(stage.backend, Boolean(stage.route)) ?? adapter.permissionModes
+    if (protectedReferences && permissionMode === 'bypass') {
+      permissionMode = unattendedPermission(stage.agent, 'acceptEdits', permissionModes) ?? fallbackMode ?? 'ask'
+    }
     const restartModes: readonly string[] = adapter.restartForModes?.(stage.backend) ?? []
     if (!allowBypass && permissionMode === 'bypass' && restartModes.includes('bypass')) permissionMode = fallbackMode ?? 'ask'
     if (fallbackMode && (!permissionMode || !permissionModes.includes(permissionMode))) permissionMode = fallbackMode

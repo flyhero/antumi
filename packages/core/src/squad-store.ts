@@ -18,9 +18,9 @@ export class SquadStore {
     if (!row) throw new Rejection('squad-not-found')
     return Squad.parse(JSON.parse(String(row.data)))
   }
-  create(fields: SquadFields): Squad {
+  create(fields: SquadFields, id?: string): Squad {
     const at = this.now()
-    return this.save({ ...SquadFields.parse(fields), id: randomUUID(), archivedAt: null, createdAt: at, updatedAt: at })
+    return this.save({ ...SquadFields.parse(fields), id: id ?? randomUUID(), archivedAt: null, createdAt: at, updatedAt: at })
   }
   update(id: string, fields: SquadFields): Squad {
     return this.save({ ...this.get(id), ...SquadFields.parse(fields), updatedAt: this.now() })

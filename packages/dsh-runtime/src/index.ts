@@ -126,7 +126,7 @@ function start(ctx: Context): void {
   const catalog = async () => {
     const groups = await Promise.all(ctx.llm.listProviders().map(async (provider) => {
       try {
-        return await Promise.all((await ctx.llm.listModels(provider.id)).map(async (model) => {
+        const models = await Promise.all((await ctx.llm.listModels(provider.id)).map(async (model) => {
           const info = await ctx.llm.resolveModelInfo(provider.id, model.id)
           return {
             value: JSON.stringify([provider.id, model.id]), name: `${provider.name}/${model.name}`,
@@ -136,9 +136,17 @@ function start(ctx: Context): void {
             ] }] : []
           }
         }))
-      } catch { return [] }
+        return { models }
+      } catch (error) {
+        // Upstream errors can include request URLs or credentials.
+        const missingKey = error instanceof Error && /\b(?:no|missing) API key\b/i.test(error.message)
+        return { models: [], failure: `${JSON.stringify(provider.id)} — ${missingKey ? 'No API key' : 'Model lookup failed'}` }
+      }
     }))
-    return { models: groups.flat() }
+    const models = groups.flatMap((group) => group.models)
+    const failures = groups.flatMap((group) => group.failure ? [group.failure] : [])
+    if (!models.length && failures.length) throw new Error(failures.join('\n'))
+    return { models }
   }
 
   async function fromClient(line: string): Promise<void> {

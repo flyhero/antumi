@@ -1,7 +1,7 @@
 import { localized, t, tr, useLocale } from '../i18n'
 import { useChatTypeface } from '../chat-typeface'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { checkDiscussionAction, checkEditDiscussionProjects, checkRemoveDiscussionMember, currentTopic, MAX_DETAILS_LENGTH, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ChatImage, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost, type DiscussionTextFile, type ReviewStep } from '@antumi/protocol'
+import { agentDescriptor, checkDiscussionAction, checkEditDiscussionProjects, checkRemoveDiscussionMember, currentTopic, MAX_DETAILS_LENGTH, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ChatImage, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost, type DiscussionTextFile, type ReviewStep } from '@antumi/protocol'
 import { openDiscussionDraft, openDiscussionDraftWith, openOverview, openSaveDiscussionPreset, perform, selectTask, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionPresetsSupported, useDiscussionProjectsSupported } from '../core-store'
 import { archiveDiscussion, controlDiscussion, discussionProgress, EVERYONE, loadDiscussionPosts, removeDiscussionMember, setDiscussionProjects, MEMBER_STATUS_LABEL, renameDiscussion, useDiscussionPosts } from '../discussions'
 import { useDiscussionComposer } from '../discussion-composer-drafts'
@@ -156,6 +156,7 @@ function MemberFace({ member, letter }: { member: DiscussionMember | undefined; 
 function PostHead({ post, member, chair, left, free = false }: { post: DiscussionPost; member: DiscussionMember | undefined; chair: string | null; left: boolean; free?: boolean }) {
   const reported = post.modelSettings
   const model = reported?.model ?? member?.model
+  const modelLabel = model && member ? agentDescriptor(member.agent).modelIdLabel?.(model) ?? model : model
   // A turn that names its model names its effort too: none there is none, as on a model without levels.
   const effort = reported?.model ? reported.effort : reported?.effort ?? member?.effort
   const effortText = effort && effortLabel(effort)
@@ -167,7 +168,7 @@ function PostHead({ post, member, chair, left, free = false }: { post: Discussio
       {post.stage === 'split' || post.stage === 'research' ? <span className="discussion-tag">{RESEARCH_STAGE[post.stage]}</span>
         : post.stage && post.stage !== 'final' ? <span className="discussion-tag">{STAGE_LABEL[post.stage](post.version ?? 1)}</span>
         : KIND_LABEL[post.kind] && post.kind !== 'summary' && !(free && post.kind === 'rebuttal') && <span className="discussion-tag">{KIND_LABEL[post.kind]}</span>}
-      {model && <span>{model}</span>}
+      {modelLabel && <span>{modelLabel}</span>}
       {effortText && <span title={t('ConversationChat.reasoningEffort', { value1: effortText })}>{effortText}</span>}
       <span className="discussion-msg-time">{messageTime(post.createdAt)}</span>
     </div>

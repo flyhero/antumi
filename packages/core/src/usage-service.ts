@@ -65,7 +65,6 @@ export class UsageService {
     return [...this.usage.values()]
   }
 
-
   decorateWith(decorate: (entry: AgentUsage) => AgentUsage): void { this.decorate = decorate }
 
   start(): void {
@@ -86,11 +85,6 @@ export class UsageService {
   requestRefresh(): Promise<AgentUsage[]> {
     for (const listener of this.manualRefreshListeners) listener()
     return this.refresh()
-  }
-
-  // A member failure does not count as an independent quota observation.
-  refreshAfterAgentExit(failedMember: boolean): void {
-    if (!failedMember) void this.refresh()
   }
 
   onManualRefresh(listener: () => void): void {

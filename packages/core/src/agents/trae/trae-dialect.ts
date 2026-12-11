@@ -27,10 +27,13 @@ const LastTokens = z.looseObject({
 // the quota ones, not a rate limit ("too many requests", which lifts in seconds) nor a billing one
 // an administrator must change ("Pay-as-you-go billing is not enabled"), which no wait or other
 // account of the user's would fix. It gives no reset time.
-const QUOTA_STOPPED = /exceeded your usage quota|model quota exceeded|daily model quota|^\s*quota exceeded\b|\busage quota\b.*\b(?:exceeded|used up|exhausted)/i
+const QUOTA_STOPPED = /\busageLimitExceeded\b|exceeded your usage quota|model quota exceeded|daily model quota|^\s*quota exceeded\b|\busage quota\b.*\b(?:exceeded|used up|exhausted)/i
 export function traeUsageLimit(message: string): { resetsAt: number | null } | null {
   return QUOTA_STOPPED.test(message) ? { resetsAt: null } : null
 }
+// A failed prompt may say no more than "Internal error", with the cause in its data: a detail, and
+// the kind of error as trae_error_info (usageLimitExceeded when the account's quota is spent).
+const PromptErrorData = z.looseObject({ trae_error_info: z.string().optional() })
 // TRAE CLI 2.0's ACP (`traecli acp serve`, its app-server under ACP). Its modes are its sessions'
 // permission modes; a question comes as a form (elicitation/create) and a plan as the review that
 // ends a Plan turn, which approved puts the session back in Workspace Edit unannounced.
@@ -65,16 +68,10 @@ export const traeDialect: AcpDialect = {
     return PlanExit.safeParse(request).success ? { kind: 'plan', text: '（没有写出计划，批准后切回工作区编辑继续）', runMode: 'acceptEdits' } : null
   },
   usageLimit: traeUsageLimit,
-  safeError: ({ code, message, data }) => {
-    if (code === -32000) {
-      return message.trim() === 'Authentication required'
-        ? { summary: 'TRAE 账号需要登录（ACP -32000）', authenticationRequired: true }
-        : { summary: 'TRAE 请求失败（ACP -32000）' }
-    }
-    const reason = z.looseObject({ trae_error_info: z.string() }).safeParse(data).data?.trae_error_info
-    if (reason === 'usageLimitExceeded') return { summary: `TRAE 账号额度已耗尽（usageLimitExceeded，ACP ${code}）` }
-    if (traeUsageLimit(message)) return { summary: `TRAE 账号额度已耗尽（ACP ${code}）` }
-    return { summary: code === -32603 ? 'Internal error（ACP -32603）' : `TRAE 请求失败（ACP ${code}）` }
+  promptError: (detail, { message, data }) => {
+    const kind = PromptErrorData.safeParse(data).data?.trae_error_info
+    const said = detail && detail !== message ? `${message}：${detail}` : message
+    return kind && !said.includes(kind) ? `${said}（${kind}）` : said
   },
   lastRequestTokens: (result) => {
     const last = LastTokens.safeParse(result).data?._meta['_trae/tokenUsage'].last

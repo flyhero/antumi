@@ -19,12 +19,8 @@ import { AcpConfig, AcpConfigs, AcpOptionValue, valuesOf } from './acp-schema'
 // ACP lists a server's env as name and value pairs.
 const acpEnv = (env: Record<string, string> = {}) => Object.entries(env).map(([name, value]) => ({ name, value }))
 
-const AUTH_REQUIRED = -32000
 const Id = z.union([z.string(), z.number()])
-const RpcError = z.looseObject({ code: z.number(), message: z.string(), data: z.unknown().optional() })
-const Frame = z.looseObject({ jsonrpc: z.literal('2.0').optional(), id: Id.optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: RpcError.optional() })
-// Some auth errors omit the message. A dialect can still diagnose the code.
-const AuthErrorFrame = Frame.extend({ error: RpcError.extend({ code: z.literal(AUTH_REQUIRED), message: z.string().default('') }) })
+const Frame = z.looseObject({ jsonrpc: z.literal('2.0').optional(), id: Id.optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.looseObject({ code: z.number(), message: z.string(), data: z.unknown().optional() }).optional() })
 type Frame = z.infer<typeof Frame>
 const Configs = z.looseObject({ configOptions: AcpConfigs.optional() })
 const Opened = Configs.extend({
@@ -109,6 +105,7 @@ type Compaction = z.infer<typeof Compaction>['_meta']['opencode/compaction']
 // A compaction the user stopped, not one that went wrong.
 const COMPACTION_CANCELLED: ReadonlySet<string> = new Set(['aborted', 'compaction.interrupted'])
 const COMPACTING = '正在压缩上下文'
+const AUTH_REQUIRED = -32000
 
 // The files a request would write, as ACP names them: its diffs, its locations, its input's path.
 // Only an edit, a delete or a move writes; a command's own effects cannot be told from it.
@@ -334,11 +331,10 @@ export class AcpDriver implements ChatDriver {
     if (record.dir === 'receipt' || record.dir === 'undelivered') this.items.rememberDelivery(record.ref, record.dir === 'receipt' ? 'submitted' : 'undelivered', record.at)
     if (record.dir === 'out' && record.ref && record.references) this.items.rememberReferences(record.ref, record.references)
     if (record.dir === 'in' || record.dir === 'out') {
-      const frame = Frame.safeParse(record.frame).data
-        ?? (record.dir === 'in' && this.dialect.safeError ? AuthErrorFrame.safeParse(record.frame).data : undefined)
-      if (frame) {
-        if (record.dir === 'in') this.receive(frame, record.at)
-        else this.sent(frame, record)
+      const parsed = Frame.safeParse(record.frame)
+      if (parsed.success) {
+        if (record.dir === 'in') this.receive(parsed.data, record.at)
+        else this.sent(parsed.data, record)
       }
     } else if (record.dir === 'queue') {
       if (record.text === null && record.ref === this.execution?.ref) this.execution = null
@@ -365,11 +361,7 @@ export class AcpDriver implements ChatDriver {
       this.cancelPending(record.at)
       for (const id of [...this.steering.keys()]) this.steered(id, `${this.name} 进程已退出`, record.at)
       for (const requestId of [...this.plans.keys()]) this.resolvePlan(requestId, 'cancelled', null, record.at)
-      const error = this.startError ?? (record.stderr.trim() || `${this.name} 进程已退出`)
-      const summary = this.options.manualMemberRecovery
-        ? `${this.name} 进程退出（退出码 ${record.code ?? '未知'}）${this.dialect.usageLimit?.(error) ? '，CLI 报告疑似额度耗尽' : ''}`
-        : error
-      this.finish(this.stopping || this.turn?.interrupted ? 'interrupted' : 'failed', summary, record.at, this.turnMetering(null))
+      this.finish(this.stopping || this.turn?.interrupted ? 'interrupted' : 'failed', this.startError ?? (record.stderr.trim() || `${this.name} 进程已退出`), record.at, this.turnMetering(null))
     }
     this.state.set({ queued: this.queue.first, queue: this.queue.view, steerable: this.canSteer() })
     this.state.publish(record.at)
@@ -1017,26 +1009,23 @@ export class AcpDriver implements ChatDriver {
       if (['session/set_config_option', 'session/set_mode', 'session/set_model'].includes(request.method)) this.optionErrors.set(id, frame.error.message)
       if (request.method === 'session/prompt') {
         if (this.turn?.id === id) {
-          const diagnostic = this.options.manualMemberRecovery || frame.error.code === AUTH_REQUIRED
-            ? this.dialect.safeError?.(frame.error) : undefined
           const next = this.nextTakeover()
           if (next) {
             this.closeTurnRequest()
             this.turn.segmentStartIndex = this.turn.requests.length
-            this.turn.error ??= diagnostic?.summary ?? frame.error.message
+            this.turn.error ??= frame.error.message
             this.turn.id = next[0]
             this.steered(next[0], null, at)
             return
           }
           const detail = errorDetail(frame.error.data)
-          const error = diagnostic?.summary ?? (detail && this.dialect.promptError ? this.dialect.promptError(detail) : frame.error.message)
-          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', error, at, this.turnMetering(null))
+          const said = this.dialect.promptError ? this.dialect.promptError(detail, frame.error) : detail && detail !== frame.error.message ? `${frame.error.message}：${detail}` : frame.error.message
+          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', said, at, this.turnMetering(null))
         }
       }
       else if (!this.setup || String(frame.id).startsWith(this.id('initial-')) || OPENING.has(request.method)) {
-        const auth = frame.error.code === AUTH_REQUIRED && OPENING.has(request.method)
-        const diagnostic = auth ? this.dialect.safeError?.(frame.error) : undefined
-        const errorText = diagnostic?.authenticationRequired ? frame.error.message : errorDetail(frame.error.data) ?? frame.error.message
+        const detail = errorDetail(frame.error.data)
+        const errorText = detail ?? frame.error.message
         // When session/resume fails with a loadable error on a valid session ID, fall back once to session/load.
         if (request.method === 'session/resume' && this.canLoad && !this.loadFallback && /session\/load|failed to read session/i.test(errorText)) {
           this.loadFallback = true
@@ -1046,8 +1035,7 @@ export class AcpDriver implements ChatDriver {
         }
         this.lost = RESTORING.has(request.method) && (/not found|not resumable|unknown sessionid/i.test(errorText) || Boolean(this.dialect.isSessionLostError?.(errorText)))
         // ACP's auth_required on opening a session: signed out, which a retry alone will not change.
-        this.startError = !this.lost && auth && (!diagnostic || diagnostic.authenticationRequired)
-          ? `${this.name} 未登录，请先在终端里登录后重试` : `${request.method}: ${diagnostic?.summary ?? errorText}`
+        this.startError = !this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method) ? `${this.name} 未登录，请先在终端里登录后重试` : `${request.method}: ${errorText}`
       }
       else this.items.notice('error', frame.error.message, at)
       return
@@ -1800,7 +1788,7 @@ export class AcpDriver implements ChatDriver {
     const id = `turn:${turn.ref}`
     this.items.put({ id, kind: 'turn', state, error, durationMs: at - turn.began, ...used }, at)
     if (requests) this.turnRequests.push({ turn: id, requests })
-    const limit = state === 'failed' && error && !this.options.manualMemberRecovery ? this.dialect.usageLimit?.(error) : null
+    const limit = state === 'failed' && error ? this.dialect.usageLimit?.(error) ?? null : null
     if (limit) this.items.usageLimit(`turn:${turn.ref}`, { message: error, resetsAt: limit.resetsAt }, at)
     if (turn.text) this.messages.push({ role: 'assistant', text: turn.text, eventKey: `chat:${turn.ref}:assistant`, complete: state === 'completed' })
     if (state === 'completed' && turn.plan && turn.text.trim()) this.offerPlan(turn.ref, turn.text.trim(), at)

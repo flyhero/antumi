@@ -67,7 +67,6 @@ const OPEN = "status IN ('waiting', 'starting')"
 const UNREAD = "seen_at IS NULL AND (finished_at IS NOT NULL OR status = 'failed')"
 
 type Row = LimitRun & { position: number }
-export const MEMBER_RESUME_PAUSED = '成员续跑已暂停。请核对会话中的工具和写入结果，再从团队工作或委派记录处理。'
 // A run as the usage-limit card reads it: with when core looks at it next.
 export type LimitRun = ScheduledRun & { checkAt: number | null; limitRetired: boolean }
 
@@ -103,7 +102,7 @@ export type ScheduleDeps = {
     autoRuns?(): Task[]
     disableAutoRun?(id: string): void
   }
-  conversations: Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'runScheduled' | 'sentRef' | 'capacityAvailable' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'waitingPlanRequest' | 'leaveSpentAccount' | 'manualMemberRecovery'>>
+  conversations: Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'runScheduled' | 'sentRef' | 'capacityAvailable' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'waitingPlanRequest'>> & Partial<Pick<ConversationService, 'leaveSpentAccount'>>
   usage: { list(): AgentUsage[]; refresh(): Promise<AgentUsage[]> }
   beforeQuotaWait?(agent: AgentKind): Promise<void>
   // The mode runs start in, as the user last set it.
@@ -182,7 +181,7 @@ export class ScheduleService {
 
   // Runs still to start, which keep the computer awake.
   openCount(): number {
-    const found = this.db.prepare(`SELECT COUNT(*) AS count FROM scheduled_runs WHERE ${OPEN} AND error IS NOT ?`).get(MEMBER_RESUME_PAUSED)
+    const found = this.db.prepare(`SELECT COUNT(*) AS count FROM scheduled_runs WHERE ${OPEN}`).get()
     return Number(found?.count ?? 0)
   }
 
@@ -308,10 +307,7 @@ export class ScheduleService {
     const run = this.waiting(id)
     if (run.target.kind !== 'conversation' || !run.target.resumes) return publicRun(run)
     const { resumes, ...target } = run.target
-    if (this.memberResumePaused(run) && !target.text && !target.images?.length) {
-      throw new Rejection('member-resume-paused', MEMBER_RESUME_PAUSED)
-    }
-    this.settle(run, { target: JSON.stringify(target), ...(run.error === MEMBER_RESUME_PAUSED ? { error: null } : {}) })
+    this.settle(run, { target: JSON.stringify(target) })
     this.deps.limitChanged(run.target.conversationId, resumes)
     return publicRun(this.found(id))
   }
@@ -322,7 +318,6 @@ export class ScheduleService {
   private readonly byHand = new Set<string>()
   async runNow(id: string): Promise<ScheduledRun> {
     let run = this.waiting(id)
-    if (this.pauseMemberResume(run)) throw new Rejection('member-resume-paused', MEMBER_RESUME_PAUSED)
     if (this.autoRunBlocked(run)) throw new Rejection('dependencies-unfinished')
     if (run.target.kind === 'routine') {
       const agent = this.agentOf(run)
@@ -592,10 +587,7 @@ export class ScheduleService {
     const now = this.now()
     if (this.deps.beforeQuotaWait) {
       const checked = new Set<AgentKind>()
-      for (const waiting of this.rows("WHERE status = 'waiting' ORDER BY position")) {
-        const canPause = waiting.target.kind === 'conversation' || waiting.target.kind === 'resume'
-        const run = canPause ? this.rows('WHERE id = ?', waiting.id)[0] : waiting
-        if (!run || (canPause && (run.status !== 'waiting' || this.pauseMemberResume(run)))) continue
+      for (const run of this.rows("WHERE status = 'waiting' ORDER BY position")) {
         const quotaDelay = run.target.kind === 'resume' && run.resetsAt !== null && run.notBefore === run.resetsAt + GRACE_MS
         if ((!quotaDelay && run.notBefore !== null && run.notBefore > now) || this.autoRunBlocked(run) || this.onProvider(run)) continue
         if (run.target.kind === 'task' && this.deps.tasks.scheduleBlocker(run.target.taskId)) continue
@@ -608,7 +600,7 @@ export class ScheduleService {
       }
     }
     const due = this.rows("WHERE status = 'waiting' AND (not_before IS NULL OR not_before <= ?) AND (check_at IS NULL OR check_at <= ?) ORDER BY position", now, now)
-      .filter((run) => !this.pauseMemberResume(run) && !this.autoRunBlocked(run))
+      .filter((run) => !this.autoRunBlocked(run))
     if (due.length === 0) return
     // Only a reading taken now tells whether a quota has really reset.
     await this.deps.usage.refresh().catch(() => [])
@@ -616,11 +608,8 @@ export class ScheduleService {
     // An agent goes on with one run at a time, unless it has quota to spare; even then one starts
     // a pass, so the next reading counts it. The run each agent's next waits behind:
     const held = new Map<AgentKind, Row>()
-    for (const dueRun of due) {
-      // A user's reservation can take over a limit while a quota read is in flight.
-      const canPause = dueRun.target.kind === 'conversation' || dueRun.target.kind === 'resume'
-      const run = canPause ? this.rows('WHERE id = ?', dueRun.id)[0] : dueRun
-      if (!run || (canPause && (run.status !== 'waiting' || this.pauseMemberResume(run))) || this.autoRunBlocked(run)) continue
+    for (const run of due) {
+      if (this.autoRunBlocked(run)) continue
       const agent = this.agentOf(run)
       if (agent === null) {
         this.settle(run, { status: 'cancelled', error: this.goneReason(run), settled_at: this.now() })
@@ -660,22 +649,6 @@ export class ScheduleService {
       const current = agent === run.agent ? run : (this.settle(run, { agent }), this.found(run.id))
       if (this.claim(current)) await this.attempt(current)
     }
-  }
-
-  private memberResumePaused({ target, agent }: Pick<Row, 'target' | 'agent'>): boolean {
-    const limit = limitOf(target)
-    return Boolean(limit && (target.kind === 'resume' || target.kind === 'conversation')
-      && this.deps.conversations.manualMemberRecovery?.(target.conversationId, limit.stageId, agent))
-  }
-
-  private pauseMemberResume(run: Row): boolean {
-    if (!this.memberResumePaused(run)) return false
-    if (run.target.kind === 'resume') this.cancel(run.id, MEMBER_RESUME_PAUSED)
-    else if (run.error !== MEMBER_RESUME_PAUSED) {
-      this.settle(run, { error: MEMBER_RESUME_PAUSED })
-      this.limitChanged(run)
-    }
-    return true
   }
 
   // Why a run has nothing left to spend an agent on.

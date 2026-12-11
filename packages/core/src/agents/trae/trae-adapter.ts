@@ -46,7 +46,6 @@ export const trae: AgentAdapter = {
     prepare: async () => ({ command: await requireTrae() }),
     ready: async () => {}
   },
-  manualMemberRecovery: true,
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },
   optionsFromState: true,
   // Small jobs (titles, translations, branch names) go through `traecli exec`, which takes Codex's

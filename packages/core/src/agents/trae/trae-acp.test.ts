@@ -167,35 +167,6 @@ describe('TRAE CLI ACP', () => {
   it('says to sign in when TRAE refuses the session', () => {
     expect(replay(unsigned).failure()).toBe('TRAE CLI 未登录，请先在终端里登录后重试')
   })
-  it.each([
-    [{ message: 'Authentication required' }, 'TRAE 账号需要登录（ACP -32000）'],
-    [{ message: 'Internal error', data: { message: 'Authentication required', token: 'secret-value' } }, 'TRAE 请求失败（ACP -32000）'],
-    [{ message: 'Authentication required: secret-value' }, 'TRAE 请求失败（ACP -32000）'],
-    [{ message: 'Quota exceeded', data: { trae_error_info: 'usageLimitExceeded' } }, 'TRAE 请求失败（ACP -32000）'],
-    [{}, 'TRAE 请求失败（ACP -32000）']
-  ])('requires the canonical auth error in a managed prompt response (%j)', (payload, error) => {
-    const driver = opened(session, { manualMemberRecovery: true })
-    const prompt = driver.send('go')
-    send(driver, prompt.logged)
-    const { id } = Frame.parse(prompt.logged)
-    receive(driver, { id, error: { code: -32000, ...payload } })
-    expect(items(driver, 'turn')).toMatchObject([{ state: 'failed', error }])
-    expect(items(driver, 'usageLimit')).toHaveLength(0)
-  })
-
-  it.each([{ message: 'Internal error: secret-value' }, {}])('redacts an ambiguous -32000 during session opening (%j)', (payload) => {
-    const driver = replay(unsigned.slice(0, -1), { manualMemberRecovery: true })
-    receive(driver, { id: 'trae-session', error: { code: -32000, ...payload } })
-    expect(driver.failure()).toBe('session/new: TRAE 请求失败（ACP -32000）')
-  })
-
-  it('still recognizes a lost session without disclosing the provider detail', () => {
-    const driver = replay(resumed.slice(0, 3), { resume: 'old-session', manualMemberRecovery: true })
-    receive(driver, { id: 'trae-session', error: { code: -32000, message: 'Session old-session not found' } })
-    expect(driver.sessionLost()).toBe(true)
-    expect(driver.failure()).toBe('session/load: TRAE 请求失败（ACP -32000）')
-  })
-
   // A turn the account's allowance stopped ends as a usage limit, which core can wait out or move off
   // to another account; a rate limit or a billing switch is an ordinary failed turn.
   it('ends a turn stopped by the account’s quota as a usage limit, and any other failure as a plain one', () => {
@@ -214,5 +185,23 @@ describe('TRAE CLI ACP', () => {
       expect(items(failed, 'turn').at(-1)).toMatchObject({ state: 'failed' })
       expect(items(failed, 'usageLimit')).toHaveLength(0)
     }
+  })
+
+  // TRAE can answer a failed prompt with a bare "Internal error" and put the cause in its data.
+  it('keeps the detail of an Internal error, and takes a spent quota in its data as a usage limit', () => {
+    const stop = (data: unknown) => {
+      const driver = opened(session)
+      const prompt = driver.send('go')
+      send(driver, prompt.logged)
+      receive(driver, { jsonrpc: '2.0', id: (prompt.logged as { id: string }).id, error: { code: -32603, message: 'Internal error', data } })
+      return driver
+    }
+    const detailed = stop({ details: 'upstream model returned 502' })
+    expect(items(detailed, 'turn').at(-1)).toMatchObject({ state: 'failed', error: 'Internal error：upstream model returned 502' })
+    expect(items(detailed, 'usageLimit')).toHaveLength(0)
+    const spent = stop({ trae_error_info: 'usageLimitExceeded' })
+    expect(items(spent, 'turn').at(-1)).toMatchObject({ state: 'failed', error: 'Internal error（usageLimitExceeded）' })
+    expect(items(spent, 'usageLimit')).toMatchObject([{ status: 'waiting', resetsAt: null }])
+    expect(items(stop(undefined), 'turn').at(-1)).toMatchObject({ state: 'failed', error: 'Internal error' })
   })
 })

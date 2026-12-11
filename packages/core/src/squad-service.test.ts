@@ -3,23 +3,16 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
-import { AgentProfile, agentDescriptor, conversationAlert, type AgentKind, type AgentUsage, type Conversation, type Squad, type SquadRun, type SquadWork, type WorkFailureNotice } from '@antumi/protocol'
+import { AgentProfile, agentDescriptor, conversationAlert, type Conversation, type Squad, type SquadRun, type SquadWork, type WorkFailureNotice } from '@antumi/protocol'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import { AgentAccountStore } from './agent-accounts'
-import { UsageService } from './usage-service'
-import { UsageAutomation } from './usage-automation'
 import { AttachmentStore } from './attachment-store'
-import { ChatLog } from './chat-log'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { STEER_TIMING } from './chat-host'
 import { ProjectConfigStore } from './project-config'
 import { ProjectRegistry } from './project-registry'
-import { ScheduleService } from './schedule-service'
-import { UsageLimitResumes } from './usage-limit-resume'
 import { SquadService } from './squad-service'
 import { SquadStore } from './squad-store'
 import { TaskService } from './task-service'
@@ -39,7 +32,6 @@ describe('squad execution', () => {
   let store: SquadStore
   let squad: Squad
   let taskId: string
-  let limits: UsageLimitResumes | undefined
   const changed: SquadRun[] = []
   const failures: WorkFailureNotice[] = []
   const summaries: Conversation[] = []
@@ -57,7 +49,7 @@ describe('squad execution', () => {
     chats = new ConversationService(chatsStore, daemon, path.join(root, 'sessions'), (event) => {
       if (event.type === 'changed') { summaries.push(event.conversation); service.chatChanged(event.conversation); squads.conversationChanged(event.conversation) }
       else if (event.type === 'workFailed') failures.push(event.notice)
-      else if (event.type === 'chatItems') { limits?.observe(event.conversationId, event.items); squads.observe(event.conversationId, event.items) }
+      else if (event.type === 'chatItems') squads.observe(event.conversationId, event.items)
       else if (event.type === 'planApproved') service.recordPlan(event.taskId, event.plan)
     }, projects, attachments)
     service = new TaskService(tasks, projects, path.join(root, 'worktrees'), (event) => {
@@ -80,7 +72,6 @@ describe('squad execution', () => {
     const db = path.join(root, 'antumi.db')
     tasks = new TaskStore(db); chatsStore = new ConversationStore(db); projects = new ProjectRegistry(db)
     daemon = fakeChatDaemon()
-    limits = undefined
     daemon.reply = () => {}
     openServices()
     const repo = path.join(root, 'project'); mkdirSync(repo)
@@ -107,308 +98,6 @@ describe('squad execution', () => {
   async function releaseLeader() { complete(chats.get(leaderId()).sessionId!, 'delegated'); await waitFor(() => current().works.some((work) => work.state === 'running')) }
 
   const userFrames = (sessionId: string) => daemon.written(sessionId).filter((frame) => JSON.stringify(frame).includes('"type":"user"'))
-
-  it.each([
-    ['quota', { code: -32603, message: 'Internal error', data: { trae_error_info: 'usageLimitExceeded', message: 'Bearer secret-value' } }, '额度已耗尽'],
-    ['quota-title', { code: -32603, message: 'You have exceeded your usage quota. Bearer secret-value' }, '额度已耗尽'],
-    ['unknown-auth', { code: -32000, message: 'Internal error', data: { details: 'Authentication required', token: 'secret-value' } }, 'TRAE 请求失败（ACP -32000）'],
-    ['auth', { code: -32000, message: 'Authentication required' }, '需要登录'],
-    ['generic', { code: -32603, message: 'Internal error' }, 'Internal error'],
-    ['malformed', { code: -32603, message: 'Internal error', data: { message: 'quota exceeded', trae_error_info: ['usageLimitExceeded'] } }, 'Internal error'],
-    ['exit', null, 'CLI 进程退出']
-  ] as const)('returns the failed TRAE stage through squad after %s', async (scenario, error, summary) => {
-    daemon.answerAcp = true
-    await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, agent: 'trae' } : member) })
-    chats.setAccounts({ exists: () => true, activeOf: () => 'other', launch: async () => ({ id: 'spent', env: null }) })
-    const updatedAt = Date.now() - 60_000
-    const missingDataAt = Date.now()
-    const window = { kind: 'session', model: null, usedPercent: 100, windowMinutes: 300, resetsAt: Date.now() + 60_000 } as const
-    const reading: AgentUsage = { agent: 'trae', account: 'spent', status: scenario === 'auth' ? 'error' : 'ok', windows: [window], plan: null, error: null, updatedAt, resetCredits: null }
-    let readings: AgentUsage[] = scenario === 'generic' ? [{ ...reading, account: 'other' }]
-      : scenario === 'unknown-auth' ? [{ ...reading, status: 'error', windows: [], updatedAt: missingDataAt }]
-      : [reading]
-    const list = () => readings
-    chats.setMemberUsage(list)
-    // Install the same recovery observer as core, with spies for quota writes and sends.
-    const switchAccount = vi.fn(() => 'other')
-    const refresh = vi.fn(async () => list())
-    const beforeQuotaWait = vi.fn(async () => {})
-    const schedules = new ScheduleService(path.join(root, 'antumi.db'), {
-      tasks: { get: (task) => tasks.get(task) ?? null, scheduleBlocker: () => null, start: (task) => service.start(task), resumeChat: (task) => service.resumeChat(task) },
-      conversations: chats, usage: { list, refresh }, beforeQuotaWait, mode: () => 'acceptEdits', emit: () => {}, limitChanged: () => {},
-      routines: { pass: async () => {}, get: () => null, pickAgent: () => 'trae', runChanged: () => {} }
-    })
-    limits = new UsageLimitResumes(schedules, chats, { list }, () => {}, Date.now, switchAccount)
-    try {
-      await start(); await dispatch(id(2)); await releaseLeader()
-      const work = current().works[0]!
-      const session = workSession(work)
-      const prompts = () => daemon.written(session).filter((frame) => JSON.stringify(frame).includes('"method":"session/prompt"'))
-      const prompt = z.object({ id: z.string() }).parse(prompts().at(-1))
-      if (error) daemon.emit(session, { id: prompt.id, error })
-      else {
-        daemon.emit(session, { method: 'session/update', params: { sessionId: 'provider-session', update: {
-          sessionUpdate: 'tool_call', toolCallId: 'write', title: 'write file', kind: 'execute', status: 'completed'
-        } } })
-        chats.handleStderr(session, 'quota exceeded\nAuthorization: Bearer secret-value')
-        daemon.exit(session, 1)
-      }
-      await waitFor(() => current().works[0]?.delivered === true)
-      const failed = current().works[0]!
-      expect(failed.state).toBe('failed')
-      expect(failed.error).toContain(summary)
-      expect(failed.error).toContain('失败账号 spent（非主账号）')
-      const failureReading = scenario === 'generic' ? '额度读取 未知'
-        : scenario === 'unknown-auth' ? '最近一次额度读取失败 · 旧额度 未知 · 旧额度数据时间 未知'
-        : scenario === 'auth' ? `最近一次额度读取失败 · 旧额度 已耗尽 · 旧额度数据时间 ${new Date(updatedAt).toISOString()}`
-        : new Date(updatedAt).toISOString()
-      expect(failed.error).toContain(failureReading)
-      if (scenario === 'auth' || scenario === 'unknown-auth') expect(failed.error).not.toContain('本次刷新失败')
-      if (scenario === 'unknown-auth') expect(failed.error).not.toContain(`旧额度数据时间 ${new Date(missingDataAt).toISOString()}`)
-      if (scenario === 'unknown-auth') expect(failed.error).not.toMatch(/登录|鉴权/)
-      // The existing client hides a turn's error when a separate quota card names the turn.
-      const stageItems = chats.chatPage(work.conversationId!).items
-      expect(stageItems).toContainEqual(expect.objectContaining({ kind: 'turn', state: 'failed', error: failed.error }))
-      expect(stageItems.filter((item) => item.kind === 'usageLimit')).toHaveLength(0)
-      if (scenario === 'auth') expect(failed.error).toContain('最近一次额度读取失败')
-      if (scenario === 'malformed') expect(failed.error).not.toContain('额度已耗尽（usageLimitExceeded')
-      expect(failed.error).toContain('自动续跑已暂停')
-      expect(failed.error).toContain('sessions/')
-      expect(failed.error).not.toContain('secret-value')
-      expect(chats.messages(leaderId()).filter((message) => message.text.includes('失败账号 spent'))).toHaveLength(1)
-      readings = [{ ...reading, account: 'other', updatedAt: Date.now() }]
-      const replay = () => {
-        const history = new ConversationService(chatsStore, daemon, path.join(root, 'sessions'), () => {}, projects, new AttachmentStore(path.join(root, 'attachments')))
-        history.setMemberUsage(() => { throw new Error('history should not read current quota') })
-        return history.chatPage(work.conversationId!).items.findLast((item) => item.kind === 'turn')
-      }
-      expect(replay()).toMatchObject({ state: 'failed', error: failed.error })
-      if (scenario === 'exit') {
-        expect(chats.chatPage(work.conversationId!).items).toContainEqual(expect.objectContaining({ kind: 'tool', id: 'tool:write', status: 'done' }))
-        await expect(squads.dispatch(leaderId(), failed.memberId, failed.instruction, failed.capability, failed.id))
-          .rejects.toMatchObject({ reason: 'member-resume-paused' })
-        expect(current().works).toHaveLength(1)
-        expect(chats.messages(leaderId()).findLast((message) => message.text.includes(failed.id))?.text).toContain('请让用户')
-      }
-      await schedules.tick()
-      expect(prompts()).toHaveLength(1)
-      expect(switchAccount).not.toHaveBeenCalled()
-      expect(refresh).not.toHaveBeenCalled()
-      expect(schedules.openCount()).toBe(0)
-      if (scenario === 'exit') {
-        const turn = chats.chatPage(work.conversationId!).items.findLast((item) => item.kind === 'turn')!
-        const limit = { stageId: turn.stageId, itemId: turn.id.replace(/^turn:/, 'limit:') }
-        readings = [reading]
-        const legacy = schedules.createResume(work.conversationId!, limit, null, { switchedTo: 'other', held: true })
-        await schedules.tick()
-        expect(schedules.find(legacy.id)).toMatchObject({ status: 'cancelled' })
-        const reservation = schedules.create({ kind: 'conversation', conversationId: work.conversationId!, text: '', resumes: limit }, null)
-        await schedules.tick()
-        expect(schedules.find(reservation.id)).toMatchObject({ status: 'waiting', target: { kind: 'conversation', text: '', resumes: limit }, error: expect.stringContaining('成员续跑已暂停') })
-        await expect(schedules.runNow(reservation.id)).rejects.toMatchObject({ reason: 'member-resume-paused' })
-        expect(() => schedules.unbind(reservation.id)).toThrow(expect.objectContaining({ reason: 'member-resume-paused' }))
-        await expect(limits.retry(work.conversationId!, limit.stageId, limit.itemId)).rejects.toMatchObject({ reason: 'member-resume-paused' })
-        expect(() => limits!.setAutoContinue(work.conversationId!, limit.stageId, limit.itemId, true)).toThrow(expect.objectContaining({ reason: 'member-resume-paused' }))
-        expect(beforeQuotaWait).not.toHaveBeenCalled()
-        expect(refresh).not.toHaveBeenCalled()
-        expect(schedules.openCount()).toBe(0)
-        expect(prompts()).toHaveLength(1)
-        expect(daemon.spawns.filter((spawn) => spawn.agent === 'trae')).toHaveLength(1)
-      }
-      if (scenario === 'quota') {
-        const stage = chats.stages(work.conversationId!).at(-1)!
-        const log = ChatLog.of(path.join(root, 'sessions'), work.conversationId!, stage.id)
-        writeFileSync(log.file, log.read().records.filter((record) => record.dir !== 'item').map((record) => JSON.stringify(record)).join('\n') + '\n')
-        expect(replay()).toMatchObject({ error: expect.stringContaining('额度读取 未知 · 数据时间 未知') })
-        complete(chats.get(leaderId()).sessionId!, 'checked the files')
-        const retried = await squads.retry(current().id, failed.id)
-        expect(retried.works.at(-1)).toMatchObject({ retryOf: failed.id, state: 'queued' })
-      }
-    } finally { await schedules.stop() }
-  })
-
-  it('settles a TRAE failure before exit observation and switches only on independent quota reads', async () => {
-    daemon.answerAcp = true
-    await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, agent: 'trae' } : member) })
-    const now = Date.now()
-    let clock = now - 60_000
-    writeFileSync(path.join(root, 'accounts.json'), JSON.stringify({
-      version: 1,
-      accounts: ['spent', 'other'].map((id) => ({ id, agent: 'trae', label: null, email: null, plan: null, createdAt: 0 })),
-      active: { trae: 'spent' }, autoSwitch: false
-    }))
-    const accounts = new AgentAccountStore(path.join(root, 'accounts.json'), path.join(root, 'account-homes'), {
-      signIn: async () => { throw new Error('unused') }, waitForExit: async () => null,
-      accountChanged: () => {}, changed: () => {}
-    })
-    await accounts.load()
-    vi.spyOn(accounts, 'launch').mockResolvedValue({ id: 'spent', env: null })
-    const listAccounts = accounts.list.bind(accounts)
-    vi.spyOn(accounts, 'list').mockImplementation(() => {
-      const list = listAccounts()
-      return { ...list, accounts: list.accounts.map((account) => account.agent === 'trae' ? { ...account, signedIn: true } : account) }
-    })
-    chats.setAccounts(accounts)
-    const slots = ['spent', 'other'].map((id) => ({ agent: 'trae' as const, id, home: undefined }))
-    let independentRead = false
-    let failNextRead = false
-    const source = vi.fn<NonNullable<ConstructorParameters<typeof UsageService>[0]['trae']>>(async (_home, account) => {
-      if (account?.id === 'spent' && failNextRead) {
-        failNextRead = false
-        throw new Error('temporary quota read failure')
-      }
-      return {
-        signedIn: true, plan: null, windows: [{ kind: 'session' as const, model: null, usedPercent: account?.id === 'spent' && independentRead ? 100 : 3, windowMinutes: 300, resetsAt: now + 60_000 }]
-      }
-    })
-    const usage = new UsageService({ trae: source }, (entry) => {
-      accounts.observeUsage(usage.list(), clock)
-    }, () => clock, {}, () => slots)
-    const automation = new UsageAutomation(path.join(root, 'antumi.db'), {
-      accounts: () => accounts.list(), usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
-      switchAccount: (agent, account) => accounts.switchFrom(agent, account, usage.list(), clock),
-      consume: async () => 'reset', warmup: async () => {}, restored: () => {}
-    }, () => clock)
-    const preflight = vi.fn((agent: AgentKind) => automation.ensureQuota(agent))
-    const schedules = new ScheduleService(path.join(root, 'antumi.db'), {
-      tasks: {
-        get: (task) => tasks.get(task) ?? null,
-        scheduleBlocker: (task) => service.scheduleBlocker(task),
-        start: (task, allowBypass, unattended) => service.start(task, allowBypass, unattended),
-        resumeChat: (task, allowBypass) => service.resumeChat(task, allowBypass)
-      },
-      conversations: chats,
-      usage: { list: () => usage.list(), refresh: () => usage.refresh() },
-      beforeQuotaWait: preflight,
-      mode: () => 'acceptEdits', emit: () => {}, limitChanged: () => {},
-      routines: { pass: async () => {}, get: () => null, pickAgent: () => 'trae', runChanged: () => {} }
-    }, () => clock)
-    chats.setMemberUsage(() => usage.list())
-    await usage.refresh()
-    const dataReadAt = clock
-    failNextRead = true
-    clock = now - 30_000
-    const loggedReadFailure = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try { await usage.readAccount('trae', 'spent') } finally { loggedReadFailure.mockRestore() }
-    expect(usage.list().find((entry) => entry.account === 'spent')).toMatchObject({ status: 'error', updatedAt: dataReadAt })
-    await start(); await dispatch(id(2)); await releaseLeader()
-    const work = current().works[0]!
-    const session = workSession(work)
-    const deliver = daemon.deliver
-    let failedExit = false
-    daemon.deliver = (event) => {
-      if (event.event !== 'exit' || event.sessionId !== session) { deliver(event); return }
-      const failed = chats.handleExit(session, event.exitCode)
-      failedExit ||= failed
-      usage.refreshAfterAgentExit(failed)
-    }
-    const prompts = () => daemon.written(session).filter((frame) => JSON.stringify(frame).includes('"method":"session/prompt"'))
-    const prompt = z.object({ id: z.string() }).parse(prompts().at(-1))
-    clock = now
-    try {
-      daemon.emit(session, { id: prompt.id, error: { code: -32603, message: 'Internal error' } })
-      await waitFor(() => current().works[0]?.delivered === true)
-      expect(failedExit).toBe(true)
-      expect(source.mock.calls.filter(([, account]) => account?.id === 'spent')).toHaveLength(2)
-      const failed = current().works[0]!
-      expect(failed.error?.match(/失败当时快照/g)).toHaveLength(1)
-      expect(failed.error).toContain('失败账号 spent')
-      expect(failed.error).toContain('最近一次额度读取失败')
-      expect(failed.error).toContain(`旧额度 可用 · 旧额度数据时间 ${new Date(dataReadAt).toISOString()}`)
-      expect(failed.error).not.toContain('本次刷新失败')
-      expect(prompts()).toHaveLength(1)
-
-      // A due task uses the last stored reading for preflight, then takes its normal fresh read.
-      const scheduledTask = service.create({ title: 'Wait for quota', repos: service.get(taskId).repos.map((repo) => repo.path), agent: 'trae' })
-      const scheduled = schedules.create({ kind: 'task', taskId: scheduledTask.id }, clock + 1_000)
-      await schedules.tick()
-      expect(preflight).not.toHaveBeenCalled()
-      independentRead = true
-      clock += 1_000
-      await schedules.tick()
-      expect(preflight).not.toHaveBeenCalled()
-      expect(schedules.find(scheduled.id)).toMatchObject({ status: 'waiting' })
-      expect(accounts.activeOf('trae')).toBe('spent')
-      expect(source.mock.calls.filter(([, account]) => account?.id === 'spent')).toHaveLength(3)
-
-      await accounts.setAutoSwitch(true)
-      await schedules.tick()
-      expect(preflight).toHaveBeenCalledWith('trae')
-      expect(accounts.activeOf('trae')).toBe('other')
-      expect(source.mock.calls.filter(([, account]) => account?.id === 'spent')).toHaveLength(3)
-      await usage.readAccount('trae', 'other')
-      expect(accounts.activeOf('trae')).toBe('other')
-      expect(current().works[0]?.error).toBe(failed.error)
-    } finally {
-      await schedules.stop()
-      await automation.close()
-      await usage.stop()
-      await accounts.setAutoSwitch(false)
-    }
-  })
-
-  it.each(['prompt error', 'process exit'] as const)('does not use a later quota reading for a buffered TRAE %s delivered to the squad', async (failure) => {
-    daemon.answerAcp = true
-    await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, agent: 'trae' } : member) })
-    const earlier = Date.now() - 60_000
-    let reading: AgentUsage = {
-      agent: 'trae', account: 'spent', status: 'ok', updatedAt: earlier, plan: null, error: null, resetCredits: null,
-      windows: [{ kind: 'session', model: null, usedPercent: 3, windowMinutes: 300, resetsAt: earlier + 3600_000 }]
-    }
-    chats.setAccounts({ exists: () => true, activeOf: () => 'spent', launch: async () => ({ id: 'spent', env: null }) })
-    chats.setMemberUsage(() => [reading])
-    await start(); await dispatch(id(2)); await releaseLeader()
-    const work = current().works[0]!
-    const session = workSession(work)
-    const messageReads = vi.spyOn(chats, 'messages')
-    const prompts = () => daemon.written(session).filter((frame) => JSON.stringify(frame).includes('"method":"session/prompt"'))
-    const prompt = z.object({ id: z.string() }).parse(prompts().at(-1))
-
-    const deliver = daemon.deliver
-    daemon.deliver = () => {}
-    if (failure === 'prompt error') daemon.emit(session, { id: prompt.id, error: { code: -32603, message: 'Internal error', data: { details: 'Bearer secret-value' } } })
-    else daemon.print(session, 'child terminated without a prompt response')
-    daemon.exit(session, 1)
-    reading = { ...reading, updatedAt: Date.now(), windows: reading.windows.map((window) => ({ ...window, usedPercent: 100 })) }
-    try {
-      const listed = await daemon.request('list', {})
-      await chats.reconcile(listed.sessions, Date.now() + 1)
-    } finally {
-      daemon.deliver = deliver
-    }
-
-    await squads.reconcile()
-    await waitFor(() => current().works[0]?.delivered === true)
-    const failed = current().works[0]!
-    expect(failed.state).toBe('failed')
-    expect(failed.error).toContain(failure === 'prompt error' ? 'Internal error' : 'TRAE CLI 进程退出（退出码 1）')
-    expect(failed.error).not.toContain('secret-value')
-    expect(failed.error).toContain('失败账号 spent')
-    expect(failed.error).toContain('额度读取 未知')
-    expect(failed.error).toContain('数据时间 未知')
-    expect(failed.error).toContain('额度 未知')
-    expect(failed.error).not.toContain('额度 已耗尽')
-    expect(failed.error?.match(/失败当时快照/g)).toHaveLength(1)
-    const history = new ConversationService(chatsStore, daemon, path.join(root, 'sessions'), () => {}, projects, new AttachmentStore(path.join(root, 'attachments')))
-    history.setMemberUsage(() => { throw new Error('history should not read current quota') })
-    expect(history.chatPage(work.conversationId!).items.findLast((item) => item.kind === 'turn')).toMatchObject({ state: 'failed', error: failed.error })
-    expect(prompts()).toHaveLength(1)
-    expect(messageReads.mock.calls.some(([conversationId]) => conversationId === work.conversationId)).toBe(false)
-    expect(chats.messages(leaderId()).filter((message) => message.text.includes('失败当时快照'))).toHaveLength(1)
-  })
-
-  it('leaves an active TRAE member stop on the ordinary exit refresh path', async () => {
-    daemon.answerAcp = true
-    await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, agent: 'trae' } : member) })
-    await start(); await dispatch(id(2)); await releaseLeader()
-    const session = workSession(current().works[0]!)
-    const exits = vi.spyOn(chats, 'handleExit')
-    await squads.control(current().id, 'stop')
-    expect(current().works[0]?.state).toBe('cancelled')
-    const at = exits.mock.calls.findIndex(([id]) => id === session)
-    expect(at).toBeGreaterThanOrEqual(0)
-    expect(exits.mock.results[at]).toEqual({ type: 'return', value: false })
-  })
 
   async function restartSquads() {
     await squads.close()

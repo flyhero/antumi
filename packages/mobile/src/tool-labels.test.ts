@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, agentDescriptor, shouldShowTurnPerformance, type ChatItem } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, agentDescriptor, antigravityProviderError, shouldShowTurnPerformance, type ChatItem } from '@antumi/protocol'
 import { readableNotice, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from './chat-text'
-import { fill, strings } from './i18n'
+import { fill, locale, strings } from './i18n'
 import { runSummary, toolDetail, toolLabel } from './tool-labels'
 
 // In whichever language the test machine runs: the words come from strings, the logic is checked.
@@ -59,6 +59,8 @@ describe('the chat’s own lines', () => {
 
   it('reads Claude’s epoch reset time as a clock time', () => {
     expect(readableNotice('Claude AI usage limit reached|1700000000')).not.toContain('1700000000')
+    expect(readableNotice('Agent execution error: trajectory converted to zero chat messages'))
+      .toBe(antigravityProviderError('Agent execution error: trajectory converted to zero chat messages', locale === 'zh' ? 'zh-CN' : 'en')?.summary)
     expect(readableNotice('plain words')).toBe('plain words')
   })
 

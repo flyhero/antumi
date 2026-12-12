@@ -469,6 +469,13 @@ export class Gateway {
         return
       }
       const id = frame.id
+      // A phone on its way out waits for its answers; it starts nothing new.
+      if (session.closing) {
+        if (typeof id === 'number' || typeof id === 'string') {
+          link.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'This phone is no longer paired', data: { reason: 'mobile-revoked' } } }))
+        }
+        return
+      }
       if (typeof id === 'number' || typeof id === 'string') {
         if (session.pending.size >= MAX_PENDING_REQUESTS) {
           link.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'too many requests at once', data: { reason: 'mobile-busy' } } }))

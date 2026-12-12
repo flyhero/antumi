@@ -31,6 +31,9 @@ const CALL = AgentCall.parse({
 
 const BIG = Array.from({ length: 300 }, (_, index) => `/projects/${index}/${'x'.repeat(1000)}`)
 
+// Answers the waiting mobile.chatDefaults call.
+let release = () => {}
+
 function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
   const implemented: Partial<RpcHandlers> = {
     'system.hello': ({ client }, connection) => {
@@ -60,10 +63,9 @@ function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
         managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0, archivedAt: archived ? 1 : null
       }
     },
-    'mobile.revoke': ({ deviceId }, connection) => {
-      if (connection.mobile && connection.mobile.deviceId !== deviceId) throw new Rejection('mobile-self-only', 'A phone can only remove its own pairing')
-      return mobile().revoke(deviceId)
-    },
+    'mobile.revoke': ({ deviceId }, connection) => mobile().revoke(deviceId, connection),
+    // Answers when a test lets it, so a call can be left waiting.
+    'mobile.chatDefaults': () => new Promise((resolve) => { release = () => resolve({ defaultPermissionMode: null }) }),
     'files.read': () => {
       calls.push('files.read')
       throw new Rejection('unexpected')
@@ -486,6 +488,25 @@ describe('the phone link', () => {
     await expect(connection.call('mobile.revoke', { deviceId })).resolves.toMatchObject({ devices: [] })
     expect(await connection.closed).toBe('revoked')
     expect(mobile.status().devices).toEqual([])
+  })
+
+  it('lets a phone remove only its own pairing', async () => {
+    const { connection: one } = await pair(generateKeyPair())
+    const { connection: other } = await pair(generateKeyPair())
+    await expect(one.call('mobile.revoke', { deviceId: other.welcome.deviceId })).rejects.toMatchObject({ reason: 'mobile-self-only' })
+    expect(mobile.status().devices).toHaveLength(2)
+  })
+
+  it('takes nothing more from a revoked phone while it waits for its last answer', async () => {
+    const { connection } = await pair(generateKeyPair(), 'operate')
+    const waiting = connection.call('mobile.chatDefaults', {})
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    mobile.revoke(connection.welcome.deviceId)
+    await expect(connection.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).rejects.toMatchObject({ reason: 'mobile-revoked' })
+    expect(calls).toEqual([])
+    release()
+    await expect(waiting).resolves.toEqual({ defaultPermissionMode: null })
+    expect(await connection.closed).toBe('revoked')
   })
 })
 

@@ -37,7 +37,9 @@ export type Connection = {
   onClose(listener: () => void): () => void
   // A paired phone's connection, declared in system.hello by the gateway: from then on core holds
   // it to MOBILE_METHODS for this access, and sends it only MOBILE_NOTIFICATIONS.
-  mobile?: { deviceId: string; access: MobileAccess }
+  // `revoked` is set the moment its device is removed: the gateway closes the link only once the
+  // phone has its last answer, and until then core takes nothing more from it.
+  mobile?: { deviceId: string; access: MobileAccess; revoked?: boolean }
   // Antumi's MCP server for a locked-down conversation: it may call that conversation's tools and nothing else.
   channelTools?: { conversationId: string }
   // Ends the connection from core's side, as when its phone is revoked.
@@ -119,6 +121,9 @@ export function startRpcServer(options: {
     if (!isRpcMethod(method)) {
       return errorFrame(id, RPC_ERROR.methodNotFound, `unknown method ${method}`)
     }
+    if (connection.mobile?.revoked) {
+      return errorFrame(id, RPC_ERROR.rejected, 'This phone is no longer paired', 'mobile-revoked')
+    }
     // Before any handler: a phone's request that its device may not make never reaches one.
     if (connection.mobile && !mobileMayCall(method, connection.mobile.access)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available on this phone`, 'mobile-not-allowed')
@@ -168,7 +173,7 @@ export function startRpcServer(options: {
       browsing: new Set(),
       usageKinds: new Set(LEGACY_USAGE_WINDOW_KINDS),
       notify: (name, params) => {
-        if (connection.mobile && !MOBILE_NOTIFICATIONS.has(name)) return
+        if (connection.mobile && (connection.mobile.revoked || !MOBILE_NOTIFICATIONS.has(name))) return
         if (connection.channelTools) return
         const frame = JSON.stringify({ jsonrpc: '2.0', method: name, params })
         if (connection.mobile && Buffer.byteLength(frame) > MAX_FRAME_BYTES) return

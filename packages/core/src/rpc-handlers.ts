@@ -15,7 +15,7 @@ import { describeProjects } from './project-choices'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { codexSpritesheetFile, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -829,12 +829,24 @@ export function createRpcHandlers(
     'pets.install': ({ id }) => petLibrary().install(id),
     'pets.cancel': ({ id }) => { petLibrary().cancel(id); return OK },
     'pets.remove': ({ id }) => petLibrary().remove(id),
-    'pets.read': ({ id }) => petLibrary().read(id),
-    'pets.importLocal': ({ path, conflict, source }) => petLibrary().importLocal(path, conflict, source),
+    'pets.read': async ({ id }, connection) => {
+      const resource = await petLibrary().read(id)
+      if (isCodexPetResource(resource) && codexSpritesheetFile(resource.manifest) === 'spritesheet.png' && !connection.reads?.has(PET_PNG_READ)) {
+        throw new Rejection('pet-client-upgrade-required', 'PNG pets require a newer Antumi client')
+      }
+      return resource
+    },
+    'pets.importLocal': ({ path, conflict, source }, connection) => petLibrary().importLocal(path, conflict, source, connection.reads?.has(PET_PNG_READ) ?? false),
     'pets.scanLocal': () => petLibrary().scanLocal(),
     'pets.communitySearch': (params) => petLibrary().communitySearch(params),
-    'pets.communityPreview': (params) => petLibrary().communityPreview(params),
-    'pets.communityInstall': (params) => petLibrary().communityInstall(params),
+    'pets.communityPreview': async (params, connection) => {
+      const preview = await petLibrary().communityPreview(params)
+      if (preview.mimeType === 'image/png' && !connection.reads?.has(PET_PNG_READ)) {
+        throw new Rejection('pet-client-upgrade-required', 'PNG pet previews require a newer Antumi client')
+      }
+      return preview
+    },
+    'pets.communityInstall': (params, connection) => petLibrary().communityInstall(params, connection.reads?.has(PET_PNG_READ) ?? false),
     'system.hello': ({ client, reads }, connection) => {
       connection.reads = new Set(reads ?? [])
       if (client?.kind === 'mobile') mobileService().authorize(connection, client.deviceId)

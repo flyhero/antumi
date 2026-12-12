@@ -10,6 +10,7 @@ import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { fakeChatDaemon } from './fake-chat-agent'
+import { gemini } from './agents/gemini/gemini-adapter'
 import { STEER_TIMING } from './chat-host'
 import { ProjectConfigStore } from './project-config'
 import { ProjectRegistry } from './project-registry'
@@ -352,6 +353,7 @@ describe('squad execution', () => {
     const sessionId = chats.get(leaderId()).sessionId!
     expect(live.id).not.toBe(old.id)
     expect(live.leaderConversationId).toBe(old.leaderConversationId)
+    await expect(squads.setMemberModel(old.id, squad.leaderId, { model: 'haiku', effort: null })).rejects.toMatchObject({ reason: 'not-running' })
     terminals.kill.mockClear()
     await squads.control(old.id, 'stop')
     expect(terminals.kill).not.toHaveBeenCalled()
@@ -425,9 +427,11 @@ describe('squad execution', () => {
     expect(daemon.spawns).toHaveLength(spawns)
     expect(current()).toMatchObject({ id: run.id, state: 'paused', openingPending: { setup: true } })
     squads.setProfiles(() => ({ ...profile, name: 'Changed leader' }))
+    await squads.setMemberModel(run.id, squad.leaderId, { model: 'haiku', effort: null })
     terminals.waitForExit.mockResolvedValueOnce(0)
     await squads.control(run.id, 'resume')
     expect(daemon.spawns).toHaveLength(spawns + 1)
+    expect(daemon.spawns.at(-1)?.args).toContain('haiku')
     expect(squads.runs(taskId)).toHaveLength(1)
     expect(current()).toMatchObject({ id: run.id, state: 'running', openingPending: null })
     expect(chats.get(investigation.id).profile).toEqual(profile)
@@ -695,7 +699,103 @@ describe('squad execution', () => {
     expect((await squads.create(link)).members[1]?.profileId).toBe(profile.id)
   })
 
-  it('runs both a custom team leader and its member on their configured provider', async () => {
+  it('switches a spent Gemini leader without asking it, carrying the task into the very next message', async () => {
+    const prepare = vi.spyOn(gemini.launch!, 'prepare').mockResolvedValue({ command: '/fake/gemini' })
+    const ready = vi.spyOn(gemini.launch!, 'ready').mockResolvedValue(undefined)
+    async function open(session: string) {
+      await waitFor(() => Boolean(frameSent(session, 'initialize')))
+      daemon.emit(session, { id: 'gemini-init', result: { protocolVersion: 1 } })
+      await waitFor(() => Boolean(frameSent(session, 'session/new')))
+      daemon.emit(session, { id: 'gemini-session', result: {
+        sessionId: session, modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'Default' }] },
+        models: { currentModelId: 'pro', availableModels: [{ modelId: 'pro', name: 'Pro' }, { modelId: 'flash', name: 'Flash' }] }
+      } })
+    }
+    try {
+      await squads.update(squad.id, withAgent(squad.leaderId, 'gemini'))
+      const starting = start()
+      await open('pipe-1')
+      const run = await starting
+      const leader = chats.get(leaderId())
+      daemon.emit('pipe-1', { id: 'gemini-prompt-1', error: { code: 429, message: 'Quota exceeded' } })
+      await waitFor(() => chats.get(leader.id).chat?.turn === 'idle')
+      const before = daemon.written('pipe-1')
+      await squads.setMemberModel(run.id, squad.leaderId, { model: 'flash', effort: null })
+      expect(daemon.written('pipe-1')).toEqual(before)
+      expect(chats.get(leader.id)).toMatchObject({ sessionId: null, chatOptions: { model: 'flash' } })
+      const resume = service.resumeChat(taskId)
+      await open('pipe-2')
+      await waitFor(() => Boolean(frameSent('pipe-2', 'session/set_model')))
+      expect(frameSent('pipe-2', 'session/set_model')).toMatchObject({ params: { modelId: 'flash' } })
+      daemon.emit('pipe-2', { id: 'gemini-initial-model', result: {} })
+      await resume
+      expect(chats.get(leader.id)).toMatchObject({ workspacePath: leader.workspacePath, workspaceReadOnly: true, readOnlyByInstruction: true, chatOptions: { model: 'flash', permissionMode: 'ask' } })
+      expect(frameSent('pipe-2', 'session/prompt')).toBeUndefined()
+      await chats.send(leader.id, 'Continue with the existing team')
+      const sent = JSON.stringify(frameSent('pipe-2', 'session/prompt'))
+      expect(sent).toContain('Continue with the existing team')
+      const handoff = readFileSync(/移交文件 (\S+?)，/.exec(sent)![1]!, 'utf8')
+      expect(handoff).toContain('Acceptance criteria')
+      expect(handoff).toContain('只负责协调')
+      expect((await dispatch(id(2))).state).toBe('queued')
+    } finally {
+      prepare.mockRestore()
+      ready.mockRestore()
+    }
+  })
+
+  it('uses the run choices for a retried developer and the leader woken by its result across a restart', async () => {
+    const profile = AgentProfile.parse({ id: id(5), name: 'Developer', agent: 'claude', capability: 'develop', permissions: { mode: 'acceptEdits' }, createdAt: 0, updatedAt: 0, archivedAt: null })
+    squads.setProfiles(() => profile)
+    const template = await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, profileId: profile.id } : member) })
+    const run = await start()
+    const first = await dispatch(id(2))
+    await releaseLeader()
+    const developer = chats.get(current().works[0]!.conversationId!)
+    writeFileSync(path.join(developer.workspacePath, 'pending.txt'), 'not committed')
+    const next = await squads.setMemberModel(run.id, squad.leaderId, { model: 'haiku', effort: null })
+    expect(next.squad.members[0]).toEqual({ ...run.squad.members[0], model: 'haiku' })
+    expect(changed.at(-1)).toEqual(next)
+    complete(developer.sessionId!, 'Limit reached', true)
+    await waitFor(() => current().works[0]?.delivered === true)
+    expect(daemon.spawns.at(-1)?.args).toContain('haiku')
+    expect(daemon.spawns.at(-1)?.args).toContain('--resume')
+    expect(JSON.stringify(userFrames(chats.get(leaderId()).sessionId!))).toContain('Limit reached')
+    await squads.control(run.id, 'stop')
+    const switched = await squads.setMemberModel(run.id, id(2), { model: 'sonnet', effort: 'high' })
+    expect(switched.squad.members[1]).toEqual({ ...run.squad.members[1], model: 'sonnet', effort: 'high' })
+    expect(switched.memberModes).toEqual(run.memberModes)
+    expect(squads.list()).toEqual([template])
+    await restartSquads()
+    await squads.retry(run.id, first.id)
+    await squads.control(run.id, 'resume')
+    await waitFor(() => current().works[1]?.state === 'running')
+    const retry = chats.get(current().works[1]!.conversationId!)
+    expect(retry).toMatchObject({ workspacePath: developer.workspacePath, profile, chatOptions: { permissionMode: 'acceptEdits', model: 'sonnet', effort: 'high' } })
+    expect(readFileSync(path.join(retry.workspacePath, 'pending.txt'), 'utf8')).toBe('not committed')
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+    expect(current().works[0]?.conversationId).toBe(developer.id)
+    expect(chats.get(leaderId()).chatOptions?.model).toBe('haiku')
+  })
+
+  it('rejects busy members, invalid choices and closed runs without stopping work', async () => {
+    const run = await start()
+    const choice = { model: 'haiku', effort: null }
+    await expect(squads.setMemberModel(run.id, squad.leaderId, choice)).rejects.toMatchObject({ reason: 'chat-busy' })
+    await expect(squads.setMemberModel(run.id, id(9), choice)).rejects.toMatchObject({ reason: 'squad-member-invalid' })
+    await expect(squads.setMemberModel(run.id, id(2), { ...choice, effort: 'high' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    expect(daemon.killed).toEqual([])
+    await dispatch(id(2))
+    await releaseLeader()
+    const session = workSession(current().works[0]!)
+    await expect(squads.setMemberModel(run.id, id(2), choice)).rejects.toMatchObject({ reason: 'chat-busy' })
+    expect(workSession(current().works[0]!)).toBe(session)
+    expect(current().squad).toEqual(run.squad)
+    await squads.cancel(taskId)
+    await expect(squads.setMemberModel(run.id, id(2), choice)).rejects.toMatchObject({ reason: 'not-running' })
+  })
+
+  it('keeps the configured provider for a team and lets the leader replace a retired model', async () => {
     const credentials = new CredentialStore(path.join(root, 'credentials.json'))
     await credentials.load()
     const providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
@@ -716,6 +816,15 @@ describe('squad execution', () => {
     expect(chats.get(member.conversationId!).modelProvider).toBe(provider.id)
     expect(daemon.spawns.every((spawn) => spawn.env?.ANTHROPIC_AUTH_TOKEN === 'team-key')).toBe(true)
     expect(daemon.spawns.every((spawn) => spawn.args.includes('team-model'))).toBe(true)
+
+    await providers.save({ ...provider, apiKey: null, models: [{ ...provider.models[0]!, id: 'replacement' }], defaultModel: 'replacement', smallModel: 'replacement' })
+    await expect(squads.setMemberModel(current().id, squad.leaderId, { model: 'haiku', effort: null })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    expect(current().squad.members[0]?.model).toBe('team-model')
+    await squads.setMemberModel(current().id, squad.leaderId, { model: 'replacement', effort: null })
+    complete(workSession(member))
+    await waitFor(() => current().works[0]?.delivered === true)
+    expect(daemon.spawns.at(-1)?.args).toContain('replacement')
+    expect(chats.get(leaderId()).modelProvider).toBe(provider.id)
   })
 
   it('launches a coordinator its brief keeps from editing, binds MCP scope before first dispatch and freezes the roster', async () => {
@@ -1058,6 +1167,8 @@ describe('squad execution', () => {
     expect(task.repos.every((repo) => repo.worktreePath && repo.worktreePath !== repo.path)).toBe(true)
     expect(new Set(task.repos.map((repo) => repo.worktreePath)).size).toBe(2)
     expect(chats.get(current().works[0]!.conversationId!).projectPaths).toEqual(task.repos.map((repo) => repo.worktreePath))
+    await squads.setMemberModel(current().id, squad.leaderId, { model: 'haiku', effort: null })
+    expect(service.get(taskId).repos).toEqual(task.repos)
   })
 
   it('transfers a waiting plan without authorizing the original planner to execute', async () => {

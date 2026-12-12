@@ -10575,6 +10575,12 @@ export const MESSAGES = {
     "zh": "队长",
     "en": "Team lead"
   },
+  "SquadWorkPanel.changeModel": { "zh": "更换模型", "en": "Change model" },
+  "SquadWorkPanel.changeMemberModel": { "zh": "为{name}更换本任务使用的模型", "en": "Change the model for {name} in this task" },
+  "SquadWorkPanel.taskModel": { "zh": "更换本任务使用的模型", "en": "Change model for this task" },
+  "SquadWorkPanel.modelBusy": { "zh": "请等待当前工作结束，或先停止团队再更换模型。", "en": "Wait for this work to finish or stop the team before changing the model." },
+  "SquadWorkPanel.leaderModelHint": { "zh": "队长从下一条消息或成员结果起使用新模型，团队设置不变。", "en": "The lead uses the new model for the next message or member result. Team settings stay the same." },
+  "SquadWorkPanel.memberModelHint": { "zh": "下次派活或重试时使用新模型，团队设置不变。", "en": "The new model applies to the next assignment or retry. Team settings stay the same." },
   "SquadWorkPanel.working_1865": {
     "zh": "{working} 人在干",
     "en": "{working} working"

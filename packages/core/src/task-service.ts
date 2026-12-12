@@ -1211,7 +1211,7 @@ export class TaskService {
     return this.changed(this.store.update(id, { plan }))
   }
 
-  async resumeSquadLeader(id: string, leader?: { permissionMode: ChatPermissionMode; allowBypass: boolean }, opening?: SquadOpeningHooks & {
+  async resumeSquadLeader(id: string, leader?: ModelChoice & { permissionMode: ChatPermissionMode; allowBypass: boolean }, opening?: SquadOpeningHooks & {
     setupWorktrees: readonly string[]
     coordinator: string
     handoffPath: string | null
@@ -1245,8 +1245,9 @@ export class TaskService {
           cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false,
           readable: handoffPath ? [...images.readable, handoffPath] : images.readable,
           // In its run's mode, by its brief alone; with no run to go by, fenced as it always was.
-          workspaceReadOnly: true, readOnlyByInstruction: Boolean(leader), session: 'resume', allowBypass: leader?.allowBypass ?? false,
-          ...(initial ? { ...task.launch, permissionMode: leader?.permissionMode ?? agentDescriptor(agent).readOnlyMode } : leader ? { permissionMode: leader.permissionMode } : {}),
+          workspaceReadOnly: true, readOnlyByInstruction: Boolean(leader), session: 'resume', allowBypass: false,
+          ...(initial ? { ...task.launch, permissionMode: agentDescriptor(agent).readOnlyMode } : {}),
+          ...leader,
           ...(opening?.profile ? { profile: opening.profile } : {}),
           deferOpening: Boolean(opening),
           ...(prompt && !handoffPath ? { opening: { text: prompt, imageIds } } : {})

@@ -1094,6 +1094,31 @@ describe('DiscussionService', () => {
       await expect(discussions.control(discussion.id, 'nextRound')).rejects.toMatchObject({ reason: 'discussion-format' })
     })
 
+    it('lists the members by letter for the split and takes the parts given by letter, anonymous or not', async () => {
+      answer = (member, prompt) => prompt.includes('## 拆题') ? '分工：\n- A：查缓存放哪\n- 成员 B：查失效策略' : prompt.includes('## 汇总') ? 'report' : `${member} found`
+      for (const anonymous of [false, true]) {
+        const discussion = await discussions.create(research({ anonymous }))
+        await until(() => state(discussion.id) === 'done')
+        expect(prompts(discussion, 'Cid')[0]).toContain(anonymous ? '- A：成员 A' : '- A：Ann')
+        expect(prompts(discussion, 'Ann')[0]).toContain('查缓存放哪')
+        expect(prompts(discussion, 'Bob')[0]).toContain('查失效策略')
+      }
+    })
+
+    it('goes on from a split after the chair answered a mention in its round', async () => {
+      let splits = 0
+      answer = (member, prompt) => prompt.includes('## 拆题') ? (++splits, split) : prompt.includes('## 汇总') ? 'report' : prompt.includes('why?') ? 'because' : `${member} found`
+      const discussion = await discussions.create(research())
+      await discussions.control(discussion.id, 'pause')
+      await until(() => state(discussion.id) === 'paused')
+      await discussions.post(discussion.id, 'Cid, why?', [by(discussion, 'Cid').id])
+      await until(() => discussions.posts(discussion.id).some((post) => post.kind === 'reply' && post.state === 'done'))
+      await discussions.control(discussion.id, 'resume')
+      await until(() => state(discussion.id) === 'done')
+      expect(splits).toBe(1)
+      expect(prompts(discussion, 'Ann')[0]).toContain('查缓存放哪')
+    })
+
     it('reports on the findings in once concluded, without one still failing', async () => {
       answer = (member, prompt) => prompt.includes('## 拆题') ? split : prompt.includes('## 汇总') ? 'report' : member === 'Bob' ? null : `${member} found`
       const discussion = await discussions.create(research())

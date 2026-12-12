@@ -313,7 +313,7 @@ export function splitPrompt(discussion: Discussion, chair: DiscussionMember, top
     topic,
     '',
     '## 可以分配的成员',
-    ...others.map((each) => describe(discussion, each)),
+    ...others.map((each) => describe(discussion, each).replace(/^- /, `- ${memberLetter(discussion, each.id)}：`)),
     '',
     '## 相关项目',
     projectList(discussion),
@@ -322,7 +322,7 @@ export function splitPrompt(discussion: Discussion, chair: DiscussionMember, top
     ...(userPosts.length > 0 ? ['', '## 用户的补充', ...userPosts.map((post) => post.text)] : []),
     '',
     '## 拆题',
-    '先用几句话说明你怎么拆。然后单独写一行「分工：」，下面每位成员一行，格式是「- 名字：要查清的事，以及查到什么程度算完」。每位成员都要分到，名字照上面写。',
+    '先用几句话说明你怎么拆。然后单独写一行「分工：」，下面每位成员一行，格式是「- 编号：要查清的事，以及查到什么程度算完」，编号是上面每位成员前的字母，只写字母。每位成员都要分到。',
     '你自己不领题，最后负责汇总。'
   ].filter((line, index, lines) => line !== '' || lines[index - 1] !== '').join('\n')
 }

@@ -672,7 +672,13 @@ export const MIGRATIONS = [
   `ALTER TABLE scheduled_runs ADD COLUMN limit_retired INTEGER NOT NULL DEFAULT 0;
    CREATE INDEX scheduled_runs_retryable_limit ON scheduled_runs(json_extract(target, '$.conversationId'), created_at)
      WHERE limit_retired = 0 AND status <> 'started'
-       AND (json_extract(target, '$.kind') = 'resume' OR json_type(target, '$.resumes') = 'object');`
+       AND (json_extract(target, '$.kind') = 'resume' OR json_type(target, '$.resumes') = 'object');`,
+  // What a routine does with its completed runs (Routine.handoff, JSON): hand the result on to a
+  // named agent or team as a task (feature routine-handoff).
+  `ALTER TABLE routines ADD COLUMN handoff TEXT;`,
+  // A routine run already handed on as a task, so a run settled again (a member waited on after
+  // its turn) is never handed on twice.
+  `ALTER TABLE scheduled_runs ADD COLUMN handed_off INTEGER NOT NULL DEFAULT 0;`
 ]
 
 

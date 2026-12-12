@@ -10968,6 +10968,12 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .routine-editor-options .project-picker { font-size: 12px; }
 .routine-editor-quota { font-size: 11px; }
 .routine-editor-reads { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+/* Handoff after a completed run (feature routine-handoff): target, start mode and the note. */
+.routine-editor-handoff { display: grid; gap: 8px; width: 100%; }
+.routine-editor-handoff-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.routine-editor-handoff-start { display: inline-flex; align-items: center; gap: 6px; }
+.routine-editor-handoff-note { display: grid; gap: 4px; }
+.routine-editor-handoff-note .input { width: 100%; min-height: 48px; padding: 8px 10px; resize: vertical; font: inherit; font-size: 13px; line-height: 1.5; }
 /* Templates to start a routine from: rows of the same list the routines are, with what each does
    and when. The tabs above choose between the two lists. */
 .routine-template-when { display: inline-flex; align-items: center; gap: 4px; }

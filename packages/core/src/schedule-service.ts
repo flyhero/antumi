@@ -420,6 +420,13 @@ export class ScheduleService {
     return changed
   }
 
+  // Takes the handoff of a routine run (RoutineService): true the first time only, so a run
+  // settled again after a member waited on is never handed on twice.
+  claimHandoff(id: string): boolean {
+    return this.db.prepare('UPDATE scheduled_runs SET handed_off = 1, updated_at = ? WHERE id = ? AND handed_off = 0')
+      .run(this.now(), id).changes === 1
+  }
+
   // Looking at a run sent into an agent's home conversation is looking at every run that ended
   // there: they are read in the one conversation.
   markSeen(id: string): boolean {

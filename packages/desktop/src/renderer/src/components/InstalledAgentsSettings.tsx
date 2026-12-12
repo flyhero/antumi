@@ -15,6 +15,9 @@ import { agentReadinessText } from '../agent-readiness-text'
 import { useProviderProbes } from '../provider-probes'
 import { IntegrationHelp } from './IntegrationHelp'
 import { ClaudeRuntimeSettings } from './ClaudeRuntimeSettings'
+import { useAgentCatalog } from '../agent-models'
+import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
+import { effortLabel } from './ChatOptionsBar'
 
 const agentRunSettings: Partial<Record<AgentKind, typeof ClaudeRuntimeSettings>> = { claude: ClaudeRuntimeSettings }
 
@@ -58,6 +61,80 @@ function BackendControl({ kind, active }: { kind: AgentKind; active?: string | n
       <p className="settings-row-description">
         {active ? t('InstalledAgentsSettings.backendActive', { active: name(active) }) : t('InstalledAgentsSettings.backendHint')}
       </p>
+    </div>
+  )
+}
+
+// Default model Antumi starts an external agent on when no conversation, profile or delegation
+// picks one explicitly; unset follows the agent's own default and shows it by name.
+function DefaultModelControl({ kind, fetchCatalog }: { kind: AgentKind; fetchCatalog: boolean }) {
+  const settings = useCore((s) => s.chatSettings)
+  const catalog = useAgentCatalog(kind, fetchCatalog)
+  if (!settings?.agentDefaultModels) return null
+  const saved = settings.agentDefaultModels[kind] ?? null
+  const nativeDefault = catalog?.models.find((each) => each.isDefault)
+  const resolved = saved?.model ?? nativeDefault?.id ?? null
+  const models = catalog?.models ?? []
+  const unlisted = saved?.model && !models.some((each) => each.id === saved.model) ? saved.model : null
+  const listed = models.map((each) => ({
+    value: each.id,
+    label: each.label,
+    description: each.description,
+    suffix: modelMeta(each),
+    efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) }))
+  }))
+  const options = unlisted
+    ? [{
+        value: unlisted,
+        label: unlisted,
+        description: catalog === undefined ? null : t('AgentModelPicker.unlisted'),
+        efforts: saved?.effort ? [{ value: saved.effort, label: effortLabel(saved.effort) }] : []
+      }, ...listed]
+    : listed
+  const description = saved
+    ? t('InstalledAgentsSettings.defaultModelOverrideHint')
+    : nativeDefault
+      ? t('InstalledAgentsSettings.defaultModelFollowActive', { model: nativeDefault.label })
+      : t('InstalledAgentsSettings.defaultModelFollowHint')
+  return (
+    <div>
+      <div className="agent-install-actions">
+        <span className="settings-row-description">{t('InstalledAgentsSettings.defaultModel')}</span>
+        {options.length > 0 ? (
+          <ChatModelPicker
+            models={options}
+            model={saved?.model ?? null}
+            resolvedModel={resolved}
+            effort={saved?.effort ?? null}
+            defaultChoice={{
+              label: t('InstalledAgentsSettings.defaultModelFollow'),
+              description: nativeDefault?.label ?? null
+            }}
+            align="start"
+            placement="below"
+            onDefault={() => void setChatSettings({ agentDefaultModels: { [kind]: null } })}
+            onModel={(model) => {
+              const efforts = models.find((each) => each.id === model)?.efforts ?? []
+              const effort = saved?.effort && efforts.includes(saved.effort) ? saved.effort : undefined
+              void setChatSettings({ agentDefaultModels: { [kind]: { model, ...(effort ? { effort } : {}) } } })
+            }}
+            onEffort={(effort) => {
+              if (!resolved) return
+              void setChatSettings({ agentDefaultModels: { [kind]: { model: resolved, effort } } })
+            }}
+          />
+        ) : (
+          <ChatPicker
+            label={t('InstalledAgentsSettings.defaultModel')}
+            value=""
+            placeholder={fetchCatalog && catalog === undefined ? t('AgentModelPicker.loadingModels') : t('AgentModelPicker.agentDefaultModel')}
+            options={[]}
+            disabled
+            onChange={() => {}}
+          />
+        )}
+      </div>
+      <p className="settings-row-description">{description}</p>
     </div>
   )
 }
@@ -259,6 +336,9 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
           </div>
         ) : (readiness.state === 'needs-account' || readiness.state === 'needs-provider' || readiness.state === 'unknown-auth' || readiness.state === 'authorize-on-use') && <Fix label={t('InstalledAgentsSettings.signIn')} command={agentDescriptor(kind, getLocale()).environment.signIn} />}
         {backendChoices(kind).length > 0 && <BackendControl kind={kind} active={check.runtime?.active} />}
+        {enabled && check.status === 'ok' && !check.problem && (
+          <DefaultModelControl kind={kind} fetchCatalog={enabled && (!checkNative || nativeModels.state === 'listed')} />
+        )}
         <CliMaintenance kind={kind} check={check} />
       </div>
       <div className="settings-row-control">

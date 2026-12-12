@@ -6130,4 +6130,71 @@ describe('ConversationService', () => {
     })
   })
 
+  it('applies configured agent defaults to new chats, preserves explicit overrides, and clears back to external default', async () => {
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.create('claude', [])
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+
+    // Explicit model wins and does not inherit the default's effort.
+    await service.create('claude', [], true, { model: 'haiku' })
+    const overridden = daemon.spawns.at(-1)?.args ?? []
+    expect(overridden).toEqual(expect.arrayContaining(['--model', 'haiku']))
+    expect(overridden).not.toContain('--effort')
+
+    // Explicit effort alone keeps the configured default model while overriding effort.
+    await service.create('claude', [], true, { effort: 'low' })
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'low']))
+
+    // Clearing the configured default restores the agent's own external default.
+    service.setAgentDefaultModels({ claude: null })
+    await service.create('claude', [])
+    const cleared = daemon.spawns.at(-1)?.args ?? []
+    expect(cleared).not.toContain('--model')
+    expect(cleared).not.toContain('--effort')
+  })
+
+  it('applies configured agent defaults to a delegated helper', async () => {
+    const parent = await service.create('claude', [])
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
+    await service.continue(helper.id)
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+  })
+
+  it('applies configured agent defaults when starting a task and respects explicit task model overrides', async () => {
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+
+    await service.startForTask({ ...task, id: 'task-override' }, { cwd: root, extraDirs: [], planOnly: false, session: 'new', model: 'haiku' })
+    const overridden = daemon.spawns.at(-1)?.args ?? []
+    expect(overridden).toEqual(expect.arrayContaining(['--model', 'haiku']))
+    expect(overridden).not.toContain('--effort')
+  })
+
+  it('ignores native agent default models when a conversation runs on a model provider', async () => {
+    const credentials = new CredentialStore(path.join(root, 'provider-default-credentials.json'))
+    await credentials.load()
+    const providers = new ModelProviderStore(path.join(root, 'provider-default-providers.json'), credentials)
+    await providers.load()
+    const saved = await providers.save({
+      id: null,
+      name: 'Anthropic Proxy',
+      preset: 'custom',
+      anthropic: { baseUrl: 'https://proxy.example/anthropic', auth: 'auth_token', env: {} },
+      openai: null,
+      models: [{ id: 'proxy-model', label: 'Proxy Model', contextWindow: null, maxOutput: null, efforts: [] }],
+      defaultModel: 'proxy-model',
+      smallModel: 'proxy-model',
+      agents: ['claude'],
+      apiKey: 'secret-key'
+    })
+    service.setModelProviders(providers)
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.create('claude', [], false, { modelProvider: saved.id })
+    const args = daemon.spawns.at(-1)?.args ?? []
+    expect(args).not.toEqual(expect.arrayContaining(['--model', 'sonnet']))
+    expect(args).not.toContain('--effort')
+  })
+
 })

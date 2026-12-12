@@ -36,6 +36,9 @@ export type UnattendedMode = z.infer<typeof UnattendedMode>
 export const TitleNaming = z.enum(['off', 'first', 'latest'])
 export type TitleNaming = z.infer<typeof TitleNaming>
 
+export const AgentDefaultModel = z.object({ model: z.string().trim().min(1).max(200), effort: z.string().trim().min(1).max(40).optional() })
+export type AgentDefaultModel = z.infer<typeof AgentDefaultModel>
+
 // How chats run on this machine, whichever window asks; core keeps them.
 // How many processes of one agent may run at once where the user set no limit for it.
 export const DEFAULT_AGENT_CONCURRENCY = 6
@@ -74,6 +77,10 @@ export const ChatSettings = z.object({
   // The backend new conversations of an agent with several run on, or auto (agent-backend.ts).
   // Older cores omit it.
   agentBackends: z.partialRecord(AgentKind, z.string().trim().min(1).max(40)).optional(),
+  // Default model and effort new conversations, delegations and tasks of an external agent start
+  // on when none is picked explicitly and no provider is used; null clears a choice through a
+  // partial update. Older cores omit it.
+  agentDefaultModels: z.partialRecord(AgentKind, AgentDefaultModel.nullable()).optional(),
   // Applies to live agent processes, including one awaiting the user's approval. Older cores
   // omit both limits, and send every agent's limit; this one only those the user changed.
   maxConcurrentAgents: z.number().int().min(1).max(50).optional(),

@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentDefaultModel, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -272,6 +272,7 @@ export class ConversationService {
   private userTodos = true
   private claudeAutoCompactWindow: number | null = null
   private isolatedHistory: Record<string, boolean> = {}
+  private agentDefaultModels: Partial<Record<AgentKind, AgentDefaultModel>> = {}
   private knowledgeBase: KnowledgeBase | null = null
   private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
@@ -489,6 +490,16 @@ export class ConversationService {
   // Read at each start too.
   setKnowledgeBase(knowledgeBase: KnowledgeBase | null): void {
     this.knowledgeBase = knowledgeBase
+  }
+
+  // Read at each start: applies to external agents when no conversation, profile or delegation
+  // picks a model explicitly and the stage runs on the agent's own account rather than a provider.
+  setAgentDefaultModels(models: Partial<Record<AgentKind, AgentDefaultModel | null>>): void {
+    const next: Partial<Record<AgentKind, AgentDefaultModel>> = {}
+    for (const [kind, choice] of Object.entries(models)) {
+      if (isAgentKind(kind) && choice) next[kind] = choice
+    }
+    this.agentDefaultModels = next
   }
 
   // The skills bundle an agent's start gets, from the library, or null for none; asked at each
@@ -2701,7 +2712,14 @@ export class ConversationService {
       providerId: stage.route.providerId, models: stage.route.models, defaultModel: stage.route.defaultModel,
       endpoint: { wire: stage.route.wire, baseUrl: stage.route.baseUrl }
     }) ?? [] : undefined
-    const remembered = this.rememberedOnProvider(chosen[stage.agent], onProvider, adapter)
+    const defaultChoice = stage.route ? undefined : this.agentDefaultModels[stage.agent]
+    const picked = chosen[stage.agent]
+    const stageChoice = picked?.model
+      ? picked
+      : defaultChoice
+        ? { ...picked, model: defaultChoice.model, ...(picked?.effort ? { effort: picked.effort } : defaultChoice.effort ? { effort: defaultChoice.effort } : {}) }
+        : picked
+    const remembered = this.rememberedOnProvider(stageChoice, onProvider, adapter)
     // Auto only where the model on this route takes it (a run nobody watches chose it by the
     // agent's own catalog, not knowing the route): the next mode such a run would take instead.
     if (permissionMode === 'auto' && onProvider) {

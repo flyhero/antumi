@@ -36,13 +36,13 @@ export function AccountCheckinRow({ account }: { account: AgentAccount }) {
     const result = await claimAccountCheckin(agent, id)
     if (signal?.aborted) return
     if (result && result.outcome !== 'failed') setStatus(result.status)
-    setFeedback(checkinOutcomeText(result))
+    setFeedback(checkinOutcomeText(result, agent))
     setClaiming(false)
   }
 
   const canClaim = canClaimCheckin(status, now)
   const canRetry = canRetryCheckin(status, now)
-  const text = status === null ? t('AgentAccounts.checkinFailed') : checkinStatusText(status, now)
+  const text = status === null ? t('AgentAccounts.checkinFailed') : checkinStatusText(status, now, agent)
   return (
     <SettingsRow
       label={t('AgentAccounts.checkinStatus')}

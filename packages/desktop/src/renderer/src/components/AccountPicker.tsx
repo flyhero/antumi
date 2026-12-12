@@ -4,9 +4,13 @@ import { setSettingsOpen, useCore } from '../core-store'
 import { accountName, accountsOf } from '../agent-accounts'
 import { ChatPicker, type PickerSize } from './ChatPicker'
 
-// What a row says of an account besides its name: the edition its API key is for, else who signed in.
+// What a row says of an account besides its name: the edition its API key is for, else who signed in and, for an agent with
+// several sites (TRAE's), the one its sign-in is at.
 export function accountDetail(account: AgentAccount): string | null {
-  if (!account.edition) return account.label ? account.email : null
+  if (!account.edition) {
+    const site = account.site ? agentDescriptor(account.agent, getLocale()).accountSites?.find((each) => each.id === account.site)?.label : undefined
+    return [account.label ? account.email : null, site].filter(Boolean).join(' · ') || null
+  }
   const edition = agentDescriptor(account.agent, getLocale()).accountKeys?.editions.find((each) => each.id === account.edition)?.label ?? account.edition
   // An account signed in in the browser (or not yet signed in, where the agent has that sign-in) holds no key: its site alone.
   if (agentDescriptor(account.agent).accountCredits && !account.signedIn) return edition

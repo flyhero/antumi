@@ -106,4 +106,48 @@ describe('account settings availability', () => {
     expect(html).not.toContain('今日签到')
     expect(html).not.toContain('这个版本没有每日签到')
   })
+
+  it('reads check-in for a signed-in TRAE account of the China site with its own sign-in, with its own hint and no token to give', () => {
+    useCore.setState({
+      rpc: { features: ['account-checkin-status', 'account-own-checkin'] } as never,
+      environment: { ...environment, checks: [check('trae', 'ok')] },
+      accounts: { accounts: [
+        account('trae', { signedIn: true, checkin: false }),
+        account('trae', { id: 'abroad', site: 'intl', signedIn: true }),
+        account('trae', { id: 'out', site: 'cn', signedIn: false, checkin: false })
+      ], active: {}, autoSwitch: true }
+    })
+    const html = render()
+    expect(html.match(/今日签到/g)).toHaveLength(1)
+    expect(html.match(/每天自动签到/g)).toHaveLength(1)
+    expect(html).toContain('一台电脑一天只能给一个账号签到')
+    expect(html).not.toContain('WorkBuddy 的活动条款')
+    expect(html).not.toContain('令牌')
+  })
+
+  it('says which site each TRAE account is at, and offers the user’s own check-in only once it reads as the China site', () => {
+    useCore.setState({
+      rpc: { features: ['account-checkin-status', 'account-own-checkin'] } as never,
+      environment: { ...environment, checks: [check('trae', 'ok')] },
+      accounts: { accounts: [
+        account('trae', { signedIn: true, site: 'intl', checkin: false }),
+        account('trae', { id: 'work', label: '工作', email: 'me@work.com', site: 'cn', signedIn: true, checkin: false })
+      ], active: {}, autoSwitch: true }
+    })
+    const html = render()
+    expect(html).toContain('国际版（trae.ai）')
+    expect(html).toContain('me@work.com · 国内版（trae.cn）')
+    expect(html.match(/今日签到/g)).toHaveLength(1)
+    expect(html).not.toContain('这个版本没有每日签到')
+  })
+
+  it('shows no TRAE check-in to a core that cannot read it with the account’s sign-in', () => {
+    useCore.setState({
+      rpc: { features: ['account-checkin-status'] } as never,
+      environment: { ...environment, checks: [check('trae', 'ok')] },
+      accounts: { accounts: [account('trae', { signedIn: true })], active: {}, autoSwitch: true }
+    })
+    expect(render()).not.toContain('今日签到')
+    expect(render()).not.toContain('每天自动签到')
+  })
 })

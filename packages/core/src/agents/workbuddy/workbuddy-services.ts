@@ -3,7 +3,7 @@ import type { AgentAccountStore } from '../../agent-accounts'
 import type { UsageReading } from '../../usage-source'
 import { requireCodebuddy } from '../codebuddy/codebuddy-cli'
 import { setWorkbuddyAccountOfSite, setWorkbuddyPlugins } from './workbuddy-adapter'
-import { WorkbuddyCheckins } from './workbuddy-checkin'
+import { AccountCheckins } from '../../account-checkins'
 import { checkinStatus, claimCheckin, workbuddyUsage } from './workbuddy-credits'
 import { codebuddyPluginCli, WorkbuddyPlugins } from './workbuddy-plugins'
 
@@ -52,13 +52,14 @@ export function workbuddyServices(deps: {
       })
       // The day's check-in, for the accounts the user turned it on for: asked a little after start and then every ten minutes, which
       // settles each account once a day (the service's day is Shanghai's).
-      const checkins = new WorkbuddyCheckins({
-        accounts: () => own().map((account) => ({ id: account.id, auth: deps.accounts().creditsAuth(AGENT, account.id), claims: deps.accounts().claimsCheckin(AGENT, account.id) })),
+      const checkins = new AccountCheckins({
+        accounts: () => own().map((account) => ({ id: account.id, claims: deps.accounts().claimsCheckin(AGENT, account.id), auth: async () => deps.accounts().creditsAuth(AGENT, account.id) })),
         status: checkinStatus,
         claim: claimCheckin,
         note: (id, text) => { console.log(`[antumi-core] workbuddy check-in ${id}: ${text}`); deps.balanceChanged(id) },
         now: Date.now,
-        timezone: 'Asia/Shanghai'
+        timezone: 'Asia/Shanghai',
+        expired: '令牌已过期，没有签到：请在设置 → 账号里重新填写'
       })
       const checkin = () => void checkins.run().catch((error: unknown) => console.error('[antumi-core] workbuddy check-in failed', error))
       setTimeout(checkin, CHECKIN_AFTER_MS).unref()

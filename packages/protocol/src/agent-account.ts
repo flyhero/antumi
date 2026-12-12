@@ -26,7 +26,8 @@ export const AgentAccount = z.object({
   createdAt: z.number(),
   edition: z.string().max(40).nullable().optional(),
   // For an agent whose sign-in has more than one site (its descriptor's accountSites): the one this
-  // account signed in at. Older cores leave it out.
+  // account signed in at; for the user's own, which Antumi did not sign in, the one its sign-in says,
+  // where it says. Older cores leave it out, and never set it on the user's own.
   site: z.string().max(20).nullable().optional(),
   // For an agent that reads the credits of an account with a token the user gave it (WorkBuddy's): whether it holds one,
   // and whether it claims the day's check-in by itself. Never the token. Older cores leave both out.
@@ -39,6 +40,7 @@ export const AgentAccount = z.object({
   creditsUpdatedAt: z.number().optional(),
   // Of a browser sign-in: 'ended' when the service says it is gone (sign in again), else why its last renewal failed. Absent when well.
   loginNote: z.string().max(300).optional(),
+  // Whether it claims the day's check-in by itself: with its token (accountCredits), or with its own sign-in (accountCheckin).
   checkin: z.boolean().optional()
 })
 export type AgentAccount = z.infer<typeof AgentAccount>
@@ -63,12 +65,16 @@ export const AccountCheckin = z.object({
   error: z.enum(['auth-expired', 'request-failed']).nullable(),
   httpStatus: z.int().min(300).max(599).optional(),
   serviceCode: z.int().optional(),
-  checkedAt: z.number()
+  checkedAt: z.number(),
+  // Of an available day this computer cannot claim, for a service that checks the device a claim comes from (TRAE's): it holds
+  // no device id the service accepts, or its id already claimed a day today (another account's). Absent when it can.
+  blocked: z.enum(['device-missing', 'device-used']).optional()
 })
 export type AccountCheckin = z.infer<typeof AccountCheckin>
 
+// device-missing / device-used: this computer cannot claim it (AccountCheckin.blocked), said before asking or by the service.
 export const AccountCheckinClaim = z.object({
-  outcome: z.enum(['claimed', 'already-claimed', 'not-eligible', 'event-ended', 'failed']),
+  outcome: z.enum(['claimed', 'already-claimed', 'not-eligible', 'event-ended', 'device-missing', 'device-used', 'failed']),
   credit: z.number().nullable(),
   status: AccountCheckin
 })

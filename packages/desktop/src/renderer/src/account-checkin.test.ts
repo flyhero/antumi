@@ -27,6 +27,22 @@ describe('the account page’s check-in words', () => {
     expect(checkinStatusText(status({ state: 'checked-in', day: '2026-12-08' }), now)).toBe('正在查询签到状态…')
     expect(canClaimCheckin(status({ state: 'available', day: '2026-12-08' }), now)).toBe(false)
   })
+  it('says an open day this computer cannot claim, and why, as the agent says it, and offers no claim for it', () => {
+    const missing = status({ state: 'available', blocked: 'device-missing' })
+    expect(checkinStatusText(missing, now, 'trae')).toBe('今日未签到 · 要先在这台电脑上安装并打开一次 TRAE 国内版 IDE 才能签到')
+    expect(checkinStatusText(missing, now)).toBe('今日未签到 · 这台电脑签不了')
+    expect(checkinStatusText(status({ state: 'available', blocked: 'device-used' }), now, 'trae')).toBe('今日未签到 · 这台电脑今天已经给别的账号签过到了')
+    expect(canClaimCheckin(missing, now)).toBe(false)
+    expect(checkinOutcomeText({ outcome: 'device-used', credit: null, status: status({ blocked: 'device-used' }) }, 'trae')).toBe('这台电脑今天已经给别的账号签过到了')
+    expect(checkinOutcomeText({ outcome: 'device-missing', credit: null, status: missing }, 'trae')).toBe('要先在这台电脑上安装并打开一次 TRAE 国内版 IDE 才能签到')
+  })
+  it('asks an account that checks in with its own sign-in to sign in, never for a token', () => {
+    expect(checkinStatusText(status({ state: 'missing', day: null }), now, 'trae')).toBe('登录后可以查询签到')
+    const refused = status({ state: 'error', day: null, error: 'auth-expired', serviceCode: 1001 })
+    expect(checkinStatusText(refused, now, 'trae')).toBe('登录已过期，请重新登录这个账号后再查（服务错误码 1001）')
+    expect(checkinOutcomeText({ outcome: 'failed', credit: null, status: refused }, 'trae')).toBe('签到失败：登录已过期，请重新登录这个账号（服务错误码 1001）')
+    expect(checkinStatusText(status({ state: 'missing', day: null }), now, 'workbuddy')).toBe('填写令牌后可以查询签到')
+  })
   it('offers a claim only on an open day, and a retry only after a failed read', () => {
     expect(canClaimCheckin(status({ state: 'available' }), now)).toBe(true)
     expect(canClaimCheckin(status({ state: 'checked-in' }), now)).toBe(false)

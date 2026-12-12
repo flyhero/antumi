@@ -1688,6 +1688,11 @@ export function useAccountCheckinStatusSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-checkin-status') ?? false)
 }
 
+// Whether core reads and claims the check-in of an account with its own sign-in (descriptor accountCheckin: TRAE's).
+export function useAccountOwnCheckinSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-own-checkin') ?? false)
+}
+
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
 export function useAccountCreditsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-credits') ?? false)

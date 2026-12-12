@@ -3,21 +3,24 @@ import type { AddressInfo } from 'node:net'
 import { pickAccount, quotaVerdict, rankAgents, type AgentAccount, type AgentUsage } from '@antumi/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { UsageFetchError } from '../../usage-source'
-import { checkinDue, checkinStatus, claimCheckin, creditsReading, parseSummary, workbuddyOrigin, workbuddyUsage } from './workbuddy-credits'
+import { checkinDue } from '../../account-checkins'
+import { checkinStatus, claimCheckin, creditsReading, extraCredits, parseSummary, workbuddyOrigin, workbuddyUsage } from './workbuddy-credits'
 
 // The answers as WorkBuddy's own app parses them (billing/meter): Packages with Cycle{Total,Remain,Used}Capacity, and the
 // check-in's code, credit and streak. Served here by a local stand-in: no account, no network to Tencent.
 type Reply = { status: number; body: unknown }
 let server: Server | null = null
 const seen: Array<{ method: string | undefined; url: string | undefined; headers: IncomingMessage['headers']; body: string }> = []
-async function serve(replies: Record<string, Reply>): Promise<string> {
+// A reply, or one made from what was asked (a list's page).
+async function serve(replies: Record<string, Reply | ((asked: Record<string, unknown>) => Reply)>): Promise<string> {
   seen.length = 0
   server = createServer((request, response) => {
     let body = ''
     request.on('data', (chunk) => { body += chunk })
     request.on('end', () => {
       seen.push({ method: request.method, url: request.url, headers: request.headers, body })
-      const reply = replies[request.url ?? ''] ?? { status: 404, body: { error_msg: '404 Route Not Found' } }
+      const found = replies[request.url ?? '']
+      const reply = (typeof found === 'function' ? found(JSON.parse(body || '{}')) : found) ?? { status: 404, body: { error_msg: '404 Route Not Found' } }
       response.writeHead(reply.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply.body))
     })
   })
@@ -39,13 +42,117 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
   })
 
   it('adds up the packages’ cycle capacity into one balance, and a spent account as a full window', () => {
-    expect(parseSummary(SUMMARY.data)).toEqual({ plan: 'Pro', total: 1200, left: 840, used: 360, bags: 0 })
+    expect(parseSummary(SUMMARY.data)).toEqual({ plan: 'Pro', total: 1200, left: 840, used: 360, bags: 0, prepaid: 0, extra: 200,
+      codes: ['TCACA_code_002_AkiJS3ZHF5', 'TCACA_code_006_DbXS0lrypC'] })
     // Negative or missing counts are no capacity; nothing there is no reading rather than a zero balance.
     expect(parseSummary({ Packages: [{ PackageCode: 'x', CycleTotalCapacity: -1, CycleRemainCapacity: -5 }] })).toBeNull()
     expect(parseSummary({})).toBeNull()
     expect(parseSummary(null)).toBeNull()
     // A capacity the service did send as zero is a balance of zero, not a field it left out.
-    expect(parseSummary({ Packages: [{ PackageCode: 'x', CycleTotalCapacity: 0, CycleUsedCapacity: 0, CycleRemainCapacity: 0 }] })).toEqual({ plan: null, total: 0, left: 0, used: 0, bags: 0 })
+    expect(parseSummary({ Packages: [{ PackageCode: 'x', CycleTotalCapacity: 0, CycleUsedCapacity: 0, CycleRemainCapacity: 0 }] }))
+      .toEqual({ plan: null, total: 0, left: 0, used: 0, bags: 0, prepaid: 0, extra: 0, codes: ['x'] })
+  })
+
+  it('tells the plan’s own credits from the extra ones as WorkBuddy’s usage panel does', () => {
+    // By the groups' kind where the summary has them.
+    expect(parseSummary({ Packages: [], CreditGroups: [{ Kind: 'plan_base', CycleTotalCapacity: 300 }, { Kind: 'plan_bonus', CycleTotalCapacity: 40 }, { Kind: 'benefit', CycleTotalCapacity: '10' }] }))
+      .toMatchObject({ total: 350, extra: 50 })
+    // Else by the package's code, or the subscription the summary names.
+    expect(parseSummary({ SubscriptionPackageCode: 'sub-1', Packages: [{ PackageCode: 'sub-1', CycleTotalCapacity: 300 }, { PackageCode: 'TCACA_code_009_0XmEQc2xOf', CycleTotalCapacity: 200 }] }))
+      .toMatchObject({ total: 500, extra: 200 })
+    // The free month is the plan's on the China site and an extra on the international one.
+    const month = { Packages: [{ PackageCode: 'TCACA_code_008_cfWoLwvjU4', CycleTotalCapacity: 500 }] }
+    expect(parseSummary(month, 'china')).toMatchObject({ extra: 0 })
+    expect(parseSummary(month, 'international')).toMatchObject({ extra: 500 })
+  })
+
+  it('counts the extra credits only the packages’ lists hold, as WorkBuddy’s own panel does, so a spent plan with extra left is not out', async () => {
+    // 01:30 on the 13th in Shanghai, the service's day.
+    const now = Date.parse('2026-12-12T17:30:00Z')
+    const plan = { code: 0, data: { SubscriptionPackageName: 'Free', SubscriptionPackageCode: 'TCACA_code_008_cfWoLwvjU4', Packages: [
+      { PackageCode: 'TCACA_code_008_cfWoLwvjU4', CycleTotalCapacity: 500, CycleRemainCapacity: 0, CycleUsedCapacity: 500 }
+    ] } }
+    const paid = { code: 0, data: { TotalCount: 2, Accounts: [
+      { ResourceId: 'r1', PackageCode: 'TCACA_code_009_0XmEQc2xOf', CycleCapacitySizePrecise: '1000', CycleCapacityRemainPrecise: '600.5', DeductionEndTime: now + 86_400_000 },
+      // Ended at midnight in Shanghai: its credits are gone.
+      { ResourceId: 'r2', PackageCode: 'TCACA_code_038_OhvqZtiPKr', CycleCapacitySizePrecise: 300, CycleCapacityRemainPrecise: 300, ExpiredTime: '2026-12-13 00:00:00' }
+    ] } }
+    const free = { code: 0, data: { TotalCount: 3, Accounts: [
+      // Never more left than its size; and the same package twice, as a list read while it moved, is one.
+      { ResourceId: 'r3', PackageCode: 'TCACA_code_007_nzdH5h4Nl0', CycleCapacitySizePrecise: 50, CycleCapacityRemainPrecise: 80, ExpiredTime: '2026-12-31 23:59:59' },
+      { ResourceId: 'r3', PackageCode: 'TCACA_code_007_nzdH5h4Nl0', CycleCapacitySizePrecise: 50, CycleCapacityRemainPrecise: 80, ExpiredTime: '2026-12-31 23:59:59' },
+      // A daily package counts its day's slice.
+      { ResourceId: 'r4', PackageCode: 'TCACA_code_028_NtpWi0jzXs', CapacityType: 4, CycleCapacitySizePrecise: 9999, CycleCapacityRemainPrecise: 9999,
+        SlicePeriodUsageDetails: [{ SlicePeriodCapacitySizePrecise: '20', SlicePeriodCapacityRemainPrecise: '5' }] }
+    ] } }
+    const origin = await serve({
+      '/billing/meter/get-user-resource-summary': { status: 200, body: plan },
+      '/billing/meter/get-user-resource-paid-packages': { status: 200, body: paid },
+      '/billing/meter/get-user-resource-free-packages': { status: 200, body: free }
+    })
+    const reading = await creditsReading({ origin, token: 't', userId: 'u' }, now)
+    expect(reading).toEqual({ signedIn: true, plan: 'Free', total: 1570, left: 655.5, windows: [{ kind: 'monthly', model: null, usedPercent: 58.2, windowMinutes: 43200, resetsAt: null }] })
+    expect(quotaVerdict({ ...reading, status: 'ok', updatedAt: now }, now).state).not.toBe('exhausted')
+    // Asked as the app asks: the kinds of extra credits each list keeps, in use or used up, the free one for the service's day.
+    const asked = (url: string) => JSON.parse(seen.find((each) => each.url === url)!.body)
+    expect(asked('/billing/meter/get-user-resource-paid-packages')).toEqual({ PageNumber: 1, PageSize: 200, Status: [0, 3], NeedRenewInfo: true,
+      PackageCodes: ['TCACA_code_009_0XmEQc2xOf', 'TCACA_code_038_OhvqZtiPKr', 'TCACA_code_036_lupO5WgNdG'] })
+    expect(asked('/billing/meter/get-user-resource-free-packages')).toEqual({ PageNumber: 1, PageSize: 200, Status: [0, 3],
+      PackageCodes: ['TCACA_code_028_NtpWi0jzXs', 'TCACA_code_037_WxOD3MpI2o', 'TCACA_code_007_nzdH5h4Nl0', 'TCACA_code_029_6wCGEWquYy', 'TCACA_code_030_BjSt89qTvr'],
+      SlicePeriodStartTime: '2026-12-13 00:00:00', SlicePeriodEndTime: '2026-12-13 23:59:59' })
+    expect(seen.every((each) => each.headers.authorization === 'Bearer t' && each.headers['x-user-id'] === 'u')).toBe(true)
+  })
+
+  it('reads a list’s next page while the service says there are more', async () => {
+    const row = (n: number) => ({ ResourceId: `r${n}`, PackageCode: 'TCACA_code_007_nzdH5h4Nl0', CycleCapacitySizePrecise: 1, CycleCapacityRemainPrecise: 1 })
+    const origin = await serve({
+      '/billing/meter/get-user-resource-summary': { status: 200, body: { code: 0, data: { Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: 100, CycleUsedCapacity: 100 }] } } },
+      '/billing/meter/get-user-resource-paid-packages': { status: 200, body: { code: 0, data: { TotalCount: 0, Accounts: [] } } },
+      '/billing/meter/get-user-resource-free-packages': (asked) => ({ status: 200, body: { code: 0, data: { TotalCount: 201,
+        Accounts: asked.PageNumber === 1 ? Array.from({ length: 200 }, (_, n) => row(n)) : [row(200)] } } })
+    })
+    expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ total: 301, left: 201, windows: [{ usedPercent: 33.2 }] })
+    expect(seen.filter((each) => each.url === '/billing/meter/get-user-resource-free-packages').map((each) => JSON.parse(each.body).PageNumber)).toEqual([1, 2])
+  })
+
+  it('leaves the summary’s numbers when the lists cannot be read, and asks no list when the summary has the extra credits', async () => {
+    const spent = { code: 0, data: { Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: 500, CycleRemainCapacity: 0, CycleUsedCapacity: 500 }] } }
+    for (const failing of [{ status: 500, body: {} }, { status: 200, body: { code: 10001, msg: 'PackageCodes required' } }]) {
+      const origin = await serve({
+        '/billing/meter/get-user-resource-summary': { status: 200, body: spent },
+        '/billing/meter/get-user-resource-paid-packages': failing,
+        '/billing/meter/get-user-resource-free-packages': { status: 200, body: { code: 0, data: { TotalCount: 1, Accounts: [{ PackageCode: 'TCACA_code_007_nzdH5h4Nl0', CycleCapacitySizePrecise: 50, CycleCapacityRemainPrecise: 50 }] } } }
+      })
+      expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ total: 500, left: 0, windows: [{ usedPercent: 100 }] })
+      await server!.close()
+    }
+    const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: SUMMARY } })
+    await creditsReading({ origin, token: 't', userId: 'u' })
+    expect(seen.map((each) => each.url)).toEqual(['/billing/meter/get-user-resource-summary'])
+  })
+
+  it('counts a prepaid remainder beside a plan as credits not used yet, never as more than all of them', async () => {
+    const origin = await serve({
+      '/billing/meter/get-user-resource-summary': { status: 200, body: { code: 0, data: { Packages: [
+        { PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: 100, CycleRemainCapacity: 0, CycleUsedCapacity: 100 },
+        { PackageCode: 'wallet', CycleRemainCapacity: '500' }
+      ] } } },
+      '/billing/meter/get-user-resource-paid-packages': { status: 200, body: { code: 0, data: { TotalCount: 0, Accounts: [] } } },
+      '/billing/meter/get-user-resource-free-packages': { status: 200, body: { code: 0, data: { TotalCount: 0, Accounts: [] } } }
+    })
+    // 100 used of 600: not the -400% the plan's total alone gave, which no client could read.
+    expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ total: 100, left: 500, windows: [{ usedPercent: 16.7 }] })
+  })
+
+  it('counts a list’s package only when it is an extra kind of the site the summary does not list', () => {
+    const now = Date.parse('2026-12-12T00:00:00Z')
+    const of = (code: string) => ({ PackageCode: code, CycleCapacitySizePrecise: 10, CycleCapacityRemainPrecise: 4 })
+    const packages = [of('TCACA_code_009_0XmEQc2xOf'), of('TCACA_code_006_DbXS0lrypC'), of('TCACA_code_008_cfWoLwvjU4'), of('TCACA_code_002_AkiJS3ZHF5')]
+    // Gifts and the free month are extra on the international site only; a plan's code never is.
+    expect(extraCredits(packages, 'china', new Set(), now)).toEqual({ total: 10, left: 4 })
+    expect(extraCredits(packages, 'international', new Set(), now)).toEqual({ total: 30, left: 12 })
+    // One the summary lists is counted there already.
+    expect(extraCredits(packages, 'international', new Set(['TCACA_code_009_0XmEQc2xOf']), now)).toEqual({ total: 20, left: 8 })
   })
 
   it('reads capacities the service sends as strings, as it does ("438.88"), and refuses one that is not a number', () => {

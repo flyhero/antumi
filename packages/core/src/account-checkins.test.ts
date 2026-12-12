@@ -1,35 +1,40 @@
 import { describe, expect, it } from 'vitest'
-import { UsageFetchError } from '../../usage-source'
-import { WorkbuddyCheckins, type CheckinAccount } from './workbuddy-checkin'
-import type { CheckinStatus, Claim, CreditsAuth } from './workbuddy-credits'
+import { UsageFetchError } from './usage-source'
+import { AccountCheckins, checkinDue, type CheckinAccount } from './account-checkins'
+import type { CheckinClaim, CheckinReading, CreditsAuth } from './agents/agent-adapter'
 
 const auth = (id: string): CreditsAuth => ({ origin: 'https://www.workbuddy.cn', token: `t-${id}`, userId: `u-${id}` })
 const DAY = 24 * 60 * 60_000
 const at = (day: number, hour = 9) => Date.UTC(2026, 11, day, hour, 0, 0)
 
-function harness(accounts: CheckinAccount[], statuses: Record<string, CheckinStatus | null | Error> = {}, claims: Record<string, Claim | Error> = {}) {
+function harness(accounts: CheckinAccount[], statuses: Record<string, CheckinReading | null | Error> = {}, claims: Record<string, CheckinClaim | Error> = {}, retryAfter?: (error: unknown) => number | undefined) {
   const log: string[] = []
   const notes: Array<[string, string]> = []
+  const changed: string[] = []
   let now = at(2)
-  const checkins = new WorkbuddyCheckins({
+  const checkins = new AccountCheckins({
     accounts: () => accounts,
     status: async (a) => { log.push(`status ${a.token}`); const r = statuses[a.token] ?? { active: true, checkedIn: false, streakDays: 1 }; if (r instanceof Error) throw r; return r },
     claim: async (a) => { log.push(`claim ${a.token}`); const r = claims[a.token] ?? { claimed: true as const, credit: 10, streakDays: 2 }; if (r instanceof Error) throw r; return r },
-    note: (id, text) => notes.push([id, text]),
+    note: (id, text, balance) => { notes.push([id, text]); if (balance) changed.push(id) },
     now: () => now,
     // Local midnight is the service's day for a China account: its day, as Asia/Shanghai counts it.
-    timezone: 'Asia/Shanghai'
+    timezone: 'Asia/Shanghai',
+    expired: '令牌已过期，没有签到：请在设置 → 账号里重新填写',
+    retryAfter
   })
-  return { checkins, log, notes, setNow: (value: number) => { now = value } }
+  return { checkins, log, notes, changed, setNow: (value: number) => { now = value } }
 }
-const on = (id: string): CheckinAccount => ({ id, auth: auth(id), claims: true })
+const holding = (id: string, given: CreditsAuth | null, claims = true): CheckinAccount => ({ id, claims, auth: async () => given })
+const on = (id: string): CheckinAccount => holding(id, auth(id))
 
-describe('WorkBuddy’s daily check-in, claimed for accounts the user turned it on for', () => {
+describe('the daily check-in, claimed for accounts the user turned it on for', () => {
   it('claims an account’s day once, and does not ask again that day', async () => {
     const h = harness([on('a')])
     await h.checkins.run()
     expect(h.log).toEqual(['status t-a', 'claim t-a'])
     expect(h.notes).toEqual([['a', '已签到，得 10 积分，连续 2 天']])
+    expect(h.changed).toEqual(['a'])
     h.log.length = 0
     await h.checkins.run()
     await h.checkins.run()
@@ -40,10 +45,13 @@ describe('WorkBuddy’s daily check-in, claimed for accounts the user turned it 
     expect(h.log).toEqual(['status t-a', 'claim t-a'])
   })
 
-  it('touches no account the user did not turn it on for, or that holds no token', async () => {
-    const h = harness([{ id: 'off', auth: auth('off'), claims: false }, { id: 'none', auth: null, claims: true }, on('yes')])
+  it('touches no account the user did not turn it on for, or that holds nothing to claim with, and asks only those due for what they hold', async () => {
+    let asked = 0
+    const off: CheckinAccount = { id: 'off', claims: false, auth: async () => { asked++; return auth('off') } }
+    const h = harness([off, holding('none', null), on('yes')])
     await h.checkins.run()
     expect(h.log).toEqual(['status t-yes', 'claim t-yes'])
+    expect(asked).toBe(0)
   })
 
   it('claims only when the status says it is due: not when the day is already done or the activity is not running', async () => {
@@ -56,7 +64,29 @@ describe('WorkBuddy’s daily check-in, claimed for accounts the user turned it 
     expect(h.log).toEqual(['status t-idle'])
   })
 
-  it('says a token that has expired, once, and does not hammer the service with it', async () => {
+  it('does not claim a day this computer cannot claim, says why once, and asks again the next day', async () => {
+    const h = harness([on('a')], { 't-a': { active: true, checkedIn: false, streakDays: null, blocked: 'device-missing' } })
+    expect(checkinDue({ active: true, checkedIn: false, streakDays: null, blocked: 'device-missing' })).toBe(false)
+    await h.checkins.run()
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a'])
+    expect(h.notes).toEqual([['a', '这台电脑没有服务认可的设备号，没有签到']])
+    expect(h.changed).toEqual([])
+    h.setNow(at(2) + DAY)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'status t-a'])
+  })
+
+  it('takes a claim the service turns away for this computer as the day settled, without reading the balance again', async () => {
+    const h = harness([on('a')], {}, { 't-a': { claimed: false, reason: 'device-used' } })
+    await h.checkins.run()
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+    expect(h.notes).toEqual([['a', '服务说这台电脑今天已经签过到了，这个账号今天没有签到']])
+    expect(h.changed).toEqual([])
+  })
+
+  it('says a sign-in that was refused, once, and does not hammer the service with it', async () => {
     const h = harness([on('a')], { 't-a': new UsageFetchError('auth-expired', 'x') })
     await h.checkins.run()
     await h.checkins.run()
@@ -64,17 +94,17 @@ describe('WorkBuddy’s daily check-in, claimed for accounts the user turned it 
     expect(h.log).toEqual(['status t-a'])
     expect(h.notes).toEqual([['a', '令牌已过期，没有签到：请在设置 → 账号里重新填写']])
     // The same account given a token that is refused too says so again, once: it is a new token, a new thing to tell.
-    const accounts: CheckinAccount[] = [{ id: 'a', auth: auth('a'), claims: true }]
-    const twice = harness(accounts, { 't-a': new UsageFetchError('auth-expired', 'x'), 't-a2': new UsageFetchError('auth-expired', 'x') })
+    let given = auth('a')
+    const twice = harness([{ id: 'a', claims: true, auth: async () => given }], { 't-a': new UsageFetchError('auth-expired', 'x'), 't-a2': new UsageFetchError('auth-expired', 'x') })
     await twice.checkins.run()
     await twice.checkins.run()
-    accounts[0] = { id: 'a', auth: auth('a2'), claims: true }
+    given = auth('a2')
     await twice.checkins.run()
     await twice.checkins.run()
     expect(twice.notes).toHaveLength(2)
     expect(twice.log).toEqual(['status t-a', 'status t-a2'])
     // A token given again is another token: it is tried.
-    const again = harness([{ id: 'a', auth: auth('a2'), claims: true }])
+    const again = harness([on('a2')])
     await again.checkins.run()
     expect(again.log).toEqual(['status t-a2', 'claim t-a2'])
   })
@@ -97,7 +127,7 @@ describe('WorkBuddy’s daily check-in, claimed for accounts the user turned it 
     expect(h.log).toEqual(['status t-a', 'claim t-a'])
   })
 
-  it('tries again later after a failure that is not the token’s, but not within the same few minutes', async () => {
+  it('tries again later after a failure that is not the sign-in’s, but not within the same few minutes', async () => {
     const h = harness([on('a')], { 't-a': new UsageFetchError('request-failed', 'down') })
     await h.checkins.run()
     await h.checkins.run()
@@ -105,6 +135,20 @@ describe('WorkBuddy’s daily check-in, claimed for accounts the user turned it 
     h.setNow(at(2) + 11 * 60_000)
     await h.checkins.run()
     expect(h.log).toEqual(['status t-a', 'status t-a'])
+  })
+
+  it('waits as long as the service asks after a failure it names, before claiming again', async () => {
+    const busy = new UsageFetchError('request-failed', 'busy', { serviceCode: 9074 })
+    const h = harness([on('a')], {}, { 't-a': busy }, (error) => error === busy ? 60 * 60_000 : undefined)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+    h.log.length = 0
+    h.setNow(at(2) + 30 * 60_000)
+    await h.checkins.run()
+    expect(h.log).toEqual([])
+    h.setNow(at(2) + 61 * 60_000)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
   })
 
   it('takes a claim the service says is already done or not open as the day settled, not as a failure', async () => {

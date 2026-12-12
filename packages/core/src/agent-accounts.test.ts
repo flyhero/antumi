@@ -10,6 +10,7 @@ import * as antigravityBackend from './agents/antigravity/antigravity-backend'
 import { refreshHash, writePrivateJson } from './agents/antigravity/antigravity-credentials'
 import type { CredentialRecord } from './credential-store'
 import type { BrowserSignInFlow, Session } from './agents/browser-sign-in'
+import type { CheckinClaim } from './agents/agent-adapter'
 import { readableUsage, UsageService } from './usage-service'
 import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
 import { UsageFetchError, type UsageReading } from './usage-source'
@@ -979,6 +980,38 @@ describe('AgentAccountStore', () => {
     await settled(accounts)
   })
 
+  it('shows the site the user’s own TRAE sign-in is at, but signs it in, reads its usage and saves it as before', async () => {
+    const traeOwn = path.join(root, 'own-trae')
+    const signIn = (region?: string) => {
+      mkdirSync(path.join(traeOwn, 'cli'), { recursive: true })
+      writeFileSync(path.join(traeOwn, 'cli', 'auth.json'), JSON.stringify({ trae: { refresh_token: 'r', user_name: 'me', ...(region ? { region } : {}) } }))
+    }
+    vi.stubEnv('TRAE_HOME', traeOwn)
+    signIn('SG')
+    const accounts = store()
+    await accounts.load()
+    const own = () => accounts.list().accounts.find((account) => account.agent === 'trae' && account.id === 'default')!
+    expect(own()).toMatchObject({ signedIn: true, site: 'intl' })
+    // Signed in again at the other site: the list says so.
+    signIn('CN')
+    await accounts.refresh('trae')
+    expect(own().site).toBe('cn')
+    expect(changes.at(-1)!.accounts.find((account) => account.agent === 'trae' && account.id === 'default')?.site).toBe('cn')
+    // Never what it signs in or reads usage with, nor kept: those stay as its CLI would be without Antumi.
+    expect(accounts.homes().find((entry) => entry.agent === 'trae' && entry.id === 'default')?.site).toBeNull()
+    await accounts.rename('trae', 'default', 'mine')
+    expect(JSON.parse(readFileSync(path.join(root, 'agent-accounts.json'), 'utf8')).accounts.find((account: { agent: string }) => account.agent === 'trae').site).toBeUndefined()
+    await accounts.login('trae', 'default')
+    expect(signIns.at(-1)!.env.TRAECLI_LOGIN_URL).toBeUndefined()
+    // A sign-in that names no region, or none at all, shows no site.
+    signIn()
+    await accounts.refresh('trae')
+    expect(own().site).toBeUndefined()
+    exits.splice(0).forEach((exit) => exit())
+    await vi.waitFor(() => expect(touched).toHaveLength(1))
+    await settled(accounts)
+  })
+
   it('drops a TRAE account that signed in as the same person as another, since the browser still held that session, says so, and keeps a different one', async () => {
     const traeOwn = path.join(root, 'own-trae')
     mkdirSync(path.join(traeOwn, 'cli'), { recursive: true })
@@ -1562,6 +1595,77 @@ describe('AgentAccountStore', () => {
     await accounts.clearCredits('workbuddy', cn)
     const restored = await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-3', userId: 'user-10' })
     expect(restored.creditsUpdatedAt).not.toBe(replacedAt)
+    await settled(accounts)
+    vi.useRealTimers()
+  })
+
+  it('reads and claims a TRAE account’s check-in with its own sign-in, only at the China site, and keeps the switch off until turned on', async () => {
+    const traeOwn = path.join(root, 'own-trae')
+    vi.stubEnv('TRAE_HOME', traeOwn)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.parse('2026-12-08T16:30:00Z'))
+    const signIn = (home: string, trae: Record<string, unknown>) => {
+      mkdirSync(path.join(home, 'cli'), { recursive: true })
+      writeFileSync(path.join(home, 'cli', 'auth.json'), JSON.stringify({ trae: { refresh_token: 'r', ...trae } }))
+    }
+    signIn(traeOwn, { access_token: 'jwt-own', region: 'CN', user_name: 'me' })
+    const adapter = adapters.adapterOf('trae')
+    let claimed = false
+    const read: string[] = []
+    const status = vi.fn(async (auth: { token: string }) => { read.push(auth.token); return { active: true, checkedIn: claimed, streakDays: null } })
+    const claimToday = vi.fn(async (): Promise<CheckinClaim> => { claimed = true; return { claimed: true, credit: 100, streakDays: null } })
+    vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'trae'
+      ? { ...adapter, accounts: { ...adapter.accounts!, checkin: { timezone: 'Asia/Shanghai', status, claim: claimToday } } }
+      : originalAdapterOf(agent))
+    const accounts = store()
+    await accounts.load()
+    const abroad = (await accounts.add('trae', 'abroad', undefined, 'intl')).account.id
+    signIn(path.join(root, 'agent-accounts', 'trae', abroad), { access_token: 'jwt-sg', region: 'SG' })
+    exits.splice(0).forEach((exit) => exit())
+    await vi.waitFor(() => expect(touched).toHaveLength(1))
+    const own = accounts.list().accounts.find((account) => account.agent === 'trae' && account.id === 'default')!
+    // Off until the user turns it on; an account of the international site has no switch to show.
+    expect(own.checkin).toBe(false)
+    expect(own.credits).toBeUndefined()
+    expect(accounts.list().accounts.find((account) => account.id === abroad)?.checkin).toBeUndefined()
+    expect(accounts.claimsCheckin('trae', 'default')).toBe(false)
+
+    expect(await accounts.checkinStatus('trae', 'default')).toMatchObject({ state: 'available', day: '2026-12-09', timezone: 'Asia/Shanghai' })
+    expect(read).toEqual(['jwt-own'])
+    // Read again from the sign-in each time: the token its CLI renewed is the one asked with.
+    signIn(traeOwn, { access_token: 'jwt-own-2', region: 'CN', user_name: 'me' })
+    await accounts.checkinStatus('trae', 'default')
+    expect(read).toEqual(['jwt-own', 'jwt-own-2'])
+    expect(await accounts.checkinStatus('trae', abroad)).toMatchObject({ state: 'unsupported' })
+    expect(await accounts.claimCheckin('trae', abroad)).toMatchObject({ outcome: 'failed', status: { state: 'unsupported' } })
+    expect(read).toEqual(['jwt-own', 'jwt-own-2'])
+
+    await expect(accounts.setCheckin('trae', abroad, true)).rejects.toMatchObject({ reason: 'account-checkin-unsupported' })
+    expect((await accounts.setCheckin('trae', 'default', true)).checkin).toBe(true)
+    expect(accounts.claimsCheckin('trae', 'default')).toBe(true)
+    expect(await accounts.checkinAuth('trae', 'default')).toMatchObject({ origin: 'https://api.trae.cn', token: 'jwt-own-2' })
+
+    const claim = await accounts.claimCheckin('trae', 'default')
+    expect(claim).toMatchObject({ outcome: 'claimed', credit: 100, status: { state: 'checked-in', day: '2026-12-09' } })
+    expect(await accounts.checkinStatus('trae', 'default')).toMatchObject({ state: 'checked-in' })
+    expect(status).toHaveBeenCalledTimes(3)
+    // A claim this computer cannot make is an answer, kept as an open day it cannot claim.
+    claimed = false
+    claimToday.mockResolvedValueOnce({ claimed: false, reason: 'device-missing' })
+    signIn(traeOwn, { access_token: 'jwt-own-3', region: 'CN', user_name: 'me' })
+    expect(await accounts.claimCheckin('trae', 'default')).toMatchObject({ outcome: 'device-missing', status: { state: 'available', blocked: 'device-missing' } })
+    // Signed out: nothing to read with.
+    signIn(traeOwn, { access_token: '', region: 'CN' })
+    expect(await accounts.checkinStatus('trae', 'default')).toMatchObject({ state: 'missing' })
+    // The user's own account has no saved site: signed in abroad, its sign-in says there is no check-in to turn on.
+    signIn(traeOwn, { access_token: 'jwt-own-sg', region: 'SG' })
+    expect(await accounts.checkinStatus('trae', 'default')).toMatchObject({ state: 'unsupported' })
+    await expect(accounts.setCheckin('trae', 'default', true)).rejects.toMatchObject({ reason: 'account-checkin-unsupported' })
+    // Kept across a restart, off by the user's say.
+    expect((await accounts.setCheckin('trae', 'default', false)).checkin).toBe(false)
+    const again = store()
+    await again.load()
+    expect(again.list().accounts.find((account) => account.agent === 'trae' && account.id === 'default')?.checkin).toBe(false)
     await settled(accounts)
     vi.useRealTimers()
   })

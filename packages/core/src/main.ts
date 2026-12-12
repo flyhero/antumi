@@ -119,6 +119,7 @@ import { ModelProviderStore } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
+import { startSignInCheckins } from './account-checkins'
 import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
 import { timestampConsole } from './log-timestamps'
@@ -989,6 +990,7 @@ await accounts.load()
 workbuddy.start()
 // Browser sign-ins are kept alive in the background, so one nobody uses for a while does not run out its refresh token.
 setInterval(() => void accounts.renewSignIns().catch((error: unknown) => console.error('[antumi-core] sign-in renewal failed', error)), 30 * 60_000).unref()
+startSignInCheckins({ accounts: () => accounts, balanceChanged: (agent, id) => void usage.readAccount(agent, id) })
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)

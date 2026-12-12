@@ -1,7 +1,7 @@
 import { getLocale, t } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, DEFAULT_ACCOUNT, accountUsage, accountsSupported, activeAccount, agentDescriptor, isAgentKind, type AccountCredits, type AccountKey, type AgentAccount, type AgentKind, type WorkbuddyPlugin } from '@antumi/protocol'
-import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInEditions, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountKeysSupported, useCore } from '../core-store'
+import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInEditions, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountOwnCheckinSupported, useAccountKeysSupported, useCore } from '../core-store'
 import { accountName, accountsOf } from '../agent-accounts'
 import { filesHere } from '../desktop-bridge'
 import { agentLabel } from '../labels'
@@ -135,6 +135,11 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
   const takesCredits = Boolean(credits) && creditsSupported && Boolean(account.edition)
   const hasCheckin = takesCredits && (credits?.checkinEditions ?? []).includes(account.edition ?? '')
   const showsCheckin = hasCheckin && checkinSupported
+  // An account that checks in with its own sign-in (TRAE's), at a site with a check-in: the user's own has the one its sign-in
+  // says, none until core has read it (or from an older core).
+  const ownCheckinSupported = useAccountOwnCheckinSupported()
+  const ownCheckin = agentDescriptor(account.agent, getLocale()).accountCheckin
+  const signInCheckin = Boolean(ownCheckin) && ownCheckinSupported && account.signedIn && (account.site == null || (ownCheckin?.sites ?? []).includes(account.site))
   const [busy, setBusy] = useState(false)
   const own = account.id === DEFAULT_ACCOUNT
   const keyed = Boolean(account.edition)
@@ -188,10 +193,10 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
       {takesCredits && !account.credits
         ? (account.signedIn || showsCheckin) && <span className="settings-quota-note">{t(showsCheckin ? 'AgentAccounts.creditsNoneCheckin' : 'AgentAccounts.creditsNone')}</span>
         : <UsageSummary account={account} />}
-      {showsCheckin && account.credits && <AccountCheckinRow key={account.creditsUpdatedAt} account={account} />}
-      {hasCheckin && account.credits && <SettingsRow
+      {((showsCheckin && account.credits) || signInCheckin) && <AccountCheckinRow key={account.creditsUpdatedAt} account={account} />}
+      {((hasCheckin && account.credits) || signInCheckin) && <SettingsRow
         label={t('AgentAccounts.creditsCheckin')}
-        description={t('AgentAccounts.creditsCheckinHint')}
+        description={signInCheckin && ownCheckin ? ownCheckin.hint : t('AgentAccounts.creditsCheckinHint')}
         control={(labelId) => <Toggle labelId={labelId} checked={Boolean(account.checkin)} disabled={busy} onChange={(on) => void act(() => setAccountCheckin(account.agent, account.id, on))} />}
       />}
       {account.loginNote === 'ended' && <span className="settings-quota-note" role="alert">{t('AgentAccounts.loginEnded')}</span>}

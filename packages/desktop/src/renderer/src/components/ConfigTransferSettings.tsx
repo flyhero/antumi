@@ -1,6 +1,5 @@
 import { useId, useRef, useState } from 'react'
 import {
-  CONFIG_TRANSFER_MAX_BYTES,
   type ConfigTransferCategory,
   type ConfigTransferBundle,
   type ConfigTransferImportResult,
@@ -118,7 +117,6 @@ export function ConfigTransferSettings() {
     setPaths({})
     setReviewedPaths([])
     setText('')
-    if (file.size > CONFIG_TRANSFER_MAX_BYTES) { setMessage(t('ConfigTransfer.tooLarge')); return }
     setBusy('preview')
     const content = await file.text().catch(() => null)
     if (content === null) {

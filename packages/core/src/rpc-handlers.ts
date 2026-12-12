@@ -50,6 +50,7 @@ import type { TerminalCommandStore } from './terminal-commands'
 import type { BookmarkStore } from './bookmarks'
 import type { BrowserHistoryStore } from './browser-history'
 import type { BrowserSiteStore } from './browser-sites'
+import { TerminalSites, TERMINAL_SITE_WAIT_MS } from './terminal-sites'
 import type { ChatAnswer } from './chat-driver'
 import type { WechatRemoteService } from './wechat-remote'
 import type { MobileService } from './mobile-service'
@@ -69,7 +70,7 @@ import type { SquadService } from './squad-service'
 import type { TodoStore } from './todo-store'
 import type { DiscussionService } from './discussion-service'
 import type { DiscussionPresetService } from './discussion-preset-service'
-import { AgentTerminals } from './agent-terminals'
+import { AgentTerminals, TERMINAL_DECISION_WAIT_MS } from './agent-terminals'
 import { AgentCliInstaller } from './agent-cli-installation'
 import { dashboardSince, summarizeDashboard } from './dashboard-stats'
 import { PortService } from './port-service'
@@ -403,14 +404,23 @@ export function createRpcHandlers(
   const cliInstaller = new AgentCliInstaller(environment, terminals)
   const ports = new PortService(sessions, () => ({ terminals: terminals.list(), conversations: conversations.listAll(), tasks: service.list() }))
   // An agent's own terminals: run in the conversation's folder unless it names another, and
-  // asked about in the chat where the agent asks nothing for Antumi's MCP tools.
+  // asked about in the chat where the agent asks nothing for Antumi's MCP tools. A command that
+  // reaches a new site gets the browser's site card first.
+  const terminalSites = browserSites ? new TerminalSites(
+    { allows: (host) => browserSites.allows(host), allow: (host) => browserSites.allow(host) },
+    (id, host, url) => conversations.askHost(id, host, url),
+    TERMINAL_SITE_WAIT_MS,
+    (id, url) => browserHistory?.recordCommandVisit(id, url)
+  ) : undefined
   const agentTerminals = new AgentTerminals(
     (id) => {
       const conversation = conversations.get(id)
       return { agent: conversation.agent, cwd: conversation.workspacePath }
     },
     (id, cwd, command) => terminals.run(id, cwd, command),
-    (id, command, cwd) => conversations.askTerminal(id, command, cwd)
+    (id, command, cwd) => conversations.askTerminal(id, command, cwd),
+    TERMINAL_DECISION_WAIT_MS,
+    terminalSites
   )
   // A page of chat items as clients see them: a usage limit with what core means to do about it.
   const page = (id: string, before: string | undefined, limit: number | undefined, connection: Connection, beforeItem?: string) => {

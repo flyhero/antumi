@@ -86,6 +86,14 @@ describe('BrowserHistoryStore', () => {
     expect(store.search('', false, 10).map((entry) => entry.url)).toEqual(['https://lent.test/', 'https://mine.test/'])
   })
 
+  it('keeps a site Antumi\'s terminal reached under the conversation that ran it', () => {
+    store.recordCommandVisit(CONVERSATION, 'https://command.example/path')
+    expect(store.search('command.example', true, 10)).toEqual([
+      { url: 'https://command.example/path', conversationId: CONVERSATION, title: '', visitedAt: 1000, visits: 1 }
+    ])
+    expect(store.search('command.example', false, 10)).toEqual([])
+  })
+
   it('keeps one row per address and opener, web pages only, and nothing past its days', () => {
     store.record(CONVERSATION, [tab('agent', 'https://same.test/', 'Agent', { agentActing: true })])
     store.record(null, [tab('mine', 'https://same.test/', 'Mine'), tab('file', 'file:///tmp/page.html')])

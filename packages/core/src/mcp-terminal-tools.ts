@@ -28,6 +28,7 @@ export const TERMINAL_TOOL_SPECS = [
       '用来跑要一直运行、用户也想看的进程：开发服务器、watch、测试的 watch 模式、日志 tail。' +
       '一次性的命令（构建、测试、git、查看文件）继续用你自己的 shell 工具，不要用这个。' +
       '返回标签 id 和刚启动时的输出；之后用 terminal_read 读，用 terminal_stop 停止并关闭标签。' +
+      '命令访问外部网站时，会先用和浏览器相同的确认卡请用户允许；未允许前不会运行。' +
       '可能要用户先在对话里确认：返回「等待用户确认」时先停下，等用户同意后再用同样的命令调用一次。',
     inputSchema: {
       type: 'object',

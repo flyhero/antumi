@@ -67,6 +67,13 @@ export class BrowserHistoryStore {
     return conversationId
   }
 
+  // An outbound visit by a command Antumi's terminal ran: no page title, and the conversation that
+  // ran it, so search finds it beside what the browser opened.
+  recordCommandVisit(conversationId: string, url: string): void {
+    this.visit(url, conversationId, '', this.now())
+    this.emit()
+  }
+
   search(query: string, agents: boolean, limit: number, order: 'recent' | 'frequent' = 'recent'): BrowserHistoryEntry[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
     const where = [...(agents ? [] : ["opened_by = ''"]), ...words.map(() => "instr(lower(title || ' ' || url), ?) > 0")].join(' AND ')

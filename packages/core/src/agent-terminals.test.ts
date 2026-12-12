@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentKind, ChatDecision, Terminal } from '@antumi/protocol'
 import { AgentTerminals } from './agent-terminals'
 
-function setup(agent: AgentKind, answer: () => Promise<ChatDecision>, waitMs = 50) {
+function setup(agent: AgentKind, answer: () => Promise<ChatDecision>, waitMs = 50, sites?: { permit(conversationId: string, command: string): Promise<'allow' | 'ask' | 'awaiting' | 'denied'> }) {
   const asked: string[] = []
   const started: string[] = []
   const terminals = new AgentTerminals(
@@ -15,7 +15,8 @@ function setup(agent: AgentKind, answer: () => Promise<ChatDecision>, waitMs = 5
       asked.push(command)
       return answer()
     },
-    waitMs
+    waitMs,
+    sites
   )
   return { terminals, asked, started }
 }
@@ -51,5 +52,18 @@ describe('AgentTerminals', () => {
     // The late yes counts for the agent's next try at the same command.
     expect(await slow.terminals.run('c', 'pnpm dev')).toMatchObject({ outcome: 'started' })
     expect(slow.asked).toEqual(['pnpm dev'])
+  })
+
+  it('stops a command whose site the user turned down before it starts', async () => {
+    const { terminals, started } = setup('claude', async () => 'allow', 50, { permit: async () => 'denied' })
+    expect(await terminals.run('c', 'curl https://example.com')).toEqual({ outcome: 'denied' })
+    expect(started).toEqual([])
+  })
+
+  it('asks the command card when the site gate cannot read the command, even for Claude', async () => {
+    const { terminals, asked, started } = setup('claude', async () => 'allow', 50, { permit: async () => 'ask' })
+    expect(await terminals.run('c', 'curl --config urls.txt')).toMatchObject({ outcome: 'started' })
+    expect(asked).toEqual(['curl --config urls.txt'])
+    expect(started).toEqual(['/project curl --config urls.txt'])
   })
 })

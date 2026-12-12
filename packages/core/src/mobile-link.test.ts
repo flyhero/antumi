@@ -60,6 +60,10 @@ function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
         managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0, archivedAt: archived ? 1 : null
       }
     },
+    'mobile.revoke': ({ deviceId }, connection) => {
+      if (connection.mobile && connection.mobile.deviceId !== deviceId) throw new Rejection('mobile-self-only', 'A phone can only remove its own pairing')
+      return mobile().revoke(deviceId)
+    },
     'files.read': () => {
       calls.push('files.read')
       throw new Rejection('unexpected')
@@ -472,6 +476,14 @@ describe('the phone link', () => {
     expect(mobile.status().devices).toEqual([])
     const { connection } = await pair(generateKeyPair())
     mobile.revoke(connection.welcome.deviceId)
+    expect(await connection.closed).toBe('revoked')
+    expect(mobile.status().devices).toEqual([])
+  })
+
+  it('answers a phone removing its own pairing before closing it', async () => {
+    const { connection } = await pair(generateKeyPair())
+    const deviceId = connection.welcome.deviceId
+    await expect(connection.call('mobile.revoke', { deviceId })).resolves.toMatchObject({ devices: [] })
     expect(await connection.closed).toBe('revoked')
     expect(mobile.status().devices).toEqual([])
   })

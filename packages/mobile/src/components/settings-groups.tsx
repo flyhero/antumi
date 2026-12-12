@@ -204,6 +204,7 @@ export function SecurityGroup() {
 export function ThisComputerGroup({ computer }: { computer: Computer }) {
   const theme = useTheme()
   const status = useSession((s) => s.status)
+  const selfRevoke = useSession((s) => s.welcome?.features.includes('mobile-self-revoke') ?? false)
   const [renaming, setRenaming] = useState(false)
   const [renameText, setRenameText] = useState('')
   const leave = async (revoke: boolean) => {
@@ -213,10 +214,10 @@ export function ThisComputerGroup({ computer }: { computer: Computer }) {
     if (!useSession.getState().current && useNavigation.getState().stack.at(-1) === route) reset({ name: 'computers' })
   }
   const unpair = () => {
-    Alert.alert(t('forget'), t('forgetConfirm', { name: computerLabel(computer) }), [
+    Alert.alert(t('forget'), t(selfRevoke ? 'forgetConfirm' : 'forgetConfirmLocal', { name: computerLabel(computer) }), [
       { text: t('back'), style: 'cancel' },
       { text: t('forgetLocal'), onPress: () => void leave(false) },
-      { text: t('forgetRevoke'), style: 'destructive', onPress: () => void leave(true) }
+      ...(selfRevoke ? [{ text: t('forgetRevoke'), style: 'destructive' as const, onPress: () => void leave(true) }] : [])
     ])
   }
   return (

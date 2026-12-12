@@ -359,12 +359,14 @@ export class MobileService {
     if (!this.store.remove(deviceId)) throw new Rejection('mobile-device-unknown', `no device ${deviceId}`)
     this.dropSubscription(deviceId)
     this.dropOfflinePreferences(deviceId)
-    this.link?.send({ type: 'revoke', deviceId })
-    this.sendDevices()
-    for (const connection of this.options.connections()) {
-      if (connection.mobile?.deviceId === deviceId) connection.close?.()
-    }
-    return this.notify()
+    const status = this.notify()
+    // Let the answer to this call reach the gateway first; it closes the phone's link once the
+    // phone has its answer, so the phone can tell whether the computer removed the pairing.
+    setImmediate(() => {
+      this.link?.send({ type: 'revoke', deviceId })
+      this.sendDevices()
+    })
+    return status
   }
 
   // Whether a HarmonyOS phone may hand in its Push Kit token (the mobile-push-harmony feature).

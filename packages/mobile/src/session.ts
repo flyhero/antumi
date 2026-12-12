@@ -2117,8 +2117,9 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
       access: link.welcome.access, pairedAt: Math.max(Date.now(), (replaced?.pairedAt ?? 0) + 1), lastOnlineAt: Date.now(),
       // A new pairing starts with its own choices; no other computer's notice follows it.
       offlineAlerts: false, offlineRecovery: false,
-      // How to reach this computer does not change with a new pairing of the same computer.
-      ssh: replaced?.ssh
+      // How to reach this computer, and the name this phone gave it, do not change with a new
+      // pairing of the same computer.
+      ssh: replaced?.ssh, customName: replaced?.customName
     }
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
@@ -2210,8 +2211,9 @@ export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view',
       key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
       access: link.welcome.access, pairedAt: Math.max(Date.now(), (replaced?.pairedAt ?? 0) + 1), lastOnlineAt: Date.now(),
       offlineAlerts: false, offlineRecovery: false,
-      // Core's pairing link names the port its gateway actually listens on.
-      ssh: { ...config, gatewayPort: code.port }
+      // Core's pairing link names the port its gateway actually listens on; the name this phone
+      // gave the computer survives a new pairing of the same one.
+      ssh: { ...config, gatewayPort: code.port }, customName: replaced?.customName
     }
     // The typed password serves this process's reconnects; when the form asked to save it, the
     // native store keeps it too. A blank field leaves an already saved password alone.
@@ -2275,13 +2277,24 @@ export async function forget(computerKey: string, options: { revoke?: boolean } 
   const current = useSession.getState().current === computerKey
   if (pairing?.computer === computerKey) pairing.cancel()
   const computer = useSession.getState().computers.find((each) => each.key === computerKey)
-  // A phone may remove its own device from the computer before the link goes; the computer then
-  // closes this link, so the answer is not guaranteed to arrive.
+  // A phone may remove its own device from the computer before the link goes; the computer closes
+  // this link right after answering, so a missing answer counts as failure.
   let revoked = true
   if (options.revoke) {
+    revoked = false
     const revoking = current ? connection : null
-    revoked = Boolean(revoking && computer?.deviceId)
-    if (revoking && computer?.deviceId) await revoking.call('mobile.revoke', { deviceId: computer.deviceId }).catch(() => {})
+    if (revoking && computer?.deviceId && revoking.welcome.features.includes('mobile-self-revoke')) {
+      let cancelDeadline = () => {}
+      const deadline = new Promise<boolean>((resolve) => { cancelDeadline = scheduleLink(() => resolve(false), 5_000) })
+      try {
+        revoked = await Promise.race([
+          revoking.call('mobile.revoke', { deviceId: computer.deviceId }).then(() => true, () => false),
+          deadline
+        ])
+      } finally {
+        cancelDeadline()
+      }
+    }
   }
   // Keep the old transport only long enough to unregister on the computer.
   const link = current ? detachLink() : null

@@ -119,7 +119,7 @@ Agent、任务和会话仍在电脑上跑，手机断开不影响它们。电脑
 
 - `rpc-server.ts` 在任何处理函数之前按 `MOBILE_METHODS`（`protocol/src/mobile-access.ts`）和设备的权限检查方法，不通过就以 `mobile-not-allowed` 拒绝。
 - 通知只发 `MOBILE_NOTIFICATIONS` 里的那些。
-- 设备的权限改了，正在连着的连接立即按新权限检查；设备被撤销时，core 立即关闭它的所有连接。
+- 设备的权限改了，正在连着的连接立即按新权限检查；设备被撤销时，它的连接都关闭，网关等这台手机手上的请求都答完再断开。
 
 连接是按设备分开的，所以 `watchChat` 这类按连接记录的状态和桌面端完全一样。
 
@@ -259,7 +259,8 @@ Android 版还可以经 SSH 连到一台已经在运行 Antumi 的电脑或服�
 
 ### 设备撤销
 
-- 撤销后，core 立即关闭这台设备的所有连接，网关也断开它，此后它的握手都失败。
+- 撤销后，这台设备的所有连接都会关闭；网关等它手上的请求都答完（最多两秒）再断开，手机才能收到「已删除」的答复。此后它的握手都失败。
+- 手机可以在「设置 → 当前电脑 → 取消配对」里选择同时从电脑上删除这台手机的授权；core 只接受手机撤销自己的设备（`mobile.revoke`，core 声明 `mobile-self-revoke` 时手机才提供这个选项）。
 - 撤销**不会**撤回已经发出的消息，也不会停止正在跑的 Agent：要停就在电脑上停。
 - 撤销没法擦除离线手机上的缓存；手机下次连上被拒时自己清掉。设置页的撤销确认里写明了这两点。
 
@@ -292,6 +293,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 会话管理 | `conversations.setArchived`、`setPinned`（core 声明 `mobile-conversation-pin` 时）、`delete`（任务会话仍由任务管理） | ✓ | |
 | 任务 | `tasks.create`（只能用最近项目）、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
+| 撤销自己 | `mobile.revoke`（只能撤销自己的 `deviceId`；core 声明 `mobile-self-revoke` 时手机才提供这个选项） | ✓ | ✓ |
 | 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`taskCalls.changed` | ✓ | ✓ |
 
 说明：

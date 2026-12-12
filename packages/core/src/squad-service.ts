@@ -54,6 +54,9 @@ export class SquadService {
   }
   private readonly runPolicies: SquadRunPolicy[] = []
   registerRunPolicy(policy: SquadRunPolicy): void { this.runPolicies.push(policy) }
+  get(id: string): Squad | null {
+    try { return this.store.get(id) } catch { return null }
+  }
   private snapshot(taskId: string): Squad | null {
     for (const policy of this.runPolicies) { const squad = policy.snapshot(taskId); if (squad) return squad }
     return null

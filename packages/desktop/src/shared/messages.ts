@@ -14215,10 +14215,6 @@ export const MESSAGES = {
     "zh": "停止并安装",
     "en": "Stop and install"
   },
-  "AppUpdate.confirmStop": {
-    "zh": "停止以下进程并安装更新？\n正在执行的操作会被中断，未保存的内容可能丢失。已保存的任务、聊天记录和工作树会保留。\n\n{list}",
-    "en": "Stop these processes and install the update?\nRunning work will be interrupted and unsaved changes may be lost. Saved tasks, chat history and worktrees will be kept.\n\n{list}"
-  },
   "AppUpdate.blockerTask": {
     "zh": "任务：{title}",
     "en": "Task: {title}"
@@ -14230,6 +14226,10 @@ export const MESSAGES = {
   "AppUpdate.daemonUnresponsive": {
     "zh": "未能确认 Antumi 进程管理服务已退出，请重试",
     "en": "could not confirm the Antumi session daemon has exited. Try again"
+  },
+  "AppUpdate.blockerClosed": {
+    "zh": "{label}（已关闭）",
+    "en": "{label} (closed)"
   },
   "AppUpdate.blockerTerminal": {
     "zh": "终端：{title}",
@@ -14256,8 +14256,8 @@ export const MESSAGES = {
     "en": "Close"
   },
   "AppUpdate.sessionsInTheWay": {
-    "zh": "下面的 Agent 或终端还在运行，停止后才能安装。",
-    "en": "These agents or terminals are still running; they must stop before installing."
+    "zh": "以下 Agent 或终端还在运行，安装前会停止它们。正在执行的操作会中断，未保存的内容可能丢失；任务、聊天记录和工作树会保留。",
+    "en": "These agents or terminals are still running and will be stopped before installing. Work in progress is interrupted and unsaved changes may be lost; tasks, chat history and worktrees are kept."
   },
   "AppUpdate.errorAgentsRunning": {
     "zh": "仍有 Agent 或终端在运行",

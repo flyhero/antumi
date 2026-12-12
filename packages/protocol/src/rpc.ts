@@ -72,6 +72,10 @@ import { AgentWork } from './agent-work'
 import { Channel, ChannelInput, ChannelReadiness, ChannelRequest, ChannelTaskFeedback, ChannelTaskReport, ChannelToolCall, ChannelToolSpec } from './channel'
 
 // Bump only for breaking changes; additive optional fields keep the version.
+// The largest frame this wire accepts on one message. A config transfer travels as a single frame;
+// the ceiling only bounds a runaway client on a loopback, token-gated socket.
+export const RPC_MAX_FRAME_BYTES = 64 * 1024 * 1024
+
 export const PROTOCOL_VERSION = 20
 
 const TaskRef = z.object({ id: z.string().min(1) })
@@ -506,7 +510,10 @@ export const rpcMethods = {
       // another machine than the app. Older cores leave it out.
       home: z.object({ path: z.string(), windows: z.boolean() }).optional(),
       // Where worktrees go while ChatSettings.worktreeRoot is null. Needs worktree-root.
-      worktreesDefault: z.string().optional()
+      worktreesDefault: z.string().optional(),
+      // The largest frame this core accepts on one message, so a client can pre-check a large
+      // request before sending. Older cores leave it out.
+      maxFrameBytes: z.number().int().positive().optional()
     })
   },
   'system.awakeStatus': { params: z.object({}), result: ComputerAwakeStatus },

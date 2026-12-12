@@ -7,8 +7,9 @@ import {
   ChatCommandFields,
   ConfigTransferBundle,
   CONFIG_TRANSFER_KIND,
-  CONFIG_TRANSFER_MAX_BYTES,
+  CONFIG_TRANSFER_PATH_RESERVE_BYTES,
   CONFIG_TRANSFER_SCHEMA_VERSION,
+  RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
   SquadFields,
   agentMode,
@@ -261,15 +262,18 @@ export class ConfigTransferService {
       source: { ...(this.deps.version ? { appVersion: this.deps.version } : {}), ...(this.deps.platform ? { platform: this.deps.platform } : {}) },
       agents, squads, discussionPresets, chatCommands, modelProviders, mcpServers, notes: notes.slice(0, 500)
     })
-    // Such a file must come back in: a file this home cannot preview is no export at all.
-    if (Buffer.byteLength(JSON.stringify(bundle), 'utf8') > CONFIG_TRANSFER_MAX_BYTES) {
-      throw new Rejection('config-transfer-too-large', '导出的配置超过 2 MB，请少选几个类别后再试')
+    // The import wraps the file's text in one JSON frame; escaping and the envelope roughly double
+    // it, and the user may still map paths. An export no import could ever take back is refused
+    // here, before the download is offered, not with an opaque close at import.
+    const content = JSON.stringify(bundle, null, 2)
+    const frame = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'config.previewImport', params: { content } })
+    if (Buffer.byteLength(frame, 'utf8') + CONFIG_TRANSFER_PATH_RESERVE_BYTES > RPC_MAX_FRAME_BYTES) {
+      throw new Rejection('config-transfer-too-large', '导出的配置过大，导入时无法装进单个请求，请少选几个类别或精简条目后再试')
     }
     return bundle
   }
 
   preview(content: string, options: { pathMappings?: ConfigTransferPathMapping[] } = {}): ConfigTransferPreview {
-    if (Buffer.byteLength(content, 'utf8') > CONFIG_TRANSFER_MAX_BYTES) throw new Rejection('config-transfer-too-large', '配置文件过大，无法导入')
     let raw: unknown
     try {
       raw = JSON.parse(content)

@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import {
-  CONFIG_TRANSFER_MAX_BYTES,
+  CONFIG_TRANSFER_LEGACY_FILE_BYTES,
   type ConfigTransferCategory,
   type ConfigTransferBundle,
   type ConfigTransferImportResult,
@@ -8,7 +8,7 @@ import {
   type ConfigTransferPreview,
   type ConfigTransferPreviewItem
 } from '@antumi/protocol'
-import { exportConfigTransfer, importConfigTransfer, previewConfigTransfer } from '../core-store'
+import { exportConfigTransfer, importConfigTransfer, previewConfigTransfer, useCore } from '../core-store'
 import { pickFolder } from '../desktop-bridge'
 import { t, tr } from '../i18n'
 import { SettingsGroup } from './SettingsControls'
@@ -48,6 +48,21 @@ export function previewCounts(items: readonly ConfigTransferPreviewItem[]) {
   return counts
 }
 
+// The preview request carries the whole file as one JSON string; escaping and the envelope make it
+// larger than the file on disk, so the gate measures the frame the core would actually receive.
+export function previewRequestBytes(content: string, mappings: readonly ConfigTransferPathMapping[]): number {
+  const params = mappings.length ? { content, pathMappings: mappings } : { content }
+  return new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'config.previewImport', params })).length
+}
+
+// A new desktop checks the serialized request against the ceiling the core advertises at hello;
+// an older core advertises none, and the original two megabyte file check stands in for it.
+export function configTransferImportTooLarge(content: string, mappings: readonly ConfigTransferPathMapping[], fileSize: number, maxFrameBytes: number | null): boolean {
+  return maxFrameBytes === null
+    ? fileSize > CONFIG_TRANSFER_LEGACY_FILE_BYTES
+    : previewRequestBytes(content, mappings) > maxFrameBytes
+}
+
 export function ConfigTransferSettings() {
   const [categories, setCategories] = useState<ConfigTransferCategory[]>([...CATEGORIES])
   const [busy, setBusy] = useState<'export' | 'preview' | 'import' | 'folder' | null>(null)
@@ -60,6 +75,7 @@ export function ConfigTransferSettings() {
   const [result, setResult] = useState<ConfigTransferImportResult | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const fileId = useId()
+  const maxFrameBytes = useCore((state) => state.rpc?.maxFrameBytes ?? null)
 
   const toggleCategory = (category: ConfigTransferCategory) => {
     setCategories((current) => current.includes(category) ? current.filter((each) => each !== category) : [...current, category])
@@ -95,6 +111,10 @@ export function ConfigTransferSettings() {
 
   const refresh = async () => {
     if (!text || busy) return
+    if (maxFrameBytes !== null && previewRequestBytes(text, mappings) > maxFrameBytes) {
+      setMessage(t('ConfigTransfer.tooLarge'))
+      return
+    }
     setBusy('preview')
     const found = await previewConfigTransfer(text, mappings)
     setBusy(null)
@@ -118,12 +138,17 @@ export function ConfigTransferSettings() {
     setPaths({})
     setReviewedPaths([])
     setText('')
-    if (file.size > CONFIG_TRANSFER_MAX_BYTES) { setMessage(t('ConfigTransfer.tooLarge')); return }
+    if (maxFrameBytes === null && file.size > CONFIG_TRANSFER_LEGACY_FILE_BYTES) { setMessage(t('ConfigTransfer.tooLarge')); return }
     setBusy('preview')
     const content = await file.text().catch(() => null)
     if (content === null) {
       setBusy(null)
       setMessage(t('ConfigTransfer.readFailed'))
+      return
+    }
+    if (configTransferImportTooLarge(content, [], file.size, maxFrameBytes)) {
+      setBusy(null)
+      setMessage(t('ConfigTransfer.tooLarge'))
       return
     }
     const found = await previewConfigTransfer(content)

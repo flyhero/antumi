@@ -323,7 +323,10 @@ export function splitPrompt(discussion: Discussion, chair: DiscussionMember, top
     '',
     '## 拆题',
     '先用几句话说明你怎么拆。然后单独写一行「分工：」，下面每位成员一行，格式是「- 编号：要查清的事，以及查到什么程度算完」，编号是上面每位成员前的字母，只写字母。每位成员都要分到。',
-    '你自己不领题，最后负责汇总。'
+    '你自己不领题，最后负责汇总。',
+    // Left to itself a chair fans the parts out to subagents of its own and ends on a line about
+    // them, and only that last message is kept as the split.
+    'Antumi 会把每条分工发给对应的成员。这一轮只拆题：不要自己调研，不要启动子代理、后台任务，也不要联系或派活给其他会话。分工写在这条回复的最后，写完就结束。'
   ].filter((line, index, lines) => line !== '' || lines[index - 1] !== '').join('\n')
 }
 

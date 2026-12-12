@@ -1100,6 +1100,7 @@ describe('DiscussionService', () => {
         const discussion = await discussions.create(research({ anonymous }))
         await until(() => state(discussion.id) === 'done')
         expect(prompts(discussion, 'Cid')[0]).toContain(anonymous ? '- A：成员 A' : '- A：Ann')
+        expect(prompts(discussion, 'Cid')[0]).toContain('不要启动子代理')
         expect(prompts(discussion, 'Ann')[0]).toContain('查缓存放哪')
         expect(prompts(discussion, 'Bob')[0]).toContain('查失效策略')
       }

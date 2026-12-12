@@ -65,6 +65,15 @@ describe('environment check', () => {
     expect(parseVersion('nothing here')).toBeNull()
   })
 
+  it('detects OpenClaw without claiming a Gateway connection', async () => {
+    const command = writeTestNodeCommand(bin, 'openclaw', "if (process.argv[2] === '--version') console.log('OpenClaw 2026.12.10 (0f68edc)')")
+    const service = new EnvironmentService({ pathEnv: bin, platform: process.platform, applicationDirs: [], signedIn: {} })
+    const environment = await service.check()
+    expect(environment.checks.find((check) => check.tool === 'openclaw')).toEqual({
+      tool: 'openclaw', path: command, version: '2026.12.10', status: 'ok', signedIn: null
+    })
+  })
+
   it('closes stdin on version probes that wait for the end of redirected input', async () => {
     // aider has no custom detector: its version goes through the generic probe.
     const command = writeTestNodeCommand(bin, 'aider', "process.stdin.on('end', () => console.log('aider 0.99.0')); process.stdin.resume()")
@@ -253,7 +262,8 @@ describe('environment check', () => {
         { tool: 'qodercn', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'kiro', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'doubao', status: 'missing', version: null, path: null, signedIn: null },
-        { tool: 'raccoon', status: 'missing', version: null, path: null, signedIn: null }
+        { tool: 'raccoon', status: 'missing', version: null, path: null, signedIn: null },
+        { tool: 'openclaw', status: 'missing', version: null, path: null, signedIn: null }
       ],
       detectedAgents: [{ id: 'claude', name: 'Claude Code', locations: [{ source: 'cli', path: path.join(bin, 'claude') }] }],
       // Antumi downloads Antigravity's server itself, so offers it with no application found.

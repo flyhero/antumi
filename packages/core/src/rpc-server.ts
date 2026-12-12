@@ -152,10 +152,12 @@ export function startRpcServer(options: {
 
   // Loopback only, and every client must present the token from core.json:
   // any web page can open ws://127.0.0.1, so the port alone is not a boundary.
+  // The ceiling only bounds a runaway local client; a config transfer file
+  // travels as one frame and carries the user's whole home settings.
   const wss = new WebSocketServer({
     host: '127.0.0.1',
     port: options.port,
-    maxPayload: 4 * 1024 * 1024,
+    maxPayload: 64 * 1024 * 1024,
     verifyClient: ({ req }: { req: IncomingMessage }) => tokenMatches(req.url, token)
   })
 

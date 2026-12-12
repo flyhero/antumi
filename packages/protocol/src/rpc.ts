@@ -15,7 +15,7 @@ import { AgentProfile, AgentProfileDeletionBlocker, AgentProfileFields, Delegati
 import { CallerAnswerText, CallerQuestion, CallerQuestionAnswerer, CallerQuestionOptions, CallerQuestionText } from './caller-question'
 import { AgentMemory, ConversationMemory, MemoryId, MemoryInput, MemoryScope, MemoryWrite } from './agent-memory'
 import { gitParams, GitProject, GitTarget, GitBranch, GitStatus, GitHistory, GitDetail, GitComparison, GitAction, GitResult, GitOutgoing } from './git'
-import { AgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, RepoStartOptions, Task, TaskStatus } from './task'
+import { AgentKind, isAgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, RepoStartOptions, Task, TaskStatus } from './task'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, ImageRef, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, SourceDescriptor, SourceId, SourceInbox, SourceIssuePreview, SourceProblem } from './source'
 import { PluginId, PluginInfo, PluginInstallSource, PluginPageFiles, PluginPageId, PluginPageMethod, PluginVersion, RecommendedPlugin } from './plugin'
@@ -97,6 +97,13 @@ const IssueRef = InstanceRef.extend({ key: z.string().trim().min(1).max(160) })
 const FlowRef = z.object({ flowId: z.string().min(1).max(64) })
 const Ok = z.object({ ok: z.literal(true) })
 const AccountRef = z.object({ agent: AgentKind, id: AgentAccountId })
+
+// A newer core checks every agent it knows, including ones this client cannot run.
+const UnknownCliStatus = z.object({ agent: z.string().min(1).refine((agent) => !isAgentKind(agent)) })
+export const UnknownAgentCliChange = z.object({ status: UnknownCliStatus })
+const AgentCliStatusList = z.array(AgentCliStatus.or(UnknownCliStatus.transform(() => null)))
+  .transform((statuses) => statuses.filter((status) => status !== null))
+
 const PullRequestTaskParams = z.object({ taskId: z.string().min(1) })
 const PullRequestRepoParams = PullRequestTaskParams.extend({ repoPath: z.string().min(1) })
 const PullRequestBase = z.string().trim().min(1).max(500)
@@ -634,7 +641,7 @@ export const rpcMethods = {
   'accounts.setAutoSwitch': { params: z.object({ autoSwitch: z.boolean() }), result: AgentAccounts },
   // What of git and the agent CLIs core finds on its path; the last answer, unless asked to look again.
   'system.environment': { params: z.object({ refresh: z.boolean().optional() }), result: Environment },
-  'system.agentCliStatus': { params: z.object({ agent: AgentKind.optional(), refresh: z.boolean().optional() }), result: z.array(AgentCliStatus) },
+  'system.agentCliStatus': { params: z.object({ agent: AgentKind.optional(), refresh: z.boolean().optional() }), result: AgentCliStatusList },
   'system.upgradeAgentCli': { params: z.object({ agent: AgentKind }), result: AgentCliUpgrade },
   'system.cancelAgentCliUpgrade': { params: z.object({ agent: AgentKind }), result: AgentCliStatus },
   'system.installAgentCli': { params: z.object({ agent: AgentKind }), result: Terminal },

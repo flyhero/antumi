@@ -59,10 +59,7 @@ export type TodoCheckOutcome =
   | { ok: true; groups: readonly TodoGroup[] }
   | { ok: false; reason?: string }
 
-export type TodoBatchCheckResponse = {
-  updated: readonly { conversationId: string; groups: readonly TodoGroup[] }[]
-  failed: readonly TodoBatchFailure[]
-}
+export type TodoBatchCheckResponse = { failed: readonly TodoBatchFailure[] }
 
 export type BatchCompleteResult = {
   succeeded: TodoTarget[]
@@ -97,7 +94,7 @@ export function overviewTodos(
     const conversation = conversations[conversationId]
     if (!conversation || isHelper(conversation) || conversation.discussionId || conversation.squadRunId || conversation.parentConversationId || conversation.routineId) continue
     const shown = groups.flatMap((group) => group.items
-      .filter((item) => !item.done || kept.has(item.id) || kept.has(todoKey(conversationId, group.id, item.id)))
+      .filter((item) => !item.done || kept.has(todoKey(conversationId, group.id, item.id)))
       .map((item) => ({ groupId: group.id, group: group.title, note: group.note, item })))
     const open = shown.filter((line) => !line.item.done).length
     if (shown.length === 0) continue
@@ -108,7 +105,7 @@ export function overviewTodos(
     const lines = [...shown.filter((line) => line.item.owner === 'user'), ...shown.filter((line) => line.item.owner === 'agent')]
     const task = conversation.taskId ? tasks[conversation.taskId] : undefined
     const projectPath = task?.repos[0]?.path ?? conversationProject(conversation) ?? null
-    const live = groups.filter((group) => group.items.some((item) => !item.done || kept.has(item.id) || kept.has(todoKey(conversationId, group.id, item.id))))
+    const live = groups.filter((group) => group.items.some((item) => !item.done || kept.has(todoKey(conversationId, group.id, item.id))))
     const updatedAt = Math.max(...live.map((group) => group.updatedAt))
     const addedAt = Math.max(...live.flatMap((group) => group.items.map((item) => item.createdAt)))
     entries.push({
@@ -290,8 +287,9 @@ export function classifyBatchFailures(
   return { retryable, unavailable, alreadyDone }
 }
 
-// Use core's batched check RPC when supported so each changed conversation saves and broadcasts once,
-// falling back to sequential per-conversation todos.check on older cores.
+// Use core's batched check RPC when supported so each changed conversation saves and broadcasts once
+// (the lists arrive by todos.changed), falling back to sequential per-conversation todos.check on
+// older cores, whose answers are handed to onConversationUpdated.
 export async function completeOverviewTodos(
   targets: readonly TodoTarget[],
   check: (target: TodoTarget) => Promise<readonly TodoGroup[] | TodoCheckOutcome | null>,
@@ -306,9 +304,6 @@ export async function completeOverviewTodos(
       if (!response) {
         for (const target of chunk) failedReasons.set(target.key, undefined)
         continue
-      }
-      for (const entry of response.updated) {
-        onConversationUpdated(entry.conversationId, entry.groups)
       }
       const chunkFailed = new Map<string, string>()
       for (const failure of response.failed) {

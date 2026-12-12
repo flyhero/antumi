@@ -85,11 +85,8 @@ export class TodoStore {
   }
 
   // Checks multiple items grouped by conversation so each changed conversation is validated,
-  // persisted and broadcast once, returning items that no longer exist or could not be saved.
-  checkMany(
-    items: readonly TodoBatchTarget[],
-    done: boolean
-  ): { updated: { conversationId: string; groups: TodoGroup[] }[]; failed: TodoBatchFailure[] } {
+  // persisted and broadcast once (changed), returning items that no longer exist or could not be saved.
+  checkMany(items: readonly TodoBatchTarget[], done: boolean): TodoBatchFailure[] {
     const byConversation = new Map<string, TodoBatchTarget[]>()
     for (const target of items) {
       const list = byConversation.get(target.conversationId) ?? []
@@ -97,7 +94,6 @@ export class TodoStore {
       byConversation.set(target.conversationId, list)
     }
     const at = this.now()
-    const updated: { conversationId: string; groups: TodoGroup[] }[] = []
     const failed: TodoBatchFailure[] = []
     for (const [conversationId, requested] of byConversation) {
       const groups = this.list(conversationId)
@@ -133,13 +129,13 @@ export class TodoStore {
         }
       })
       try {
-        updated.push({ conversationId, groups: this.save(conversationId, nextGroups) })
+        this.save(conversationId, nextGroups)
       } catch (error) {
         const reason = error instanceof Rejection ? error.reason : 'todo-update-failed'
         for (const target of validTargets) failed.push({ ...target, reason })
       }
     }
-    return { updated, failed }
+    return failed
   }
 
   // An item's text, or the group's title when no item is named.

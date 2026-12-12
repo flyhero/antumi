@@ -824,13 +824,11 @@ export const rpcMethods = {
   },
   'todos.check': { params: ConversationRef.extend({ groupId: z.string(), itemId: z.string().optional(), done: z.boolean() }), result: TodoList },
   // Checks multiple to-do items grouped by source conversation, saving and broadcasting once per
-  // changed conversation and returning items that could not be updated. Needs todo-batch-check.
+  // changed conversation. Answers only the items it could not check: the lists come by todos.changed.
+  // Needs todo-batch-check.
   'todos.checkMany': {
     params: z.object({ items: z.array(TodoBatchTarget).min(1).max(MAX_TODO_BATCH_ITEMS), done: z.boolean() }),
-    result: z.object({
-      updated: z.array(z.object({ conversationId: z.string(), groups: TodoList })),
-      failed: z.array(TodoBatchFailure)
-    })
+    result: z.object({ failed: z.array(TodoBatchFailure) })
   },
   'todos.edit': { params: ConversationRef.extend({ groupId: z.string(), itemId: z.string().optional(), text: TodoText }), result: TodoList },
   'todos.remove': { params: ConversationRef.extend({ groupId: z.string(), itemId: z.string().optional() }), result: TodoList },

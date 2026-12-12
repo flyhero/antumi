@@ -62,11 +62,11 @@ describe('overview to-dos', () => {
     expect(overviewTodos(before, conversations, {}, now).entries.map((entry) => entry.conversationId)).toEqual([id(2), id(1)])
     // Checking 'a' and then 'b' off bumps the list's updatedAt, as core does.
     const checked = (done: string[]) => ({ ...before, [id(1)]: [{ ...group('早', [['a', 'user', done.includes('a')], ['b', 'user', done.includes('b')]], now - 5000), updatedAt: now }] })
-    const one = overviewTodos(checked(['a']), conversations, {}, now, false, new Set(['a']))
+    const one = overviewTodos(checked(['a']), conversations, {}, now, false, new Set([todoKey(id(1), '早', 'a')]))
     expect(one.entries.map((entry) => entry.conversationId)).toEqual([id(2), id(1)])
     expect(one.entries[1]?.lines.map((line) => [line.item.text, line.item.done])).toEqual([['a', true], ['b', false]])
     expect(one).toMatchObject({ mine: 2 })
-    const all = overviewTodos(checked(['a', 'b']), conversations, {}, now, false, new Set(['a', 'b']))
+    const all = overviewTodos(checked(['a', 'b']), conversations, {}, now, false, new Set([todoKey(id(1), '早', 'a'), todoKey(id(1), '早', 'b')]))
     expect(all.entries.map((entry) => [entry.conversationId, entry.mine])).toEqual([[id(2), 1], [id(1), 0]])
     expect(overviewTodos(checked(['a', 'b']), conversations, {}, now).entries.map((entry) => entry.conversationId)).toEqual([id(2)])
   })
@@ -129,7 +129,7 @@ describe('overview to-dos', () => {
     const overview = overviewTodos({
       [id(1)]: [group('上线前', [['通知运营', 'user'], ['补测试', 'agent'], ['已勾掉', 'user', true]])],
       [id(2)]: [group('可选', [['整理文档', 'agent']])]
-    }, conversations, {}, now, false, new Set(['已勾掉']))
+    }, conversations, {}, now, false, new Set([todoKey(id(1), '上线前', '已勾掉')]))
 
     const mineOnly = filterOverviewTodos(overview.entries, 'user')
     expect(mineOnly.map((entry) => [entry.conversationId, entry.mine, entry.agents, entry.lines.map((line) => line.item.text)])).toEqual([
@@ -198,15 +198,14 @@ describe('overview to-dos', () => {
     const singleCheck = vi.fn()
     const groups1 = [group('g1', [['a', 'user', true], ['b', 'user', true]])]
     const batchCheck = vi.fn().mockResolvedValue({
-      updated: [{ conversationId: id(1), groups: groups1 }],
       failed: [{ conversationId: id(2), groupId: 'g2', itemId: 'c', reason: 'todo-not-found' }]
     })
 
     const result = await completeOverviewTodos(targets, singleCheck, updated, batchCheck)
     expect(singleCheck).not.toHaveBeenCalled()
     expect(batchCheck).toHaveBeenCalledTimes(1)
-    expect(updated).toHaveBeenCalledTimes(1)
-    expect(updated).toHaveBeenCalledWith(id(1), groups1)
+    // The lists arrive by todos.changed, not in the answer.
+    expect(updated).not.toHaveBeenCalled()
     expect(result.succeeded.map((target) => target.itemId)).toEqual(['a', 'b'])
     expect(result.failed).toEqual([expect.objectContaining({ itemId: 'c', reason: 'todo-not-found' })])
 

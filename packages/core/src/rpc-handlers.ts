@@ -1151,8 +1151,7 @@ export function createRpcHandlers(
         if (exists) valid.push(item)
         else failed.push({ ...item, reason: 'conversation-not-found' })
       }
-      const result = valid.length > 0 ? todos.checkMany(valid, done) : { updated: [], failed: [] }
-      return { updated: result.updated, failed: [...failed, ...result.failed] }
+      return { failed: [...failed, ...(valid.length > 0 ? todos.checkMany(valid, done) : [])] }
     },
     'todos.edit': ({ id, groupId, itemId, text }) => todosOf(id).edit(id, groupId, itemId, text),
     'todos.remove': ({ id, groupId, itemId }) => todosOf(id).remove(id, groupId, itemId),

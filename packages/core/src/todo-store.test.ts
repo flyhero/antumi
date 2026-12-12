@@ -122,10 +122,7 @@ describe('TodoStore', () => {
       return originalPrepare.call(this, sql)
     })
     try {
-      const result = todos.checkMany(targets, true)
-      expect(result.failed).toEqual([])
-      expect(result.updated).toHaveLength(1)
-      expect(result.updated[0]?.conversationId).toBe('c1')
+      expect(todos.checkMany(targets, true)).toEqual([])
       expect(writes).toHaveLength(1)
       expect(told).toHaveLength(1)
       expect(told[0]?.conversationId).toBe('c1')
@@ -151,7 +148,7 @@ describe('TodoStore', () => {
       return originalPrepare.call(this, sql)
     })
     try {
-      const result = todos.checkMany([
+      const failed = todos.checkMany([
         { conversationId: 'c1', groupId: g1!.id, itemId: g1!.items[0]!.id },
         { conversationId: 'c1', groupId: g1!.id, itemId: g1!.items[1]!.id },
         { conversationId: 'c1', groupId: g1!.id, itemId: 'deleted-item' },
@@ -160,8 +157,7 @@ describe('TodoStore', () => {
         { conversationId: 'c3', groupId: g3!.id, itemId: g3!.items[0]!.id },
         { conversationId: 'c4', groupId: 'missing-group', itemId: 'missing-item' }
       ], true)
-      expect(result.updated.map((entry) => entry.conversationId)).toEqual(['c1', 'c2'])
-      expect(result.failed).toEqual([
+      expect(failed).toEqual([
         { conversationId: 'c1', groupId: g1!.id, itemId: 'deleted-item', reason: 'todo-not-found' },
         { conversationId: 'c4', groupId: 'missing-group', itemId: 'missing-item', reason: 'todo-not-found' }
       ])

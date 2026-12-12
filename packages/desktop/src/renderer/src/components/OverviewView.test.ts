@@ -648,18 +648,11 @@ describe('overview page', () => {
     click('标记完成 (3)')
     expect(sent).toHaveLength(2)
     expect(sent[1]?.method).toBe('todos.checkMany')
-    rpc.receive(JSON.stringify({
-      jsonrpc: '2.0',
-      id: sent[1]?.id,
-      result: {
-        updated: [
-          { conversationId: c1, groups: [{ ...g1, items: [{ ...g1.items[0], done: true, doneAt: now }, g1.items[1]] }] },
-          { conversationId: c2, groups: [{ ...g2, items: [{ ...g2.items[0], done: true, doneAt: now }] }] },
-          { conversationId: c3, groups: [{ ...g3, items: [{ ...g3.items[0], done: true, doneAt: now }] }] }
-        ],
-        failed: []
-      }
-    }))
+    // Core broadcasts each changed list (todos.changed) before it answers with what failed.
+    receiveTodos(c1, [{ ...g1, items: [{ ...g1.items[0]!, done: true, doneAt: now }, g1.items[1]!] }])
+    receiveTodos(c2, [{ ...g2, items: [{ ...g2.items[0]!, done: true, doneAt: now }] }])
+    receiveTodos(c3, [{ ...g3, items: [{ ...g3.items[0]!, done: true, doneAt: now }] }])
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: { failed: [] } }))
     await vi.waitFor(() => {
       const doneMarkup = render()
       expect(doneMarkup).not.toContain('可重试')
@@ -724,7 +717,6 @@ describe('overview page', () => {
       jsonrpc: '2.0',
       id: sent[1]?.id,
       result: {
-        updated: [],
         failed: [{ conversationId: c2, groupId: 'g2', itemId: 'i3', reason: 'todo-not-found' }]
       }
     }))

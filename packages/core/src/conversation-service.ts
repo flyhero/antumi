@@ -2107,7 +2107,7 @@ export class ConversationService {
   // (renewalHandoffs, sendNow): one turn, not one for the handoff and another for the message.
   private readonly homeUpdates = new Map<string, { name: string; instructions?: string | null; role?: string | null }>()
   private readonly renewedHomes = new Set<string>()
-  private readonly renewalHandoffs = new Map<string, string>()
+  private readonly renewalHandoffs = new Map<string, (text: string) => string>()
   private followingHome(conversation: Conversation, agent: AgentKind): Conversation {
     const kept = conversation.profile
     const saved = kept ? this.profileFor?.(kept.id) : null
@@ -2188,13 +2188,17 @@ export class ConversationService {
       await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent), { mode: 0o600 })
     }
     if (launch.brief) handoffPath = launch.brief
-    if (renewalWaits && handoffPath) this.renewalHandoffs.set(id, handoffPath)
+    if (renewalWaits && handoffPath) this.renewalHandoffs.set(id, renewedHomeMessage.bind(null, handoffPath))
+    // A leader without native resume (e.g. Gemini) wakes for a result or a user message.
+    // Sending the handoff as a separate turn would leave it busy when that message arrives.
+    const leaderWaits = needsHandoff && !handoff && !launch.opening && !launch.deferOpening && current.readOnlyByInstruction && this.squadLeader?.(current)
     const stageId = randomUUID()
     const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null, backend, null, isolatedHistory)
     if (saved) await this.importHooks?.before(id, agent, saved)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
-    const transfer = handoffPath === null || renewalWaits ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, deferred: launch.deferOpening }
+    const transfer = handoffPath === null || renewalWaits ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, deferred: launch.deferOpening || leaderWaits }
     const started = await this.startChat(current, stage, saved !== null, transfer, launch.readable ?? [], null, provider, account, launch.beforeStart)
+    if (leaderWaits && transfer) this.renewalHandoffs.set(id, handoffMessage.bind(null, transfer.path))
     if (transfer?.deferred && launch.opening) {
       this.deferredOpenings.set(id, { text: handoffMessage(transfer.path, note), imageIds: [...launch.opening.imageIds], handoffPath: transfer.path })
     }
@@ -2876,6 +2880,17 @@ export class ConversationService {
     this.store.setChatOptions(id, { [agent]: { ...current, [option]: value, serviceTier } })
   }
 
+  // The leader's next start must not depend on the spent model acknowledging a live switch.
+  async followSquadLeaderModel(id: string, agent: AgentKind, choice: ModelChoice): Promise<void> {
+    const leader = this.get(id)
+    if (leader.starting || (leader.sessionId && (!this.agentIdle(id) || this.awaitingMessage(id)))) {
+      throw new Rejection('chat-busy', '请等队长当前工作结束或先停止团队')
+    }
+    if (leader.sessionId) await this.stop(id)
+    this.pickModel(id, agent, choice)
+    this.changed(this.get(id))
+  }
+
   // A member or the leader follows its run's mode when the user switches it: at once if its agent runs, else
   // from its next start. Not the user's to call on the member itself (see setOption).
   async followSquadMode(id: string, mode: string, allowBypass = false): Promise<void> {
@@ -3378,7 +3393,7 @@ export class ConversationService {
       const note = this.switchNote(id)
       // What its agent was edited to since the session it goes on with began (followingHome).
       const update = this.homeUpdates.get(id)
-      // The handoff of a home renewed for its agent's edit, which this message carries (renewalHandoffs).
+      // A renewed home or a returning leader carries its handoff with the first message.
       const renewal = how.strict || (how.retry && hasRenewedHomeNote(withoutWorkNote(text))) ? null : this.renewalHandoffs.get(id) ?? null
       // Where what it handed out stands, when that changed since it was last told: before a turn of
       // its own, not into one running.
@@ -3390,7 +3405,7 @@ export class ConversationService {
         ?? (note || update || renewal || work || memory || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
       const prefix = note && branchSwitchMessage(note, '')
       const switched = prefix && (!how.retry || !withoutAgentUpdateNote(withoutDelegationWritingNote(text)).startsWith(prefix)) ? prefix + text : text
-      const renewing = renewal ? renewedHomeMessage(renewal, switched) : switched
+      const renewing = renewal ? renewal(switched) : switched
       const updated = update && !(how.retry && hasAgentUpdateNote(withoutDelegationWritingNote(text))) ? agentUpdateMessage(update, renewing) : renewing
       const written = how.writing?.length ? delegationWritingMessage(how.writing, updated) : updated
       const remembered = memory ? memoryUpdateMessage(memory.changes, written) : written
@@ -4357,6 +4372,7 @@ export class ConversationService {
     this.releaseLaunch(sessionId)
     const stopped = this.stopping.has(sessionId)
     if (current) {
+      if (current.taskId) this.renewalHandoffs.delete(current.id)
       const stage = this.store.activeStage(current.id)
       if (stage?.sessionId === sessionId) this.store.endStage(stage.id, stopped ? null : exitCode)
       void this.importHooks?.after(current.id).catch((error: unknown) => console.error('[antumi-core] observing imported session failed:', error))

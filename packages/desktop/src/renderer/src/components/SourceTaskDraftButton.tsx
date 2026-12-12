@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { ChatPermissionMode, checkStartMode, defaultStartMode, sourceStartMode, squadModes, startModes, type SourceTaskDraft, type TaskSource } from '@antumi/protocol'
+import { ChatPermissionMode, checkStartMode, defaultStartMode, sourceStartMode, squadModes, squadTeamModes, startModes, type SourceTaskDraft, type TaskSource } from '@antumi/protocol'
 import { resolveModel, useProviderCatalog } from '../agent-models'
 import { perform, selectTask, setNewTaskOpen, useCore } from '../core-store'
 import { t } from '../i18n'
@@ -34,7 +34,7 @@ function useSourceTaskDraft(id: string | null) {
 function editDraft(id: string, source: TaskSource, draft: SourceTaskDraft) {
   const { task } = draft
   setNewTaskOpen(true, {
-    title: task.title, repos: task.repos.map(({ path }) => path), agent: task.agent,
+    title: task.title, repos: task.repos.map(({ path }) => path), agent: task.agent, squadId: draft.squadId,
     sourceDraft: { conversationId: id, source, draft }
   })
 }
@@ -61,7 +61,7 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
   const draftId = draft?.id ?? configured?.id
   const agent = configured ? configured.agent : draft?.task.agent ?? null
   const launch = configured?.launch ?? draft?.task
-  const squadId = configured?.squadId
+  const squadId = configured ? configured.squadId : draft?.squadId
   const imported = source && draftId && !linked && tasks && Object.values(tasks).some((task) =>
     task.source?.provider === source.provider && task.source.instance === source.instance && task.source.key === source.key)
   const showStart = canStart && draftId && !started && !imported && (!configured || configured.status === 'pending')
@@ -75,7 +75,7 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
   if (!showStart || !source || !tasks) return started && configured ? { configured } : null
 
   const { model } = resolveModel(catalog, { model: launch?.model ?? undefined })
-  const offered = squadId
+  const offered = draft?.squadId ? squadTeamModes(true) : squadId
     ? squad && profiles ? squadModes({ members: resolveSquadRoster(squad, profiles) }, true) : []
     : agent ? startModes(agent, model, backend) : []
   const dependencyIds = configured?.dependsOn ?? draft?.task.dependsOn
@@ -108,7 +108,7 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
     try { await perform((rpc) => rpc.call('sources.startRepair', { id, draftId, ...(canChoose && mode ? { permissionMode: mode } : {}) })) }
     finally { setStartRequest((current) => current === request ? null : current) }
   }
-  return { source, draft, linked, permission, starting, cannotStart, start }
+  return { source, draft, linked, permission, starting, cannotStart, start, squad }
 }
 
 type SourceRepair = NonNullable<ReturnType<typeof useSourceRepair>>
@@ -131,7 +131,7 @@ export function SourceTaskDraftButton({ id, repair }: { id: string; repair: Sour
       {linked && <button type="button" className="button ghost" onClick={() => selectTask(linked.id, 'detail')}>{t('SourceFix.openTask')}</button>}
     </>}
     {draft && <div id={planId} className="source-repair-plan" hidden={!planOpen || starting}>
-      <div className="muted">{agentLabel(draft.task.agent)} · {draft.task.repos.map(({ path }) => path).join(' · ')}</div>
+      <div className="muted">{repair.squad?.name ?? agentLabel(draft.task.agent)} · {draft.task.repos.map(({ path }) => path).join(' · ')}</div>
       <ChatMarkdown text={draft.task.details} />
       <button type="button" className="link-button" onClick={() => editDraft(id, source, draft)}>{t('SourceTaskDraft.edit')}</button>
     </div>}

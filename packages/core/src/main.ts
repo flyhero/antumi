@@ -572,6 +572,9 @@ service.setStatusListener(() => {
 })
 service.setSourcePrompt(async (task, conversationId, original, ref) => {
   const snapshot = task.sourceSnapshot
+  if (task.squadId && sourceFixes?.taskRun(task.id)) {
+    original += '\n请让成员完成检查并提交到任务分支，不要推送。交付时先用 source_report 写 delivered 总结，再提交团队成果。'
+  }
   // An agent whose task can be written back to drafts the issue's summary for Antumi to post;
   // where the tracker takes no comments there is nothing to post it as. One from a chat platform
   // drafts it for the thread it came from.
@@ -767,7 +770,12 @@ function notifyWorkFailure(notice: WorkFailureNotice): void {
 
 const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
   squad: (squad) => server?.broadcast('squads.changed', { squad }),
-  run: (run) => { server?.broadcast('squads.runChanged', { run }); squadCalls?.tick() },
+  run: (run) => {
+    server?.broadcast('squads.runChanged', { run })
+    squadCalls?.tick()
+    if (run.state !== 'running' && sourceFixes?.deferred(run.taskId)) void sourceFixes.tick()
+  },
+  deferSubmit: (id) => sourceFixes?.deferred(id) ?? false,
   workFailed: notifyWorkFailure
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
@@ -1231,9 +1239,10 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   report: (id) => writeback.draft({ kind: 'conversation', id }),
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
   hubProfile: (id) => profiles.saved(id),
-  validate: async (config) => {
+  hubSquad: (id) => squads.resolved(id),
+  validate: async (config, squad) => {
     if (!config.agent) throw new Error('请选择 Agent')
-    const hub = await sourceHubLaunch(config, profiles)
+    const hub = await sourceHubLaunch(config, profiles, squad)
     for (const project of config.projectPaths) {
       if (!(await stat(project).catch(() => null))?.isDirectory()) throw new Error(`项目不存在：${project}`)
     }
@@ -1265,9 +1274,9 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   launch: async (run) => {
     const config = run.config
     if (!config?.agent) throw new Error('请选择 Agent')
-    const hub = await sourceHubLaunch(config, profiles)
+    const hub = await sourceHubLaunch(config, profiles, run.squad)
     await sources.investigate(run.provider, run.instance, run.key, {
-      agent: hub.agent, projectPaths: config.projectPaths,
+      agent: hub.agent, projectPaths: config.projectPaths, ...(run.squad ? { readOnly: true } : {}),
       permissionMode: hub.permissionMode, allowBypass: hub.allowBypass,
       model: hub.model, effort: hub.effort, modelProvider: hub.modelProvider, note: config.note
     }, run.id, hub.profile)
@@ -1276,7 +1285,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     const config = run.config
     const conversation = conversations.get(run.id)
     if (!config?.agent || !conversation.source) throw new Error('分析配置或来源已丢失')
-    const hub = await sourceHubLaunch(config, profiles)
+    const hub = await sourceHubLaunch(config, profiles, run.squad)
     await conversations.openInvestigation(hub.agent, config.projectPaths, hub.allowBypass, {
       permissionMode: hub.permissionMode, readOnly: hub.readOnly,
       model: hub.model, effort: hub.effort, modelProvider: hub.modelProvider, ...(hub.profile ? { profile: hub.profile } : {})
@@ -1323,7 +1332,8 @@ const sourceFixRevision = async (task: Task): Promise<string> => JSON.stringify(
 
 async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: InvestigationRun): Promise<void> {
   // Given to a saved agent, it is checked as the agent is saved now, on its agent and provider.
-  const start = await sourceExecutorStart(proposal, chatSettings.current().unattendedMode, profiles, (agent, mode, model, provider) => conversations.unattendedStartMode(agent, mode, model, provider))
+  const start = run.squad && run.config ? await sourceHubLaunch(run.config, profiles, run.squad)
+    : await sourceExecutorStart(proposal, chatSettings.current().unattendedMode, profiles, (agent, mode, model, provider) => conversations.unattendedStartMode(agent, mode, model, provider))
   const { agent, modelProvider } = start
   const check = environment.current()?.checks.find((entry) => entry.tool === agent)
   if (!check || check.status !== 'ok' || check.problem || chatSettings.current().disabledAgents?.includes(agent)) throw new Rejection('agent-unavailable', '中枢选择的执行 Agent 当前不可用')
@@ -1356,6 +1366,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   taskReport: (task) => writeback.view({ kind: 'task', id: task.id }).report,
   task: (id) => { try { return service.get(id) } catch { return null } },
   conversation: (task) => { try { return task.conversationId ? conversations.get(task.conversationId) : null } catch { return null } },
+  squadState: (task) => squads.runs(task.id)[0]?.state,
   capacity: (proposal, conversationId) => conversations.capacityAvailable(proposal.profileId ? profiles.saved(proposal.profileId)?.agent ?? proposal.agent : proposal.agent, conversationId),
   canClaim: (run) => sourceInvestigations?.owns(run.id) === true,
   reservedTask: (id) => {
@@ -1387,21 +1398,27 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     prs: () => pullRequests.current,
     updates: () => sourceUpdates ?? null
   }),
-  create: async (_run, context, proposal, link) => {
+  create: async (run, context, proposal, link) => {
     return service.createLinkedTask({
-      title: proposal.title, agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
+      title: proposal.title, agent: proposal.agent, squadId: run.squad?.id ?? null, profileId: proposal.profileId ?? null,
       details: proposal.details,
       dependsOn: proposal.dependsOn,
       // Given to a saved agent, it takes the agent's own at each start.
-      launch: proposal.profileId ? {} : { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },
+      launch: proposal.profileId || run.squad ? {} : { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },
       repos: proposal.repos.map((repo) => ({ path: repo.path, worktreePath: null, branch: null, startRef: repo.startRef ?? null, start: null, reference: repo.reference ?? false })),
       source: context.source, sourceSnapshot: context.snapshot
     }, link)
   },
-  start: async (task) => {
+  start: async (task, run) => {
+    const mode = chatSettings.current().unattendedMode
+    if (run.squad) {
+      if (task.squadId !== run.squad.id) throw new Rejection('source-fix-taken-over')
+      if (task.status === 'running') throw new Rejection('source-setup-interrupted', '团队启动中断，请打开原会话检查后继续')
+      await squads.start(task.id, mode === 'bypass', { permissionMode: mode, source: { squad: run.squad, automatic: true } })
+      return
+    }
     const blocker = service.scheduleBlocker(task.id)
     if (blocker) throw new Rejection(blocker)
-    const mode = chatSettings.current().unattendedMode
     await service.start(task.id, mode === 'bypass', mode, task.launch)
   },
   receipt: (task) => {

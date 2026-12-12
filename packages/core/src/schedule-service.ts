@@ -102,7 +102,7 @@ export type ScheduleDeps = {
     autoRuns?(): Task[]
     disableAutoRun?(id: string): void
   }
-  conversations: Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'runScheduled' | 'sentRef' | 'capacityAvailable' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'waitingPlanRequest'>> & Partial<Pick<ConversationService, 'leaveSpentAccount'>>
+  conversations: Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'runScheduled' | 'sentRef' | 'capacityAvailable' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'waitingPlanRequest' | 'leaveSpentAccount' | 'chatItem'>>
   usage: { list(): AgentUsage[]; refresh(): Promise<AgentUsage[]> }
   beforeQuotaWait?(agent: AgentKind): Promise<void>
   // The mode runs start in, as the user last set it.
@@ -716,6 +716,11 @@ export class ScheduleService {
     const conversation = this.deps.conversations.get(target.conversationId)
     const { taskId } = conversation
     if (target.kind === 'resume') {
+      if (conversation.squadRunId) throw new Rejection('squad-managed')
+      if (run.agent === 'workbuddy') {
+        const item = this.deps.conversations.chatItem?.(conversation.id, target.stageId, target.itemId)
+        if (item?.kind === 'usageLimit' && item.rateLimited) throw new Rejection('usage-limit-settled')
+      }
       // As the user would: the agent readied as it was, then told to go on, on the account its
       // agent is on now where the limit moved it.
       await this.deps.conversations.leaveSpentAccount?.(conversation.id)

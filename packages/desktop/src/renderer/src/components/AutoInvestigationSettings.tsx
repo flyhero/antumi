@@ -25,7 +25,7 @@ const REASONS = {
   'daily-limit': 'AutoInvestigation.dailyLimitReached', 'agent-capacity': 'AutoInvestigation.capacity',
   'agent-unavailable': 'AutoInvestigation.agentUnavailable', 'model-provider-unavailable': 'AutoInvestigation.providerUnavailable',
   'agent-read-only-unsupported': 'AutoInvestigation.agentReadOnlyUnsupported',
-  'quota-exhausted': 'AutoInvestigation.quota', 'delivery-uncertain': 'AutoInvestigation.uncertain',
+  'quota-exhausted': 'AutoInvestigation.quota', 'rate-limited': 'AutoInvestigation.rateLimited', 'delivery-uncertain': 'AutoInvestigation.uncertain',
   'storage-failed': 'AutoInvestigation.storageFailed', 'user-input': 'AutoInvestigation.userInput',
   'already-handled': 'AutoInvestigation.alreadyHandled', 'conversation-deleted': 'AutoInvestigation.deleted',
   'agent-exited': 'AutoInvestigation.exited', 'user-stopped': 'AutoInvestigation.stopped'

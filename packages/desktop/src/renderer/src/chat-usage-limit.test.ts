@@ -21,7 +21,7 @@ const conversation: Conversation = {
 }
 const store = vi.hoisted(() => {
   const conversations: Record<string, Conversation> = {}
-  return { conversations, schedules: [], usage: null, accounts: null, chatSettings: null }
+  return { conversations, squadRuns: { 'run-1': { taskId: 'task-1' } }, schedules: [], usage: null, accounts: null, chatSettings: null }
 })
 vi.mock('./core-store', () => ({
   perform: vi.fn(),
@@ -91,4 +91,21 @@ it('says which account a limit moved the agent to, going on and once it went on'
   expect(usageLimitText(item({ switchedTo: 'work', autoContinue: true }), NOW, '工作')).toBe('额度用完，正在换到账号「工作」继续')
   expect(usageLimitText(item({ switchedTo: 'work', status: 'continued', continuedAt: NOW }), NOW, '工作')).toBe('已换到账号「工作」继续')
   expect(usageLimitText(item({ resetsAt: NOW }), NOW, null)).toBe('额度已恢复')
+})
+
+it('shows the WorkBuddy rate limit and team entry without the old resume controls or switch message', () => {
+  store.conversations = { [conversation.id]: { ...conversation, squadRunId: 'run-1', agent: 'workbuddy' } }
+  try {
+    const html = renderToStaticMarkup(createElement(ChatUsageLimitEntry, {
+      conversationId: conversation.id,
+      item: item({ rateLimited: true, error: 'squad-managed', message: 'Quota exceeded: 429', resetsAt: NOW, switchedTo: 'work' })
+    }))
+    expect(html).toContain('WorkBuddy 使用频率受限')
+    expect(html).toContain('限制重置时间')
+    expect(html).toContain('Quota exceeded: 429')
+    expect(html).toContain('在检查器里看团队')
+    for (const hidden of ['立即重试', '自动继续', '正在换到', 'squad-managed']) expect(html).not.toContain(hidden)
+  } finally {
+    store.conversations = {}
+  }
 })

@@ -294,7 +294,7 @@ export class RoutineService {
   observe(conversationId: string, items: readonly ChatItem[]): void {
     for (const item of items) {
       if (item.kind !== 'turn' || !item.id.startsWith('turn:schedule:')) continue
-      const limited = items.some((each) => each.kind === 'usageLimit' && each.id === item.id.replace(/^turn:/, 'limit:'))
+      const limited = items.some((each) => each.kind === 'usageLimit' && !each.rateLimited && each.id === item.id.replace(/^turn:/, 'limit:'))
       if (limited) continue
       const run = this.deps.schedules.routineRunForTurn(conversationId, item.id)
       if (!run || (run.finishedAt != null && run.outcome !== 'awaiting')) continue

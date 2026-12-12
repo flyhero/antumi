@@ -310,7 +310,10 @@ const conversations = new ConversationService(
       const forChannel = Boolean(conversationsStore.get(event.conversationId)?.channel)
       if (forChannel) channels?.conversationItems(event.conversationId, event.items)
       else if (!sourceInvestigations?.managed(event.conversationId)) { if (!sourceRunHalted(event.conversationId)) limits.observe(event.conversationId, event.items) }
-      else if (event.items.some((item) => item.kind === 'usageLimit')) sourceInvestigations.waiting(event.conversationId, 'quota-exhausted')
+      else {
+        const limit = event.items.find((item) => item.kind === 'usageLimit')
+        if (limit) sourceInvestigations.waiting(event.conversationId, limit.rateLimited ? 'rate-limited' : 'quota-exhausted')
+      }
       schedules.observe(event.conversationId, event.items)
       turns.observe(event.conversationId, event.items)
       smallModels.observe(event.items)

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { UsageLimitHit } from '../../chat-items'
 import type { AcpDialect } from '../acp/acp-dialect'
 import { codebuddyDialect, codebuddyModelMeta } from '../codebuddy/codebuddy-dialect'
 
@@ -20,7 +21,13 @@ const OUT_OF_CREDITS = new RegExp([
   String.raw`\bquota (?:exhausted|exceeded)\b`, String.raw`\b(?:no available|insufficient) credits?\b`, String.raw`\bcredits? exhausted\b`,
   '额度已?用尽', '额度已用完', '额度不足', '积分已?用[尽完]'
 ].join('|'), 'i')
-export function workbuddyUsageLimit(message: string): { resetsAt: number | null } | null {
+export function workbuddyUsageLimit(message: string): Omit<UsageLimitHit, 'message'> | null {
+  // The CLI uses the same "Quota exceeded" heading for limits with a reset time and for spent credits.
+  if (/频率限制|rate[ -]limit/i.test(message) && OUT_OF_CREDITS.test(message)) {
+    const reset = /(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})\s+UTC([+-])(\d{1,2})(?::([0-5]\d))?(?![\d:])/i.exec(message)
+    const timestamp = reset ? Date.parse(`${reset[1]}T${reset[2]}${reset[3]}${reset[4]!.padStart(2, '0')}:${reset[5] ?? '00'}`) : NaN
+    return { rateLimited: true, resetsAt: Number.isFinite(timestamp) ? timestamp : null }
+  }
   return OUT_OF_CREDITS.test(message) ? { resetsAt: null } : null
 }
 

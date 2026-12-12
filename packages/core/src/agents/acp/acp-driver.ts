@@ -1791,7 +1791,7 @@ export class AcpDriver implements ChatDriver {
     this.items.put({ id, kind: 'turn', state, error, durationMs: at - turn.began, ...used }, at)
     if (requests) this.turnRequests.push({ turn: id, requests })
     const limit = state === 'failed' && error ? this.dialect.usageLimit?.(error) ?? null : null
-    if (limit) this.items.usageLimit(`turn:${turn.ref}`, { message: error, resetsAt: limit.resetsAt }, at)
+    if (limit) this.items.usageLimit(`turn:${turn.ref}`, { ...limit, message: error }, at)
     if (turn.text) this.messages.push({ role: 'assistant', text: turn.text, eventKey: `chat:${turn.ref}:assistant`, complete: state === 'completed' })
     if (state === 'completed' && turn.plan && turn.text.trim()) this.offerPlan(turn.ref, turn.text.trim(), at)
     this.queue.turnEnded(state)

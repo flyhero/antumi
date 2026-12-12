@@ -43,9 +43,9 @@ export class UsageLimitResumes {
   observe(conversationId: string, items: readonly ChatItem[]): void {
     for (const item of items) {
       if (item.kind === 'turn' && item.state === 'completed') this.streaks.delete(conversationId)
-      if (item.kind !== 'usageLimit' || this.now() - item.at >= FRESH_MS || this.schedules.runForLimit(refOf(item))) continue
+      if (item.kind !== 'usageLimit' || item.rateLimited || this.now() - item.at >= FRESH_MS || this.schedules.runForLimit(refOf(item))) continue
       const conversation = this.conversation(conversationId)
-      if (!conversation) continue
+      if (!conversation || conversation.squadRunId) continue
       const streak = (this.streaks.get(conversationId) ?? 0) + 1
       this.streaks.set(conversationId, streak)
       const switchedTo = this.switchedTo(conversationId, item)
@@ -73,6 +73,7 @@ export class UsageLimitResumes {
   // The card's checkbox: on makes a resume where none waits; off cancels the resume, or lets a
   // user's run that took the limit over keep going without it.
   setAutoContinue(conversationId: string, stageId: string, itemId: string, autoContinue: boolean): void {
+    if (autoContinue) this.guardResumable(conversationId, stageId, itemId)
     const limit = { stageId, itemId }
     const run = this.schedules.runForLimit(limit)
     if (run?.limitRetired) throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
@@ -96,6 +97,7 @@ export class UsageLimitResumes {
   // Goes on now, the way the timer would, but without waiting to see the limit lifted: the user
   // may know better. Resolves once the message is out, or rejects with why it is not.
   async retry(conversationId: string, stageId: string, itemId: string): Promise<void> {
+    this.guardResumable(conversationId, stageId, itemId)
     const limit = { stageId, itemId }
     const run = this.schedules.runForLimit(limit)
     if (run?.limitRetired) throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
@@ -112,6 +114,12 @@ export class UsageLimitResumes {
       if (error instanceof Rejection && error.reason === 'schedule-busy') throw new Rejection('usage-limit-busy', error.message)
       throw new Rejection('usage-limit-retry-failed', error instanceof Error ? error.message : String(error))
     }
+  }
+
+  private guardResumable(conversationId: string, stageId: string, itemId: string): void {
+    if (this.conversations.get(conversationId).squadRunId) throw new Rejection('squad-managed')
+    const item = this.conversations.chatItem(conversationId, stageId, itemId)
+    if (item?.kind === 'usageLimit' && item.rateLimited) throw new Rejection('usage-limit-settled')
   }
 
   // When a user action begins, for cancelFor: the limit that action itself runs into comes after.
@@ -156,7 +164,7 @@ function refOf(item: LimitItem): LimitRef {
 // The card's fields from the run's: waiting with a time while core means to go on; waiting
 // unchecked once it gave up, so the user can still retry; continued once it went out.
 function withRun(item: LimitItem, run: LimitRun | null): LimitItem {
-  if (!run) return { ...item, autoContinue: false, status: 'cancelled', continueAt: null, continuedAt: null, error: null, runId: null }
+  if (!run || item.rateLimited) return { ...item, autoContinue: false, status: 'cancelled', continueAt: null, continuedAt: null, error: null, runId: null }
   const resetsAt = run.resetsAt ?? item.resetsAt
   const switchedTo = run.target.kind === 'resume' ? run.target.switchedTo ?? null : null
   const base = { ...item, resetsAt, runId: run.id, continuedAt: null, continueAt: null, switchedTo }

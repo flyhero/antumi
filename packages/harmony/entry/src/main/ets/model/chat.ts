@@ -111,6 +111,7 @@ export interface Notice {
 
 export interface UsageLimit {
   status: string
+  rateLimited?: boolean
   resetsAt: number | null
   autoContinue: boolean
   continueAt: number | null
@@ -466,6 +467,7 @@ export function parseChatItem(value: JsonValue | undefined): ChatItem | null {
     item.text = textOf(record['message'], '')
     item.usageLimit = {
       status: status === 'waiting' || status === 'retrying' || status === 'continued' ? status : 'cancelled',
+      rateLimited: flagOf(record['rateLimited']),
       resetsAt: numberOrNull(record['resetsAt']),
       autoContinue: flagOf(record['autoContinue']),
       continueAt: numberOrNull(record['continueAt']),
@@ -538,6 +540,7 @@ export function parseCachedChatItem(value: JsonValue | undefined): ChatItem | nu
     item.text = textOf(record['text'], '')
     item.usageLimit = {
       status: status === 'waiting' || status === 'retrying' || status === 'continued' ? status : 'cancelled',
+      rateLimited: flagOf(limit['rateLimited']),
       resetsAt: numberOrNull(limit['resetsAt']),
       autoContinue: flagOf(limit['autoContinue']),
       continueAt: numberOrNull(limit['continueAt']),

@@ -1,6 +1,7 @@
 import { CHAT_PERMISSION_MODES, type ChatContextUse, type ChatPermissionMode, type ChatTodo } from '@antumi/protocol'
 import type { AcpModel } from './acp-schema'
 import type { ChatStageOptions } from '../../chat-driver'
+import type { UsageLimitHit } from '../../chat-items'
 import type { AgentMcpServer } from '../../agent-command'
 
 export const ACP_LITERAL_PROMPT = 'antumi/literalPrompt'
@@ -48,7 +49,7 @@ export interface AcpDialect {
   // A failed turn's error that says the account's usage limit stopped it, as the agent words it:
   // the turn then ends as a usage limit (core can wait for the reset or move to another account),
   // not as a plain failure. resetsAt: epoch ms, or null where the agent does not say.
-  usageLimit?(message: string): { resetsAt: number | null } | null
+  usageLimit?(message: string): Omit<UsageLimitHit, 'message'> | null
   // The session mode the agent offers for each of Antumi's permission modes it has.
   readonly modes: Partial<Record<ChatPermissionMode, string>>
   // Its modes are the session's standard ones, switched with session/set_mode; a configOptions entry

@@ -434,6 +434,7 @@ export const MESSAGES = {
   "AutoInvestigation.agentReadOnlyUnsupported": {"zh": "事项自动化已暂停，请选择支持只读的 Agent 继续", "en": "Issue automation is paused. Choose an agent that supports read-only access to continue."},
   "AutoInvestigation.providerUnavailable": {"zh": "模型服务商不可用，请检查配置", "en": "Model provider unavailable. Check its configuration."},
   "AutoInvestigation.quota": {"zh": "Agent 额度不足，等待恢复或手动处理", "en": "Agent quota exhausted. Waiting for quota or manual action."},
+  "AutoInvestigation.rateLimited": {"zh": "Agent 使用频率受限，等待手动处理", "en": "Agent rate limit reached. Waiting for manual action."},
   "AutoInvestigation.uncertain": {"zh": "首条指令的提交结果待确认，请打开会话检查", "en": "The initial instruction’s delivery is uncertain. Check the conversation."},
   "AutoInvestigation.storageFailed": {"zh": "运行记录保存失败，事项自动化已暂停", "en": "Could not save run records. Issue automation is paused."},
   "AutoInvestigation.userInput": {"zh": "需要你补充信息或确认方案", "en": "Needs your input or plan approval"},
@@ -4455,6 +4456,14 @@ export const MESSAGES = {
   "ChatUsageLimit.conversationQuotaExhausted": {
     "zh": "会话额度已用完",
     "en": "Conversation quota exhausted"
+  },
+  "ChatUsageLimit.workbuddyRateLimited": {
+    "zh": "WorkBuddy 使用频率受限",
+    "en": "WorkBuddy rate limit reached"
+  },
+  "ChatUsageLimit.limitResetsAt": {
+    "zh": "限制重置时间 {time}",
+    "en": "Limit resets at {time}"
   },
   "ChatUsageLimit.autoResumeStopped": {
     "zh": "连续 3 次自动续跑都又撞上额度，中间没有一轮跑完，已停止自动续跑。可以稍后手动重试，或重新勾选自动继续。",

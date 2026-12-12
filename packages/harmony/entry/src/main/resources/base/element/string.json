@@ -373,6 +373,14 @@
       "value": "额度已用完"
     },
     {
+      "name": "workbuddy_rate_limited",
+      "value": "WorkBuddy 使用频率受限"
+    },
+    {
+      "name": "workbuddy_rate_limited_until",
+      "value": "WorkBuddy 使用频率受限 · %s 重置"
+    },
+    {
       "name": "usage_limit_resets",
       "value": "额度已用完 · %s 恢复"
     },

@@ -104,6 +104,7 @@ export function readableNotice(text: string): string {
 
 // What became of a turn the usage limit stopped: when it goes on, or went on.
 export function usageLimitText(item: UsageLimit, now = Date.now()): string {
+  if (item.rateLimited) return item.resetsAt === null ? t('workbuddyRateLimited') : t('workbuddyRateLimitedUntil', { time: clock(item.resetsAt, now) })
   if (item.status === 'retrying') return t('usageLimitResuming')
   if (item.status === 'continued') return item.continuedAt === null ? t('usageLimitResumed') : t('usageLimitResumedAt', { time: clock(item.continuedAt, now) })
   if (item.status === 'waiting' && item.autoContinue && item.continueAt !== null) return t('usageLimitAutoAt', { time: clock(item.continueAt, now) })

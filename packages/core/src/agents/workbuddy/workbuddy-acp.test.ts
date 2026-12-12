@@ -114,6 +114,11 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     expect(items(spent, 'usageLimit')).toMatchObject([{ status: 'waiting', resetsAt: null, message: expect.stringContaining('credit exhausted') }])
     const chinese = stop('额度已用尽，请前往控制台充值')
     expect(items(chinese, 'usageLimit')).toHaveLength(1)
+    const frequency = 'Quota exceeded: 429\n您的使用量已超出频率限制，将在 2026-12-12 23:21:25 UTC+8 重置，您也可以切换其他模型继续使用。'
+    expect(items(stop(frequency), 'usageLimit')).toMatchObject([{
+      rateLimited: true, resetsAt: Date.parse('2026-12-12T15:21:25Z'), message: expect.stringContaining(frequency)
+    }])
+    expect(workbuddyUsageLimit('Quota exceeded: 429. Rate limit reached.')).toEqual({ rateLimited: true, resetsAt: null })
     for (const message of ['Too many requests, please retry later', 'model overloaded']) {
       const failed = stop(message)
       expect(items(failed, 'turn').at(-1)).toMatchObject({ state: 'failed' })

@@ -501,6 +501,29 @@ describe('RoutineService', () => {
     expect(routines.get(routine.id)?.unread).toBe(1)
   })
 
+  it('settles a run that hits a rate limit instead of waiting for a quota resume', async () => {
+    daemon.reply = () => {}
+    const { routine, dueAt } = dailySoon()
+    clock = dueAt
+    await tick()
+    const [run] = runs(routine.id)
+    const id = run!.conversationId!
+    const ref = conversations.activeTurnRef(id)
+    expect(ref).toMatch(/^schedule:/)
+    const stage = conversations.stages(id).at(-1)!
+    const base = { stageId: stage.id, revision: 0, at: clock }
+    const error = 'Quota exceeded: 429'
+    const events = [
+      { ...base, kind: 'turn', id: `turn:${ref}`, state: 'failed', error, durationMs: 1 },
+      { ...base, kind: 'usageLimit', id: `limit:${ref}`, rateLimited: true, resetsAt: clock + HOUR,
+        message: error, autoContinue: false, status: 'waiting', continueAt: null, continuedAt: null, error: null }
+    ] as const
+    limits.observe(id, events)
+    routines.observe(id, events)
+    expect(schedules.openFor(id)).toEqual([])
+    expect(runs(routine.id)[0]).toMatchObject({ outcome: 'failed', finishedAt: clock, error })
+  })
+
   it('answers what the agent asks in a run nobody watches, so it never waits on the user', async () => {
     daemon.reply = (id) => daemon.emit(id, {
       type: 'control_request', request_id: 'ask-1',

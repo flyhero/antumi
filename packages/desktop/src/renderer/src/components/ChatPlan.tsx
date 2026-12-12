@@ -146,7 +146,7 @@ const CHOICE_LABEL: Record<Exclude<PlanChoice, 'revise' | 'squad'>, string> = lo
   run: t('ChatPlan.implementPlan_396'),
   allow: t('ChatPlan.implementPlanAskBeforeEditingFilesOrRunning'),
   allowForSession: t('ChatPlan.implementPlanAcceptFileEditsAutomatically'),
-  save: t('ChatPlan.savePlanFirstExecuteAfterDependenciesFinish'),
+  save: t('ChatPlan.savePlan'),
   stop: t('ChatPlan.stopWithoutExecuting')
 }))
 const SUBMIT_LABEL: Record<PlanChoice, string> = localized(() => ({ run: t('ChatPlan.execute'), allow: t('ChatPlan.execute'), allowForSession: t('ChatPlan.execute'), squad: t('ChatPlan.startSquadDevelopment'), save: t('ChatPlan.savePlan'), revise: t('ChatPlan.continuePlanning'), stop: t('ChatPlan.stop') }))
@@ -158,7 +158,7 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const [open, setOpen] = useState(false)
-  const { savePlan, squadStart } = surface
+  const { savePlan, squadStart, planSaveReason } = surface
   // Not in a routine's chat, whose follow-ups nobody is told of (ChatComposer).
   const routine = useCore((s) => Boolean(s.conversations[conversationId]?.routineId || s.conversations[conversationId]?.helperOf))
   const agent = useCore((s) => s.conversations[conversationId]?.agent ?? 'claude')
@@ -172,9 +172,15 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
   const runMode: RunMode = runModes.includes(picked) ? picked : runModes.includes('auto') ? 'auto' : runModes[0] ?? 'ask'
   const modesSupported = usePlanModesSupported() && runModes.length > 0
   const choices: PlanChoice[] = squadStart ? (savePlan ? ['squad', 'save', 'revise', 'stop'] : ['squad', 'revise', 'stop']) : savePlan ? ['save', 'revise', 'stop'] : modesSupported ? ['run', 'revise', 'stop'] : ['allow', 'allowForSession', 'revise', 'stop']
-  // The squad may arrive after the request. Follow the default until the user picks an option.
-  const [selected, setChoice] = useState<PlanChoice | null>(null)
-  const choice = selected && choices.includes(selected) ? selected : choices[0] ?? 'revise'
+  // Only an untouched card follows a new default. Never substitute another action on Enter.
+  const [selected, setChoice] = useState<PlanChoice | null>()
+  const choice = selected === undefined ? choices[0] : selected
+  if (choice && !choices.includes(choice)) setChoice(null)
+  const keepChoice = () => {
+    if (selected === undefined) setChoice(choice)
+  }
+  const saveLabel = squadStart || planSaveReason === 'teamUnavailable' ? t('ChatPlan.savePlanFirstAssignToSquadLater')
+    : planSaveReason === 'dependencies' ? t('ChatPlan.savePlanFirstExecuteAfterDependenciesFinish') : t('ChatPlan.savePlan')
   const noteInput = useRef<HTMLInputElement>(null)
   const preview = useRef<HTMLDivElement>(null)
   const long = (item.detail ?? '').split('\n').length > PREVIEW_LINES
@@ -198,7 +204,7 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
     setSaving(false)
   }
   const submit = async () => {
-    if (busy || saving) return
+    if (busy || saving || !choice) return
     if (choice === 'stop') {
       await stop()
     } else if (choice === 'squad') {
@@ -241,20 +247,21 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
       }
     } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      const at = choices.indexOf(choice)
+      const at = choice ? choices.indexOf(choice) : event.key === 'ArrowDown' ? -1 : 0
       const next = choices[(at + (event.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length]
       if (next) pick(next)
       if (next !== 'revise') noteInput.current?.blur()
     }
   }
   return (
-    <div className="chat-request chat-plan" data-waiting onKeyDown={onKeyDown}>
+    <div className="chat-request chat-plan" data-waiting onFocusCapture={keepChoice} onPointerDownCapture={keepChoice} onKeyDown={onKeyDown}>
       <div className="chat-request-title">{tr('ChatPlan.planAwaitingYourApproval', { value1: inView
           ? <span className="chat-plan-aside">{t('ChatPlan.fullPlanOnTheRight')}</span>
           : <button type="button" className="link-button" onClick={() => surface.showPlan(key)}>{t('ChatPlan.viewFullPlanInInspector')}</button>, value2: surface.handoffPlan && <button type="button" className="link-button" disabled={busy || saving} onClick={() => surface.handoffPlan?.(item)}>{t('ChatPlan.assignToSquad')}</button>, value3: schedulable && <SchedulePlanButton conversationId={conversationId} />, value4: !inView && translated.foreign && <TranslateButton translated={translated} what={t('ChatPlan.thisPlan')} /> })}</div>
       {squadStart
         ? <p className="chat-request-detail muted">{tr('ChatPlan.afterApprovalTheLeaderAssignsWorkToMembers', { value1: squadStart.name })}</p>
-        : savePlan && <p className="chat-request-detail muted">{t('ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen')}</p>}
+        : savePlan && planSaveReason && <p className="chat-request-detail muted">{planSaveReason === 'dependencies'
+          ? t('ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen') : t('ChatPlan.teamUnavailable')}</p>}
       {item.detail && !inView && (
         <div className="chat-plan-preview" ref={preview} data-clipped={(long && !open) || undefined}>
           <ChatMarkdown text={translated.shown} />
@@ -295,7 +302,7 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
                 onChange={(event) => setNote(event.target.value)}
               />
             ) : (
-              <span>{each === 'squad' ? t('ChatPlan.assignPlanTo', { value1: squadStart?.name ?? t('ChatPlan.squad') }) : each === 'save' && squadStart ? t('ChatPlan.savePlanFirstAssignToSquadLater') : CHOICE_LABEL[each]}</span>
+              <span>{each === 'squad' ? t('ChatPlan.assignPlanTo', { value1: squadStart?.name ?? t('ChatPlan.squad') }) : each === 'save' ? saveLabel : CHOICE_LABEL[each]}</span>
             )}
           </div>
         ))}
@@ -305,8 +312,8 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
         {choice === 'run'
           ? <RunModeButton modes={runModes} mode={runMode} disabled={busy || saving} onRun={() => void submit()} agent={agent} />
           : (
-            <button type="button" className="button primary" disabled={busy || saving} onClick={() => void submit()}>
-              {SUBMIT_LABEL[choice]}<kbd>↵</kbd>
+            <button type="button" className="button primary" disabled={busy || saving} aria-disabled={!choice} onClick={() => void submit()}>
+              {choice ? <>{SUBMIT_LABEL[choice]}<kbd>↵</kbd></> : t('ChatPlan.chooseAgain')}
             </button>
           )}
       </div>

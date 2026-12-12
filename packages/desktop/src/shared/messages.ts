@@ -3830,6 +3830,14 @@ export const MESSAGES = {
     "zh": "批准后，队长按这份计划给「{value1}」的成员派活。",
     "en": "After approval, the team lead assigns work to members of “{value1}” using this plan."
   },
+  "ChatPlan.teamUnavailable": {
+    "zh": "团队资料暂不可用，可以先保存计划，稍后再交给团队。",
+    "en": "Team details are unavailable. You can save the plan now and assign it to the team later."
+  },
+  "ChatPlan.chooseAgain": {
+    "zh": "请重新选择",
+    "en": "Choose again"
+  },
   "ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen": {
     "zh": "依赖的任务还没完成：现在只能保存计划，等它们完成后开始执行时再按计划做。",
     "en": "Dependencies are unfinished. Save the plan now, then implement it when the dependencies finish."

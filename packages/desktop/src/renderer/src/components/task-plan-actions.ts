@@ -5,13 +5,15 @@ import { performStart } from '../start-report'
 
 export function taskPlanActions(
   task: Task, tasks: Record<string, Task>, planOnly: boolean, squad: Squad | null, onStarted?: (id: string) => void
-): Pick<ChatSurface, 'squadStart' | 'savePlan'> {
+): Pick<ChatSurface, 'squadStart' | 'savePlan' | 'planSaveReason'> {
   // As core does, a dependency that no longer exists does not hold the task back.
   const dependencies = task.dependsOn.map((id) => tasks[id]).filter((dependency) => dependency !== undefined)
+  const blocked = startKind(dependencies) === 'plan'
   return {
+    planSaveReason: blocked ? 'dependencies' : task.squadId && !squad ? 'teamUnavailable' : undefined,
     // The squad's own leader planned it: approving starts the squad on the plan, in the mode picked
     // when planning began (none where each developer has its own), the leader going on from there.
-    squadStart: squad && task.status === 'pending' && planOnly && startKind(dependencies) === 'execute'
+    squadStart: squad && task.status === 'pending' && planOnly && !blocked
       ? {
           name: squad.name,
           start: async (item) => {

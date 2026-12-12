@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, agentMode, heldMode, nextOccurrence, scheduledRunMessage, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
+import { AgentProfile, agentMode, heldMode, nextOccurrence, RoutineHandoff, scheduledRunMessage, Squad, Task, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
 import { LOOK_ONLY_NOTE, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
 import { AttachmentStore } from './attachment-store'
@@ -38,6 +38,11 @@ describe('RoutineService', () => {
   let usage: AgentUsage[]
   let mode: UnattendedMode
   let emitted: Routine[][]
+  // The handoffs of completed runs (feature routine-handoff): the tasks made and the starts asked
+  // for, and the teams a handoff may name.
+  let handedTasks: Task[] = []
+  let handedStarts: { id: string; unattended: UnattendedMode }[] = []
+  let teams = new Map<string, Squad>()
   // The saved agents a routine may run, as the user has them now.
   let saved: Map<string, AgentProfile>
   // The conversation that handed out the task each conversation works on.
@@ -82,6 +87,12 @@ describe('RoutineService', () => {
     limits = new UsageLimitResumes(schedules, conversations, { list: () => usage }, () => {}, () => clock)
     routines = new RoutineService(database, { schedules, conversations, usage: { list: () => usage }, profiles: { saved: (id) => saved.get(id) ?? null, home: true },
       handedOut: { by: (conversation) => handedOut.get(conversation.id) ?? null, ownerWaits: (id) => [...handedOut].some(([task, caller]) => caller === id && conversations.get(task).chat?.turn === 'awaiting') },
+      tasks: {
+        create: (fields) => { const made = handoffTask(fields); handedTasks.push(made); return made },
+        start: async (id, unattended) => { handedStarts.push({ id, unattended }); return handedTasks.find((each) => each.id === id)! }
+      },
+      unattendedMode: () => mode,
+      squads: { get: (id) => teams.get(id) ?? null },
       emit: (list) => { emitted.push(list) } }, () => clock)
     conversations.setProfiles((id) => saved.get(id) ?? null)
   }
@@ -133,10 +144,33 @@ describe('RoutineService', () => {
     }
   }
 
-  // A routine due one minute from now, daily.
-  function dailySoon(patch: Partial<Extract<RoutineFields['target'], { kind: 'new' }>> = {}): { routine: Routine; dueAt: number } {
+  // The task a handoff makes, kept as TaskService would keep it.
+  function handoffTask(fields: { title: string; details: string; repos: string[]; agent?: AgentKind; squadId?: string; profileId?: string }): Task {
+    return Task.parse({
+      id: crypto.randomUUID(), title: fields.title, details: fields.details, status: 'pending',
+      repos: fields.repos.map((repo) => ({ path: repo, worktreePath: null, branch: null })),
+      dependsOn: [], agent: fields.agent ?? null, squadId: fields.squadId ?? null, profileId: fields.profileId ?? null,
+      createdAt: clock, updatedAt: clock
+    })
+  }
+
+  // A team a handoff may name: a read-only lead and a developer.
+  function team(): Squad {
+    const leaderId = crypto.randomUUID()
+    return Squad.parse({
+      id: crypto.randomUUID(), name: '修复小队', archivedAt: null, createdAt: 0, updatedAt: 0,
+      members: [
+        { id: leaderId, name: '队长', agent: 'claude', capability: 'readOnly' },
+        { id: crypto.randomUUID(), name: '开发', agent: 'claude', capability: 'develop' }
+      ],
+      leaderId
+    })
+  }
+
+  // A routine due one minute from now, daily, handing its completed runs on where one is given.
+  function dailySoon(patch: Partial<Extract<RoutineFields['target'], { kind: 'new' }>> = {}, handoff?: RoutineHandoff): { routine: Routine; dueAt: number } {
     const dueAt = nextOccurrence({ kind: 'daily', time: hhmm(clock + 60_000) }, clock)!
-    const routine = routines.create({ title: '日报', schedule: { kind: 'daily', time: hhmm(dueAt) }, target: { kind: 'new', agent: 'claude', projectPaths: [], text: '写今天的日报', ...patch } })
+    const routine = routines.create({ title: '日报', schedule: { kind: 'daily', time: hhmm(dueAt) }, target: { kind: 'new', agent: 'claude', projectPaths: [], text: '写今天的日报', ...patch }, ...(handoff ? { handoff } : {}) })
     return { routine, dueAt }
   }
 
@@ -163,6 +197,9 @@ describe('RoutineService', () => {
     emitted = []
     saved = new Map()
     handedOut = new Map()
+    handedTasks = []
+    handedStarts = []
+    teams = new Map()
     serve()
   })
 
@@ -810,14 +847,120 @@ describe('RoutineService', () => {
     routines.start()
     expect(routines.get(routine.id)?.nextRunAt).toBe(dueAt - 2 * DAY)
   })
+
+  describe('hands a completed run on', () => {
+    let project: string
+
+    beforeEach(() => {
+      project = path.join(root, 'reviewed-project')
+      mkdirSync(project)
+    })
+
+    it('makes a task of the run for the agent it names, and starts it unattended', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex', instruction: '修复审查发现的问题' })
+      expect(routines.get(routine.id)?.handoff).toMatchObject({ kind: 'agent', agent: 'codex', instruction: '修复审查发现的问题' })
+      clock = dueAt
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
+      expect(handedTasks).toHaveLength(1)
+      const [task] = handedTasks
+      expect(task).toMatchObject({ title: '日报 · 移交处理', agent: 'codex', status: 'pending', repos: [{ path: project }] })
+      expect(task!.details).toContain('修复审查发现的问题')
+      expect(task!.details).toContain('echo:')
+      expect(task!.details).toContain('—— 来自定时任务「日报」的运行结果')
+      expect(handedStarts).toEqual([{ id: task!.id, unattended: mode }])
+    })
+
+    it('leaves the task for the user when the handoff says not to start it', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex', autoStart: false })
+      clock = dueAt
+      await tick()
+      expect(handedTasks).toHaveLength(1)
+      expect(handedStarts).toEqual([])
+    })
+
+    it('makes nothing of a run that failed', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project], model: 'no-such-model' }, { kind: 'agent', agent: 'codex' })
+      clock = dueAt
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ status: 'failed' })
+      expect(handedTasks).toEqual([])
+      expect(handedStarts).toEqual([])
+    })
+
+    it('keeps a team\'s handoff a task for the user to start, teams not running unattended', async () => {
+      const squad = team()
+      teams.set(squad.id, squad)
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'squad', squadId: squad.id })
+      clock = dueAt
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
+      expect(handedTasks).toHaveLength(1)
+      expect(handedTasks[0]).toMatchObject({ squadId: squad.id, agent: null })
+      expect(handedStarts).toEqual([])
+    })
+
+    it('skips the handoff where the routine names no projects', async () => {
+      const { routine, dueAt } = dailySoon({}, { kind: 'agent', agent: 'codex' })
+      clock = dueAt
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
+      expect(handedTasks).toEqual([])
+    })
+
+    it('hands a run on once even when it settles twice', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+      clock = dueAt
+      await tick()
+      const [run] = runs(routine.id)
+      expect(run).toMatchObject({ outcome: 'completed' })
+      expect(handedTasks).toHaveLength(1)
+      // A member the run called waits on the user after its turn: the run waits, then settles again.
+      const echo = daemon.reply
+      daemon.reply = (id) => daemon.emit(id, { type: 'control_request', request_id: 'ask-m', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_ask-m' } })
+      const profile = AgentProfile.parse({ id: crypto.randomUUID(), name: 'Cleaner', agent: 'claude', capability: 'develop', archivedAt: null, createdAt: 1, updatedAt: 1 })
+      const member = await conversations.create('claude', [], false, { permissionMode: 'ask', profile, parentId: run!.id, callId: crypto.randomUUID() })
+      await conversations.send(member.id, 'Clean the build')
+      await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'awaiting' }))
+      daemon.reply = echo
+      await conversations.respond(member.id, 'ask-m', { decision: 'allow' })
+      await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' }))
+      expect(handedTasks).toHaveLength(1)
+      expect(handedStarts).toHaveLength(1)
+    })
+
+    it('keeps the handoff through updates that leave it out, and drops it when told to none', () => {
+      const { routine } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+      expect(routines.update(routine.id, { title: '周报' }).handoff).toMatchObject({ kind: 'agent', agent: 'codex' })
+      expect(routines.update(routine.id, { handoff: null }).handoff ?? null).toBeNull()
+    })
+
+    it('refuses a handoff naming an agent that cannot run unattended at once, or a team that is gone', () => {
+      const base: RoutineFields = { title: '移交', schedule: { kind: 'manual' }, target: { kind: 'new', agent: 'claude', projectPaths: [], text: 'go' } }
+      expect(() => routines.create({ ...base, handoff: { kind: 'agent', agent: 'cursor' } })).toThrow(expect.objectContaining({ reason: 'agent-unattended-unsupported' }))
+      expect(routines.create({ ...base, handoff: { kind: 'agent', agent: 'cursor', autoStart: false } }).handoff).toMatchObject({ kind: 'agent', agent: 'cursor' })
+      expect(() => routines.create({ ...base, handoff: { kind: 'squad', squadId: crypto.randomUUID() } })).toThrow(expect.objectContaining({ reason: 'squad-not-found' }))
+    })
+
+    it('runs on without a handoff it cannot read, rather than losing the routine', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+      withTestDatabase(database, (raw) => raw.prepare('UPDATE routines SET handoff = ? WHERE id = ?').run('not json', routine.id))
+      expect(routines.get(routine.id)?.handoff ?? null).toBeNull()
+      clock = dueAt
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
+      expect(handedTasks).toEqual([])
+    })
+  })
+
   describe('a routine that runs a saved agent', () => {
     const ask = { type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_ask-1' } }
     const modeOf = () => daemon.spawns.map((spawn) => spawn.args).filter((args) => args.includes('stream-json')).map((args) => args[args.indexOf('--permission-mode') + 1]).at(-1)
 
-    function agent(fields: { name?: string; capability?: 'readOnly' | 'develop'; permissions?: AgentPermissions; archivedAt?: number; audience?: 'user' | 'channels' } = {}): AgentProfile {
+    function agent(fields: { name?: string; capability?: 'readOnly' | 'develop'; permissions?: AgentPermissions; archivedAt?: number; audience?: 'user' | 'channels'; coordinator?: boolean } = {}): AgentProfile {
       const profile = AgentProfile.parse({
         id: crypto.randomUUID(), name: fields.name ?? '值班', agent: 'claude', capability: fields.capability ?? 'develop', instructions: '先看失败的检查',
-        permissions: fields.permissions ?? null, delegationMode: fields.permissions?.mode ?? null, audience: fields.audience ?? 'user', archivedAt: fields.archivedAt ?? null, createdAt: 0, updatedAt: 0
+        permissions: fields.permissions ?? null, delegationMode: fields.permissions?.mode ?? null, audience: fields.audience ?? 'user', archivedAt: fields.archivedAt ?? null, createdAt: 0, updatedAt: 0, coordinator: fields.coordinator
       })
       saved.set(profile.id, profile)
       return profile
@@ -1038,6 +1181,28 @@ describe('RoutineService', () => {
       expect(rawRuns().filter((each) => each.error !== null).map((each) => [each.status, each.error])).toEqual([['cancelled', 'profile-archived']])
       expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null, pausedReason: 'profile-archived' })
       await expect(routines.runNow(routine.id)).rejects.toMatchObject({ reason: 'profile-archived' })
+    })
+
+    it('hands a run of it on as a task given to the agent, in the projects it works in', async () => {
+      const project = path.join(root, 'saved-project')
+      mkdirSync(project)
+      const profile = agent()
+      saved.set(profile.id, { ...profile, projectPaths: [project] })
+      const dueAt = nextOccurrence({ kind: 'daily', time: hhmm(clock + 60_000) }, clock)!
+      const routine = routines.create({ title: '巡视', schedule: { kind: 'daily', time: hhmm(dueAt) }, target: { kind: 'profile', profileId: profile.id, into: 'new', projectPaths: [], text: '看一圈' }, handoff: { kind: 'profile', profileId: profile.id } })
+      clock = dueAt
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
+      expect(handedTasks).toHaveLength(1)
+      expect(handedTasks[0]).toMatchObject({ profileId: profile.id, repos: [{ path: project }] })
+      expect(handedStarts).toEqual([{ id: handedTasks[0]!.id, unattended: mode }])
+    })
+
+    it('refuses a handoff to a saved agent that is gone, archived, or takes no work', () => {
+      const base: RoutineFields = { title: '移交', schedule: { kind: 'manual' }, target: { kind: 'new', agent: 'claude', projectPaths: [], text: 'go' } }
+      expect(() => routines.create({ ...base, handoff: { kind: 'profile', profileId: crypto.randomUUID() } })).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
+      expect(() => routines.create({ ...base, handoff: { kind: 'profile', profileId: agent({ name: '归档', archivedAt: 1 }).id } })).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
+      expect(() => routines.create({ ...base, handoff: { kind: 'profile', profileId: agent({ name: '只协调', coordinator: true }).id } })).toThrow(expect.objectContaining({ reason: 'profile-coordinator' }))
     })
   })
 })

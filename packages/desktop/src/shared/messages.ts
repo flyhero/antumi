@@ -908,6 +908,11 @@ export const MESSAGES = {
   "ChatCommandSettings.noMatches": {"zh": "没有匹配的命令", "en": "No matching commands"},
   "ChatCommandSettings.deleteNamed": {"zh": "删除 /{name}？之后将无法从输入框选用。", "en": "Delete /{name}? It will no longer be available in the composer."},
   "SkillsSettingsSection.emptyTitle": {"zh": "为 Agent 安装技能", "en": "Install skills for your agents"},
+  "SkillsSettingsSection.importFolder": {"zh": "从文件夹导入", "en": "Import from folder"},
+  "SkillsSettingsSection.chooseSkillFolder": {"zh": "选择包含 SKILL.md 的技能文件夹", "en": "Choose a skill folder containing SKILL.md"},
+  "SkillsSettingsSection.folderHint": {"zh": "只复制 SKILL.md 和 scripts、references、assets 里的资源。原文件夹保持不变，修改后可在「已安装」里检查更新。", "en": "Copies only SKILL.md and resources in scripts, references and assets. The original folder stays untouched. After editing it, check for updates under Installed."},
+  "SkillsSettingsSection.folderUnreadable": {"zh": "无法读取技能文件夹，请检查原文件夹的位置和访问权限。", "en": "Cannot read the skill folder. Check the original folder’s location and permissions."},
+  "SkillsSettingsSection.invalidFolder": {"zh": "请选择直接包含 SKILL.md 的技能文件夹。请使用原文件夹和原文件，避开链接。", "en": "Choose a skill folder with SKILL.md at its root. Use the original folder and files without links."},
   "SkillsSettingsSection.localTab": {"zh": "本机技能", "en": "On this machine"},
   "SkillsSettingsSection.localIntro": {"zh": "Agent 自己会从这些目录加载技能，不经过 Antumi；在这里只能查看，增删请直接改目录。悬停技能名可看说明。", "en": "Agents load these skills from their own folders, without Antumi. They are shown here only; add or remove them in the folders. Hover a name for what it does."},
   "SkillsSettingsSection.localRefresh": {"zh": "刷新", "en": "Refresh"},
@@ -921,7 +926,7 @@ export const MESSAGES = {
   "SkillsSettingsSection.filteredCount": {"zh": "显示 {count} / {total} 个仓库", "en": "Showing {count} of {total} repositories"},
   "SkillsSettingsSection.activationHelp": {"zh": "启用、更新与兼容性说明", "en": "Activation, updates and compatibility"},
   "SkillsSettingsSection.detailsAndMaintenance": {"zh": "技能明细与仓库维护", "en": "Skills and repository maintenance"},
-  "SkillsSettingsSection.installSafety": {"zh": "技能可能包含脚本，只安装你信任的仓库；安装后可选择启用范围。", "en": "Skills may contain scripts. Install only repositories you trust; choose their activation scope after installation."},
+  "SkillsSettingsSection.installSafety": {"zh": "技能可能包含脚本，请只安装信任的技能。安装后可选择启用范围。", "en": "Skills can include scripts. Install only skills you trust. Choose where to enable them after installation."},
   "McpSettingsSection.emptyTitle": {"zh": "把外部工具交给 Agent", "en": "Connect external tools to agents"},
   "McpSettingsSection.emptyHint": {"zh": "添加本地命令或远程 MCP 地址，也可导入已有配置。保存后测试连接，再查看服务器提供的工具。", "en": "Add a local command or remote MCP URL, or import existing configuration. Save and test the connection to inspect its tools."},
   "McpSettingsSection.enabled": {"zh": "已启用", "en": "Enabled"},
@@ -9927,8 +9932,8 @@ export const MESSAGES = {
     "en": "Skills"
   },
   "SettingsPage.installAgentSkillsSkillMdFromGitRepositories": {
-    "zh": "从 Git 仓库安装 Agent Skills（SKILL.md），Agent 启动时带上。",
-    "en": "Install Agent Skills (SKILL.md) from Git repositories and load them when Agents start."
+    "zh": "安装和管理 Agent Skills（SKILL.md），Agent 启动时加载已启用的技能。",
+    "en": "Install and manage Agent Skills (SKILL.md). Agents load enabled skills on startup."
   },
   "SettingsPage.plugins": {
     "zh": "插件",

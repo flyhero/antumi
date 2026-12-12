@@ -8098,6 +8098,134 @@ export const MESSAGES = {
     "zh": "暂时没有进行中的工作",
     "en": "No work in progress"
   },
+  "OverviewView.todoViewMode": {
+    "zh": "待办分组方式",
+    "en": "To-do grouping"
+  },
+  "OverviewView.groupByConversation": {
+    "zh": "按会话",
+    "en": "By conversation"
+  },
+  "OverviewView.groupByProject": {
+    "zh": "按项目",
+    "en": "By project"
+  },
+  "OverviewView.todoOwnerFilter": {
+    "zh": "按归属筛选待办",
+    "en": "Filter to-dos by owner"
+  },
+  "OverviewView.ownerAll": {
+    "zh": "全部",
+    "en": "All"
+  },
+  "OverviewView.ownerUser": {
+    "zh": "归我",
+    "en": "For me"
+  },
+  "OverviewView.ownerAgent": {
+    "zh": "Agent 可接着做",
+    "en": "Agent can continue"
+  },
+  "OverviewView.batchComplete": {
+    "zh": "批量完成",
+    "en": "Batch complete"
+  },
+  "OverviewView.selectedCount": {
+    "zh": "已选 {value1} 项",
+    "en": "{value1} selected"
+  },
+  "OverviewView.selectedAcrossConversations": {
+    "zh": "已选 {value1} 项（来自 {value2} 个会话）",
+    "en": "{value1} selected across {value2} {value2, plural, one {conversation} other {conversations}}"
+  },
+  "OverviewView.selectAllCurrent": {
+    "zh": "全选当前",
+    "en": "Select all"
+  },
+  "OverviewView.clearSelection": {
+    "zh": "取消全选",
+    "en": "Clear selection"
+  },
+  "OverviewView.markSelectedDone": {
+    "zh": "标记完成 ({value1})",
+    "en": "Mark done ({value1})"
+  },
+  "OverviewView.markingSelectedDone": {
+    "zh": "标记中…",
+    "en": "Marking…"
+  },
+  "OverviewView.selectTodoItem": {
+    "zh": "选择：{value1}",
+    "en": "Select: {value1}"
+  },
+  "OverviewView.deselectTodoItem": {
+    "zh": "取消选择：{value1}",
+    "en": "Deselect: {value1}"
+  },
+  "OverviewView.selectTodoItemFromSource": {
+    "zh": "选择：{value1}（{value2}）",
+    "en": "Select: {value1} ({value2})"
+  },
+  "OverviewView.deselectTodoItemFromSource": {
+    "zh": "取消选择：{value1}（{value2}）",
+    "en": "Deselect: {value1} ({value2})"
+  },
+  "OverviewView.completeTodoItemFromSource": {
+    "zh": "完成：{value1}（{value2}）",
+    "en": "Complete: {value1} ({value2})"
+  },
+  "OverviewView.markIncompleteFromSource": {
+    "zh": "取消完成：{value1}（{value2}）",
+    "en": "Mark incomplete: {value1} ({value2})"
+  },
+  "OverviewView.selectGroupTodos": {
+    "zh": "全选「{value1}」的待办",
+    "en": "Select all to-dos in “{value1}”"
+  },
+  "OverviewView.deselectGroupTodos": {
+    "zh": "取消全选「{value1}」的待办",
+    "en": "Deselect all to-dos in “{value1}”"
+  },
+  "OverviewView.fromConversations": {
+    "zh": "{value1} 个会话",
+    "en": "{value1} {value1, plural, one {conversation} other {conversations}}"
+  },
+  "OverviewView.openSourceConversation": {
+    "zh": "查看来源会话：{value1}",
+    "en": "Open source conversation: {value1}"
+  },
+  "OverviewView.remainingProjects": {
+    "zh": "其余 {value1} 个项目",
+    "en": "{value1} more {value1, plural, one {project} other {projects}}"
+  },
+  "OverviewView.expandRemainingItems": {
+    "zh": "展开其余 {value1} 项",
+    "en": "Show {value1} more"
+  },
+  "OverviewView.collapseItems": {
+    "zh": "收起",
+    "en": "Show fewer"
+  },
+  "OverviewView.noMatchingToDos": {
+    "zh": "当前筛选下没有待办",
+    "en": "No to-dos match this filter"
+  },
+  "OverviewView.batchCompletePartialFailure": {
+    "zh": "已完成 {value1} 项，仍有 {value2} 项未完成，可重试",
+    "en": "Completed {value1}, {value2} failed — you can retry"
+  },
+  "OverviewView.batchCompleteUnavailable": {
+    "zh": "{value1} 项待办已不可用",
+    "en": "{value1} {value1, plural, one {to-do is} other {to-dos are}} no longer available"
+  },
+  "OverviewView.batchCompleteSomeUnavailable": {
+    "zh": "已完成 {value1} 项，另有 {value2} 项已不可用",
+    "en": "Completed {value1}; {value2} no longer available"
+  },
+  "OverviewView.batchCompletePartialFailureAndUnavailable": {
+    "zh": "已完成 {value1} 项，仍有 {value2} 项未完成可重试，另有 {value3} 项已不可用",
+    "en": "Completed {value1}; {value2} failed — you can retry; {value3} no longer available"
+  },
   "PanelSeparator.resize": {
     "zh": "调整{panelName}宽度",
     "en": "Resize {panelName}"

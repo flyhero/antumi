@@ -5491,6 +5491,19 @@ div.inspector-empty > p { margin: 0 0 8px; }
   color: var(--text);
 }
 
+.segmented button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.segmented button:disabled:hover {
+  color: var(--text-muted);
+}
+
+.segmented button[aria-checked='true']:disabled:hover {
+  color: var(--text);
+}
+
 .segmented button[aria-checked='true'] {
   background: var(--surface);
   color: var(--text);
@@ -10581,7 +10594,11 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .overview-grid[data-columns='2'] { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
 .overview-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .overview-panel { min-width: 0; padding: 16px 16px 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.overview-panel > header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+.overview-panel > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.overview-panel-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.overview-panel-actions .segmented button,
+.overview-todo-toolbar .segmented button { height: 24px; padding: 0 9px; font-size: 12px; }
+.overview-panel-actions .button { height: 28px; padding: 0 10px; font-size: 12px; }
 .overview-panel h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .overview-count { flex-shrink: 0; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .overview-rows { margin: 0 -16px; padding: 0; list-style: none; }
@@ -10614,25 +10631,52 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .overview-timeline-item:hover .overview-secondary, .overview-timeline-item:focus-within .overview-secondary,
 .overview-member:hover .overview-secondary, .overview-member:focus-within .overview-secondary,
 .overview-todo-line:hover .overview-secondary, .overview-todo-line:focus-within .overview-secondary { opacity: 1; }
-/* What is left to do, by conversation: a head that opens it, then its first few items. */
+/* What is left to do, by conversation or project: a head, filter/batch controls, then items. */
 .overview-kpis[data-count='5'] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.overview-todo-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.overview-todo-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--fill); font-size: 12px; }
+.overview-todo-batch .overview-actions { margin-left: auto; }
+.overview-todo-select-all { margin-left: 0; font-size: 12px; }
+.overview-todo-batch-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.overview-todo-notice { margin: 0 0 10px; font-size: 12px; color: var(--danger); }
+.overview-todo-empty { margin: 0; padding: 14px 0 16px; border-top: 1px solid var(--border); font-size: 13px; }
 .overview-todos { margin: 0 -16px; padding: 0; list-style: none; }
 .overview-todo { padding: 10px 16px 12px; border-top: 1px solid var(--border); }
-.overview-todo-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.overview-todo-head-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.overview-todo-group-check { flex-shrink: 0; margin: 0; }
+.overview-todo-head { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .overview-todo-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .overview-todo-head .overview-avatar { width: 24px; height: 24px; }
+.overview-todo-project-head { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.overview-todo-project-mark { display: grid; place-items: center; width: 24px; height: 24px; flex-shrink: 0; border-radius: var(--radius-sm); background: var(--fill); color: var(--text-muted); }
+.overview-todo-project-mark:has(.project-icon) { background: transparent; }
+.overview-todo-project-mark svg { width: 14px; height: 14px; }
+.overview-todo-project-mark .project-icon { width: 22px; height: 22px; font-size: 11px; }
 .overview-todo-title { min-width: 0; overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .overview-todo-head:hover .overview-todo-title { color: var(--accent); }
 .overview-todo-lines { margin: 6px 0 0; padding: 0 0 0 34px; list-style: none; }
-.overview-todo-line { position: relative; display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; }
+.overview-todo-line { position: relative; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 4px; margin: 0 -4px; border-radius: var(--radius-xs); font-size: 13px; }
+.overview-todo-line[data-selected] { background: var(--accent-bg); }
 .overview-todo-line input { flex-shrink: 0; margin: 0; }
+.overview-todo-line-sourced { align-items: flex-start; padding-block: 4px; }
+.overview-todo-line-sourced > input { margin-top: 3px; }
+.overview-todo-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.overview-todo-source-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.overview-todo-source { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.overview-todo-source > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overview-todo-source:hover { color: var(--accent); }
+.overview-todo-source:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+.overview-todo-source-icon { display: inline-flex; flex-shrink: 0; color: var(--text-3); }
+.overview-todo-source-icon svg { width: 12px; height: 12px; }
 .overview-todo-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .overview-todo-line[data-owner='agent'] .overview-todo-text { color: var(--text-muted); }
 /* Checked off on this visit: kept in place, struck through, until the overview is left. */
 .overview-todo-line[data-done] .overview-todo-text, .overview-todo-line[data-done] .overview-todo-group { color: var(--text-3); text-decoration: line-through; }
 .overview-todo-group { flex-shrink: 0; margin-left: auto; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.overview-todo-source-row .overview-todo-group { margin-left: 0; }
 /* Over the group's name while the pointer is on the line, so every line keeps the same columns. */
-.overview-todo-line .overview-actions { position: absolute; right: 0; padding-left: 8px; background: var(--surface); }
+.overview-todo-line .overview-actions { position: absolute; right: 4px; padding-left: 8px; background: var(--surface); }
+.overview-todo-line-sourced .overview-actions { top: 2px; }
 .overview-todo-more { margin: 4px 0 0 34px; font-size: 12px; }
 .overview-todos + .overview-disclosure { margin-top: 8px; }
 .overview-members { margin-top: 8px; font-size: 12px; }
@@ -10643,6 +10687,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .overview-member > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .overview-day { display: block; margin: 0 0 4px; padding: 0; font-size: 12px; font-weight: 500; color: var(--text-muted); }
 .overview-disclosure { margin-bottom: 12px; border: 0; background: transparent; font-family: var(--font); cursor: pointer; }
+.overview-disclosure:disabled { cursor: default; opacity: 0.5; }
 .overview-disclosure::before { content: '▸ '; }
 .overview-disclosure[aria-expanded='true']::before { content: '▾ '; }
 .overview-timeline { position: relative; margin: 0 0 12px; padding: 0; list-style: none; }

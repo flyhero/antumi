@@ -41,6 +41,10 @@ describe('squad execution', () => {
     daemon.emit(sessionId, { type: 'assistant', uuid: `a-${sessionId}-${daemon.writes.length}`, message: { id: `m-${sessionId}-${daemon.writes.length}`, content: [{ type: 'text', text }] }, parent_tool_use_id: null })
     daemon.emit(sessionId, { type: 'result', subtype: failed ? 'error_during_execution' : 'success', is_error: failed, result: text, terminal_reason: failed ? 'error' : 'completed', duration_ms: 5 })
   }
+  const background = (sessionId: string, toolId: string, command: string) => {
+    daemon.emit(sessionId, { type: 'assistant', uuid: `a-${toolId}`, message: { id: `m-${toolId}`, content: [{ type: 'tool_use', id: toolId, name: 'Bash', input: { command, run_in_background: true } }] }, parent_tool_use_id: null })
+    daemon.emit(sessionId, { type: 'system', subtype: 'task_started', task_id: `task-${toolId}`, tool_use_id: toolId, task_type: 'local_bash', is_backgrounded: true })
+  }
   const waitFor = async (check: () => boolean) => { await expect.poll(check, { timeout: 5000 }).toBe(true) }
   const current = () => squads.runs(taskId)[0]!
   const leaderId = () => service.get(taskId).conversationId!
@@ -1242,7 +1246,49 @@ describe('squad execution', () => {
     expect(squads.runs(taskId)).toEqual([])
   })
 
-  it('coordinates a Codex developer from a Claude leader through their native protocols', async () => {
+  it('dispatches and delivers when Claude turns leave background commands running', async () => {
+    await start()
+    const leaderSession = chats.get(leaderId()).sessionId!
+    background(leaderSession, 'leader-watch', 'tail -f coordination.log')
+    await dispatch(id(2))
+    await squads.reconcile()
+    expect(current().works[0]?.state).toBe('queued')
+    complete(leaderSession, 'delegated')
+    expect(chats.get(leaderId()).chat?.turn).toBe('running')
+    await waitFor(() => current().works[0]?.state === 'running')
+    const memberId = current().works[0]!.conversationId!
+    const memberSession = workSession(current().works[0]!)
+    background(memberSession, 'member-preview', 'pnpm dev')
+    complete(memberSession, 'Preview verified')
+    expect(chats.get(memberId).chat?.turn).toBe('running')
+    await waitFor(() => current().works[0]?.delivered === true)
+    expect(chats.chatPage(memberId).items).toContainEqual(expect.objectContaining({ id: 't:member-preview', status: 'interrupted', background: true }))
+    expect(current().works[0]).toMatchObject({ state: 'completed', result: expect.stringContaining('已停止后台工作：pnpm dev') })
+    expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('已停止后台工作：pnpm dev') && message.text.includes('Preview verified'))).toHaveLength(1)
+  })
+
+  it('delivers to a leader with a background command and can submit after its next turn', async () => {
+    await start()
+    const build = await dispatch(id(2))
+    const review = await dispatch(id(4), 'readOnly')
+    await releaseLeader()
+    await waitFor(() => current().works.every((work) => work.state === 'running'))
+    complete(workSession(current().works.find((work) => work.id === build.id)!))
+    await waitFor(() => current().works.find((work) => work.id === build.id)?.delivered === true)
+    const leaderSession = chats.get(leaderId()).sessionId!
+    background(leaderSession, 'leader-watch', 'tail -f coordination.log')
+    complete(workSession(current().works.find((work) => work.id === review.id)!), 'reviewed')
+    await waitFor(() => current().works.find((work) => work.id === review.id)?.state === 'completed')
+    expect(current().works.find((work) => work.id === review.id)?.delivered).toBe(false)
+    complete(leaderSession, 'waiting for the review')
+    await waitFor(() => current().works.find((work) => work.id === review.id)?.delivered === true)
+    expect(chats.get(leaderId()).sessionId).toBe(leaderSession)
+    await squads.finish(leaderId(), 'Implemented and reviewed')
+    complete(leaderSession, 'submitted')
+    await waitFor(() => service.get(taskId).status === 'review')
+  })
+
+  it.each([false, true])('delivers a Codex developer result to a Claude leader (background command: %s)', async (background) => {
     await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, agent: 'codex' } : member) })
     await start(); await dispatch(id(2))
     const sessionId = `pipe-${daemon.spawns.length + 1}`
@@ -1257,12 +1303,29 @@ describe('squad execution', () => {
     const frame = daemon.written(sessionId).find((entry) => typeof entry === 'object' && entry !== null && Reflect.get(entry, 'method') === 'turn/start')
     if (typeof frame !== 'object' || frame === null) throw new Error('missing turn request')
     daemon.emit(sessionId, { id: Reflect.get(frame, 'id'), result: { turn: { id: 'codex-turn', status: 'inProgress' } } })
+    if (background) {
+      daemon.emit(sessionId, { method: 'item/started', params: { threadId: 'codex-thread', turnId: 'codex-turn', item: { type: 'commandExecution', id: 'preview', command: 'pnpm dev', status: 'inProgress' } } })
+    }
     daemon.emit(sessionId, { method: 'item/completed', params: { threadId: 'codex-thread', turnId: 'codex-turn', item: { type: 'agentMessage', id: 'codex-result', text: 'Codex implemented and tested the change', phase: 'final_answer' } } })
+    await squads.reconcile()
+    expect(current().works[0]).toMatchObject({ state: 'running', delivered: false })
     daemon.emit(sessionId, { method: 'turn/completed', params: { threadId: 'codex-thread', turn: { id: 'codex-turn', status: 'completed', error: null } } })
+    const memberId = current().works[0]!.conversationId!
+    if (background) {
+      expect(chats.get(memberId).chat?.turn).toBe('running')
+      expect(chats.chatPage(memberId).items).toContainEqual(expect.objectContaining({ id: 't:preview', status: 'running', background: true }))
+    }
     await waitFor(() => current().works[0]?.delivered === true)
-    expect(current().works[0]).toMatchObject({ state: 'completed', result: 'Codex implemented and tested the change' })
-    expect(chats.get(current().works[0]!.conversationId!).agent).toBe('codex')
+    const result = background
+      ? '（成员会话结束时，已停止后台工作：pnpm dev）\n\nCodex implemented and tested the change'
+      : 'Codex implemented and tested the change'
+    expect(current().works[0]).toMatchObject({ state: 'completed', result })
+    if (background) {
+      expect(chats.chatPage(memberId).items).toContainEqual(expect.objectContaining({ id: 't:preview', status: 'interrupted', background: true }))
+    }
+    expect(chats.get(memberId)).toMatchObject({ agent: 'codex', sessionId: null })
     expect(chats.get(leaderId()).agent).toBe('claude')
+    expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes(JSON.stringify(result)))).toHaveLength(1)
   })
 
   it.each(['core stayed up', 'core restarted', 'core restarted during an autonomous turn'])('pauses a lost leader with no remaining work and resumes the same task (%s)', async (restart) => {

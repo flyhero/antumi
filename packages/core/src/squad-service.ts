@@ -2,14 +2,16 @@ import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi
 import { randomUUID } from 'node:crypto'
 import { takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { readerMode } from './agent-profile-service'
+import { backgroundWork } from './background-work'
 import type { ConversationService } from './conversation-service'
+import { midTurn } from './delegation-delivery-service'
 import type { TaskService } from './task-service'
 import { Rejection } from './rejection'
 import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief } from './squad-prompt'
 import { SquadStore } from './squad-store'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; workFailed?: (notice: WorkFailureNotice) => void }
-type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
+type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'turnOver' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : error instanceof Error ? error.message : String(error)
 const refOf = (work: SquadWork) => `squad:${work.id}`
 const openingRef = (runId: string) => `squad-opening:${runId}`
@@ -638,10 +640,10 @@ export class SquadService {
         if (work.state !== 'awaiting') this.announce(this.store.patchWork(id, work.id, { state: 'awaiting' }))
         continue
       }
-      const items = this.chats.chatPage(work.conversationId).items
-      if (conversation.chat?.turn === 'running') continue
+      if (midTurn(conversation, (id) => this.chats.turnOver(id))) continue
       // The user's message into its turn may yet run on as one more turn: that one's end is the work's.
       if (this.chats.steerUnsettled(work.conversationId)) continue
+      const items = this.chats.chatPage(work.conversationId).items
       const sent = items.some((item) => item.id === `u:${refOf(work)}`)
       if (!sent && conversation.sessionId) {
         const context = await this.tasks.squadContext(run.taskId)
@@ -653,10 +655,12 @@ export class SquadService {
       if (ended?.kind === 'turn') {
         const start = items.findIndex((item) => item.id === `u:${refOf(work)}`)
         const recorded = this.chats.messages(work.conversationId).findLast((message) => message.role === 'assistant' && message.complete)
-        const result = recorded?.text ?? items.slice(start + 1, items.indexOf(ended)).flatMap((item) => item.kind === 'assistant' ? [item.text] : []).join('\n\n')
+        const result = (recorded?.text ?? items.slice(start + 1, items.indexOf(ended)).flatMap((item) => item.kind === 'assistant' ? [item.text] : []).join('\n\n')).trim()
+        const left = backgroundWork(items)
         await this.stopConversation(work.conversationId)
-        const text = result.trim() || null
-        if (ended.state === 'completed' && text) {
+        const stopped = left.length ? `（成员会话结束时，已停止后台工作：${left.join('；')}）` : null
+        const text = [stopped, result].filter(Boolean).join('\n\n') || null
+        if (ended.state === 'completed' && result) {
           this.announce(this.store.patchWork(id, work.id, { state: 'completed', result: text, error: null }))
         } else {
           // An interrupt can also be the last turn recorded when the process disappears.
@@ -670,13 +674,14 @@ export class SquadService {
     }
     run = this.store.run(id)
     const leader = run.leaderConversationId ? this.chats.get(run.leaderConversationId) : null
-    const leaderBusy = leader?.starting || leader?.chat?.turn === 'running' || leader?.chat?.turn === 'awaiting'
+    const leaderBusy = leader && midTurn(leader, (id) => this.chats.turnOver(id))
     if (run.summary && !leaderBusy) {
       const turn = leader ? this.chats.chatPage(leader.id).items.findLast((item) => item.kind === 'turn') : null
       if (turn?.kind !== 'turn' || turn.state !== 'completed') { this.announce(this.store.patchRun(id, { state: 'paused', summary: null })); return }
+      // Task submission requires an inactive chat, including when only background work remains.
+      if (leader) await this.chats.stop(leader.id)
       this.announce(this.store.patchRun(id, { state: 'review' }))
       this.tasks.submit(run.taskId)
-      if (leader) await this.chats.stop(leader.id)
       return
     }
     if (leaderBusy) return

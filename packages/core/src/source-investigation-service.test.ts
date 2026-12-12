@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, type SourceDelivery, type SourceIssue, type SourceOutcome, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
+import { AgentProfile, AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, Squad, type SourceDelivery, type SourceIssue, type SourceOutcome, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
@@ -66,11 +66,13 @@ describe('automatic source investigations', () => {
   let profiles: Map<string, AgentProfile>
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
+  let team: Squad
   function makeService() {
     service = new SourceInvestigationService(store, {
       snapshot: (provider, instance) => { onSnapshot?.(); return snapshots.get(`${provider}/${instance}`) ?? null },
       validate: async () => { if (validation) await validation }, available: () => availability, capacity: () => capacity,
       hubProfile: (id) => profiles.get(id) ?? null,
+      hubSquad: () => team,
       getConversation: (id) => conversations.get(id) ?? null,
       idle: (id) => idle.has(id), receipt: (id) => receipts.get(id) ?? null,
       launch: async (run) => {
@@ -177,6 +179,76 @@ describe('automatic source investigations', () => {
     service.reconciled()
   })
   afterEach(async () => { await service.stop(); questionStore.close(); events.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
+
+  describe('GitHub team hub', () => {
+    const leaderId = crypto.randomUUID()
+    const config = { ...enabled, squadId: crypto.randomUUID(), permissionMode: 'bypass' as const }
+    const proposal: SourceTaskProposal = { title: 'Repair', details: 'Test first', agent: 'cursor', model: 'override', profileId: crypto.randomUUID(), repos: [{ path: '/project' }] }
+    beforeEach(() => {
+      team = Squad.parse({ id: config.squadId, name: 'Delivery', leaderId, archivedAt: null, createdAt: 1, updatedAt: 1, members: [
+        { id: leaderId, name: 'Lead', agent: 'claude', model: 'opus', effort: 'max', modelProvider: 'corp' },
+        { id: crypto.randomUUID(), name: 'Build', agent: 'codex', capability: 'develop', role: 'implement' }
+      ] })
+      snapshots.set('github/default', { ...snapshot(), provider: 'github', binding: 'github-account' })
+    })
+    async function discoverIssue() {
+      const next = { ...snapshots.get('github/default')!, issues: [issue('D-1'), issue('GH-2')] }
+      snapshots.set('github/default', next)
+      service.accept(next)
+      await service.tick()
+    }
+
+    it('keeps a team on older saves and clears it on an explicit switch to the same engine', async () => {
+      await service.save('github', 'default', config)
+      const { squadId, ...older } = service.info('github', 'default').config
+      expect(older).toEqual(AutoInvestigationConfig.parse({ ...enabled, agent: 'claude', model: undefined, effort: undefined }))
+      await service.save('github', 'default', older)
+      expect(service.info('github', 'default').config.squadId).toBe(squadId)
+      await service.save('github', 'default', { ...older, squadId: null })
+      expect(service.info('github', 'default').config.squadId).toBeUndefined()
+    })
+
+    it('rejects other sources, conflicting selections and teams unfit at save or claim', async () => {
+      await expect(service.save('demo', 'default', config)).rejects.toMatchObject({ reason: 'invalid-params' })
+      await expect(service.save('github', 'default', { ...config, profileId: crypto.randomUUID() })).rejects.toMatchObject({ reason: 'invalid-params' })
+      await service.save('github', 'default', config)
+      team = { ...team, members: team.members.map((member) => member.id === leaderId ? { ...member, agent: 'cursor' } : member) }
+      await expect(service.save('github', 'default', config)).rejects.toMatchObject({ reason: 'agent-unattended-unsupported' })
+      team = { ...team, archivedAt: clock }
+      await expect(service.save('github', 'default', config)).rejects.toMatchObject({ reason: 'squad-archived' })
+      await discoverIssue()
+      expect(launched).toEqual([])
+      expect(service.info('github', 'default').summary.reason).toBe('invalid-configuration')
+      await service.save('github', 'default', { ...config, enabled: false })
+    })
+
+    it.each([false, true])('keeps one roster and one chat through a retry and the proposal (auto start: %s)', async (automatic) => {
+      await service.save('github', 'default', { ...config, autoFix: { enabled: automatic } })
+      await discoverIssue()
+      const first = launched[0]!
+      expect(first.config).toMatchObject({ agent: 'claude', model: 'opus', effort: 'max', modelProvider: 'corp', note: enabled.note })
+      expect(first.squad).toEqual(team)
+      service.failure(first.id, 'request-failed', 'offline')
+      team = { ...team, name: 'Changed' }
+      clock += 60_000
+      await discoverIssue()
+      expect(launched).toHaveLength(1)
+      expect(retried).toHaveLength(1)
+      expect(retried[0]).toMatchObject({ id: first.id, conversationId: first.id, squad: first.squad })
+      expect(service.info('github', 'default').summary.today).toBe(1)
+      edit(first.id, { source: { provider: 'github', instance: 'default', name: 'GitHub', key: first.key, url: first.url } })
+      await begin(first.id)
+      await service.proposeTask(first.id, proposal)
+      const expected = { title: proposal.title, details: proposal.details, agent: 'claude', repos: proposal.repos }
+      if (automatic) {
+        expect(createTask).toHaveBeenCalledWith(expected, expect.objectContaining({ squad: first.squad }))
+      } else {
+        expect(createTask).not.toHaveBeenCalled()
+        service.takeover(first.id)
+        expect(service.taskDraft(first.id)).toEqual({ id: expect.any(String), task: expected, squadId: team.id })
+      }
+    })
+  })
 
   it('keeps repair policy when an older client edits investigation settings and can disable the source', async () => {
     const autoFix = { enabled: true }

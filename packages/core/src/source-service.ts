@@ -94,7 +94,7 @@ export type SourceConversations = {
 
 type Fetched = { issue: SourceIssue; snapshot: SourceSnapshot; deferred: number }
 
-export type InvestigateOptions = Omit<RpcParsedParams<'sources.investigate'>, 'provider' | 'instance' | 'key'>
+export type InvestigateOptions = Omit<RpcParsedParams<'sources.investigate'>, 'provider' | 'instance' | 'key'> & { readOnly?: boolean }
 
 export type SourceEvents = {
   inboxChanged(inbox: SourceInbox): void
@@ -685,7 +685,7 @@ export class SourceService {
         brief: investigationBrief(source, snapshot, images, later ? text.deferred : 0, Boolean(auto && this.automatic?.owns(conversationId))),
         readable: images.flatMap((image) => (image.path ? [image.path] : []))
       }, auto ? automaticInstructions(auto.config?.note ?? '', !manual && (this.automatic?.allowsTasks(source.provider, source.instance) ?? false),
-        auto.config?.profileId ? this.executors?.(auto.config.profileId) ?? [] : []) : pending?.note || `分析 ${source.name} ${source.key}：${title}`, pending?.references, pending?.images, auto ? investigationRef(auto.id) : undefined)
+        auto.config?.profileId ? this.executors?.(auto.config.profileId) ?? [] : [], auto.squad) : pending?.note || `分析 ${source.name} ${source.key}：${title}`, pending?.references, pending?.images, auto ? investigationRef(auto.id) : undefined)
       if (auto) this.automatic?.submitted(auto.id)
       this.investigating.delete(conversationId)
       this.emitInbox(source.provider, source.instance)

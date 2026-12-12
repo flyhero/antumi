@@ -10,7 +10,7 @@ import { Rejection } from './rejection'
 import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief } from './squad-prompt'
 import { SquadStore } from './squad-store'
 
-type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; workFailed?: (notice: WorkFailureNotice) => void }
+type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; deferSubmit?: (taskId: string) => boolean; workFailed?: (notice: WorkFailureNotice) => void }
 type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'turnOver' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : error instanceof Error ? error.message : String(error)
 const refOf = (work: SquadWork) => `squad:${work.id}`
@@ -77,6 +77,7 @@ export class SquadService {
     }, delay))
   }
   list(): Squad[] { return this.store.list() }
+  resolved(id: string): Squad { return this.resolve(this.store.get(id)) }
   // Its leader and read-only work are held to their role by their instructions, so any agent kind
   // takes a seat: the roster is checked as resolve checks it. A developer's own mode must be one its
   // agent offers, unless the saved agent it is holds it to another.
@@ -141,7 +142,7 @@ export class SquadService {
 
   // planFirst: the leader plans the task with the user before the squad runs (see plan); without it,
   // and without a plan, the leader divides the work up as it goes.
-  async start(taskId: string, allowBypass = false, options: TaskLaunchOptions = {}, squadId?: string, plan?: SquadPlanRef, planFirst = false): Promise<Task> {
+  async start(taskId: string, allowBypass = false, options: TaskLaunchOptions & { source?: { squad: Squad; automatic: boolean } } = {}, squadId?: string, plan?: SquadPlanRef, planFirst = false): Promise<Task> {
     if (planFirst && !plan) return this.plan(taskId, allowBypass, options, squadId)
     if (this.starting.has(taskId) || this.tasks.isLaunching(taskId)) throw new Rejection('run-in-progress')
     this.starting.add(taskId)
@@ -154,7 +155,7 @@ export class SquadService {
       const blocker = checkSquadStart(task, task.dependsOn.map((id) => this.tasks.get(id)), Boolean(plan))
       if (blocker) throw new Rejection(blocker)
       if (this.busy(task.id)) throw new Rejection('squad-busy')
-      const squad = this.snapshot(task.id) ?? this.resolve(this.store.get(squadId ?? task.squadId ?? ''))
+      const squad = options.source?.squad ?? this.snapshot(task.id) ?? this.resolved(squadId ?? task.squadId ?? '')
       if (squad.archivedAt !== null) throw new Rejection('squad-archived')
       for (const policy of this.runPolicies) await policy.beforeStart(task.id)
       const requested = options.permissionMode
@@ -205,6 +206,7 @@ export class SquadService {
       const started = await this.tasks.start(task.id, allowBypass, undefined, {
         permissionMode: mode, model: leader.model, effort: leader.effort, modelProvider: leader.modelProvider ?? leader.profile?.modelProvider ?? null
       }, squadLeaderPrompt(squad) + this.runPolicies.map((policy) => policy.brief(task.id)).join('\n'), resume, leader.profile, {
+        automaticSource: options.source?.automatic,
         setupKey: draft.id,
         deliveryRef: openingRef(draft.id),
         onLaunchSaved: (launch) => { if (written) written.launch = launch },
@@ -681,7 +683,8 @@ export class SquadService {
       // Task submission requires an inactive chat, including when only background work remains.
       if (leader) await this.chats.stop(leader.id)
       this.announce(this.store.patchRun(id, { state: 'review' }))
-      this.tasks.submit(run.taskId)
+      // Automatic source tasks still have to pass their project checks before review.
+      if (!this.events.deferSubmit?.(run.taskId)) this.tasks.submit(run.taskId)
       return
     }
     if (leaderBusy) return

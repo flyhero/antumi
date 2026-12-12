@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, answersUnattended, checkHubProfile, isStartRef, savedHubProfile, sourceHubConfig, sourceHubRun, sourceRunStop, type AgentKind, type AgentProfile, type ChatItem,
-  type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
+  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, answersUnattended, checkHubProfile, checkHubSquad, hubLeader, isStartRef, savedHubProfile, sourceHubConfig, sourceHubRun, sourceRunStop, type AgentKind, type AgentProfile, type ChatItem,
+  type Squad, type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
@@ -19,7 +19,8 @@ export type InvestigationSnapshot = {
 }
 type Deps = {
   snapshot(provider: string, instance: string): InvestigationSnapshot | null
-  validate(config: AutoInvestigationConfig): Promise<void>
+  validate(config: AutoInvestigationConfig, squad?: Squad): Promise<void>
+  hubSquad?(id: string): Squad
   // The saved agent a hub may run as, as it is now (feature source-profiles).
   hubProfile?(id: string): AgentProfile | null
   available(config: AutoInvestigationConfig): string | null
@@ -229,10 +230,18 @@ export class SourceInvestigationService {
     const previous = this.store.setting(provider, instance)
     // Older clients cannot edit repair policy; saving their investigation fields must keep it.
     if (config.autoFix === undefined && previous?.config.autoFix) config = { ...config, autoFix: previous.config.autoFix }
-    config = this.hubConfig(previous?.config, config)
+    // A save from an older client keeps the team unless it chose a different agent.
+    const { squadId: picked, ...single } = config
+    const squadId = picked === undefined && !config.profileId && previous?.config.agent === config.agent ? previous?.config.squadId : picked
+    if (squadId && (provider !== 'github' || config.profileId)) throw new Rejection('invalid-params', '只有 GitHub 事项可以选择团队，不能同时选择智能体')
+    const squad = squadId && config.enabled ? this.hubSquad(squadId) : undefined
+    if (squadId) {
+      const { model, effort, modelProvider, permissionMode, profileId, ...rest } = single
+      config = { ...rest, squadId, agent: squad ? hubLeader(squad).agent : config.agent }
+    } else config = this.hubConfig(previous?.config, single)
     if (config.enabled) {
       if (!config.agent) throw new Rejection('invalid-params', '请选择中枢 Agent')
-      await this.deps.validate(config)
+      await this.deps.validate(config, squad)
       if (config.profileId) {
         const blocker = checkHubProfile(this.deps.hubProfile?.(config.profileId) ?? null)
         if (blocker) throw new Rejection(blocker, HUB_UNFIT[blocker])
@@ -250,6 +259,14 @@ export class SourceInvestigationService {
     if (config.enabled && snapshot?.healthy) this.accept(snapshot)
     this.announce(provider, instance)
     void this.tick()
+  }
+  private hubSquad(id: string): Squad {
+    const squad = this.deps.hubSquad?.(id)
+    if (!squad) throw new Rejection('squad-not-found', '中枢团队不存在，请重新选择')
+    const blocker = checkHubSquad(squad)
+    if (blocker) throw new Rejection(blocker, blocker === 'squad-archived' ? '中枢团队已归档，请重新选择'
+      : blocker === 'agent-read-only-unsupported' ? '中枢团队的队长不支持只读分析' : '中枢团队有成员不支持无人值守运行')
+    return squad
   }
   // The settings as the hub runs as the saved agent they name, which is checked only where the
   // hub is to run; none named, a bare agent's.
@@ -454,7 +471,13 @@ export class SourceInvestigationService {
     if (!ACTIVE.has(run.status)) throw new Rejection('invalid-configuration', '这个会话已不是进行中的自动分析，不能新建任务')
     if (!this.store.setting(run.provider, run.instance)?.config.autoFix?.enabled) throw new Rejection('invalid-configuration', '这个来源的事项自动化不允许新建任务')
     if (!this.deps.createTask) throw new Rejection('invalid-configuration', '新建任务尚未就绪')
-    return this.deps.createTask(this.deps.executor?.(proposal, run) ?? proposal, run)
+    return this.deps.createTask(this.executor(proposal, run), run)
+  }
+  private executor(proposal: SourceTaskProposal, run: InvestigationRun): SourceTaskProposal {
+    if (!run.squad) return this.deps.executor?.(proposal, run) ?? proposal
+    // The proposal chooses the work and repositories, never the team or its model.
+    const { title, details, repos, dependsOn } = proposal
+    return { title, details, repos, dependsOn, agent: hubLeader(run.squad).agent }
   }
   async proposeTask(id: string, proposal: SourceTaskProposal): Promise<RpcResult<'sources.proposeTask'>> {
     const run = this.taskProposalRun(id)
@@ -472,7 +495,7 @@ export class SourceInvestigationService {
     }
     const repos = proposal.repos.map((repo) => ({ ...repo, path: normalizeRepoPath(repo.path) }))
     if (new Set(repos.map(({ path }) => path)).size !== repos.length) throw new Rejection('invalid-params', '任务项目重复')
-    const taskDraft = { id: randomUUID(), task: { ...(this.deps.executor?.(proposal, run) ?? proposal), repos } }
+    const taskDraft = { id: randomUUID(), task: { ...this.executor(proposal, run), repos }, ...(run.squad ? { squadId: run.squad.id } : {}) }
     const reply = this.repairReplies.get(id)
     const startsAfterReply = reply && !reply.completed
     if (startsAfterReply) reply.draftId = taskDraft.id
@@ -570,15 +593,23 @@ export class SourceInvestigationService {
         (!run.conversationId && snapshot.handled.has(run.key))) {
         this.update(run, { status: 'skipped', reason: 'already-handled', retryAt: null }); continue
       }
-      const config = run.config ?? setting.config
-      const blocked = this.deps.available(config)
-      if (blocked) { this.block(setting, blocked); continue }
-      if (!this.deps.capacity(config)) { this.block(setting, 'agent-capacity'); continue }
-      if (!run.conversationId && this.info(run.provider, run.instance).summary.today >= setting.config.dailyLimit) {
-        this.block(setting, 'daily-limit'); continue
-      }
-      try { await this.deps.validate(config) }
-      catch (error) {
+      const saved = run.config ?? setting.config
+      let config = saved
+      let squad = run.squad
+      try {
+        if (saved.squadId) {
+          squad ??= this.hubSquad(saved.squadId)
+          const leader = hubLeader(squad)
+          config = { ...saved, agent: leader.agent, model: leader.model ?? undefined, modelProvider: leader.modelProvider ?? undefined, effort: leader.effort ?? undefined }
+        }
+        const blocked = this.deps.available(config)
+        if (blocked) { this.block(setting, blocked); continue }
+        if (!this.deps.capacity(config)) { this.block(setting, 'agent-capacity'); continue }
+        if (!run.conversationId && this.info(run.provider, run.instance).summary.today >= setting.config.dailyLimit) {
+          this.block(setting, 'daily-limit'); continue
+        }
+        await this.deps.validate(config, squad)
+      } catch (error) {
         this.store.saveSetting({ ...setting, reason: 'invalid-configuration', message: error instanceof Error ? error.message : String(error) })
         this.announce(setting.provider, setting.instance)
         continue
@@ -588,9 +619,9 @@ export class SourceInvestigationService {
       const connection = this.deps.snapshot(run.provider, run.instance)
       if (this.stopped || !current || !QUEUED.has(current.status) || !latest?.config.enabled || !connection?.healthy ||
         connection.binding !== run.binding || connection.scope !== run.scope) continue
-      if (config === setting.config && JSON.stringify(latest.config) !== JSON.stringify(config)) { this.rerun = true; continue }
+      if (!run.config && JSON.stringify(latest.config) !== JSON.stringify(saved)) { this.rerun = true; continue }
       this.block(setting, null)
-      const next = this.update(run, { status: 'preparing', config, conversationId: run.id, attempts: run.attempts + 1,
+      const next = this.update(run, { status: 'preparing', config, squad, conversationId: run.id, attempts: run.attempts + 1,
         retryAt: null, reason: null, message: null, canRetry: false })
       this.lastInstance = investigationInstance(run.provider, run.instance)
       try {

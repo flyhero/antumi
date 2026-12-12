@@ -228,7 +228,8 @@ function updateOfflinePush(computer: Computer): void {
 const offline = new OfflineAlerts({
   token: randomUUID,
   show: (notice) => {
-    const name = useSession.getState().computers.find((each) => offlinePairing(each) === notice.computer)?.name ?? ''
+    const computer = useSession.getState().computers.find((each) => offlinePairing(each) === notice.computer)
+    const name = computer ? computerLabel(computer) : ''
     return notice.kind === 'recovery'
       ? computerNotices.recover(notice.computer, name, t('offlineNoticeRecovered'), notice.token, notice.offlineToken)
       : computerNotices.show(notice.computer, name, t('offlineNoticeBody', { when: clock(notice.lastOnlineAt) }), notice.token, true)

@@ -10,6 +10,7 @@ import { pop } from '../navigation'
 import { useSession } from '../session'
 import { deleteSshKey, generateSshKey, importSshKey, listSshKeys, type SshKeyInfo } from '../ssh'
 import { radius, space, type, useTheme } from '../theme'
+import { computerLabel } from '../storage'
 
 export function SshKeysScreen() {
   const theme = useTheme()
@@ -85,7 +86,7 @@ export function SshKeysScreen() {
     const used = computers.filter((computer) =>
       (computer.ssh?.endpoint.auth.kind === 'key' && computer.ssh.endpoint.auth.keyId === key.id) ||
       (computer.ssh?.jump?.auth.kind === 'key' && computer.ssh.jump.auth.keyId === key.id)
-    ).map((computer) => computer.name)
+    ).map(computerLabel)
     const inUse = used.length > 0 ? `\n\n${t('sshKeyInUse', { names: used.join(locale === 'zh' ? '、' : ', ') })}` : ''
     Alert.alert(t('sshDelete'), `${t('sshDeleteConfirm', { name: key.fingerprint })}${inUse}`, [
       { text: t('sshCancel'), style: 'cancel' },

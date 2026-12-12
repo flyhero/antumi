@@ -88,7 +88,8 @@ vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
-  dropCache: vi.fn(), writeCache: vi.fn(async () => {})
+  dropCache: vi.fn(), writeCache: vi.fn(async () => {}),
+  computerLabel: (computer: { name: string; customName?: string }) => computer.customName?.trim() || computer.name
 }))
 
 import { loadComputers, loadSettings, readCache, saveComputers, saveSettings } from './storage'

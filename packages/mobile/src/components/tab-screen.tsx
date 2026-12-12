@@ -11,6 +11,7 @@ import { ComputerSheet, linkColor } from './computers'
 import { LinkBanner, ScrollBody, tap } from './ui'
 import { NEEDS_YOU_HEIGHT } from './waiting'
 import { Ticking } from './ticking'
+import { computerLabel } from '../storage'
 
 // A tab of the home screen: the computer button and actions in the bar, the page title under it.
 
@@ -39,7 +40,7 @@ function HostButton() {
       <Pressable accessibilityRole="button" accessibilityLabel={t('switchComputer')} hitSlop={6} onPress={() => { tap(); setOpen(true) }}
         style={({ pressed }) => [styles.host, { opacity: pressed ? 0.6 : 1 }]}>
         <View style={[styles.dot, { backgroundColor: linkColor(theme, computer ? status : undefined) }]} />
-        <Text style={[styles.hostName, { color: theme.text }]} numberOfLines={1}>{computer?.name ?? t('appName')}</Text>
+        <Text style={[styles.hostName, { color: theme.text }]} numberOfLines={1}>{computer ? computerLabel(computer) : t('appName')}</Text>
         <ChevronDown size={16} color={theme.text3} />
       </Pressable>
       {open ? <ComputerSheet onClose={() => setOpen(false)} /> : null}

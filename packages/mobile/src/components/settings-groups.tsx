@@ -204,7 +204,8 @@ export function SecurityGroup() {
 export function ThisComputerGroup({ computer }: { computer: Computer }) {
   const theme = useTheme()
   const status = useSession((s) => s.status)
-  const selfRevoke = useSession((s) => s.welcome?.features.includes('mobile-self-revoke') ?? false)
+  // Removing it on the computer takes a live link; offline, only this phone can forget it.
+  const selfRevoke = useSession((s) => s.status === 'online' && (s.welcome?.features.includes('mobile-self-revoke') ?? false))
   const [renaming, setRenaming] = useState(false)
   const [renameText, setRenameText] = useState('')
   const leave = async (revoke: boolean) => {

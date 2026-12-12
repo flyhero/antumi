@@ -917,6 +917,10 @@
       "value": "完全访问"
     },
     {
+      "name": "mode_openclaw_ask",
+      "value": "Gateway 默认"
+    },
+    {
       "name": "mode_codearts_ask",
       "value": "Build"
     },
@@ -2723,6 +2727,10 @@
     {
       "name": "mode_desc_raccoon_bypass",
       "value": "跳过所有权限检查"
+    },
+    {
+      "name": "mode_desc_openclaw_ask",
+      "value": "沿用 OpenClaw 的工具权限。仅当 Gateway 请求批准命令时才询问"
     },
     {
       "name": "what_to_do",

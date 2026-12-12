@@ -236,7 +236,8 @@ const AGENT_NAMES: Record<string, string> = {
   mcode: 'MiniMax Code',
   qoder: 'Qoder（国际版）',
   qodercn: 'Qoder CN（国内版）',
-  kiro: 'Kiro CLI'
+  kiro: 'Kiro CLI',
+  openclaw: 'OpenClaw'
 }
 
 // An agent a newer core added shows by its id.

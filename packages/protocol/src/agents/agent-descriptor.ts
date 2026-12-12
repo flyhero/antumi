@@ -76,6 +76,8 @@ export type AgentDescriptor = {
     skills: boolean
     // Takes the user's MCP servers at its start, beside Antumi's (Settings → MCP).
     userMcp: boolean
+    // False when the agent cannot take Antumi's own server either (delegation, to-dos, memory).
+    antumiMcp?: false
     // The wires it can reach a third-party model provider over, the one it prefers first; none, and
     // it only runs on its own account.
     modelProviders: readonly ProviderWire[]

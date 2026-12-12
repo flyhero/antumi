@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, takesWork, rerolledAvatar, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, unattendedPermission, savesMemoryDirectly, takesWork, rerolledAvatar, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useAgentCatalogState } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, useReadsByInstruction, useAgentAvatarSupported, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCodingRulesEnabled, useCore, useProfileDelegationModeSupported } from '../core-store'
@@ -60,8 +60,7 @@ function skillRefs(ids: readonly string[], repos: readonly SkillRepo[], current:
 // The modes a developing profile can be delegated in: those of its agent's that Antumi may pick for it.
 const delegationModes = (agent: AgentKind): DelegationMode[] => DELEGATION_MODES.filter((mode) => mode in agentDescriptor(agent).modes)
 const CALLER_MODE = 'caller'
-// The modes an agent can be held to wherever it runs. Allowing everything is offered for every
-// agent: one with no mode for it runs in the widest it has, and Antumi answers what it still asks.
+// Allowing everything also needs a native bypass or an unattended mode Antumi can answer for.
 const HELD_MODES: readonly DelegationMode[] = ['ask', 'acceptEdits', 'auto']
 const heldModes = (agent: AgentKind): DelegationMode[] => HELD_MODES.filter((mode) => mode in agentDescriptor(agent).modes)
 const HANDS = 'hands'
@@ -214,6 +213,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const ownedChannels = channels.filter((channel) => channel.profileId === profile?.id)
   const opened = channelOpen && ownedChannels.some((channel) => channel.open === true)
   const lockedDown = toChannels && !opened
+  const antumiMcp = agentDescriptor(fields.agent).capabilities.antumiMcp !== false
   const targets = [
     {
       field: 'callableProfiles', label: t('AgentProfiles.callable'), empty: t('ProfileEditor.noAgents'),
@@ -227,11 +227,11 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   // Agents it may call under their groups' names; teams have no groups.
   const targetSections = (field: (typeof targets)[number]['field'], available: readonly { id: string; name: string; groupId?: string | null }[]) =>
     field === 'callableProfiles' ? groupSections(available, (item) => item.groupId, groups, t('AgentGroups.ungrouped')) : [{ id: field, label: null, items: available }]
-  const targetGroups = targets.map((group) => {
+  const targetGroups = antumiMcp ? targets.map((group) => {
     const selected = fields[group.field] ?? []
     const missing = selected.filter((id) => !group.available.some((item) => item.id === id))
     return { ...group, selected, missing }
-  })
+  }) : []
   // An agent for a chat platform is one its agent kind can run on each of its connections as set.
   const opens = channelOpen ? ownedChannels.map((channel) => channel.open === true) : null
   const blocker = channelsEnabled ? channelBlocker(fields, opens) : null
@@ -266,7 +266,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const direct = savesMemoryDirectly(fields)
   // What this core has come to read beyond the mode and the memory: offered once there is an entry that reads it.
   const routineProfiles = useCore((state) => state.rpc?.features.includes('routine-profiles') ?? false)
-  const offers = { unattendedDelegation: routineProfiles }
+  const offers = { unattendedDelegation: routineProfiles && antumiMcp }
   const delegating = delegatesUnattended(fields)
   // How it works, for a developing agent of the user's own: doing the work too, or coordinating only.
   const workModes = coordinatorSupported && develops && !toChannels
@@ -285,7 +285,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     t('AgentCoordinator.coordinatesHint'),
     ...(offers.unattendedDelegation && !delegating ? [t('AgentCoordinator.unattendedHint')] : [])
   ].join('') : null
-  const widest = heldMode({ capability: 'develop', permissions: { mode: 'bypass' } }, Object.keys(agentDescriptor(fields.agent).modes))
+  const widest = unattendedPermission(fields.agent, 'bypass', Object.keys(agentDescriptor(fields.agent).modes))
   const ownBypass = 'bypass' in agentDescriptor(fields.agent).modes
   const modeShown = permissionsSupported && holdsMode && !lockedDown
   const modeSummary = !permissionsSupported || !mode ? null : mode === 'bypass' && !ownBypass ? t('ChatPlan.allowEverything') : modeLabel(fields.agent, mode)
@@ -392,7 +392,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           onChange={(value) => setFields({ ...fields, delegationMode: delegationModes(fields.agent).find((mode) => mode === value) ?? null })} /></div>}
         {modeShown && <div className="squad-field">{named(t('ChatHandoff.permissionMode'), modeTip)}<ChatPicker label={t('ChatHandoff.permissionMode')} value={mode ?? CALLER_MODE} placeholder="" size="field" placement="below"
           options={[{ value: CALLER_MODE, label: t('AgentPermissions.modeUnset'), description: t(develops ? 'AgentPermissions.modeUnsetHint' : 'AgentPermissions.modeUnsetReadOnly') }, ...modeOptions(fields.agent, heldModes(fields.agent)),
-            ...(ownBypass ? modeOptions(fields.agent, ['bypass']) : [{ value: 'bypass', label: t('ChatPlan.allowEverything'), description: t('AgentPermissions.bypassAnswered', { mode: widest ? modeLabel(fields.agent, widest) : '' }) }])]}
+            ...(ownBypass ? modeOptions(fields.agent, ['bypass']) : widest ? [{ value: 'bypass', label: t('ChatPlan.allowEverything'), description: t('AgentPermissions.bypassAnswered', { mode: modeLabel(fields.agent, widest) }) }] : [])]}
           onChange={(value) => setFields(withMode(fields, [...heldModes(fields.agent), 'bypass' as const].find((each) => each === value) ?? null))} /></div>}
         {workModes && <div className="squad-field">{named(t('AgentCoordinator.workMode'), coordinatorHint ?? t('AgentCoordinator.coordinatesHint'))}<ChatPicker label={t('AgentCoordinator.workMode')} value={coordinating ? COORDINATES : HANDS} placeholder="" size="field" placement="below"
           options={[{ value: HANDS, label: t('AgentCoordinator.hands') }, { value: COORDINATES, label: t('AgentCoordinator.coordinates') }]}
@@ -440,10 +440,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           : <details className="profile-editor-resource"><summary>{t('AgentProfiles.skills')}<span>{t('AgentProfiles.skillsUnsupportedShort')}</span></summary><div className="profile-editor-resource-body">
             <p className="muted">{t('AgentProfiles.skillsUnsupported', { agent: agentLabel(fields.agent) })}</p>
           </div></details>}
-        <details className="profile-editor-resource"><summary>MCP<span>{fields.mcpServers == null ? t('ProfileEditor.inherited') : fields.mcpServers.length}</span></summary><div className="profile-editor-resource-body">
+        {antumiMcp && <details className="profile-editor-resource"><summary>MCP<span>{fields.mcpServers == null ? t('ProfileEditor.inherited') : fields.mcpServers.length}</span></summary><div className="profile-editor-resource-body">
           <label className="agent-profile-check"><input type="checkbox" checked={fields.mcpServers == null} onChange={(event) => setFields({ ...fields, mcpServers: event.target.checked ? null : [] })} />{t('AgentProfiles.inherit')}</label>
           {fields.mcpServers != null && <GroupedChecklist groups={[{ id: 'mcp', label: '', items: servers.map((server) => ({ id: server.name, label: server.name })) }]} selected={fields.mcpServers} searchLabel={t('AgentProfiles.searchMcp')} onChange={(mcpServers) => setFields({ ...fields, mcpServers })} />}
-        </div></details>
+        </div></details>}
         </>}
       </div>
       </section>}

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { agentModeText } from '@antumi/protocol'
-import { AGENT_ORDER, modeNote, resolveStartMode, startModes } from '../entry/src/main/ets/model/start'
+import { AGENT_ORDER, modeNote, readyAgents, resolveStartMode, startModes } from '../entry/src/main/ets/model/start'
 import { modeDescription, modeName } from '../entry/src/main/ets/model/chat-text'
 import { STRINGS, useResourceWords } from './words'
 
@@ -12,6 +12,11 @@ beforeAll(() => useResourceWords())
 describe('the mode a start takes', () => {
   const codexModes = startModes('codex', null)
   const claudeModes = startModes('claude', null)
+
+  it('offers the installed OpenClaw CLI with only the Gateway policy', () => {
+    expect(readyAgents({ checks: [{ tool: 'openclaw', status: 'ok', signedIn: null }] }, [])).toEqual(['openclaw'])
+    expect(startModes('openclaw', null)).toEqual(['ask'])
+  })
 
   it('uses each agent\'s own default when no default or pick is given', () => {
     expect(resolveStartMode('codex', codexModes, null, null, null, false)).toEqual({ mode: 'acceptEdits', fallbackFrom: null })

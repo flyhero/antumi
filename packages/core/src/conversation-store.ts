@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { AgentKind, AgentProfile, ChatContextUse, Conversation, ConversationChannel, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@antumi/protocol'
+import { AgentKind, AgentProfile, ChatContextUse, ChatServiceTierId, Conversation, ConversationChannel, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@antumi/protocol'
 import { isSqliteBusy } from './sqlite-busy'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
@@ -32,9 +32,9 @@ const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provi
 const MESSAGE_SELECT = `SELECT sequence, conversation_id AS conversationId, stage_id AS stageId,
   role, agent, text, event_key AS eventKey, complete, created_at AS createdAt FROM conversation_messages`
 
-// A model and effort name one agent's catalog, and an account one agent's accounts, so each agent
-// keeps its own; the permission mode and the bypass allowance are the conversation's.
-const AgentChoice = z.object({ model: z.string().optional(), effort: z.string().optional(), account: z.string().optional() })
+// A model, effort and speed tier name one agent's catalog, and an account one agent's accounts, so
+// each agent keeps its own; the permission mode and the bypass allowance are the conversation's.
+const AgentChoice = z.object({ model: z.string().optional(), effort: z.string().optional(), serviceTier: ChatServiceTierId.optional(), account: z.string().optional() })
 const ChatOptions = z.object({
   permissionMode: z.string().optional(),
   providerExplicit: z.boolean().optional(),
@@ -96,6 +96,11 @@ export class ConversationStore {
   private readonly db: DatabaseSync
   private readonly pendingChatOffsets = new Map<string, number>()
   private chatOffsetRetry: NodeJS.Timeout | null = null
+  // Writes whose turn met another node's lock on a shared home; kept in arrival order.
+  private readonly pendingChatOptions = new Map<string, ChatOptions[]>()
+  private chatOptionsRetry: NodeJS.Timeout | null = null
+  private readonly pendingStageContexts = new Map<string, string>()
+  private stageContextRetry: NodeJS.Timeout | null = null
 
   constructor(file: string, private readonly now: () => number = Date.now) {
     this.db = new DatabaseSync(file)
@@ -104,6 +109,8 @@ export class ConversationStore {
 
   close(): void {
     if (this.chatOffsetRetry) clearTimeout(this.chatOffsetRetry)
+    if (this.chatOptionsRetry) clearTimeout(this.chatOptionsRetry)
+    if (this.stageContextRetry) clearTimeout(this.stageContextRetry)
     this.db.close()
   }
 
@@ -333,6 +340,13 @@ export class ConversationStore {
   }
 
   chatOptions(id: string): ChatOptions {
+    const stored = this.storedChatOptions(id)
+    // A write waiting for a lock is already the answer callers should see.
+    const queued = this.pendingChatOptions.get(id)
+    return queued ? queued.reduce((merged, patch) => ({ ...merged, ...patch }), stored) : stored
+  }
+
+  private storedChatOptions(id: string): ChatOptions {
     const row = this.db.prepare('SELECT chat_options FROM conversations WHERE id = ?').get(id)
     try {
       return ChatOptions.parse(JSON.parse(String(row?.chat_options ?? '{}')))
@@ -347,10 +361,57 @@ export class ConversationStore {
   onModeChange(listener: (id: string) => void): void { this.modeChanged = listener }
 
   setChatOptions(id: string, patch: ChatOptions): void {
-    const before = this.chatOptions(id)
-    this.db.prepare('UPDATE conversations SET chat_options = ? WHERE id = ?').run(JSON.stringify({ ...before, ...patch }), id)
-    if ((patch.permissionMode !== undefined && patch.permissionMode !== before.permissionMode)
-      || (patch.allowBypass !== undefined && patch.allowBypass !== (before.allowBypass ?? false))) this.modeChanged(id)
+    const queued = this.pendingChatOptions.get(id)
+    if (queued) {
+      queued.push(patch)
+      return
+    }
+    try {
+      if (this.writeChatOptions(id, patch)) this.modeChanged(id)
+    } catch (error) {
+      if (!isSqliteBusy(error)) throw error
+      this.pendingChatOptions.set(id, [patch])
+      if (!this.chatOptionsRetry) this.retryChatOptions()
+    }
+  }
+
+  // Whether the conversation's mode changed, so the caller announces it only after the write lands.
+  private writeChatOptions(id: string, patch: ChatOptions): boolean {
+    const before = this.storedChatOptions(id)
+    this.db.prepare('UPDATE conversations SET chat_options = ? WHERE id = ?')
+      .run(JSON.stringify({ ...before, ...patch }), id)
+    return (patch.permissionMode !== undefined && patch.permissionMode !== before.permissionMode)
+      || (patch.allowBypass !== undefined && patch.allowBypass !== (before.allowBypass ?? false))
+  }
+
+  private retryChatOptions(): void {
+    this.chatOptionsRetry = setTimeout(() => {
+      this.chatOptionsRetry = null
+      for (const [id, patches] of this.pendingChatOptions) {
+        let busy = false
+        for (const patch of patches) {
+          let changed = false
+          try {
+            changed = this.writeChatOptions(id, patch)
+          } catch (error) {
+            if (isSqliteBusy(error)) {
+              busy = true
+              break
+            }
+            console.error('[antumi-core] saving chat options failed:', error)
+          }
+          // A listener must not take the rest of this conversation's changes with it.
+          if (changed) {
+            try { this.modeChanged(id) } catch (error) { console.error('[antumi-core] announcing chat options failed:', error) }
+          }
+        }
+        if (busy) {
+          this.retryChatOptions()
+          break
+        }
+        this.pendingChatOptions.delete(id)
+      }
+    }, 1000).unref()
   }
 
   touch(id: string): Conversation {
@@ -454,8 +515,38 @@ export class ConversationStore {
 
   setStageContext(id: string, context: ChatContextUse | null): boolean {
     const value = JSON.stringify(context)
-    return this.db.prepare('UPDATE conversation_stages SET context_usage = ? WHERE id = ? AND context_usage IS NOT ?')
-      .run(value, id, value).changes > 0
+    try {
+      const changed = this.db.prepare('UPDATE conversation_stages SET context_usage = ? WHERE id = ? AND context_usage IS NOT ?')
+        .run(value, id, value).changes > 0
+      // This newer value has landed, so a queued older one must not overwrite it later.
+      this.pendingStageContexts.delete(id)
+      return changed
+    } catch (error) {
+      if (!isSqliteBusy(error)) throw error
+      this.pendingStageContexts.set(id, value)
+      if (!this.stageContextRetry) this.retryStageContexts()
+      // It will be saved; the caller only uses this to decide whether to announce a change.
+      return true
+    }
+  }
+
+  private retryStageContexts(): void {
+    this.stageContextRetry = setTimeout(() => {
+      this.stageContextRetry = null
+      for (const [id, value] of this.pendingStageContexts) {
+        try {
+          this.db.prepare('UPDATE conversation_stages SET context_usage = ? WHERE id = ? AND context_usage IS NOT ?')
+            .run(value, id, value)
+        } catch (error) {
+          if (isSqliteBusy(error)) {
+            this.retryStageContexts()
+            break
+          }
+          console.error('[antumi-core] saving chat context failed:', error)
+        }
+        this.pendingStageContexts.delete(id)
+      }
+    }, 1000).unref()
   }
 
   // SQL NULL has not been rebuilt yet; JSON null has been read and has no reported usage.

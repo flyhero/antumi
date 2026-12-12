@@ -33,7 +33,7 @@ describe('the mode a start takes', () => {
     expect(resolveStartMode('codex', codexModes, null, null, 'auto', false)).toEqual({ mode: 'acceptEdits', fallbackFrom: 'auto' })
     expect(resolveStartMode('claude', claudeModes, null, null, 'auto', true)).toEqual({ mode: 'ask', fallbackFrom: null })
     expect(resolveStartMode('claude', claudeModes, null, null, 'auto', false)).toEqual({ mode: 'ask', fallbackFrom: 'auto' })
-    const autoModes = startModes('claude', { id: 'm', label: 'M', description: null, efforts: [], isDefault: true, autoMode: true })
+    const autoModes = startModes('claude', { id: 'm', label: 'M', description: null, efforts: [], serviceTiers: null, isDefault: true, autoMode: true })
     expect(resolveStartMode('claude', autoModes, null, null, 'auto', false)).toEqual({ mode: 'auto', fallbackFrom: null })
   })
 })

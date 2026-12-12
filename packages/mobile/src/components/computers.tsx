@@ -1,8 +1,9 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { Check, ChevronRight, Laptop, ScanLine } from 'lucide-react-native'
+import { Check, ChevronRight, Laptop, ScanLine, Terminal } from 'lucide-react-native'
 import { ago, t } from '../i18n'
 import { push } from '../navigation'
 import { connect, useSession, type LinkStatus } from '../session'
+import { sshAvailable } from '../ssh'
 import { computerLabel, type Computer } from '../storage'
 import { radius, space, type, useTheme, type Theme } from '../theme'
 import { Sheet } from './sheet'
@@ -73,15 +74,37 @@ function PairRow({ onPress }: { onPress: () => void }) {
   )
 }
 
+function SshRow({ onPress }: { onPress: () => void }) {
+  const theme = useTheme()
+  return (
+    <Pressable accessibilityRole="button" onPress={() => { tap(); onPress() }}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.press : 'transparent' }]}>
+      <RowDivider inset={TEXT_INSET} />
+      <View style={[styles.tile, { backgroundColor: theme.raised }]}><Terminal size={20} color={theme.text} strokeWidth={1.8} /></View>
+      <Text style={[type.rowTitle, styles.flex, { color: theme.text }]}>{t('addViaSsh')}</Text>
+      <ChevronRight size={16} color={theme.text3} />
+    </Pressable>
+  )
+}
+
 // Every paired computer, the current one checked, then pairing or adding one over SSH. separatePair:
 // those rows in a card of their own, as the sheet has it, rather than under the computers.
-export function ComputerList({ onPick, onPair, title, separatePair = false }: { onPick: (computer: Computer) => void; onPair: () => void; title?: string; separatePair?: boolean }) {
+export function ComputerList({ onPick, onPair, onSsh = () => push({ name: 'sshPair' }), title, separatePair = false }: {
+  onPick: (computer: Computer) => void
+  onPair: () => void
+  onSsh?: () => void
+  title?: string
+  separatePair?: boolean
+}) {
   const computers = useSession((s) => s.computers)
   const current = useSession((s) => s.current)
-  const rows = computers.map((computer) => (
-    <ComputerRow key={computer.key} computer={computer} checked={computer.key === current} onPress={() => onPick(computer)} />
-  ))
-  const add = <PairRow onPress={onPair} />
+  const rows = computers.map((computer) => <ComputerRow key={computer.key} computer={computer} checked={computer.key === current} onPress={() => onPick(computer)} />)
+  const add = (
+    <>
+      <PairRow onPress={onPair} />
+      {sshAvailable ? <SshRow onPress={onSsh} /> : null}
+    </>
+  )
   if (!separatePair) return <ListGroup title={title}>{rows}{add}</ListGroup>
   return (
     <>
@@ -96,7 +119,8 @@ export function ComputerSheet({ onClose }: { onClose: () => void }) {
     <Sheet title={t('computers')} onClose={onClose}>
       <ComputerList separatePair
         onPick={(computer) => { onClose(); openPairedComputer(computer) }}
-        onPair={() => { onClose(); push({ name: 'pair' }) }} />
+        onPair={() => { onClose(); push({ name: 'pair' }) }}
+        onSsh={() => { onClose(); push({ name: 'sshPair' }) }} />
     </Sheet>
   )
 }

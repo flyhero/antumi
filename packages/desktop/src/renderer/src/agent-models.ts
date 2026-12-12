@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AgentKind, ChatCatalog, ChatModel, ModelProvider } from '@antumi/protocol'
+import { activeAccount, agentDescriptor, type AgentKind, type ChatCatalog, type ChatModel, type ModelProvider } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { catalogKey } from './model-provider-choice'
 
@@ -27,7 +27,8 @@ export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, 
   const refreshingRef = useRef(false)
   const seqRef = useRef(0)
   const providerId = selected === undefined ? provider?.id : selected
-  const key = agent ? selected && !provider ? `${agent}|${selected}` : catalogKey(agent, provider) : null
+  const account = useCore((s) => agent && !providerId && agentDescriptor(agent).capabilities.serviceTiers ? activeAccount(s.accounts, agent) : null)
+  const key = agent ? selected && !provider ? `${agent}|${selected}` : account ? `${catalogKey(agent, provider)}|${account}` : catalogKey(agent, provider) : null
   const canRefresh = Boolean(enabled && agent && !providerId && rpc?.features.includes('chat-catalog-refresh'))
 
   const requestCatalog = useCallback((forceRefresh: boolean) => {

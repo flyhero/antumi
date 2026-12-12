@@ -65,6 +65,10 @@ import { appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from
 import { applyLook } from './theme'
 import { computerLabel, dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ProjectFilterTab, type Settings } from './storage'
 import { todosShown } from './conversation-todos'
+import { closeSshTunnel, forgetSshPassword, listSshKeys, openSshTunnel, runSshHelper, saveSshPassword, sshAvailable, sshError, type SshTunnelInfo } from './ssh'
+import type { SshConfig, SshEndpoint } from './ssh-config'
+import { computerUrls, connectWithSsh, tunnelUrl } from './ssh-connection'
+import { helperEvents, helperFailure, pairingUri, SshPairingError } from './ssh-pairing'
 import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from './uploaded-files'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
@@ -140,8 +144,14 @@ const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
 
 let key: NoiseKeyPair | null = null
 let connection: MobileConnection | null = null
+// The SSH tunnel behind the current link, when it came through one.
+let tunnel: SshTunnelInfo | null = null
 let handshake: AbortController | null = null
+// A password the user chose not to save lives only in this process, for connections now.
+const sshPasswords = new Map<string, { endpoint?: string; jump?: string }>()
 let pairing: { computer: string; cancel: () => void } | null = null
+// An SSH pairing is not this session's own connect; a boot retry must not close its tunnel.
+let sshPairing = false
 let cancelRetry: (() => void) | undefined
 let cancelProbe: (() => void) | undefined
 let probing: MobileConnection | null = null
@@ -337,11 +347,6 @@ function hello(): MobileHello {
   }
 }
 
-// The hosts first, which win when near; a bridge, which reaches the computer from anywhere, after.
-function urls(computer: Pick<Computer, 'hosts' | 'port' | 'bridges'>): string[] {
-  return [...computer.hosts.map((host) => `ws://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${computer.port}/`), ...computer.bridges]
-}
-
 export function computerOf(state: State = useSession.getState()): Computer | null {
   return state.computers.find((computer) => computer.key === state.current) ?? null
 }
@@ -374,6 +379,48 @@ async function updateComputers(change: (computers: Computer[]) => Computer[]): P
   useSession.setState({ computers })
   computerWrites = computerWrites.catch(() => {}).then(() => saveComputers(computers))
   await computerWrites
+}
+
+// A reinstall takes the key files with it while the computers still remember which key they used.
+// With one key back on the phone, that key is the only one they could mean: select it so a connect
+// from the list works without opening the SSH settings first. Several keys stay a user's choice.
+async function repairMissingSshKeys(): Promise<void> {
+  if (!sshAvailable) return
+  let ids: Set<string>
+  try {
+    const keys = await listSshKeys()
+    if (keys.length !== 1) return
+    ids = new Set(keys.map((key) => key.id))
+  } catch {
+    return
+  }
+  const id = [...ids][0]!
+  const computers = useSession.getState().computers
+  const repaired = computers.map((computer) => {
+    const ssh = computer.ssh
+    if (!ssh) return computer
+    const repair = (endpoint: SshEndpoint): SshEndpoint =>
+      endpoint.auth.kind === 'key' && !ids.has(endpoint.auth.keyId)
+        ? { ...endpoint, auth: { kind: 'key', keyId: id } }
+        : endpoint
+    const endpoint = repair(ssh.endpoint)
+    const jump = ssh.jump ? repair(ssh.jump) : undefined
+    return endpoint === ssh.endpoint && jump === ssh.jump
+      ? computer
+      : { ...computer, ssh: { ...ssh, endpoint, ...(jump ? { jump } : {}) } }
+  })
+  if (repaired.every((computer, index) => computer === computers[index])) return
+  await updateComputers(() => repaired).catch(() => {})
+}
+
+export async function setSshConfig(computerKey: string, ssh: SshConfig | undefined): Promise<void> {
+  await updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, ssh } : each))
+}
+
+// Passwords the user did not save, kept only while the app runs.
+export function setSshPasswords(computerKey: string, passwords: { endpoint?: string; jump?: string }): void {
+  if (!passwords.endpoint && !passwords.jump) sshPasswords.delete(computerKey)
+  else sshPasswords.set(computerKey, passwords)
 }
 
 export async function boot(): Promise<void> {
@@ -414,7 +461,10 @@ export async function boot(): Promise<void> {
       if (Platform.OS === 'android' && !mayConnect()) suspendLink()
     }
   })
-  const first = computers[0]
+  // Repair a stale key reference before the first connect reads the computers, or that connect
+  // would use the old id, fail as auth (which is not retried) and leave the app offline.
+  await repairMissingSshKeys()
+  const first = useSession.getState().computers[0]
   if (!first) return
   if (first.paused) {
     clearOfflineTimer()
@@ -719,7 +769,7 @@ function scheduleProbe(link: MobileConnection): void {
 }
 
 function resumeLink(): void {
-  if (!mayConnect() || handshake) return
+  if (!mayConnect() || handshake || sshPairing) return
   const state = useSession.getState()
   const computer = computerOf(state)
   if (!computer || computer.paused) return
@@ -757,8 +807,14 @@ function retryLater(computerKey: string): void {
   const owner = generation
   cancelRetry = scheduleLink(() => {
     const computer = computerOf()
-    if (owner === generation && computer?.key === computerKey && !computer.paused && mayConnect()) void connectComputer(computer, false)
+    if (owner === generation && computer?.key === computerKey && !computer.paused && mayConnect() && !sshPairing) void connectComputer(computer, false)
   }, delay)
+}
+
+function closeTunnel(): void {
+  if (!tunnel) return
+  void closeSshTunnel(tunnel.id).catch(() => {})
+  tunnel = null
 }
 
 function detachLink(): MobileConnection | null {
@@ -768,6 +824,7 @@ function detachLink(): MobileConnection | null {
   probing = null
   handshake?.abort()
   handshake = null
+  closeTunnel()
   const open = connection
   connection = null
   taskNotices.clear()
@@ -829,9 +886,43 @@ export async function connect(computerKey: string): Promise<void> {
   await connectComputer({ ...computer, paused: undefined }, true)
 }
 
+function sshNotice(error: unknown): string | null {
+  if (error instanceof SshPairingError) {
+    switch (error.code) {
+      case 'ERR_BACKEND_MISSING': return t('sshHelperMissing')
+      case 'ERR_BACKEND_START': return t('sshHelperStartFailed')
+      case 'ERR_NO_NODE': return t('sshHelperNoNode')
+      case 'ERR_GATEWAY': return t('sshHelperGateway')
+      case 'ERR_PHONE_ACCESS_OFF': return t('sshPhoneAccessOff')
+      case 'ERR_PAIRING_TIMEOUT': return t('sshPairTimeout')
+      case 'ERR_PAIRING_GONE': return t('sshPairGone')
+      case 'ERR_PAIRING_LINK': return t('sshPairBadLink')
+      case 'ERR_HELPER': return t('sshHelperMissing')
+      case 'ERR_CANCELLED': return null
+      default: return t('sshErrorInternal')
+    }
+  }
+  const failure = sshError(error)
+  if (!failure) return null
+  const host = failure.hostKey ? `${failure.hostKey.host}:${failure.hostKey.port}` : ''
+  switch (failure.layer) {
+    case 'host-key':
+      return failure.code === 'ERR_HOST_KEY_CHANGED' ? t('sshHostKeyChangedNotice', { host }) : t('sshHostKeyUnknownNotice', { host })
+    case 'connect': return t('sshErrorConnect')
+    case 'auth': return t('sshErrorAuth')
+    case 'forwarding': return t('sshErrorForwarding')
+    case 'gateway': return t('sshErrorGateway')
+    default: return failure.message
+      ? `${t('sshErrorInternal')}${t('sshErrorDetail', { code: failure.code, message: failure.message })}`
+      : t('sshErrorInternal')
+  }
+}
+
 async function connectComputer(computer: Computer, explicit: boolean): Promise<void> {
   const staticKey = key
-  if (!staticKey || !mayConnect() || forgetting.has(computer.key)) return
+  // An automatic connect pauses while an SSH pairing runs; a tap from the user still goes ahead
+  // and takes the session's generation with it.
+  if (!staticKey || !mayConnect() || forgetting.has(computer.key) || (sshPairing && !explicit)) return
   const computerKey = computer.key
   const switching = useSession.getState().current !== computerKey
   const previous = computerOf()
@@ -864,13 +955,37 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
     if (switching) await showCached(computerKey, owner)
     if (reading) await reading
     if (generation !== owner) return
-    const link = await connectMobile({ urls: urls(computer), mode: 'connect', staticKey, computerKey: base64Url.decode(computerKey), hello: hello(), unsupportedItemText: t('unsupported'), signal: abort.signal, schedule: scheduleLink })
+    const result = await connectWithSsh(computer, {
+      connect: (options) => connectMobile({
+        urls: options.urls,
+        lateUrls: options.lateUrls,
+        mode: 'connect',
+        staticKey,
+        computerKey: base64Url.decode(computerKey),
+        hello: hello(),
+        unsupportedItemText: t('unsupported'),
+        signal: abort.signal,
+        schedule: scheduleLink
+      }),
+      openTunnel: (config) => openSshTunnel(config, sshPasswords.get(computer.key)),
+      closeTunnel: (opened) => { void closeSshTunnel(opened.id).catch(() => {}) },
+      // The tunnel survives a reboot of the server; the backend does not. Starting it once the
+      // gateway is down turns the next retry into a connection rather than another wait.
+      startBackend: async (opened) => {
+        const status = await runSshHelper(opened.id, 'status', undefined, 90_000)
+        // Only a backend that is not running is started: one the user stopped stays stopped.
+        if (helperEvents(status.stdout).some((event) => event.event === 'status' && event.running === true)) return
+        await runSshHelper(opened.id, 'start', undefined, 90_000)
+      }
+    })
     if (generation !== owner) {
-      link.close()
+      result.link.close()
+      if (result.tunnel) void closeSshTunnel(result.tunnel.id).catch(() => {})
       return
     }
+    tunnel = result.tunnel
     handshake = null
-    await connected(link, computer)
+    await connected(result.link, computer)
   } catch (error) {
     if (generation !== owner) return
     handshake = null
@@ -878,9 +993,14 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
       revoked(computerKey)
       return
     }
+    const failure = sshError(error)
+    const ssh = sshNotice(error)
+    if (ssh) say(ssh)
     useSession.setState({ status: 'offline' })
     markUnreachable()
-    retryLater(computerKey)
+    // A refused login, or a host key the user has to confirm, will not fix itself; changing the
+    // SSH settings reconnects.
+    if (failure?.layer !== 'auth' && failure?.layer !== 'host-key') retryLater(computerKey)
   }
 }
 
@@ -1792,14 +1912,15 @@ export async function handOff(id: string, options: {
 export async function startConversation(options: {
   agent: Conversation['agent']; projectPaths: readonly string[]; worktree: boolean; text: string; images: readonly string[]
   files?: readonly { name: string; read: () => Promise<Uint8Array> }[]
-  permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null
+  permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null; serviceTier?: string
 }): Promise<string | null> {
   if (connection && useSession.getState().defaultPermissionMode === undefined) return null
   const computer = computerOf()
   const created = await call('conversations.create', {
     agent: options.agent, projectPaths: [...options.projectPaths], deferStart: true, allowBypass: true, permissionMode: options.permissionMode,
     ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
-    ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}), ...(options.worktree ? { worktree: true } : {})
+    ...(options.model ? { model: options.model } : {}), ...(options.effort ? { effort: options.effort } : {}), ...(options.worktree ? { worktree: true } : {}),
+    ...(options.serviceTier ? { serviceTier: options.serviceTier } : {})
   })
   if (!created) return null
   const uploaded: UploadedFile[] = []
@@ -1968,7 +2089,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
   screen?.addEventListener('abort', cancel, { once: true })
   try {
     const link = await connectMobile({
-      urls: urls({ hosts: code.hosts, port: code.port, bridges: code.bridges ?? [] }), mode: 'pair', staticKey: key, computerKey: base64Url.decode(code.key),
+      urls: computerUrls({ hosts: code.hosts, port: code.port, bridges: code.bridges ?? [] }), mode: 'pair', staticKey: key, computerKey: base64Url.decode(code.key),
       pairing: { id: code.pairing, psk: base64Url.decode(code.psk) }, hello: hello(),
       onPairingCode: (value) => { if (pairing === pending) onCode(value) }, unsupportedItemText: t('unsupported'),
       signal: abort.signal, schedule: scheduleLink
@@ -1995,7 +2116,9 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
       key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
       access: link.welcome.access, pairedAt: Math.max(Date.now(), (replaced?.pairedAt ?? 0) + 1), lastOnlineAt: Date.now(),
       // A new pairing starts with its own choices; no other computer's notice follows it.
-      offlineAlerts: false, offlineRecovery: false
+      offlineAlerts: false, offlineRecovery: false,
+      // How to reach this computer does not change with a new pairing of the same computer.
+      ssh: replaced?.ssh
     }
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
@@ -2017,6 +2140,112 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     unwatch()
     screen?.removeEventListener('abort', cancel)
     if (pairing === pending) pairing = null
+  }
+}
+
+// Add a computer by SSH: the server helper starts an installed backend, opens a pairing, and
+// confirms it from a detached process while the phone finishes the Noise handshake on the tunnel.
+export type SshPairStep = 'opening' | 'helper' | 'pairing'
+
+export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view', passwords: { endpoint?: string; jump?: string } = {}, onStep?: (step: SshPairStep) => void): Promise<void> {
+  const staticKey = key
+  if (!staticKey) throw new SshPairingError('ERR_NO_KEY', 'This phone has no key yet')
+  sshPairing = true
+  const owner = generation
+  const abort = new AbortController()
+  handshake = abort
+  let sshTunnel: SshTunnelInfo | null = null
+  let kept = false
+  try {
+    onStep?.('opening')
+    sshTunnel = await openSshTunnel(config, passwords)
+    if (generation !== owner) throw new SshPairingError('ERR_CANCELLED', 'connection cancelled')
+    onStep?.('helper')
+    const result = await runSshHelper(sshTunnel.id, 'pair', access, 90_000)
+    const events = helperEvents(result.stdout)
+    const uri = pairingUri(events)
+    if (!uri) {
+      const problem = helperFailure(events)
+      if (problem) throw new SshPairingError(problem.code, problem.message)
+      throw new SshPairingError('ERR_HELPER', result.stderr.trim() || 'The phone helper did not return a pairing link')
+    }
+    const code = decodePairingCode(uri)
+    if (!code) throw new SshPairingError('ERR_PAIRING_LINK', 'The pairing link from the server is not valid')
+    onStep?.('pairing')
+    const link = await connectMobile({
+      urls: [tunnelUrl(sshTunnel.localPort)],
+      mode: 'pair',
+      staticKey,
+      computerKey: base64Url.decode(code.key),
+      pairing: { id: code.pairing, psk: base64Url.decode(code.psk) },
+      hello: hello(),
+      unsupportedItemText: t('unsupported'),
+      signal: abort.signal,
+      schedule: scheduleLink
+    })
+    if (generation !== owner) {
+      link.close()
+      throw new SshPairingError('ERR_CANCELLED', 'connection cancelled')
+    }
+    // Paired: from here the link is this session's, and a slow refresh must not hold the flag.
+    sshPairing = false
+    handshake = null
+    clearConversationNotices()
+    const previous = computerOf()
+    if (previous && previous.key !== code.key) {
+      const pairing = offlinePairing(previous)
+      computerNotices.clear(pairing)
+      offline.suspend(pairing)
+    }
+    const replaced = useSession.getState().computers.find((each) => each.key === code.key)
+    if (replaced) discardOfflineNotice(replaced)
+    clearOfflineTimer()
+    closeLink()
+    stopBackground()
+    clearImages()
+    // closeLink above closes the old tunnel; only now does the new one become the current one.
+    tunnel = sshTunnel
+    kept = true
+    const computer: Computer = {
+      key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
+      access: link.welcome.access, pairedAt: Math.max(Date.now(), (replaced?.pairedAt ?? 0) + 1), lastOnlineAt: Date.now(),
+      offlineAlerts: false, offlineRecovery: false,
+      // Core's pairing link names the port its gateway actually listens on.
+      ssh: { ...config, gatewayPort: code.port }
+    }
+    // The typed password serves this process's reconnects; when the form asked to save it, the
+    // native store keeps it too. A blank field leaves an already saved password alone.
+    if (config.endpoint.auth.kind === 'password') {
+      if (config.endpoint.auth.save) {
+        if (passwords.endpoint) await saveSshPassword(config.endpoint, passwords.endpoint).catch(() => {})
+      } else {
+        await forgetSshPassword(config.endpoint).catch(() => {})
+      }
+    }
+    if (config.jump?.auth.kind === 'password') {
+      if (config.jump.auth.save) {
+        if (passwords.jump) await saveSshPassword(config.jump, passwords.jump).catch(() => {})
+      } else {
+        await forgetSshPassword(config.jump).catch(() => {})
+      }
+    }
+    setSshPasswords(code.key, { endpoint: passwords.endpoint || undefined, jump: passwords.jump || undefined })
+    void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
+    watched.clear()
+    opened.length = 0
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
+    startBackgroundConnection()
+    if (mayConnect()) void connected(link, computer)
+    else {
+      link.close()
+      useSession.setState({ status: 'offline' })
+    }
+  } catch (error) {
+    if (sshTunnel && !kept) void closeSshTunnel(sshTunnel.id).catch(() => {})
+    handshake = null
+    throw error
+  } finally {
+    sshPairing = false
   }
 }
 
@@ -2068,6 +2297,7 @@ export async function forget(computerKey: string, options: { revoke?: boolean } 
       clearImages()
       useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, agents: null, drafts: {}, deliveries: {} })
     }
+    sshPasswords.delete(computerKey)
     const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
     try {
       forgetPush(computerKey)

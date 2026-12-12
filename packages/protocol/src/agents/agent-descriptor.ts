@@ -81,6 +81,8 @@ export type AgentDescriptor = {
     modelProviders: readonly ProviderWire[]
     // Signs in to more than one account, each in a config folder of its own (agent-account.ts).
     accounts: boolean
+    // Takes a speed tier when a session opens, from those its model list offers for the account.
+    serviceTiers?: true
     // Starts with only the named MCP tools able to act: no native machine access, none of the user's
     // settings, MCP servers, skills or plugins. What a stranger's question may run on (a chat
     // platform's, docs/CHANNELS.md). images: whether it still takes pictures then, as it does where

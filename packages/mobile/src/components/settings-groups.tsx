@@ -1,14 +1,16 @@
 import { useEffect, useState, type ComponentProps, type ReactElement } from 'react'
 import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, Switch, Text, TextInput, View, useColorScheme } from 'react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
-import { BatteryCharging, Bell, Download, Fingerprint, Gauge, Info, Laptop, LogOut, MessageSquare, Palette, Pencil, RefreshCw, Settings, Shield, SunMoon, Wifi, WifiOff } from 'lucide-react-native'
+import { BatteryCharging, Bell, Download, Fingerprint, Gauge, Info, KeyRound, Laptop, LogOut, MessageSquare, Palette, Pencil, RefreshCw, Settings, Shield, SunMoon, Wifi, WifiOff } from 'lucide-react-native'
 import { androidNotices, backgroundService, computerNotices } from '../android-connection'
 import { apkUpdatesAvailable, openApkUpdate } from '../apk-update'
 import { t } from '../i18n'
-import { reset, useNavigation } from '../navigation'
+import { push, reset, useNavigation } from '../navigation'
 import { APPEARANCES, PALETTE_NAMES, appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from '../appearance-choice'
 import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, renameComputer, setAppearance, setBackgroundConnection, setConversationAlerts, setLock, setPalette, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
 import { quotaNotices, openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
+import { sshAvailable } from '../ssh'
+import { sshSummary } from '../ssh-config'
 import { computerLabel, type Computer } from '../storage'
 import { PALETTES, radius, space, type, useTheme } from '../theme'
 import { checkNow, currentVersion, updatesSupported, useUpdate } from '../updates'
@@ -230,6 +232,11 @@ export function ThisComputerGroup({ computer }: { computer: Computer }) {
           } />
         <ListRow icon={Shield} title={t('access')} chevron={false}
           trailing={<Text style={[type.rowSub, { color: theme.textMuted }]}>{computer.access === 'operate' ? t('accessOperate') : t('accessView')}</Text>} />
+        {sshAvailable ? (
+          <ListRow key="ssh" icon={KeyRound} title={t('sshConnection')}
+            subtitle={sshSummary(computer.ssh, (key) => t(key)) ?? t('sshNotConfigured')} subtitleLines={2}
+            onPress={() => push({ name: 'ssh', computer: computer.key })} />
+        ) : null}
         {status === 'revoked' ? null : status === 'disconnected' ? (
           <ListRow key="reconnect" icon={Wifi} title={t('reconnect')} onPress={() => void connect(computer.key)} chevron={false} />
         ) : (

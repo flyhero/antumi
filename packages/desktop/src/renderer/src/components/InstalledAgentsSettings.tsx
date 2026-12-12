@@ -14,6 +14,9 @@ import { Segmented, Toggle } from './SettingsControls'
 import { agentReadinessText } from '../agent-readiness-text'
 import { useProviderProbes } from '../provider-probes'
 import { IntegrationHelp } from './IntegrationHelp'
+import { ClaudeRuntimeSettings } from './ClaudeRuntimeSettings'
+
+const agentRunSettings: Partial<Record<AgentKind, typeof ClaudeRuntimeSettings>> = { claude: ClaudeRuntimeSettings }
 
 // Turning one off takes it out of every choice of agent for new work; the last one on stays on.
 function setEnabled(kind: AgentKind, enabled: boolean): void {
@@ -221,6 +224,7 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
     const cli = s.agentCli[kind]
     return cli?.path === check.path ? cli.currentVersion : null
   })
+  const RunSettings = agentRunSettings[kind]
   const version = check.requiresStandaloneCli ? null : currentVersion ?? check.version ?? (check.status === 'unknown' ? t('InstalledAgentsSettings.versionUnknown') : null)
   return (
     <div className="settings-row agent-row" data-off={!enabled || undefined}>
@@ -258,6 +262,7 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
         <CliMaintenance kind={kind} check={check} />
       </div>
       <div className="settings-row-control">
+        {RunSettings && !check.requiresStandaloneCli && <RunSettings />}
         <Toggle
           labelId={labelId}
           checked={enabled}

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import { agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
@@ -18,6 +18,7 @@ import { AttachmentStore } from './attachment-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { STEER_TIMING } from './chat-host'
 import { antigravity } from './agents/antigravity/antigravity-adapter'
+import { codex } from './agents/codex/codex-adapter'
 
 describe('reusable agent roles and delegated work', () => {
   let root: string
@@ -390,6 +391,38 @@ describe('reusable agent roles and delegated work', () => {
     expect(profiles.targets(parentId).filter((target) => target.profileId === null)).toEqual([])
     await expect(profiles.dispatch(parentId, { agent: 'claude' }, 'Not allowed')).rejects.toMatchObject({ reason: 'agent-call-forbidden' })
   })
+  it('passes a single delegation’s speed to its Codex conversation and rejects other targets', async () => {
+    // The real catalog spawns Codex, which a CI runner does not have.
+    const probe = vi.spyOn(codex, 'catalog').mockResolvedValue({ models: [
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', description: null, efforts: [], isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }
+    ] })
+    onTestFinished(() => probe.mockRestore())
+    ready = [{ agent: 'codex', modelProvider: null }, { agent: 'claude', modelProvider: null }]
+    const developer = profiles.save({ name: 'Sol', agent: 'codex', model: 'gpt-6.2-sol', capability: 'develop' })
+    await expect(profiles.dispatch(parentId, reviewer.id, 'Review', undefined, 'shared', undefined, undefined, undefined, 'priority'))
+      .rejects.toMatchObject({ reason: 'invalid-params' })
+    await expect(profiles.dispatch(parentId, { agent: 'codex', modelProvider: 'custom' }, 'Review', undefined, 'shared', undefined, undefined, undefined, 'priority'))
+      .rejects.toMatchObject({ reason: 'invalid-params' })
+
+    await chats.send(parentId, 'Delegate')
+    const call = await profiles.dispatch(parentId, developer.id, 'Implement', 'fast-call', 'shared', undefined, undefined, undefined, 'priority')
+    expect(store.call(call.id).serviceTier).toBe('priority')
+    await expect(profiles.dispatch(parentId, developer.id, 'Implement', 'fast-call', 'shared', undefined, undefined, undefined, 'default'))
+      .rejects.toMatchObject({ reason: 'invalid-params' })
+
+    const child = `pipe-${daemon.spawns.length + 1}`
+    complete(chats.get(parentId).sessionId!, 'Delegated')
+    const sentMethod = (method: string) => daemon.written(child).find((frame) => typeof frame === 'object' && frame !== null && Reflect.get(frame, 'method') === method)
+    await waitFor(() => Boolean(sentMethod('initialize')))
+    daemon.emit(child, { id: 'antumi-init', result: {} })
+    await waitFor(() => Boolean(sentMethod('thread/start')))
+    expect(sentMethod('thread/start')).toMatchObject({ params: { model: 'gpt-6.2-sol', serviceTier: 'priority' } })
+    daemon.emit(child, { id: 'antumi-thread', result: { thread: { id: 'member-thread' }, model: 'gpt-6.2-sol', serviceTier: 'priority' } })
+    daemon.emit(child, { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }] } })
+    await waitFor(() => store.call(call.id).state === 'running')
+    await profiles.cancelForParent(parentId)
+  })
+
   it('calls an agent with no read-only mode to read by its instructions', async () => {
     ready = [{ agent: 'gemini', modelProvider: null }]
     expect(profiles.targets(parentId).at(-1)).toMatchObject({ profileId: null, name: 'Gemini CLI', readOnly: true })

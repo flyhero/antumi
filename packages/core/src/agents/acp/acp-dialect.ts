@@ -113,6 +113,9 @@ export interface AcpDialect {
   readonly ownMcpOnCommand?: boolean
   // The auth method Antumi starts the agent with; an agent naming others is signed in elsewhere.
   readonly authMethod?: string
+  // How to sign in, said when it answers auth_required, or exits with output `signedOut` matches
+  // (one that will not start at all while signed out).
+  readonly signIn?: { hint: string; signedOut?: RegExp }
   // A model's cost, window and reasoning levels where its agent puts them in the model's own _meta
   // (WorkBuddy's credits and effortOptions), rather than as standard fields: null/undefined where _meta says nothing.
   modelMeta?(meta: unknown): { costRate: string | null; contextWindow: number | null; efforts?: string[] }

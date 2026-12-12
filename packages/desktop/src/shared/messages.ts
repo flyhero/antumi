@@ -11266,6 +11266,13 @@ export const MESSAGES = {
     "zh": "回到任务看板 Esc",
     "en": "Back to task board Esc"
   },
+  "TaskBoard.view": {"zh": "任务视图", "en": "Task view"},
+  "TaskBoard.board": {"zh": "看板", "en": "Board"},
+  "TaskBoard.list": {"zh": "列表", "en": "List"},
+  "TaskBoard.table": {"zh": "表格", "en": "Table"},
+  "TaskBoard.swimlanes": {"zh": "泳道", "en": "Swimlanes"},
+  "TaskBoard.primaryProject": {"zh": "主项目", "en": "Main project"},
+  "TaskBoard.action": {"zh": "操作", "en": "Action"},
   "TaskBoard.byRecentActivity": {
     "zh": "按最近活动",
     "en": "By recent activity"

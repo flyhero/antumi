@@ -11217,6 +11217,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .task-board { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); container-type: inline-size; }
 .task-board-header { display: flex; align-items: center; gap: 8px; padding: 16px 20px 12px; flex-wrap: wrap; }
 .task-board-header h2 { margin: 0 8px 0 0; font-size: 18px; }
+.task-board-header .segmented button { height: 24px; padding: 0 8px; font-size: 12px; }
 /* With the sidebar away the header shares the window's corner with the app's name and switch. */
 .task-board-search { flex: 0 1 220px; min-width: 120px; width: auto; height: 28px; padding: 0 10px; font-size: 12px; }
 .task-board-spacer { flex: 1; }
@@ -11244,8 +11245,8 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .task-board-column[data-status='review'] { --column-tint: color-mix(in srgb, var(--status-review) 8%, transparent); }
 .task-board-column[data-status='done'] { --column-tint: color-mix(in srgb, var(--status-done) 6%, transparent); }
 .task-board-column[data-status='abandoned'] { --column-tint: color-mix(in srgb, var(--status-abandoned) 8%, transparent); }
-.task-board-column[data-drop-allowed] { outline: 2px dashed var(--border-2); outline-offset: -4px; }
-.task-board-column[data-drop-target] { outline-color: var(--focus); }
+.task-board [data-drop-allowed] { outline: 2px dashed var(--border-2); outline-offset: -4px; }
+.task-board [data-drop-target] { outline-color: var(--focus); }
 .task-board-column-title { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin: 0 -20px; height: 40px; padding: 0 12px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: linear-gradient(var(--column-tint), var(--column-tint)), var(--surface); font-size: 12px; font-weight: 600; }
 .task-board-column-title .count { font-weight: 400; color: var(--text-3); }
 .task-board-column-empty { display: grid; place-items: center; height: 64px; margin: 0; border: 1px dashed var(--border-2); border-radius: var(--radius-lg); font-size: 12px; color: var(--text-3); }
@@ -11286,7 +11287,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .task-card-agent { display: grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; }
 .task-card-agent svg { width: 14px; height: 14px; }
 .task-card-agent > .agent-avatar { width: 16px; height: 16px; }
-.task-card-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-card-project, .task-card-assignee { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-card-time { margin-left: auto; flex-shrink: 0; color: var(--text-3); }
 .task-card-action { display: flex; }
 .task-card-action .button { height: 26px; padding: 0 10px; font-size: 12px; }
@@ -11296,6 +11297,49 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .task-card-activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-card-activity[data-state='awaiting'] { color: var(--warning); }
 .task-card-activity[data-state='awaiting'] .task-card-activity-dot { background: var(--warning); }
+
+/* Rows scroll together. Only the original board measures columns for dependency lines. */
+.task-board-rows { flex: 1; min-height: 0; overflow: auto; margin: 4px 20px 0; padding-bottom: 32px; }
+.task-board-rows > :is(.task-quick-add-row, .task-quick-add, .task-board-more) { width: 100%; position: sticky; left: 0; }
+.task-board-rows > * + * { margin-top: 8px; }
+.task-board-list { padding: 0; margin-bottom: 0; list-style: none; }
+.task-board-list .task-card, .task-board-table .task-card { border: 0; border-radius: 0; box-shadow: none; }
+.task-board-list .task-card { display: grid; grid-template-columns: 16px minmax(0, 1fr) 22% 136px; align-items: center; gap: 12px; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+.task-card-summary { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.task-card-summary > * { max-width: 100%; }
+.task-board-list .task-card-action, .task-board-table .task-card-action { justify-content: flex-end; }
+@container (max-width: 740px) {
+  .task-board-header :is(h2, .segmented, .task-board-new) { order: -1; }
+  .task-board-new { margin-left: auto; }
+  .task-board-search { flex-basis: 100%; }
+  .task-board-list .task-card { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px 8px; }
+  .task-board-list .task-card-meta { grid-column: 2; }
+  .task-board-list .task-card-action { grid-area: 1 / 3 / 3; }
+}
+
+.task-board-rows table { table-layout: fixed; width: 100%; }
+.task-board-rows th { text-align: left; font-size: 12px; font-weight: 500; background: var(--surface-sticky); }
+.task-board-rows thead th { position: sticky; top: 0; z-index: 2; color: var(--text-muted); }
+.task-board-rows thead th:first-child { left: 0; z-index: 3; }
+.task-board-rows tbody :is(th, td):first-child { position: sticky; left: 0; z-index: 1; }
+.task-board-table td:first-child { background: inherit; }
+.task-board-table { min-width: 880px; border-spacing: 0; }
+.task-board-table .task-card { display: table-row; }
+.task-board-table :is(th, td) { padding: 10px 8px; border-bottom: 1px solid var(--border); }
+.task-board-table th:nth-child(2) { width: 144px; }
+.task-board-table th:nth-child(3), .task-board-table th:nth-child(4) { width: 16%; }
+.task-board-table th:nth-child(5) { width: 116px; }
+.task-board-table th:last-child { width: 148px; text-align: right; }
+.task-board-table td:not(:first-child) { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.task-board-lanes { border-spacing: 8px; }
+.task-board-lanes :is(th, td) { padding: 0; vertical-align: top; }
+.task-board-lanes th:first-child { width: 144px; padding: 12px 8px; overflow-wrap: anywhere; }
+.task-board-lanes .project-icon { margin-right: 8px; vertical-align: middle; }
+.task-board-lanes :is(th, td)[data-status] { --column-tint: color-mix(in srgb, var(--status-color) 7%, transparent); }
+.task-board-lanes .task-board-column-title { margin: 0; color: var(--text); border-radius: var(--radius); }
+.task-board-lanes td { padding: 8px; background: var(--column-tint); border-radius: var(--radius-lg); }
+.task-board-lanes .task-card + .task-card { margin-top: 8px; }
 
 /* A task's header begins with the way back to the board. */
 .board-crumb { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }

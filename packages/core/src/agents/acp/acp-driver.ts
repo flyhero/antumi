@@ -430,6 +430,8 @@ export class AcpDriver implements ChatDriver {
     return this.catalogOnly && (this.dialect.models ? this.modelsRead : this.ready() && this.probeModels.length === 0)
   }
   failure(): string | null { return this.startError ?? (this.exited && !this.session ? `${this.name} 进程已退出` : null) }
+  explainFailure(stderr: string): string | null { return this.dialect.signIn?.signedOut?.test(stderr) ? this.signedOut() : null }
+  private signedOut(): string { return `${this.name} 未登录，请先${this.dialect.signIn?.hint ?? '在终端里登录'}后重试` }
   sessionLost(): boolean { return this.lost }
   activeTurnRef(): string | null { return this.turn?.ref ?? null }
 
@@ -1023,7 +1025,8 @@ export class AcpDriver implements ChatDriver {
             return
           }
           const detail = errorDetail(frame.error.data)
-          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', detail && this.dialect.promptError ? this.dialect.promptError(detail) : frame.error.message, at, this.turnMetering(null))
+          const said = this.dialect.promptError ? this.dialect.promptError(detail, frame.error) : detail && detail !== frame.error.message ? `${frame.error.message}：${detail}` : frame.error.message
+          this.finish(this.stopping || this.turn.interrupted ? 'interrupted' : 'failed', said, at, this.turnMetering(null))
         }
       }
       else if (!this.setup || String(frame.id).startsWith(this.id('initial-')) || OPENING.has(request.method)) {
@@ -1038,7 +1041,7 @@ export class AcpDriver implements ChatDriver {
         }
         this.lost = RESTORING.has(request.method) && (/not found|not resumable|unknown sessionid/i.test(errorText) || Boolean(this.dialect.isSessionLostError?.(errorText)))
         // ACP's auth_required on opening a session: signed out, which a retry alone will not change.
-        this.startError = !this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method) ? `${this.name} 未登录，请先在终端里登录后重试` : `${request.method}: ${errorText}`
+        this.startError = !this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method) ? this.signedOut() :`${request.method}: ${errorText}`
       }
       else this.items.notice('error', frame.error.message, at)
       return
@@ -1384,7 +1387,13 @@ export class AcpDriver implements ChatDriver {
     if (update.sessionUpdate === 'available_commands_update') {
       // The extension's mode command is Antumi's to send: picked by hand, the mode would change behind the chat's back.
       const own = (name: string) => CHAT_PERMISSION_MODES.some((mode) => { const value = this.dialect.modes[mode]; return value !== undefined && Boolean(this.dialect.modeCommand?.(value).startsWith(`/${name} `)) })
-      this.state.set({ commands: (update.availableCommands ?? []).filter((command) => !own(command.name)).map((command) => ({ name: command.name, description: command.description, argumentHint: command.input?.hint ?? null, kind: command.kind === 'skill' ? 'skill' : 'command' })) }); return
+      const commands = (update.availableCommands ?? []).filter(command => !own(command.name)).map(command => {
+        const entry = { name: command.name, description: command.description, argumentHint: command.input?.hint ?? null }
+        if (entry.argumentHint === this.dialect.inlineSkillHint) return { ...entry, kind: 'skill' as const, inline: true }
+        return { ...entry, kind: command.kind === 'skill' ? 'skill' as const : 'command' as const }
+      })
+      this.state.set({ commands })
+      return
     }
     // Compactions past are replayed too, before the session is set up.
     if (update.sessionUpdate === 'session_info_update') {
@@ -1803,7 +1812,7 @@ export class AcpDriver implements ChatDriver {
     this.items.put({ id, kind: 'turn', state, error, durationMs: at - turn.began, ...used }, at)
     if (requests) this.turnRequests.push({ turn: id, requests })
     const limit = state === 'failed' && error ? this.dialect.usageLimit?.(error) ?? null : null
-    if (limit) this.items.usageLimit(`turn:${turn.ref}`, { message: error, resetsAt: limit.resetsAt }, at)
+    if (limit) this.items.usageLimit(`turn:${turn.ref}`, { ...limit, message: error }, at)
     if (turn.text) this.messages.push({ role: 'assistant', text: turn.text, eventKey: `chat:${turn.ref}:assistant`, complete: state === 'completed' })
     if (state === 'completed' && turn.plan && turn.text.trim()) this.offerPlan(turn.ref, turn.text.trim(), at)
     this.queue.turnEnded(state)

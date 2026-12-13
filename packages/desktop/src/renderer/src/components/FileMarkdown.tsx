@@ -1,5 +1,6 @@
-import { t, useLocale } from '../i18n'
-import { createContext, useContext, useRef, type RefObject } from 'react'
+import { t, tr, useLocale } from '../i18n'
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import Markdown, { type Components } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeRaw from 'rehype-raw'
@@ -8,13 +9,15 @@ import type { ResolvedFile } from '@antumi/protocol'
 import { rehypeMath, remarkFileGenerics, remarkMathSyntax, remarkPlugins } from '../markdown-syntax'
 import { codeBlockOf } from '../markdown-code-block'
 import { findMarkdownAnchor, rehypeHeadingAnchors } from '../markdown-anchors'
+import { extractFrontmatter, type FrontmatterEntry } from '../markdown-frontmatter'
 import { showChatFile } from '../file-actions'
 import type { FileScope } from '../file-tabs'
 import type { MarkdownThemePack } from '../markdown-theme-packs'
 import { ChatDiagram } from './ChatDiagram'
 import { CopyButton } from './CopyButton'
+import { ImageViewer } from './ImageViewer'
 import { MarkdownSurface } from './MarkdownSurface'
-import type { ReadingPreferences } from '../reading-style'
+import { readingStyle, useReadingStyle, type ReadingPreferences } from '../reading-style'
 import { isAbsolutePath, isSafePreviewImagePath, linkTarget, previewUrl, urlPath, type FileReference } from '../file-links'
 
 // Relative links and images belong to this document, including on Windows.
@@ -80,6 +83,72 @@ type FileMarkdownScope = {
 }
 
 const FileMarkdownContext = createContext<FileMarkdownScope | null>(null)
+// A zoom <button> may not go inside <a>, <summary> or <picture>; images there stay plain.
+const InsideRestrictedImageParent = createContext(false)
+
+function restricted(children: ReactNode): ReactNode {
+  return <InsideRestrictedImageParent.Provider value={true}>{children}</InsideRestrictedImageParent.Provider>
+}
+
+function FileMarkdownImage({ path, src, alt, width, height }: {
+  path: string
+  src: string
+  alt?: string
+  width?: string | number
+  height?: string | number
+}) {
+  const [openSrc, setOpenSrc] = useState<string | null>(null)
+  const [missingSrc, setMissingSrc] = useState<string | null>(null)
+  if (missingSrc === src) {
+    return <span className="muted chat-image-missing" title={path}>{tr('ChatMarkdown.imageIsNoLongerAvailable', { value1: path.split(/[\\/]/).at(-1) || path })}</span>
+  }
+  const name = alt?.trim()
+  return (
+    <>
+      <button
+        type="button"
+        className="file-markdown-image"
+        title={t('FileImage.clickToViewFullImage')}
+        aria-label={name ? t('FileImage.viewFullImage', { name }) : t('FileImage.clickToViewFullImage')}
+        onClick={() => {
+          // A click on a button keeps an earlier text selection, which would reopen the selection comment behind the viewer.
+          window.getSelection()?.removeAllRanges()
+          setOpenSrc(src)
+        }}
+      >
+        <img src={src} alt={alt ?? ''} width={width} height={height} loading="lazy" draggable={false} onError={() => { setMissingSrc(src); setOpenSrc(null) }} />
+      </button>
+      {openSrc === src && createPortal(
+        <ImageViewer images={[{ id: src, name: path, width: 0, height: 0, src }]} index={0} onIndex={() => {}} onClose={() => setOpenSrc(null)} />,
+        document.body
+      )}
+    </>
+  )
+}
+
+function FileFrontmatter({ entries, reading }: { entries: readonly FrontmatterEntry[]; reading?: ReadingPreferences }) {
+  const savedReading = useReadingStyle()
+  return (
+    <details className="file-frontmatter" style={reading ? readingStyle(reading) : savedReading}>
+      <summary className="file-frontmatter-summary">
+        <span className="file-frontmatter-label">{t('FileMarkdown.frontmatter')}</span>
+        <span className="file-frontmatter-keys">{entries.map((entry) => entry.key).join(', ')}</span>
+      </summary>
+      <dl className="file-frontmatter-list">
+        {entries.map((entry) => (
+          <div key={entry.key} className="file-frontmatter-row">
+            <dt title={entry.key}>{entry.key}</dt>
+            <dd>
+              {entry.value.kind === 'list'
+                ? <span className="file-frontmatter-tags">{entry.value.items.map((item, index) => <span key={`${index}:${item}`} className="file-frontmatter-tag">{item}</span>)}</span>
+                : entry.value.text}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  )
+}
 
 function scrollToAnchor(surface: HTMLDivElement | null, fragment: string): void {
   if (!surface) return
@@ -130,7 +199,7 @@ const components: Components = {
     const rawHref = href || fileHref
     const reference = context && rawHref ? markdownFileReference(rawHref, context.file.path) : null
     if (context && reference) {
-      return <button type="button" id={anchorId} className="chat-link" title={reference.path} onClick={() => void showChatFile(context.scope, reference)}>{children}</button>
+      return <button type="button" id={anchorId} className="chat-link" title={reference.path} onClick={() => void showChatFile(context.scope, reference)}>{restricted(children)}</button>
     }
     if (href?.startsWith('#')) {
       return <a
@@ -143,22 +212,28 @@ const components: Components = {
         data-footnote-ref={footnoteRef}
         data-footnote-backref={footnoteBackref}
         onClick={(event) => { event.preventDefault(); scrollToAnchor(context?.surface.current ?? null, href.slice(1)) }}
-      >{children}</a>
+      >{restricted(children)}</a>
     }
     if (!href) {
-      return <a id={anchorId} title={title}>{children}</a>
+      return <a id={anchorId} title={title}>{restricted(children)}</a>
     }
-    return <a href={href} id={anchorId} title={title} target="_blank" rel="noreferrer">{children}</a>
+    return <a href={href} id={anchorId} title={title} target="_blank" rel="noreferrer">{restricted(children)}</a>
   },
+  summary: ({ node: _node, children, ...props }) => <summary {...props}>{restricted(children)}</summary>,
+  picture: ({ node: _node, children, ...props }) => <picture {...props}>{restricted(children)}</picture>,
   img: ({ node, src, alt, width, height }) => {
     const context = useContext(FileMarkdownContext)
+    const inside = useContext(InsideRestrictedImageParent)
     const fileSrc = typeof node?.properties.dataFileSrc === 'string' ? node.properties.dataFileSrc : undefined
     const rawSrc = (typeof src === 'string' && src) || fileSrc
     const reference = context && rawSrc ? markdownFileReference(rawSrc, context.file.path) : null
     if (reference && isSafePreviewImagePath(reference.path)) {
-      return <img src={previewUrl(reference.path)} alt={alt ?? ''} width={width} height={height} loading="lazy" />
+      const url = previewUrl(reference.path)
+      return inside
+        ? <img src={url} alt={alt ?? ''} width={width} height={height} loading="lazy" draggable={false} />
+        : <FileMarkdownImage path={reference.path} src={url} alt={alt} width={width} height={height} />
     }
-    if (typeof src === 'string' && linkTarget(src)?.kind === 'web') {
+    if (!inside && typeof src === 'string' && linkTarget(src)?.kind === 'web') {
       return <a href={src} target="_blank" rel="noreferrer">{alt || t('FileMarkdown.image')}</a>
     }
     return <span>{alt || t('FileMarkdown.image')}</span>
@@ -168,9 +243,13 @@ const components: Components = {
 export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemePack[]; reading?: ReadingPreferences }) {
   useLocale((state) => state.locale)
   const surface = useRef<HTMLDivElement>(null)
-  return <MarkdownSurface ref={surface} className="file-markdown" theme={theme} packs={packs} reading={reading}>
-    <FileMarkdownContext.Provider value={{ file, scope, surface }}>
-      <Markdown remarkPlugins={fileRemarkPlugins} remarkRehypeOptions={fileRemarkRehypeOptions} rehypePlugins={fileRehypePlugins} components={components}>{text}</Markdown>
-    </FileMarkdownContext.Provider>
-  </MarkdownSurface>
+  const { entries: frontmatter, body } = useMemo(() => extractFrontmatter(text), [text])
+  return <>
+    {frontmatter.length > 0 && <FileFrontmatter entries={frontmatter} reading={reading} />}
+    <MarkdownSurface ref={surface} className="file-markdown" theme={theme} packs={packs} reading={reading}>
+      <FileMarkdownContext.Provider value={{ file, scope, surface }}>
+        <Markdown remarkPlugins={fileRemarkPlugins} remarkRehypeOptions={fileRemarkRehypeOptions} rehypePlugins={fileRehypePlugins} components={components}>{body}</Markdown>
+      </FileMarkdownContext.Provider>
+    </MarkdownSurface>
+  </>
 }

@@ -56,6 +56,12 @@ beforeEach(() => {
 })
 
 describe('delegation surfaces', () => {
+  it('shows the selected speed on a delegation card separately from its model', () => {
+    const profile = { ...call.profile, model: 'gpt-6.2-sol' }
+    expect(renderCard({ profile, serviceTier: 'priority' })).toContain('gpt-6.2-sol · Fast')
+    expect(renderCard({ profile, serviceTier: 'default' })).toContain('gpt-6.2-sol · Standard')
+    expect(renderCard({ profile })).not.toContain('Standard')
+  })
   it('animates active work, while queued, awaiting, failed and finished cards remain still', () => {
     for (const state of ['starting', 'running'] as const) expect(renderCard({ state })).toContain('data-active="true"')
     for (const state of ['queued', 'awaiting', 'failed', 'completed', 'cancelled'] as const) expect(renderCard({ state })).not.toContain('data-active=')

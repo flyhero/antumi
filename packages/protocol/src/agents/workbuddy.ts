@@ -30,6 +30,7 @@ export const workbuddy: AgentDescriptor = {
   label: 'WorkBuddy',
   // The balance and, on the China site, the day's check-in, with a token the user gives an account (never one read from the app).
   accountCredits: { checkinEditions: ['china'] },
+  accountBrowserSignIn: { editions: ['china', 'international'] },
   accountMedia: ['image', 'video'],
   accountPlugins: true,
   cli: 'codebuddy',

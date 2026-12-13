@@ -26,7 +26,8 @@ export const trae: AgentAdapter = {
   } },
   createDriver: (stageId, options) => new AcpDriver(traeDialect, stageId, options),
   // Extra projects go in session/new as additionalDirectories, which its ACP takes.
-  command: (launch) => ({ command: 'traecli', args: traeAcpArgs(launch) }),
+  // An account's own TRAE_HOME, or it would run signed in as the user's own folder whatever the stage says.
+  command: (launch) => ({ command: 'traecli', args: traeAcpArgs(launch), ...(launch.account ? { env: launch.account.env } : {}) }),
   permissionModes: Object.keys(traeDialect.modes),
   fallbackMode: 'acceptEdits',
   // It offers session/fork over ACP, untried; a handoff gives the new session its own tools.

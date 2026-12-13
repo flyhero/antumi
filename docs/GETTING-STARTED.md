@@ -197,6 +197,12 @@ Antigravity 在浏览器中授权 Google 账号，终端显示进度。可分别
 
 遇到相关场景时，可以在这里查阅。
 
+### 在正文里选技能
+
+在 TRAE 或 Codex 会话里，文字后留一个空格，再输入 `/` 或 `$` 就能选技能。比如输入「帮我使用 /sim 请检查」，在菜单里选中 `$simplify` 后，发出的是「帮我使用 $simplify 请检查」。
+
+![在 Codex 会话正文里选择技能](assets/guide/inline-skill.png)
+
 ### 无缝移交
 
 ![输入框左下角的 Agent 菜单](assets/guide/handoff.png)

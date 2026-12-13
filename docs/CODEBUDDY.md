@@ -6,15 +6,25 @@ Antumi 通过官方 `codebuddy --acp` 接入腾讯的 CodeBuddy Code CLI，复�
 
 - 安装官方 npm 包 `@tencent-ai/codebuddy-code`（需要 Node.js 18 以上），可从 设置 → 外部智能体 安装。按 2.185.0 验证；启动时只确认 PATH 上有 `codebuddy`，不限制版本。
 - 在终端运行 `codebuddy`，在登录方式里选 **Chinese Site**（中国站，copilot.tencent.com，微信登录）或 **International Site**（国际站，codebuddy.ai，Google / GitHub 登录）。用的是国内版还是国际版，由这次登录决定，Antumi 不另外设置。企业域名和 iOA 登录也照常可用。
-- 用 API Key 的话，在 设置 → 账号 里添加 Key 账号（见下），不必再设环境变量。
-- Antumi 不代办登录、不读取或修改它的登录凭据。未登录时，新建会话会提示先在终端登录。
+- 用 API Key 或浏览器登录添加更多账号，在 设置 → 账号 里操作（见下），不必再设环境变量。
+- Antumi 不代办本机账号的登录、不读取或修改它的登录凭据。未登录时，新建会话会提示先在终端登录。
 
-## 多账号：本机登录 + API Key
+## 多账号：本机登录 + 浏览器登录 + API Key
 
 CodeBuddy 把登录信息存在系统固定位置（macOS 是 `~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/`），国内版和国际版共用同一份，`CODEBUDDY_CONFIG_DIR` 也改不了它：同一台电脑同一时间只有一个登录账号。所以在 设置 → 账号 里：
 
 - **本机账号**是你在终端登录的那个（中国站或国际站）。点「登录」会在一个空目录里打开 `codebuddy`，选站点登录后退出即可。
-- **其他账号**用 API Key 添加：填名称、选版本（国际版 / 国内版 / iOA）、填 Key。Key 存在 Antumi 的凭据文件里，不写进账号列表，也不会再显示；每个 Key 账号有自己的配置目录，带 `CODEBUDDY_API_KEY` 和 `CODEBUDDY_INTERNET_ENVIRONMENT` 启动，会话历史、技能、MCP 配置和自定义模型与本机目录共享。
+- **其他账号**在浏览器里登录添加（见下一节），或用 API Key 添加：点「用 API Key 添加」，填名称、选版本（国际版 / 国内版 / iOA）、填 Key。Key 存在 Antumi 的凭据文件里，不写进账号列表，也不会再显示；每个 Key 账号有自己的配置目录，带 `CODEBUDDY_API_KEY` 和 `CODEBUDDY_INTERNET_ENVIRONMENT` 启动，会话历史、技能、MCP 配置和自定义模型与本机目录共享。
+
+### 在浏览器里登录
+
+国际版和国内版的账号可以像 WorkBuddy 账号一样在浏览器里登录：点「添加 CodeBuddy 账号」，填名称、选版本，点「在浏览器里登录」，在打开的登录页完成登录，Antumi 等它结束（最多 5 分钟）。iOA 走公司自己的登录，只能用 API Key。
+
+- 走的是 CLI 自己在终端里登录的那套流程（`packages/core/src/agents/browser-sign-in.ts`，与 WorkBuddy 共用）：向站点（国际版 `www.codebuddy.ai`，国内版 `copilot.tencent.com`）以 `platform=CLI` 要一个 state，打开它给的登录页，再按 state 取令牌和账号；Antumi 以 CLI 的身份发请求，不冒充任何桌面应用。
+- 令牌存在 Antumi 的凭据文件里，和 Key 一样不写进账号列表。账号启动时带 `CODEBUDDY_AUTH_TOKEN`（`CODEBUDDY_API_KEY` 置空并设 `CODEBUDDY_API_KEY_DISABLED=1`）、`CODEBUDDY_INTERNET_ENVIRONMENT`，以及 `CODEBUDDY_CUSTOM_HEADERS` 里的账号 ID（否则 CLI 把用户记成 `anonymous`）；刷新令牌不交给 CLI。
+- 令牌快到期时在启动前续期，后台每 30 分钟也检查一次；服务说登录已失效时，账号显示「登录已失效」，重新在浏览器里登录即可。同一账号同时有 Key 时仍用 Key 运行。
+- 本机账号不变，仍是终端里的那次登录。
+- 这条路径按 CLI 2.191.0 的代码写成，只对本地模拟服务测过，还没有在真实账号上验证。
 
 每个会话可以在输入框下方选账号：新建时选，或在会话中途换（空闲时立即用新账号接上同一个会话，正在回复时等这一轮结束）。选定了账号的会话一直用它，不跟状态栏切换，额度用完时也不自动换号。不选就跟随状态栏的当前账号。两个版本的模型不同，切换后原来的模型没有时用新版本的默认模型；新建页里列出的是当前账号的模型。
 

@@ -18,8 +18,8 @@ const catalog: ChatCatalog = { models: [
   { id: 'none', label: 'Antigravity None', description: null, efforts: [], isDefault: false }
 ] }
 
-function picker(choice: ModelChoice, onChange: (next: ModelChoice) => void) {
-  const element = AgentModelPicker({ catalog, choice, onChange })
+function picker(choice: ModelChoice, onChange: (next: ModelChoice) => void, options?: Pick<ComponentProps<typeof AgentModelPicker>, 'catalog' | 'defaultSelection'>) {
+  const element = AgentModelPicker({ catalog, choice, onChange, ...options })
   if (!isValidElement<ComponentProps<typeof ChatModelPicker>>(element) || element.type !== ChatModelPicker) throw new Error('expected a model picker')
   return element
 }
@@ -105,5 +105,53 @@ describe('Antigravity model choices', () => {
     expect(failedHtml).toContain('aria-label="没能刷新模型列表，点击重试"')
     expect(failedHtml).toContain('data-tone="warning"')
     expect(renderToStaticMarkup(AgentModelPicker({ catalog, choice: { model: 'flash' }, onChange: () => {}, onRefresh, refreshFailed: true, refreshing: true }))).not.toContain('data-tone="warning"')
+  })
+
+  it('offers the default back: nothing picked leaves the default checked and naming what runs', () => {
+    const element = picker({}, () => {})
+    expect(element.props.model).toBeNull()
+    expect(element.props.resolvedModel).toBe('flash')
+    expect(element.props.defaultChoice).toMatchObject({ description: catalog.models.find((each) => each.isDefault)?.label })
+    expect(renderToStaticMarkup(element)).toContain('Antigravity Flash')
+  })
+
+  it('clears the picked model and effort when the default is chosen', () => {
+    const changed = vi.fn<(next: ModelChoice) => void>()
+    const element = picker({ model: 'neon', effort: 'high' }, changed)
+    expect(element.props.model).toBe('neon')
+    expect(element.props.resolvedModel).toBe('neon')
+    element.props.onDefault?.()
+    expect(changed).toHaveBeenCalledWith({})
+  })
+
+  it('shows the saved agent model and effort as the task default', () => {
+    const changed = vi.fn<(next: ModelChoice) => void>()
+    const options = { catalog, defaultSelection: { model: 'neon', effort: 'xhigh' } }
+    expect(picker({}, changed, options).props).toMatchObject({
+      model: null, resolvedModel: 'neon', effort: 'xhigh',
+      defaultChoice: { description: 'Antigravity Neon' }
+    })
+    const overriding = picker({ model: 'flash' }, changed, options)
+    expect(overriding.props).toMatchObject({
+      model: 'flash', resolvedModel: 'flash', effort: null,
+      defaultChoice: { description: 'Antigravity Neon' }
+    })
+    overriding.props.onDefault?.()
+    expect(changed).toHaveBeenCalledWith({})
+  })
+
+  it.each([undefined, null, { models: [] }])('can clear a saved choice without a model list (%j)', (catalog) => {
+    const changed = vi.fn<(next: ModelChoice) => void>()
+    const saved = picker({ model: 'neon', effort: 'xhigh' }, changed, { catalog })
+    expect(saved.props).toMatchObject({ disabled: false, model: 'neon', resolvedModel: 'neon', effort: 'xhigh' })
+    saved.props.onDefault?.()
+    picker({ effort: 'xhigh' }, changed, { catalog }).props.onDefault?.()
+    expect(changed.mock.calls).toEqual([[{}], [{}]])
+  })
+
+  it('names an inherited model even when no catalog is available', () => {
+    const inherited = picker({}, () => {}, { catalog: null, defaultSelection: { model: 'neon', effort: 'xhigh' } })
+    expect(inherited.props).toMatchObject({ disabled: true, model: null, resolvedModel: 'neon', effort: 'xhigh' })
+    expect(renderToStaticMarkup(inherited)).toContain('neon')
   })
 })

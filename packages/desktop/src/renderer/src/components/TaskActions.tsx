@@ -340,9 +340,10 @@ function StartButton({ task, dependencies, labelled }: { task: Task; dependencie
     )
   }
   const plan = startKind(dependencies) === 'plan'
+  const retry = !plan && task.squadId && task.plan?.approved
   return (
     <LaunchButton
-      label={plan ? t('SquadLaunchDialog.startPlanning') : t('TaskActions.startExecution')}
+      label={retry ? t('TaskActions.retryTeamStart') : plan ? t('SquadLaunchDialog.startPlanning') : t('TaskActions.startExecution')}
       className={labelled ? 'primary' : 'run-button'}
       Icon={plan ? ChatIcon : PlayIcon}
       reason={starting ? t('SettingsPage.starting') : blocker && blockerText(blocker, unfinished(dependencies))}

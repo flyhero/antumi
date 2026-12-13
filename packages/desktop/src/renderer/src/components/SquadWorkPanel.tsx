@@ -138,6 +138,9 @@ function RunSection({ run, current, now, onConversation }: { run: SquadRun; curr
         {live && switchable && <RunMode run={run} />}
         {live && <button type="button" className="button ghost" onClick={() => void perform((rpc) => rpc.call('squads.control', { id: run.id, action: run.state === 'paused' ? 'resume' : 'stop' }))}>{run.state === 'paused' ? t('SquadWorkPanel.resumeSquad') : t('SquadWorkPanel.stopSquad')}</button>}
       </header>
+      {current && run.state === 'paused' && run.delivery?.wakeRetry?.retryAt === null && (
+        <p className="squad-run-note muted">{t('SquadWorkPanel.wakeTimeout')}</p>
+      )}
       {offMode.map(({ member, mode }) => <p key={member.id} className="squad-run-note muted">{t('SquadWorkPanel.memberKeepsMode', { value1: member.name, value2: squadModeLabel(mode) })}</p>)}
       {current && (
         <ul className="squad-members" aria-label={t('DiscussionDraft.members')}>

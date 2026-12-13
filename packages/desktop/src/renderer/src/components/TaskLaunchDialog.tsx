@@ -166,7 +166,9 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
           )}
           {supported && <>
             <div className="task-launch-field"><span>{t('AgentModelPicker.model')}</span>
-              <AgentModelPicker catalog={catalog} choice={choice} size="field" onChange={choose} />
+              <AgentModelPicker catalog={catalog} choice={picked}
+                defaultSelection={profile ? { model: profile.model ?? undefined, effort: profile.effort ?? undefined } : undefined}
+                size="field" onChange={choose} />
             </div>
             <div className="task-launch-field"><span>{t('TaskLaunchDialog.mode')}</span>
               <ChatPicker

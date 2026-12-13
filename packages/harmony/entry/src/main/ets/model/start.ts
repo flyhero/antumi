@@ -3,6 +3,7 @@ import type { JsonValue } from '../link/json'
 import type { ChatModel } from './chat'
 import type { ModelProvider } from './usage'
 import { providerServes } from './usage'
+import { serviceTiersOf } from './service-tier'
 import { agentModeName } from './agents'
 import { modeDescription, modeName } from './chat-text'
 import { agentName } from './conversation'
@@ -114,6 +115,7 @@ export function parseCatalog(value: JsonValue | undefined): StartModel[] | null 
       label: textOf(model['label'], id),
       description: textOrNull(model['description']),
       efforts: textsOf(model['efforts']),
+      serviceTiers: serviceTiersOf(model['serviceTiers']),
       isDefault: flagOf(model['isDefault']),
       autoMode: flagOf(model['autoMode'])
     })

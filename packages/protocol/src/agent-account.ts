@@ -31,12 +31,13 @@ export const AgentAccount = z.object({
   // For an agent that reads the credits of an account with a token the user gave it (WorkBuddy's): whether it holds one,
   // and whether it claims the day's check-in by itself. Never the token. Older cores leave both out.
   credits: z.boolean().optional(),
-  // Where the token came from: a sign-in in the browser (renewed by Antumi), or one the user gave.
+  // Where the token came from: a sign-in in the browser (renewed by Antumi), or one the user gave. Also set, alone, on an account of
+  // an agent that signs in in the browser without reading credits (its descriptor's accountBrowserSignIn).
   creditsFrom: z.enum(['browser', 'token']).optional(),
   // When the token it reads credits with was last changed (its credential's update time): a page drops a reading of the token it
   // replaced. Not the token, and older cores leave it out.
   creditsUpdatedAt: z.number().optional(),
-  // Of a browser sign-in: 'ended' when WorkBuddy says it is gone (sign in again), else why its last renewal failed. Absent when well.
+  // Of a browser sign-in: 'ended' when the service says it is gone (sign in again), else why its last renewal failed. Absent when well.
   loginNote: z.string().max(300).optional(),
   checkin: z.boolean().optional()
 })

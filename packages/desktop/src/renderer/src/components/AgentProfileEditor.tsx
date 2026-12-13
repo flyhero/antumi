@@ -105,6 +105,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const groups = useCore((state) => state.agentGroups)
   const groupName = groups.find((group) => group.id === (profile ? profile.groupId : groupId))?.name ?? null
   const repos = useCore((state) => state.skillRepos)
+  // Only once the library has loaded: before, every picked skill would read as gone.
+  const skillsMissing = repos.length > 0 && !!fields.skills?.some((ref) => !repos.some((repo) => repo.id === ref.repo && repo.skills.some((skill) => skill.name === ref.skill && skill.problem === null)))
   const servers = useCore((state) => state.mcpServers)
   const provider = useCore((state) => state.modelProviders.find((item) => item.id === fields.modelProvider) ?? null)
   const hasProviders = agentDescriptor(fields.agent).capabilities.modelProviders.length > 0
@@ -429,10 +431,15 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           </details>
         )}
         {!lockedDown && <>
-        <details className="profile-editor-resource"><summary>{t('AgentProfiles.skills')}<span>{fields.skills == null ? t('ProfileEditor.inherited') : fields.skills.length}</span></summary><div className="profile-editor-resource-body">
-          <label className="agent-profile-check"><input type="checkbox" checked={fields.skills == null} onChange={(event) => setFields({ ...fields, skills: event.target.checked ? null : [] })} />{t('AgentProfiles.inherit')}</label>
-          {fields.skills != null && <GroupedChecklist groups={skillGroups(repos)} selected={fields.skills.map(skillId)} searchLabel={t('AgentProfiles.searchSkills')} onChange={(ids) => setFields({ ...fields, skills: skillRefs(ids, repos, fields.skills ?? []) })} />}
-        </div></details>
+        {/* A selection kept for an agent that cannot take skills would read as working: it is kept, not shown. */}
+        {agentDescriptor(fields.agent).capabilities.skills
+          ? <details className="profile-editor-resource" open={skillsMissing || undefined}><summary>{t('AgentProfiles.skills')}<span>{fields.skills == null ? t('ProfileEditor.inherited') : fields.skills.length}</span></summary><div className="profile-editor-resource-body">
+            <label className="agent-profile-check"><input type="checkbox" checked={fields.skills == null} onChange={(event) => setFields({ ...fields, skills: event.target.checked ? null : [] })} />{t('AgentProfiles.inherit')}</label>
+            {fields.skills != null && <GroupedChecklist groups={skillGroups(repos)} selected={fields.skills.map(skillId)} searchLabel={t('AgentProfiles.searchSkills')} onChange={(ids) => setFields({ ...fields, skills: skillRefs(ids, repos, fields.skills ?? []) })} />}
+          </div></details>
+          : <details className="profile-editor-resource"><summary>{t('AgentProfiles.skills')}<span>{t('AgentProfiles.skillsUnsupportedShort')}</span></summary><div className="profile-editor-resource-body">
+            <p className="muted">{t('AgentProfiles.skillsUnsupported', { agent: agentLabel(fields.agent) })}</p>
+          </div></details>}
         <details className="profile-editor-resource"><summary>MCP<span>{fields.mcpServers == null ? t('ProfileEditor.inherited') : fields.mcpServers.length}</span></summary><div className="profile-editor-resource-body">
           <label className="agent-profile-check"><input type="checkbox" checked={fields.mcpServers == null} onChange={(event) => setFields({ ...fields, mcpServers: event.target.checked ? null : [] })} />{t('AgentProfiles.inherit')}</label>
           {fields.mcpServers != null && <GroupedChecklist groups={[{ id: 'mcp', label: '', items: servers.map((server) => ({ id: server.name, label: server.name })) }]} selected={fields.mcpServers} searchLabel={t('AgentProfiles.searchMcp')} onChange={(mcpServers) => setFields({ ...fields, mcpServers })} />}

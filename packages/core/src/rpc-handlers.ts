@@ -15,7 +15,7 @@ import { describeProjects } from './project-choices'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { codexSpritesheetFile, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -749,10 +749,10 @@ export function createRpcHandlers(
     },
     'agentCalls.targets': ({ id }) => profileService().targets(id),
     'conversations.mentionTargets': (options) => ({ agents: profileService().draftTargets(options.profileId), squads: teamCalls().draftTargets(options) }),
-    'agentCalls.dispatch': ({ id, profileId, agent, modelProvider, model, effort, capability, instruction, ref, workspace, scope, permissionMode }) => {
+    'agentCalls.dispatch': ({ id, profileId, agent, modelProvider, model, effort, capability, instruction, ref, workspace, scope, permissionMode, serviceTier }) => {
       const target = profileId && !agent ? profileId : agent && !profileId ? { agent, modelProvider, model, effort, capability } : null
       if (!target) throw new Rejection('invalid-params', '请指定 profileId 或 agent 之一')
-      return profileService().dispatch(id, target, instruction, ref, workspace, scope, permissionMode, capability)
+      return profileService().dispatch(id, target, instruction, ref, workspace, scope, permissionMode, capability, serviceTier)
     },
     'agentCalls.cancel': ({ id, callId }) => profileService().cancel(id, callId),
     'agentCalls.resumeCheck': ({ id, callId }) => profileService().resumeCheck(id, callId),
@@ -829,12 +829,24 @@ export function createRpcHandlers(
     'pets.install': ({ id }) => petLibrary().install(id),
     'pets.cancel': ({ id }) => { petLibrary().cancel(id); return OK },
     'pets.remove': ({ id }) => petLibrary().remove(id),
-    'pets.read': ({ id }) => petLibrary().read(id),
-    'pets.importLocal': ({ path, conflict, source }) => petLibrary().importLocal(path, conflict, source),
+    'pets.read': async ({ id }, connection) => {
+      const resource = await petLibrary().read(id)
+      if (isCodexPetResource(resource) && codexSpritesheetFile(resource.manifest) === 'spritesheet.png' && !connection.reads?.has(PET_PNG_READ)) {
+        throw new Rejection('pet-client-upgrade-required', 'PNG pets require a newer Antumi client')
+      }
+      return resource
+    },
+    'pets.importLocal': ({ path, conflict, source }, connection) => petLibrary().importLocal(path, conflict, source, connection.reads?.has(PET_PNG_READ) ?? false),
     'pets.scanLocal': () => petLibrary().scanLocal(),
     'pets.communitySearch': (params) => petLibrary().communitySearch(params),
-    'pets.communityPreview': (params) => petLibrary().communityPreview(params),
-    'pets.communityInstall': (params) => petLibrary().communityInstall(params),
+    'pets.communityPreview': async (params, connection) => {
+      const preview = await petLibrary().communityPreview(params)
+      if (preview.mimeType === 'image/png' && !connection.reads?.has(PET_PNG_READ)) {
+        throw new Rejection('pet-client-upgrade-required', 'PNG pet previews require a newer Antumi client')
+      }
+      return preview
+    },
+    'pets.communityInstall': (params, connection) => petLibrary().communityInstall(params, connection.reads?.has(PET_PNG_READ) ?? false),
     'system.hello': ({ client, reads }, connection) => {
       connection.reads = new Set(reads ?? [])
       if (client?.kind === 'mobile') mobileService().authorize(connection, client.deviceId)
@@ -902,7 +914,7 @@ export function createRpcHandlers(
     'mobile.cancelPairing': () => mobileService().cancelPairing(),
     'mobile.confirmPairing': ({ pairingId, access }) => mobileService().confirmPairing(pairingId, access),
     'mobile.setAccess': ({ deviceId, access }) => mobileService().setAccess(deviceId, access),
-    'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
+    'mobile.revoke': ({ deviceId }, connection) => mobileService().revoke(deviceId, connection),
     'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
     'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
     'mobile.setOfflineAlerts': (preferences, connection) => mobileService().setOfflineAlerts(connection, preferences),
@@ -1046,7 +1058,7 @@ export function createRpcHandlers(
     'tasks.startOptions': ({ id }) => service.startOptions(id),
     'tasks.move': async ({ id, status }) => {
       if (service.isLaunching(id)) throw new Rejection('run-in-progress')
-      if (service.get(id).squadId && status === 'done') await squads?.cancel(id)
+      if (service.get(id).squadId && status === 'done' && squads) return userTask(id, () => squads.complete(id))
       return userTask(id, () => service.move(id, status))
     },
     'tasks.redo': ({ id, reason }) => userTask(id, () => service.redo(id, reason)),
@@ -1079,7 +1091,7 @@ export function createRpcHandlers(
       return { owns: await conversationOwnsProcess((params) => sessions.request('processUnder', params), id, pid, stageId) }
     },
     'conversations.helper': ({ id }) => conversations.helper(id),
-    'conversations.create': async ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, deferStart, deferWorkspace, helperOf, modelProvider, profileId, account, codingRulesDisabled, codingRuleIds }, connection) => {
+    'conversations.create': async ({ agent, projectPaths, worktree, branch, allowBypass, permissionMode, model, effort, serviceTier, deferStart, deferWorkspace, helperOf, modelProvider, profileId, account, codingRulesDisabled, codingRuleIds }, connection) => {
       if (connection.mobile && (helperOf || profileId)) throw new Rejection('mobile-project-not-recent', 'pick a recent project')
       if (connection.mobile) {
         const recent = projects.recent()
@@ -1097,7 +1109,7 @@ export function createRpcHandlers(
         model: model ?? profile?.model ?? undefined, effort: effort ?? (model && model !== profile?.model ? undefined : profile?.effort ?? undefined), worktree, branch, deferStart, deferWorkspace, helperOf,
         codingRulesDisabled: codingRulesDisabled ? true : undefined,
         codingRuleIds: codingRuleIds ?? undefined,
-        modelProvider: profile?.modelProvider ?? modelProvider, profile, ...(account ? { account } : {}) })
+        modelProvider: profile?.modelProvider ?? modelProvider, profile, ...(account ? { account } : {}), ...(serviceTier ? { serviceTier } : {}) })
     },
     'conversations.chatCatalog': ({ agent, modelProvider, refresh }, connection) => conversations.chatCatalog(agent, modelProvider, !connection.mobile && refresh),
     'conversations.chatCatalogProblem': ({ agent }) => conversations.chatCatalogProblem(agent),
@@ -1132,6 +1144,27 @@ export function createRpcHandlers(
     },
     'todos.add': ({ id, ...group }) => todosOf(id).add(id, group),
     'todos.check': ({ id, groupId, itemId, done }) => todosOf(id).check(id, groupId, itemId, done),
+    'todos.checkMany': ({ items, done }) => {
+      if (!todos) throw new Rejection('todos-unavailable')
+      const valid: typeof items = []
+      const failed: Array<{ conversationId: string; groupId: string; itemId: string; reason: string }> = []
+      const known = new Map<string, boolean>()
+      for (const item of items) {
+        let exists = known.get(item.conversationId)
+        if (exists === undefined) {
+          try {
+            conversations.get(item.conversationId)
+            exists = true
+          } catch {
+            exists = false
+          }
+          known.set(item.conversationId, exists)
+        }
+        if (exists) valid.push(item)
+        else failed.push({ ...item, reason: 'conversation-not-found' })
+      }
+      return { failed: [...failed, ...(valid.length > 0 ? todos.checkMany(valid, done) : [])] }
+    },
     'todos.edit': ({ id, groupId, itemId, text }) => todosOf(id).edit(id, groupId, itemId, text),
     'todos.remove': ({ id, groupId, itemId }) => todosOf(id).remove(id, groupId, itemId),
     'conversations.setArchived': ({ id, archived }) => { notChannel(id); return conversations.setArchived(id, archived) },

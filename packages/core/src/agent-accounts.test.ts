@@ -9,7 +9,7 @@ import * as adapters from './agents'
 import * as antigravityBackend from './agents/antigravity/antigravity-backend'
 import { refreshHash, writePrivateJson } from './agents/antigravity/antigravity-credentials'
 import type { CredentialRecord } from './credential-store'
-import type { Session } from './agents/workbuddy/workbuddy-signin'
+import type { BrowserSignInFlow, Session } from './agents/browser-sign-in'
 import { readableUsage, UsageService } from './usage-service'
 import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
 import { UsageFetchError, type UsageReading } from './usage-source'
@@ -217,7 +217,7 @@ describe('AgentAccountStore', () => {
   describe('WorkBuddy browser sign-in', () => {
     const SITE_HEADERS = { 'X-Product': 'SaaS', 'X-IDE-Type': 'WorkBuddy', 'X-IDE-Version': '5.9.3' }
     const session = (n: number, over: Partial<Session> = {}): Session => ({ access: `acc-${n}`, refresh: `ref-${n}`, expires: Date.now() + 28 * 86_400_000, refreshExpiresAt: Date.now() + 30 * 86_400_000, domain: 'www.workbuddy.cn', uid: 'u-9', enterpriseId: '', name: '小明', ...over })
-    const make = async (flow: Partial<NonNullable<AccountDeps['browserSignIn']>> = {}) => {
+    const make = async (flow: Partial<BrowserSignInFlow> = {}) => {
       vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(root, 'own-codebuddy'))
       const kept = new Map<string, CredentialRecord>()
       const credentials = {
@@ -226,7 +226,7 @@ describe('AgentAccountStore', () => {
         delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
       }
       const browserSignIn = { begin: vi.fn(async () => ({ url: 'https://www.workbuddy.cn/login?state=s1', state: 's1' })), complete: vi.fn(async () => session(1)), renew: vi.fn(async (_edition: string, current: Session) => session(Number(current.access.slice(4)) + 1)), headers: () => SITE_HEADERS, ...flow }
-      const accounts = store({ credentials, browserSignIn })
+      const accounts = store({ credentials, browserSignIn: { workbuddy: browserSignIn } })
       await accounts.load()
       const cn = (await accounts.add('workbuddy', '国内', { apiKey: 'wb-key', edition: 'china' })).account.id
       return { accounts, kept, browserSignIn, cn }
@@ -344,7 +344,7 @@ describe('AgentAccountStore', () => {
         set: async (provider: string, instance: string, record: CredentialRecord) => { kept.set(`${provider}/${instance}`, record) },
         delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
       }
-      const again = store({ credentials, browserSignIn: { begin: async () => ({ url: '', state: '' }), complete: async () => session(1), renew: async () => session(2), headers: () => SITE_HEADERS } })
+      const again = store({ credentials, browserSignIn: { workbuddy: { begin: async () => ({ url: '', state: '' }), complete: async () => session(1), renew: async () => session(2), headers: () => SITE_HEADERS } } })
       await again.load()
       expect(again.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: false })
     })
@@ -461,7 +461,7 @@ describe('AgentAccountStore', () => {
         set: async (provider: string, instance: string, record: CredentialRecord) => { kept.set(`${provider}/${instance}`, record) },
         delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
       }
-      const again = store({ credentials, browserSignIn: { begin: async () => ({ url: '', state: '' }), complete: async () => session(1), renew: async () => session(2), headers: () => SITE_HEADERS } })
+      const again = store({ credentials, browserSignIn: { workbuddy: { begin: async () => ({ url: '', state: '' }), complete: async () => session(1), renew: async () => session(2), headers: () => SITE_HEADERS } } })
       await again.load()
       expect(again.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: true, creditsFrom: 'browser' })
     })
@@ -493,6 +493,85 @@ describe('AgentAccountStore', () => {
       expect(accounts.creditsAuth('workbuddy', cn)).toBeNull()
       expect([...kept.values()].some((record) => record.payload.refresh === 'ref-1')).toBe(false)
       expect(accounts.browserSignInState('workbuddy', cn).state).toBe('none')
+    })
+  })
+
+  // CodeBuddy signs in in the browser as its CLI does, with no credits: the same store, its own flow.
+  describe('CodeBuddy browser sign-in', () => {
+    const session = (n: number, over: Partial<Session> = {}): Session => ({ access: `acc-${n}`, refresh: `ref-${n}`, expires: Date.now() + 30_000, refreshExpiresAt: Date.now() + 30 * 86_400_000, domain: 'www.codebuddy.ai', uid: 'cb-7', enterpriseId: '', name: '小红', ...over })
+    const make = async () => {
+      vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(root, 'own-codebuddy'))
+      const kept = new Map<string, CredentialRecord>()
+      const credentials = {
+        get: (provider: string, instance: string) => kept.get(`${provider}/${instance}`) ?? null,
+        set: async (provider: string, instance: string, record: CredentialRecord) => { kept.set(`${provider}/${instance}`, record) },
+        delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
+      }
+      const flow = {
+        begin: vi.fn(async () => ({ url: 'https://www.codebuddy.ai/login?state=s1', state: 's1' })),
+        complete: vi.fn(async () => session(1)),
+        renew: vi.fn(async (_edition: string, current: Session) => session(Number(current.access.slice(4)) + 1, { expires: Date.now() + 28 * 86_400_000 })),
+        headers: () => ({})
+      }
+      const accounts = store({ credentials, browserSignIn: { codebuddy: flow } })
+      await accounts.load()
+      return { accounts, flow }
+    }
+    const done = async (accounts: AgentAccountStore, id: string) => { for (let i = 0; i < 50 && accounts.browserSignInState('codebuddy', id).state === 'waiting'; i++) await new Promise((resolve) => setTimeout(resolve, 2)) }
+
+    it('adds an account by signing in in the browser, and runs the CLI on that login', async () => {
+      const { accounts, flow } = await make()
+      const id = (await accounts.add('codebuddy', '国际', undefined, undefined, 'international')).account.id
+      expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ edition: 'international', signedIn: false })
+      await expect(accounts.launch('codebuddy', id)).rejects.toThrow(/在浏览器里登录/)
+      expect(await accounts.beginBrowserSignIn('codebuddy', id)).toEqual({ url: 'https://www.codebuddy.ai/login?state=s1' })
+      expect(flow.begin).toHaveBeenCalledWith('international')
+      await done(accounts, id)
+      const listed = accounts.list().accounts.find((account) => account.id === id)!
+      expect(listed).toMatchObject({ signedIn: true, creditsFrom: 'browser' })
+      // No credits, no check-in: that is WorkBuddy's.
+      expect(listed.credits).toBeUndefined()
+      expect(listed.checkin).toBeUndefined()
+      expect(accounts.creditsAuth('codebuddy', id)).toBeNull()
+      expect(await accounts.activeSignedIn('codebuddy')).not.toBe(true)
+      await accounts.activate('codebuddy', id)
+      expect(await accounts.activeSignedIn('codebuddy')).toBe(true)
+      // Its own account stays the terminal login.
+      expect(accounts.list().accounts.some((account) => account.agent === 'codebuddy' && account.id === 'default')).toBe(true)
+      const env = (await accounts.launch('codebuddy', id))?.env ?? {}
+      // Due (the token was minted to live 30 s): renewed before the start, and run on the new token.
+      expect(flow.renew).toHaveBeenCalledTimes(1)
+      expect(env).toMatchObject({ CODEBUDDY_AUTH_TOKEN: 'acc-2', CODEBUDDY_API_KEY: '', CODEBUDDY_INTERNET_ENVIRONMENT: '', CODEBUDDY_CUSTOM_HEADERS: 'X-User-Id: cb-7' })
+      expect(env.CODEBUDDY_CONFIG_DIR).toContain(id)
+      expect(JSON.stringify(env)).not.toContain('ref-')
+    })
+
+    it('signs in on the China site, takes iOA by key only, and still takes keys', async () => {
+      const { accounts, flow } = await make()
+      const cn = (await accounts.add('codebuddy', null, undefined, undefined, 'china')).account.id
+      await accounts.beginBrowserSignIn('codebuddy', cn)
+      expect(flow.begin).toHaveBeenCalledWith('china')
+      await done(accounts, cn)
+      expect((await accounts.launch('codebuddy', cn))?.env).toMatchObject({ CODEBUDDY_INTERNET_ENVIRONMENT: 'internal' })
+      await expect(accounts.add('codebuddy', null, undefined, undefined, 'ioa')).rejects.toMatchObject({ reason: 'account-browser-unsupported' })
+      const ioa = (await accounts.add('codebuddy', null, { apiKey: 'ioa-key', edition: 'ioa' })).account.id
+      await expect(accounts.beginBrowserSignIn('codebuddy', ioa)).rejects.toMatchObject({ reason: 'account-credits-unsupported' })
+      expect((await accounts.launch('codebuddy', ioa))?.env).toMatchObject({ CODEBUDDY_API_KEY: 'ioa-key', CODEBUDDY_INTERNET_ENVIRONMENT: 'ioa' })
+      await expect(accounts.beginBrowserSignIn('codebuddy', 'default')).rejects.toMatchObject({ reason: 'account-credits-unsupported' })
+    })
+
+    it('renews its sign-ins in the background with every agent’s, and signs one out the service says is gone', async () => {
+      const { accounts, flow } = await make()
+      const id = (await accounts.add('codebuddy', null, undefined, undefined, 'international')).account.id
+      await accounts.beginBrowserSignIn('codebuddy', id)
+      await done(accounts, id)
+      await accounts.renewSignIns()
+      expect(flow.renew).toHaveBeenCalledTimes(1)
+      await accounts.renewSignIns()
+      expect(flow.renew).toHaveBeenCalledTimes(1)
+      flow.renew.mockImplementationOnce(async () => { throw Object.assign(new Error('CodeBuddy：invalid_grant（401）'), { refused: true }) })
+      await accounts.renewSignIns(Date.now() + 29 * 86_400_000)
+      expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: false, loginNote: 'ended' })
     })
   })
 

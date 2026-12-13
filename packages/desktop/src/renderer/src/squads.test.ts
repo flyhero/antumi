@@ -89,6 +89,17 @@ describe('squad read-only warnings', () => {
     useCore.setState({ rpc, tasks: { [pending.id]: pending }, selectedSquadId: squad.id })
   })
 
+  it('offers execution without another planning round when retrying an approved team plan', () => {
+    const retry = Task.parse({ ...pending, squadId: squad.id, conversationId: id(7), plan: {
+      markdown: '# Ready', agent: 'claude', stageId: id(11), requestId: 'leader-plan', approved: true, createdAt: 1
+    } })
+    useCore.setState({ squads: { [squad.id]: squad }, squadPlan: null })
+    const launch = renderToStaticMarkup(createElement(SquadLaunchDialog, { task: retry, onSingle: () => {} }))
+    expect(launch).not.toContain('name="squad-launch-way"')
+    expect(submit(launch)).toBeDefined()
+    expect(submit(launch)).not.toContain('disabled')
+  })
+
   it.each([[id(1), '队长「Lead」'], [id(3), '只读成员「Review」']] as const)('blocks a legacy read-only assignment in the launch dialog and team overview', (memberId, label) => {
     const saved = { ...squad, members: members(['claude']).map((member) => member.id === memberId ? { ...member, agent: linkedRole.agent } : member) }
     useCore.setState({ squads: { [squad.id]: saved }, error: 'Earlier error' })

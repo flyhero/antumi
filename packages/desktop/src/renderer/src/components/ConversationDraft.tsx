@@ -3,7 +3,7 @@ import { mergeComposerImages } from '../browser-context'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
+import { agentDescriptor, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
 import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
@@ -26,9 +26,9 @@ import { MentionField, useMentionedText } from './ChatMentionField'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
-import { defaultStartMode, effortLabel, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, startModes, useAgentBackend } from './ChatOptionsBar'
+import { defaultStartMode, effortLabel, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
-import { AgentIcon, CloseIcon, EnterIcon, ExternalIcon, SourceIcon } from './icons'
+import { AgentIcon, BrainIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon, SourceIcon, SpeedIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
 import { DraftBranchPicker, useNonGitProjects, useProjectBranches } from './DraftBranchPicker'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
@@ -41,7 +41,7 @@ import { ModelsUnavailableNote } from './ModelsUnavailableNote'
 import { DraftModeSwitch } from './DraftModeSwitch'
 import { AgentAvatar } from './AgentAvatar'
 
-type DraftPicks = Record<string, { model?: string; effort?: string }>
+type DraftPicks = Record<string, { model?: string; effort?: string; serviceTier?: string }>
 type DraftCatalog = ChatCatalog | null | 'failed' | 'retrying' | 'unsupported'
 
 export function initialDraftPicks(initial: ConversationConfiguration | undefined, profile: AgentProfile | null, carry: DraftCarry | null, providerId: string | null): DraftPicks {
@@ -55,7 +55,7 @@ export function initialDraftPicks(initial: ConversationConfiguration | undefined
 export function resolveDraftModel(picks: DraftPicks, agent: AgentKind | null, providerId: string | null, profile: AgentProfile | null, remembered: DraftChoice | undefined, catalog: ChatCatalog | null | undefined) {
   const pickKey = agent ? `${agent}|${providerId ?? ''}` : null
   const profilePick = profile ? { model: profile.model ?? undefined, effort: profile.effort ?? undefined } : undefined
-  const pick = (pickKey ? picks[pickKey] : undefined) ?? profilePick ?? rememberedPick(remembered, catalog?.models)
+  const pick: DraftPicks[string] = (pickKey ? picks[pickKey] : undefined) ?? profilePick ?? rememberedPick(remembered, catalog?.models)
   const selectedModel = pick.model && (!catalog || catalog.models.some((each) => each.id === pick.model)) ? pick.model : null
   const modelId = selectedModel ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
   return { pick, selectedModel, modelId }
@@ -319,6 +319,10 @@ export function ConversationDraft() {
         : null
     : null
   const effort = pick.effort && (!catalog || efforts.includes(pick.effort)) ? pick.effort : null
+  // Codex's speed tier, on its own account; unpicked follows Codex's default.
+  const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
+  const tierOptions = agent && !profile ? serviceTierOptions(tiersSupported, agent, Boolean(providerId), model) : null
+  const serviceTier = tierOptions && pick.serviceTier && offersServiceTier(model, pick.serviceTier) ? pick.serviceTier : null
   // The agent will work in the first project picked.
   const mentionMenu = useChatMentionMenu({ value, setText, setValue, roots: projectPaths, cwd: projectPaths[0] ?? null, agent, draft: { profileId: profile?.id, permissionMode: mode ?? undefined, ...startOptions() } })
   const voice = useVoiceInput({ input: mentionMenu.inputProps.input, setText, disabled: busy })
@@ -355,7 +359,7 @@ export function ConversationDraft() {
       setPreference('draftChoices', { ...draftChoices, [agent]: { ...draftChoices[agent], ...choice } })
     }
   }
-  const choose = (next: { model?: string; effort?: string }) => {
+  const choose = (next: { model?: string; effort?: string; serviceTier?: string }) => {
     if (!pickKey) return
     setPicks({ ...picks, [pickKey]: next })
     remember({ model: next.model ?? modelId ?? undefined, effort: next.effort })
@@ -408,7 +412,7 @@ export function ConversationDraft() {
     return perform(async (connection) => {
       // Quota and project-trust prompts can outlive the settings or connection the draft used.
       if (!canSubmit(connection)) return null
-      return connection.call('conversations.create', { agent, ...where, ...(deferStart ? { deferStart: true, ...(connection.features.includes('deferred-workspace') ? { deferWorkspace: true } : {}) } : {}), ...ruleSelectionParams, ...startOptions(), ...chosen })
+      return connection.call('conversations.create', { agent, ...where, ...(deferStart ? { deferStart: true, ...(connection.features.includes('deferred-workspace') ? { deferWorkspace: true } : {}) } : {}), ...ruleSelectionParams, ...startOptions(), ...chosen, ...(serviceTier ? { serviceTier } : {}) })
     })
   }
   // A current core answers at once and fetches the issue behind the open conversation; an older
@@ -611,6 +615,7 @@ export function ConversationDraft() {
                   <>
                     <ChatPicker
                       label={t('ChatHandoff.permissionMode')}
+                      buttonIcon={<ShieldCheckIcon />}
                       value={mode}
                       placeholder={t('ChatHandoff.permissionMode')}
                       options={modeOptions(agent, offeredModes)}
@@ -630,16 +635,29 @@ export function ConversationDraft() {
                     {catalogResult === null && !provider && <ModelsUnavailableNote agent={agent} />}
                     {catalog && (
                       <ChatModelPicker
+                        lead={<BrainIcon />}
                         models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
                         model={modelId}
                         effort={effort}
                         disabled={busy}
                         onModel={(value) => {
                           const next = catalog.models.find((each) => each.id === value)
-                          // An effort the new model does not take goes with the old one.
-                          if (next) choose({ model: next.id, effort: pick.effort && next.efforts.includes(pick.effort) ? pick.effort : undefined })
+                          // An effort or a speed tier the new model does not take goes with the old one.
+                          if (next) choose({ model: next.id, effort: pick.effort && next.efforts.includes(pick.effort) ? pick.effort : undefined, serviceTier: serviceTier && offersServiceTier(next, serviceTier) ? serviceTier : undefined })
                         }}
                         onEffort={(value) => choose({ ...pick, effort: value })}
+                      />
+                    )}
+                    {tierOptions && (
+                      <ChatPicker
+                        lead={<SpeedIcon />}
+                        label={t('AgentProfiles.speed')}
+                        placeholder={t('AgentProfiles.defaultSpeed')}
+                        value={serviceTier ?? ''}
+                        options={[{ value: '', label: t('AgentProfiles.defaultSpeed') }, ...tierOptions]}
+                        align="end"
+                        disabled={busy}
+                        onChange={(value) => choose({ ...pick, serviceTier: value || undefined })}
                       />
                     )}
                   </>

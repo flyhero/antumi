@@ -172,7 +172,9 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
   const runMode: RunMode = runModes.includes(picked) ? picked : runModes.includes('auto') ? 'auto' : runModes[0] ?? 'ask'
   const modesSupported = usePlanModesSupported() && runModes.length > 0
   const choices: PlanChoice[] = squadStart ? (savePlan ? ['squad', 'save', 'revise', 'stop'] : ['squad', 'revise', 'stop']) : savePlan ? ['save', 'revise', 'stop'] : modesSupported ? ['run', 'revise', 'stop'] : ['allow', 'allowForSession', 'revise', 'stop']
-  const [choice, setChoice] = useState<PlanChoice>(choices[0] ?? 'revise')
+  // The squad may arrive after the request. Follow the default until the user picks an option.
+  const [selected, setChoice] = useState<PlanChoice | null>(null)
+  const choice = selected && choices.includes(selected) ? selected : choices[0] ?? 'revise'
   const noteInput = useRef<HTMLInputElement>(null)
   const preview = useRef<HTMLDivElement>(null)
   const long = (item.detail ?? '').split('\n').length > PREVIEW_LINES

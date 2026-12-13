@@ -106,6 +106,7 @@ const Preferences = z.object({
   hiddenUsageProviders: z.array(z.string()).catch([]),
   // Off, nothing is said when the window is not in front; the dock count stays.
   notifications: z.boolean().catch(true),
+  pauseBackgroundAnimations: z.boolean().catch(true),
   // Ask before switching a runtime location; the dialog's「不再提醒」turns this off.
   backendSwitchConfirm: z.boolean().catch(true),
   // Where an agent held up on the user shows outside the window: on a card at the top of the

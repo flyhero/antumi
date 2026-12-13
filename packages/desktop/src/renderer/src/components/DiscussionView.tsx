@@ -1,10 +1,11 @@
 import { localized, t, tr, useLocale } from '../i18n'
 import { useChatTypeface } from '../chat-typeface'
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { agentDescriptor, checkDiscussionAction, checkEditDiscussionProjects, checkRemoveDiscussionMember, currentTopic, MAX_DETAILS_LENGTH, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ChatImage, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost, type DiscussionTextFile, type ReviewStep } from '@antumi/protocol'
-import { openDiscussionDraft, openDiscussionDraftWith, openOverview, openSaveDiscussionPreset, perform, selectTask, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionPresetsSupported, useDiscussionProjectsSupported } from '../core-store'
+import { agentDescriptor, checkDiscussionAction, checkEditDiscussionProjects, checkRemoveDiscussionMember, currentTopic, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ChatImage, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost, type DiscussionTextFile, type ReviewStep } from '@antumi/protocol'
+import { openDiscussionDraft, openDiscussionDraftWith, openOverview, openSaveDiscussionPreset, setNewTaskOpen, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionPresetsSupported, useDiscussionProjectsSupported } from '../core-store'
 import { archiveDiscussion, controlDiscussion, discussionProgress, EVERYONE, loadDiscussionPosts, removeDiscussionMember, setDiscussionProjects, MEMBER_STATUS_LABEL, renameDiscussion, useDiscussionPosts } from '../discussions'
 import { useDiscussionComposer } from '../discussion-composer-drafts'
+import { replyTaskDraft, summaryTaskDraft } from '../discussion-task'
 import { messageTime, reasonText } from '../labels'
 import { setPreference, usePreferences } from '../preferences'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -65,23 +66,16 @@ const KIND_LABEL: Partial<Record<DiscussionPost['kind'], string>> = localized(()
 
 const EMPTY_NAMES: readonly string[] = []
 
-// The summary as a task's details, for the conclusion to be carried out.
-async function taskFromSummary(discussion: Discussion, topic: string, summary: DiscussionPost): Promise<void> {
-  const details = [t('DiscussionView.conclusionsFromGroupChat', { value1: discussion.title }), '', t('DiscussionView.discussionTopic'), topic, '', summary.text].join('\n').slice(0, MAX_DETAILS_LENGTH)
-  const task = await perform((rpc) => rpc.call('tasks.create', { title: discussion.title, details, repos: discussion.projectPaths }))
-  if (task) selectTask(task.id)
+// The summary as a task's opening values, for the conclusion to be carried out. The form chooses
+// who develops it, so a conclusion can go to a team as readily as to one agent.
+function taskFromSummary(discussion: Discussion, topic: string, summary: DiscussionPost): void {
+  setNewTaskOpen(true, summaryTaskDraft(discussion, topic, summary))
 }
 
-// A member's answer to the user as a task's details: what was asked, and what it answered. Named
-// after the question, as the task is what it asked for.
-async function taskFromReply(discussion: Discussion, member: DiscussionMember | undefined, question: DiscussionPost | undefined, reply: DiscussionPost): Promise<void> {
-  const asked = question?.text.replace(/@\S+/g, '').trim() ?? ''
-  const name = member?.name ?? t('DiscussionDraft.members')
-  const title = (asked.split('\n').find((line) => line.trim()) ?? discussion.title).trim().slice(0, 80) || discussion.title
-  const details = [t('DiscussionView.sAnswerToYouInGroupChat', { value1: discussion.title, name: name }), ...(asked ? ['', t('DiscussionView.yourQuestion'), asked] : []), '', t('DiscussionView.sAnswer', { name: name }), reply.text]
-    .join('\n').slice(0, MAX_DETAILS_LENGTH)
-  const task = await perform((rpc) => rpc.call('tasks.create', { title, details, repos: discussion.projectPaths }))
-  if (task) selectTask(task.id)
+// A member's answer to the user as a task's opening values, named after the question; the user
+// picks who carries it out in the form.
+function taskFromReply(discussion: Discussion, member: DiscussionMember | undefined, question: DiscussionPost | undefined, reply: DiscussionPost): void {
+  setNewTaskOpen(true, replyTaskDraft(discussion, member, question, reply))
 }
 
 const LEAVE_BLOCKER: Record<'too-few' | 'chair' | 'busy' | 'format', string> = localized(() => ({

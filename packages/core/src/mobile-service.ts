@@ -355,16 +355,23 @@ export class MobileService {
     return this.notify()
   }
 
-  revoke(deviceId: string): MobileStatus {
+  // `by` is the connection asking; a phone may remove only its own device.
+  revoke(deviceId: string, by?: Connection): MobileStatus {
+    if (by?.mobile && by.mobile.deviceId !== deviceId) throw new Rejection('mobile-self-only', 'A phone can only remove its own pairing')
     if (!this.store.remove(deviceId)) throw new Rejection('mobile-device-unknown', `no device ${deviceId}`)
     this.dropSubscription(deviceId)
     this.dropOfflinePreferences(deviceId)
-    this.link?.send({ type: 'revoke', deviceId })
-    this.sendDevices()
     for (const connection of this.options.connections()) {
-      if (connection.mobile?.deviceId === deviceId) connection.close?.()
+      if (connection.mobile?.deviceId === deviceId) connection.mobile.revoked = true
     }
-    return this.notify()
+    const status = this.notify()
+    // Let the answer to this call reach the gateway first; it closes the phone's link once the
+    // phone has its answer, so the phone can tell whether the computer removed the pairing.
+    setImmediate(() => {
+      this.link?.send({ type: 'revoke', deviceId })
+      this.sendDevices()
+    })
+    return status
   }
 
   // Whether a HarmonyOS phone may hand in its Push Kit token (the mobile-push-harmony feature).

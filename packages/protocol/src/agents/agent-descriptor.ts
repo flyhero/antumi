@@ -81,6 +81,8 @@ export type AgentDescriptor = {
     modelProviders: readonly ProviderWire[]
     // Signs in to more than one account, each in a config folder of its own (agent-account.ts).
     accounts: boolean
+    // Takes a speed tier when a session opens, from those its model list offers for the account.
+    serviceTiers?: true
     // Starts with only the named MCP tools able to act: no native machine access, none of the user's
     // settings, MCP servers, skills or plugins. What a stranger's question may run on (a chat
     // platform's, docs/CHANNELS.md). images: whether it still takes pictures then, as it does where
@@ -108,6 +110,9 @@ export type AgentDescriptor = {
   // Reads each account's credits with a token the user gives it (WorkBuddy's), and may claim the day's check-in on the sites
   // that have one: the editions of accountKeys whose service has a check-in.
   accountCredits?: { checkinEditions: readonly string[] }
+  // The editions of accountKeys whose accounts may also be signed in in the browser, as the service's own client does it; core renews
+  // the sign-in. Older clients offer it only where accountCredits is set.
+  accountBrowserSignIn?: { editions: readonly string[] }
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.

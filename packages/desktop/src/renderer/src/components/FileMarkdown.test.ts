@@ -200,4 +200,50 @@ describe('Markdown file preview', () => {
     render('```mermaid\ngraph TD\n  A --> B\n\n```\n\n```text\nhello\n\n```')
     expect(copyText.mock.calls).toEqual([['graph TD\n  A --> B\n'], ['hello\n']])
   })
+
+  it('wraps standalone local images in zoom buttons while keeping linked, summary, and picture images unnested', () => {
+    const html = render([
+      '![Diagram](images/diagram.png)',
+      '![   ](images/blank-alt.png)',
+      '[![Logo](images/logo.png)](https://example.com)',
+      '[![RemoteBadge](https://example.com/badge.png)](https://example.com/docs)',
+      '[![LocalLink](images/next.png)](next.md)',
+      '<details><summary><img src="images/icon.png" alt="Icon" /> Summary</summary><img src="images/body.png" alt="Body" /></details>',
+      '<picture><source media="(prefers-color-scheme: dark)" srcset="images/dark.png" /><img src="images/light.png" alt="Picture" /></picture>'
+    ].join('\n\n'))
+    expect(html.match(/class="file-markdown-image"/g)).toHaveLength(3)
+    expect(html).toContain('aria-label="查看大图 Diagram"')
+    expect(html).toContain('aria-label="点击查看大图"><img src="antumi-preview://file/project/docs/images/blank-alt.png"')
+    expect(html).toContain('aria-label="查看大图 Body"')
+    expect(html).toContain('href="https://example.com" target="_blank" rel="noreferrer"><img src="antumi-preview://file/project/docs/images/logo.png"')
+    expect(html).toContain('href="https://example.com/docs" target="_blank" rel="noreferrer"><span>RemoteBadge</span></a>')
+    expect(html).toContain('title="/project/docs/next.md"><img src="antumi-preview://file/project/docs/images/next.png"')
+    expect(html).toContain('<summary><img src="antumi-preview://file/project/docs/images/icon.png"')
+    expect(html).toContain('<picture><source media="(prefers-color-scheme: dark)" srcSet="images/dark.png"/><img src="antumi-preview://file/project/docs/images/light.png"')
+    expect(html).not.toMatch(/<picture>[\s\S]*?<button/)
+  })
+
+  it('renders YAML frontmatter outside MarkdownSurface so custom @scope themes do not style it and escapes HTML', () => {
+    const pack = MarkdownThemePack.parse({ format: 'antumi-markdown-theme', version: 1, id: '5dde10ce-045e-42d5-b2d7-3510edf38fc1', name: 'Scoped', base: 'quiet', css: 'dl { display: block; } div { display: block; }' })
+    const html = render([
+      '---',
+      'name: my-skill',
+      'description: <script>alert(1)</script>',
+      'tags:',
+      '  - alpha',
+      '  - beta',
+      '---',
+      '',
+      '# Guide'
+    ].join('\n'), `user:${pack.id}`, [pack])
+    expect(html).toContain('<details class="file-frontmatter"')
+    expect(html.indexOf('<details class="file-frontmatter"')).toBeLessThan(html.indexOf('data-md-scope='))
+    expect(html).toContain('<dt title="name">name</dt><dd>my-skill</dd>')
+    expect(html).toContain('<dt title="description">description</dt><dd>&lt;script&gt;alert(1)&lt;/script&gt;</dd>')
+    expect(html).toContain('<span class="file-frontmatter-tag">alpha</span>')
+    expect(html).toContain('<span class="file-frontmatter-tag">beta</span>')
+    expect(html).toContain('<h1 id="user-content-guide">Guide</h1>')
+    expect(html).not.toContain('<h2>')
+    expect(html).not.toContain('<script')
+  })
 })

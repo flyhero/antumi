@@ -21,6 +21,11 @@ describe('the phone allowlist', () => {
     for (const method of ['mobile.setBridge', 'mobile.removeBridge', 'mobile.setBridgeNodes'] as const) expect(mobileMayCall(method, 'operate'), method).toBe(false)
   })
 
+  it('lets a phone remove its own pairing', () => {
+    expect(mobileMayCall('mobile.revoke', 'view')).toBe(true)
+    expect(mobileMayCall('mobile.revoke', 'operate')).toBe(true)
+  })
+
   it('lets phones read routine summaries and history with view access', () => {
     expect(mobileMayCall('mobile.routines', 'view')).toBe(true)
     expect(mobileMayCall('routines.runs', 'view')).toBe(true)
@@ -90,9 +95,14 @@ describe('the phone allowlist', () => {
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.changed')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.deleted')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(true)
-    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch', 'modelProviders.refreshQuota'] as const) {
+    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch', 'modelProviders.refreshQuota', 'todos.checkMany'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
+    expect(CORE_FEATURES).toContain('todo-batch-check')
+    expect(rpcSchemas['todos.checkMany'].params.parse({ items: [{ conversationId: 'c1', groupId: 'g1', itemId: 'i1' }], done: true })).toEqual({
+      items: [{ conversationId: 'c1', groupId: 'g1', itemId: 'i1' }],
+      done: true
+    })
   })
 })
 

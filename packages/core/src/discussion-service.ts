@@ -41,7 +41,7 @@ import type { AttachmentStore } from './attachment-store'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 import type { ConversationService } from './conversation-service'
 import { draftPrompt, freeIntro, freePrompt, holdsPosition, openingPrompt, replyPrompt, reportPrompt, researchPrompt, reviewPrompt, reviewVerdict, speakerName, revisePrompt, roundPrompt, skipsTurn, splitPrompt, summaryPrompt, topicPrompt } from './discussion-prompt'
-import { nextResearchStep, researchAssignments } from './discussion-research'
+import { nextResearchStep, researchAssignments, listedResearchers } from './discussion-research'
 import { nextReviewStep, reviewLastRound } from './discussion-review'
 import { Rejection } from './rejection'
 
@@ -947,7 +947,7 @@ export class DiscussionService {
       const posts = this.storedPosts(id)
       const stage = researchRound(round)
       const split = posts.findLast((post) => post.stage === 'split' && post.state === 'done')
-      const parts = split ? researchAssignments(split.text, discussion.members, discussion.chairId) : new Map<string, string>()
+      const parts = split ? researchAssignments(split.text, listedResearchers(discussion)) : new Map<string, string>()
       return memberIds.flatMap((memberId) => {
         const member = discussion.members.find((each) => each.id === memberId)
         if (!member) return []

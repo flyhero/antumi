@@ -6,6 +6,7 @@ import type { QuickAnswer } from '../model-metering'
 import type { ProviderLaunch, ProviderModelsLaunch } from '../provider-launch'
 import type { TranscriptSource } from '../agent-transcripts'
 import type { Rejection } from '../rejection'
+import type { BrowserSignInFlow } from './browser-sign-in'
 
 // What a chat stage's agent starts with, which its adapter turns into its own command line. The
 // stream carries every message, the handoff prompt included: none goes in argv.
@@ -38,6 +39,8 @@ export type AgentLaunch = {
   userMcp?: readonly AgentMcpServer[]
   // Whether it may drive the user's own browser, for an agent that can; unset leaves its own default.
   userBrowser?: boolean
+  // Claude Code's custom compaction window for conversations using the local configuration.
+  claudeAutoCompactWindow?: number
   // Whether Antumi's tools for the user's to-dos come along, and the note on when to use them; unset is on.
   todos?: boolean
   // Whether Antumi's own step-progress tool is offered where the agent's headless CLI lacks one; unset is on.
@@ -87,13 +90,12 @@ export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
   // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
   own?: false
-  // For an agent whose descriptor has accountCredits: the service of an edition, and when a browser sign-in is due to be renewed
-  // or has ended for good.
+  // For an agent whose descriptor has accountCredits: the service of an edition.
   credits?: {
     origin(edition: string | null | undefined): string | null
-    renewalDue(session: AccountSession, now: number): boolean
-    sessionEnded(session: AccountSession, now: number): boolean
   }
+  // For an agent whose descriptor has accountBrowserSignIn: the sign-in in the browser of each of those editions (browser-sign-in.ts).
+  browserSignIn?: BrowserSignInFlow
   // The timezone defines which day the service counts as today.
   checkin?: {
     timezone: string
@@ -126,7 +128,7 @@ export type AccountSupport = {
   // For an agent whose descriptor has accountKeys: the variables that run it on an API key of
   // that edition, beside env(home).
   keys?(apiKey: string, edition: string): Record<string, string>
-  // For an agent whose service has a sign-in in the browser (descriptor accountCredits): the variables that run it on that login's
+  // For an agent whose service has a sign-in in the browser (descriptor accountBrowserSignIn): the variables that run it on that login's
   // access token for the edition, with the headers of the client the service signed it in as.
   loginToken?(accessToken: string, edition: string, headers: Record<string, string>): Record<string, string>
 }

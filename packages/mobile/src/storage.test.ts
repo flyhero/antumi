@@ -32,3 +32,17 @@ it('restores each tab’s project or All and reads older pairings with no filter
   vi.mocked(getItemAsync).mockResolvedValueOnce(saved)
   expect(await loadComputers()).toEqual(computers)
 })
+
+it('keeps a saved SSH configuration and drops only a broken one', async () => {
+  const base = { key: 'a', name: 'PC', port: 7820, hosts: [], deviceId: null, access: null, pairedAt: 1, lastOnlineAt: null }
+  vi.mocked(getItemAsync).mockResolvedValue(JSON.stringify([
+    { ...base, key: 'good', ssh: { endpoint: { host: 'srv', username: 'u', auth: { kind: 'key', keyId: 'k1' } } } },
+    { ...base, key: 'broken', ssh: { endpoint: {} } }
+  ]))
+  const computers = await loadComputers()
+  expect(computers).toHaveLength(2)
+  expect(computers[0]!.ssh?.endpoint.host).toBe('srv')
+  expect(computers[0]!.ssh?.endpoint.port).toBe(22)
+  expect(computers[0]!.ssh?.gatewayPort).toBe(7820)
+  expect(computers[1]!.ssh).toBeUndefined()
+})

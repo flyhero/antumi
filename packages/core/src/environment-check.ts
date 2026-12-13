@@ -222,7 +222,11 @@ export class EnvironmentService {
     const adapter = isAgentKind(tool) ? adapterOf(tool) : undefined
     const detect = adapter?.detect
     if (detect) {
-      const detected = await detect(pathEnv, platform)
+      // One agent whose detection throws (a Windows shim only a shell could run) is that agent's
+      // problem, not every agent's: it is reported unknown and the rest are still checked.
+      const detected = await detect(pathEnv, platform).catch(async () => ({
+        status: 'unknown' as const, version: null, path: await findOnPath(tool, pathEnv, platform).catch(() => null), signedIn: null, problem: 'probe-failed' as const
+      }))
       const login = detected.status === 'ok' && adapter?.nativeAccountLogin ? { nativeAccountLogin: true as const } : {}
       if (detected.status === 'ok' && detected.signedIn !== true) {
         const auth = authentication?.[tool]

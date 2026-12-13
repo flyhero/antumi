@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AttachmentId, DelegationMode, MAX_TASK_IMAGES, SQUAD_CALL_TOOLS, type RpcConnection } from '@antumi/protocol'
+import { AttachmentId, DelegationMode, MAX_TASK_IMAGES, SQUAD_CALL_TOOLS, squadCallState, type RpcConnection } from '@antumi/protocol'
 import { mcpInputSchema } from './mcp-schema'
 
 const schemas = {
@@ -28,7 +28,10 @@ export function teamToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) => 
       try {
         const result = await withCore(async (rpc) => {
           if (kind === 'list') return rpc.call('squadCalls.targets', { id })
-          if (kind === 'status') return rpc.call('squadCalls.list', { id, read: true })
+          if (kind === 'status') {
+            const calls = await rpc.call('squadCalls.list', { id, read: true })
+            return calls.map((call) => ({ ...call, state: squadCallState(call) }))
+          }
           if (kind === 'dispatch') return rpc.call('squadCalls.dispatch', { id, ...(modes ? dispatchInMode : schemas.dispatch).parse(raw) })
           return rpc.call('squadCalls.cancel', { id, ...schemas.cancel.parse(raw) })
         })

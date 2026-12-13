@@ -3,6 +3,7 @@ import { CLIENT_READS } from './pull-request'
 import {
   PROTOCOL_VERSION,
   RpcFrame,
+  UnknownAgentCliChange,
   isRpcNotificationName,
   rpcNotificationSchemas,
   rpcSchemas,
@@ -85,6 +86,7 @@ export function createRpcClient(send: (frame: string) => void): RpcClient {
         pending.delete(msg.id)
       } else if (!('id' in msg) && isRpcNotificationName(msg.method)) {
         // Unknown notifications are dropped so an older client survives a newer core.
+        if (msg.method === 'system.agentCliChanged' && UnknownAgentCliChange.safeParse(msg.params).success) return
         listeners.get(msg.method)?.forEach((listener) => listener(msg.params))
       }
     },

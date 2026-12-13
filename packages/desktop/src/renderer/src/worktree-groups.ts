@@ -65,6 +65,7 @@ export function worktreeState({ worktree }: Pick<WorktreeRow, 'worktree'>): { te
   // Merged on the host, by squash or rebase, its commits still read as unmerged below.
   if (worktree.pullRequest?.state === 'merged') return { text: t('PullRequest.worktreeMerged', { number: worktree.pullRequest.number }), warn: false }
   if (!worktree.unmerged) return { text: t('ConversationInspector.noUncommittedChanges'), warn: false }
-  const { count, into } = worktree.unmerged
+  const { count, into, matchingCommit } = worktree.unmerged
+  if (matchingCommit) return { text: t('worktreeGroups.sameTree', { into, commit: matchingCommit.slice(0, 8) }), warn: false }
   return { text: count > 0 ? t('worktreeGroups.commitsNotMergedInto', { count: count, into: into }) : t('worktreeGroups.mergedInto', { into: into }), warn: false }
 }

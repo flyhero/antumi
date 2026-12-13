@@ -68,6 +68,46 @@ describe('WorktreeService', () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
+  it('finds an external squash after main advances, until the branch changes', async () => {
+    const at = worktree('d')
+    task('d', 'done', at)
+    for (const content of ['first', 'second']) {
+      writeFileSync(path.join(at, 'file'), content)
+      git(at, 'add', 'file')
+      git(at, 'commit', '-qm', content)
+    }
+    git(app, 'merge', '--squash', 'antumi/d')
+    git(app, 'commit', '-qm', 'squash')
+    const squash = git(app, 'rev-parse', 'HEAD')
+    writeFileSync(path.join(app, 'other'), 'later')
+    git(app, 'add', 'other')
+    git(app, 'commit', '-qm', 'advance main')
+    git(app, 'push', '-q', 'origin', 'main')
+    const worktrees = service()
+    expect((await worktrees.list())[0]).toMatchObject({
+      pullRequest: null, unmerged: { count: 2, into: 'origin/main', matchingCommit: squash }
+    })
+    writeFileSync(path.join(at, 'file'), 'third')
+    git(at, 'commit', '-qam', 'more work')
+    expect((await worktrees.list())[0]?.unmerged).toEqual({ count: 3, into: 'origin/main' })
+  })
+
+  it('only describes a merged PR when its head still matches the branch', async () => {
+    const at = worktree('d')
+    const done = task('d', 'done', at)
+    const headSha = git(at, 'rev-parse', 'HEAD')
+    const worktrees = new WorktreeService(root, hooks, () => {}, undefined, undefined, () => [{
+      taskId: done.id, repoPath: app, repo: { host: 'github', owner: 'o', name: 'r' },
+      headBranch: 'antumi/d', base: 'main', number: 7, url: 'https://github.com/o/r/pull/7',
+      status: { state: 'merged', headSha, base: 'main', draft: false, title: 'work', mergeable: 'unknown',
+        checks: [], reviews: [], comments: [], mergedAt: 1, updatedAt: 1 },
+      problem: null, fetchedAt: 1, refreshing: false
+    }])
+    expect((await worktrees.list())[0]?.pullRequest?.state).toBe('merged')
+    git(at, 'commit', '-q', '--allow-empty', '-m', 'later')
+    expect((await worktrees.list())[0]?.pullRequest).toBeNull()
+  })
+
   it('lists every worktree Antumi laid out, with its task and what git says of it', async () => {
     const done = worktree('d')
     git(done, 'commit', '-q', '--allow-empty', '-m', 'work')

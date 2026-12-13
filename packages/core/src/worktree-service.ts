@@ -214,6 +214,21 @@ export class WorktreeService {
       return this.inspectAll((each) => each.conversationId !== null && ids.has(each.conversationId))
     }
     const worktrees = await this.inspectAll()
+    // A squash changes commit IDs. Compare snapshots only for display, once per repo per list.
+    const histories = new Map<string, Promise<string | null>>()
+    await Promise.all(worktrees.map(async (worktree) => {
+      const { unmerged, repo, path: dir } = worktree
+      if (!unmerged?.count || !repo || worktree.changes !== 0 || worktree.planning || worktree.locked ||
+          worktree.inUse || worktree.alone || worktree.pullRequest?.state === 'merged') return
+      const history = histories.get(repo) ?? gitOrNull(dir, [
+        'log', '--first-parent', '-128', '--no-show-signature', '--format=%T %H', `refs/remotes/${unmerged.into}`, '--'
+      ])
+      histories.set(repo, history)
+      const tree = await gitOrNull(dir, ['rev-parse', 'HEAD^{tree}'])
+      if (!tree) return
+      const match = (await history)?.split('\n').find((line) => line.startsWith(tree + ' '))
+      if (match) unmerged.matchingCommit = match.slice(tree.length + 1)
+    }))
     this.countSizes(worktrees.map((worktree) => worktree.path))
     return worktrees
   }
@@ -357,7 +372,9 @@ export class WorktreeService {
     ])
     const count = into ? await gitOrNull(dir, ['rev-list', '--count', `${into}..HEAD`]) : null
     const repo = commonDir ? path.normalize(path.basename(commonDir) === '.git' ? path.dirname(commonDir) : commonDir) : null
-    const pull = taskId && branch ? this.pullRequests(taskId).find((link) => link.headBranch === branch && link.status) : undefined
+    const oid = lines.find((line) => line.startsWith('# branch.oid '))?.slice('# branch.oid '.length)
+    const pull = taskId && branch ? this.pullRequests(taskId).find((link) => link.headBranch === branch && link.status &&
+      (link.status.state !== 'merged' || link.status.headSha === oid)) : undefined
     return {
       path: dir,
       repo,

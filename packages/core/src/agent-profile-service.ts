@@ -324,7 +324,7 @@ export class AgentProfileService {
   }
   deliverySource(): DelegationResultSource {
     return {
-      name: 'agent', parents: () => [...new Set(this.store.calls().filter((call) => agentCallOpen(call) || !call.delivered).map((call) => call.parentId))],
+      name: 'agent', parents: () => this.store.pendingParents(),
       pending: (id) => this.store.calls(id).filter((call) => !agentCallOpen(call) && !call.delivered).map((call) => ({
         source: 'agent', key: call.id, version: call.attempt,
         body: { kind: 'agent', callId: call.id, name: call.profile.name, state: call.state, result: call.result?.slice(0, 20000) ?? null, error: call.error, ...resumedNote(call), ...worktreeNote(call) }
@@ -819,8 +819,7 @@ export class AgentProfileService {
     return this.serially(async () => {
       if (this.closed) return
       await this.refreshHomes()
-      const parents = new Set(this.store.calls().filter((call) => agentCallOpen(call) || !call.delivered).map((call) => call.parentId))
-      for (const id of parents) await this.advance(id)
+      for (const id of this.store.pendingParents()) await this.advance(id)
     })
   }
   private async advance(id: string): Promise<void> {

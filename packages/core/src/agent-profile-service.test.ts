@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import { agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
+import { agentCallOpen, agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
 import { AgentProfileService, readyAgents, type ReadyAgent } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { AgentMemoryStore } from './agent-memory-store'
@@ -1191,12 +1191,27 @@ describe('reusable agent roles and delegated work', () => {
     const other = await chats.create('claude', [], false, { permissionMode: 'ask' })
     await profiles.dispatch(other.id, developer.id, 'Previous edit')
     await profiles.cancelForParent(other.id)
+    // Nothing left to advance or deliver there, so any lookup of it comes from the writer check.
+    expect(store.calls(other.id).every((call) => !agentCallOpen(call) && call.delivered)).toBe(true)
 
     const get = vi.spyOn(chats, 'get')
     onTestFinished(() => get.mockRestore())
     const writer = await profiles.dispatch(parentId, developer.id, 'Next edit')
     await waitFor(() => store.call(writer.id).state === 'running')
     expect(get).not.toHaveBeenCalledWith(other.id)
+  })
+
+  it('walks only callers with an open call or an undelivered result', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const done = await chats.create('claude', [], false, { permissionMode: 'ask' })
+    await profiles.dispatch(done.id, developer.id, 'Finished edit')
+    await profiles.cancelForParent(done.id)
+    const call = await profiles.dispatch(parentId, developer.id, 'Open edit')
+    expect(store.pendingParents()).toEqual([parentId])
+    store.patchCall(call.id, { state: 'completed', delivered: false })
+    expect(store.pendingParents()).toEqual([parentId])
+    store.patchCall(call.id, { delivered: true })
+    expect(store.pendingParents()).toEqual([])
   })
 
   it('serializes writers across conversations sharing a directory while readers run together', async () => {

@@ -109,6 +109,10 @@ export const SquadRun = z.object({
   // squad-member-modes), and any member's the user switched in its conversation since (feature
   // squad-member-mode-switch); absent from runs before, whose developers all work in permissionMode.
   memberModes: z.record(z.string(), ChatPermissionMode.catch('ask')).optional(),
+  // Explicit choices in this run survive a later grant. Older runs did not track them.
+  manualMemberIds: z.array(z.string()).optional(),
+  // Only advertised for an independent run the desktop user may grant in place.
+  canGrantBypass: z.boolean().optional(),
   allowBypass: z.boolean(),
   summary: z.string().nullable(),
   openingPending: z.object({ setup: z.boolean(), worktrees: z.array(z.string()).optional(), handoffPath: z.string().nullable().optional() }).nullable().optional(),

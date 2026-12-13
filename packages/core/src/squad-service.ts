@@ -114,10 +114,14 @@ export class SquadService {
     for (const run of this.store.runs()) if (!latest.has(run.taskId)) latest.set(run.taskId, run)
     return this.tasks.list().flatMap((task) => {
       const run = latest.get(task.id)
-      return task.status !== 'done' && task.status !== 'abandoned' && run && run.state !== 'cancelled' ? [run] : []
+      return task.status !== 'done' && task.status !== 'abandoned' && run && run.state !== 'cancelled' ? [this.view(run)] : []
     })
   }
-  runs(taskId: string): SquadRun[] { this.tasks.get(taskId); return this.store.runs(taskId) }
+  runs(taskId: string): SquadRun[] { this.tasks.get(taskId); return this.store.runs(taskId).map((run, i) => i === 0 ? this.view(run) : run) }
+  private view(run: SquadRun): SquadRun {
+    if (run.allowBypass || (run.state !== 'running' && run.state !== 'paused') || this.snapshot(run.taskId)) return run
+    return { ...run, canGrantBypass: true }
+  }
   // Whether the conversation is a squad's leader: the chat of a task given to a squad, from the
   // moment it is given, so while the leader plans with the user and while it leads.
   leads(conversation: Pick<Conversation, 'taskId'>): boolean {
@@ -192,7 +196,7 @@ export class SquadService {
       }
       const at = Date.now()
       const draft: SquadRun = { id: randomUUID(), taskId, squad, leaderConversationId: current.conversationId,
-        state: 'running', permissionMode: mode, memberModes, allowBypass, summary: null, delivery: null, works: [], createdAt: at, updatedAt: at }
+        state: 'running', permissionMode: mode, memberModes, manualMemberIds: [], allowBypass, summary: null, delivery: null, works: [], createdAt: at, updatedAt: at }
       const leaderReady = (conversationId: string, handoffPath: string | null, worktrees: string[]) => {
         if (created) return
         const openingPending = { setup: worktrees.length > 0, worktrees, handoffPath }
@@ -378,31 +382,50 @@ export class SquadService {
       const mode = ChatPermissionMode.safeParse(value)
       if (!mode.success || !squadTeamModes(this.chats.allowsBypass(conversationId)).includes(mode.data)) throw new Rejection('chat-option-invalid', '团队成员不能切换到此权限模式')
       await this.chats.setOption(conversationId, 'permissionMode', mode.data, true)
-      return this.announce(this.store.patchRun(runId, { memberModes: { ...this.store.run(runId).memberModes, [work.memberId]: mode.data } }))
+      const manual = run.manualMemberIds ?? run.works.map((entry) => entry.memberId)
+      return this.announce(this.store.patchRun(runId, {
+        manualMemberIds: [...new Set([...manual, work.memberId])],
+        memberModes: { ...this.store.run(runId).memberModes, [work.memberId]: mode.data }
+      }))
     })
+  }
+
+  grantBypass(id: string): Promise<SquadRun> {
+    return this.switchMode(id, 'bypass', 'user')
   }
 
   // Work from now on runs in the new mode, and work under way switches to it, as the leader does:
   // read-only work and the leader are held to their role by their instructions, not by a mode. A
   // developer with a mode of its own keeps the one it has in this run, a switch by hand included;
   // one without, or a reader, takes the team's, which is the later word over a switch by hand.
-  async setPermissionMode(id: string, mode: ChatPermissionMode, grantBypass = false): Promise<SquadRun> {
+  setPermissionMode(id: string, mode: ChatPermissionMode, grantBypass = false): Promise<SquadRun> {
+    return this.switchMode(id, mode, grantBypass ? 'caller' : null)
+  }
+
+  private switchMode(id: string, mode: ChatPermissionMode, grant: 'user' | 'caller' | null): Promise<SquadRun> {
     return this.serially(id, async () => {
       const run = this.store.run(id)
       if (run.state !== 'running' && run.state !== 'paused') throw new Rejection('not-running')
-      const allowBypass = run.allowBypass || grantBypass
+      if (grant === 'user') {
+        if (this.tasks.isLaunching(run.taskId)) throw new Rejection('run-in-progress')
+        if (this.latest(run.taskId)?.id !== id || this.tasks.get(run.taskId).status !== 'running' || !this.view(run).canGrantBypass) throw new Rejection('squad-managed')
+      }
+      const allowBypass = run.allowBypass || grant !== null
       if (!squadTeamModes(allowBypass).includes(mode)) throw new Rejection('chat-option-invalid', '团队不能切换到此权限模式')
       if (run.permissionMode === mode && run.allowBypass === allowBypass) return run
-      const settled = await this.developModes(run.squad, mode, allowBypass)
-      const memberModes = Object.fromEntries(Object.entries(settled).map(([memberId, each]) => {
-        const member = run.squad.members.find((entry) => entry.id === memberId)
-        return [memberId, (member && squadMemberOwnMode(member) && run.memberModes?.[memberId]) || each]
-      }))
-      this.store.patchRun(id, { permissionMode: mode, allowBypass, memberModes })
+      const memberModes = await this.developModes(run.squad, mode, allowBypass)
+      // Older runs did not record manual switches. Keep any member that might
+      // have been switched in its conversation instead of widening it silently.
+      const keep = grant === 'user' ? (run.manualMemberIds ?? run.works.map((work) => work.memberId))
+        : run.squad.members.filter((member) => member.capability === 'develop' && squadMemberOwnMode(member)).map((member) => member.id)
+      for (const key of keep) {
+        const previous = run.memberModes?.[key]
+        if (previous) memberModes[key] = previous
+      }
+      const updated = this.store.patchRun(id, { permissionMode: mode, allowBypass, memberModes })
       for (const work of run.works.filter((each) => each.conversationId && squadWorkActive(each))) {
-        const member = run.squad.members.find((each) => each.id === work.memberId)
-        const developing = work.capability === 'develop' || !member
-        const next = developing ? memberModes[work.memberId] ?? mode : readerMode(member.agent, mode, allowBypass)
+        const member = run.squad.members.find((entry) => entry.id === work.memberId)
+        const next = squadWorkMode(updated, work, member)
         if (next === squadWorkMode(run, work, member)) continue
         // A member whose agent refuses the switch (one started without leave to bypass, say)
         // finishes this work in the mode it had.
@@ -760,7 +783,7 @@ export class SquadService {
   private async stopProcesses(run: SquadRun): Promise<void> {
     for (const conversationId of new Set([run.leaderConversationId, ...run.works.map((work) => work.conversationId)])) if (conversationId) await this.stopConversation(conversationId)
   }
-  private announce(run: SquadRun): SquadRun { this.events.run(run); this.tasks.setSquadWaiting(run.taskId, this.awaiting(run.taskId)); return run }
+  private announce(run: SquadRun): SquadRun { this.events.run(this.view(run)); this.tasks.setSquadWaiting(run.taskId, this.awaiting(run.taskId)); return run }
   private serially<T>(id: string, action: () => Promise<T>): Promise<T> {
     const previous = this.chains.get(id) ?? Promise.resolve()
     const next = previous.catch(() => {}).then(action)

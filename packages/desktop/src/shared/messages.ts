@@ -10588,6 +10588,14 @@ export const MESSAGES = {
     "zh": "完成 {done} 项",
     "en": "{done} completed"
   },
+  "SquadWorkPanel.grant": {
+    "zh": "本次全部放行",
+    "en": "Allow for this run"
+  },
+  "SquadWorkPanel.confirmGrant": {
+    "zh": "允许「{name}」在本次运行中无需逐项确认即可执行命令和修改文件？保留成员单独设置的更严格权限、只读职责和计划审批。无法立即切换的会话将在下次启动时使用新权限。此操作不会恢复已暂停的团队。",
+    "en": "Allow {name} to run commands and edit files without individual approvals for this run? Stricter member settings, read-only roles and plan approval still apply. Sessions that cannot switch now will use the new mode on restart. Paused teams stay paused."
+  },
   "SquadWorkPanel.memberKeepsMode": {
     "zh": "{value1} 仍按「{value2}」做完手上这项工作，之后的开发工作再用新权限",
     "en": "{value1} finishes the work in hand in “{value2}”; development work after it uses the new permissions"

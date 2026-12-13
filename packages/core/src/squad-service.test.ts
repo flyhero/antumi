@@ -580,6 +580,33 @@ describe('squad execution', () => {
       ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, ...build } : member.id === id(3) ? { ...member, ...second } : member)
     })
 
+    it('grants a paused run in place and restores capped developers without widening an explicit ask', async () => {
+      store.update(squad.id, developers({ permissionMode: 'bypass' }, { permissionMode: 'ask' }))
+      const run = await start()
+      expect(run.canGrantBypass).toBe(true)
+      expect(run.memberModes?.[id(2)]).not.toBe('bypass')
+      const leader = leaderId()
+      await squads.control(run.id, 'stop')
+      const granted = await squads.grantBypass(run.id)
+      expect(granted).toMatchObject({ state: 'paused', permissionMode: 'bypass', allowBypass: true,
+        memberModes: { [id(2)]: 'bypass', [id(3)]: 'ask' } })
+      expect(current().canGrantBypass).toBeUndefined()
+      await squads.control(run.id, 'resume')
+      expect(leaderId()).toBe(leader)
+      expect(chats.get(leader)).toMatchObject({ workspaceReadOnly: true, chatOptions: { permissionMode: 'bypass' } })
+      await expect(squads.grantBypass(run.id)).rejects.toMatchObject({ reason: 'squad-managed' })
+    })
+
+    it('preserves a manual member choice on a running grant', async () => {
+      const run = await start()
+      await dispatch(id(2))
+      await releaseLeader()
+      await squads.setMemberMode(current().works[0]!.conversationId!, 'acceptEdits')
+      const granted = await squads.grantBypass(run.id)
+      expect(granted.memberModes?.[id(2)]).toBe('acceptEdits')
+      expect(granted.state).toBe('running')
+    })
+
     it('starts a team whose developers share no mode, each in its own, none picked going by its agent', async () => {
       // One developer with no mode of its own (a team saved before members had them), one asking.
       store.update(squad.id, developers({}, { agent: 'cursor', permissionMode: 'ask' }))

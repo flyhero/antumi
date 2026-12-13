@@ -200,6 +200,8 @@ describe('a chat invoking a team', () => {
     expect(squads.runs(call.taskId)[0]?.permissionMode).toBe('ask')
     expect(chats.get(leader.id).workspaceReadOnly).toBe(true)
 
+    expect(squads.runs(call.taskId)[0]?.canGrantBypass).toBeUndefined()
+    await expect(squads.grantBypass(squads.runs(call.taskId)[0]!.id)).rejects.toMatchObject({ reason: 'squad-managed' })
     await squads.setPermissionMode(squads.runs(call.taskId)[0]!.id, 'acceptEdits')
     calls.tick()
     await calls.reconcile()

@@ -9,7 +9,8 @@ import { getLocale, setLocale } from './i18n'
 import { SquadLaunchDialog, launchSquadTask } from './components/SquadLaunchDialog'
 import { usePreferences } from './preferences'
 import { SquadsEntry, SquadsView } from './components/Squads'
-import { SquadWorkPanel } from './components/SquadWorkPanel'
+import { useConfirmDialog } from './confirm-dialog'
+import { grantBypass, SquadWorkPanel } from './components/SquadWorkPanel'
 import { squadMemberModeSwitchable } from './components/ChatOptionsBar'
 
 vi.mock('./core-store', async (importOriginal) => {
@@ -192,6 +193,32 @@ describe('development squad user paths', () => {
     expect(panel).toContain('看会话')
     expect(panel).toContain('Implement export')
   })
+  it('only offers an explicit grant for a live run advertised by core', () => {
+    const panel = (entry: SquadRun) => renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [entry], onConversation: () => {} }))
+    expect(panel(run)).not.toContain('本次全部放行')
+    for (const state of ['running', 'paused'] as const) expect(panel({ ...run, state, canGrantBypass: true })).toContain('本次全部放行')
+    expect(panel({ ...run, state: 'review', canGrantBypass: true })).not.toContain('本次全部放行')
+  })
+
+  it('only sends the run id after the user confirms the grant', async () => {
+    const sent: Array<{ id: number; method: string; params: unknown }> = []
+    const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
+    const rpc: RpcConnection = { ...client, features: ['squads'], close: () => {}, closed: new Promise(() => {}) }
+    useCore.setState({ rpc })
+    const entry = { ...run, canGrantBypass: true }
+    const cancelled = grantBypass(entry)
+    useConfirmDialog.getState().asking!.answer(false)
+    await cancelled
+    expect(sent).toHaveLength(0)
+    const approved = grantBypass(entry)
+    expect(useConfirmDialog.getState().asking?.message).toContain(squad.name)
+    useConfirmDialog.getState().asking!.answer(true)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({ method: 'squads.grantBypass', params: { id: run.id } })
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ...run, allowBypass: true, permissionMode: 'bypass' } }))
+    await approved
+  })
+
   it('routes member approvals to the task and opens the exact member conversation', () => {
     const snapshot = { tasks: { [task.id]: task }, conversations: { [conversation.id]: conversation }, squadRuns: { [run.id]: run }, unseen: {} }
     const items = actionableItems(snapshot)

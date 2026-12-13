@@ -3209,29 +3209,39 @@ describe('ConversationService', () => {
     expect(service.stages(created.id)[0]?.providerSessionId).toBe('thread-1')
   })
 
-  it('answers a question Codex asks in passing with a message, into the turn while it runs and after it otherwise', async () => {
+  it('answers one Codex question at a time while running and idle, preserving the others on replay', async () => {
     const created = await codexOpens(service.create('codex', []))
     const sessionId = created.sessionId!
     daemon.reply = () => {}
     await service.send(created.id, 'release it')
     await settle()
     daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } })
-    const asked = (id: string) => ({
+    const asked = (id: string, title: string) => ({
       method: 'item/completed',
-      params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id, text: '可以提交吗？\n- 可以\n- 先不要', delivery: 'async', questions: [{ title: '可以提交吗？', options: ['可以', '先不要'] }] } }
+      params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id, text: `${title}\n- 可以\n- 先不要`, delivery: 'async', questions: [{ title, options: ['可以', '先不要'] }] } }
     })
-    daemon.emit(sessionId, asked('call_1'))
+    daemon.emit(sessionId, asked('call_1', '可以提交吗？'))
     expect(service.get(created.id).chat).toMatchObject({ turn: 'running', request: { requestId: 'async:call_1', kind: 'question', title: '可以提交吗？', open: 1, async: true } })
 
-    await service.respond(created.id, 'async:call_1', { decision: 'allow', answers: { q1: ['可以'] } })
-    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以' }], expectedTurnId: 'turn-1' } })
-    expect(service.get(created.id).chat?.request).toBeUndefined()
+    daemon.emit(sessionId, asked('call_2', '可以推送吗？'))
+    await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以推送吗？\n→ 可以' }], expectedTurnId: 'turn-1' } })
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
 
-    daemon.emit(sessionId, asked('call_2'))
+    daemon.emit(sessionId, asked('call_3', '可以发布吗？'))
     daemon.emit(sessionId, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
-    expect(service.get(created.id).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:call_2', async: true } })
-    await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['先不要'] } })
-    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '先不要' }] } })
+    expect(service.get(created.id).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:call_1', async: true } })
+    await service.respond(created.id, 'async:call_3', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以发布吗？\n→ 可以' }] } })
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
+
+    service = serve()
+    await service.reconcile((await daemon.request('list', {})).sessions)
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
+    daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-2' } } })
+    await service.respond(created.id, 'async:call_1', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以提交吗？\n→ 可以' }], expectedTurnId: 'turn-2' } })
+    expect(service.get(created.id).chat?.request).toBeUndefined()
   })
 
   it.each(['idle timeout', 'process exit'])('keeps Codex questions in passing in sync with the %s', async (scenario) => {
@@ -3259,7 +3269,7 @@ describe('ConversationService', () => {
       expect(service.get(chat.id).sessionId).toBe(sessionId)
       await service.respond(chat.id, requestId, { decision: 'allow', answers: { q1: ['可以'] } })
       expect(question()).toMatchObject({ stageId, resolution: 'answered' })
-      expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以' }] } })
+      expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以提交吗？\n→ 可以' }] } })
     } else {
       daemon.exit(sessionId, 0)
       expect(question()).toMatchObject({ stageId, resolution: 'cancelled' })

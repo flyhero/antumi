@@ -1,6 +1,6 @@
 import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
-import { takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
+import { agentBypassMode, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { readerMode } from './agent-profile-service'
 import { backgroundWork } from './background-work'
 import type { ConversationService } from './conversation-service'
@@ -456,13 +456,13 @@ export class SquadService {
   // where auto is what it would take, as auto alone hangs on the model.
   private async developModes(squad: Squad, team: ChatPermissionMode | undefined, allowBypass: boolean): Promise<Record<string, ChatPermissionMode>> {
     const modes: Record<string, ChatPermissionMode> = {}
-    const allowed = (offered: readonly ChatPermissionMode[]) => offered.filter((mode) => allowBypass || mode !== 'bypass')
+    const allowed = (agent: AgentKind, offered: readonly ChatPermissionMode[]) => offered.filter((mode) => allowBypass || mode !== agentBypassMode(agent))
     for (const member of squad.members) {
       if (member.id === squad.leaderId || member.capability !== 'develop') continue
-      const offered = allowed(await this.chats.startModesFor(member.agent, providerOf(member)))
+      const offered = allowed(member.agent, await this.chats.startModesFor(member.agent, providerOf(member)))
       const mode = squadMemberMode(member, offered.includes('auto') ? offered : [...offered, 'auto'], team)
       modes[member.id] = mode !== 'auto' || offered.includes('auto') ? mode
-        : squadMemberMode(member, allowed(await this.chats.startModesFor(member.agent, providerOf(member), member.model)), team)
+        : squadMemberMode(member, allowed(member.agent, await this.chats.startModesFor(member.agent, providerOf(member), member.model)), team)
     }
     return modes
   }

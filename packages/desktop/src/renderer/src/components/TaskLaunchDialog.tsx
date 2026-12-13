@@ -100,7 +100,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
   const mode = supported && offered.includes(requestedMode) && !checkStartMode(dependencies, requestedMode) ? requestedMode : 'plan'
   const options = agent ? modeOptions(agent, ['plan', ...offered.filter((each) => each !== 'plan')]) : []
   const blocker = checkStart({ ...task, agent, profileId }, dependencies, profileId ? profile : undefined)
-  const label = mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' ? t('TaskActions.startAnalysis') : t('TaskActions.startExecution')
+  const label = mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' || mode === 'read-only' ? t('TaskActions.startAnalysis') : t('TaskActions.startExecution')
   const choose = (next: ModelChoice) => {
     if (agent) setChoices((known) => ({ ...known, [key]: next }))
   }
@@ -190,7 +190,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
           {checkStartMode(dependencies, 'ask') ? t('TaskLaunchDialog.dependenciesAreUnfinishedOnlyPlanningIsAvailableNow') : options.find((each) => each.value === mode)?.description ?? t('TaskLaunchDialog.planFirstThenExecuteAfterApproval')}
         </p>
         {profile && <p className="task-launch-description muted">{t('TaskLaunchDialog.runsAsAgent', { name: profile.name })}</p>}
-        {inPlace && mode !== 'plan' && mode !== 'readOnly' && <p className="task-launch-description muted">{t('SquadLaunchDialog.thisProjectIsNotAGitRepositoryChanges')}</p>}
+        {inPlace && mode !== 'plan' && mode !== 'readOnly' && mode !== 'read-only' && <p className="task-launch-description muted">{t('SquadLaunchDialog.thisProjectIsNotAGitRepositoryChanges')}</p>}
         <OtherProjectsHint agent={agent} projectCount={task.repos.length} />
         {agent && !providerId && <AgentQuotaHint agent={agent} model={modelText(model)} />}
         {blocker && <p className="modal-error">{reasonText(blocker, blocker)}</p>}

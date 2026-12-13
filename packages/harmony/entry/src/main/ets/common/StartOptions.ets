@@ -31,6 +31,8 @@ export class StartPick {
   from: string | null = null;
   // The computer's default mode for a new conversation; null for none, and for a task.
   defaultMode: string | null = null;
+  nativeModes: boolean = false;
+  nativeDshPresets: boolean = false;
 
   shownModel(): StartModel | null {
     const models = this.models ?? [];
@@ -38,7 +40,8 @@ export class StartPick {
   }
 
   modes(): string[] {
-    return this.agent === null ? [] : startModes(this.agent, this.shownModel());
+    return this.agent === null ? [] : startModes(this.agent, this.shownModel(), this.nativeDshPresets)
+      .filter((mode: string) => this.nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess'));
   }
 
   modeChoice(): StartModeChoice {
@@ -304,7 +307,7 @@ export struct StartOptionsGroup {
   OptionRows() {
     ListRow({
       icon: $r('sys.symbol.checkmark_shield'), title: say('permission_mode'), subtitle: this.pick.note().text, subtitleTone: this.pick.note().tone,
-      subtitleLines: 3, value: modeName(this.pick.agent ?? '', this.pick.shownMode()), tone: this.pick.shownMode() === 'bypass' ? 'danger' : '', first: true,
+      subtitleLines: 3, value: modeName(this.pick.agent ?? '', this.pick.shownMode()), tone: this.pick.note().tone === 'danger' ? 'danger' : '', first: true,
       onTap: () => {
         this.picking = 'mode';
       }

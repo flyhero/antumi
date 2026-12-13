@@ -5903,6 +5903,9 @@ export const MESSAGES = {
   "DiscussionAttachments.uploading": {"zh": "正在上传文本文件…", "en": "Uploading text files…"},
   "DiscussionDraft.imagesStayBehind": {"zh": "单人会话草稿中仍保留已添加的 {count} 张图片。", "en": "The one-agent draft still has its {count} {count, plural, one {image} other {images}}."},
   "DiscussionDraft.membersReadOnly": {"zh": "成员只读", "en": "Read-only members"},
+  "ChatOptionsBar.permissionUnavailableInSession": {"zh": "当前会话无法切换到完全权限，已保留当前权限模式。", "en": "Full access is unavailable in this conversation. Your current permission mode is still active."},
+  "DiscussionDraft.permissionRequiresProtectedAttachments": {"zh": "群聊需要保护附件目录。请选另一种权限模式。", "en": "Group chats protect their attachments. Choose another permission mode."},
+  "DiscussionDraft.memberPermissionBlocked": {"zh": "请为「{name}」选择群聊可用的权限模式。", "en": "Choose a permission mode available in group chats for {name}."},
   "DiscussionDraft.membersReadOnlyHint": {"zh": "讨论规则要求成员只读：可以读所选项目的代码，不改文件、不执行计划。权限模式只决定它们是否先问你", "en": "The discussion's rules keep members read-only: they read the projects' code but do not edit files or run plans. The permission mode only decides whether they ask you first"},
   "DiscussionDraft.newGroupChat": {
     "zh": "新群聊",

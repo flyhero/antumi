@@ -477,16 +477,30 @@ describe('DiscussionService', () => {
     expect(conversations.allowsBypass(dee.conversationId)).toBe(false)
   })
 
-  it('uses DSH automatic mode for a new or imported group member requesting bypass', async () => {
+  it('uses DSH workspace-write for new members and legacy bypass selections', async () => {
     const provider = await addProvider(undefined, ['dsh'])
     const discussion = await discussions.create(fields())
     await until(() => state(discussion.id) === 'done')
+    await expect(discussions.addMember(discussion.id, {
+      agent: 'dsh', name: 'Unrestricted', modelProvider: provider, permissionMode: 'danger-full-access'
+    })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
     for (const [name, permissionMode] of [['Default', undefined], ['Imported', 'bypass']] as const) {
       const joined = await discussions.addMember(discussion.id, { agent: 'dsh', name, modelProvider: provider, permissionMode })
       const member = by(joined, name)
-      expect(member.permissionMode).toBe('acceptEdits')
-      expect(conversations.get(member.conversationId).chatOptions?.permissionMode).toBe('acceptEdits')
+      expect(member.permissionMode).toBe('workspace-write')
+      expect(conversations.get(member.conversationId).chatOptions?.permissionMode).toBe('workspace-write')
       expect(conversations.allowsBypass(member.conversationId)).toBe(false)
+    }
+  })
+
+  it('keeps each CodeBuddy-family member’s native permission choice', async () => {
+    const discussion = await discussions.create(fields())
+    await until(() => state(discussion.id) === 'done')
+    for (const [agent, permissionMode] of [['codebuddy', 'dontAsk'], ['workbuddy', 'fullAccess']] as const) {
+      const joined = await discussions.addMember(discussion.id, { agent, name: agent, permissionMode })
+      const member = by(joined, agent)
+      expect(member.permissionMode).toBe(permissionMode)
+      expect(conversations.get(member.conversationId).chatOptions?.permissionMode).toBe(permissionMode)
     }
   })
 

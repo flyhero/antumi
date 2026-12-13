@@ -81,7 +81,7 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
 
   it('runs its models through its own dialect and registers as a kind of its own', () => {
     expect(workbuddy.kind).toBe('workbuddy')
-    expect(workbuddy.permissionModes).toEqual(['ask', 'acceptEdits', 'plan', 'auto', 'bypass'])
+    expect(workbuddy.permissionModes).toEqual(['ask', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypass', 'fullAccess'])
     expect(workbuddy.createDriver('stage', { cwd: '/work', extraDirs: [], resume: null })).not.toBe(codebuddy.createDriver('stage', { cwd: '/work', extraDirs: [], resume: null }))
   })
 })

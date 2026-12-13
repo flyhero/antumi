@@ -18,7 +18,7 @@ describe('antigravityProviderError', () => {
       summary: 'Antigravity 返回了空结果，这一轮没有完成'
     })
     expect(antigravityProviderError(line, 'en', 'managed-acp')?.detail).toContain('Settings → External agents')
-    expect(antigravityProviderError(line, 'en', 'agy-cli')?.detail).toContain('Settings → External agents')
+    expect(antigravityProviderError(line, 'en', 'agy-cli')?.detail).not.toContain('agy native ACP')
     expect(antigravityProviderError(line, 'en', 'agy-cli')?.detail).not.toContain('1.5.10')
   })
 

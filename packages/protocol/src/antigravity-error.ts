@@ -25,7 +25,7 @@ const ZH_COPY: Record<AntigravityRuntimeErrorCode, { managed: Copy; default: Cop
     },
     default: {
       summary: 'Antigravity 返回了空结果，这一轮没有完成',
-      detail: 'Antigravity 触发了空模型输出错误（model output error），本轮结果可能不完整。请重试；若频繁出现，可升级 agy CLI 或在「设置 → 外部智能体」切换到 agy 原生 ACP 后新开会话。'
+      detail: 'Antigravity 触发了空模型输出错误（model output error），本轮结果可能不完整。请重试；若频繁出现，可升级 agy CLI 后新开会话。'
     }
   },
   trajectory_empty: {
@@ -35,7 +35,7 @@ const ZH_COPY: Record<AntigravityRuntimeErrorCode, { managed: Copy; default: Cop
     },
     default: {
       summary: 'Antigravity 会话轨迹损坏，这一轮没有完成',
-      detail: 'Antigravity 在组装上下文时出错（trajectory converted to zero chat messages）。请新开会话重试；若频繁出现，可升级 agy CLI 或在「设置 → 外部智能体」切换到 agy 原生 ACP。'
+      detail: 'Antigravity 在组装上下文时出错（trajectory converted to zero chat messages）。请新开会话重试；若频繁出现，可升级 agy CLI。'
     }
   }
 }
@@ -48,7 +48,7 @@ const EN_COPY: Record<AntigravityRuntimeErrorCode, { managed: Copy; default: Cop
     },
     default: {
       summary: 'Antigravity returned an empty response; the turn did not complete',
-      detail: 'Antigravity hit an empty model output error (model output error); this turn may be incomplete. Retry, or if this recurs, upgrade agy CLI or switch to agy native ACP in Settings → External agents and start a new conversation.'
+      detail: 'Antigravity hit an empty model output error (model output error); this turn may be incomplete. Retry, or if this recurs, upgrade agy CLI and start a new conversation.'
     }
   },
   trajectory_empty: {
@@ -58,7 +58,7 @@ const EN_COPY: Record<AntigravityRuntimeErrorCode, { managed: Copy; default: Cop
     },
     default: {
       summary: 'Antigravity lost the conversation trajectory; the turn did not complete',
-      detail: 'Antigravity failed while building the conversation trajectory (trajectory converted to zero chat messages). Start a new conversation and retry; if this recurs, upgrade agy CLI or switch to agy native ACP in Settings → External agents.'
+      detail: 'Antigravity failed while building the conversation trajectory (trajectory converted to zero chat messages). Start a new conversation and retry; if this recurs, upgrade agy CLI.'
     }
   }
 }

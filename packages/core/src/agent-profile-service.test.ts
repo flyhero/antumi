@@ -1186,6 +1186,19 @@ describe('reusable agent roles and delegated work', () => {
     await expect(profiles.dispatch(parentId, developer.id, 'Start a module', 'module', 'shared', ['other-module'])).rejects.toEqual(invalid)
     await profiles.cancelForParent(parentId)
   })
+  it('skips unrelated parents with only finished delegations when starting a writer', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const other = await chats.create('claude', [], false, { permissionMode: 'ask' })
+    await profiles.dispatch(other.id, developer.id, 'Previous edit')
+    await profiles.cancelForParent(other.id)
+
+    const get = vi.spyOn(chats, 'get')
+    onTestFinished(() => get.mockRestore())
+    const writer = await profiles.dispatch(parentId, developer.id, 'Next edit')
+    await waitFor(() => store.call(writer.id).state === 'running')
+    expect(get).not.toHaveBeenCalledWith(other.id)
+  })
+
   it('serializes writers across conversations sharing a directory while readers run together', async () => {
     const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
     const other = await chats.create('claude', chats.get(parentId).projectPaths, false, { permissionMode: 'ask' })

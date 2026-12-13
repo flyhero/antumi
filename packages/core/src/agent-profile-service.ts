@@ -621,8 +621,7 @@ export class AgentProfileService {
       name: call.profile.name, roots, ...(call.parentId === parent.id ? { own: true } : {})
     }))
   }
-  // Active non-read-only calls with their writable roots, pre-filtered from SQLite so delivery
-  // checks do not scan completed history.
+  // Filter before looking up parents: each lookup reads that parent's delegation history.
   private activeWriters(): { call: AgentCall; roots: string[] }[] {
     return this.store.underwayCalls().flatMap((call) => {
       const owner = !call.readOnly && underway(call) ? this.lookup(call.parentId) : null
@@ -890,10 +889,8 @@ export class AgentProfileService {
       // What it would edit, against every edit under way: another member's, or a conversation's
       // (a member's own conversation stands in the caller's directories; its call says where it edits).
       const roots = this.writableRoots(call, current)
-      if (roots.length && (this.store.calls().some((each) => {
-        const owner = this.lookup(each.parentId)
-        return each.id !== call.id && !each.readOnly && underway(each) && owner && overlapping(this.writableRoots(each, owner), roots)
-      }) || this.chats.listAll().some((other) => other.id !== id && !other.agentCallId && !other.workspaceReadOnly && this.working(other) && overlapping(conversationRoots(other), roots)))) {
+      if (roots.length && (this.activeWriters().some((writer) => writer.call.id !== call.id && overlapping(writer.roots, roots))
+        || this.chats.listAll().some((other) => other.id !== id && !other.agentCallId && !other.workspaceReadOnly && this.working(other) && overlapping(conversationRoots(other), roots)))) {
         this.waitOn([call], 'writer')
         continue
       }

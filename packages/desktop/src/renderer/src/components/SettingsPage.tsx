@@ -1387,6 +1387,10 @@ export function SettingsPage() {
   const action = active?.action
   const actionOpen = action !== undefined && action.id === selectedId
   const body = panel && selectedId ? <panel.Body key={panel.id} selectedId={selectedId} onSelect={select} /> : null
+  const [footerVersion, setFooterVersion] = useState(packageJson.version)
+  useEffect(() => {
+    void appVersion().then((running) => { if (running) setFooterVersion(running) })
+  }, [])
 
   return (
     <div className="settings">
@@ -1428,7 +1432,7 @@ export function SettingsPage() {
             </div>
           ))}
         </nav>
-        <footer className="settings-nav-footer"><span>Antumi</span><span>v{packageJson.version}</span></footer>
+        <footer className="settings-nav-footer"><span>Antumi</span><span>v{footerVersion}</span></footer>
       </aside>
 
       <main className="settings-content" ref={content}>

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
-  CallerQuestion, MAX_TASK_CALL_CHECKS, TaskCall, agentDescriptor, agentMode, answerRef, answerToSend, callerAnswerMessage, callerReadOnly, checkAnswerQuestion,
+  CallerQuestion, MAX_TASK_CALL_CHECKS, TaskCall, agentBypassMode, agentDescriptor, agentMode, answerRef, answerToSend, callerAnswerMessage, callerReadOnly, checkAnswerQuestion,
   checkAskCaller, checkTaskDispatch, handedOutMode, type DelegationMode, checkTaskMessage, checkTaskProfile, latestQuestion, openQuestion, sendBackOf, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
   withSendBack, withoutMessageNotes,
   type AgentProfile, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, type ChatPermissionMode, type Conversation, type Task,
@@ -140,12 +140,12 @@ export class TaskCallService {
       const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
       const modes = adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes
       const permissionMode = handedOutMode({ user: target.profile ? agentMode(target.profile) : null, picked: input.permissionMode, caller: parent.chatOptions?.permissionMode,
-        allowsBypass: this.chats.allowsBypass(id), offered: modes.filter((mode) => mode !== 'plan' && mode !== 'readOnly') })
+        allowsBypass: this.chats.allowsBypass(id), offered: modes.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && mode !== 'read-only') })
       const plan = Boolean(input.plan)
       const blocker = checkTaskDispatch({ callerReadOnly: callerReadOnly(parent), open: this.openCount(id) + this.options.openElsewhere(id), plan, agentPlans: modes.includes('plan') })
       if (blocker) throw new Rejection(DISPATCH_REASON[blocker], DISPATCH_BLOCKED[blocker](target.name))
       const projects = await this.projectsOf(parent, input.projects)
-      const allowBypass = permissionMode === 'bypass' && this.chats.allowsBypass(id)
+      const allowBypass = permissionMode === agentBypassMode(target.agent) && this.chats.allowsBypass(id)
       await this.chats.validateStartOptions(target.agent, { permissionMode: plan ? 'plan' : permissionMode, model: target.model, effort: target.effort }, target.modelProvider ?? undefined)
       await this.options.trust(projects)
       const at = Date.now()

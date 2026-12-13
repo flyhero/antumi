@@ -1,3 +1,4 @@
+import { noticesBetween } from './attention'
 import { describe, expect, it } from 'vitest'
 import { Squad, SquadRun, type Conversation } from '@antumi/protocol'
 import { clockText, memberProgress, membersOffMode, orderedWorks, workHeadline } from './squad-progress'
@@ -67,4 +68,15 @@ describe('a squad run at a glance', () => {
     expect(clockText(3_725_000)).toBe('1:02:05')
     expect(clockText(-5)).toBe('0:00')
   })
+})
+
+it('notifies once for exhausted leader retries even without an approval popup', () => {
+  const snapshot = (value: SquadRun) => ({ tasks: {}, conversations: {}, unseen: {}, squadRuns: { [run.id]: value } })
+  const paused = { ...run, state: 'paused' as const }
+  const failed = { ...paused, delivery: { id: 'batch', workIds: [id(30)], text: 'result', wakeRetry: { failures: 3, retryAt: null } } }
+  expect(noticesBetween(snapshot(run), snapshot(failed), false, false)).toMatchObject([
+    { title: squad.name, target: { kind: 'task', id: run.taskId } }
+  ])
+  expect(noticesBetween(snapshot(failed), snapshot(failed))).toEqual([])
+  expect(noticesBetween(snapshot(run), snapshot(paused))).toEqual([])
 })

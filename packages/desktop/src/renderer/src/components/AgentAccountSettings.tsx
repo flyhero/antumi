@@ -1,7 +1,7 @@
 import { getLocale, t } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, DEFAULT_ACCOUNT, accountUsage, accountsSupported, activeAccount, agentDescriptor, isAgentKind, type AccountCredits, type AccountKey, type AgentAccount, type AgentKind, type WorkbuddyPlugin } from '@antumi/protocol'
-import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInSupported, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountKeysSupported, useCore } from '../core-store'
+import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInEditions, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountKeysSupported, useCore } from '../core-store'
 import { accountName, accountsOf } from '../agent-accounts'
 import { filesHere } from '../desktop-bridge'
 import { agentLabel } from '../labels'
@@ -84,7 +84,7 @@ function CreditsForm({ submit, onCancel }: { submit: (credits: AccountCredits) =
   )
 }
 
-// The browser sign-in as WorkBuddy's own app does it: the page to open (or copy), and the wait until the user has finished there.
+// The browser sign-in as the service's own client does it: the page to open (or copy), and the wait until the user has finished there.
 function BrowserSignIn({ agent, id, onClose }: { agent: AgentKind; id: string; onClose: () => void }) {
   const [url, setUrl] = useState<string | null>(null)
   const [state, setState] = useState<{ state: string; error: string | null }>({ state: 'waiting', error: null })
@@ -116,7 +116,8 @@ function BrowserSignIn({ agent, id, onClose }: { agent: AgentKind; id: string; o
         {state.state === 'done' ? t('AgentAccounts.browserDone') : state.state === 'failed' ? t('AgentAccounts.browserFailed', { value1: state.error ?? '' }) : t('AgentAccounts.browserWaiting')}
       </span>
       <button type="button" className="button ghost" onClick={onClose}>{state.state === 'waiting' ? t('ChatCommandSettings.cancel') : t('AgentAccounts.browserClose')}</button>
-      <p className="settings-row-description">{t('AgentAccounts.browserNote')}</p>
+      {/* An agent that reads credits signs in as its desktop app (WorkBuddy), which its note warns of; any other as its own CLI. */}
+      <p className="settings-row-description">{agentDescriptor(agent).accountCredits ? t('AgentAccounts.browserNote') : t('AgentAccounts.browserNoteCli', { value1: agentLabel(agent) })}</p>
     </div>
   )
 }
@@ -127,7 +128,7 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
   const [rekeying, setRekeying] = useState(false)
   const [givingCredits, setGivingCredits] = useState(false)
   const [browsing, setBrowsing] = useState(false)
-  const browserSupported = useAccountBrowserSignInSupported()
+  const browserEditions = useAccountBrowserSignInEditions(account.agent)
   const credits = agentDescriptor(account.agent).accountCredits
   const creditsSupported = useAccountCreditsSupported()
   const checkinSupported = useAccountCheckinStatusSupported()
@@ -139,7 +140,7 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
   const keyed = Boolean(account.edition)
   // A key account signs in again by being given a key.
   // An account of an agent that signs in in the browser signs in there; one that takes only keys is given a key.
-  const inBrowser = keyed && browserSupported && takesCredits
+  const inBrowser = keyed && browserEditions.includes(account.edition ?? '')
   const signIn = () => inBrowser ? setBrowsing(true) : keyed ? setRekeying(true) : void act(() => signInAccount(account.agent, account.id))
   const detail = [accountDetail(account), account.plan].filter(Boolean).join(' · ')
   const trigger = useRef<HTMLButtonElement>(null)
@@ -217,11 +218,16 @@ function AccountRow({ account, active }: { account: AgentAccount; active: boolea
 
 // Adding one signs it in right away: with an API key where the agent takes them, else in the
 // terminal panel, which opens on it.
-// An agent whose service has a sign-in in the browser (WorkBuddy): the account is added by its edition, then signed in there.
-// Nobody is asked for an API key; one can still be added from the menu's key form.
-function AddBrowserAccount({ agent }: { agent: AgentKind }) {
-  const editions = agentDescriptor(agent, getLocale()).accountKeys?.editions ?? []
+// An agent whose service has a sign-in in the browser (WorkBuddy, CodeBuddy): the account is added by its edition, then signed in
+// there. Nobody is asked for an API key; one can still be added from the menu's key form, or here for an edition with no browser
+// sign-in (CodeBuddy's iOA).
+function AddBrowserAccount({ agent, browserEditions }: { agent: AgentKind; browserEditions: readonly string[] }) {
+  const all = agentDescriptor(agent, getLocale()).accountKeys?.editions ?? []
+  const editions = all.filter((each) => browserEditions.includes(each.id))
+  const keysSupported = useAccountKeysSupported()
+  const keyOnly = keysSupported && all.some((each) => !browserEditions.includes(each.id))
   const [adding, setAdding] = useState(false)
+  const [keying, setKeying] = useState(false)
   const [label, setLabel] = useState('')
   const [edition, setEdition] = useState(editions[0]?.id ?? '')
   const [signing, setSigning] = useState<string | null>(null)
@@ -248,7 +254,12 @@ function AddBrowserAccount({ agent }: { agent: AgentKind }) {
           <button type="button" className="button ghost" onClick={() => setAdding(false)}>{t('ChatCommandSettings.cancel')}</button>
           <button type="submit" className="button primary" disabled={busy || !edition}>{t('AgentAccounts.browserSignIn')}</button>
         </form>
-        : <div className="chat-command-actions account-add"><button type="button" className="button" onClick={() => setAdding(true)}>{t('AgentAccounts.add', { value1: agentLabel(agent) })}</button></div>}
+        : keying
+          ? <KeyForm agent={agent} withLabel submit={async (label, key) => (await addAccount(agent, label, key)) !== null} onCancel={() => setKeying(false)} />
+          : <div className="chat-command-actions account-add">
+            <button type="button" className="button" onClick={() => setAdding(true)}>{t('AgentAccounts.add', { value1: agentLabel(agent) })}</button>
+            {keyOnly && <button type="button" className="button ghost" onClick={() => setKeying(true)}>{t('AgentAccounts.addWithKey')}</button>}
+          </div>}
       {signing && <BrowserSignIn agent={agent} id={signing} onClose={() => setSigning(null)} />}
     </div>
   )
@@ -257,9 +268,9 @@ function AddBrowserAccount({ agent }: { agent: AgentKind }) {
 function AddAccount({ agent }: { agent: AgentKind }) {
   const keys = agentDescriptor(agent, getLocale()).accountKeys
   const keysSupported = useAccountKeysSupported()
-  const browserSupported = useAccountBrowserSignInSupported()
+  const browserEditions = useAccountBrowserSignInEditions(agent)
   const [adding, setAdding] = useState(false)
-  if (keys && browserSupported && agentDescriptor(agent).accountCredits) return <AddBrowserAccount agent={agent} />
+  if (keys && browserEditions.length) return <AddBrowserAccount agent={agent} browserEditions={browserEditions} />
   if (keys && keysSupported) {
     return adding
       ? <KeyForm agent={agent} withLabel submit={async (label, key) => (await addAccount(agent, label, key)) !== null} onCancel={() => setAdding(false)} />

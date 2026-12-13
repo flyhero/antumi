@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatModelRequest, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
-import { NO_FILES_TO_REWIND, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
+import { NO_FILES_TO_REWIND, QUESTION_REPLY_PREFIX, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { stderrExcerpt, type ChatStartSnapshot } from './chat-start-report'
 import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-status'
@@ -807,7 +807,7 @@ export class ChatHost {
       this.record(live, { dir: 'reply', at: this.now(), requestId, answers: reply.answers })
       this.flush(live)
       const busy = inTurn(live.driver)
-      if (reply.text) await this.send(conversationId, reply.text, [], true, busy && live.driver.canSteer())
+      if (reply.text) await this.send(conversationId, reply.text, [], true, busy && live.driver.canSteer(), QUESTION_REPLY_PREFIX + randomUUID())
       return
     }
     const frames = live.driver.respond(requestId, answer)

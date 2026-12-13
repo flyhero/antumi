@@ -468,7 +468,7 @@ describe('core connection startup', () => {
     expect(useCore.getState().inboxes).toEqual({})
   })
 
-  it('keeps teams on a failed reconnect read and clears them on a successful empty read', async () => {
+  it.each(['app', 'requests'] as const)('keeps %s teams on a failed reconnect read and clears them on a successful empty read', async (scope) => {
     const id = crypto.randomUUID()
     const leaderId = crypto.randomUUID()
     const squad = {
@@ -482,13 +482,15 @@ describe('core connection startup', () => {
     const second = core((method, reply, reject) => method === 'squads.list' ? reject() : reply([]), ['squads'])
     const third = core((_method, reply) => reply([]), ['squads'])
     vi.mocked(connectRpc).mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValue(third)
-    startCoreConnection()
+    startCoreConnection(scope)
     await vi.advanceTimersByTimeAsync(0)
     expect(useCore.getState().squads[id]).toMatchObject(squad)
+    notify(first, 'squads.changed', { squad: { ...squad, name: 'Renamed' } })
+    expect(useCore.getState().squads[id]?.name).toBe('Renamed')
     first.close()
     await vi.advanceTimersByTimeAsync(1000)
     expect(useCore.getState().rpc).toBe(second)
-    expect(useCore.getState().squads[id]).toMatchObject(squad)
+    expect(useCore.getState().squads[id]?.name).toBe('Renamed')
     second.close()
     await vi.advanceTimersByTimeAsync(1000)
     expect(useCore.getState().rpc).toBe(third)

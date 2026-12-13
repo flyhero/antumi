@@ -58,7 +58,7 @@ describe('SkillsSettingsSection', () => {
     expect(html).toContain('搜索技能市场')
     expect(html).toContain('从其他仓库安装')
     expect(html).toContain('搜 skills.sh 上的技能')
-    expect(html).toContain('aria-checked="true">已安装</button>')
+    expect(html).toContain('aria-checked="true" tabindex="0">已安装</button>')
     expect(html).not.toContain('发现技能')
   })
 

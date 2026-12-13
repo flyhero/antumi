@@ -44,6 +44,9 @@ export type AgentDescriptor = {
   discussionMode: ChatPermissionMode
   // Whether bypass can coexist with protected reference directories.
   bypassWithReferences?: false
+  bypassMode?: ChatPermissionMode
+  legacyPermissionModes?: Readonly<Partial<Record<ChatPermissionMode, ChatPermissionMode | null>>>
+  runtimeAutoMode?: true
   modelIdLabel?: (id: string) => string
   // What it works in as a squad's leader or read-only member: its folders stay read-only whatever
   // the mode, so not a planning mode, in which it would propose a plan rather than do the work.
@@ -110,6 +113,9 @@ export type AgentDescriptor = {
   // Reads each account's credits with a token the user gives it (WorkBuddy's), and may claim the day's check-in on the sites
   // that have one: the editions of accountKeys whose service has a check-in.
   accountCredits?: { checkinEditions: readonly string[] }
+  // The editions of accountKeys whose accounts may also be signed in in the browser, as the service's own client does it; core renews
+  // the sign-in. Older clients offer it only where accountCredits is set.
+  accountBrowserSignIn?: { editions: readonly string[] }
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.

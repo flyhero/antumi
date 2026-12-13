@@ -310,7 +310,10 @@ const conversations = new ConversationService(
       const forChannel = Boolean(conversationsStore.get(event.conversationId)?.channel)
       if (forChannel) channels?.conversationItems(event.conversationId, event.items)
       else if (!sourceInvestigations?.managed(event.conversationId)) { if (!sourceRunHalted(event.conversationId)) limits.observe(event.conversationId, event.items) }
-      else if (event.items.some((item) => item.kind === 'usageLimit')) sourceInvestigations.waiting(event.conversationId, 'quota-exhausted')
+      else {
+        const limit = event.items.find((item) => item.kind === 'usageLimit')
+        if (limit) sourceInvestigations.waiting(event.conversationId, limit.rateLimited ? 'rate-limited' : 'quota-exhausted')
+      }
       schedules.observe(event.conversationId, event.items)
       turns.observe(event.conversationId, event.items)
       smallModels.observe(event.items)
@@ -636,7 +639,7 @@ for (const kind of AGENT_KINDS) {
   if (identify) authentication[kind] = () => identify(accounts.home(kind, accounts.activeOf(kind)))
 }
 
-// What WorkBuddy runs beside its chats (workbuddy-services.ts): its plugin store, its balance per account, its browser sign-in.
+// What WorkBuddy runs beside its chats (workbuddy-services.ts): its plugin store, its balance per account, its check-in.
 const workbuddy = workbuddyServices({ pluginStore: paths.workbuddyPlugins, accounts: () => accounts, balanceChanged: (id) => void usage.readAccount(workbuddy.agent, id) })
 usageSources[workbuddy.agent] = workbuddy.usage
 
@@ -885,8 +888,11 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
   credentials,
   accountSessions: (agent, id) => conversationsStore.accountSessions(agent, id),
-  // WorkBuddy's browser sign-in, which goes out as the app's own client (docs/WORKBUDDY.md).
-  browserSignIn: workbuddy.browserSignIn
+  // The browser sign-in of each agent that has one, as its adapter does it (docs/WORKBUDDY.md, docs/CODEBUDDY.md).
+  browserSignIn: Object.fromEntries(AGENT_KINDS.flatMap((agent) => {
+    const flow = adapterOf(agent).accounts?.browserSignIn
+    return flow ? [[agent, flow]] : []
+  }))
 })
 channels = new ChannelService(channelStore, {
   conversations,
@@ -989,6 +995,8 @@ setActiveAgentProxy(agentProxy)
 chooseBackends(initialChatSettings)
 await accounts.load()
 workbuddy.start()
+// Browser sign-ins are kept alive in the background, so one nobody uses for a while does not run out its refresh token.
+setInterval(() => void accounts.renewSignIns().catch((error: unknown) => console.error('[antumi-core] sign-in renewal failed', error)), 30 * 60_000).unref()
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)

@@ -8,6 +8,9 @@ export function isLiteralSlashPrompt(text: string, references?: readonly ChatRef
   return hasLeadingChatReference(text, references) || parseQuotes(text).quotes.length > 0
 }
 
+// The message ref survives queueing, retries and replay, even when the reply and send are far apart.
+export const QUESTION_REPLY_PREFIX = 'question-reply:'
+
 // What happened in a chat stage, in order: a frame from the agent or to it, a note Antumi made,
 // the process ending. A stage's log holds these, and replaying them rebuilds the stage.
 export type ChatRecord =

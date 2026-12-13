@@ -3,7 +3,7 @@ import { mergeComposerImages } from '../browser-context'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
+import { agentDescriptor, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
 import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
@@ -89,9 +89,14 @@ export function resolveDraftPermissionMode(input: {
   if (!agent) return { mode: null, fallbackFrom: null }
   const readOnly = profile?.capability === 'readOnly'
   if (readOnly && !readsByInstruction) return { mode: agentDescriptor(agent).readOnlyMode, fallbackFrom: null }
+  const compatibleMode = (mode: ChatPermissionMode | null | undefined) => {
+    if (!mode || offeredModes.includes(mode)) return mode
+    return restorePermissionMode(agent, mode)
+  }
   if (explicitMode !== undefined) {
+    const restored = compatibleMode(explicitMode)
     return {
-      mode: offeredModes.includes(explicitMode) ? explicitMode : (issue ? reading : null) ?? defaultStartMode(agent, offeredModes),
+      mode: restored && offeredModes.includes(restored) ? restored : (issue ? reading : null) ?? defaultStartMode(agent, offeredModes),
       fallbackFrom: null
     }
   }
@@ -104,8 +109,9 @@ export function resolveDraftPermissionMode(input: {
     return { mode: agentSupportsReadOnly(agent) && offeredModes.includes(readOnlyMode) ? readOnlyMode : defaultStartMode(agent, offeredModes), fallbackFrom: null }
   }
   if (issue) return { mode: reading ?? defaultStartMode(agent, offeredModes), fallbackFrom: null }
+  const restored = compatibleMode(rememberedMode)
   if (reused) {
-    const mode = rememberedMode && offeredModes.includes(rememberedMode) ? rememberedMode : defaultStartMode(agent, offeredModes)
+    const mode = restored && offeredModes.includes(restored) ? restored : defaultStartMode(agent, offeredModes)
     return { mode, fallbackFrom: null }
   }
   if (globalDefault) {
@@ -113,7 +119,7 @@ export function resolveDraftPermissionMode(input: {
     const waitingCatalog = catalogLoading && needsCatalogForMode(agent, globalDefault, backend, Boolean(onProvider))
     return { mode: resolved.mode, fallbackFrom: resolved.fallback && !waitingCatalog ? globalDefault : null }
   }
-  const mode = rememberedMode && offeredModes.includes(rememberedMode) ? rememberedMode : defaultStartMode(agent, offeredModes)
+  const mode = restored && offeredModes.includes(restored) ? restored : defaultStartMode(agent, offeredModes)
   return { mode, fallbackFrom: null }
 }
 
@@ -263,7 +269,9 @@ export function ConversationDraft() {
   const efforts = model?.efforts ?? []
   // A mode the model or settings no longer allow falls back to that agent's available default.
   const activeBackend = useAgentBackend(agent, onProvider)
-  const offeredModes = agent ? startModes(agent, model, activeBackend, onProvider) : []
+  const nativeModes = rpc?.features.includes('codebuddy-native-permission-modes')
+  const offeredModes = agent ? permissionModesForClient(agent, startModes(agent, model, activeBackend, onProvider), rpc?.features.includes('dsh-native-permission-presets') ?? false)
+    .filter((mode) => nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess')) : []
   const investigationModes = usePreferences((s) => s.investigationModes)
   const reading = agent && issue ? investigationMode(agent, offeredModes, investigationModes[agent]) : null
   const globalDefaultPermission = useCore((s) => s.chatSettings?.defaultPermissionMode)
@@ -311,9 +319,9 @@ export function ConversationDraft() {
             ? t('ConversationDraft.defaultPermissionFallbackWithDescription', { requested: globalPermissionModeLabel(fallbackFrom), agent: agentLabel(agent), actual: modeLabel(agent, mode), description: currentModeDescription })
             : t('ConversationDraft.defaultPermissionFallback', { requested: globalPermissionModeLabel(fallbackFrom), agent: agentLabel(agent), actual: modeLabel(agent, mode) })
         }
-      : (mode === 'acceptEdits' || mode === 'auto' || mode === 'bypass') && currentModeDescription
+      : (mode === 'acceptEdits' || mode === 'auto' || mode === 'bypass' || mode === 'dontAsk' || mode === 'fullAccess') && currentModeDescription
         ? {
-            tone: mode === 'bypass' ? ('bypass' as const) : undefined,
+            tone: mode === 'bypass' || mode === 'fullAccess' ? ('bypass' as const) : undefined,
             text: t('ConversationDraft.permissionModeSummary', { mode: modeLabel(agent, mode), description: currentModeDescription })
           }
         : null

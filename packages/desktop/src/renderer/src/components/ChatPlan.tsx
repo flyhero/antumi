@@ -167,12 +167,16 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
     return conversation ? hasReadOnlyFence(conversation) : false
   })
   const schedulable = useSchedulesSupported() && agentDescriptor(agent).capabilities.unattended && !fenced && !savePlan && !routine
-  const runModes = RUN_MODES.filter((mode) => (item.runModes ?? modes).includes(mode))
+  const offeredRunModes = item.runModes ?? modes
+  const nativeRunMode = offeredRunModes.length === 1 && offeredRunModes[0] === 'workspace-write' ? 'workspace-write' : null
+  const runModes = RUN_MODES.filter((mode) => offeredRunModes.includes(mode))
   const picked = usePreferences((s) => s.planRunMode)
   const runMode: RunMode = runModes.includes(picked) ? picked : runModes.includes('auto') ? 'auto' : runModes[0] ?? 'ask'
-  const modesSupported = usePlanModesSupported() && runModes.length > 0
+  const modesSupported = usePlanModesSupported() && (runModes.length > 0 || nativeRunMode !== null)
   const choices: PlanChoice[] = squadStart ? (savePlan ? ['squad', 'save', 'revise', 'stop'] : ['squad', 'revise', 'stop']) : savePlan ? ['save', 'revise', 'stop'] : modesSupported ? ['run', 'revise', 'stop'] : ['allow', 'allowForSession', 'revise', 'stop']
-  const [choice, setChoice] = useState<PlanChoice>(choices[0] ?? 'revise')
+  // The squad may arrive after the request. Follow the default until the user picks an option.
+  const [selected, setChoice] = useState<PlanChoice | null>(null)
+  const choice = selected && choices.includes(selected) ? selected : choices[0] ?? 'revise'
   const noteInput = useRef<HTMLInputElement>(null)
   const preview = useRef<HTMLDivElement>(null)
   const long = (item.detail ?? '').split('\n').length > PREVIEW_LINES
@@ -214,7 +218,7 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
       if (await respond('deny', message ? { message } : {}) && commented) setQuotes(conversationId, [])
     } else if (choice === 'run') {
       // The decision too, for what reads only that: asking is allow, anything freer goes ahead.
-      await respond(runMode === 'ask' ? 'allow' : 'allowForSession', { mode: runMode })
+      await respond(nativeRunMode || runMode === 'ask' ? 'allow' : 'allowForSession', { mode: nativeRunMode ?? runMode })
     } else {
       await respond(choice)
     }
@@ -301,7 +305,11 @@ export function ChatPlanCard({ conversationId, item, modes }: { conversationId: 
       <div className="chat-approve-footer">
         <span className="chat-approve-hint">{t('ChatPlan.numberKeysToSelectEnterToSubmitEsc')}</span>
         {choice === 'run'
-          ? <RunModeButton modes={runModes} mode={runMode} disabled={busy || saving} onRun={() => void submit()} agent={agent} />
+          ? nativeRunMode
+            ? <button type="button" className="button primary" disabled={busy || saving} onClick={() => void submit()}>
+              {tr('ChatPlan.run', { value1: modeLabel(agent, nativeRunMode), value2: <kbd>↵</kbd> })}
+            </button>
+            : <RunModeButton modes={runModes} mode={runMode} disabled={busy || saving} onRun={() => void submit()} agent={agent} />
           : (
             <button type="button" className="button primary" disabled={busy || saving} onClick={() => void submit()}>
               {SUBMIT_LABEL[choice]}<kbd>↵</kbd>

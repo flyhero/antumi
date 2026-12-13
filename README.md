@@ -4,7 +4,7 @@
 
 ### 把你的 Agent 变成替你值班的智能体。
 
-给 Claude Code、Codex 起个名字，交代好职责、记忆和权限，它就是一个能独立干活的智能体：<br>有自己的常驻会话，接 Bug、做任务、按点巡视、在群里答同事的问题，把要你点头的事收到一处。<br>用的还是你已经装好的 CLI 和登录，二十种 Agent 都能当底座。
+给 Claude Code、Codex 起个名字，交代好职责、记忆和权限，它就是一个能独立干活的智能体：<br>有自己的常驻会话，接 Bug、做任务、按点巡视、在群里答同事的问题，把要你点头的事收到一处。<br>用的还是你已经装好的 CLI 和登录，二十二种 Agent 都能当底座。
 
 [![Release](https://img.shields.io/github/v/release/flyhero/antumi?include_prereleases&label=release&color=blue)](https://github.com/flyhero/antumi/releases)
 [![Downloads](https://img.shields.io/github/downloads/flyhero/antumi/total?color=blue)](https://github.com/flyhero/antumi/releases)
@@ -38,7 +38,9 @@
   <a href="#支持的-agent" title="MiniMax Code"><img src="docs/assets/agents/mcode.svg" alt="MiniMax Code" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#支持的-agent" title="Qoder（国际版）"><img src="docs/assets/agents/qoder.svg" alt="Qoder（国际版）" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#支持的-agent" title="Qoder CN（国内版）"><img src="docs/assets/agents/qodercn.svg" alt="Qoder CN（国内版）" width="32" height="32" /></a>&nbsp;&nbsp;
-  <a href="#支持的-agent" title="Kiro CLI"><img src="docs/assets/agents/kiro.svg" alt="Kiro CLI" width="32" height="32" /></a>
+  <a href="#支持的-agent" title="Kiro CLI"><img src="docs/assets/agents/kiro.svg" alt="Kiro CLI" width="32" height="32" /></a>&nbsp;&nbsp;
+  <a href="#支持的-agent" title="豆包"><img src="packages/desktop/src/renderer/src/assets/doubao.png" alt="豆包" width="32" height="32" /></a>&nbsp;&nbsp;
+  <a href="#支持的-agent" title="小浣熊"><img src="packages/desktop/src/renderer/src/assets/raccoon.png" alt="小浣熊" width="32" height="32" /></a>
 </p>
 
 <img src="docs/assets/showcase.png" alt="Antumi 桌面端，同一个会话在手机上接着做，同事在 Slack、飞书、钉钉群里 @ 智能体" />
@@ -72,7 +74,7 @@ https://github.com/user-attachments/assets/74747188-10e9-4d1d-b444-86c867f25c58
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/overview-dark.svg" />
-  <img src="docs/assets/readme/overview-light.svg" alt="活怎么流转：任务和 Bug、同事在群里的提问、你在常驻会话或手机、微信上交代的事、到点的定时任务和巡视进来；你的智能体带着它的指令、记忆和权限接住，自动接手新事项、在群里读代码答疑、每个任务一个 worktree 并能派给别的智能体、到点就跑且额度用完换号；交给你已经装好的二十种 Agent，沿用它们自己的登录；进展写回原事项，答案回在群里那条消息下，要你批准和验收的事收在总览并发通知，巡视结果记成待办" width="100%" />
+  <img src="docs/assets/readme/overview-light.svg" alt="活怎么流转：任务和 Bug、同事在群里的提问、你在常驻会话或手机、微信上交代的事、到点的定时任务和巡视进来；你的智能体带着它的指令、记忆和权限接住，自动接手新事项、在群里读代码答疑、每个任务一个 worktree 并能派给别的智能体、到点就跑且额度用完换号；交给你已经装好的二十二种 Agent，沿用它们自己的登录；进展写回原事项，答案回在群里那条消息下，要你批准和验收的事收在总览并发通知，巡视结果记成待办" width="100%" />
 </picture>
 
 下面四件事最常用，交给智能体或直接交给 Agent 都行，点图看大图。其余的见[还能做什么](#还能做什么)，配置步骤都在[使用指南](docs/GETTING-STARTED.md)。
@@ -208,7 +210,7 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 
 ## 支持的 Agent
 
-二十种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI。装了哪个用哪个，都能当智能体的底座，彼此能相互移交，也都能被 `@` 委派。
+二十二种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊。装了哪个用哪个，都能当智能体的底座，彼此能相互移交，也都能被 `@` 委派。
 
 <details>
 <summary><b>各 Agent 的权限模式和支持的功能</b></summary>
@@ -235,6 +237,8 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 | [**Qoder（国际版）**](docs/QODER.md) | 询问 · 自动接受编辑 · 自动审查 | — | — | ✓ | ✓ |
 | [**Qoder CN（国内版）**](docs/QODER.md) | 询问 · 自动接受编辑 · 自动审查 | — | — | ✓ | ✓ |
 | [**Kiro CLI**](docs/KIRO.md)（3.0+） | 监督确认 · 自动执行 | — | ✓ | ✓ | — |
+| **豆包** | 始终询问 · 有风险时询问 · 全部放行 | — | — | — | — |
+| **小浣熊** | 默认 · 不限文件 · 完全访问 | — | — | — | — |
 
 - 「只读委派」为 — 的，只能以可改代码的方式被委派。
 - 你自己聊的会话里，「全部放行」不会默认选中。定时和预约这类无人值守运行一律「全部放行」：什么都不问，能一口气做完。

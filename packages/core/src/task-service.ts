@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { ChatPermissionMode, TaskReviewNotice } from '@antumi/protocol'
+import { agentBypassMode, restorePermissionMode, type ChatPermissionMode, type TaskReviewNotice } from '@antumi/protocol'
 import type { TaskCreationLink, TaskWriteLink } from './task-store'
 import type { AgentProfile } from '@antumi/protocol'
 import { stat } from 'node:fs/promises'
@@ -807,13 +807,15 @@ export class TaskService {
       const going = run?.kind === 'allowed' ? run.mode : unattended
       // By hand with no mode picked, it plans where that is all the task can do yet.
       const unpicked = held && !checkStartMode(dependencies, held) ? held : 'plan'
-      const permissionMode = run?.kind === 'waits' ? held ?? run.mode
+      const selectedMode = run?.kind === 'waits' ? held ?? run.mode
         : going ? await chats.unattendedStartMode(agent, going, launch.model, provider) : launch.permissionMode ?? unpicked
+      const permissionMode = restorePermissionMode(agent, selectedMode)
       const modeBlocker = checkStartMode(dependencies, permissionMode)
       if (modeBlocker) throw new Rejection(modeBlocker)
       // Allowing everything is the user's word on the agent: this start need not bring it again.
-      const bypassable = !waits && (Boolean(allowBypass) || run?.kind === 'allowed' || (permissionMode === 'bypass' && held === 'bypass'))
-      if (permissionMode === 'bypass' && !bypassable && going !== 'bypass') throw new Rejection('chat-option-invalid', '全部放行需要先在设置中开启')
+      const bypass = agentBypassMode(agent)
+      const bypassable = !waits && (Boolean(allowBypass) || run?.kind === 'allowed' || (permissionMode === bypass && held === bypass))
+      if (permissionMode === bypass && !bypassable && going !== 'bypass') throw new Rejection('chat-option-invalid', '全部放行需要先在设置中开启')
       const as = profile ?? given ?? undefined
       // A leader coordinates in its run's mode, held to that by its brief (see readerMode).
       const chatMode = coordinator ? readerMode(agent, permissionMode, Boolean(allowBypass)) : permissionMode

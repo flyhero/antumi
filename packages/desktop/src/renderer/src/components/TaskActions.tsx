@@ -340,9 +340,10 @@ function StartButton({ task, dependencies, labelled }: { task: Task; dependencie
     )
   }
   const plan = startKind(dependencies) === 'plan'
+  const retry = !plan && task.squadId && task.plan?.approved
   return (
     <LaunchButton
-      label={plan ? t('SquadLaunchDialog.startPlanning') : t('TaskActions.startExecution')}
+      label={retry ? t('TaskActions.retryTeamStart') : plan ? t('SquadLaunchDialog.startPlanning') : t('TaskActions.startExecution')}
       className={labelled ? 'primary' : 'run-button'}
       Icon={plan ? ChatIcon : PlayIcon}
       reason={starting ? t('SettingsPage.starting') : blocker && blockerText(blocker, unfinished(dependencies))}
@@ -422,7 +423,7 @@ async function startNow(task: Task, launch: TaskLaunch): Promise<void> {
 }
 
 function startLabel(mode: ChatPermissionMode): string {
-  return mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' ? t('TaskActions.startAnalysis') : t('TaskActions.executeDirectly')
+  return mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' || mode === 'read-only' ? t('TaskActions.startAnalysis') : t('TaskActions.executeDirectly')
 }
 
 // Starts at once in the mode the task keeps; the menu beside it picks that mode, planning first or
@@ -430,7 +431,7 @@ function startLabel(mode: ChatPermissionMode): string {
 function StartSplitButton({ task, dependencies, launch }: { task: Task; dependencies: readonly Task[]; launch: TaskLaunch }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
-  const writes = launch.mode !== 'plan' && launch.mode !== 'readOnly'
+  const writes = launch.mode !== 'plan' && launch.mode !== 'readOnly' && launch.mode !== 'read-only'
   const inPlace = useEditsInPlace(task)
   const starting = useCore((s) => s.startingTasks.includes(task.id))
   const agent = task.agent
@@ -453,7 +454,7 @@ function StartSplitButton({ task, dependencies, launch }: { task: Task; dependen
       />
     )
   }
-  const direct = launch.offered.filter((mode) => mode !== 'plan' && mode !== 'readOnly')
+  const direct = launch.offered.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && mode !== 'read-only')
   const described = option(launch.mode)
   return (
     <>

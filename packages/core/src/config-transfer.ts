@@ -7,7 +7,9 @@ import {
   ChatCommandFields,
   ConfigTransferBundle,
   CONFIG_TRANSFER_KIND,
+  CONFIG_TRANSFER_PATH_RESERVE_BYTES,
   CONFIG_TRANSFER_SCHEMA_VERSION,
+  RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
   SquadFields,
   agentMode,
@@ -260,6 +262,14 @@ export class ConfigTransferService {
       source: { ...(this.deps.version ? { appVersion: this.deps.version } : {}), ...(this.deps.platform ? { platform: this.deps.platform } : {}) },
       agents, squads, discussionPresets, chatCommands, modelProviders, mcpServers, notes: notes.slice(0, 500)
     })
+    // The import wraps the file's text in one JSON frame; escaping and the envelope roughly double
+    // it, and the user may still map paths. An export no import could ever take back is refused
+    // here, before the download is offered, not with an opaque close at import.
+    const content = JSON.stringify(bundle, null, 2)
+    const frame = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'config.previewImport', params: { content } })
+    if (Buffer.byteLength(frame, 'utf8') + CONFIG_TRANSFER_PATH_RESERVE_BYTES > RPC_MAX_FRAME_BYTES) {
+      throw new Rejection('config-transfer-too-large', '导出的配置过大，导入时无法装进单个请求，请少选几个类别或精简条目后再试')
+    }
     return bundle
   }
 
@@ -743,7 +753,7 @@ export class ConfigTransferService {
     }
     if (category === 'squads' || category === 'discussionPresets') {
       const entry = bundle[category].find((each) => each.sourceId === sourceId)
-      const fullAccess = entry?.fields.members.filter((member) => member.permissionMode === 'bypass').length ?? 0
+      const fullAccess = entry?.fields.members.filter((member) => (member.permissionMode === 'bypass' || member.permissionMode === 'fullAccess' || member.permissionMode === 'danger-full-access')).length ?? 0
       if (fullAccess > 0) notes.push({ code: 'permission-change', message: `导入此配置后，${fullAccess} 名成员的权限模式将设为「完全访问」。` })
       notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
     }

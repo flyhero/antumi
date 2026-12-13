@@ -2,6 +2,7 @@ import { t, tr } from '../i18n'
 import { useCallback, useState } from 'react'
 import { checkAddDiscussionMember, MAX_DISCUSSION_MEMBERS, type AgentKind, type AgentProfile, type ChatPermissionMode, type Discussion } from '@antumi/protocol'
 import { resolveModel, useAgentCatalog } from '../agent-models'
+import { discussionModeBlocked } from '../discussion-member-mode'
 import { addDiscussionMember, defaultMemberName } from '../discussions'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
@@ -48,8 +49,9 @@ function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: ()
   const names = discussion.members.map((member) => member.name)
   const shownName = profile?.name ?? name ?? freeName(defaultMemberName(agent, model ?? null), names)
   const taken = names.some((each) => each.toLowerCase() === shownName.trim().toLowerCase())
+  const blockedMode = modesSupported && discussionModeBlocked(agent, permissionMode)
   const add = async () => {
-    if (busy || taken || !shownName.trim()) return
+    if (busy || taken || blockedMode || !shownName.trim()) return
     setBusy(true)
     const added = await addDiscussionMember(discussion.id, {
       ...(profile ? { profileId: profile.id } : {}),
@@ -82,7 +84,13 @@ function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: ()
             options={installed.map((each) => ({ value: each, label: agentLabel(each), icon: <AgentIcon agent={each} /> }))}
             onChange={(value) => {
               const next = installed.find((each) => each === value)
-              if (next) { setAgent(next); setModelProvider(undefined); setModel(undefined); setEffort(undefined) }
+              if (next && next !== agent) {
+                setAgent(next)
+                setModelProvider(undefined)
+                setModel(undefined)
+                setEffort(undefined)
+                setPermissionMode(undefined)
+              }
             }}
           />
           {providersSupported && <ProviderPicker
@@ -128,7 +136,7 @@ function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: ()
       {taken && <p className="discussion-draft-error">{tr('DiscussionMemberForm.aMemberNamedAlreadyExistsChooseAnotherName', { value1: shownName.trim() })}</p>}
       <div className="note-form-actions">
         <button type="button" className="button ghost" disabled={busy} onClick={onDone}>{t('ChatCommandSettings.cancel')}</button>
-        <button type="submit" className="button primary" disabled={busy || taken || !shownName.trim()}>{t('DiscussionMemberForm.join')}</button>
+        <button type="submit" className="button primary" disabled={busy || taken || blockedMode || !shownName.trim()}>{t('DiscussionMemberForm.join')}</button>
       </div>
     </form>
   )

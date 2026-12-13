@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConfigTransferPreviewItem } from '@antumi/protocol'
-import { previewCounts } from './ConfigTransferSettings'
+import { configTransferImportTooLarge, previewCounts, previewRequestBytes } from './ConfigTransferSettings'
 import { t } from '../i18n'
 
 const item = (overrides: Partial<ConfigTransferPreviewItem>): ConfigTransferPreviewItem => ({
@@ -28,5 +28,23 @@ describe('config transfer preview counts', () => {
     const hint = t('ConfigTransfer.exportHint')
     expect(hint).toContain('不含 API Key')
     expect(hint).toContain('MCP 参数或地址')
+  })
+})
+
+describe('config transfer import gate', () => {
+  it('measures the serialized request against the ceiling the core advertises', () => {
+    const content = 'x'.repeat(4000)
+    expect(configTransferImportTooLarge(content, [], content.length, 64 * 1024 * 1024)).toBe(false)
+    expect(configTransferImportTooLarge(content, [], content.length, 2000)).toBe(true)
+  })
+
+  it('keeps the old two megabyte file check when the core advertises no ceiling', () => {
+    expect(configTransferImportTooLarge('x', [], 3 * 1024 * 1024, null)).toBe(true)
+    expect(configTransferImportTooLarge('x', [], 1024, null)).toBe(false)
+  })
+
+  it('counts path mappings into the frame the core would receive', () => {
+    const mappings = [{ from: 'a'.repeat(4096), to: 'b'.repeat(4096) }]
+    expect(previewRequestBytes('x', mappings)).toBeGreaterThan(previewRequestBytes('x', []))
   })
 })

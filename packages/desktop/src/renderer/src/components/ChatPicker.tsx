@@ -444,7 +444,10 @@ export function ChatModelPicker({ models, model, resolvedModel, effort, onModel,
           switching={switching}
           efforts={efforts}
           defaultChoice={defaultChoice}
-          onDefault={onDefault}
+          onDefault={onDefault && (() => {
+            close()
+            onDefault()
+          })}
           onPickModel={(option) => {
             if (option.efforts.length === 0) close()
             else setPicked(option.value)

@@ -15968,6 +15968,7 @@ export const MESSAGES = {
   "BackendLocation.confirmBody": {"zh": "Antumi 会立即重启。那边有自己的一份任务、会话和设置，和现在看到的互不相通；切回来时，这边的都还在。", "en": "Antumi restarts right away. That place has its own tasks, conversations and settings, separate from the ones you see now; switching back brings these back."},
   "BackendLocation.confirmAction": {"zh": "切换并重启", "en": "Switch and restart"},
   "BackendLocation.restarting": {"zh": "正在重启…", "en": "Restarting…"},
+  "BackendLocation.switchingOverlay": {"zh": "正在切换运行位置…", "en": "Switching where Antumi runs…"},
   "BackendLocation.switchFailed": {"zh": "没能保存这个选择，请再试一次。", "en": "Could not save the choice. Try again."},
   "BackendLocation.notYet": {"zh": "后端在 WSL 里时暂时没有：手机在局域网里直连，以及保持电脑唤醒。", "en": "Not yet available with the backend in WSL: phones connecting directly over the local network, and keeping the computer awake."},
   "BackendLocation.restart": {"zh": "重启 Antumi 再试", "en": "Restart Antumi and retry"},

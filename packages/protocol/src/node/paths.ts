@@ -101,3 +101,9 @@ function daemonSocketPath(home: string): string {
     ? inHome
     : path.join(os.tmpdir(), `antumi-${name}-${suffix}.sock`)
 }
+
+// ssh's connection sharing publishes its socket with a hard link: hmdfs (the home) refuses socket
+// files outright, and the sandbox dir takes the socket but refuses the link, so only /tmp works.
+export function sshControlDir(home: string): string {
+  return isOpenHarmony() ? '/tmp/antumi-ssh' : path.join(home, 'ssh')
+}

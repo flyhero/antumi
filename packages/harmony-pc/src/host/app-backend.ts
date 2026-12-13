@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { compareVersions, type CoreEndpoint } from '@antumi/protocol'
+import { sshControlDir } from '@antumi/protocol/node'
 import { readBackendLocation, writeBackendLocation } from '../../../desktop/src/main/backend-location'
 import { readSavedServers, SAVED_SERVER_LIMIT, writeSavedServers } from '../../../desktop/src/main/backend-servers'
 import type { BackendFiles } from '../../../desktop/src/main/linux-backend/backend-elsewhere'
@@ -111,7 +112,7 @@ export class HostBackend {
       destination,
       version: this.options.version,
       archive: (arch) => this.archive(arch),
-      host: nodeSshHost(join(this.options.home, 'ssh')),
+      host: nodeSshHost(sshControlDir(this.options.home)),
       fetchNode: fetchNodeInto(join(this.options.home, 'cache', 'node')),
       allowSharedStorage,
       ...(this.options.log !== undefined ? { log: this.options.log } : {}),

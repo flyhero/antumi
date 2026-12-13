@@ -1,12 +1,18 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatItem, Conversation } from '@antumi/protocol'
+import { createRpcClient, type ChatItem, type Conversation } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { useCore } from '../core-store'
+import { t } from '../i18n'
 import { ChatOptionsBar, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
 
 vi.mock('../agent-models', () => ({ useAgentCatalog: vi.fn() }))
+vi.mock('../core-store', async (importOriginal) => {
+  const store = await importOriginal<typeof import('../core-store')>()
+  const useCore = Object.assign(<T>(select: (state: ReturnType<typeof store.useCore.getState>) => T) => select(store.useCore.getState()), store.useCore)
+  return { ...store, useCore }
+})
 
 const conversation: Conversation = {
   id: 'imported', title: 'Imported session', titleLocked: false, agent: 'zcode',
@@ -135,6 +141,24 @@ describe('a team member at work', () => {
 
 describe('speed tier', () => {
   const tiers = [{ id: 'priority', name: 'Fast', description: '2x speed' }]
+
+  it('shows the default-following speed until Codex reports its tier', () => {
+    useCore.setState({
+      rpc: { ...createRpcClient(() => {}), features: ['chat-service-tier'], close() {}, closed: new Promise(() => {}) }
+    })
+    const sol = { ...model, id: 'sol', label: 'Sol', serviceTiers: tiers }
+    vi.mocked(useAgentCatalog).mockReturnValue({ models: [sol] })
+    const draft: Conversation = { ...conversation, agent: 'codex', chatOptions: { permissionMode: null, model: null, effort: null } }
+    const running = { ...draft, sessionId: 'session' }
+    const stage = { ...state, model: sol.id, models: [sol] }
+    const speedLabel = t('AgentProfiles.speed')
+    const followsDefault = `aria-label="${speedLabel}：${t('AgentProfiles.defaultSpeed')}"`
+
+    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: draft, state: null }))).toContain(followsDefault)
+    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: stage }))).toContain(followsDefault)
+    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'priority' } }))).toContain(`aria-label="${speedLabel}：Fast"`)
+    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'default' } }))).toContain(`aria-label="${speedLabel}：Standard"`)
+  })
 
   it('offers Standard and the model’s tiers for Codex on its own account', () => {
     expect(serviceTierOptions(true, 'codex', false, { serviceTiers: tiers })).toEqual([

@@ -197,7 +197,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   // Codex's speed tier, on its own account, where the model lists tiers.
   const tierModel = model ?? (modelId ? undefined : availableModels.find((each) => each.isDefault))
   const tiers = serviceTierOptions(tiersSupported, agent, Boolean(activeProvider), tierModel)
-  const serviceTier = (running ? state?.serviceTier : next?.serviceTier ?? (next?.model && next.model !== state?.model ? null : state?.serviceTier)) ?? 'default'
+  const serviceTier = running ? state?.serviceTier : next?.serviceTier ?? (next?.model && next.model !== state?.model ? null : state?.serviceTier)
   const later = running ? null : t('ChatOptionsBar.appliesWhenYouSendTheNextMessage')
   const permission = repairPermission ?? {
     value: permissionMode,
@@ -268,8 +268,8 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
         <ChatPicker
           lead={<SpeedIcon />}
           label={t('AgentProfiles.speed')}
-          placeholder={t('AgentProfiles.speed')}
-          value={serviceTier}
+          placeholder={t(serviceTier ? 'AgentProfiles.speed' : 'AgentProfiles.defaultSpeed')}
+          value={serviceTier ?? ''}
           options={tiers}
           align="end"
           disabled={managed || switchingProvider || switchingPermission || !idle}

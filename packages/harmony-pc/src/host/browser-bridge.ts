@@ -6,9 +6,9 @@ import path from 'node:path'
 import { BROWSER_HOST_PROTOCOL_VERSION, BrowserHostInbound, BrowserHostRequest, antumiPaths } from '@antumi/protocol/node'
 import { WebSocket, WebSocketServer } from 'ws'
 
-// The methods the app's page can carry today: the browser the user drives, and the host itself.
-// An agent's automation (snapshot, click, type, screenshot, console, downloads, plugin sessions)
-// stays out until the shell grows a page that can do it; those are refused, not passed on.
+// The methods the app's page can carry today: the browser the user drives, the agent's automation of
+// it, and the host itself. What the shell still has no page for (devtools, plugin sessions) is
+// refused, not passed on.
 const SUPPORTED_METHODS = new Set([
   'status',
   'tabs.list',
@@ -18,6 +18,19 @@ const SUPPORTED_METHODS = new Set([
   'tabs.share',
   'navigate',
   'viewport',
+  'snapshot',
+  'screenshot',
+  'click',
+  'type',
+  'press',
+  'hover',
+  'scroll',
+  'select',
+  'wait',
+  'upload',
+  'console',
+  'downloads.list',
+  'downloads.action',
   'host.resolve',
   'shutdown'
 ])

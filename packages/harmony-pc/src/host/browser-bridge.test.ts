@@ -219,7 +219,7 @@ describe('browser bridge', () => {
     const core = await connect(browserHostUrl({ port: file.port, token: file.token }))
 
     const refused = nextMessage(core)
-    core.send(JSON.stringify({ id: 2, method: 'snapshot', params: { tabId: 't' } }))
+    core.send(JSON.stringify({ id: 2, method: 'devtools', params: { tabId: 't' } }))
     expect(await refused).toEqual({ id: 2, error: { reason: 'browser-unsupported', message: '鸿蒙版的浏览器暂不支持这一操作' } })
     // The app never sees the refused request.
     expect(await messageWithin(app, 150)).toBeNull()

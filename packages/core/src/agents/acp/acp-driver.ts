@@ -245,6 +245,7 @@ export class AcpDriver implements ChatDriver {
     error?: string | null
     runtimeError?: { summary: string; detail: string } | null
     runtimeErrorRetryTools?: Set<string>
+    runtimeErrorHadOutput?: boolean
     separateText?: boolean
     plan?: boolean
   } | null = null
@@ -780,6 +781,7 @@ export class AcpDriver implements ChatDriver {
       this.attributeSegmentTokens(result)
       this.turn.usage = mergeTurnTokens(this.turn.usage, this.responseTokens(result))
       this.turn.runtimeError = null
+      this.turn.runtimeErrorHadOutput = false
       this.turn.runtimeErrorRetryTools?.clear()
     }
   }
@@ -1108,13 +1110,17 @@ export class AcpDriver implements ChatDriver {
       }
       // Some CLI releases report provider failures as a text chunk followed by end_turn, after any
       // reply they already wrote, or via a harness-level failed tool_call_update before end_turn.
+      // When a tool runtime failure is still followed by an assistant reply, keep the turn
+      // completed so delegations/automations are not falsely aborted, and attach a retry warning.
       const provider = this.peelProviderError(at)
-      const failure = provider ?? this.turn.runtimeError ?? null
+      const runtimeError = this.turn.runtimeError ?? null
+      const failure = provider ?? (runtimeError && !this.turn.runtimeErrorHadOutput ? runtimeError : null)
+      const notice = provider ?? runtimeError
       const ref = this.turn?.ref ?? null
       const error = stop === 'refusal' ? `${this.name} 拒绝了请求` : failure?.summary ?? this.turn.error ?? null
       this.finish(this.stopping || this.turn.interrupted || stop === 'cancelled' ? 'interrupted' : error ? 'failed' : 'completed', error, at, this.turnMetering(frame.result), frame.result)
-      if (failure && ref) {
-        this.items.notice('warning', failure.detail, at, {
+      if (notice && ref) {
+        this.items.notice('warning', notice.detail, at, {
           id: `${this.id('provider')}:${ref}`,
           action: { kind: 'retryTurn', userItemId: `u:${ref}` }
         })
@@ -1431,6 +1437,7 @@ export class AcpDriver implements ChatDriver {
           this.turn.separateText = false
         }
         this.turn.text += text
+        if (this.turn.runtimeError && text.trim()) this.turn.runtimeErrorHadOutput = true
       }
       const req = this.ensureTurnRequest()
       if (req) {
@@ -1485,10 +1492,12 @@ export class AcpDriver implements ChatDriver {
         const runtimeError = this.dialect.toolRuntimeError?.(update.rawOutput) ?? null
         if (runtimeError) {
           this.turn.runtimeError = runtimeError
+          this.turn.runtimeErrorHadOutput = false
           this.turn.runtimeErrorRetryTools?.clear()
         }
       } else if (update.status === 'completed' && this.turn.runtimeError && (this.turn.runtimeErrorRetryTools?.has(update.toolCallId) || (!wasActive && !alreadySettled))) {
         this.turn.runtimeError = null
+        this.turn.runtimeErrorHadOutput = false
         this.turn.runtimeErrorRetryTools?.clear()
       }
     }

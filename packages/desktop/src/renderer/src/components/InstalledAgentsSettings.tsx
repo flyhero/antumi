@@ -44,8 +44,11 @@ function BackendControl({ kind, runtime }: { kind: AgentKind; runtime?: Environm
   if (!settings?.agentBackends) return null
   const { backendNames, legacyBackend } = agentDescriptor(kind, getLocale())
   const name = (backend: string) => backend === AUTO_BACKEND ? t('InstalledAgentsSettings.backendAuto') : backendNames?.[backend] ?? backend
+  const choices = backendChoices(kind)
+  const chosen = settings.agentBackends[kind]
+  const hasExplicitChoice = Boolean(chosen && choices.includes(chosen))
   const active = runtime?.active
-  const preferred = legacyBackend && active === legacyBackend
+  const preferred = !hasExplicitChoice && legacyBackend && active === legacyBackend
     ? runtime?.available.find((candidate) => candidate !== legacyBackend) ?? null
     : null
   return (
@@ -55,7 +58,7 @@ function BackendControl({ kind, runtime }: { kind: AgentKind; runtime?: Environm
         <Segmented<string>
           labelId={labelId}
           value={backendChoice(settings, kind) ?? AUTO_BACKEND}
-          options={backendChoices(kind).map((value) => ({ value, label: name(value) }))}
+          options={choices.map((value) => ({ value, label: name(value) }))}
           onChange={(next) => void setChatSettings({ agentBackends: { [kind]: next } })}
         />
       </div>
@@ -63,18 +66,9 @@ function BackendControl({ kind, runtime }: { kind: AgentKind; runtime?: Environm
         {active ? t('InstalledAgentsSettings.backendActive', { active: name(active) }) : t('InstalledAgentsSettings.backendHint')}
       </p>
       {preferred && (
-        <div className="agent-install-actions" role="status">
-          <span className="settings-row-description">
-            {t('InstalledAgentsSettings.backendUpgradeHint', { preferred: name(preferred) })}
-          </span>
-          <button
-            type="button"
-            className="button ghost"
-            onClick={() => void setChatSettings({ agentBackends: { [kind]: preferred } })}
-          >
-            {t('InstalledAgentsSettings.backendSwitchTo', { preferred: name(preferred) })}
-          </button>
-        </div>
+        <p className="settings-row-description" role="status">
+          {t('InstalledAgentsSettings.backendUpgradeHint', { preferred: name(preferred) })}
+        </p>
       )}
     </div>
   )

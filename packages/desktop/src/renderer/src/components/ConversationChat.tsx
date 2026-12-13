@@ -514,7 +514,7 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
   // A stored reply can still end in Cursor's or Antigravity's raw execution error. Say what happened instead.
   const failure = item.streaming ? null : (
     cursorProviderError(item.text, getLocale())
-    ?? (replyAgent === 'antigravity' ? antigravityProviderError(item.text, getLocale()) : null)
+    ?? antigravityProviderError(item.text, getLocale())
   )
   const text = failure ? failure.rest : item.text
   const parentId = useCore((s) => s.conversations[conversationId]?.helperOf)

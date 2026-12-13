@@ -44,6 +44,9 @@ export type AgentDescriptor = {
   discussionMode: ChatPermissionMode
   // Whether bypass can coexist with protected reference directories.
   bypassWithReferences?: false
+  bypassMode?: ChatPermissionMode
+  legacyPermissionModes?: Readonly<Partial<Record<ChatPermissionMode, ChatPermissionMode | null>>>
+  runtimeAutoMode?: true
   modelIdLabel?: (id: string) => string
   // What it works in as a squad's leader or read-only member: its folders stay read-only whatever
   // the mode, so not a planning mode, in which it would propose a plan rather than do the work.

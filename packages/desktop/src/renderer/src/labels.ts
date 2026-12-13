@@ -245,6 +245,8 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'coding-rule-native-not-found': t('labels.codingRuleNativeNotFound'),
   'coding-rule-native-too-large': t('labels.codingRuleNativeTooLarge'),
   'skills-invalid-url': t('labels.onlyHttpsGitRepositoryUrlsAreAccepted'),
+  'skills-invalid-folder': t('SkillsSettingsSection.invalidFolder'),
+  'skills-folder-unreadable': t('SkillsSettingsSection.folderUnreadable'),
   'skills-already-installed': t('labels.thisRepositoryIsAlreadyInstalled'),
   'cc-switch-not-found': t('CcSwitchImport.notFound'),
   'cc-switch-read-failed': t('CcSwitchImport.readFailed'),

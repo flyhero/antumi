@@ -116,4 +116,34 @@ describe('InstalledAgentsSettings', () => {
     expect(render()).toContain('尚未确认登录状态')
     expect(render()).not.toContain('验证本机模型')
   })
+
+  it('shows a backend switch hint only when no backend was explicitly chosen and a newer backend is installed', () => {
+    const antigravityEnv = (active: string, available: string[]): Environment => ({
+      checks: [{ tool: 'antigravity', status: 'ok', signedIn: true, version: active === 'managed-acp' ? '1.4.1' : '1.5.15', path: '/bin/agy', runtime: { active, available } }],
+      checkedAt: 0,
+      searchPath: []
+    })
+    const withBackends = (agentBackends: Record<string, string>) => ({
+      ...useCore.getState().chatSettings,
+      version: 1,
+      agentBackends
+    }) as ReturnType<typeof useCore.getState>['chatSettings']
+
+    useCore.setState({
+      environment: antigravityEnv('managed-acp', ['agy-cli', 'managed-acp']),
+      chatSettings: withBackends({})
+    })
+    const html = render()
+    expect(html).toContain('检测到本机已安装 agy 原生 ACP，可在上方切换')
+
+    // Users who explicitly picked standalone ACP Server should not keep seeing the hint.
+    useCore.setState({ chatSettings: withBackends({ antigravity: 'managed-acp' }) })
+    expect(render()).not.toContain('检测到本机已安装 agy 原生 ACP')
+
+    useCore.setState({ environment: antigravityEnv('agy-cli', ['agy-cli', 'managed-acp']), chatSettings: withBackends({}) })
+    expect(render()).not.toContain('检测到本机已安装 agy 原生 ACP')
+
+    useCore.setState({ environment: antigravityEnv('managed-acp', ['managed-acp']), chatSettings: withBackends({}) })
+    expect(render()).not.toContain('检测到本机已安装 agy 原生 ACP')
+  })
 })

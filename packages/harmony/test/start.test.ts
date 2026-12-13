@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { agentModeText } from '@antumi/protocol'
+import { agentModeText, agentDescriptor } from '@antumi/protocol'
 import { AGENT_ORDER, modeNote, resolveStartMode, startModes } from '../entry/src/main/ets/model/start'
 import { modeDescription, modeName } from '../entry/src/main/ets/model/chat-text'
 import { STRINGS, useResourceWords } from './words'
@@ -41,7 +41,7 @@ describe('the mode a start takes', () => {
 describe('what the page says of the mode', () => {
   it('describes each mode as the agent\'s descriptor does', () => {
     for (const agent of AGENT_ORDER) {
-      for (const mode of ['ask', 'acceptEdits', 'plan', 'auto', 'readOnly', 'bypass']) {
+      for (const mode of Object.keys(agentDescriptor(agent as never).modes)) {
         if (modeName(agent, mode) === mode) continue
         expect(modeDescription(agent, mode), `${agent} ${mode}`).toBe(agentModeText(agent as never, mode)?.description ?? null)
       }

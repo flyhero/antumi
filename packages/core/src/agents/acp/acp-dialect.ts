@@ -52,6 +52,7 @@ export interface AcpDialect {
   usageLimit?(message: string): Omit<UsageLimitHit, 'message'> | null
   // The session mode the agent offers for each of Antumi's permission modes it has.
   readonly modes: Partial<Record<ChatPermissionMode, string>>
+  readonly legacyModes?: Partial<Record<ChatPermissionMode, string>>
   // Its modes are the session's standard ones, switched with session/set_mode; a configOptions entry
   // of the mode category only mirrors them under values of its own (Hermes' edit-approval policy).
   readonly sessionModes?: boolean
@@ -169,6 +170,9 @@ export interface AcpDialect {
   readonly rewind?: { method: string; params(sessionId: string, userMessageId: string, files: boolean): Record<string, unknown>; outcome(result: unknown): string | null }
   // A transport error the agent wrote as the end of its reply: the reply without it, and what to say.
   providerError?(text: string): { rest: string; summary: string; detail: string } | null
+  // A fatal runtime failure reported on a failed tool_call_update before the agent ends the turn
+  // with end_turn (for example, Antigravity aborting with empty model output and a corrupted reply).
+  toolRuntimeError?(rawOutput: unknown): { summary: string; detail: string } | null
   // Token usage of the final model request alone when a turn ran multiple model requests.
   lastRequestTokens?(result: unknown): { outputTokens: number; thoughtTokens: number | null } | null
 }

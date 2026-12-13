@@ -119,7 +119,7 @@ export function DiscussionMemberFields({ member: picked, index, agents, takenPro
             }))}
             onChange={(value) => {
               const agent = memberAgents.find((each) => each === value)
-              if (agent) onChange({ ...picked, agent, modelProvider: undefined, model: undefined, effort: undefined })
+              if (agent && agent !== picked.agent) onChange({ ...picked, agent, modelProvider: undefined, model: undefined, effort: undefined, permissionMode: undefined })
             }}
           />
           {providersSupported && (

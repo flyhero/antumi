@@ -10,7 +10,9 @@ export const codebuddy: AgentDescriptor = {
       acceptEdits: { label: 'Accept Edits', description: 'Edit files directly; other actions still ask' },
       plan: { label: 'Plan', description: 'Read code and propose a plan; execute after your approval' },
       auto: { label: 'Auto', description: 'An AI reviewer approves or blocks each action instead of asking' },
-      bypass: { label: 'Bypass Permissions', description: 'Run every tool without approval prompts' }
+      dontAsk: { label: "Don't Ask", description: 'Deny actions that would require approval without prompting' },
+      fullAccess: { label: 'Full Access', description: 'Skip all permission checks, including for dangerous commands' },
+      bypass: { label: 'Bypass Permissions', description: 'Skip routine approvals. Dangerous commands may still require confirmation.' }
     },
     environment: {
       role: 'Runs with `codebuddy --acp` in chat, on the Chinese or the international site, whichever you signed in to.',
@@ -32,9 +34,11 @@ export const codebuddy: AgentDescriptor = {
     acceptEdits: { label: '自动接受编辑', description: '改文件不再问，其他操作仍会问' },
     plan: { label: '规划', description: '只读代码、给出计划，你确认后才动手' },
     auto: { label: '自动审查', description: '由 AI 审查每个操作并直接放行或拦下，不再问你' },
-    bypass: { label: '全部放行', description: '所有工具直接运行，不再询问' }
+    dontAsk: { label: '不询问', description: '直接拒绝需要审批的操作，不弹出确认' },
+    fullAccess: { label: '完全访问', description: '跳过所有权限检查，包括危险命令的确认' },
+    bypass: { label: 'bypassPermissions', description: '危险命令仍可能需要确认' }
   },
-  startModes: ['ask', 'acceptEdits', 'plan', 'auto'],
+  startModes: ['ask', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'fullAccess'],
   defaultStartMode: 'ask',
   discussionMode: 'plan',
   readOnlyMode: 'plan',

@@ -749,7 +749,7 @@ export class ConfigTransferService {
     }
     if (category === 'squads' || category === 'discussionPresets') {
       const entry = bundle[category].find((each) => each.sourceId === sourceId)
-      const fullAccess = entry?.fields.members.filter((member) => member.permissionMode === 'bypass').length ?? 0
+      const fullAccess = entry?.fields.members.filter((member) => (member.permissionMode === 'bypass' || member.permissionMode === 'fullAccess' || member.permissionMode === 'danger-full-access')).length ?? 0
       if (fullAccess > 0) notes.push({ code: 'permission-change', message: `导入此配置后，${fullAccess} 名成员的权限模式将设为「完全访问」。` })
       notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
     }

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { getLocale, localized, t } from '../i18n'
-import { agentDescriptor, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
-import { perform, setConversationAccount, useCore } from '../core-store'
+import { agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
+import { perform, setConversationAccount, showError, useCore } from '../core-store'
 import { useAgentCatalog } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { beginPermissionSwitch, endPermissionSwitch, usePermissionSwitching } from '../permission-switching'
@@ -32,6 +32,7 @@ export function globalPermissionModeLabel(mode: ChatPermissionMode): string {
     case 'plan': return t('SettingsPage.defaultPermissionPlan')
     case 'readOnly': return t('SettingsPage.defaultPermissionReadOnly')
     case 'bypass': return t('SettingsPage.defaultPermissionBypass')
+    default: return mode
   }
 }
 
@@ -43,6 +44,7 @@ export function globalPermissionModeDescription(mode: ChatPermissionMode): strin
     case 'plan': return t('SettingsPage.defaultPermissionPlanDescription')
     case 'readOnly': return t('SettingsPage.defaultPermissionReadOnlyDescription')
     case 'bypass': return t('SettingsPage.defaultPermissionBypassDescription')
+    default: return ''
   }
 }
 
@@ -58,7 +60,7 @@ export function modeOptions(agent: AgentKind, modes: readonly string[], offered:
 
 // Only the modes worth a second look stand out: planning, and running with nothing asked.
 export function modeTone(mode: string | null): string | undefined {
-  return mode === 'plan' || mode === 'bypass' ? mode : undefined
+  return mode === 'fullAccess' || mode === 'danger-full-access' ? 'bypass' : mode === 'plan' || mode === 'bypass' ? mode : undefined
 }
 
 // Shared with core, which starts runs nobody watches in them (unattendedPermission), and the phone.
@@ -77,10 +79,11 @@ export function nextStartModes(agent: AgentKind, stateModes: readonly string[], 
   const descriptor = agentDescriptor(agent)
   const backendModes = onProvider && descriptor.providerModes ? descriptor.providerModes : backend ? descriptor.backendModes?.[backend] : undefined
   const base = stateModes.length > 0 ? stateModes : startModes(agent, defaultModel, backend, onProvider)
+  const bypass = agentBypassMode(agent)
   const canBypass = stateModes.length === 0 && backendModes
-    ? backendModes.includes('bypass')
+    ? backendModes.includes(bypass)
     : descriptor.capabilities.bypass
-  return [...base.filter((mode) => mode !== 'bypass'), ...(canBypass ? ['bypass'] : [])]
+  return [...base.filter((mode) => mode !== bypass), ...(canBypass ? [bypass] : [])]
 }
 
 const EFFORT_LABEL: Record<string, string> = localized(() => ({
@@ -141,6 +144,8 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const running = conversation.sessionId !== null
   const switchingPermission = usePermissionSwitching(id) !== null
   const providerSwitchable = useCore((s) => switchesProvider(conversation, s.rpc?.features ?? []))
+  const nativeDshPresets = useCore((s) => s.rpc?.features.includes('dsh-native-permission-presets') ?? false)
+  const nativeModes = useCore((s) => s.rpc?.features.includes('codebuddy-native-permission-modes') ?? false)
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const [switchingProvider, setSwitchingProvider] = useState(false)
   const providers = useCore((s) => s.modelProviders)
@@ -170,12 +175,22 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   // A model picked since takes its own default effort unless one was picked for it too.
   const effort = (conversation.providerChangePending ? next?.effort : running ? state?.effort : next?.effort ?? (next?.model && next.model !== state?.model ? null : state?.effort)) ?? null
   // Running stages offer exactly what the runtime reported; stopped ones follow the active backend.
+  const waitingModes = nextStartModes(agent, state?.permissionModes ?? [], availableModels.find((each) => each.isDefault), activeBackend, Boolean(conversation.planOnly), Boolean(activeProvider))
   const offered = (running
     ? (state?.permissionModes ?? [])
-    : nextStartModes(agent, state?.permissionModes ?? [], availableModels.find((each) => each.isDefault), activeBackend, Boolean(conversation.planOnly), Boolean(activeProvider))
-  ).filter((mode) => (!isHelper(conversation) || helperAllowsMode(mode)) && (!memberMode || squadTeamModes(true).some((each) => each === mode)))
+    : !nativeDshPresets && !conversation.planOnly && !state?.permissionModes.length && agentDescriptor(agent).legacyPermissionModes
+      ? permissionModesForClient(agent, startModes(agent, availableModels.find((each) => each.isDefault), activeBackend, Boolean(activeProvider)), false)
+      : waitingModes
+  ).filter((mode) => (nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess')) && (!isHelper(conversation) || helperAllowsMode(mode)) && (!memberMode || squadTeamModes(true).some((each) => each === mode)))
   const model = availableModels.find((each) => each.id === modelId)
-  const modes = withCurrent(offered, permissionMode)
+  const bypass = agentBypassMode(agent)
+  const canShowUnavailableBypass = nativeDshPresets && agentDescriptor(agent).bypassWithReferences === false &&
+    !modeManaged && !memberMode && !conversation.planOnly && (Boolean(conversation.discussionId) ||
+      (running && offered.includes(agentDescriptor(agent).defaultStartMode) && !offered.includes(bypass)))
+  const unavailableBypass = canShowUnavailableBypass ? bypass : null
+  const unavailableReason = t(conversation.discussionId ? 'DiscussionDraft.permissionRequiresProtectedAttachments' : 'ChatOptionsBar.permissionUnavailableInSession')
+  const shown = unavailableBypass && !offered.includes(unavailableBypass) ? [...offered, unavailableBypass] : offered
+  const modes = withCurrent(shown, permissionMode)
   const models = model || !modelId
     ? availableModels
     : [{ id: modelId, label: modelId, description: null, efforts: [], isDefault: false }, ...availableModels]
@@ -186,9 +201,18 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const later = running ? null : t('ChatOptionsBar.appliesWhenYouSendTheNextMessage')
   const permission = repairPermission ?? {
     value: permissionMode,
-    options: modeOptions(agent, modes, offered).map((option) => conversation.workspaceReadOnly && !conversation.readOnlyByInstruction ? { ...option, label: conversation.squadRunId || conversation.profile ? t('ChatOptionsBar.readOnly') : t('ChatOptionsBar.readOnlyCoordination') } : option),
+    options: modeOptions(agent, modes, shown).map((option) => {
+      if (option.value === unavailableBypass) return { ...option, description: unavailableReason }
+      if (conversation.workspaceReadOnly && !conversation.readOnlyByInstruction) return {
+        ...option, label: conversation.squadRunId || conversation.profile ? t('ChatOptionsBar.readOnly') : t('ChatOptionsBar.readOnlyCoordination')
+      }
+      return option
+    }),
     disabled: modeManaged || switchingPermission || (!agentDescriptor(agent).capabilities.optionsWhileBusy && !idle),
-    onChange: (mode: string) => set('permissionMode', mode)
+    onChange: (mode: string) => {
+      if (mode === unavailableBypass) showError(unavailableReason)
+      else set('permissionMode', mode)
+    }
   }
   const permissionLabel = t(repairPermission ? 'SourceTaskDraft.executionPermission' : 'ChatHandoff.permissionMode')
   const permissionDescription = permission.value ? modeDescription(agent, permission.value) : null

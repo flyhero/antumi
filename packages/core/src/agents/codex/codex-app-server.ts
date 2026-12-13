@@ -9,7 +9,7 @@ import { wrappedShellScript } from '../../command-rules'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
 import { keepImageBlocks, markKeptImages, stripImageBytes } from '../../image-frames'
 import { AntumiRequests } from '../../antumi-requests'
-import { messageText, steerRefusedText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatPreferences, type ChatRecord, type ChatStageOptions, type StageMessage } from '../../chat-driver'
+import { messageText, QUESTION_REPLY_PREFIX, steerRefusedText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatPreferences, type ChatRecord, type ChatStageOptions, type StageMessage } from '../../chat-driver'
 import { ChatItems, clip, type UsageLimitHit } from '../../chat-items'
 import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
@@ -473,13 +473,12 @@ function plainQuestions(questions: ReadonlyArray<{ title: string; options?: stri
   return questions.map((question) => [question.title, ...(question.options ?? []).map((option) => `- ${option}`)].join('\n')).join('\n\n').trim()
 }
 
-// The answer as the message Codex takes it in: the choice alone for one question, each under its
-// question for several. A reply typed once for all of them goes once.
+// Include the question so Codex can identify the card even when options repeat across cards.
 function replyText(questions: readonly ChatQuestion[], answers: Readonly<Record<string, string[]>>): string {
-  const each = questions.map((question) => ({ question: question.question, answer: (answers[question.id] ?? []).join('；') }))
-  const single = new Set(each.map((one) => one.answer))
-  if (each.length === 1 || single.size === 1) return each[0]?.answer ?? ''
-  return each.filter((one) => one.answer).map((one) => `${one.question}\n→ ${one.answer}`).join('\n\n')
+  return questions.map((question) => {
+    const answer = (answers[question.id] ?? []).join('；')
+    return answer ? `${question.question}\n→ ${answer}` : ''
+  }).filter(Boolean).join('\n\n')
 }
 
 // Codex's refusal to open a thread another process is writing.
@@ -1771,8 +1770,8 @@ export class CodexAppServer implements ChatDriver {
   }
 
   private sent(frame: Frame, at: number, ref: string | undefined, images: readonly ChatImage[], strict = false, out?: Extract<ChatRecord, { dir: 'out' }>): void {
-    // Whatever the user says next answers, or passes over, what was asked in passing.
-    if (frame.method === 'turn/start' || frame.method === 'turn/steer') {
+    // A card reply already closed its own question. Only a regular message passes over the rest.
+    if ((frame.method === 'turn/start' || frame.method === 'turn/steer') && !ref?.startsWith(QUESTION_REPLY_PREFIX)) {
       for (const requestId of [...this.asks.keys()]) this.closeAsk(requestId, null, at)
     }
     if (frame.method !== undefined && frame.id !== undefined) {

@@ -4,8 +4,8 @@ import { AgentProfile, DelegationMode } from './agent-profile'
 import { AgentKind } from './agent'
 import { agentMode, heldMode } from './agent-permissions'
 import { agentDescriptor } from './agents'
-import { ChatPermissionMode } from './chat'
-import { defaultStartMode, leastAskingMode } from './unattended-permission'
+import { ChatPermissionMode, COMMON_PERMISSION_MODES } from './chat'
+import { defaultStartMode, restorePermissionMode, leastAskingMode } from './unattended-permission'
 
 export const SQUAD_TOOL_NAMES = { roster: 'antumi_squad_roster', dispatch: 'antumi_squad_dispatch', finish: 'antumi_squad_finish' } as const
 
@@ -128,14 +128,14 @@ export type SquadPlanRef = z.infer<typeof SquadPlanRef>
 // The modes all of a team's developers share: what a core from before squad-member-modes starts
 // and switches a team in.
 export function squadModes(squad: Pick<Squad, 'members'>, allowBypass = false): ChatPermissionMode[] {
-  return ChatPermissionMode.options.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && (mode !== 'bypass' || allowBypass)
+  return COMMON_PERMISSION_MODES.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && (mode !== 'bypass' || allowBypass)
     && squad.members.filter((member) => member.capability === 'develop').every((member) => agentDescriptor(member.agent).startModes.includes(mode) || (mode === 'bypass' && agentDescriptor(member.agent).capabilities.bypass)))
 }
 
 // What a team can be started or switched to as a whole: each developer without a mode of its own
 // takes it as far as its agent goes (squadMemberMode), so its developers need not share one.
 export function squadTeamModes(allowBypass = false): ChatPermissionMode[] {
-  return ChatPermissionMode.options.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && (mode !== 'bypass' || allowBypass))
+  return COMMON_PERMISSION_MODES.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && (mode !== 'bypass' || allowBypass))
 }
 
 // The team's mode where none was named: its widest developer's.
@@ -156,8 +156,12 @@ export function squadMemberOwnMode(member: Pick<SquadMember, 'permissionMode' | 
 export function squadMemberMode(member: Pick<SquadMember, 'agent' | 'permissionMode' | 'profile'>, offered: readonly ChatPermissionMode[], team?: ChatPermissionMode | null): ChatPermissionMode {
   for (const mode of [squadMemberOwnMode(member), team]) {
     const named = DelegationMode.safeParse(mode)
-    const held = named.success ? heldMode({ delegationMode: named.data }, offered) : null
-    if (held) return held
+    if (named.success) {
+      const native = restorePermissionMode(member.agent, named.data)
+      if (offered.includes(native)) return native
+      const held = heldMode({ delegationMode: named.data }, offered)
+      if (held) return held
+    }
   }
   return leastAskingMode(member.agent, offered) ?? (offered.includes('ask') ? 'ask' : defaultStartMode(member.agent, offered))
 }

@@ -1336,4 +1336,62 @@ describe('ChannelService', () => {
     expect(() => conversations.get(request!.conversationId!)).toThrow()
     expect(channels.hasChannels(profile.id)).toBe(false)
   })
+
+  it('appends execution stats footer and threshold warning on Feishu/Lark replies', async () => {
+    const lark = await channels.save({
+      profileId: profile.id,
+      platform: 'lark',
+      credentials: { appId: 'cli_1', appSecret: 'sec_1' },
+      projectPaths: [repo],
+      allowedUsers: ['ou_1'],
+      allowedPlaces: ['oc_1'],
+      statsThresholds: { durationSec: 5, totalTokens: 1000, toolCalls: 2 }
+    })
+    fromGateway({ type: 'state', channelId: lark.id, state: 'connected', tenant: 'T_lark', tenantName: 'Lark', botUserId: 'ou_bot', error: null })
+    // Saving without statsThresholds preserves the configured thresholds.
+    const { statsThresholds: _omit, ...withoutThresholds } = lark
+    const resaved = await channels.save(withoutThresholds)
+    expect(resaved.statsThresholds).toEqual({ durationSec: 5, totalTokens: 1000, toolCalls: 2 })
+
+    daemon.reply = () => {}
+    fromGateway({ type: 'event', channelId: lark.id, eventKey: 'EvLark1', kind: 'mention', tenant: 'T_lark', place: 'oc_1', thread: null, messageId: 'm_lark_1', user: 'ou_1', ignorable: false, text: 'hello', images: [], otherFiles: 0 })
+    await settle()
+    const [request] = channels.requests(lark.id, null, 1).items
+    expect(request?.state).toBe('running')
+    const sessionId = conversations.get(request!.conversationId!).sessionId!
+    now += 6_000
+    daemon.emit(sessionId, {
+      type: 'assistant',
+      uuid: 'u1',
+      parent_tool_use_id: null,
+      message: { id: 'msg_1', role: 'assistant', content: [{ type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'src/auth.ts' } }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'user',
+      uuid: 'u2',
+      parent_tool_use_id: null,
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'ok' }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'assistant',
+      uuid: 'u3',
+      parent_tool_use_id: null,
+      message: { id: 'msg_2', content: [{ type: 'text', text: '一切正常。' }] }
+    })
+    daemon.emit(sessionId, {
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: '一切正常。',
+      terminal_reason: 'completed',
+      duration_ms: 6000,
+      usage: { input_tokens: 100, cache_read_input_tokens: 400, cache_creation_input_tokens: 0, output_tokens: 50 }
+    })
+    await settle()
+    await deliverAll()
+    const posted = sent('deliver').filter((message) => message.channelId === lark.id && message.op === 'post').map((message) => message.text ?? '')
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toContain('一切正常。')
+    expect(posted[0]).toContain('⏱ 6.0s ｜ 🪙 inputTokens: 100 /outputTokens: 50 = 550(缓存命中率 80.0%) ｜ 🔧 1 次工具调用 ｜ ⚠️ 建议优化')
+  })
 })

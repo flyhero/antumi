@@ -16,6 +16,14 @@ export type ChannelState = z.infer<typeof ChannelState>
 const PlatformId = z.string().trim().min(1).max(200)
 
 export const CHANNEL_DEFAULTS = { dailyPerUser: 20, dailyTotal: 200, maxConcurrent: 2, turnTimeoutSec: 300 } as const
+export const CHANNEL_STATS_DEFAULTS = { durationSec: 60, totalTokens: 150_000, toolCalls: 20 } as const
+
+export const ChannelStatsThresholds = z.object({
+  durationSec: z.number().positive().max(3600).optional(),
+  totalTokens: z.number().int().positive().max(10_000_000).optional(),
+  toolCalls: z.number().int().positive().max(500).optional()
+})
+export type ChannelStatsThresholds = z.infer<typeof ChannelStatsThresholds>
 
 // Its tasks on the platform's cards (docs/CHANNEL-LOOP.md): start, whether the owner may start one
 // there, as the task is set to run in Antumi (false: in Antumi only); review, who may accept it or
@@ -81,7 +89,9 @@ export const ChannelFields = z.object({
   open: z.boolean().optional(),
   // How long a question in a conversation opened there may run: working takes longer
   // than answering. Absent or null: turnTimeoutSec; 0: no limit. Never read for a locked one.
-  openTurnTimeoutSec: z.union([z.literal(0), z.number().int().min(30).max(MAX_OPEN_TURN_TIMEOUT_SEC)]).nullable().optional()
+  openTurnTimeoutSec: z.union([z.literal(0), z.number().int().min(30).max(MAX_OPEN_TURN_TIMEOUT_SEC)]).nullable().optional(),
+  // Optional thresholds for the Feishu/Lark execution stats footer warning; absent or null uses CHANNEL_STATS_DEFAULTS.
+  statsThresholds: ChannelStatsThresholds.nullable().optional()
 })
 export type ChannelFields = z.infer<typeof ChannelFields>
 

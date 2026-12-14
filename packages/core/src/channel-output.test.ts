@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_CHANNEL_ANSWER_CHARS } from '@antumi/protocol'
-import { channelMessages, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
+import { channelMessages, formatChannelStatsFooter, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
 
 describe('what is posted for an agent', () => {
   it('hides what looks like a secret, and the values it is told to', () => {
@@ -78,5 +78,52 @@ describe('what is posted for an agent', () => {
 
   it('reports that it hid something', () => {
     expect(channelMessages('slack', 'key ghp_abcdefghijklmnopqrstuvwxyz0123', { home: '/h', roots: [], hide: [] })).toEqual({ messages: ['key [已隐藏]'], redacted: true })
+  })
+
+  it('formats a compact Feishu/Lark execution stats footer with cache hit rate', () => {
+    const footer = formatChannelStatsFooter({
+      durationMs: 26_763,
+      usage: { input: 101_766, output: 1_768 },
+      metering: {
+        models: [{ model: 'gemini', input: 101_766, output: 1_768, cacheRead: 69_491, cacheWrite: 0, cacheWrite1h: null, costUsd: null }],
+        calls: null,
+        callsEstimated: false,
+        reportedCostUsd: null
+      },
+      totalTokens: 103_534,
+      toolCalls: 5
+    })
+    expect(footer).toBe('⏱ 26.8s ｜ 🪙 inputTokens: 32,275 /outputTokens: 1,768 = 103,534(缓存命中率 68.3%) ｜ 🔧 5 次工具调用')
+  })
+
+  it('appends optimization warning when default or custom thresholds are exceeded', () => {
+    const overTokens = formatChannelStatsFooter({
+      durationMs: 10_000,
+      usage: { input: 140_000, output: 15_000 },
+      metering: null,
+      totalTokens: 155_000,
+      toolCalls: 3
+    })
+    expect(overTokens).toContain('⚠️ 建议优化')
+
+    const customOk = formatChannelStatsFooter({
+      durationMs: 70_000,
+      usage: { input: 140_000, output: 15_000 },
+      metering: null,
+      totalTokens: 155_000,
+      toolCalls: 25,
+      thresholds: { durationSec: 120, totalTokens: 200_000, toolCalls: 30 }
+    })
+    expect(customOk).not.toContain('⚠️ 建议优化')
+
+    const customExceeded = formatChannelStatsFooter({
+      durationMs: 35_000,
+      usage: null,
+      metering: null,
+      totalTokens: null,
+      toolCalls: 1,
+      thresholds: { durationSec: 30 }
+    })
+    expect(customExceeded).toBe('⏱ 35.0s ｜ 🔧 1 次工具调用 ｜ ⚠️ 建议优化')
   })
 })

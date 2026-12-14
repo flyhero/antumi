@@ -1,4 +1,4 @@
-import { MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform } from '@antumi/protocol'
+import { CHANNEL_STATS_DEFAULTS, MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform, type ChannelStatsThresholds, type ChatItem, type ModelMetering } from '@antumi/protocol'
 
 // What an agent answered, made fit to post where a stranger reads it: nothing that looks like a
 // secret, no path that tells of the machine, nothing the platform would read as a mention or a
@@ -199,4 +199,72 @@ export function channelMessages(platform: ChannelPlatform, answer: string, conte
 // A sentence of core's own (a refusal, a failure), which needs no more than escaping.
 export function channelNotice(platform: ChannelPlatform, text: string): string {
   return FORMATTERS[platform](text)
+}
+
+export type ChannelStatsFooterInput = {
+  durationMs: number | null
+  usage: Extract<ChatItem, { kind: 'turn' }>['usage']
+  metering: ModelMetering | null | undefined
+  totalTokens: number | null
+  toolCalls: number
+  thresholds?: ChannelStatsThresholds | null
+}
+
+function summarizeTurnTokens(input: Pick<ChannelStatsFooterInput, 'usage' | 'metering' | 'totalTokens'>): {
+  uncachedInput: number | null
+  output: number | null
+  total: number | null
+  cacheHitRate: number | null
+} {
+  if (input.metering?.models.length) {
+    let totalInput = 0
+    let totalOutput = 0
+    let cacheRead = 0
+    let cacheWrite = 0
+    let hasCacheRead = false
+    for (const model of input.metering.models) {
+      totalInput += model.input
+      totalOutput += model.output
+      if (model.cacheRead !== null) {
+        hasCacheRead = true
+        cacheRead += model.cacheRead
+      }
+      if (model.cacheWrite !== null) cacheWrite += model.cacheWrite
+    }
+    return {
+      uncachedInput: Math.max(0, totalInput - cacheRead - cacheWrite),
+      output: totalOutput,
+      total: totalInput + totalOutput,
+      cacheHitRate: hasCacheRead && totalInput > 0 ? (cacheRead / totalInput) * 100 : null
+    }
+  }
+  if (input.usage && 'input' in input.usage) {
+    return { uncachedInput: input.usage.input, output: input.usage.output, total: input.usage.input + input.usage.output, cacheHitRate: null }
+  }
+  if (input.usage && 'total' in input.usage) {
+    return { uncachedInput: null, output: null, total: input.usage.total, cacheHitRate: null }
+  }
+  return { uncachedInput: null, output: null, total: input.totalTokens, cacheHitRate: null }
+}
+
+// Compact execution summary appended to Feishu/Lark replies, with an optimization warning when any threshold is exceeded.
+export function formatChannelStatsFooter(input: ChannelStatsFooterInput): string {
+  const { uncachedInput, output, total, cacheHitRate } = summarizeTurnTokens(input)
+  const parts: string[] = []
+  if (input.durationMs !== null) parts.push(`⏱ ${(Math.max(0, input.durationMs) / 1000).toFixed(1)}s`)
+  if (uncachedInput !== null && output !== null && total !== null) {
+    const cacheText = cacheHitRate !== null ? `(缓存命中率 ${cacheHitRate.toFixed(1)}%)` : ''
+    parts.push(`🪙 inputTokens: ${uncachedInput.toLocaleString('en-US')} /outputTokens: ${output.toLocaleString('en-US')} = ${total.toLocaleString('en-US')}${cacheText}`)
+  } else if (total !== null) {
+    parts.push(`🪙 totalTokens: ${total.toLocaleString('en-US')}`)
+  }
+  parts.push(`🔧 ${input.toolCalls} 次工具调用`)
+  const durationLimitMs = (input.thresholds?.durationSec ?? CHANNEL_STATS_DEFAULTS.durationSec) * 1000
+  const tokensLimit = input.thresholds?.totalTokens ?? CHANNEL_STATS_DEFAULTS.totalTokens
+  const toolsLimit = input.thresholds?.toolCalls ?? CHANNEL_STATS_DEFAULTS.toolCalls
+  const exceeded = (input.durationMs !== null && input.durationMs > durationLimitMs)
+    || (total !== null && total > tokensLimit)
+    || input.toolCalls > toolsLimit
+  if (exceeded) parts.push('⚠️ 建议优化')
+  return parts.join(' ｜ ')
 }

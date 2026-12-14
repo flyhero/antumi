@@ -17,6 +17,7 @@ import {
   checkChannelProfile,
   checkTaskProfile,
   isLocked,
+  meteringTokens,
   routineProfileRun,
   type AgentKind,
   type AgentProfile,
@@ -38,7 +39,7 @@ import {
 } from '@antumi/protocol'
 import { midTurn } from './delegation-delivery-service'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
-import { channelMessages, channelNotice, redact, withoutMachinePaths } from './channel-output'
+import { channelMessages, channelNotice, formatChannelStatsFooter, redact, withoutMachinePaths } from './channel-output'
 import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
@@ -294,6 +295,7 @@ export class ChannelService {
     // does stays named, and its tasks then go to no saved agent (TaskService.createChannelTask).
     const taskProfileId = fields.taskProfileId !== undefined ? fields.taskProfileId : existing?.taskProfileId
     const openTurnTimeoutSec = fields.openTurnTimeoutSec !== undefined ? fields.openTurnTimeoutSec : existing?.openTurnTimeoutSec
+    const statsThresholds = fields.statsThresholds !== undefined ? fields.statsThresholds : existing?.statsThresholds
     if (taskProfileId && taskProfileId !== existing?.taskProfileId) {
       const unfit = checkTaskProfile(this.options.profile(taskProfileId))
       if (unfit) throw new Rejection(unfit, 'the agent its tasks are given to cannot take a task')
@@ -348,6 +350,7 @@ export class ChannelService {
       open,
       // Left out keeps it, as a client from before leaves it; null clears it.
       ...(openTurnTimeoutSec != null ? { openTurnTimeoutSec } : {}),
+      ...(statsThresholds != null ? { statsThresholds } : {}),
       tenant: botId ? `wecom:${botId}` : reconnects ? null : existing.tenant, tenantName: reconnects ? null : existing.tenantName, botUserId: reconnects ? null : existing.botUserId,
       id: existing?.id ?? randomUUID(), profileId: fields.profileId, platform: fields.platform, createdAt: existing?.createdAt ?? now, updatedAt: now
     }
@@ -1152,15 +1155,35 @@ export class ChannelService {
     let items: readonly ChatItem[]
     try { items = this.options.conversations.chatPage(request.conversationId).items } catch { return this.fail(request, 'failed', SAY.failed) }
     const asked = items.findIndex((item) => item.id === `u:${request.id}`)
-    const turn = asked < 0 ? undefined : items.slice(asked + 1).find((item) => item.kind === 'turn')
+    const afterAsked = asked < 0 ? [] : items.slice(asked + 1)
+    const turnIndex = afterAsked.findIndex((item) => item.kind === 'turn')
+    const turn = turnIndex < 0 ? undefined : afterAsked[turnIndex]
     if (turn?.kind !== 'turn') return
-    const usage = turn.usage && 'input' in turn.usage ? turn.usage.input + turn.usage.output : null
+    const usage = turn.usage && 'input' in turn.usage ? turn.usage.input + turn.usage.output
+      : turn.usage && 'total' in turn.usage ? turn.usage.total
+        : turn.metering?.models.length ? meteringTokens(turn.metering) : null
     const answer = turn.state === 'completed' ? this.options.conversations.replyOf(request.conversationId, request.id) : ''
     if (turn.state !== 'completed') return this.fail(request, 'failed', SAY.failed, usage, turn.error)
-    void this.answer(request, answer || SAY.noAnswer, usage)
+    const stageToolCalls = afterAsked.slice(0, turnIndex).filter((item) => item.kind === 'tool').length
+    void this.answer(request, answer || SAY.noAnswer, usage, {
+      turnUsage: turn.usage,
+      turnMetering: turn.metering,
+      turnDurationMs: turn.durationMs,
+      stageToolCalls
+    })
   }
 
-  private async answer(request: StoredRequest, text: string, totalTokens: number | null): Promise<void> {
+  private async answer(
+    request: StoredRequest,
+    text: string,
+    totalTokens: number | null,
+    stats?: {
+      turnUsage: Extract<ChatItem, { kind: 'turn' }>['usage']
+      turnMetering: Extract<ChatItem, { kind: 'turn' }>['metering']
+      turnDurationMs: number | null
+      stageToolCalls: number
+    }
+  ): Promise<void> {
     const channel = this.store.channel(request.channelId)
     const thread = this.store.threadById(request.threadId)
     this.clearTimeout(request.id)
@@ -1175,20 +1198,34 @@ export class ChannelService {
         return
       }
     }
+    const endedAt = this.now()
+    const toolCalls = Math.max(stats?.stageToolCalls ?? 0, this.store.toolCalls(request.id).length)
+    const durationMs = current.startedAt !== null ? Math.max(0, endedAt - current.startedAt) : (stats?.turnDurationMs ?? null)
+    const statsFooter = channel.platform === 'feishu' || channel.platform === 'lark'
+      ? formatChannelStatsFooter({
+        durationMs,
+        usage: stats?.turnUsage ?? null,
+        metering: stats?.turnMetering ?? null,
+        totalTokens,
+        toolCalls,
+        thresholds: channel.statsThresholds
+      })
+      : null
     const roots = projectsOf({ roots: channel.projectPaths }).map(({ name, root }) => ({ name, root }))
     const secret = current.wecom ? this.options.credentials.get(credentialProvider(channel), channel.id)?.payload.secret : null
     const hide = [email, secret].filter((value): value is string => !!value)
-    const { messages, redacted } = channelMessages(channel.platform, [text, ...current.notes].join('\n\n'), { home: this.home, roots, hide })
+    const body = [text, ...current.notes, ...(statsFooter ? [statsFooter] : [])].join('\n\n')
+    const { messages, redacted } = channelMessages(channel.platform, body, { home: this.home, roots, hide })
     const pieces = redacted ? [...messages, SAY.redactedNote] : messages.length ? messages : [SAY.noAnswer]
     const addressed = this.replyTo(request, thread)
     this.store.transaction(() => {
-      this.store.updateRequest(request.id, { state: 'answered', endedAt: this.now(), totalTokens, redacted })
+      this.store.updateRequest(request.id, { state: 'answered', endedAt, totalTokens, redacted })
       for (const [index, message] of pieces.entries()) {
         const wecom = addressed.wecom
         this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'post', payload: {
           ...addressed, target: null, text: message, emoji: null,
           wecom: wecom ? { ...wecom, phase: index === 0 ? 'final' : 'extra' } : undefined
-        } }, this.now())
+        } }, endedAt)
       }
     })
     this.pump()

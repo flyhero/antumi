@@ -1674,6 +1674,12 @@ export async function setAccountCheckin(agent: AgentKind, id: string, checkin: b
   await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
 }
 
+// Turns on or off the check-in of an agent whose accounts claim it with their own sign-in (TRAE's).
+export async function setAccountCheckinEnabled(agent: AgentKind, enabled: boolean): Promise<void> {
+  const accounts = await perform((rpc) => rpc.call('accounts.setCheckinEnabled', { agent, enabled }))
+  if (accounts) useCore.setState((s) => ({ accounts, ...withUsage(s.accountUsage, accounts) }))
+}
+
 // Today's check-in as core read it from the service; null when this core cannot read one.
 export async function accountCheckinStatus(agent: AgentKind, id: string): Promise<AccountCheckin | null> {
   return await perform((rpc) => rpc.call('accounts.checkinStatus', { agent, id }))
@@ -1686,6 +1692,11 @@ export async function claimAccountCheckin(agent: AgentKind, id: string): Promise
 
 export function useAccountCheckinStatusSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-checkin-status') ?? false)
+}
+
+// Whether core reads and claims the check-in of an account with its own sign-in (descriptor accountCheckin: TRAE's).
+export function useAccountOwnCheckinSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-own-checkin') ?? false)
 }
 
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).

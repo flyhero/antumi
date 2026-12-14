@@ -4,6 +4,7 @@ import * as Device from 'expo-device'
 import { randomUUID } from 'expo-crypto'
 import { create } from 'zustand'
 import {
+  AGENT_READS,
   ATTACHMENT_CHUNK_BYTES,
   AgentKind,
   ChatItem,
@@ -347,6 +348,7 @@ function refreshNetwork(current = () => true): void {
 
 function hello(): MobileHello {
   return {
+    reads: AGENT_READS,
     name: Device.deviceName ?? Device.modelName ?? 'Phone',
     platform: Platform.OS === 'android' ? 'android' : Platform.OS === 'ios' ? 'ios' : 'other',
     app: Application.nativeApplicationVersion ?? ''

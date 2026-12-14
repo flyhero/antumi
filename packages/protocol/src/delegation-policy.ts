@@ -1,4 +1,5 @@
 import { agentMode, delegatesUnattended } from './agent-permissions'
+import { agentDescriptor } from './agents'
 import type { AgentCall, AgentCallModeSource, AgentProfile, DelegationMode } from './agent-profile'
 import { isLocked } from './channel'
 import { hasReadOnlyFence, type Conversation } from './conversation'
@@ -8,7 +9,8 @@ import { hasReadOnlyFence, type Conversation } from './conversation'
 // profile: the saved agent the conversation runs as, as it is now, since the user may have taken
 // that back; left out, the one frozen on the conversation when it started.
 export function canDelegate(conversation: Conversation, squadTask = false, profile: Pick<AgentProfile, 'permissions'> | null = conversation.profile ?? null): boolean {
-  return !(conversation.autoInvestigationId && conversation.workspaceReadOnly) && !isLocked(conversation) && !conversation.parentConversationId && !conversation.discussionId
+  return agentDescriptor(conversation.agent).capabilities.antumiMcp !== false
+    && !(conversation.autoInvestigationId && conversation.workspaceReadOnly) && !isLocked(conversation) && !conversation.parentConversationId && !conversation.discussionId
     && !conversation.squadRunId && (!(conversation.routineId || conversation.channel) || Boolean(profile && delegatesUnattended(profile))) && !conversation.helperOf && !squadTask && conversation.archivedAt == null
 }
 

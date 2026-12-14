@@ -5,6 +5,7 @@ import { AcpDriver } from '../acp/acp-driver'
 import { parseCodexQuick } from '../../model-metering'
 import { traeDialect } from './trae-dialect'
 import { traeAccounts, hasTraeCredentials } from './trae-account'
+import { traeCheckinAuth, traeCheckinRetryAfter, traeCheckinStatus, traeClaimCheckin } from './trae-checkin'
 import { detectTrae, requireTrae, traeAcpArgs, traeCatalog, traeInstallation, traeQuickCommand } from './trae-cli'
 import { readTraeUsage } from './trae-usage'
 
@@ -38,7 +39,8 @@ export const trae: AgentAdapter = {
   catalog: traeCatalog,
   detect: detectTrae,
   usage: readTraeUsage,
-  accounts: traeAccounts,
+  // The China site's daily check-in, claimed with each account's own sign-in: its day is Shanghai's.
+  accounts: { ...traeAccounts, checkin: { timezone: 'Asia/Shanghai', status: traeCheckinStatus, claim: traeClaimCheckin, retryAfter: traeCheckinRetryAfter }, checkinAuth: (home) => traeCheckinAuth(home) },
   signedIn: hasTraeCredentials,
   installation: traeInstallation,
   installWithoutApplication: true,

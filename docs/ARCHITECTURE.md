@@ -144,7 +144,7 @@ CNB 检查来自确切 head SHA 的 `/-/git/commit-statuses/{sha}`，未知状�
 
 侧栏「智能体」分为「我的智能体」和「团队」。智能体保存名称、擅长的工作与调用时机、工作指令、外部智能体、模型与思考级别、服务商、只读或开发能力、技能与 MCP 选择，以及允许调用的智能体。技能与 MCP 可沿用外部智能体的设置，也可独立选择；MCP 仍受全局启用和外部智能体适用范围约束。智能体按需运行，创建智能体不启动进程；归档后不能用于新会话和新委派，已有运行的配置快照保留。普通会话右键可「保存为智能体」。
 
-**删除**（core 声明 `agent-profile-deletion`）：桌面端在已归档卡片的「⋯」中提供「永久删除」。core 在预览和删除时检查进行中的工作，以及仍引用它的团队、定时任务、来源自动化、群聊配置和平台接入。没有依赖时，在同一事务中删除配置和记忆，并从其他智能体的「允许调用」名单移除。原名可以重新使用，会话、任务和委派记录里的快照保留。core 广播 `agentProfiles.deleted`，手机只接收通知，不开放删除操作。
+**删除**（core 声明 `agent-profile-deletion`）：桌面端在已归档卡片的「⋯」中提供「永久删除」。core 声明 `agent-profile-active-deletion` 时，使用中的卡片也提供「永久删除」。core 在预览和删除时检查进行中的工作，以及仍引用它的团队、定时任务、来源自动化、群聊配置和平台接入。没有依赖时，在同一事务中删除配置和记忆，并从其他智能体的「允许调用」名单移除。原名可以重新使用，会话、任务和委派记录里的快照保留。core 广播 `agentProfiles.deleted`，手机只接收通知，不开放删除操作。
 
 **分组**（core 声明 `agent-groups`）只用来在列表里整理智能体，像归档一样是列表上的操作，编辑器里没有分组字段。分组是独立的记录（`AgentGroup`：名称 1–40 字，不分大小写不能重名），存在 core 的 `agent_groups` 表，按名称排序（中文按拼音，数字按大小），不能手动排序；智能体在自己的数据里记 `groupId`，最多属于一个分组，旧数据没有这个字段即未分组，升级不改写任何记录。`AgentProfileFields` 不含 `groupId`，所以编辑器保存、Markdown 导入导出、模板和 MCP 工具都碰不到它，保存已有智能体时分组不变，归档也不变；只有 `agentProfiles.setGroup`（一次移动多个，`groupId: null` 移出分组）和新建时 `agentProfiles.save` 带的 `groupId` 会设置它。`agentGroups.save` 新建或改名，`agentGroups.delete` 删除分组并在同一个事务里把其中的智能体改回未分组；分组变动广播 `agentGroups.changed`（全部分组），被移动的智能体各发一次 `agentProfiles.changed`。这几个方法不开放给手机。
 
@@ -780,6 +780,8 @@ Kiro CLI（`kiro`）使用官方 `kiro-cli acp --agent-engine=v3` 和通用 ACP 
 豆包 CLI（`doubao`，npm 包 `@bytedance/doubao-cli`）使用官方 `doubao acp serve` 和通用 ACP driver。工具审批是独立于会话模式的 `_permissions` 配置项（始终询问、有风险时询问、全部放行，对应 ask、auto、bypass），它的计划模式要另行回复才执行，没有接入；模型和思考强度是会话配置项，切换模型的应答带上新模型的强度。它只发布 Windows x64、macOS arm64 和 Linux x64 的原生程序，所以只在这些平台提供安装。它暂不接收 MCP 服务器：有 Windows 用户在 `session/new` 里带上 Antumi 的 MCP 后会话打不开（MCP server startup failed，原因未查明），所以 Antumi 的工具和用户的 MCP 都不交给它，它自带的命令和文件工具照常可用。
 
 商汤小浣熊（`raccoon`）运行桌面版自带的 box-agent（macOS 的 `商汤小浣熊.app`、Windows 安装目录下的 `resources/box-agent-runtime`，或 PATH 上的 `box-agent-acp`），经一个桥（`raccoon-bridge-main.ts`，打包为 `raccoon-bridge.mjs`）：box-agent 只在打开会话时从 `_meta` 读模型（绑定到 Antumi 写的模型档案，思考档位才生效）、思考档位和权限模式，也不发会话配置，所以桥给每次打开加上 `_meta`、按模型目录补上配置项，`session/set_config_option` 由桥以新的 `_meta` 恢复会话（`session/resume` 不重放历史）后再应答；它还去掉回复末尾给自家应用的 `action_hint` 块和没有开始过的工具调用的更新（用量、输出快照等记账）。它的家目录（`BOX_AGENT_HOME`）是 Antumi 自己的 `~/.antumi/raccoon`，各会话共用以便恢复彼此的会话；登录从桌面版的 `~/.office-raccoon/agent/config/auth.json` 复制，去掉 refresh token，免得 box-agent 刷新时用掉桌面版的；MCP 只从配置文件读，所以每个进程写一份自己的。
+
+OpenClaw 使用官方 `openclaw acp` 桥接用户已配置的 Gateway。默认由桥为每个新会话分配独立的 Gateway 键，重开优先走 `session/resume`。ACP 模式表示思考强度，权限由 Gateway 管理，Antumi 只接收它转交的命令审批。桥拒绝会话级 MCP，因此不传服务器，也不提供依赖 Antumi MCP 的委派工具。见 [OpenClaw](OPENCLAW.md)。
 
 ### 项目 Star
 

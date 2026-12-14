@@ -249,7 +249,6 @@ export class AgentProfileService {
   }
   deleteCheck(id: string, dependencies: DeletionDependencies): AgentProfileDeletionBlocker[] {
     const profile = this.store.get(id)
-    if (profile.archivedAt === null) throw new Rejection('profile-delete-active', '请先归档这个智能体')
     const related = this.chats.listAll().filter((conversation) => conversation.profile?.id === id)
     const parents = new Set(related.map((conversation) => conversation.id))
     const blockers = dependencies(related)

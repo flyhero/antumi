@@ -87,7 +87,7 @@ describe('reusable agent roles and delegated work', () => {
     await delivery.close(); await profiles.close(); projects.close(); conversations.close(); tasks.close()
     rmSync(root, { recursive: true, force: true })
   })
-  it('deletes an archived profile and its memory while preserving the chat snapshot and releasing the name', async () => {
+  it.each(['active', 'archived'])('deletes an %s profile and its memory while preserving the chat snapshot and releasing the name', async (status) => {
     const caller = profiles.save({ name: 'Lead', agent: 'claude', callableProfiles: [reviewer.id] })
     const chat = await chats.create('claude', [], false, { deferStart: true, profile: reviewer })
     const memories = new AgentMemoryStore(path.join(root, 'antumi.db'))
@@ -97,8 +97,7 @@ describe('reusable agent roles and delegated work', () => {
       memories.dismiss(reviewer.id, 'Old proposal')
       memories.saveNote({ conversationId: chat.id, providerSessionId: null, epoch: 0, builtAt: Date.now(), note: 'Old note' })
 
-      expect(() => profiles.delete(reviewer.id, () => [])).toThrow(expect.objectContaining({ reason: 'profile-delete-active' }))
-      profiles.archive(reviewer.id, true)
+      if (status === 'archived') profiles.archive(reviewer.id, true)
       expect(profiles.deleteCheck(reviewer.id, () => [])).toEqual([])
       expect(profiles.delete(reviewer.id, () => [])).toEqual([])
       expect(profiles.delete(reviewer.id, () => [])).toEqual([])
@@ -118,7 +117,6 @@ describe('reusable agent roles and delegated work', () => {
 
   it('rechecks named dependencies on delete and keeps an open delegation intact', async () => {
     const delegation = await profiles.dispatch(parentId, reviewer.id, 'Review the patch')
-    profiles.archive(reviewer.id, true)
     const routine = { kind: 'routine' as const, name: 'Daily review' }
     expect(profiles.deleteCheck(reviewer.id, () => [])).toContainEqual({ kind: 'delegation', name: 'Review the patch' })
     expect(profiles.delete(reviewer.id, () => [routine])).toContainEqual(routine)

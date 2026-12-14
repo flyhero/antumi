@@ -61,6 +61,7 @@ import {
   type SquadPlanRef,
   type PullRequestLink,
   type PluginInfo,
+  CONFIG_TRANSFER_LEGACY_FILE_BYTES,
   type ConfigTransferBundle,
   type ConfigTransferCategory,
   type ConfigTransferImportRequest,
@@ -2004,12 +2005,33 @@ export function exportConfigTransfer(categories?: ConfigTransferCategory[]): Pro
   return perform((rpc) => rpc.call('config.export', categories ? { categories } : {}))
 }
 
+// Cores that predate the hello field cap WebSocket requests at 4 MiB.
+const LEGACY_CORE_FRAME_BYTES = 4 * 1024 * 1024
+
+function configTransferRequestFits(method: 'config.previewImport' | 'config.import', params: unknown, maxFrameBytes: number): boolean {
+  // Use the maximum request ID width to cover IDs allocated by the shared RPC client.
+  const frame = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method, params })
+  return new TextEncoder().encode(frame).byteLength <= maxFrameBytes
+}
+
 export function previewConfigTransfer(content: string, pathMappings?: ConfigTransferPathMapping[]): Promise<ConfigTransferPreview | null> {
-  return perform((rpc) => rpc.call('config.previewImport', pathMappings?.length ? { content, pathMappings } : { content }))
+  const params = pathMappings?.length ? { content, pathMappings } : { content }
+  return perform((rpc) => {
+    const oversizedLegacyFile = rpc.maxFrameBytes === undefined && new TextEncoder().encode(content).byteLength > CONFIG_TRANSFER_LEGACY_FILE_BYTES
+    if (oversizedLegacyFile || !configTransferRequestFits('config.previewImport', params, rpc.maxFrameBytes ?? LEGACY_CORE_FRAME_BYTES)) {
+      throw new Error(t('ConfigTransfer.tooLarge'))
+    }
+    return rpc.call('config.previewImport', params)
+  })
 }
 
 export function importConfigTransfer(params: ConfigTransferImportRequest): Promise<ConfigTransferImportResult | null> {
-  return perform((rpc) => rpc.call('config.import', params))
+  return perform((rpc) => {
+    if (!configTransferRequestFits('config.import', params, rpc.maxFrameBytes ?? LEGACY_CORE_FRAME_BYTES)) {
+      throw new Error(t('ConfigTransfer.tooLarge'))
+    }
+    return rpc.call('config.import', params)
+  })
 }
 
 export function useSessionImportSupported(): boolean {

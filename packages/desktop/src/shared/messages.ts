@@ -3839,6 +3839,14 @@ export const MESSAGES = {
     "zh": "批准后，队长按这份计划给「{value1}」的成员派活。",
     "en": "After approval, the team lead assigns work to members of “{value1}” using this plan."
   },
+  "ChatPlan.teamUnavailable": {
+    "zh": "团队资料暂不可用，可以先保存计划，稍后再交给团队。",
+    "en": "Team details are unavailable. You can save the plan now and assign it to the team later."
+  },
+  "ChatPlan.chooseAgain": {
+    "zh": "请重新选择",
+    "en": "Choose again"
+  },
   "ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen": {
     "zh": "依赖的任务还没完成：现在只能保存计划，等它们完成后开始执行时再按计划做。",
     "en": "Dependencies are unfinished. Save the plan now, then implement it when the dependencies finish."
@@ -10587,6 +10595,12 @@ export const MESSAGES = {
     "zh": "队长",
     "en": "Team lead"
   },
+  "SquadWorkPanel.changeModel": { "zh": "更换模型", "en": "Change model" },
+  "SquadWorkPanel.changeMemberModel": { "zh": "为{name}更换本任务使用的模型", "en": "Change the model for {name} in this task" },
+  "SquadWorkPanel.taskModel": { "zh": "更换本任务使用的模型", "en": "Change model for this task" },
+  "SquadWorkPanel.modelBusy": { "zh": "请等待当前工作结束，或先停止团队再更换模型。", "en": "Wait for this work to finish or stop the team before changing the model." },
+  "SquadWorkPanel.leaderModelHint": { "zh": "队长从下一条消息或成员结果起使用新模型，团队设置不变。", "en": "The lead uses the new model for the next message or member result. Team settings stay the same." },
+  "SquadWorkPanel.memberModelHint": { "zh": "下次派活或重试时使用新模型，团队设置不变。", "en": "The new model applies to the next assignment or retry. Team settings stay the same." },
   "SquadWorkPanel.working_1865": {
     "zh": "{working} 人在干",
     "en": "{working} working"

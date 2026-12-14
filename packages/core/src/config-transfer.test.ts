@@ -619,4 +619,36 @@ describe('portable config transfer', () => {
     expect(target.providers.list()).toEqual([])
     expect(target.squads).toEqual([])
   })
+
+  it('round-trips an export larger than the old two megabyte file limit', async () => {
+    const source = harness()
+    for (let index = 0; index < 150; index++) {
+      source.commandStore.save({ name: `cmd-${index}`, description: '', prompt: 'a'.repeat(20_000), projectPath: null })
+    }
+    const bundle = source.service.export(['chatCommands'])
+    const content = JSON.stringify(bundle, null, 2)
+    expect(Buffer.byteLength(content, 'utf8')).toBeGreaterThan(2 * 1024 * 1024)
+
+    const target = harness()
+    const preview = target.service.preview(content)
+    const result = await target.service.import({ token: preview.token })
+    expect(result.failed).toEqual([])
+    expect(result.imported).toHaveLength(150)
+    expect(target.commands).toHaveLength(150)
+  })
+
+  it('reserves encoded space for the paths actually carried by the export', () => {
+    const source = harness()
+    const prompt = '\u0001'.repeat(20_000)
+    for (let index = 0; index < 140; index++) {
+      source.commandStore.save({ name: `cmd-${index}`, description: '', prompt, projectPath: null })
+    }
+    for (let index = 0; index < 500; index++) {
+      const projectPaths = Array.from({ length: 4 }, (_, folder) => `/项目/${index}/${folder}`)
+      source.profiles.save({ name: `agent-${index}`, agent: 'codex', projectPaths })
+    }
+
+    expect(source.service.export(['chatCommands']).chatCommands).toHaveLength(140)
+    expect(() => source.service.export(['agents', 'chatCommands'])).toThrow(expect.objectContaining({ reason: 'config-transfer-too-large' }))
+  })
 })

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { type RpcConnection } from '@antumi/protocol'
 import { useChat } from '../chat-state'
+import { useCore } from '../core-store'
 import { ConversationHandoffDialog, handoffFromConversation, lastReplyText, type ConversationHandoff } from './ConversationHandoffDialog'
 
 const CONVERSATION_ID = '00000000-0000-4000-8000-000000000001'
@@ -28,6 +29,7 @@ const handoff = (patch: Partial<ConversationHandoff> = {}): ConversationHandoff 
 beforeEach(() => {
   sent = []
   useChat.setState({}, true)
+  useCore.setState({ error: null })
 })
 
 it('hands a team the run as a pending task, and never starts it', async () => {
@@ -56,6 +58,28 @@ it('keeps a handed-off task pending when the user starts it', async () => {
 it('hands nothing on a target the picker does not name', async () => {
   expect(await handoffFromConversation(fakeRpc(), handoff({ target: 'not-a-target' }))).toBeNull()
   expect(sent).toEqual([])
+})
+
+it('cuts a long routine name so the task title stays within the 200-char limit', async () => {
+  await handoffFromConversation(fakeRpc(), handoff({ title: '审'.repeat(200) }))
+  const title = String(sent[0]?.params.title)
+  expect(title).toHaveLength(200)
+  expect(title.startsWith('审'.repeat(193))).toBe(true)
+  expect(title.endsWith(' · 移交处理')).toBe(true)
+})
+
+it('keeps the made task and says why it did not start, instead of risking a second one', async () => {
+  const rpc = {
+    call: (method: string, params: Record<string, unknown>) => {
+      sent.push({ method, params })
+      if (method === 'tasks.start') return Promise.reject(new Error('全部放行需要先在设置中开启'))
+      return Promise.resolve({ id: 'task-1' })
+    }
+  } as unknown as Pick<RpcConnection, 'call'>
+  const id = await handoffFromConversation(rpc, handoff())
+  expect(id).toBe('task-1')
+  expect(sent.map((entry) => entry.method)).toEqual(['tasks.create', 'tasks.start'])
+  expect(useCore.getState().error).toBe('全部放行需要先在设置中开启')
 })
 
 it('carries the conversation’s latest reply', () => {

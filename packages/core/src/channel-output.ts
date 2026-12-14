@@ -211,7 +211,7 @@ export type ChannelStatsFooterInput = {
 }
 
 function summarizeTurnTokens(input: Pick<ChannelStatsFooterInput, 'usage' | 'metering' | 'totalTokens'>): {
-  uncachedInput: number | null
+  inputTokens: number | null
   output: number | null
   total: number | null
   cacheHitRate: number | null
@@ -220,7 +220,6 @@ function summarizeTurnTokens(input: Pick<ChannelStatsFooterInput, 'usage' | 'met
     let totalInput = 0
     let totalOutput = 0
     let cacheRead = 0
-    let cacheWrite = 0
     let hasCacheRead = false
     for (const model of input.metering.models) {
       totalInput += model.input
@@ -229,42 +228,41 @@ function summarizeTurnTokens(input: Pick<ChannelStatsFooterInput, 'usage' | 'met
         hasCacheRead = true
         cacheRead += model.cacheRead
       }
-      if (model.cacheWrite !== null) cacheWrite += model.cacheWrite
     }
     return {
-      uncachedInput: Math.max(0, totalInput - cacheRead - cacheWrite),
+      inputTokens: totalInput,
       output: totalOutput,
       total: totalInput + totalOutput,
       cacheHitRate: hasCacheRead && totalInput > 0 ? (cacheRead / totalInput) * 100 : null
     }
   }
   if (input.usage && 'input' in input.usage) {
-    return { uncachedInput: input.usage.input, output: input.usage.output, total: input.usage.input + input.usage.output, cacheHitRate: null }
+    return { inputTokens: input.usage.input, output: input.usage.output, total: input.usage.input + input.usage.output, cacheHitRate: null }
   }
   if (input.usage && 'total' in input.usage) {
-    return { uncachedInput: null, output: null, total: input.usage.total, cacheHitRate: null }
+    return { inputTokens: null, output: null, total: input.usage.total, cacheHitRate: null }
   }
-  return { uncachedInput: null, output: null, total: input.totalTokens, cacheHitRate: null }
+  return { inputTokens: null, output: null, total: input.totalTokens, cacheHitRate: null }
 }
 
 // Compact execution summary appended to Feishu/Lark replies, with an optimization warning when any threshold is exceeded.
 export function formatChannelStatsFooter(input: ChannelStatsFooterInput): string {
-  const { uncachedInput, output, total, cacheHitRate } = summarizeTurnTokens(input)
+  const { inputTokens, output, total, cacheHitRate } = summarizeTurnTokens(input)
   const parts: string[] = []
-  if (input.durationMs !== null) parts.push(`⏱ ${(Math.max(0, input.durationMs) / 1000).toFixed(1)}s`)
-  if (uncachedInput !== null && output !== null && total !== null) {
-    const cacheText = cacheHitRate !== null ? `(缓存命中率 ${cacheHitRate.toFixed(1)}%)` : ''
-    parts.push(`🪙 inputTokens: ${uncachedInput.toLocaleString('en-US')} /outputTokens: ${output.toLocaleString('en-US')} = ${total.toLocaleString('en-US')}${cacheText}`)
+  if (input.durationMs !== null) parts.push(`耗时 ${(Math.max(0, input.durationMs) / 1000).toFixed(1)} 秒`)
+  if (inputTokens !== null && output !== null && total !== null) {
+    parts.push(`Token 输入 ${inputTokens.toLocaleString('en-US')} / 输出 ${output.toLocaleString('en-US')} / 合计 ${total.toLocaleString('en-US')}`)
   } else if (total !== null) {
-    parts.push(`🪙 totalTokens: ${total.toLocaleString('en-US')}`)
+    parts.push(`Token 合计 ${total.toLocaleString('en-US')}`)
   }
-  parts.push(`🔧 ${input.toolCalls} 次工具调用`)
+  if (cacheHitRate !== null) parts.push(`缓存命中 ${cacheHitRate.toFixed(1)}%`)
+  parts.push(`工具调用 ${input.toolCalls} 次`)
   const durationLimitMs = (input.thresholds?.durationSec ?? CHANNEL_STATS_DEFAULTS.durationSec) * 1000
   const tokensLimit = input.thresholds?.totalTokens ?? CHANNEL_STATS_DEFAULTS.totalTokens
   const toolsLimit = input.thresholds?.toolCalls ?? CHANNEL_STATS_DEFAULTS.toolCalls
-  const exceeded = (input.durationMs !== null && input.durationMs > durationLimitMs)
-    || (total !== null && total > tokensLimit)
-    || input.toolCalls > toolsLimit
-  if (exceeded) parts.push('⚠️ 建议优化')
-  return parts.join(' ｜ ')
+  const exceeded: string[] = []
+  if (input.durationMs !== null && input.durationMs > durationLimitMs) exceeded.push(`耗时超过 ${durationLimitMs / 1000} 秒`)
+  if (total !== null && total > tokensLimit) exceeded.push(`Token 超过 ${tokensLimit.toLocaleString('en-US')}`)
+  if (input.toolCalls > toolsLimit) exceeded.push(`工具调用超过 ${toolsLimit} 次`)
+  return `📊 ${parts.join(' · ')}${exceeded.length ? `\n⚠️ 建议优化：${exceeded.join('、')}` : ''}`
 }

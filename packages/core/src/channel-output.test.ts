@@ -93,7 +93,7 @@ describe('what is posted for an agent', () => {
       totalTokens: 103_534,
       toolCalls: 5
     })
-    expect(footer).toBe('⏱ 26.8s ｜ 🪙 inputTokens: 32,275 /outputTokens: 1,768 = 103,534(缓存命中率 68.3%) ｜ 🔧 5 次工具调用')
+    expect(footer).toBe('📊 耗时 26.8 秒 · Token 输入 101,766 / 输出 1,768 / 合计 103,534 · 缓存命中 68.3% · 工具调用 5 次')
   })
 
   it('appends optimization warning when default or custom thresholds are exceeded', () => {
@@ -124,6 +124,6 @@ describe('what is posted for an agent', () => {
       toolCalls: 1,
       thresholds: { durationSec: 30 }
     })
-    expect(customExceeded).toBe('⏱ 35.0s ｜ 🔧 1 次工具调用 ｜ ⚠️ 建议优化')
+    expect(customExceeded).toBe('📊 耗时 35.0 秒 · 工具调用 1 次\n⚠️ 建议优化：耗时超过 30 秒')
   })
 })

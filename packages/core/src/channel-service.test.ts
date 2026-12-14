@@ -1392,6 +1392,6 @@ describe('ChannelService', () => {
     const posted = sent('deliver').filter((message) => message.channelId === lark.id && message.op === 'post').map((message) => message.text ?? '')
     expect(posted).toHaveLength(1)
     expect(posted[0]).toContain('一切正常。')
-    expect(posted[0]).toContain('⏱ 6.0s ｜ 🪙 inputTokens: 100 /outputTokens: 50 = 550(缓存命中率 80.0%) ｜ 🔧 1 次工具调用 ｜ ⚠️ 建议优化')
+    expect(posted[0]).toContain('📊 耗时 6.0 秒 · Token 输入 500 / 输出 50 / 合计 550 · 缓存命中 80.0% · 工具调用 1 次\n⚠️ 建议优化：')
   })
 })

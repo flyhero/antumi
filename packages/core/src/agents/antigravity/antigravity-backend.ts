@@ -136,7 +136,8 @@ export async function detectAgyCli(pathEnv = process.env.PATH ?? '', platform = 
           supportsAcp: help.includes('--stdio') && help.includes('--gemini-dir'),
           supportsBypass: help.includes('--dangerously-skip-permissions')
         }
-        probes.set(key, result)
+        // Do not cache a failed cold-start probe so transient startup timeouts can recover on the next check.
+        if (version !== null || result.supportsAcp) probes.set(key, result)
         return result
       })().finally(() => pendingProbes.delete(key))
       pendingProbes.set(key, pending)

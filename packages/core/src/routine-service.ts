@@ -58,7 +58,7 @@ const PROFILE_BLOCKED: Record<RoutineProfileBlocker, string> = {
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,
     'insertRoutineRun' | 'recordSkippedRun' | 'hasBlockingRun' | 'unfinishedRoutineRuns' | 'runsFor' | 'lastRunFor' | 'unreadCount'
-    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting' | 'claimHandoff'>
+    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting' | 'claimHandoff' | 'releaseHandoff' | 'pendingHandoffs'>
   conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine' | 'listAll' | 'agentIdle' | 'turnReply' | 'activeTurnRef'>
   usage: { list(): AgentUsage[] }
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
@@ -279,6 +279,7 @@ export class RoutineService {
   // makes a run for every routine that has come due.
   async pass(): Promise<void> {
     this.reconcile()
+    this.retryHandoffs()
     const now = this.now()
     const due = this.rows('WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at', now)
     for (const routine of due) {
@@ -453,9 +454,11 @@ export class RoutineService {
       console.warn(`[antumi-core] routine ${routine.id} cannot hand its run on: no projects to work in`)
       return
     }
+    // Claimed first: a run settled twice (a member waited on after its turn) makes one task.
+    let claimed = false
     try {
-      // Claimed first: a run settled twice (a member waited on after its turn) makes one task.
-      if (!this.deps.schedules.claimHandoff(run.id)) return
+      claimed = this.deps.schedules.claimHandoff(run.id)
+      if (!claimed) return
       // TaskTitle caps a task title at 200 chars and a routine title can be that long on its own, so
       // cut the name to keep the suffix — the handoff task title stays within the protocol's limit.
       const suffix = ' · 移交处理'
@@ -473,6 +476,9 @@ export class RoutineService {
         })
       }
     } catch (error) {
+      // No task was made: give the claim back so a later pass hands this run on again, once whatever
+      // broke the create is fixed, instead of losing its result for good.
+      if (claimed) this.deps.schedules.releaseHandoff(run.id)
       console.warn(`[antumi-core] routine ${routine.id} could not hand its run on:`, error)
     }
   }
@@ -483,6 +489,14 @@ export class RoutineService {
     const { target } = routine
     if (target.kind === 'new') return target.projectPaths
     return target.projectPaths.length ? target.projectPaths : this.profile(target.profileId)?.projectPaths ?? []
+  }
+
+  // Handoffs that did not go through are tried again every pass: a run settled as completed whose
+  // task could not be made — the target was archived, or core stopped in between — is handed on
+  // once the way is clear, instead of its result being lost for good. The claim (handed_off) is
+  // given back when the create fails, so the run is still standing for this to pick up.
+  private retryHandoffs(): void {
+    for (const run of this.deps.schedules.pendingHandoffs()) this.handoff(run.id)
   }
 
   private previousRunning(routine: Routine): boolean {

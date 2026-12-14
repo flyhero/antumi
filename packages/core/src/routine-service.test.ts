@@ -42,6 +42,8 @@ describe('RoutineService', () => {
   // for, and the teams a handoff may name.
   let handedTasks: Task[] = []
   let handedStarts: { id: string; unattended: UnattendedMode }[] = []
+  // When set, a handoff's tasks.create throws, as it does when the handoff names a target gone.
+  let handoffCreateFails = false
   let teams = new Map<string, Squad>()
   // The saved agents a routine may run, as the user has them now.
   let saved: Map<string, AgentProfile>
@@ -88,7 +90,12 @@ describe('RoutineService', () => {
     routines = new RoutineService(database, { schedules, conversations, usage: { list: () => usage }, profiles: { saved: (id) => saved.get(id) ?? null, home: true },
       handedOut: { by: (conversation) => handedOut.get(conversation.id) ?? null, ownerWaits: (id) => [...handedOut].some(([task, caller]) => caller === id && conversations.get(task).chat?.turn === 'awaiting') },
       tasks: {
-        create: (fields) => { const made = handoffTask(fields); handedTasks.push(made); return made },
+        create: (fields) => {
+          if (handoffCreateFails) throw new Error('要移交的智能体已归档')
+          const made = handoffTask(fields)
+          handedTasks.push(made)
+          return made
+        },
         start: async (id, unattended) => { handedStarts.push({ id, unattended }); return handedTasks.find((each) => each.id === id)! }
       },
       unattendedMode: () => mode,
@@ -199,6 +206,7 @@ describe('RoutineService', () => {
     handedOut = new Map()
     handedTasks = []
     handedStarts = []
+    handoffCreateFails = false
     teams = new Map()
     serve()
   })
@@ -880,6 +888,31 @@ describe('RoutineService', () => {
       const title = handedTasks[0]!.title
       expect(title).toHaveLength(200)
       expect(title.endsWith(' · 移交处理')).toBe(true)
+    })
+
+    it('gives the claim back when the task could not be made, so the run is not lost', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+      handoffCreateFails = true
+      clock = dueAt
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
+      expect(handedTasks).toEqual([])
+      // The claim is given back: the run is completed but not handed off, so a later pass tries again.
+      const handedOff = withTestDatabase(database, (raw) => raw.prepare('SELECT handed_off FROM scheduled_runs WHERE routine_id = ?').get(routine.id)?.handed_off)
+      expect(Number(handedOff)).toBe(0)
+    })
+
+    it('hands the run on in a later pass once the way is clear', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+      handoffCreateFails = true
+      clock = dueAt
+      await tick()
+      expect(handedTasks).toEqual([])
+      // The target is reachable again: the next pass hands the completed run on.
+      handoffCreateFails = false
+      await tick()
+      expect(handedTasks).toHaveLength(1)
+      expect(handedTasks[0]).toMatchObject({ title: '日报 · 移交处理', agent: 'codex' })
     })
 
     it('leaves the task for the user when the handoff says not to start it', async () => {

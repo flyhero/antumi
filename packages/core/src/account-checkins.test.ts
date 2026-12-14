@@ -91,6 +91,32 @@ describe('the daily check-in, claimed for accounts the user turned it on for', (
     expect(seen).toEqual(['a t-a reading', 'a t-a claim'])
   })
 
+  it('claims once when a round is asked for while another is still under way', async () => {
+    const claims: string[] = []
+    const answers: Array<() => void> = []
+    const checkins = new AccountCheckins({
+      accounts: () => [on('a')],
+      // The service is slow: the timer fires again before the first round has its answer.
+      status: () => new Promise((resolve) => { answers.push(() => resolve({ active: true, checkedIn: false, streakDays: 1 })) }),
+      claim: async (given) => { claims.push(given.token); return { claimed: true, credit: 10, streakDays: 2 } },
+      note: () => {},
+      now: () => at(2),
+      timezone: 'Asia/Shanghai',
+      expired: ''
+    })
+    const first = checkins.run()
+    const second = checkins.run()
+    // Both rounds would be waiting on the service by now, had the second started one.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    answers.forEach((answer) => answer())
+    await Promise.all([first, second])
+    expect(answers).toHaveLength(1)
+    expect(claims).toEqual(['t-a'])
+    // Once it is over, the next run is a round of its own (the day is settled, so it claims nothing).
+    await checkins.run()
+    expect(claims).toEqual(['t-a'])
+  })
+
   it('touches no account the user did not turn it on for, or that holds nothing to claim with, and asks only those due for what they hold', async () => {
     let asked = 0
     const off: CheckinAccount = { id: 'off', claims: false, auth: async () => { asked++; return auth('off') } }

@@ -58,6 +58,8 @@ export class AccountCheckins {
   private readonly refused = new Map<string, string>()
   // When an account that failed may be tried again.
   private readonly retryAt = new Map<string, { userId: string; at: number }>()
+  // The round under way: a run asked while one is (a slow service, the timer firing again) joins it rather than claiming twice.
+  private running: Promise<void> | null = null
 
   constructor(private readonly deps: CheckinDeps) {}
 
@@ -65,7 +67,12 @@ export class AccountCheckins {
     return new Intl.DateTimeFormat('en-CA', { timeZone: this.deps.timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(this.deps.now())
   }
 
-  async run(): Promise<void> {
+  run(): Promise<void> {
+    this.running ??= this.round().finally(() => { this.running = null })
+    return this.running
+  }
+
+  private async round(): Promise<void> {
     const today = this.day()
     for (const account of this.deps.accounts()) {
       if (!account.claims) continue

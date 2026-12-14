@@ -427,6 +427,22 @@ export class ScheduleService {
       .run(this.now(), id).changes === 1
   }
 
+  // Gives a handoff claim back (RoutineService): the task was not made, so the run is left to be
+  // handed on again. Only a claimed run (handed_off = 1) is given back.
+  releaseHandoff(id: string): boolean {
+    return this.db.prepare('UPDATE scheduled_runs SET handed_off = 0, updated_at = ? WHERE id = ? AND handed_off = 1')
+      .run(this.now(), id).changes === 1
+  }
+
+  // Completed routine runs whose handoff did not go through — the task could not be made, or core
+  // stopped in between — and whose routine still names a handoff. RoutineService tries these again,
+  // so a result is not lost for good because its task could not be made the first time.
+  pendingHandoffs(): ScheduledRun[] {
+    return this.rows(`WHERE routine_id IS NOT NULL AND status = 'started' AND finished_at IS NOT NULL
+      AND outcome = 'completed' AND handed_off = 0
+      AND EXISTS (SELECT 1 FROM routines AS r WHERE r.id = scheduled_runs.routine_id AND r.handoff IS NOT NULL)`).map(publicRun)
+  }
+
   // Looking at a run sent into an agent's home conversation is looking at every run that ended
   // there: they are read in the one conversation.
   markSeen(id: string): boolean {

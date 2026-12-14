@@ -44,6 +44,8 @@ const MAX_WAIT_SECONDS = 30;
 const LOAD_SETTLE_MS = 400;
 const LOAD_POLL_MS = 200;
 const LOAD_TIMEOUT_MS = 10000;
+// How long a held address waits for the page's own first load to end before it is sent anyway.
+const ATTACH_SETTLE_MS = 600;
 // One page's own console, kept for the agent; no network story exists in ArkWeb, so none is told.
 const CONSOLE_LIMIT = 200;
 const CONSOLE_TEXT_LIMIT = 4000;
@@ -345,6 +347,21 @@ class TabEntry {
   readonly console: WireConsoleMessage[] = [];
   // Where the current navigation's console starts, so browser_console(sinceNavigation) can slice it.
   consoleMark: number = 0;
+  // Whether the page's Web has bound the controller: a load before that is held, not lost.
+  attached: boolean = false;
+  // Whether the page has finished its own first load: a loadUrl before that is replaced by it.
+  ready: boolean = false;
+  // A load asked for before the page could take it; it starts the moment the page can.
+  pendingUrl: string | null = null;
+  // The address and title of the last page that actually committed, so a load that never arrived
+  // leaves the tab showing — and saying — the page it was on.
+  lastUrl: string = '';
+  committedTitle: string = '';
+  // Whether the load in flight failed, so the page's own end does not record the failed address.
+  failed: boolean = false;
+  // The address of the load in flight: the engine reports one navigation through the intercept
+  // more than once, and the repeats are the load already started, not new questions.
+  flightUrl: string = '';
 
   constructor(view: BrowserTabView, controller: webview.WebviewController) {
     this.view = view;
@@ -984,16 +1001,19 @@ export class BrowserHost {
   show(id: string): void {
     this.shownId = id;
     if (id === '') this.panelOccluded = false;
+    console.error(`[antumi] show id=${id} occluded=${this.panelOccluded} panel=${this.panel.x},${this.panel.y},${this.panel.width},${this.panel.height}`);
     this.announce();
   }
 
   bounds(rect: BrowserRect): void {
     this.panel = rect;
+    console.error(`[antumi] bounds ${rect.x},${rect.y},${rect.width},${rect.height} shown=${this.shownId}`);
     this.announce();
   }
 
   occlusion(on: boolean): void {
     this.panelOccluded = on;
+    console.error(`[antumi] occlusion ${on}`);
     this.announce();
   }
 
@@ -1015,6 +1035,9 @@ export class BrowserHost {
     const entry = this.find(tabId);
     if (entry === null) return;
     entry.view.loading = true;
+    // A page that begins loading is not the failed one any more.
+    entry.failed = false;
+    console.error(`[antumi] page begin tab=${tabId}`);
     // The console the new page prints is its own; where the last page's ended is where it starts.
     entry.consoleMark = entry.console.length;
     this.announceTabs();
@@ -1031,9 +1054,43 @@ export class BrowserHost {
     const entry = this.find(tabId);
     if (entry === null) return;
     entry.view.loading = false;
+    entry.flightUrl = '';
     const current = entry.controller.getUrl();
-    entry.view.url = current === '' ? entry.view.url : current;
+    console.error(`[antumi] page end tab=${tabId} url=${current} failed=${entry.failed} last=${entry.lastUrl}`);
+    // The page has settled once, so a load from here on is the tab's to keep.
+    entry.ready = true;
+    // A page that never arrived is not the tab's address: the tab stays on the page it shows.
+    if (!entry.failed && current !== '') {
+      entry.lastUrl = current;
+      entry.committedTitle = entry.view.title;
+      entry.view.url = current;
+    }
     this.announceTabs();
+    this.flushHeld(entry);
+  }
+
+  // A load that did not arrive leaves the tab showing the page it was on: the address and title are
+  // the last ones that committed, never the page the engine could not reach. An error inside the
+  // page is the page's own and leaves the tab alone.
+  pageFailed(tabId: string, url: string, isMainFrame: boolean): void {
+    console.error(`[antumi] ${url} did not load (main=${isMainFrame})`);
+    if (!isMainFrame) return;
+    const entry = this.find(tabId);
+    if (entry === null) return;
+    entry.failed = true;
+    entry.view.loading = false;
+    entry.flightUrl = '';
+    const restore = entry.lastUrl !== '' && entry.lastUrl !== DEFAULT_URL && entry.lastUrl !== url;
+    if (entry.lastUrl !== '') entry.view.url = entry.lastUrl;
+    if (entry.committedTitle !== '') entry.view.title = entry.committedTitle;
+    this.announceTabs();
+    // A failed navigation leaves the engine on a blank document: the page the tab was on is put
+    // back, so what the tab shows is what its address says. The engine's revert attempt is not
+    // enough — it begins a load of the old address that never settles.
+    if (restore) {
+      this.bypass.push(hostOf(entry.lastUrl));
+      this.load(entry, entry.lastUrl);
+    }
   }
 
   // A line the page printed, kept for the agent's browser_console. The level arrives as the web's own
@@ -1069,21 +1126,46 @@ export class BrowserHost {
   intercept(tabId: string, url: string, isMainFrame: boolean): boolean {
     if (!isMainFrame) return false;
     const scheme = schemeOf(url);
-    if (scheme !== 'http:' && scheme !== 'https:') {
+    if (scheme !== 'http' && scheme !== 'https') {
       this.openOutside(url);
       return true;
     }
     const entry = this.find(tabId);
     if (entry === null) return true;
     // An address the gate has already let through is the load it holds, and it must not be gated
-    // a second time.
-    const through = this.bypass.indexOf(url);
+    // a second time. The gate speaks of hosts, as the check did: the address the engine asks for
+    // carries a path, or a slash on a bare host, that the one asked about did not.
+    const through = this.bypass.indexOf(hostOf(url));
+    console.error(`[antumi] intercept tab=${tabId} url=${url} bypass=${JSON.stringify(this.bypass)}`);
     if (through >= 0) {
       this.bypass.splice(through, 1);
       return false;
     }
+    // The same navigation reported again is the load already in flight, not a new question.
+    if (entry.flightUrl === url) return false;
+    // A load the gate holds leaves the tab where it is: the address it was told to go to is not
+    // its address until the gate lets it there.
+    entry.view.url = entry.controller.getUrl() === '' ? entry.view.url : entry.controller.getUrl();
+    entry.view.loading = false;
+    this.announceTabs();
     this.startCheck(entry, url);
     return true;
+  }
+
+  // A window the page raised — a target=_blank link, a window.open — becomes a tab of the same
+  // owner's, as the desktop's hosted browser does, and the gate asks about its address as it asks
+  // about any tab's. A scheme the shell cannot show is the system's to open, not a tab's.
+  windowNew(tabId: string, url: string): void {
+    const scheme = schemeOf(url);
+    if (scheme !== 'http' && scheme !== 'https') {
+      this.openOutside(url);
+      return;
+    }
+    const source = this.find(tabId);
+    const conversationId = source === null ? null : source.view.conversationId;
+    const entry = this.make(conversationId, url);
+    this.touch(entry);
+    this.announceTabs();
   }
 
   // A frame the page raised that belongs to the user's browser rather than to a tab: an address the
@@ -1101,6 +1183,11 @@ export class BrowserHost {
   }
 
   private startCheck(entry: TabEntry, url: string): void {
+    // The engine reports one navigation through the intercept more than once; that is one question,
+    // and the check already waiting for it holds the answer.
+    for (const each of this.checks) {
+      if (each.tabId === entry.view.id && each.url === url) return;
+    }
     const checkId = util.generateRandomUUID(true);
     const check: GateCheck = {
       checkId,
@@ -1122,6 +1209,7 @@ export class BrowserHost {
       host: hostOf(url),
       url
     };
+    console.error(`[antumi] check ${checkId} for ${url} tab=${entry.view.id}`);
     this.emit(frame);
   }
 
@@ -1129,6 +1217,7 @@ export class BrowserHost {
   // answered with it: loaded and settled on allow, denied on refusal, and the tab's own view either way.
   private answer(checkId: string, allow: boolean): WireResult {
     const check = this.take(checkId);
+    console.error(`[antumi] answer ${checkId} allow=${allow} found=${check !== null}`);
     if (check === null) return { ok: true };
     const waiter = this.navigateWaiters.get(checkId);
     this.navigateWaiters.delete(checkId);
@@ -1145,7 +1234,8 @@ export class BrowserHost {
       return { ok: true };
     }
     // The load the gate held is the load it lets through, and it must not be gated a second time.
-    this.bypass.push(check.url);
+    // It is the host that is let through, as it was the host that was asked about.
+    this.bypass.push(hostOf(check.url));
     this.load(entry, check.url);
     this.announceTabs();
     if (waiter !== undefined) void this.finishNavigate(waiter, entry);
@@ -1193,6 +1283,7 @@ export class BrowserHost {
     const held = this.take(checkId);
     const waiter = this.navigateWaiters.get(checkId);
     this.navigateWaiters.delete(checkId);
+    console.error(`[antumi] check ${checkId} timed out held=${held !== null} waiter=${waiter !== undefined}`);
     if (held !== null) {
       const entry = this.find(held.tabId);
       if (entry !== null) entry.view.loading = false;
@@ -1281,6 +1372,10 @@ export class BrowserHost {
     const id = typeof parsed.id === 'number' ? parsed.id : 0;
     const params: WireParams = parsed.params === undefined ? {} : parsed.params;
     const method = parsed.method;
+    const logTab = typeof params.tabId === 'string' ? params.tabId : '';
+    const logTo = params.to === undefined || params.to === null ? '' : JSON.stringify(params.to);
+    const logUrl = typeof params.url === 'string' ? params.url : '';
+    console.error(`[antumi] rpc ${method} tab=${logTab} url=${logUrl} to=${logTo}`);
     if (method === 'status') {
       this.reply(id, this.statusBody());
       return;
@@ -2180,12 +2275,53 @@ export class BrowserHost {
   // A load the page layer asked for, or the gate let through: the tab goes to the address, and the
   // address is the one it will be asked about next time.
   private load(entry: TabEntry, url: string): void {
-    entry.view.url = url;
+    // A tab whose Web has not mounted cannot be told to move, and a tab whose own first load is
+    // still committing would have the load replaced by it: a load that arrives first — an open
+    // and its navigation are one breath on the wire — is held for the page rather than lost.
+    if (!entry.attached || !entry.ready) {
+      entry.pendingUrl = url;
+      entry.view.loading = true;
+      console.error(`[antumi] load deferred tab=${entry.view.id} url=${url} attached=${entry.attached} ready=${entry.ready}`);
+      this.announceTabs();
+      return;
+    }
     try {
       entry.controller.loadUrl(url);
+      // The address is the tab's only once the page has taken it: a load that did not start
+      // leaves the tab where it was, not pointing at a page it never went to.
+      entry.view.url = url;
+      entry.view.loading = true;
+      entry.flightUrl = url;
+      console.error(`[antumi] load tab=${entry.view.id} url=${url}`);
     } catch (error) {
+      entry.view.loading = false;
+      entry.flightUrl = '';
       console.error(`[antumi] could not load ${url}: ${error instanceof Error ? error.message : String(error)}`);
     }
+    this.announceTabs();
+  }
+
+  // The page's Web is there and its controller bound. The component starts a load of its own as it
+  // attaches, and a loadUrl issued in that same moment is replaced by it: a held address waits for
+  // the page to settle once, and the timer covers a page whose own load never ends.
+  webAttached(tabId: string): void {
+    const entry = this.find(tabId);
+    if (entry === null) return;
+    entry.attached = true;
+    console.error(`[antumi] webAttached tab=${tabId} pending=${entry.pendingUrl}`);
+    setTimeout(() => {
+      const still = this.find(tabId);
+      if (still !== null) this.flushHeld(still);
+    }, ATTACH_SETTLE_MS);
+  }
+
+  // An address held while the page could not take it starts now.
+  private flushHeld(entry: TabEntry): void {
+    const held = entry.pendingUrl;
+    if (held === null) return;
+    entry.pendingUrl = null;
+    console.error(`[antumi] flush held tab=${entry.view.id} url=${held}`);
+    this.load(entry, held);
   }
 
   // Whether a load goes ahead now or waits for the user: '' when it went ahead, otherwise the check
@@ -2223,7 +2359,7 @@ export class BrowserHost {
 
   private gated(url: string): boolean {
     const scheme = schemeOf(url);
-    if (scheme !== 'http:' && scheme !== 'https:') return false;
+    if (scheme !== 'http' && scheme !== 'https') return false;
     return !isLocalHost(url);
   }
 

@@ -7,7 +7,7 @@ import { useInstalledAgents } from '../installed-agents'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { agentLabel } from '../labels'
 import { resolveSquadRoster } from '../squads'
-import { resolveModel, useProviderCatalog } from '../agent-models'
+import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalog } from '../agent-models'
 import { AgentModelPicker } from './AgentModelPicker'
 import { effortLabel, modeLabel, modeOptions, modeTone, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
@@ -148,6 +148,7 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
   const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const providerChanged = useRef(false)
+  const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const backend = useAgentBackend(choice.agent)
   useOccludesBrowser()
   useEffect(() => {
@@ -161,7 +162,7 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
   const unavailable = Boolean(choice.squadId && (!squad || checkHubSquad(squad)))
   const bare = !choice.squadId && !profile
   const descriptor = agent ? agentDescriptor(agent) : null
-  const available = agent ? startModes(agent, resolveModel(catalog, choice).model, backend) : []
+  const available = agent ? startModes(agent, resolveModel(catalog, resolveEffectiveModelChoice(choice, agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog))).model, backend) : []
   const modes = restrictPermissions ? available.filter((mode) => mode === descriptor?.readOnlyMode || mode === descriptor?.discussionMode) : available
   const configuredMode = descriptor ? bareHubRunMode(choice.permissionMode, descriptor.discussionMode, configuredPermissions) : choice.permissionMode
   const mode = restrictPermissions && !modes.some((mode) => mode === configuredMode) ? descriptor?.readOnlyMode : configuredMode
@@ -220,7 +221,7 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
         </div>}
         {bare && agent && <div className="modal-field">
           <span className="modal-label">{t('AgentModelPicker.model')}</span>
-          <AgentModelPicker size="field" catalog={catalog} choice={choice} onChange={(model) => onChange({ ...choice, model: model.model, effort: model.effort })} />
+          <AgentModelPicker size="field" catalog={catalog} choice={choice} defaultSelection={agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog)} onChange={(model) => onChange({ ...choice, model: model.model, effort: model.effort })} />
         </div>}
         {profile && agent && profile.capability === 'develop' && <div className="modal-field">
           <span className="modal-label">{t('ChatHandoff.permissionMode')}</span>

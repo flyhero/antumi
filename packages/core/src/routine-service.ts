@@ -456,8 +456,12 @@ export class RoutineService {
     try {
       // Claimed first: a run settled twice (a member waited on after its turn) makes one task.
       if (!this.deps.schedules.claimHandoff(run.id)) return
+      // TaskTitle caps a task title at 200 chars and a routine title can be that long on its own, so
+      // cut the name to keep the suffix — the handoff task title stays within the protocol's limit.
+      const suffix = ' · 移交处理'
+      const name = routine.title.length > 200 - suffix.length ? routine.title.slice(0, 200 - suffix.length) : routine.title
       const task = tasks.create({
-        title: `${routine.title} · 移交处理`,
+        title: `${name}${suffix}`,
         details: [handoff.instruction?.trim(), run.result ?? '', `—— 来自定时任务「${routine.title}」的运行结果`]
           .filter((part) => part !== undefined && part !== '').join('\n\n'),
         repos,

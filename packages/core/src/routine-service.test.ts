@@ -871,6 +871,17 @@ describe('RoutineService', () => {
       expect(handedStarts).toEqual([{ id: task!.id, unattended: mode }])
     })
 
+    it('cuts a long routine name so the handoff task title stays within the limit', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+      routines.update(routine.id, { title: '审'.repeat(200) })
+      clock = dueAt
+      await tick()
+      expect(handedTasks).toHaveLength(1)
+      const title = handedTasks[0]!.title
+      expect(title).toHaveLength(200)
+      expect(title.endsWith(' · 移交处理')).toBe(true)
+    })
+
     it('leaves the task for the user when the handoff says not to start it', async () => {
       const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex', autoStart: false })
       clock = dueAt

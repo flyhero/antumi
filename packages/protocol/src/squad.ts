@@ -5,7 +5,8 @@ import { AgentKind } from './agent'
 import { agentMode, heldMode } from './agent-permissions'
 import { agentDescriptor } from './agents'
 import { ChatPermissionMode, COMMON_PERMISSION_MODES } from './chat'
-import { defaultStartMode, restorePermissionMode, leastAskingMode } from './unattended-permission'
+import { handedOutMode } from './delegation-policy'
+import { agentBypassMode, defaultStartMode, restorePermissionMode, leastAskingMode } from './unattended-permission'
 
 export const SQUAD_TOOL_NAMES = { roster: 'antumi_squad_roster', dispatch: 'antumi_squad_dispatch', finish: 'antumi_squad_finish' } as const
 
@@ -102,7 +103,7 @@ export const SquadRun = z.object({
   leaderConversationId: z.string().uuid().nullable(),
   state: z.enum(['running', 'paused', 'review', 'cancelled']),
   // The team's mode: the one it was started or switched to, else its widest developer's. Its leader
-  // and read-only members work no wider (readerMode), and develop members without a mode of their
+  // and read-only members work no wider (squadReaderMode), and develop members without a mode of their
   // own in it.
   permissionMode: ChatPermissionMode,
   // What each develop member works in, by member id, settled when the run starts (feature
@@ -134,6 +135,14 @@ export type SquadPlanRef = z.infer<typeof SquadPlanRef>
 export function squadModes(squad: Pick<Squad, 'members'>, allowBypass = false): ChatPermissionMode[] {
   return COMMON_PERMISSION_MODES.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && (mode !== 'bypass' || allowBypass)
     && squad.members.filter((member) => member.capability === 'develop').every((member) => agentDescriptor(member.agent).startModes.includes(mode) || (mode === 'bypass' && agentDescriptor(member.agent).capabilities.bypass)))
+}
+
+// What a squad's leader or its read-only work runs in: the run's mode, so neither asks more than a
+// developing member would, or the next one down its agent has. Their instructions hold them to
+// coordinating and reading.
+export function squadReaderMode(agent: AgentKind, mode: string, allowBypass: boolean): ChatPermissionMode {
+  const { startModes, capabilities } = agentDescriptor(agent)
+  return ChatPermissionMode.parse(handedOutMode({ caller: mode, allowsBypass: allowBypass, offered: [...startModes, ...(capabilities.bypass ? [agentBypassMode(agent)] : [])] }))
 }
 
 // What a team can be started or switched to as a whole: each developer without a mode of its own

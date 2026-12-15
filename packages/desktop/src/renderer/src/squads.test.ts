@@ -215,12 +215,14 @@ describe('development squad user paths', () => {
     expect(panel(permissionMode === 'auto' ? 'plan' : 'auto')).toContain('Build · ' + label)
   })
 
-  it('shows the native full-access label for a paused DeepSeek Harness leader without a session', () => {
-    const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === squad.leaderId ? { ...member, agent: 'dsh' } : member) })
+  it.each([
+    ['dsh', '完全权限'], ['hermes', '不询问'], ['kiro', '自动执行']
+  ] as const)('shows the mode a paused %s leader will resume in without a live session', (agent, label) => {
+    const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === squad.leaderId ? { ...member, agent } : member) })
     const panel = renderToStaticMarkup(createElement(SquadWorkPanel, {
       runs: [{ ...run, squad: team, state: 'paused', allowBypass: true, permissionMode: 'bypass' }], onConversation: () => {}
     }))
-    expect(panel).toContain('Lead · 完全权限')
+    expect(panel).toContain('Lead · ' + label)
   })
 
   it('only sends the run id after the user confirms the grant', async () => {

@@ -1,7 +1,7 @@
 import { localized, t, tr } from '../i18n'
 import { askConfirm } from '../confirm-dialog'
 import { useState } from 'react'
-import { ChatPermissionMode, restorePermissionMode, squadModes, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { ChatPermissionMode, restorePermissionMode, squadModes, squadReaderMode, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
 import { useProviderCatalogState, type ModelChoice } from '../agent-models'
 import { rememberSquadMode, squadModeLabel } from '../squads'
@@ -185,7 +185,8 @@ function RunSection({ run, current, now, onConversation }: { run: SquadRun; curr
         <p className="squad-run-note muted">{members.flatMap(({ member, leader, conversationId }) => {
           const chat = conversationId ? conversations[conversationId] : undefined
           const actual = chat?.sessionId ? chat.chatOptions?.permissionMode : null
-          const mode = ChatPermissionMode.safeParse(actual || run.memberModes?.[member.id] || (leader ? run.permissionMode : null))
+          const fallback = leader || member.capability === 'readOnly' ? squadReaderMode(member.agent, run.permissionMode, run.allowBypass) : null
+          const mode = ChatPermissionMode.safeParse(actual || run.memberModes?.[member.id] || fallback)
           return mode.success ? [member.name + ' · ' + modeLabel(member.agent, restorePermissionMode(member.agent, mode.data))] : []
         }).join(' / ')}</p>
       )}

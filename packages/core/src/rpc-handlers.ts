@@ -613,7 +613,7 @@ export function createRpcHandlers(
     if (!conversation.source || conversation.archivedAt != null) throw new Rejection('not-found', '分析事项的来源不存在')
     const reserved = service.taskForInvestigation(id)
     const context = await sources.taskDraftContext(run, conversation.source, reserved?.sourceInvestigationOnly ? reserved.id : undefined)
-    const created = await service.createTask(task, { ...context, repos: draft.task.repos, link: automatic.draftLink(id, draftId) })
+    const created = await service.createTask(task, { ...context, squad: run.squad, repos: draft.task.repos, link: automatic.draftLink(id, draftId) })
     sources.fixLinked(created)
     automatic.draftConsumed(id)
     return created

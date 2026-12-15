@@ -105,8 +105,8 @@ export class SquadService {
   }
   archive(id: string, archived: boolean): Squad { const squad = this.store.archive(id, archived); this.events.squad(squad); return squad }
   preparing(id: string): boolean { return this.starting.has(id) }
-  agent(id: string): AgentKind {
-    const squad = this.store.get(id)
+  agent(id: string, claimed?: Squad): AgentKind {
+    const squad = claimed?.id === id ? claimed : this.store.get(id)
     if (squad.archivedAt !== null) throw new Rejection('squad-archived')
     return squad.members.find((member) => member.id === squad.leaderId)!.agent
   }

@@ -385,7 +385,7 @@ describe('squad execution', () => {
     expect(chats.get(leaderId()).sessionId).toBe(sessionId)
   })
 
-  async function investigationTask() {
+  async function analyzedIssue() {
     const source = { provider: 'demo', instance: 'default', key: 'D-3', name: 'Demo', url: 'https://demo.test/D-3' }
     const investigation = await chats.openInvestigation('claude', [], false, { readOnly: true, permissionMode: 'ask' }, {
       source, title: 'Find the cause', automaticId: id(19)
@@ -393,6 +393,11 @@ describe('squad execution', () => {
     await chats.beginInvestigation(investigation.id, { title: 'Find the cause', brief: 'Bug details', readable: [] }, 'Investigate the broken redirect')
     complete(chats.get(investigation.id).sessionId!, 'Found the cause')
     await waitFor(() => chats.get(investigation.id).chat?.turn === 'idle')
+    return { source, investigation }
+  }
+
+  async function investigationTask() {
+    const { source, investigation } = await analyzedIssue()
     service.setInvestigationTasks({ ref: () => 'source-fix:first', check() {}, transfer: () => null, beforeDelete() {} })
     const adopted = await service.createLinkedTask({
       title: 'Repair redirect', details: 'Keep the return URL.', agent: 'claude', squadId: squad.id, source, repos: service.get(taskId).repos
@@ -499,6 +504,24 @@ describe('squad execution', () => {
     expect(current().state).toBe(when === 'allowed' ? 'running' : 'paused')
     await squads.reconcile()
     expect(chats.messages(chat.id).filter((message) => message.eventKey === 'chat:source-fix:first:user')).toHaveLength(when === 'allowed' ? 1 : 0)
+  })
+
+  it('uses the claimed team for both draft creation and start after its template is archived', async () => {
+    const { source, investigation: chat } = await analyzedIssue()
+    service.ensureInvestigationTask(chat)
+    const reserved = service.taskForInvestigation(chat.id)!
+    service.setInvestigationTasks({ ref: () => 'source-draft-start:first', check() {}, transfer: () => null, beforeDelete() {} })
+    const team = squads.resolved(squad.id)
+    squads.archive(team.id, true)
+    const fields = { title: 'Repair', agent: 'codex' as const, repos: [path.join(root, 'project')], squadId: team.id }
+    await expect(service.createTask(fields)).rejects.toMatchObject({ reason: 'squad-archived' })
+    const draft = { source, squad: team, snapshot: { markdown: 'Issue', images: [], fetchedAt: 1 },
+      repos: [], check() {}, link: { id: id(20), investigationId: chat.id, write() {} } }
+    await expect(service.createTask(fields, { ...draft, squad: { ...team, id: id(30) } })).rejects.toMatchObject({ reason: 'squad-archived' })
+    const task = await service.createTask(fields, draft)
+    expect(task).toMatchObject({ id: reserved.id, agent: 'claude', squadId: team.id })
+    await squads.start(task.id, false, { source: { squad: team, automatic: false }, permissionMode: 'ask' })
+    expect(squads.runs(task.id)[0]).toMatchObject({ leaderConversationId: chat.id, squad: team })
   })
 
   it('stops adopted investigation setup and starts the resumed leader with its frozen profile', async () => {

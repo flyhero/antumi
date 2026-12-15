@@ -42,6 +42,7 @@ import {
   type RpcParsedParams,
   type SourceSnapshot,
   type SourceTaskProposal,
+  type Squad,
   type Task,
   type TaskChannelSource,
   type TaskLaunchOptions,
@@ -92,7 +93,7 @@ const PROFILE_UNFIT: Record<TaskProfileBlocker, string> = {
 
 export type TaskSquads = {
   preparing(id: string): boolean
-  agent(id: string): AgentKind
+  agent(id: string, claimed?: Squad): AgentKind
   start(id: string, allowBypass?: boolean, options?: TaskLaunchOptions): Promise<Task>
   resume(id: string): Promise<Task>
   cancel(id: string): Promise<void>
@@ -112,6 +113,7 @@ type InvestigationTaskHooks = {
 type TaskDraftSource = {
   source: TaskSource
   snapshot: SourceSnapshot
+  squad?: Squad
   repos: SourceTaskProposal['repos']
   check(): void
   link: TaskCreationLink
@@ -394,7 +396,7 @@ export class TaskService {
     const repoPaths = repos && [...new Set(repos.map(normalizeRepoPath))]
     const dependencyIds = dependsOn && this.resolveIds(dependsOn)
     if (squadId && profileId) throw new Rejection('invalid-params', '任务交给一个智能体或一个团队，不能两者都选')
-    const squadAgent = squadId ? this.requireSquads().agent(squadId) : profileId ? this.taking(profileId).agent : undefined
+    const squadAgent = squadId ? this.requireSquads().agent(squadId, draft?.squad) : profileId ? this.taking(profileId).agent : undefined
     const repoOptions = new Map(draft?.repos.map((repo) => [normalizeRepoPath(repo.path), repo]))
     const projects = repoPaths && withKnownWorktrees([], repoPaths).map((repo, index) => {
       const options = repoOptions.get(repo.path)

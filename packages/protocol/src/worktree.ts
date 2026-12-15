@@ -40,7 +40,18 @@ export const ManagedWorktree = z.object({
 })
 export type ManagedWorktree = z.infer<typeof ManagedWorktree>
 
-export const WorktreeCleanResult = z.object({ path: z.string(), removed: z.boolean(), reason: z.string().nullable() })
+export const WorktreeBranchResult = z.object({
+  name: z.string(),
+  deleted: z.boolean(),
+  reason: z.enum(['not-task-branch', 'no-base', 'not-merged', 'archived', 'task-dependency', 'checked-out', 'branch-changed', 'branch-check-failed']).nullable(),
+  base: z.string().optional()
+})
+export type WorktreeBranchResult = z.infer<typeof WorktreeBranchResult>
+
+export const WorktreeCleanResult = z.object({
+  path: z.string(), removed: z.boolean(), reason: z.string().nullable(),
+  branch: WorktreeBranchResult.optional()
+})
 export type WorktreeCleanResult = z.infer<typeof WorktreeCleanResult>
 
 export type WorktreeCleanBlocker = 'task-active' | 'conversation-open' | 'delegation-open' | 'worktree-in-use' | 'worktree-locked' | 'worktree-unreadable' | 'worktree-dirty' | 'worktree-alone'

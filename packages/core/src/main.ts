@@ -1067,6 +1067,9 @@ const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broa
   confirmCallClosed: (callId) => profiles.confirmCallClosed(callId),
   worktreeRemoved: (callId) => profiles.worktreeRemoved(callId),
   all: () => conversations.listAll(),
+  archivedWorktrees: (repo, branch) => conversations.listAll().some((conversation) =>
+    conversation.archivedAt != null && conversationsStore.cleanedWorktrees(conversation.id).some((entry) =>
+      entry.branch === branch && path.relative(repo, entry.repo) === '')),
   // Kept by each archived conversation that worked there, so whichever is taken out lays it out again.
   worktreeCleaned: (worktree) => {
     for (const conversation of conversations.listAll()) {

@@ -1543,7 +1543,8 @@ export const MESSAGES = {
   "labels.chatCatalogEmpty": {"zh": "没有返回可用模型，请检查它的账号或模型配置", "en": "It returned no models; check its account or model settings"},
   "labels.dshCatalogEmpty": {"zh": "antumi 配置未返回可用模型。Harness 桌面版的专属服务商配置不会自动带入。请检查此配置的服务商和 DeepSeek 凭据，或在会话中选择 Antumi 的模型服务商。", "en": "The antumi profile returned no models. Harness Desktop’s private provider settings are separate. Check this profile’s providers and DeepSeek credentials, or select an Antumi model provider in the conversation."},
   "labels.dshCatalogNoApiKey": {"zh": "DeepSeek Harness 报告 antumi 配置缺少服务商 API Key。请检查凭据，或在会话中选择 Antumi 的模型服务商。", "en": "DeepSeek Harness reported a missing provider API key in the antumi profile. Check the credentials or select an Antumi model provider in the conversation."},
-  "labels.dshRuntimeInstallFailed": {"zh": "DeepSeek Harness 首次准备失败，需要 pnpm 和网络，就绪后重试", "en": "DeepSeek Harness could not prepare; it needs pnpm and a network connection, then try again"},
+  "labels.dshPnpmStoreMismatch": {"zh": "pnpm 存储不匹配。退出 Antumi 和相关 DeepSeek Harness 会话，将详情中的 node_modules 目录改名备份，再打开 Antumi 重新验证本机模型", "en": "pnpm store mismatch. Quit Antumi and related DeepSeek Harness sessions, rename the node_modules directory shown in the details to keep a backup, then reopen Antumi and verify local models again"},
+  "labels.dshRuntimeInstallFailed": {"zh": "DeepSeek Harness 运行时准备失败", "en": "DeepSeek Harness runtime preparation failed"},
   "labels.dshRuntimeMissing": {"zh": "Antumi 缺少 DeepSeek Harness 运行时，请重新安装 Antumi", "en": "Antumi is missing the DeepSeek Harness runtime; reinstall Antumi"},
   "SkillsSettingsSection.activationMode": { "zh": "启用方式", "en": "Activation" },
   "SkillsSettingsSection.enableAll": { "zh": "全部启用", "en": "Enable all" },
@@ -1831,6 +1832,11 @@ export const MESSAGES = {
   "InstalledAgentsSettings.backendActive": {"zh":"当前使用：{active} · 切换后对新对话生效","en":"Active: {active} · applies to new conversations"},
   "InstalledAgentsSettings.backendHint": {"zh":"切换后对新对话生效；已有会话保持原后端。","en":"Applies to new conversations; existing chats stay on their current backend."},
   "InstalledAgentsSettings.backendUpgradeHint": {"zh":"检测到本机已安装 {preferred}，可在上方切换（对新对话生效）。","en":"{preferred} is installed on this machine. You can switch above (applies to new conversations)."},
+  "InstalledAgentsSettings.defaultModel": {"zh":"默认模型","en":"Default model"},
+  "InstalledAgentsSettings.defaultModelFollow": {"zh":"跟随外部默认","en":"Follow agent default"},
+  "InstalledAgentsSettings.defaultModelFollowActive": {"zh":"跟随外部默认（当前：{model}）","en":"Follows agent default (currently {model})"},
+  "InstalledAgentsSettings.defaultModelFollowHint": {"zh":"未单独指定时，使用该工具自身的默认模型。","en":"Uses the agent's own default model unless overridden."},
+  "InstalledAgentsSettings.defaultModelOverrideHint": {"zh":"仅在 Antumi 内对新对话、委派和任务生效，不修改该工具的本地配置。","en":"Applies to new conversations, delegations, and tasks in Antumi only; does not change the tool's own config."},
   "InstalledAgentsSettings.details": {"zh": "详情", "en": "Details"},
   "InstalledAgentsSettings.ready": {"zh": "已就绪", "en": "Ready"},
   "InstalledAgentsSettings.needsSignIn": {"zh": "需登录", "en": "Sign-in required"},
@@ -3835,6 +3841,14 @@ export const MESSAGES = {
   "ChatPlan.afterApprovalTheLeaderAssignsWorkToMembers": {
     "zh": "批准后，队长按这份计划给「{value1}」的成员派活。",
     "en": "After approval, the team lead assigns work to members of “{value1}” using this plan."
+  },
+  "ChatPlan.teamUnavailable": {
+    "zh": "团队资料暂不可用，可以先保存计划，稍后再交给团队。",
+    "en": "Team details are unavailable. You can save the plan now and assign it to the team later."
+  },
+  "ChatPlan.chooseAgain": {
+    "zh": "请重新选择",
+    "en": "Choose again"
   },
   "ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen": {
     "zh": "依赖的任务还没完成：现在只能保存计划，等它们完成后开始执行时再按计划做。",
@@ -7319,6 +7333,14 @@ export const MESSAGES = {
     "zh": "已登录",
     "en": "Signed in"
   },
+  "InstalledAgentsSettings.signInChecking": {
+    "zh": "确认中",
+    "en": "Checking"
+  },
+  "InstalledAgentsSettings.signInCheckFailed": {
+    "zh": "校验失败",
+    "en": "Check failed"
+  },
   "InstalledAgentsSettings.notSignedIn": {
     "zh": "未登录",
     "en": "Not signed in"
@@ -10584,6 +10606,12 @@ export const MESSAGES = {
     "zh": "队长",
     "en": "Team lead"
   },
+  "SquadWorkPanel.changeModel": { "zh": "更换模型", "en": "Change model" },
+  "SquadWorkPanel.changeMemberModel": { "zh": "为{name}更换本任务使用的模型", "en": "Change the model for {name} in this task" },
+  "SquadWorkPanel.taskModel": { "zh": "更换本任务使用的模型", "en": "Change model for this task" },
+  "SquadWorkPanel.modelBusy": { "zh": "请等待当前工作结束，或先停止团队再更换模型。", "en": "Wait for this work to finish or stop the team before changing the model." },
+  "SquadWorkPanel.leaderModelHint": { "zh": "队长从下一条消息或成员结果起使用新模型，团队设置不变。", "en": "The lead uses the new model for the next message or member result. Team settings stay the same." },
+  "SquadWorkPanel.memberModelHint": { "zh": "下次派活或重试时使用新模型，团队设置不变。", "en": "The new model applies to the next assignment or retry. Team settings stay the same." },
   "SquadWorkPanel.working_1865": {
     "zh": "{working} 人在干",
     "en": "{working} working"

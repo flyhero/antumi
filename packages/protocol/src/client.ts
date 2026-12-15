@@ -107,6 +107,8 @@ export type RpcConnection = RpcClient & {
   home?: { path: string; windows: boolean }
   // Where worktrees go unless the user picked a folder (see system.hello).
   worktreesDefault?: string
+  // The largest frame the core accepts on one message (see system.hello); older cores leave it out.
+  maxFrameBytes?: number
 }
 
 const CONNECT_TIMEOUT_MS = 15_000
@@ -151,7 +153,7 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`
           )
         }
-        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}) })
+        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}), ...(hello.maxFrameBytes ? { maxFrameBytes: hello.maxFrameBytes } : {}) })
       } catch (error) {
         if (!ended) socket.close()
         reject(error instanceof Error ? error : new Error(String(error)))

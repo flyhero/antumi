@@ -192,6 +192,40 @@ describe('development squad user paths', () => {
     expect(panel).toContain('看会话')
     expect(panel).toContain('Implement export')
   })
+  it('offers model changes for the lead and members of a live run only on a supporting core', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['squads'], close() {}, closed: new Promise(() => {}) }
+    const panel = (state: SquadRun['state']) => renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [{ ...run, state }], onConversation: () => {} }))
+    useCore.setState({ rpc })
+    expect(panel('running')).not.toContain('更换模型')
+    useCore.setState({ rpc: { ...rpc, features: ['squads', 'squad-member-model-switch'] } })
+    expect(panel('running')).toContain('为Lead更换本任务使用的模型')
+    expect(panel('paused')).toContain('为Build更换本任务使用的模型')
+    expect(panel('review')).not.toContain('更换模型')
+    expect(panel('cancelled')).not.toContain('更换模型')
+  })
+  it('shows agentDefaultModels for unpicked squad run members on own account and isolates providers', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['squads', 'squad-member-model-switch'], close: () => {}, closed: new Promise(() => {}) }
+    const routedSquad = Squad.parse({
+      ...squad,
+      members: [
+        { id: id(1), name: 'Lead', agent: 'claude', capability: 'readOnly' },
+        { id: id(2), name: 'Build', agent: 'codex', capability: 'develop', role: 'implement and test', modelProvider: 'gw' }
+      ]
+    })
+    useCore.setState({
+      rpc,
+      chatSettings: {
+        promptSuggestions: true,
+        agentDefaultModels: {
+          claude: { model: 'opus', effort: 'high' },
+          codex: { model: 'gpt-6.3-astra', effort: 'low' }
+        }
+      }
+    })
+    const html = renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [{ ...run, squad: routedSquad }], onConversation: () => {} }))
+    expect(html).toContain('opus · 高')
+    expect(html).not.toContain('gpt-6.3-astra')
+  })
   it('routes member approvals to the task and opens the exact member conversation', () => {
     const snapshot = { tasks: { [task.id]: task }, conversations: { [conversation.id]: conversation }, squadRuns: { [run.id]: run }, unseen: {} }
     const items = actionableItems(snapshot)

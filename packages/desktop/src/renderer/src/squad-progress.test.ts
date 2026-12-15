@@ -32,6 +32,11 @@ describe('a squad run at a glance', () => {
     ])
   })
 
+  it('shows the leader as waiting while an async question survives the turn', () => {
+    const leader = conversation(20, { turn: 'idle', request: { requestId: 'r', kind: 'question', tool: null, decisions: [], title: 'Continue?', async: true, open: 1 } })
+    expect(memberProgress(run, { [leader.id]: leader })[0]).toMatchObject({ state: 'awaiting', detail: 'Continue?' })
+  })
+
   it('falls back on the work itself before its conversation says anything, and waits on members as leader', () => {
     const [leader, developer] = memberProgress(run, {})
     expect(leader).toMatchObject({ state: 'idle', detail: '等成员交付' })

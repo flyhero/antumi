@@ -628,7 +628,7 @@ const danmakuCorpus = new DanmakuCorpusStore(path.join(paths.home, 'danmaku'))
 
 const usageSources: Partial<Record<AgentKind, UsageSource>> = {}
 const resetCreditUses: Partial<Record<AgentKind, ResetCreditUse>> = {}
-const signedIn: Partial<Record<AgentKind, () => Promise<boolean | null>>> = {}
+const signedIn: Partial<Record<AgentKind, (defaultSignedIn?: boolean | null) => Promise<boolean | null>>> = {}
 const authentication: Partial<Record<AgentKind, () => Promise<AgentAuthentication>>> = {}
 for (const kind of AGENT_KINDS) {
   const adapter = adapterOf(kind)
@@ -639,7 +639,7 @@ for (const kind of AGENT_KINDS) {
   if (adapter.useResetCredit) resetCreditUses[kind] = adapter.useResetCredit
   const check = adapter.signedIn
   // The account its next process starts on.
-  if (check) signedIn[kind] = () => accounts.activeSignedIn(kind)
+  if (check) signedIn[kind] = (defaultSignedIn) => accounts.activeSignedIn(kind, defaultSignedIn)
   const identify = adapter.authentication
   if (identify) authentication[kind] = () => identify(accounts.home(kind, accounts.activeOf(kind)))
 }
@@ -718,7 +718,9 @@ const schedules = new ScheduleService(paths.database, {
   }
 })
 const automation = new UsageAutomation(paths.database, {
-  accounts: () => accounts.list(), usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
+  accounts: () => accounts.list(),
+  waitForAccounts: (agent) => accounts.whenInitialCheckSettled(agent),
+  usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
   switchAccount: (agent, account) => accounts.switchFrom(agent, account, usage.list(), Date.now()),
   consume: (agent, account, request, credit) => usage.useResetCredit(agent, request, credit, account),
   warmup: async (agent, account) => {
@@ -883,6 +885,7 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
     void environment.check(true).catch(() => {})
   },
   usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
+  quotaRestored: (agent) => schedules.quotaRestored(agent),
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
   checkinChanged: (agent, id, status) => server?.broadcast('accounts.checkinChanged', { agent, id, status }),
@@ -953,6 +956,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setClaudeAutoCompactWindow(settings.claudeAutoCompactWindow ?? null)
   conversations.setIsolatedHistory(settings.isolatedHistoryByAgent ?? {})
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
+  conversations.setAgentDefaultModels(settings.agentDefaultModels ?? {})
   codingRules?.setEnabled(settings.codingRulesEnabled ?? false)
   conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
@@ -1120,6 +1124,7 @@ conversations.setUserTodos(initialChatSettings.userTodos)
 conversations.setClaudeAutoCompactWindow(initialChatSettings.claudeAutoCompactWindow ?? null)
 conversations.setIsolatedHistory(initialChatSettings.isolatedHistoryByAgent)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
+conversations.setAgentDefaultModels(initialChatSettings.agentDefaultModels)
 codingRules.setEnabled(initialChatSettings.codingRulesEnabled)
 conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
@@ -1267,6 +1272,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   },
   getConversation: (id) => { try { return conversations.get(id) } catch { return null } },
   idle: (id) => conversations.agentIdle(id),
+  pendingDelivery: (id) => delivery.hasPending(id),
   receipt: (id, ref) => {
     const state = conversations.sourceDeliveryReceipt(id, ref, sourceInvestigations?.pending(id)?.submitted ? 'submitted' : 'uncertain')?.state
     return state === 'submitted' || state === 'uncertain' ? state : null
@@ -1527,6 +1533,10 @@ server = await startRpcServer({
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
+void accounts.startInitialCheck().then(() => {
+  accounts.observeUsage(usage.list(), Date.now())
+  void automation.tick()
+}).catch((error: unknown) => console.error('[antumi-core] initial account verification failed', error))
 mobile.seed(conversations.list(true, true, true))
 await mobile.start(coreUrl({ port: server.port, token }))
 channels.start()
@@ -1581,6 +1591,7 @@ async function shutdown(): Promise<void> {
   }
   shuttingDown = true
   announcements.stop()
+  automation.stop()
   await schedules.stop()
   await automation.close()
   modelProviders.stopQuotaMonitoring()

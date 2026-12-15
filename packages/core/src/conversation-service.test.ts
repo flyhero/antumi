@@ -1142,6 +1142,49 @@ describe('ConversationService', () => {
     })
   })
 
+  it('checks new refs without rebuilding old instructions or replaying evicted stages again', async () => {
+    const id = randomUUID()
+    store.create('claude', root, [root], id)
+    for (let i = 0; i < 30; i++) {
+      const stage = store.startStage(id, 'claude', null, 0)
+      ChatLog.of(path.join(root, 'sessions'), id, stage.id).append([
+        { dir: 'receipt', at: Date.now(), ref: `old-${i}` },
+        { dir: 'out', at: Date.now(), frame: {}, ref: `pending-${i}` }
+      ])
+      store.endStage(stage.id, 0)
+    }
+    const available = vi.fn(() => true)
+    service.setDelegationAvailable(available)
+    expect(service.sentRef(id, 'fresh', 0)).toBe(false)
+    const reads = vi.spyOn(ChatLog.prototype, 'read')
+    expect(service.sentRef(id, 'another', 0)).toBe(false)
+    expect(service.delegationReceipt(id, 'agent-result:new')).toBeNull()
+    expect(reads).not.toHaveBeenCalled()
+    expect(available).not.toHaveBeenCalled()
+    expect(service.sentRef(id, 'old-0', 0)).toBe(true)
+    expect(service.delegationReceipt(id, 'old-0')).toBe('submitted')
+    expect(() => service.sentRef(id, 'pending-1', 0, false, true)).toThrowError(expect.objectContaining({ reason: 'delivery-uncertain' }))
+  })
+
+  it.each(['agent-result', 'agent-question', 'source-comments'])('queues a user send once when %s wins the idle turn', async (kind) => {
+    await withLimits(async (limits) => {
+      const chat = await service.create('claude', [])
+      const rpc = chatRpc(limits)
+      daemon.reply = () => {}
+      await service.send(chat.id, 'result', [], false, false, `${kind}:${randomUUID()}#1`)
+      const params = { id: chat.id, text: 'follow up', ref: randomUUID(), deliveryAttempt: randomUUID() }
+      await rpc['conversations.send'](params, connection)
+      await rpc['conversations.send'](params, connection)
+      expect(service.sendDeliveryStatus(chat.id, params.ref, params.deliveryAttempt)).toBe('queued')
+      expect(service.chatPage(chat.id).items.findLast((item) => item.kind === 'state')).toMatchObject({
+        queue: [{ ref: params.ref, text: params.text }]
+      })
+      daemon.emit(chat.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
+      await settle()
+      expect(daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes(params.text))).toHaveLength(1)
+    })
+  })
+
   it('reconciles a particular send attempt by ref across stages and paginated history', async () => {
     await withLimits(async (limits) => {
       const chat = await service.create('claude', [], false, { title: 'Delivery evidence' })
@@ -2867,6 +2910,32 @@ describe('ConversationService', () => {
     expect(service.get(created.id).lastExit).toMatchObject({ code: 1 })
     await service.continue(created.id)
     expect((await service.stop(created.id)).lastExit).toMatchObject({ code: null })
+  })
+
+  it('does not warn of an abnormal Claude exit when an intentional stop exits with code 1 and stderr (Windows taskkill)', async () => {
+    const created = await service.create('claude', [root])
+    await service.send(created.id, 'hello')
+    await settle()
+    const firstSession = created.sessionId!
+    service.handleStderr(firstSession, '[claude-code:unrecognized_model] {"model":"glm-5.3[1m]","query_source":"sdk"}\n')
+    daemon.exitOnKill = false
+    const stopping = service.stop(created.id)
+    while (!daemon.killed.some((entry) => entry.sessionId === firstSession)) await settle()
+    daemon.exit(firstSession, 1)
+    expect((await stopping).lastExit).toMatchObject({ code: null })
+    expect(service.chatPage(created.id).items.filter((item) => item.kind === 'notice' && item.level === 'warning')).toEqual([])
+
+    // An unexpected exit with code 1 and stderr still reports the warning.
+    daemon.exitOnKill = true
+    const resumed = await service.continue(created.id)
+    service.handleStderr(resumed.sessionId!, 'fatal error\n')
+    daemon.exit(resumed.sessionId!, 1)
+    expect(service.get(created.id).lastExit).toMatchObject({ code: 1 })
+    expect(service.chatPage(created.id).items).toContainEqual(expect.objectContaining({
+      kind: 'notice',
+      level: 'warning',
+      text: 'Claude Code 异常退出（code 1）：\nfatal error'
+    }))
   })
 
   it('finds conversations by message text, once each, with the latest match', async () => {

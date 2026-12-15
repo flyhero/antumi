@@ -2773,7 +2773,8 @@ export class ConversationService {
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(locked ? { lockdown: true } : {}),
         ...(this.withoutNativeMemory(conversation) ? { nativeMemory: 'off' as const } : {}),
-        instructions: locked ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(locked.platform).features.tasks !== false) : this.roleInstructions(conversation, stage.agent, undefined, stage.id),
+        // Replaying a finished stage never sends startup instructions.
+        instructions: stage.endedAt != null ? undefined : locked ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(locked.platform).features.tasks !== false) : this.roleInstructions(conversation, stage.agent, undefined, stage.id),
         cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
         extraDirs: [
@@ -3419,9 +3420,9 @@ export class ConversationService {
     const restarting = byUser ? this.restartAfterLetGo(id) : null
     if (restarting) await restarting
     if (adapterOf(conversation.agent).turns?.serialized) {
-      return this.serially(id, () => this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend, deliveryAttempt }, ref, references))
+      return this.serially(id, () => this.sendNow(id, text, imageIds, { queue, steer, writing, byUser, beforeSend, deliveryAttempt }, ref, references))
     }
-    return this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend, deliveryAttempt }, ref, references)
+    return this.sendNow(id, text, imageIds, { queue, steer, writing, byUser, beforeSend, deliveryAttempt }, ref, references)
   }
 
   // An idle agent being let go as the user sends (an edited home restarting, a slot made for
@@ -3454,7 +3455,7 @@ export class ConversationService {
 
   // strict: into the running turn or not at all. writing: the members editing the directories it
   // shares, which the message tells its agent of.
-  private async sendNow(id: string, text: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void; deliveryAttempt?: string; retry?: { literalSlashPrompt: boolean } }, ref?: string, references?: ChatReference[]): Promise<void> {
+  private async sendNow(id: string, text: string, imageIds: readonly string[], how: { queue?: boolean; steer?: boolean; byUser?: boolean; strict?: boolean; writing?: string[] | null; beforeSend?: () => void; deliveryAttempt?: string; retry?: { literalSlashPrompt: boolean } }, ref?: string, references?: ChatReference[]): Promise<void> {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
       await this.gitGuard?.(this.get(id).projectPaths)
@@ -3487,7 +3488,12 @@ export class ConversationService {
       if ((sessionId && this.stopping.has(sessionId)) || this.store.pendingLaunch(id)) throw new Rejection('chat-busy', '智能体正在启动或停止，请稍后再发送')
       if (sessionId) this.readied.delete(sessionId)
       if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt, literal)
-      else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed, how.deliveryAttempt, literal)
+      else {
+        // The client sends unqueued only when it saw the agent idle; a turn begun since (a
+        // delegation's result, an automation) would make the agent refuse it, so it waits instead.
+        const queue = how.queue || (how.byUser && !how.steer)
+        await this.chats.send(id, message, images, queue, how.steer, ref, placed, how.deliveryAttempt, literal)
+      }
       if (note) this.store.setSwitchedBranches(id, {})
       if (update && this.homeUpdates.get(id) === update) this.homeUpdates.delete(id)
       if (renewal && this.renewalHandoffs.get(id) === renewal) this.renewalHandoffs.delete(id)
@@ -3605,6 +3611,7 @@ export class ConversationService {
   delegationReceipt(id: string, ref: string): ReturnType<typeof chatDeliveryStatus> {
     const conversation = this.get(id)
     for (const stage of this.store.stages(id).reverse()) {
+      if (stage.endedAt !== null && !this.chats.mayHaveMessage(stage.id, ref)) continue
       const receipt = this.chats.deliveryReceipt(this.chatStage(conversation, stage), ref)
       if (receipt !== null) return receipt
     }
@@ -3627,7 +3634,7 @@ export class ConversationService {
     let rejected = false
     for (const stage of stages) {
       if (executionOnly && (stage.planOnly || stage.startedAt < since)) continue
-      if (stage.endedAt !== null && stage.endedAt < since) continue
+      if (stage.endedAt !== null && (stage.endedAt < since || !this.chats.mayHaveMessage(stage.id, ref))) continue
       const chat = this.chatStage(conversation, stage)
       if (checkUncertain) this.chats.assertDelivery(chat, ref)
       if (this.chats.submitted(chat, ref)) return true
@@ -4431,7 +4438,9 @@ export class ConversationService {
   }
 
   handleExit(sessionId: string, exitCode: number | null): void {
-    this.chats.handleExit(sessionId, exitCode)
+    // On Windows taskkill /F exits with code 1; mask intentional stops so stderr diagnostics are not reported as crashes.
+    const stopped = this.stopping.has(sessionId)
+    this.chats.handleExit(sessionId, stopped ? null : exitCode)
     this.readied.delete(sessionId)
     const current = this.store.bySession(sessionId)
     const pending = current && this.store.pendingLaunch(current.id)?.stage
@@ -4440,7 +4449,6 @@ export class ConversationService {
       return
     }
     this.releaseLaunch(sessionId)
-    const stopped = this.stopping.has(sessionId)
     if (current) {
       if (current.taskId) this.renewalHandoffs.delete(current.id)
       const stage = this.store.activeStage(current.id)

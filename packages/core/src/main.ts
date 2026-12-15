@@ -631,7 +631,7 @@ const danmakuCorpus = new DanmakuCorpusStore(path.join(paths.home, 'danmaku'))
 
 const usageSources: Partial<Record<AgentKind, UsageSource>> = {}
 const resetCreditUses: Partial<Record<AgentKind, ResetCreditUse>> = {}
-const signedIn: Partial<Record<AgentKind, () => Promise<boolean | null>>> = {}
+const signedIn: Partial<Record<AgentKind, (defaultSignedIn?: boolean | null) => Promise<boolean | null>>> = {}
 const authentication: Partial<Record<AgentKind, () => Promise<AgentAuthentication>>> = {}
 for (const kind of AGENT_KINDS) {
   const adapter = adapterOf(kind)
@@ -642,7 +642,7 @@ for (const kind of AGENT_KINDS) {
   if (adapter.useResetCredit) resetCreditUses[kind] = adapter.useResetCredit
   const check = adapter.signedIn
   // The account its next process starts on.
-  if (check) signedIn[kind] = () => accounts.activeSignedIn(kind)
+  if (check) signedIn[kind] = (defaultSignedIn) => accounts.activeSignedIn(kind, defaultSignedIn)
   const identify = adapter.authentication
   if (identify) authentication[kind] = () => identify(accounts.home(kind, accounts.activeOf(kind)))
 }
@@ -721,7 +721,9 @@ const schedules = new ScheduleService(paths.database, {
   }
 })
 const automation = new UsageAutomation(paths.database, {
-  accounts: () => accounts.list(), usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
+  accounts: () => accounts.list(),
+  waitForAccounts: (agent) => accounts.whenInitialCheckSettled(agent),
+  usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
   switchAccount: (agent, account) => accounts.switchFrom(agent, account, usage.list(), Date.now()),
   consume: (agent, account, request, credit) => usage.useResetCredit(agent, request, credit, account),
   warmup: async (agent, account) => {
@@ -867,6 +869,8 @@ const cliMaintenance = new AgentCliMaintenance(paths.database, {
 
 terminals.onBeforeCloseUpgrade(() => cliMaintenance.reconcile())
 
+// Set once the check-ins start, after the accounts load; a check-in turned on before then waits for the first round.
+let wakeSignInCheckins: (agent: AgentKind) => void = () => {}
 const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHomes, {
   signIn: (argv, env, title, agent, cwd, unsetEnv) => terminals.signIn(argv, env, title, agent, cwd, unsetEnv),
   waitForExit: (id) => terminals.waitForExit(id),
@@ -891,9 +895,11 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
     void environment.check(true).catch(() => {})
   },
   usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
+  quotaRestored: (agent) => schedules.quotaRestored(agent),
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
   checkinChanged: (agent, id, status) => server?.broadcast('accounts.checkinChanged', { agent, id, status }),
+  checkinWanted: (agent) => agent === workbuddy.agent ? workbuddy.checkinWanted() : wakeSignInCheckins(agent),
   credentials,
   accountSessions: (agent, id) => conversationsStore.accountSessions(agent, id),
   // The browser sign-in of each agent that has one, as its adapter does it (docs/WORKBUDDY.md, docs/CODEBUDDY.md).
@@ -1006,7 +1012,7 @@ await accounts.load()
 workbuddy.start()
 // Browser sign-ins are kept alive in the background, so one nobody uses for a while does not run out its refresh token.
 setInterval(() => void accounts.renewSignIns().catch((error: unknown) => console.error('[antumi-core] sign-in renewal failed', error)), 30 * 60_000).unref()
-startSignInCheckins({ accounts: () => accounts, balanceChanged: (agent, id) => void usage.readAccount(agent, id) })
+wakeSignInCheckins = startSignInCheckins({ accounts: () => accounts, balanceChanged: (agent, id) => void usage.readAccount(agent, id) })
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
@@ -1547,6 +1553,10 @@ server = await startRpcServer({
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
+void accounts.startInitialCheck().then(() => {
+  accounts.observeUsage(usage.list(), Date.now())
+  void automation.tick()
+}).catch((error: unknown) => console.error('[antumi-core] initial account verification failed', error))
 mobile.seed(conversations.list(true, true, true))
 await mobile.start(coreUrl({ port: server.port, token }))
 channels.start()
@@ -1601,6 +1611,7 @@ async function shutdown(): Promise<void> {
   }
   shuttingDown = true
   announcements.stop()
+  automation.stop()
   await schedules.stop()
   await automation.close()
   modelProviders.stopQuotaMonitoring()

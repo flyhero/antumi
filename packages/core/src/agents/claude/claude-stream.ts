@@ -1,6 +1,6 @@
 import { ClaudeTokenUsage, claudeMetering, withoutCost } from '../../model-metering'
 import type { ChatModelRequest, FileRewind, ModelMetering } from '@antumi/protocol'
-import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
+import { createRequestDraft, finalizeRequestDraft, recordOutput, recordToolOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
@@ -1040,20 +1040,35 @@ export class ClaudeStream implements ChatDriver {
     if (event.type === 'content_block_start') {
       if (event.content_block?.type === 'text') {
         const text = event.content_block.text ?? ''
-        if (draft) recordVisibleText(draft, text, at)
+        if (draft) {
+          recordVisibleText(draft, text, at)
+          recordOutput(draft, at)
+        }
         this.items.put({ id, kind: 'assistant', text, streaming: true }, at)
         this.streaming.set(message, [...(this.streaming.get(message) ?? []), id])
       } else if (event.content_block?.type === 'thinking' || event.content_block?.type === 'redacted_thinking') {
-        if (draft) draft.hadThinking = true
+        if (draft) {
+          draft.hadThinking = true
+          recordOutput(draft, at)
+        }
       } else if (event.content_block?.type === 'tool_use' || event.content_block?.type === 'server_tool_use') {
-        if (draft) draft.hadToolCall = true
+        if (draft) {
+          draft.hadToolCall = true
+          recordToolOutput(draft, at)
+        }
       }
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
       const text = event.delta.text ?? ''
-      if (draft) recordVisibleText(draft, text, at)
+      if (draft) {
+        recordVisibleText(draft, text, at)
+        recordOutput(draft, at)
+      }
       this.items.append(id, text)
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'thinking_delta') {
-      if (draft) draft.hadThinking = true
+      if (draft) {
+        draft.hadThinking = true
+        recordOutput(draft, at)
+      }
       if (event.delta.thinking) {
         if (!this.items.get(id)) this.items.put({ id, kind: 'reasoning', text: '', streaming: true }, at)
         this.items.append(id, event.delta.thinking)
@@ -1061,7 +1076,10 @@ export class ClaudeStream implements ChatDriver {
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'signature_delta') {
       if (draft) draft.hadThinking = true
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'input_json_delta') {
-      if (draft) draft.hadToolCall = true
+      if (draft) {
+        draft.hadToolCall = true
+        recordToolOutput(draft, at)
+      }
     }
   }
 

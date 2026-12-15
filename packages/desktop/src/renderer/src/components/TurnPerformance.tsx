@@ -1,8 +1,8 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { agentDescriptor, formatTps, formatTtfb, hasRequestPerformanceDetails, turnPerformance, turnPerformanceVisibility, type AgentKind, type ChatItem } from '@antumi/protocol'
+import { agentDescriptor, formatTps, formatTtfb, hasRequestPerformanceDetails, turnAverageTps, turnPerformance, turnPerformanceVisibility, type AgentKind, type ChatItem } from '@antumi/protocol'
 import { workedFor } from '../chat-tools'
 import { t } from '../i18n'
-import { ChevronDownIcon, ClockIcon, GaugeIcon } from './icons'
+import { BoltIcon, ChevronDownIcon, ClockIcon, GaugeIcon } from './icons'
 import { Popover } from './Popover'
 
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
@@ -44,14 +44,20 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
     ...(perf.tpsCoverage ? [t('ConversationChat.tpsCoverage', perf.tpsCoverage)] : [])
   ].join(' · ')
   const tpsLabel = t('ConversationChat.tps', { value: tpsValue })
+  // The turn's own average, over everything it spent its time on: it stays readable where a
+  // request's text speed does not, a call mixed with tool or thinking tokens.
+  const average = turnAverageTps(turn)
+  const averageLabel = average === null ? '' : t('ConversationChat.averageTps', { value: formatTurnTps(average) })
   const summaryParts = [
     ...(showTtfb ? [t('ConversationChat.ttfb', { value: formatTurnTtfb(perf.ttfbMs) })] : []),
+    ...(average === null ? [] : [averageLabel]),
     ...(showTps ? [tpsLabel] : [])
   ]
 
   return (
     <span className="chat-turn-performance" data-collapsible={collapsible || undefined} data-details={hasDetails || undefined}>
       {showTtfb && <Metric icon={<ClockIcon />} value={formatTurnTtfb(perf.ttfbMs)} label={t('ConversationChat.ttfb', { value: formatTurnTtfb(perf.ttfbMs) })} />}
+      {average !== null && <Metric icon={<BoltIcon />} value={formatTurnTps(average)} label={averageLabel} />}
       {showTps && <Metric icon={<GaugeIcon />} value={tpsValue} label={tpsLabel} />}
       {showTrigger && (
         <span className="chat-turn-requests-toggle">

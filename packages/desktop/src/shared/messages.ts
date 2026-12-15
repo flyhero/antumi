@@ -4865,6 +4865,10 @@ export const MESSAGES = {
     "zh": "首字耗时 {value}",
     "en": "TTFB {value}"
   },
+  "ConversationChat.averageTps": {
+    "zh": "平均输出速度 {value}",
+    "en": "Average output speed {value}"
+  },
   "ConversationChat.tps": {
     "zh": "正文输出速度 {value}",
     "en": "Text output speed {value}"

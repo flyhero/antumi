@@ -353,6 +353,9 @@ export const ChatModelRequest = z.object({
   firstTextAt: z.number().nullable(),
   // Epoch ms when visible assistant body text finished streaming; null when not observed.
   streamEndedAt: z.number().nullable(),
+  // The span this request spent writing, thinking and tool input alike: from its first output to its
+  // last. Waiting on its first token is not in it. Omitted where unobserved, and by older cores.
+  generationMs: z.number().int().nonnegative().optional().catch(undefined),
   // Visible-text output tokens for this request; null when unavailable or inseparable from tool/thinking tokens.
   outputTokens: z.number().int().nonnegative().nullable(),
   // The agent's output usage for this request, which may include tool calls or reasoning.

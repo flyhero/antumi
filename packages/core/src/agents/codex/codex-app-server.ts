@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { stripAnsi } from '../../ansi-text'
 import type { ChatModelRequest, ModelTokens, WorkFailureReason } from '@antumi/protocol'
-import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
+import { createRequestDraft, finalizeRequestDraft, recordOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { z } from 'zod'
 import { browserToolKind, ChatPermissionMode, ChatServiceTier, offersServiceTier, CODEX_IMAGE_GENERATION, CODEX_IMAGE_VIEW, CONTEXT_COMPACTED, hasLeadingChatReference, takeImageMarkers, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatQuestion, type ChatReference, type ChatTodo, type ChatToolStatus, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { choiceDecisions, codexAnswerAllows, codexChoiceOf, codexChoices, type CodexChoice } from '../../approval-choices'
@@ -1274,7 +1274,9 @@ export class CodexAppServer implements ChatDriver {
         if (!delta.success) return
         if (this.turn) {
           this.sawStreamDeltas = true
-          recordVisibleText(this.ensureRequest('model'), delta.data.delta, at)
+          const request = this.ensureRequest('model')
+          recordVisibleText(request, delta.data.delta, at)
+          recordOutput(request, at)
         }
         // Made on the first delta rather than at item/started, which a replayed log also has: an
         // interrupted message then leaves no empty item behind.
@@ -1483,8 +1485,11 @@ export class CodexAppServer implements ChatDriver {
       }
       case 'reasoning': {
         if (this.turn) {
-          if (!completed) this.ensureRequest('model').hadThinking = true
-          else if (this.currentRequest) this.currentRequest.hadThinking = true
+          const request = completed ? this.currentRequest : this.ensureRequest('model')
+          if (request) {
+            request.hadThinking = true
+            recordOutput(request, at)
+          }
         }
         const text = [...(item.summary ?? []), ...(item.content ?? []).filter((part) => typeof part === 'string')].join('\n')
         if (completed && text.trim()) this.items.put({ id: `r:${item.id}`, kind: 'reasoning', text, streaming: false }, at)

@@ -5017,6 +5017,19 @@ describe('ConversationService', () => {
     expect(daemon.killed).toHaveLength(killed)
   })
 
+  it('keeps read-only references through a move, except the one that becomes the primary', async () => {
+    const app = realpathSync(mkdtempSync(path.join(root, 'app-')))
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const docs = realpathSync(mkdtempSync(path.join(root, 'docs-')))
+    const chat = await service.create('claude', [app], false, { deferStart: true, referencePaths: [web, docs] })
+    const moved = await service.moveToProject(chat.id, web)
+    expect(moved).toMatchObject({ workspacePath: web, projectPaths: [web], referencePaths: [docs] })
+
+    const scratch = await service.create('claude', [], false, { deferStart: true, referencePaths: [docs] })
+    const added = await service.addProject(scratch.id, app)
+    expect(added).toMatchObject({ workspacePath: app, projectPaths: [app], referencePaths: [docs], managedWorkspace: false })
+  })
+
   it('moves a projectless conversation into a project, keeping its history', async () => {
     const project = realpathSync(mkdtempSync(path.join(root, 'project-')))
     const scratch = await service.create('claude', [])

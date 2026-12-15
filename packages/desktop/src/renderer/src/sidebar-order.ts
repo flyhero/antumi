@@ -82,8 +82,8 @@ function dropLocation(event: DragEvent<HTMLElement>, target: RowLocation): DropL
   return { ...target, edge: event.clientY < top + height / 2 ? 'before' : 'after' }
 }
 
-// A row moved to another project's group: taken out of its old project's saved order and put at the
-// end of the target's. null fromScope: a projectless row, which had no saved project order.
+// A row moved to another project's group: taken out of the saved order it sat in and put at the end
+// of the target's. null fromScope: a row with no saved order, as in 无项目.
 export function moveSidebarRowToProject(order: SidebarOrder, fromScope: string | null, toScope: string, id: string): SidebarOrder {
   if (fromScope === toScope) return order
   const source = fromScope === null ? undefined : order.rows[fromScope]
@@ -99,7 +99,8 @@ export function moveSidebarRowToProject(order: SidebarOrder, fromScope: string |
   return { ...order, rows }
 }
 
-export type ProjectDragSource = { id: string; project: string | null }
+// scope: the saved order the row sits in, when the list is ordered by hand (a child's is its family's).
+export type ProjectDragSource = { id: string; title: string; project: string | null; scope?: string }
 
 // A row dropped on another project's group moves to that project; the source project's own manual
 // order keeps its place among its remaining rows (see useSidebarOrderDrag). A projectless row

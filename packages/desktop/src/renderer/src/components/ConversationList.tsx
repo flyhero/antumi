@@ -16,6 +16,7 @@ import { TaskContextMenu } from './TaskActions'
 import { discussionProgress, renameDiscussion } from '../discussions'
 import { DiscussionContextMenu, DiscussionMark, DiscussionMarks } from './DiscussionActions'
 import { canSplit } from '../conversation-split'
+import { askConfirm } from '../confirm-dialog'
 import { endConversationDrag, startConversationDrag } from '../conversation-drag'
 import { moveSidebarItem, moveSidebarRowToProject, orderSidebarGroups, PROJECT_ORDER_SCOPE, sidebarChildScope, sidebarKeyboardMove, useSidebarOrderDrag, useSidebarProjectDrag, type ProjectDragSource } from '../sidebar-order'
 import { hasPrimaryModifier } from '../shortcut-keys'
@@ -494,12 +495,17 @@ export function ConversationList() {
   // its old project keeps its remaining rows and drops out once they are gone.
   const moveProjectSupported = useCore((s) => s.rpc?.features.includes('conversation-move-project') ?? false)
   const projectMoveEnabled = moveProjectSupported && groupBy === 'project' && !searching
+  // The agent cannot take its session to another folder, so a slip of the mouse would cost it: ask.
   const moveToProject = async (source: ProjectDragSource, project: string) => {
+    const confirmed = await askConfirm({
+      message: t('ConversationList.moveToProjectConfirm', { value1: source.title, value2: projectName(project) }),
+      confirm: t('ConversationList.moveToProject'),
+    })
+    if (!confirmed) return
     const moved = await perform((rpc) => rpc.call('conversations.moveToProject', { id: source.id, projectPath: project }))
     if (!moved || !manual) return
     const latest = usePreferences.getState().conversationSidebarOrder
-    const fromScope = source.project === null ? null : `project:${source.project}`
-    const next = moveSidebarRowToProject(latest, fromScope, `project:${project}`, source.id)
+    const next = moveSidebarRowToProject(latest, source.scope ?? null, `project:${project}`, source.id)
     if (next !== latest) setPreference('conversationSidebarOrder', next)
   }
   const projectDrag = useSidebarProjectDrag((source, project) => void moveToProject(source, project))
@@ -612,7 +618,7 @@ export function ConversationList() {
     // listed under a pinned agent belongs to that agent, and a task's or a group chat's chat has its
     // project where the task or chat stands.
     const projectMove = place.project !== undefined && projectMoveEnabled && !place.underAgent && checkMoveConversationProject(conversation) === null
-      ? { id: conversation.id, project: place.project }
+      ? { id: conversation.id, title: conversation.title, project: place.project, ...(place.orderScope ? { scope: place.orderScope } : {}) }
       : undefined
     return renamingId === conversation.id
         ? <div className="task-row conversation-row" data-renaming>

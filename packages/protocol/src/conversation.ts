@@ -334,7 +334,6 @@ export type MoveConversationProjectBlocker =
   | 'conversation-archived'
   | 'conversation-running'
   | 'chat-busy'
-  | 'worktree-conversation'
 
 // A standalone conversation may move to another project while its agent is idle, whether it works
 // in a project or in a projectless Antumi folder; a task's chat, a delegated member, a group

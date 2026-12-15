@@ -4601,6 +4601,14 @@ export const MESSAGES = {
     "zh": "项目名称",
     "en": "Project name"
   },
+  "ConversationList.moveToProject": {
+    "zh": "移动",
+    "en": "Move"
+  },
+  "ConversationList.moveToProjectConfirm": {
+    "zh": "把「{value1}」移到「{value2}」？Agent 会在新项目里按对话记录交接后继续，不能再接回原来的会话。",
+    "en": "Move “{value1}” to {value2}? The agent goes on in the new project from a handoff of this chat and cannot pick up its earlier session."
+  },
   "ConversationActions.rename": {
     "zh": "重命名",
     "en": "Rename"

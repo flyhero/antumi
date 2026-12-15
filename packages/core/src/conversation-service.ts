@@ -1164,78 +1164,54 @@ export class ConversationService {
     return live ? this.start(id, conversation.agent, '', false) : this.changed(this.get(id))
   }
 
-  async addProject(id: string, projectPath: string): Promise<Conversation> {
+  // A projectless conversation leaves Antumi's scratch folder for a project (conversations.addProject).
+  addProject(id: string, projectPath: string): Promise<Conversation> {
+    return this.changePrimaryProject(id, projectPath, (current) => {
+      if (!canAddConversationProject(current) || this.store.workspacePreparation(id)) throw new Rejection('conversation-project-fixed')
+    })
+  }
+
+  // A standalone conversation, projectless or not, moves to another project (conversations.moveToProject).
+  moveToProject(id: string, projectPath: string): Promise<Conversation> {
+    return this.changePrimaryProject(id, projectPath, (current) => {
+      const blocker = checkMoveConversationProject(current)
+      if (blocker) throw new Rejection(blocker)
+      if (this.delegationOpen?.(id)) throw new Rejection('delegation-running', '还有委派在进行，等它结束或先取消再移动')
+      if (this.store.workspacePreparation(id)) throw new Rejection('conversation-running', '会话的工作区还在准备，请稍后再试')
+    })
+  }
+
+  // The target becomes the primary: the old one is dropped, other additional projects and read-only
+  // references stay, and projectGroupPath follows the target. An idle live agent stops; the next
+  // start builds a handoff from the conversation's history in the new folder.
+  private async changePrimaryProject(id: string, projectPath: string, allowed: (conversation: Conversation) => void): Promise<Conversation> {
     const candidate = () => {
       const current = this.own(id)
-      if (!canAddConversationProject(current) || this.store.workspacePreparation(id)) throw new Rejection('conversation-project-fixed')
-      if (this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id) ||
-        this.gitSending.has(id) || this.serialActions.has(id) || current.delegation?.open ||
+      allowed(current)
+      if (this.launching.has(id) || this.retiring.has(id)) throw new Rejection('conversation-running')
+      if (this.configurationChanges.has(id) || this.gitSending.has(id) || this.serialActions.has(id) || current.delegation?.open ||
         (current.sessionId && (this.stopping.has(current.sessionId) || !this.chats.idle(id)))) throw new Rejection('chat-busy')
       return current
     }
     const initial = candidate()
-    const scratch = await realpath(initial.workspacePath).catch(() => initial.workspacePath)
-    const { projects: [project], picked } = await resolveProjects([projectPath], [scratch])
-    if (!project) throw new Rejection('missing-repo')
-    const head = await folderHead(project)
-    const current = candidate()
-    this.configurationChanges.add(id)
-    try {
-      this.changed(current)
-      if (current.sessionId) await this.stop(id)
-      this.projects.remember(picked)
-      this.store.addProject(id, current.workspacePath, project, head)
-      this.store.setProjectGroup(id, await projectGroupPath(project) ?? null)
-    } finally {
-      this.configurationChanges.delete(id)
-      this.changed(this.get(id))
-    }
-    return this.get(id)
-  }
-
-  // Moves a standalone conversation to another primary project (conversations.moveToProject). The
-  // old primary is dropped, other additional projects stay and projectGroupPath follows the target;
-  // a projectless conversation leaves Antumi's scratch folder for the target as its primary. An
-  // idle live agent stops; the next start builds a handoff from the conversation's history in the
-  // new folder, as adding a project does.
-  async moveToProject(id: string, projectPath: string): Promise<Conversation> {
-    const candidate = () => {
-      const current = this.own(id)
-      const blocker = checkMoveConversationProject(current)
-      if (blocker) throw new Rejection(blocker)
-      if (this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id) ||
-        this.gitSending.has(id) || this.serialActions.has(id) || current.delegation?.open) {
-        throw new Rejection(this.launching.has(id) || this.retiring.has(id) ? 'conversation-running' : 'chat-busy')
-      }
-      if (this.delegationOpen?.(id)) throw new Rejection('delegation-running', '还有委派在进行，等它结束或先取消再移动')
-      if (this.store.workspacePreparation(id)) throw new Rejection('conversation-running', '会话的工作区还在准备，请稍后再试')
-      if (current.sessionId && (this.stopping.has(current.sessionId) || !this.chats.idle(id))) throw new Rejection('chat-busy', 'the agent is still working')
-      return current
-    }
-    const initial = candidate()
-    const { projects: [target], picked } = await resolveProjects([projectPath], [])
+    const scratch = initial.managedWorkspace ? [await realpath(initial.workspacePath).catch(() => initial.workspacePath)] : []
+    const { projects: [target], picked } = await resolveProjects([projectPath], scratch)
     if (!target) throw new Rejection('missing-repo')
     if (target === conversationProject(initial)) return initial
-    if (this.worktreesRoot && await this.worktreesRoot.rootOf(initial.workspacePath)) {
-      throw new Rejection('worktree-conversation', '工作区副本中的会话不能移到其他项目')
-    }
+    if (await this.worktreesRoot?.rootOf(initial.workspacePath)) throw new Rejection('worktree-conversation', '工作区副本中的会话不能移到其他项目')
     const current = candidate()
     if (target === conversationProject(current)) return current
-    if (this.worktreesRoot && await this.worktreesRoot.rootOf(current.workspacePath)) {
-      throw new Rejection('worktree-conversation', '工作区副本中的会话不能移到其他项目')
-    }
     this.configurationChanges.add(id)
     try {
       this.changed(current)
       if (current.sessionId) await this.stop(id)
       const latest = this.get(id)
-      const extras = latest.projectPaths.slice(1).filter((each) => each !== target)
-      const next = [target, ...extras]
-      const starts = this.store.projectStarts(id)
-      const head = starts[target] ? null : await folderHead(target)
+      const projectPaths: [string, ...string[]] = [target, ...latest.projectPaths.slice(1).filter((each) => each !== target)]
+      const referencePaths = (latest.referencePaths ?? []).filter((each) => each !== target)
+      const head = this.store.projectStarts(id)[target] ? null : await folderHead(target)
       const group = await projectGroupPath(target) ?? null
       this.projects.remember(picked)
-      this.store.moveToProject(id, latest.workspacePath, target, next, group, latest.referencePaths ?? [], head)
+      this.store.changePrimaryProject(id, latest.workspacePath, projectPaths, group, referencePaths, head)
     } finally {
       this.configurationChanges.delete(id)
       this.changed(this.get(id))

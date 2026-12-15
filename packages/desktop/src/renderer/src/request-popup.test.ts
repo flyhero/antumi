@@ -118,11 +118,11 @@ describe('popupQueue', () => {
   it('offers team approval on the popup plan only when the task is ready', () => {
     const chat = awaiting('leader', request('plan', { tool: 'ExitPlanMode' }), { taskId: 't', planOnly: true })
     const pending = task('t', { conversationId: chat.id, status: 'pending', squadId: squad.id })
-    const render = (dependsOn: string[], status: Task['status']) => {
+    const render = (dependsOn: string[], status: Task['status'], squads = byId([squad])) => {
       const tasks = byId([{ ...pending, dependsOn }, task('dep', { status })])
       const [entry] = popupQueue({ tasks, conversations: byId([chat]) }, new Set())
       if (!entry) throw new Error('missing plan request')
-      const value = popupSurface(entry, chat, tasks, byId([squad]))
+      const value = popupSurface(entry, chat, tasks, squads)
       return renderToStaticMarkup(createElement(ChatSurfaceContext.Provider, { value },
         createElement(ChatPlanCard, { conversationId: chat.id, modes: [], item: {
           id: 'p', stageId: 's', revision: 1, at: 0, kind: 'approval', requestId: 'plan', tool: 'ExitPlanMode',
@@ -135,7 +135,14 @@ describe('popupQueue', () => {
     expect(ready).toContain(t('ChatPlan.savePlanFirstAssignToSquadLater'))
     expect(ready).not.toContain(t('ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen'))
     expect(render(['dep'], 'done')).toContain(t('ChatPlan.startSquadDevelopment'))
+    const unavailable = render([], 'running', {})
+    expect(unavailable).toContain(t('ChatPlan.teamUnavailable'))
+    expect(unavailable).toContain(t('ChatPlan.savePlan'))
+    expect(unavailable).not.toContain(t('ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen'))
+    expect(unavailable).not.toContain(t('ChatPlan.savePlanFirstExecuteAfterDependenciesFinish'))
     const blocked = render(['dep'], 'running')
+    expect(blocked).toContain(t('ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen'))
+    expect(render(['dep'], 'running', {})).toContain(t('ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen'))
     expect(blocked).not.toContain(squad.name)
     expect(blocked).toContain(t('ChatPlan.savePlan'))
   })

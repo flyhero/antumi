@@ -256,7 +256,7 @@ describe('CodexAppServer questions asked in passing', () => {
   it('answers with a message of what was chosen, and puts a question aside with none', () => {
     const { driver, answer } = running()
     answer(asked('call_1', [commit]))
-    expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['可以，按这两条提交'] } })).toEqual({ text: '可以，按这两条提交', answers: { q1: ['可以，按这两条提交'] } })
+    expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['可以，按这两条提交'] } })).toEqual({ text: '可以按此提交吗？\n→ 可以，按这两条提交', answers: { q1: ['可以，按这两条提交'] } })
     expect(driver.replyByMessage('async:call_1', { decision: 'deny' })).toEqual({ text: null, answers: null })
     expect(driver.replyByMessage('7', { decision: 'allow' })).toBeUndefined()
     driver.apply({ dir: 'reply', at: 3, requestId: 'async:call_1', answers: { q1: ['可以，按这两条提交'] } })
@@ -264,12 +264,12 @@ describe('CodexAppServer questions asked in passing', () => {
     expect(driver.asking()).toEqual([])
   })
 
-  it('puts each answer under its question when there are several, and a reply for all once', () => {
+  it('puts each answer under its question even when the choices match', () => {
     const { driver, answer } = running()
     answer(asked('call_1', [commit, { title: '要推送吗？', options: ['推送', '先不推'] }]))
     expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['先不要提交'], q2: ['先不推'] } })?.text)
       .toBe('可以按此提交吗？\n→ 先不要提交\n\n要推送吗？\n→ 先不推')
-    expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['都先别动'], q2: ['都先别动'] } })?.text).toBe('都先别动')
+    expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['都先别动'], q2: ['都先别动'] } })?.text).toBe('可以按此提交吗？\n→ 都先别动\n\n要推送吗？\n→ 都先别动')
   })
 
   it('takes whatever the user says next as passing over what is still asked', () => {

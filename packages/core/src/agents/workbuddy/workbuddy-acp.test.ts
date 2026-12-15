@@ -19,12 +19,12 @@ const due = (driver: AcpDriver) => { const frames = driver.due(); frames.forEach
 const items = <K extends ChatItem['kind']>(driver: AcpDriver, kind: K) => driver.items.list().filter((item): item is Extract<ChatItem, { kind: K }> => item.kind === kind)
 
 describe('WorkBuddy on the published CodeBuddy CLI', () => {
-  it('opens its session in the five CodeBuddy modes and lists each model with its credit multiplier, window and reasoning levels', () => {
+  it('opens its session in the seven CodeBuddy modes and lists each model with its credit multiplier, window and reasoning levels', () => {
     const driver = new AcpDriver(workbuddyDialect, 'stage', options)
     recording.forEach((record) => driver.apply(record))
     expect(driver.failure()).toBeNull()
     const state = items(driver, 'state').at(-1)!
-    expect(state).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'acceptEdits', 'plan', 'auto', 'bypass'], model: 'hy4-preview', effort: 'enabled' })
+    expect(state).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypass', 'fullAccess'], model: 'hy4-preview', effort: 'enabled' })
     // The multiplier the CLI states for each model, the most it takes at once, and its reasoning levels:
     // the active model follows live thought_level while other models come from _meta.effortOptions.
     expect(state.models.map((model) => [model.id, model.costRate, model.contextWindow, model.efforts])).toEqual([

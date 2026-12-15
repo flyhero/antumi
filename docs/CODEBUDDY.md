@@ -36,13 +36,15 @@ CodeBuddy 把登录信息存在系统固定位置（macOS 是 `~/Library/Applica
 | 自动接受编辑 | `acceptEdits` | 改文件不再问，其他操作仍会问 |
 | 规划 | `plan` | 只读代码、写计划文件，批准后执行 |
 | 自动审查 | `auto` | CodeBuddy 的 AI 审查员直接放行或拦下，不再询问；无人值守运行用它 |
-| 全部放行 | `bypassPermissions` | 仅在 Antumi 允许全部放行时可选 |
+| `bypassPermissions` | `bypassPermissions` | 危险命令仍可能需要确认 |
+| `dontAsk` | `dontAsk` | 直接拒绝需要审批的操作，不弹出确认 |
+| `fullAccess` | `fullAccess` | 跳过所有权限检查，包括危险命令的确认 |
 
-CodeBuddy 另有 `dontAsk` 和 `fullAccess`，Antumi 不使用。命令只传 `--acp`，权限通过会话配置设置。
+`fullAccess` 由用户选择。仅规划、只读或受访问限制的会话不可用。命令只传 `--acp`，权限通过会话配置设置。
 
 计划审批是 `ExitPlanMode` 的权限请求，计划正文取自它写的计划文件（请求里的 `codebuddy.ai/planFilePath`）。CodeBuddy 批准后会自己回到进入规划前的模式，却不通知客户端；Antumi 在批准的同时把模式切到「每次询问」，计划卡只提供这一执行模式。仅规划阶段可以保存或退回计划，不能批准执行。
 
-它没有只读工作模式，团队设置和启动会提前检查队长、只读成员是否支持只读模式，CodeBuddy 可担任开发测试成员；群聊成员默认以全部放行运行（加成员时可改），靠讨论规则保持只读。参考项目的明确文件修改请求由 Antumi 拒绝，命令的副作用仍由 CodeBuddy 自己的权限规则控制；这些模式不是操作系统沙箱。CodeBuddy 的提问工具只提供给声明了 ACP elicitation 的客户端，Antumi 尚未声明，所以它不会在聊天里提问。
+它没有只读工作模式，团队设置和启动会提前检查队长、只读成员是否支持只读模式，CodeBuddy 可担任开发测试成员；群聊成员默认以「bypassPermissions」运行（加成员时可改），靠讨论规则保持只读。参考项目的明确文件修改请求由 Antumi 拒绝，命令的副作用仍由 CodeBuddy 自己的权限规则控制；这些模式不是操作系统沙箱。CodeBuddy 的提问工具只提供给声明了 ACP elicitation 的客户端，Antumi 尚未声明，所以它不会在聊天里提问。
 
 会话绑定原工作目录，恢复使用 `session/load`，历史重放不会重复进入聊天。它不提供 ACP 分叉，分叉通过交接创建新会话。额外项目、参考项目和知识库目录通过 `--add-dir` 传入。
 

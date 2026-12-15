@@ -3,7 +3,7 @@ import { connect, createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgentCall, PROTOCOL_VERSION, RpcError, base64Url, coreUrl, decodePairingCode, rpcSchemas, type MobilePairingCode, type MobileStatus, type RpcMethod } from '@antumi/protocol'
+import { AGENT_READS, AgentCall, PROTOCOL_VERSION, RpcError, base64Url, coreUrl, decodePairingCode, rpcSchemas, type MobilePairingCode, type MobileStatus, type RpcMethod } from '@antumi/protocol'
 import { connectMobile, generateKeyPair, keyPairFromPrivate, MAX_FRAME_BYTES, MobileConnectError, type MobileConnection, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { BridgeAdmission } from './bridge-admission'
 import { signPass } from './bridge-pass'
@@ -36,7 +36,8 @@ let release = () => {}
 
 function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
   const implemented: Partial<RpcHandlers> = {
-    'system.hello': ({ client }, connection) => {
+    'system.hello': ({ client, reads }, connection) => {
+      connection.reads = new Set(reads)
       if (client?.kind === 'mobile') mobile().authorize(connection, client.deviceId)
       return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: ['mobile'] }
     },
@@ -192,6 +193,18 @@ describe('the phone link', () => {
     expect(mobile.status().devices).toMatchObject([{ name: 'Pixel', platform: 'android', access: 'view', online: true }])
     expect(mobile.status().pairing).toBeNull()
     if (process.platform !== 'win32') expect(statSync(path.join(dir, 'mobile', 'key.json')).mode & 0o777).toBe(0o600)
+  })
+
+  it('forwards the phone’s own agent capabilities on each connection', async () => {
+    const phone = generateKeyPair()
+    const { connection, computerKey } = await pair(phone)
+    expect([...server.connections][0]?.reads?.has('agent-openclaw')).toBe(false)
+    connection.close()
+    await until(() => server.connections.size === 0 ? true : undefined)
+    const next = await connectMobile({ urls: url(), mode: 'connect', staticKey: phone, computerKey,
+      hello: { name: 'Pixel', platform: 'android', app: 'test', reads: AGENT_READS } })
+    open.push(next)
+    expect([...server.connections][0]?.reads?.has('agent-openclaw')).toBe(true)
   })
 
   it('holds a phone to its access, before any handler runs, and sends it only its notifications', async () => {

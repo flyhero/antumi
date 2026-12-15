@@ -71,7 +71,7 @@ import { TodoStore } from './todo-store'
 import { DiscussionService } from './discussion-service'
 import { DiscussionPresetService } from './discussion-preset-service'
 import { DiscussionPresetStore } from './discussion-preset-store'
-import { startRpcServer, type RpcServer } from './rpc-server'
+import { readsAgent, readsTask, startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
@@ -119,6 +119,7 @@ import { ModelProviderStore } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
+import { startSignInCheckins } from './account-checkins'
 import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
 import { timestampConsole } from './log-timestamps'
@@ -266,7 +267,9 @@ const conversations = new ConversationService(
       const { conversation } = event
       const task = conversation.taskId ? store.get(conversation.taskId) : null
       const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
-      server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      for (const connection of server?.connections ?? []) {
+        if (readsAgent(connection, conversation.agent)) connection.notify('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      }
       mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
@@ -392,7 +395,9 @@ const service = new TaskService(
   worktreeRoots,
   (event) => {
     if (event.type === 'changed') {
-      server?.broadcast('tasks.changed', { task: event.task })
+      for (const connection of server?.connections ?? []) {
+        if (readsTask(connection, event.task)) connection.notify('tasks.changed', { task: event.task })
+      }
       if (event.reviewNotice) {
         for (const connection of server?.connections ?? []) {
           if (connection.mobile) connection.notify('tasks.reviewReady', event.reviewNotice)
@@ -772,7 +777,9 @@ const squads = new SquadService(new SquadStore(paths.database), service, convers
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
   profile: (profile) => {
-    server?.broadcast('agentProfiles.changed', { profile })
+    for (const connection of server?.connections ?? []) {
+      if (readsAgent(connection, profile.agent)) connection.notify('agentProfiles.changed', { profile })
+    }
     // An archived agent's routines would only fail at their next occurrence.
     if (profile.archivedAt !== null) routines.pauseFor(profile.id)
     service.profileChanged(profile)
@@ -878,6 +885,7 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
   usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
+  checkinChanged: (agent, id, status) => server?.broadcast('accounts.checkinChanged', { agent, id, status }),
   credentials,
   accountSessions: (agent, id) => conversationsStore.accountSessions(agent, id),
   // The browser sign-in of each agent that has one, as its adapter does it (docs/WORKBUDDY.md, docs/CODEBUDDY.md).
@@ -989,6 +997,7 @@ await accounts.load()
 workbuddy.start()
 // Browser sign-ins are kept alive in the background, so one nobody uses for a while does not run out its refresh token.
 setInterval(() => void accounts.renewSignIns().catch((error: unknown) => console.error('[antumi-core] sign-in renewal failed', error)), 30 * 60_000).unref()
+startSignInCheckins({ accounts: () => accounts, balanceChanged: (agent, id) => void usage.readAccount(agent, id) })
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)

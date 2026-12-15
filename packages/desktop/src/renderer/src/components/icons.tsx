@@ -350,7 +350,17 @@ function RaccoonMark() {
   )
 }
 
-const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark } satisfies Record<AgentKind, () => ReactElement>
+// OpenClaw's ui/public/favicon.svg, in one colour with the eyes cut out.
+function OpenClawMark() {
+  return (
+    <svg className="agent-mark" viewBox="0 0 120 120" fill="currentColor" aria-hidden="true">
+      <path fillRule="evenodd" d="M60 10 C30 10 15 35 15 55 C15 75 30 95 45 100 L45 110 L55 110 L55 100 C55 100 60 102 65 100 L65 110 L75 110 L75 100 C90 95 105 75 105 55 C105 35 90 10 60 10ZM39 35a6 6 0 1 0 12 0a6 6 0 1 0-12 0M69 35a6 6 0 1 0 12 0a6 6 0 1 0-12 0" />
+      <path d="M20 45 C5 40 0 50 5 60 C10 70 20 65 25 55 C28 48 25 45 20 45ZM100 45 C115 40 120 50 115 60 C110 70 100 65 95 55 C92 48 95 45 100 45ZM46 14Q35 3 29 7L31 10Q36 8 44 17ZM74 14Q85 3 91 7L89 10Q84 8 76 17Z" />
+    </svg>
+  )
+}
+
+const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark, openclaw: OpenClawMark } satisfies Record<AgentKind, () => ReactElement>
 
 export function AgentIcon({ agent }: { agent: AgentKind | null }) {
   if (agent === null) return <NoAgentMark />

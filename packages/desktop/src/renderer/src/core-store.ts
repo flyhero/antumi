@@ -61,6 +61,7 @@ import {
   type SquadPlanRef,
   type PullRequestLink,
   type PluginInfo,
+  CONFIG_TRANSFER_LEGACY_FILE_BYTES,
   type ConfigTransferBundle,
   type ConfigTransferCategory,
   type ConfigTransferImportRequest,
@@ -1674,6 +1675,12 @@ export async function setAccountCheckin(agent: AgentKind, id: string, checkin: b
   await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
 }
 
+// Turns on or off the check-in of an agent whose accounts claim it with their own sign-in (TRAE's).
+export async function setAccountCheckinEnabled(agent: AgentKind, enabled: boolean): Promise<void> {
+  const accounts = await perform((rpc) => rpc.call('accounts.setCheckinEnabled', { agent, enabled }))
+  if (accounts) useCore.setState((s) => ({ accounts, ...withUsage(s.accountUsage, accounts) }))
+}
+
 // Today's check-in as core read it from the service; null when this core cannot read one.
 export async function accountCheckinStatus(agent: AgentKind, id: string): Promise<AccountCheckin | null> {
   return await perform((rpc) => rpc.call('accounts.checkinStatus', { agent, id }))
@@ -1686,6 +1693,11 @@ export async function claimAccountCheckin(agent: AgentKind, id: string): Promise
 
 export function useAccountCheckinStatusSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-checkin-status') ?? false)
+}
+
+// Whether core reads and claims the check-in of an account with its own sign-in (descriptor accountCheckin: TRAE's).
+export function useAccountOwnCheckinSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-own-checkin') ?? false)
 }
 
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
@@ -1993,12 +2005,33 @@ export function exportConfigTransfer(categories?: ConfigTransferCategory[]): Pro
   return perform((rpc) => rpc.call('config.export', categories ? { categories } : {}))
 }
 
+// Cores that predate the hello field cap WebSocket requests at 4 MiB.
+const LEGACY_CORE_FRAME_BYTES = 4 * 1024 * 1024
+
+function configTransferRequestFits(method: 'config.previewImport' | 'config.import', params: unknown, maxFrameBytes: number): boolean {
+  // Use the maximum request ID width to cover IDs allocated by the shared RPC client.
+  const frame = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method, params })
+  return new TextEncoder().encode(frame).byteLength <= maxFrameBytes
+}
+
 export function previewConfigTransfer(content: string, pathMappings?: ConfigTransferPathMapping[]): Promise<ConfigTransferPreview | null> {
-  return perform((rpc) => rpc.call('config.previewImport', pathMappings?.length ? { content, pathMappings } : { content }))
+  const params = pathMappings?.length ? { content, pathMappings } : { content }
+  return perform((rpc) => {
+    const oversizedLegacyFile = rpc.maxFrameBytes === undefined && new TextEncoder().encode(content).byteLength > CONFIG_TRANSFER_LEGACY_FILE_BYTES
+    if (oversizedLegacyFile || !configTransferRequestFits('config.previewImport', params, rpc.maxFrameBytes ?? LEGACY_CORE_FRAME_BYTES)) {
+      throw new Error(t('ConfigTransfer.tooLarge'))
+    }
+    return rpc.call('config.previewImport', params)
+  })
 }
 
 export function importConfigTransfer(params: ConfigTransferImportRequest): Promise<ConfigTransferImportResult | null> {
-  return perform((rpc) => rpc.call('config.import', params))
+  return perform((rpc) => {
+    if (!configTransferRequestFits('config.import', params, rpc.maxFrameBytes ?? LEGACY_CORE_FRAME_BYTES)) {
+      throw new Error(t('ConfigTransfer.tooLarge'))
+    }
+    return rpc.call('config.import', params)
+  })
 }
 
 export function useSessionImportSupported(): boolean {

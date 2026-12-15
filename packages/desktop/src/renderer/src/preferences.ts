@@ -169,6 +169,7 @@ const Preferences = z.object({
   showAbandonedTasks: z.boolean().catch(false),
   // Creation order preserves the task list's original behavior.
   taskSort: z.enum(TASK_SORTS).catch('created'),
+  taskBoardView: z.enum(['board', 'list', 'table', 'swimlanes']).catch('board'),
   // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
   gitLastProject: z.string().catch(''),
   gitBranchWidth: z.number().min(160).max(480).catch(240),

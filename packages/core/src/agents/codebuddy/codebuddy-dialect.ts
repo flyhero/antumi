@@ -26,7 +26,7 @@ export function codebuddyModelMeta(meta: unknown): { costRate: string | null; co
 export const codebuddyDialect: AcpDialect = {
   name: 'CodeBuddy',
   idPrefix: 'codebuddy',
-  modes: { ask: 'default', acceptEdits: 'acceptEdits', plan: 'plan', auto: 'auto', bypass: 'bypassPermissions' },
+  modes: { ask: 'default', acceptEdits: 'acceptEdits', plan: 'plan', auto: 'auto', dontAsk: 'dontAsk', bypass: 'bypassPermissions', fullAccess: 'fullAccess' },
   modelMeta: codebuddyModelMeta,
   toolName: (_input, _name, title) => {
     const mcp = title?.match(MCP_TOOL)

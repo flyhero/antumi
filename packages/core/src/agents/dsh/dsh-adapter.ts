@@ -16,7 +16,7 @@ export const dsh: AgentAdapter = {
   command: dshCommand,
   providerModels: dshProviderModels,
   permissionModes: DSH_MODES,
-  fallbackMode: 'ask',
+  fallbackMode: 'workspace-write',
   session: { preassignedId: false, folderBound: true, nativeFork: 'none' },
   startTimeoutMs: 60_000,
   mcpApproval: 'antumi',

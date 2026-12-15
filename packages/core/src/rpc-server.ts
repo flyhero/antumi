@@ -4,9 +4,13 @@ import type { AddressInfo } from 'node:net'
 import { WebSocketServer, WebSocket } from 'ws'
 import { ZodError } from 'zod'
 import {
+  agentDescriptor,
+  type AgentKind,
+  type Task,
   LEGACY_USAGE_WINDOW_KINDS,
   MOBILE_NOTIFICATIONS,
   RPC_ERROR,
+  RPC_MAX_FRAME_BYTES,
   mobileMayCall,
   type MobileAccess,
   RpcRequest,
@@ -46,6 +50,15 @@ export type Connection = {
   close?(): void
   // What the client said it reads beyond the protocol version (system.hello `reads`).
   reads?: ReadonlySet<string>
+}
+
+export function readsAgent(connection: Connection, agent: AgentKind | null | undefined): boolean {
+  const required = agent && agentDescriptor(agent).clientRead
+  return !required || connection.reads?.has(required) === true
+}
+
+export function readsTask(connection: Connection, task: Pick<Task, 'agent' | 'plan'>): boolean {
+  return readsAgent(connection, task.agent) && readsAgent(connection, task.plan?.agent)
 }
 
 // Holds a connection, for good, to the tools of one conversation opened for a chat platform's
@@ -98,6 +111,8 @@ export function startRpcServer(options: {
   port: number
   token: string
   handlers: RpcHandlers
+  // Tests lower it to exercise an oversized frame; the real server keeps the protocol ceiling.
+  maxPayload?: number
 }): Promise<RpcServer> {
   const { handlers, token } = options
   const connections = new Set<Connection>()
@@ -152,10 +167,12 @@ export function startRpcServer(options: {
 
   // Loopback only, and every client must present the token from core.json:
   // any web page can open ws://127.0.0.1, so the port alone is not a boundary.
+  // The ceiling only bounds a runaway local client; a config transfer file
+  // travels as one frame and carries the user's whole home settings.
   const wss = new WebSocketServer({
     host: '127.0.0.1',
     port: options.port,
-    maxPayload: 4 * 1024 * 1024,
+    maxPayload: options.maxPayload ?? RPC_MAX_FRAME_BYTES,
     verifyClient: ({ req }: { req: IncomingMessage }) => tokenMatches(req.url, token)
   })
 
@@ -188,6 +205,11 @@ export function startRpcServer(options: {
     connections.add(connection)
     socket.on('message', (data) => {
       void handleFrame(data.toString(), connection).then(send)
+    })
+    // A frame over the ceiling makes ws emit here; without a listener the unhandled error
+    // would take core down with it. The close that follows cleans the connection up.
+    socket.on('error', (error) => {
+      console.error('[antumi-core] socket error', error)
     })
     socket.on('close', () => {
       connections.delete(connection)

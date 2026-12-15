@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type { z } from 'zod'
 import {
-  agentDescriptor,
+  agentDescriptor, agentBypassMode, restorePermissionMode,
   checkAddDiscussionMember,
   checkDiscussionProfile,
   checkArchiveDiscussion,
@@ -254,9 +254,13 @@ export class DiscussionService {
     const provider = member.modelProvider ?? undefined
     // Group chats always pass a protected attachment directory.
     const bypass = agentDescriptor(agent).bypassWithReferences !== false
-    if (member.permissionMode && (bypass || member.permissionMode !== 'bypass')) {
-      await conversations.validateStartOptions(agent, { permissionMode: member.permissionMode, model, effort, requirePermissionMode: true }, provider)
-      return member.permissionMode
+    const picked = member.permissionMode && restorePermissionMode(agent, member.permissionMode)
+    if (!bypass && member.permissionMode === agentBypassMode(agent) && member.permissionMode !== 'bypass') {
+      throw new Rejection('chat-option-invalid', '群聊需要保护附件，不能使用此权限模式')
+    }
+    if (picked && (bypass || picked !== agentBypassMode(agent))) {
+      await conversations.validateStartOptions(agent, { permissionMode: picked, model, effort, requirePermissionMode: true }, provider)
+      return picked
     }
     for (const wanted of bypass ? ['bypass', 'acceptEdits'] as const : ['acceptEdits'] as const) {
       const mode = await conversations.unattendedStartMode(agent, wanted, model, provider).catch(() => null)

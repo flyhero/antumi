@@ -208,6 +208,68 @@ describe('ConversationService', () => {
     } finally { terminals.close() }
   })
 
+  it('keeps existing conversations readable when only newer clients understand OpenClaw', async () => {
+    const codex = store.create('codex', root, [root])
+    const claw = store.create('openclaw', root, [root])
+    await withLimits(async (limits) => {
+      const rpc = chatRpc(limits)
+      const old = { ...connection }
+      const current = { ...connection }
+      await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION }, old)
+      await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION, reads: ['agent-openclaw'] }, current)
+      expect((await rpc['conversations.list']({}, old)).map((c) => c.id)).toEqual([codex.id])
+      expect((await rpc['conversations.list']({}, current)).map((c) => c.id).sort()).toEqual([codex.id, claw.id].sort())
+    })
+  })
+
+  it('keeps existing tasks and profiles readable for clients without OpenClaw', async () => {
+    const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+    try {
+      const codex = profiles.save({ name: 'Codex', agent: 'codex', capability: 'develop' })
+      const claw = profiles.save({ name: 'OpenClaw', agent: 'openclaw', capability: 'develop' })
+      const unassigned = tasks.create('Unassigned')
+      const ordinary = tasks.create('Codex task', { agent: 'codex' })
+      const hidden = tasks.create('OpenClaw task', { agent: 'openclaw' })
+      const planned = tasks.update(tasks.create('Saved plan', { agent: 'codex' }).id, {
+        plan: { agent: 'openclaw', markdown: 'Plan', approved: false, stageId: null, requestId: null, createdAt: 1 }
+      })
+      await withLimits(async (limits) => {
+        const rpc = chatRpc(limits, profiles)
+        const current = { ...connection }
+        await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION, reads: ['agent-openclaw'] }, current)
+        expect((await rpc['agentProfiles.list']({}, connection)).map((profile) => profile.id)).toEqual([codex.id])
+        expect((await rpc['agentProfiles.list']({}, current)).map((profile) => profile.id).sort()).toEqual([codex.id, claw.id].sort())
+        expect((await rpc['tasks.list']({}, connection)).map((task) => task.id).sort()).toEqual([unassigned.id, ordinary.id].sort())
+        expect((await rpc['tasks.list']({}, current)).map((task) => task.id).sort()).toEqual([unassigned.id, ordinary.id, hidden.id, planned.id].sort())
+        expect(() => rpc['tasks.get']({ id: hidden.id }, connection)).toThrow(expect.objectContaining({ reason: 'agent-client-unsupported' }))
+        expect(await rpc['tasks.get']({ id: hidden.id }, current)).toMatchObject({ id: hidden.id })
+      })
+    } finally { await profiles.close() }
+  })
+
+  it('never opens a Gateway session to discover OpenClaw models, even on refresh', async () => {
+    const probe = vi.spyOn(chatCatalog, 'probeChatCatalog').mockResolvedValue(null)
+    expect(await service.chatCatalog('openclaw')).toBeNull()
+    expect(await service.chatCatalog('openclaw', undefined, true)).toBeNull()
+    expect(probe).not.toHaveBeenCalled()
+  })
+
+  it('keeps file mentions but omits delegations from an OpenClaw phone draft', async () => {
+    const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+    try {
+      profiles.save({ name: 'Reviewer', agent: 'claude', capability: 'readOnly' })
+      projects.remember([root])
+      writeFileSync(path.join(root, 'picker.ts'), '')
+      await withLimits(async (limits) => {
+        const lookup = chatRpc(limits, profiles)['mobile.draftCompletions']
+        const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access: 'operate' } }
+        const list = (agent: 'codex' | 'openclaw') => lookup({ agent, kind: 'mention', projectPaths: [root], permissionMode: 'ask', query: 'picker' }, phone)
+        expect((await list('codex')).agents?.map((a) => a.name)).toContain('Reviewer')
+        expect(await list('openclaw')).toMatchObject({ files: [{ relative: 'picker.ts' }], agents: [], squads: [] })
+      })
+    } finally { await profiles.close() }
+  })
+
   it('checks every draft project before a phone may discover commands or search files', async () => {
     const read = vi.spyOn(service, 'chatCommands').mockResolvedValue([])
     mkdirSync(path.join(root, 'shared'))
@@ -3209,29 +3271,39 @@ describe('ConversationService', () => {
     expect(service.stages(created.id)[0]?.providerSessionId).toBe('thread-1')
   })
 
-  it('answers a question Codex asks in passing with a message, into the turn while it runs and after it otherwise', async () => {
+  it('answers one Codex question at a time while running and idle, preserving the others on replay', async () => {
     const created = await codexOpens(service.create('codex', []))
     const sessionId = created.sessionId!
     daemon.reply = () => {}
     await service.send(created.id, 'release it')
     await settle()
     daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } })
-    const asked = (id: string) => ({
+    const asked = (id: string, title: string) => ({
       method: 'item/completed',
-      params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id, text: '可以提交吗？\n- 可以\n- 先不要', delivery: 'async', questions: [{ title: '可以提交吗？', options: ['可以', '先不要'] }] } }
+      params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id, text: `${title}\n- 可以\n- 先不要`, delivery: 'async', questions: [{ title, options: ['可以', '先不要'] }] } }
     })
-    daemon.emit(sessionId, asked('call_1'))
+    daemon.emit(sessionId, asked('call_1', '可以提交吗？'))
     expect(service.get(created.id).chat).toMatchObject({ turn: 'running', request: { requestId: 'async:call_1', kind: 'question', title: '可以提交吗？', open: 1, async: true } })
 
-    await service.respond(created.id, 'async:call_1', { decision: 'allow', answers: { q1: ['可以'] } })
-    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以' }], expectedTurnId: 'turn-1' } })
-    expect(service.get(created.id).chat?.request).toBeUndefined()
+    daemon.emit(sessionId, asked('call_2', '可以推送吗？'))
+    await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以推送吗？\n→ 可以' }], expectedTurnId: 'turn-1' } })
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
 
-    daemon.emit(sessionId, asked('call_2'))
+    daemon.emit(sessionId, asked('call_3', '可以发布吗？'))
     daemon.emit(sessionId, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
-    expect(service.get(created.id).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:call_2', async: true } })
-    await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['先不要'] } })
-    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '先不要' }] } })
+    expect(service.get(created.id).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:call_1', async: true } })
+    await service.respond(created.id, 'async:call_3', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以发布吗？\n→ 可以' }] } })
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
+
+    service = serve()
+    await service.reconcile((await daemon.request('list', {})).sessions)
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
+    daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-2' } } })
+    await service.respond(created.id, 'async:call_1', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以提交吗？\n→ 可以' }], expectedTurnId: 'turn-2' } })
+    expect(service.get(created.id).chat?.request).toBeUndefined()
   })
 
   it.each(['idle timeout', 'process exit'])('keeps Codex questions in passing in sync with the %s', async (scenario) => {
@@ -3259,7 +3331,7 @@ describe('ConversationService', () => {
       expect(service.get(chat.id).sessionId).toBe(sessionId)
       await service.respond(chat.id, requestId, { decision: 'allow', answers: { q1: ['可以'] } })
       expect(question()).toMatchObject({ stageId, resolution: 'answered' })
-      expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以' }] } })
+      expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以提交吗？\n→ 可以' }] } })
     } else {
       daemon.exit(sessionId, 0)
       expect(question()).toMatchObject({ stageId, resolution: 'cancelled' })

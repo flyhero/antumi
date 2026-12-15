@@ -1,3 +1,4 @@
+import { AGENT_READS } from './agents'
 import { PET_PNG_READ } from './pet'
 import { CLIENT_READS } from './pull-request'
 import {
@@ -106,6 +107,8 @@ export type RpcConnection = RpcClient & {
   home?: { path: string; windows: boolean }
   // Where worktrees go unless the user picked a folder (see system.hello).
   worktreesDefault?: string
+  // The largest frame the core accepts on one message (see system.hello); older cores leave it out.
+  maxFrameBytes?: number
 }
 
 const CONNECT_TIMEOUT_MS = 15_000
@@ -144,13 +147,13 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
       if (ended) return
       opened = true
       try {
-        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS, PET_PNG_READ], ...(client ? { client } : {}) })
+        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS, PET_PNG_READ, ...AGENT_READS], ...(client ? { client } : {}) })
         if (hello.protocolVersion !== PROTOCOL_VERSION) {
           throw new Error(
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`
           )
         }
-        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}) })
+        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}), ...(hello.maxFrameBytes ? { maxFrameBytes: hello.maxFrameBytes } : {}) })
       } catch (error) {
         if (!ended) socket.close()
         reject(error instanceof Error ? error : new Error(String(error)))

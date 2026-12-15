@@ -20,6 +20,7 @@ import { AcpConfig, AcpConfigs, AcpOptionValue, valuesOf } from './acp-schema'
 const acpEnv = (env: Record<string, string> = {}) => Object.entries(env).map(([name, value]) => ({ name, value }))
 
 const Id = z.union([z.string(), z.number()])
+const ConfigChange = z.looseObject({ configId: z.string().optional(), value: z.string().optional(), modeId: z.string().optional(), modelId: z.string().optional() })
 const Frame = z.looseObject({ jsonrpc: z.literal('2.0').optional(), id: Id.optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.looseObject({ code: z.number(), message: z.string(), data: z.unknown().optional() }).optional() })
 type Frame = z.infer<typeof Frame>
 const Configs = z.looseObject({ configOptions: AcpConfigs.optional() })
@@ -222,6 +223,7 @@ export class AcpDriver implements ChatDriver {
   // The session to resume is not there to load: Cursor keeps one only once a turn has got somewhere.
   private lost = false
   private config: AcpConfig[] = []
+  private fullAccessSelected = false
   private modern = new Set<string>()
   private serial = 0
   private turns = 0
@@ -281,14 +283,26 @@ export class AcpDriver implements ChatDriver {
 
   private get name(): string { return this.dialect.name }
   private id(name: string): string { return `${this.dialect.idPrefix}-${name}` }
-  private antumiMode(mode: string): ChatPermissionMode | null { return CHAT_PERMISSION_MODES.find((antumi) => this.dialect.modes[antumi] === mode) ?? null }
+  private antumiMode(mode: string): ChatPermissionMode | null {
+    return CHAT_PERMISSION_MODES.find((antumi) => this.dialect.modes[antumi] === mode || this.dialect.legacyModes?.[antumi] === mode) ?? null
+  }
   private nativeMode(mode: string): string {
     const known = ChatPermissionMode.safeParse(mode)
-    return (known.success ? this.dialect.modes[known.data] : undefined) ?? mode
+    if (!known.success) return mode
+    const native = this.dialect.modes[known.data] ?? mode
+    const legacy = this.dialect.legacyModes?.[known.data]
+    if (!legacy) return native
+    const config = this.config.find((entry) => entry.category === 'mode')
+    const offered = config ? valuesOf(config) : []
+    return !offered.some((entry) => entry.value === native) && offered.some((entry) => entry.value === legacy) ? legacy : native
   }
   private hasMode(mode: string): boolean {
     const known = ChatPermissionMode.safeParse(mode)
     return known.success && this.dialect.modes[known.data] !== undefined
+  }
+  private canUseFullAccess(): boolean {
+    const { planOnly, readOnly, lockdown, references, knowledgeBase } = this.options
+    return !planOnly && !readOnly && !lockdown && !references?.length && knowledgeBase?.write !== false
   }
   private readOnlyPermissionMode(): ChatPermissionMode {
     return this.dialect.readOnlyMode ?? 'readOnly'
@@ -546,6 +560,7 @@ export class AcpDriver implements ChatDriver {
   private change(option: ChatOption, value: string, id: string, initial = false): unknown {
     if (option === 'permissionMode' && this.options.planOnly && value !== 'plan') throw new Rejection('plan-only', '此阶段只能规划')
     if (option === 'permissionMode' && !this.options.planOnly && this.options.readOnly && value !== this.readOnlyPermissionMode()) throw new Rejection('plan-only', '只读成员不能换模式')
+    if (option === 'permissionMode' && value === 'fullAccess' && !this.canUseFullAccess()) throw new Rejection('chat-option-invalid', '当前会话有只读或访问限制，无法使用 Full Access')
     if (option === 'permissionMode' && this.dialect.modeCommand) {
       const mode = this.commandModes().find((offered) => offered === value)
       if (!mode) throw new Rejection('chat-option-invalid', `${this.name} 不支持 ${value}`)
@@ -1089,9 +1104,11 @@ export class AcpDriver implements ChatDriver {
       }
       // The extension holding the modes was started in its mode (commandStartMode): none to set.
       if (this.dialect.modeCommand) this.held = commandStartMode(this.dialect, this.options)
+      this.fullAccessSelected = this.options.preferred?.permissionMode === 'fullAccess' && this.canUseFullAccess()
       this.catalog(opened.data, false, at)
       this.setup = true
       const preferred = { ...this.options.preferred, ...(this.options.planOnly ? { permissionMode: 'plan' } : this.options.readOnly ? { permissionMode: this.readOnlyPermissionMode() } : {}) }
+      if (!preferred.permissionMode && this.current('permissionMode') === this.dialect.modes.fullAccess && this.dialect.modes.fullAccess) preferred.permissionMode = 'ask'
       this.initialChoices = (this.dialect.modeCommand ? ['model', 'effort'] as const : ['permissionMode', 'model', 'effort'] as const).flatMap((option) => preferred[option] ? [{ option, value: preferred[option] }] : [])
       this.deferredChoices = []
       // A log from before the catalog came second has it already.
@@ -1126,6 +1143,12 @@ export class AcpDriver implements ChatDriver {
         })
       }
     } else {
+      const mode = this.config.find((entry) => entry.category === 'mode')
+      const config = ConfigChange.safeParse(request.params).data
+      if (this.dialect.modes.fullAccess && (request.method === 'session/set_mode' ||
+        (request.method === 'session/set_config_option' && mode && config?.configId === mode.id))) {
+        this.fullAccessSelected = (config?.modeId ?? config?.value) === this.dialect.modes.fullAccess && this.canUseFullAccess()
+      }
       const parsed = Configs.safeParse(frame.result)
       if (parsed.data?.configOptions) this.catalog(parsed.data, this.modelChange(request), at)
       else this.acknowledgeConfig(request)
@@ -1296,7 +1319,7 @@ export class AcpDriver implements ChatDriver {
 
   // An ack that only echoes the request still has to show the level just chosen.
   private acknowledgeConfig(request: Request): void {
-    const value = z.looseObject({ configId: z.string().optional(), value: z.string().optional(), modeId: z.string().optional(), modelId: z.string().optional() }).safeParse(request.params).data
+    const value = ConfigChange.safeParse(request.params).data
     const category = request.method === 'session/set_mode' ? 'mode' : request.method === 'session/set_model' ? 'model' : null
     const nextValue = value?.value ?? value?.modeId ?? value?.modelId
     const dropping = this.modelChange(request)
@@ -1321,12 +1344,18 @@ export class AcpDriver implements ChatDriver {
     const model = this.config.find((entry) => entry.category === 'model')
     const effort = this.config.find((entry) => entry.category === 'thought_level')
     const readOnlyMode = this.readOnlyPermissionMode()
-    const mappedModes = mode ? valuesOf(mode).flatMap((entry) => { const mapped = this.antumiMode(entry.value); return mapped && (!this.options.planOnly || mapped === 'plan') && (this.options.planOnly || !this.options.readOnly || mapped === readOnlyMode) ? [mapped] : [] }) : []
+    const mappedModes = mode ? valuesOf(mode).flatMap((entry) => {
+      const mapped = this.antumiMode(entry.value)
+      if (!mapped || (this.options.planOnly && mapped !== 'plan') || (!this.options.planOnly && this.options.readOnly && mapped !== readOnlyMode)) return []
+      return mapped === 'fullAccess' && !this.canUseFullAccess() ? [] : [mapped]
+    }) : []
     const withAuto = this.allowProcessAuto() && !mappedModes.includes('auto') ? [...mappedModes, 'auto'] : mappedModes
     const permissionModes = this.allowProcessBypass() && !withAuto.includes('bypass') ? [...withAuto, 'bypass'] : withAuto
     const commanded = Boolean(this.dialect.modeCommand)
+    const currentMode = mode ? this.antumiMode(mode.currentValue) : null
     this.state.set({
-      permissionMode: commanded ? this.held : this.inProcessBypass() ? 'bypass' : this.inProcessAuto() ? 'auto' : (mode ? this.antumiMode(mode.currentValue) : null),
+      permissionMode: commanded ? this.held : this.inProcessBypass() ? 'bypass' : this.inProcessAuto() ? 'auto'
+        : currentMode === 'fullAccess' && !this.fullAccessSelected ? null : currentMode,
       permissionModes: commanded ? this.commandModes() : permissionModes,
       model: model?.currentValue ?? null,
       models: model ? this.offered(valuesOf(model)).map((entry) => {
@@ -1345,6 +1374,10 @@ export class AcpDriver implements ChatDriver {
   private enforceLockedMode(): void {
     if (this.startError || !this.setup || this.initial.size || this.initialChoices.length || this.dialect.modeCommand) return
     const mode = this.config.find((entry) => entry.category === 'mode')
+    if (mode && this.dialect.modes.fullAccess === mode.currentValue && !this.fullAccessSelected && !this.changing()) {
+      this.startError = `${this.name} 未经选择进入 Full Access`
+      return
+    }
     if (this.options.planOnly && mode && mode.currentValue !== 'plan') {
       this.startError = `${this.name} 离开了仅规划模式`
     } else if (!this.options.planOnly && this.options.readOnly && mode && mode.currentValue !== this.nativeMode(this.readOnlyPermissionMode())) {

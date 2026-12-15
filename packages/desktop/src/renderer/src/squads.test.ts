@@ -193,11 +193,34 @@ describe('development squad user paths', () => {
     expect(panel).toContain('看会话')
     expect(panel).toContain('Implement export')
   })
+
   it('only offers an explicit grant for a live run advertised by core', () => {
     const panel = (entry: SquadRun) => renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [entry], onConversation: () => {} }))
     expect(panel(run)).not.toContain('本次全部放行')
     for (const state of ['running', 'paused'] as const) expect(panel({ ...run, state, canGrantBypass: true })).toContain('本次全部放行')
     expect(panel({ ...run, state: 'review', canGrantBypass: true })).not.toContain('本次全部放行')
+  })
+
+  it.each([
+    ['danger-full-access', '完全权限'], ['workspace-write', '工作区内修改'], ['read-only', '仅可查看'],
+    ['auto', '自动审查'], ['plan', '规划']
+  ] as const)('labels DeepSeek Harness mode %s from the run and the live conversation', (permissionMode, label) => {
+    const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, agent: 'dsh' } : member) })
+    const panel = (mode: typeof permissionMode) => renderToStaticMarkup(createElement(SquadWorkPanel, {
+      runs: [{ ...run, squad: team, allowBypass: true, memberModes: { [id(2)]: mode } }], onConversation: () => {}
+    }))
+    expect(panel(permissionMode)).toContain('Build · ' + label)
+    expect(panel(permissionMode)).toContain('Lead · 逐项确认')
+    useCore.setState({ conversations: { [conversation.id]: { ...conversation, agent: 'dsh', chatOptions: { permissionMode, model: null, effort: null } } } })
+    expect(panel(permissionMode === 'auto' ? 'plan' : 'auto')).toContain('Build · ' + label)
+  })
+
+  it('shows the native full-access label for a paused DeepSeek Harness leader without a session', () => {
+    const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === squad.leaderId ? { ...member, agent: 'dsh' } : member) })
+    const panel = renderToStaticMarkup(createElement(SquadWorkPanel, {
+      runs: [{ ...run, squad: team, state: 'paused', allowBypass: true, permissionMode: 'bypass' }], onConversation: () => {}
+    }))
+    expect(panel).toContain('Lead · 完全权限')
   })
 
   it('only sends the run id after the user confirms the grant', async () => {
@@ -219,6 +242,17 @@ describe('development squad user paths', () => {
     await approved
   })
 
+  it('offers model changes for the lead and members of a live run only on a supporting core', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['squads'], close() {}, closed: new Promise(() => {}) }
+    const panel = (state: SquadRun['state']) => renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [{ ...run, state }], onConversation: () => {} }))
+    useCore.setState({ rpc })
+    expect(panel('running')).not.toContain('更换模型')
+    useCore.setState({ rpc: { ...rpc, features: ['squads', 'squad-member-model-switch'] } })
+    expect(panel('running')).toContain('为Lead更换本任务使用的模型')
+    expect(panel('paused')).toContain('为Build更换本任务使用的模型')
+    expect(panel('review')).not.toContain('更换模型')
+    expect(panel('cancelled')).not.toContain('更换模型')
+  })
   it('routes member approvals to the task and opens the exact member conversation', () => {
     const snapshot = { tasks: { [task.id]: task }, conversations: { [conversation.id]: conversation }, squadRuns: { [run.id]: run }, unseen: {} }
     const items = actionableItems(snapshot)

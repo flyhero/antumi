@@ -24,6 +24,7 @@ const STDERR_TAIL_CHARS = 8 * 1024
 const STDERR_HEAD_CHARS = 4 * 1024
 // Ended stages kept rebuilt in memory, most recently read last.
 const HISTORY_CACHE = 20
+const MESSAGE_INDEX_CACHE = 4096
 const SILENCE_NOTICE_MS = 5 * 60_000
 // How a message sent into a turn for it alone (steerInto) is waited on. settleMs: how long a turn
 // that took one is held as maybe not the last, once it ends: Claude says nothing of a message it
@@ -185,6 +186,7 @@ function requestsChanged(before: readonly ChatModelRequest[], after: readonly Ch
 export class ChatHost {
   private readonly lives = new Map<string, Live>()
   private readonly history = new Map<string, ChatDriver>()
+  private readonly messageIds = new Map<string, Set<string>>()
   // What a stage looked like when its start failed, by the rejection that said so.
   private readonly startFailures = new WeakMap<Error, ChatStartSnapshot>()
 
@@ -265,7 +267,7 @@ export class ChatHost {
       turnMetricsQueue: Promise.resolve()
     }
     this.lives.set(sessionId, live)
-    this.history.delete(stage.stageId)
+    this.invalidateHistory(stage.stageId)
     const started = waitForStart
       ? new Promise<void>((resolve, reject) => { live.started = { resolve, reject } })
       : null
@@ -291,10 +293,18 @@ export class ChatHost {
       if (live.requestExpiry) clearTimeout(live.requestExpiry.timer)
     }
     this.lives.delete(sessionId)
-    this.history.delete(stageId)
+    this.invalidateHistory(stageId)
   }
 
-  invalidateHistory(stageId: string): void { this.history.delete(stageId) }
+  invalidateHistory(stageId: string): void {
+    this.history.delete(stageId)
+    this.messageIds.delete(stageId)
+  }
+
+  // Negative lookup only. A hit still needs the driver's delivery and rewind checks.
+  mayHaveMessage(stageId: string, ref: string): boolean {
+    return this.messageIds.get(stageId)?.has(`u:${ref}`) ?? true
+  }
 
   // Reads what the daemon holds past what the stage has seen: on open, and again after the
   // connection to the daemon dropped and output went by unseen.
@@ -531,7 +541,7 @@ export class ChatHost {
       this.record(live, { dir: 'queue', at: this.now(), ...entry, held: true })
       source.append([{ dir: 'queue', at: this.now(), ref: entry.ref, text: null }])
     }
-    this.history.delete(previous.stageId)
+    this.invalidateHistory(previous.stageId)
     this.flush(live)
   }
 
@@ -691,7 +701,7 @@ export class ChatHost {
     log.append([record])
     const driver = createDriver(stage)
     log.read().records.forEach((entry) => driver.apply(entry))
-    this.history.delete(stage.stageId)
+    this.invalidateHistory(stage.stageId)
     this.remember(stage.stageId, driver)
     const changed = driver.items.drain().items.filter((item) => item.id === record.id)
     if (changed.length) this.sink.items(stage.conversationId, changed)
@@ -768,7 +778,7 @@ export class ChatHost {
           if (changed.length) this.sink.items(live.conversationId, changed)
         } else {
           live.log.append([record])
-          this.history.delete(live.stageId)
+          this.invalidateHistory(live.stageId)
         }
       })
       .catch(() => { /* Keep driver-collected requests when local session storage is unavailable. */ })
@@ -1259,6 +1269,13 @@ export class ChatHost {
   }
 
   private remember(stageId: string, driver: ChatDriver): void {
+    if (!this.messageIds.has(stageId)) {
+      this.messageIds.set(stageId, driver.items.messageIds())
+      for (const oldest of this.messageIds.keys()) {
+        if (this.messageIds.size <= MESSAGE_INDEX_CACHE) break
+        this.messageIds.delete(oldest)
+      }
+    }
     this.history.set(stageId, driver)
     for (const oldest of this.history.keys()) {
       if (this.history.size <= HISTORY_CACHE) break

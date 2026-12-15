@@ -57,6 +57,29 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     setWorkbuddyPlugins(null)
   })
 
+  // On a provider only the models move into the stage; its sessions stay where a restart resumes them.
+  it.skipIf(process.platform === 'win32')('keeps a provider start\'s sessions out of the stage, isolated or not', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'wb-provider-'))
+    dirs.push(dir)
+    writeTestNodeCommand(dir, 'codebuddy', 'process.exit(0)')
+    vi.stubEnv('PATH', dir + path.delimiter + (process.env.PATH ?? ''))
+    vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(dir, 'own-home'))
+    const sessionsRoot = path.join(dir, 'sessions')
+    const stage = { sessionsRoot, conversationId: 'c', stageId: 's', planOnly: false }
+    const provider = {
+      providerId: 'p', headers: {}, endpoint: { wire: 'openai-chat' as const, baseUrl: 'http://127.0.0.1:1/v1', anthropic: null },
+      models: [{ id: 'm', label: null, contextWindow: null, maxOutput: null, efforts: [] }], defaultModel: 'm', smallModel: 'm', apiKey: 'sk-x'
+    }
+    const shared = await workbuddy.launch!.prepare(stage, undefined, { ...launch, provider })
+    expect(shared.env?.CODEBUDDY_CONFIG_DIR).toBeUndefined()
+    expect(shared.env?.WORKBUDDY_CONFIG_DIR).toBe(path.join(sessionsRoot, 'c', 'launch', 's', 'workbuddy-models'))
+    expect(shared.unsetEnv).toContain('CODEBUDDY_DISABLE_CUSTOM_MODELS_FILE')
+    // No account is needed for isolation on a provider: its sessions get Antumi's folder of their own.
+    const isolated = await workbuddy.launch!.prepare({ ...stage, stageId: 't' }, undefined, { ...launch, provider, isolatedHistory: true })
+    expect(isolated.env?.CODEBUDDY_CONFIG_DIR).toBe(path.join(dir, 'agent-homes', 'workbuddy', 'model-provider'))
+    expect(isolated.env?.WORKBUDDY_CONFIG_DIR).toBe(path.join(sessionsRoot, 'c', 'launch', 't', 'workbuddy-models'))
+  })
+
   it('offers its two sites as editions of an API key, and only keys: it reads no sign-in of the WorkBuddy app', () => {
     const keys = agentDescriptor('workbuddy').accountKeys
     expect(keys?.editions.map((edition) => edition.id)).toEqual(['china', 'international'])

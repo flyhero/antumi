@@ -8,7 +8,7 @@ import { browserSnapshot, setBrowserOccluded } from './desktop-bridge'
 // once the native view returns.
 type Backdrop = { tabId: string; image: string }
 
-export const useBrowserOcclusion = create<{ covering: number; backdrop: Backdrop | null }>(() => ({ covering: 0, backdrop: null }))
+export const useBrowserOcclusion = create<{ covering: number; backdrop: Backdrop | null }>()(() => ({ covering: 0, backdrop: null }))
 
 export function useBrowserBackdrop(tabId: string | null): string | null {
   return useBrowserOcclusion((state) => (tabId !== null && state.backdrop?.tabId === tabId ? state.backdrop.image : null))

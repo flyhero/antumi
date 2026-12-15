@@ -248,6 +248,31 @@ export class ConversationStore {
     }
   }
 
+  // Moves a conversation to another primary project in one transaction. Earlier stages that ran in
+  // the old folder record it, so the next start hands off there instead of resuming a session bound
+  // to that folder.
+  moveToProject(
+    id: string,
+    oldWorkspace: string,
+    workspacePath: string,
+    projectPaths: readonly string[],
+    projectGroupPath: string | null,
+    referencePaths: readonly string[],
+    head: string | null
+  ): void {
+    this.db.exec('BEGIN')
+    try {
+      this.db.prepare('UPDATE conversation_stages SET workspace_path = ? WHERE conversation_id = ? AND workspace_path IS NULL').run(oldWorkspace, id)
+      this.moveWorkspace(id, workspacePath, projectPaths, referencePaths)
+      this.setProjectGroup(id, projectGroupPath)
+      if (head) this.setProjectStart(id, workspacePath, head)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   // Folders the agent may read but never edit (Conversation.referencePaths).
   setReferencePaths(id: string, referencePaths: readonly string[]): void {
     this.db.prepare('UPDATE conversations SET reference_paths = ? WHERE id = ?').run(JSON.stringify(referencePaths), id)

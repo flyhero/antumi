@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { accountsSupported, isAgentKind, isAuthoritativeCatalog, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { accountsSupported, isAgentKind, isAuthoritativeCatalog, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, checkMoveConversationProject, conversationProject, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
@@ -1193,6 +1193,55 @@ export class ConversationService {
     return this.get(id)
   }
 
+  // Moves a standalone conversation to another primary project (conversations.moveToProject). The
+  // old primary is dropped, other additional projects stay and projectGroupPath follows the target.
+  // An idle live agent stops; the next start builds a handoff from the conversation's history in
+  // the new folder, as adding a project does.
+  async moveToProject(id: string, projectPath: string): Promise<Conversation> {
+    const candidate = () => {
+      const current = this.own(id)
+      const blocker = checkMoveConversationProject(current)
+      if (blocker) throw new Rejection(blocker)
+      if (this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id) ||
+        this.gitSending.has(id) || this.serialActions.has(id) || current.delegation?.open) {
+        throw new Rejection(this.launching.has(id) || this.retiring.has(id) ? 'conversation-running' : 'chat-busy')
+      }
+      if (this.delegationOpen?.(id)) throw new Rejection('delegation-running', '还有委派在进行，等它结束或先取消再移动')
+      if (this.store.workspacePreparation(id)) throw new Rejection('conversation-running', '会话的工作区还在准备，请稍后再试')
+      if (current.sessionId && (this.stopping.has(current.sessionId) || !this.chats.idle(id))) throw new Rejection('chat-busy', 'the agent is still working')
+      return current
+    }
+    const initial = candidate()
+    const { projects: [target], picked } = await resolveProjects([projectPath], [])
+    if (!target) throw new Rejection('missing-repo')
+    if (target === conversationProject(initial)) return initial
+    if (this.worktreesRoot && await this.worktreesRoot.rootOf(initial.workspacePath)) {
+      throw new Rejection('worktree-conversation', '工作区副本中的会话不能移到其他项目')
+    }
+    const current = candidate()
+    if (target === conversationProject(current)) return current
+    if (this.worktreesRoot && await this.worktreesRoot.rootOf(current.workspacePath)) {
+      throw new Rejection('worktree-conversation', '工作区副本中的会话不能移到其他项目')
+    }
+    this.configurationChanges.add(id)
+    try {
+      this.changed(current)
+      if (current.sessionId) await this.stop(id)
+      const latest = this.get(id)
+      const extras = latest.projectPaths.slice(1).filter((each) => each !== target)
+      const next = [target, ...extras]
+      const starts = this.store.projectStarts(id)
+      const head = starts[target] ? null : await folderHead(target)
+      const group = await projectGroupPath(target) ?? null
+      this.projects.remember(picked)
+      this.store.moveToProject(id, latest.workspacePath, target, next, group, latest.referencePaths ?? [], head)
+    } finally {
+      this.configurationChanges.delete(id)
+      this.changed(this.get(id))
+    }
+    return this.get(id)
+  }
+
   // One locked down for a chat platform's asker stays as it was made: its agent, its lock and what
   // it may read are not the user's to change from the conversation.
   private own(id: string): Conversation {
@@ -2216,7 +2265,7 @@ export class ConversationService {
       const directory = path.join(this.sessionsRoot, id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
       handoffPath = path.join(directory, `${leaderWaits ? stageId : randomUUID()}.md`)
-      const workspaceNote = movedWorkspace ? `用户已为这条会话添加项目。请在当前项目目录继续工作。旧文件仍在原工作目录：${previous.workspacePath}` : ''
+      const workspaceNote = movedWorkspace ? `这条会话的项目目录已更改，请在当前项目目录继续工作。旧文件仍在原工作目录：${previous.workspacePath}` : ''
       await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent), { mode: 0o600 })
     }
     if (launch.brief) handoffPath = launch.brief

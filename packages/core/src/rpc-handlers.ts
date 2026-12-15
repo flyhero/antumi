@@ -1136,6 +1136,7 @@ export function createRpcHandlers(
     'conversations.translate': ({ id, text, to, model }) => translations.translate(conversations.get(id).agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) }, conversations.quickProvider(id)),
     'conversations.setAdditionalProjects': ({ id, projectPaths }) => conversations.setAdditionalProjects(id, projectPaths),
     'conversations.addProject': ({ id, projectPath }) => conversations.addProject(id, projectPath),
+    'conversations.moveToProject': ({ id, projectPath }) => conversations.moveToProject(id, projectPath),
     'conversations.rename': ({ id, title }) => { notChannel(id); return conversations.rename(id, title) },
     'conversations.setPinned': ({ id, pinned }) => { notChannel(id); return conversations.setPinned(id, pinned) },
     'todos.list': ({ id }) => todosOf(id).list(id),

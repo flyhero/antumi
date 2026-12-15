@@ -13246,6 +13246,7 @@ export const MESSAGES = {
     "zh": "会话需要先有主项目，才能添加附加项目",
     "en": "The conversation needs a primary project before you can add other projects"
   },
+  "labels.worktreeConversation": {"zh": "工作区副本中运行的会话不能移到其他项目", "en": "A conversation running in a worktree copy cannot be moved to another project"},
   "labels.thisCoreDoesNotSupportChat": {
     "zh": "这个 core 不支持聊天界面",
     "en": "This core does not support chat"

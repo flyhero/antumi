@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { access, constants } from 'node:fs/promises'
+import { access, constants, realpath } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -41,6 +41,7 @@ export type ZCodeRuntime = { path: string; command: string; leadingArgs: string[
 // runs its agent under its Electron Helper, which is background-only (LSUIElement): the agent starts
 // its built-in MCP servers with its own executable, and under the main one each shows in the Dock.
 type DesktopRuntime = { executable: string; script: string; builtinProviders: string; helper?: string; infoPlist?: string }
+type AppRoot = Pick<DesktopRuntime, 'helper' | 'infoPlist'> & { resources: string }
 export function desktopRuntimes(platform: NodeJS.Platform, home = os.homedir(), env: NodeJS.ProcessEnv = process.env): DesktopRuntime[] {
   if (platform === 'darwin') {
     return ['/Applications', path.posix.join(home, 'Applications')].map((dir) => {
@@ -65,9 +66,64 @@ export function desktopRuntimes(platform: NodeJS.Platform, home = os.homedir(), 
   return []
 }
 
+// The desktop app itself sometimes ends up on PATH (a symlink to its own Electron executable, so
+// `zcode` can be typed in a terminal). It is not the CLI: run as Node (Antumi's core is, so its
+// children inherit ELECTRON_RUN_AS_NODE=1) it takes `app-server` for a script path, and run as
+// Electron it opens the app and never speaks the protocol. A PATH hit that is the app's executable
+// is therefore started the way the app starts its own agent, from the script beside it.
+async function desktopRuntimeOnPath(file: string, platform: NodeJS.Platform, home: string, env: NodeJS.ProcessEnv): Promise<ZCodeRuntime | null> {
+  const real = await realpath(file).catch(() => file)
+  const candidates = new Set([file, real])
+  const app = platform === 'darwin' ? macAppRoot([...candidates]) : platform === 'win32' ? winAppRoot([...candidates]) : null
+  if (!app) return null
+  const script = path.join(app.resources, 'glm', 'zcode.cjs')
+  const builtinProviders = path.join(app.resources, 'config', 'provider', 'zcode-builtin.json')
+  const found = await Promise.all([access(script), access(builtinProviders)].map((check) => check.then(() => true, () => false)))
+  if (!found.every(Boolean)) return null
+  const helper = app.helper
+  const command = helper && await access(helper, constants.X_OK).then(() => true, () => false) ? helper : real
+  const personal = env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE?.trim() || path.join(zcodeHome(home), 'v2', 'provider_config.json')
+  const infoPlist = app.infoPlist && await access(app.infoPlist).then(() => true, () => false) ? app.infoPlist : undefined
+  return {
+    path: script,
+    command,
+    leadingArgs: [script],
+    env: { ELECTRON_RUN_AS_NODE: '1', ZCODE_BUILTIN_PROVIDER_CONFIG_FILE: builtinProviders, ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: personal },
+    ...(infoPlist ? { infoPlist } : {})
+  }
+}
+
+function macAppRoot(paths: readonly string[]): AppRoot | null {
+  for (const each of paths) {
+    const match = /^(.*\.app)\/Contents\/MacOS\/[^/]+$/.exec(each)
+    if (!match) continue
+    const app = match[1]
+    if (!app) continue
+    return {
+      resources: path.posix.join(app, 'Contents', 'Resources'),
+      helper: path.posix.join(app, 'Contents', 'Frameworks', 'ZCode Helper.app', 'Contents', 'MacOS', 'ZCode Helper'),
+      infoPlist: path.posix.join(app, 'Contents', 'Info.plist')
+    }
+  }
+  return null
+}
+
+function winAppRoot(paths: readonly string[]): AppRoot | null {
+  for (const each of paths) {
+    const root = path.win32.dirname(each)
+    if (!/^zcode(?:\.exe)?$/i.test(path.win32.basename(each))) continue
+    return { resources: path.win32.join(root, 'resources') }
+  }
+  return null
+}
+
 export async function findZCode(pathEnv: string, platform: NodeJS.Platform, desktops = desktopRuntimes(platform), home = os.homedir(), env: NodeJS.ProcessEnv = process.env): Promise<ZCodeRuntime | null> {
   const onPath = await findOnPath('zcode', pathEnv, platform)
-  if (onPath) return { path: onPath, command: onPath, leadingArgs: [], env: {} }
+  if (onPath) {
+    const desktop = await desktopRuntimeOnPath(onPath, platform, home, env)
+    if (desktop) return desktop
+    return { path: onPath, command: onPath, leadingArgs: [], env: {} }
+  }
   const runnable = platform === 'win32' ? constants.F_OK : constants.X_OK
   for (const { executable, script, builtinProviders, helper, infoPlist } of desktops) {
     const found = await Promise.all([access(executable, runnable), access(script), access(builtinProviders)].map((check) => check.then(() => true, () => false)))

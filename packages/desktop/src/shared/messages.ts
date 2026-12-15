@@ -12275,8 +12275,8 @@ export const MESSAGES = {
     "en": "Branches and commits are kept. Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory."
   },
   "WorktreeManager.branchCleanupConfirmation": {
-    "zh": "被忽略的文件（如 node_modules、.env）会随目录删除。如勾选删除分支，只有确认已合并且不再被使用的本地任务分支会删除。",
-    "en": "Ignored files such as node_modules and .env are deleted with the directory. The option below deletes only local task branches verified as merged and no longer in use."
+    "zh": "任务之后继续修改时会重建 worktree。被 .gitignore 忽略的文件（如 node_modules、.env）会一起删除。勾选下面的选项后，确认已合并且不再被用到的任务分支也会删除，其余分支保留。",
+    "en": "Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory. With the option below, task branches confirmed as merged and no longer needed are deleted too; other branches are kept."
   },
   "WorktreeManager.deleteMergedLocalBranches": {
     "zh": "同时尝试删除已合并的本地任务分支",
@@ -12285,10 +12285,6 @@ export const MESSAGES = {
   "WorktreeManager.branchResults": {
     "zh": "分支清理结果",
     "en": "Branch cleanup results"
-  },
-  "WorktreeManager.branchNotTask": {
-    "zh": "已保留：不是可删除的任务分支",
-    "en": "Kept: not an eligible task branch"
   },
   "WorktreeManager.branchNoBase": {
     "zh": "已保留：无法确认目标基线",
@@ -12301,6 +12297,14 @@ export const MESSAGES = {
   "WorktreeManager.branchNotMerged": {
     "zh": "已保留：未确认合并，请先合并",
     "en": "Kept: merge not confirmed. Merge it first."
+  },
+  "WorktreeManager.branchTaskActive": {
+    "zh": "已保留：任务还没结束",
+    "en": "Kept: the task is not finished"
+  },
+  "WorktreeManager.branchKept": {
+    "zh": "已保留",
+    "en": "Kept"
   },
   "WorktreeManager.branchTaskDependency": {
     "zh": "已保留：有未结束的任务依赖此分支",

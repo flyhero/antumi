@@ -1,7 +1,7 @@
-import { execFile } from 'node:child_process'
 import path from 'node:path'
-import type { PullRequestLink, TaskRepo, WorktreeBranchResult } from '@antumi/protocol'
+import type { PullRequestLink, TaskRepo, WorktreeBranchKeep, WorktreeBranchResult } from '@antumi/protocol'
 import { git, gitOrNull } from './git-changes'
+import { writeGit } from './git-repository'
 
 type Proof = { ref: string; oid: string; base: string; baseRef?: string }
 type BranchCheck = Proof | WorktreeBranchResult
@@ -14,7 +14,7 @@ export async function proveWorktreeBranch(
   links: readonly PullRequestLink[]
 ): Promise<BranchCheck> {
   const ref = `refs/heads/${branch}`
-  const keep = (reason: NonNullable<WorktreeBranchResult['reason']>, base?: string): WorktreeBranchResult =>
+  const keep = (reason: WorktreeBranchKeep, base?: string): WorktreeBranchResult =>
     ({ name: branch, deleted: false, reason, base })
   if (!await gitOrNull(dir, ['check-ref-format', '--normalize', ref]).then((name) => name === ref)) return keep('branch-changed')
   const head = await gitOrNull(dir, ['symbolic-ref', '-q', 'HEAD'])
@@ -42,41 +42,28 @@ async function contains(dir: string, oid: string, base: string): Promise<boolean
   return git(dir, ['--no-replace-objects', 'merge-base', '--is-ancestor', oid, base]).then(() => true, () => false)
 }
 
+// Everything is asked again just before the ref goes: the base may have moved back, another
+// worktree may have checked the branch out, and the ref itself is deleted only at the checked OID.
 export async function deleteProvenWorktreeBranch(
   repo: string,
   branch: string,
   proof: Proof,
-  retain: () => 'archived' | 'task-dependency' | 'branch-changed' | null
+  retain: () => WorktreeBranchKeep | null
 ): Promise<WorktreeBranchResult> {
-  const keep = (reason: NonNullable<WorktreeBranchResult['reason']>): WorktreeBranchResult =>
+  const keep = (reason: WorktreeBranchKeep): WorktreeBranchResult =>
     ({ name: branch, deleted: false, reason, base: proof.base })
   const first = retain()
   if (first) return keep(first)
-  const baseOid = proof.baseRef ? await gitOrNull(repo, ['show-ref', '--verify', '--hash', proof.baseRef]) : null
-  if (proof.baseRef && (!baseOid || !await contains(repo, proof.oid, baseOid))) return keep('not-merged')
+  if (proof.baseRef && !await contains(repo, proof.oid, proof.baseRef)) return keep('not-merged')
   const checkedOut = await gitOrNull(repo, ['worktree', 'list', '--porcelain', '-z'])
   if (!checkedOut) return keep('branch-check-failed')
-  const fields = checkedOut.split('\0')
-  const branchField = `branch ${proof.ref}`
+  const branchField = `branch ${proof.ref}`.toLowerCase()
   // A checkout on a case-insensitive filesystem is grounds to keep the ref even if casing differs.
-  if (fields.some((field) => field.toLowerCase() === branchField.toLowerCase())) return keep('checked-out')
+  if (checkedOut.split('\0').some((field) => field.toLowerCase() === branchField)) return keep('checked-out')
   const latest = retain()
   if (latest) return keep(latest)
-  // If ancestry proved the merge, pin the base in the same ref transaction as deletion.
-  const deleted = proof.baseRef && baseOid
-    ? await deleteWithBase(repo, proof.ref, proof.oid, proof.baseRef, baseOid)
-    : await git(repo, ['update-ref', '--no-deref', '-d', proof.ref, proof.oid]).then(() => true, () => false)
-  if (!deleted) return keep('branch-changed')
-  return { name: branch, deleted: true, reason: null, base: proof.base }
-}
-
-function deleteWithBase(repo: string, ref: string, oid: string, base: string, baseOid: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const child = execFile('git', ['-C', repo, 'update-ref', '--stdin', '-z'], { windowsHide: true },
-      (error) => resolve(error === null))
-    child.stdin?.on('error', () => resolve(false))
-    child.stdin?.end(`verify ${base}\0${baseOid}\0option no-deref\0delete ${ref}\0${oid}\0`)
-  })
+  const deleted = await writeGit(repo, ['update-ref', '--no-deref', '-d', proof.ref, proof.oid]).then(() => true, () => false)
+  return deleted ? { name: branch, deleted: true, reason: null, base: proof.base } : keep('branch-changed')
 }
 
 export function sameWorktreePath(a: string, b: string): boolean {

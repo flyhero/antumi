@@ -274,6 +274,7 @@ export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'ch
 // new-api-quota-refresh: refresh a monitored custom provider's New API quota on demand (modelProviders.refreshQuota).
 // worktree-root: new worktrees go under the folder ChatSettings.worktreeRoot picks, checked when set;
 //   worktrees laid out before stay where they are and are still listed and cleaned.
+// worktree-branch-clean: worktrees.clean takes deleteBranch, and each result may carry the branch's outcome.
 // mobile-push-failure-v2: mobile.setPush accepts the phone receiver's failure payload version.
 // mobile-push-harmony: mobile.setPush also takes a HarmonyOS phone's Push Kit token, which core
 // has a Huawei service account to push to; absent while it has none (docs/MOBILE.md, 鸿蒙推送).
@@ -1297,7 +1298,8 @@ export const rpcMethods = {
   // Every worktree Antumi laid out, with what git says of each; sizes come as they are counted.
   // With conversationIds, only those conversations'; older cores ignore it and list every one.
   'worktrees.list': { params: z.object({ conversationIds: z.array(z.string().min(1)).max(500).optional() }), result: z.array(ManagedWorktree) },
-  // Removes each worktree checkCleanWorktree allows, as it stands now; branches stay.
+  // Removes each worktree checkCleanWorktree allows, as it stands now. Branches stay unless
+  // deleteBranch (worktree-branch-clean) asks for a finished task's to go once proven merged.
   'worktrees.clean': { params: z.object({ paths: z.array(z.string().min(1)).min(1).max(500), deleteBranch: z.boolean().optional() }), result: z.array(WorktreeCleanResult) },
   'projects.forget': { params: z.object({ path: z.string().min(1) }), result: Ok },
   // The project's own icon (a favicon, an app icon) as a data URL, or null when it keeps none

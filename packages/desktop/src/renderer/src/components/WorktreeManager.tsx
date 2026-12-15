@@ -46,15 +46,17 @@ export async function cleanWithConfirm(paths: readonly string[], subject: string
 
 function branchOutcome(branch: WorktreeBranchResult): string {
   switch (branch.reason) {
-    case 'not-task-branch': return t('WorktreeManager.branchNotTask')
+    case null: return t('WorktreeManager.branchDeleted')
     case 'no-base': return t('WorktreeManager.branchNoBase')
     case 'not-merged': return branch.base ? t('WorktreeManager.branchNotMergedInto', { base: branch.base }) : t('WorktreeManager.branchNotMerged')
+    case 'task-active': return t('WorktreeManager.branchTaskActive')
     case 'task-dependency': return t('WorktreeManager.branchTaskDependency')
     case 'archived': return t('WorktreeManager.branchArchived')
     case 'checked-out': return t('WorktreeManager.branchCheckedOut')
     case 'branch-changed': return t('WorktreeManager.branchChanged')
     case 'branch-check-failed': return t('WorktreeManager.branchCheckFailed')
-    case null: return t('WorktreeManager.branchDeleted')
+    // A reason from a newer core.
+    default: return t('WorktreeManager.branchKept')
   }
 }
 
@@ -197,9 +199,17 @@ export function WorktreeManager() {
         </button>
       </header>
       {branchResults && (
-        <ul className="muted" aria-label={t('WorktreeManager.branchResults')} aria-live="polite">
-          {[...branchResults].map(([dir, branch]) => <li key={dir} title={dir}><code>{branch.name}</code> · {branchOutcome(branch)}</li>)}
-        </ul>
+        <section className="worktree-group" aria-live="polite" aria-label={t('WorktreeManager.branchResults')}>
+          <h3 className="worktree-group-title">{t('WorktreeManager.branchResults')}</h3>
+          <ul className="worktree-list">
+            {[...branchResults].map(([dir, branch]) => (
+              <li key={dir} className="worktree-branch-result" title={dir}>
+                <span className="worktree-branch-result-name">{branch.name}</span>
+                <span className="worktree-state" data-done={branch.deleted ? '' : undefined}>{branchOutcome(branch)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {list === null ? (
         <p className="worktrees-empty muted">{t('DashboardPanel.loading')}</p>

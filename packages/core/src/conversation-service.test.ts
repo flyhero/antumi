@@ -2682,6 +2682,19 @@ describe('ConversationService', () => {
     expect(events).toHaveLength(3)
   })
 
+  it('reads the cleaned worktrees of archived conversations only', async () => {
+    const app = path.join(root, 'app')
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    service = serve()
+    const archived = await service.create('claude', [app], undefined, { deferStart: true })
+    const open = await service.create('claude', [app], undefined, { deferStart: true })
+    const entry = (branch: string) => ({ dir: path.join(root, branch), repo: app, branch, head: 'h' })
+    store.addCleanedWorktree(archived.id, entry('kept'))
+    store.addCleanedWorktree(open.id, entry('open'))
+    store.setArchived(archived.id, true)
+    expect(store.archivedCleanedWorktrees()).toEqual([entry('kept')])
+  })
+
   it('creates isolated worktrees while the source agent works, but still guards branch switches and concurrent Git operations', async () => {
     const app = path.join(root, 'app')
     execFileSync('git', ['init', '-q', '-b', 'main', app])

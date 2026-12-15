@@ -1,13 +1,14 @@
 import type { BigIntStats, Dirent } from 'node:fs'
 import { lstat, readdir, realpath, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { checkCleanWorktree, shortTaskId, type Conversation, type ManagedWorktree, type PullRequestLink, type Task, type WorktreeCleanResult } from '@antumi/protocol'
+import { checkCleanWorktree, shortTaskId, type Conversation, type ManagedWorktree, type PullRequestLink, type Task, type WorktreeBranchKeep, type WorktreeCleanResult } from '@antumi/protocol'
 import { gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 import { originDefault } from './task-start'
 import { worktreeOwner } from './worktree-owner'
 import { keptLeftovers } from './worktree-leftovers'
 import { removeGitWorktree } from './git-workspaces'
+import { gitTopLevel } from './workspace'
 import { deleteProvenWorktreeBranch, proveWorktreeBranch, sameWorktreePath } from './worktree-branch-clean'
 import type { CleanedWorktree } from './conversation-store'
 import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
@@ -43,6 +44,7 @@ export type WorktreeConversations = {
   all?(): Pick<Conversation, 'projectPaths' | 'archivedAt'>[]
   // An archived conversation's worktree is gone; taking a conversation that worked there out lays it out again.
   worktreeCleaned?(worktree: CleanedWorktree): void
+  // Whether an archived conversation would lay a worktree out again on this branch of `repo`.
   archivedWorktrees?(repo: string, branch: string): boolean
 }
 
@@ -273,17 +275,17 @@ export class WorktreeService {
     const kept = worktree.conversationArchived && worktree.conversationId && !worktree.agentCall && worktree.repo
       ? await this.cleanedRecord(worktree, worktree.repo) : null
     const { branch, repo } = worktree
-    const project = branch && repo && task && !worktree.planning && !worktree.agentCall
+    // Only a finished task's own branch, in the repo the task works in, is ever a candidate.
+    const project = deleteBranch && branch && repo && task && !worktree.planning && !worktree.agentCall
       ? task.repos.find((p) => !p.reference && p.branch === branch && p.worktreePath && sameWorktreePath(p.worktreePath, worktree.path)) : undefined
-    const realWorktree = deleteBranch ? await realpath(worktree.path).catch(() => worktree.path) : worktree.path
-    const retain = (): 'archived' | 'task-dependency' | 'branch-changed' | null => {
-      const all = this.conversations.all?.() ?? this.conversations.list()
-      if (branch && repo && (this.conversations.archivedWorktrees?.(repo, branch) ||
-        all.some((c) => c.archivedAt != null && c.projectPaths.some((dir) => sameWorktreePath(dir, realWorktree))))) return 'archived'
-      if (!task || !project) return null
+    const realWorktree = project ? await realpath(worktree.path).catch(() => worktree.path) : worktree.path
+    const retain = (): WorktreeBranchKeep | null => {
+      if (!task || !project || !branch || !repo) return null
+      if (this.conversations.archivedWorktrees?.(repo, branch) ||
+        (this.conversations.all?.() ?? this.conversations.list()).some((c) => c.archivedAt != null && c.projectPaths.some((dir) => sameWorktreePath(dir, realWorktree)))) return 'archived'
       const latest = this.tasks.list()
       const owner = latest.find((entry) => entry.id === task.id)
-      if (owner?.status !== 'done' && owner?.status !== 'abandoned') return 'branch-changed'
+      if (owner?.status !== 'done' && owner?.status !== 'abandoned') return 'task-active'
       return latest.some((entry) => entry.id !== task.id && entry.status !== 'done' && entry.status !== 'abandoned' &&
         entry.repos.some((member) => !member.reference && sameWorktreePath(member.path, project.path) &&
           (member.startRef === `refs/heads/${branch}` || (member.startRef == null && entry.dependsOn.includes(task.id)))))
@@ -292,9 +294,12 @@ export class WorktreeService {
     let proof: Awaited<ReturnType<typeof proveWorktreeBranch>> | undefined
     try {
       if (task) await this.tasks.releaseAgent(task.id)
-      if (deleteBranch && branch) {
+      if (task && project && branch && repo) {
+        // A project may be a folder inside the repo, so its top level is what the worktree's repo is.
+        const top = await gitTopLevel(project.path)
         const retained = retain()
-        proof = !task || !project || !repo || !sameWorktreePath(repo, await realpath(project.path).catch(() => project.path)) ? { name: branch, deleted: false, reason: 'not-task-branch' }
+        proof = !top || !sameWorktreePath(await realpath(repo).catch(() => repo), await realpath(top).catch(() => top))
+          ? { name: branch, deleted: false, reason: 'branch-check-failed' }
           : retained ? { name: branch, deleted: false, reason: retained }
           : await proveWorktreeBranch(worktree.path, branch, project.start, project.startRef,
             this.pullRequests(task.id).filter((link) => sameWorktreePath(link.repoPath, project.path)))
@@ -317,7 +322,7 @@ export class WorktreeService {
     const result: WorktreeCleanResult = { path: worktree.path, removed: true, reason: null }
     if (proof && branch && repo) {
       result.branch = 'deleted' in proof ? proof : await deleteProvenWorktreeBranch(repo, branch, proof, retain)
-        .catch(() => ({ name: branch, deleted: false, reason: 'branch-check-failed' as const }))
+        .catch(() => ({ name: branch, deleted: false, reason: 'branch-check-failed' }))
     }
     return result
   }

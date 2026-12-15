@@ -214,6 +214,18 @@ describe('WorktreeService', () => {
     }
   })
 
+  it('deletes the branch of a task on a folder inside the repo, and reports nothing for a branch no task owns', async () => {
+    const { at, member } = completed('aa')
+    member.path = path.join(app, 'sub')
+    mkdirSync(member.path)
+    const orphan = worktree('bb')
+    const [inside, other] = await service().clean([at, orphan], true)
+    expect(inside).toMatchObject({ removed: true, branch: { deleted: true, base: 'origin/main' } })
+    expect(other).toEqual({ path: orphan, removed: true, reason: null })
+    expect(hasBranch('aa')).toBe(false)
+    expect(hasBranch('bb')).toBe(true)
+  })
+
   it('keeps a completed branch when a pending task will start from it', async () => {
     const { at, done } = completed('aa')
     const next = task('bb', 'pending', null)

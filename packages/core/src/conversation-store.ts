@@ -291,6 +291,13 @@ export class ConversationStore {
     return parsedJson(row?.value, z.array(CleanedWorktree).catch([])) ?? []
   }
 
+  // What archived conversations would lay out again when taken out, in one read however many there are.
+  archivedCleanedWorktrees(): CleanedWorktree[] {
+    return this.db.prepare(`SELECT cleaned_worktrees AS value FROM conversations
+      WHERE archived_at IS NOT NULL AND cleaned_worktrees != '[]'`).all()
+      .flatMap((row) => parsedJson(row.value, z.array(CleanedWorktree).catch([])) ?? [])
+  }
+
   // One cleaned again replaces what was recorded for its folder.
   addCleanedWorktree(id: string, worktree: CleanedWorktree): void {
     this.setCleanedWorktrees(id, [...this.cleanedWorktrees(id).filter((each) => each.dir !== worktree.dir), worktree])

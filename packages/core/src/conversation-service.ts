@@ -3489,9 +3489,9 @@ export class ConversationService {
       if (sessionId) this.readied.delete(sessionId)
       if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt, literal)
       else {
-        // A delegation can take the idle turn after the client chose to send immediately.
-        const turn = how.byUser && !how.steer ? this.chats.activeTurnRef(id) : null
-        const queue = how.queue || turn?.startsWith('agent-result:') || turn?.startsWith('agent-question:')
+        // The client sends unqueued only when it saw the agent idle; a turn begun since (a
+        // delegation's result, an automation) would make the agent refuse it, so it waits instead.
+        const queue = how.queue || (how.byUser && !how.steer)
         await this.chats.send(id, message, images, queue, how.steer, ref, placed, how.deliveryAttempt, literal)
       }
       if (note) this.store.setSwitchedBranches(id, {})

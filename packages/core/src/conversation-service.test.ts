@@ -1166,7 +1166,7 @@ describe('ConversationService', () => {
     expect(() => service.sentRef(id, 'pending-1', 0, false, true)).toThrowError(expect.objectContaining({ reason: 'delivery-uncertain' }))
   })
 
-  it.each(['agent-result', 'agent-question'])('queues a user send once when %s wins the idle turn', async (kind) => {
+  it.each(['agent-result', 'agent-question', 'source-comments'])('queues a user send once when %s wins the idle turn', async (kind) => {
     await withLimits(async (limits) => {
       const chat = await service.create('claude', [])
       const rpc = chatRpc(limits)

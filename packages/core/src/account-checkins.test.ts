@@ -1,0 +1,216 @@
+import { describe, expect, it } from 'vitest'
+import { UsageFetchError } from './usage-source'
+import { AccountCheckins, checkinDue, type CheckinAccount } from './account-checkins'
+import type { CheckinClaim, CheckinReading, CreditsAuth } from './agents/agent-adapter'
+
+const auth = (id: string): CreditsAuth => ({ origin: 'https://www.workbuddy.cn', token: `t-${id}`, userId: `u-${id}` })
+const DAY = 24 * 60 * 60_000
+const at = (day: number, hour = 9) => Date.UTC(2026, 11, day, hour, 0, 0)
+
+function harness(accounts: CheckinAccount[], statuses: Record<string, CheckinReading | null | Error> = {}, claims: Record<string, CheckinClaim | Error> = {}, retryAfter?: (error: unknown) => number | undefined) {
+  const log: string[] = []
+  const notes: Array<[string, string]> = []
+  const changed: string[] = []
+  let now = at(2)
+  const checkins = new AccountCheckins({
+    accounts: () => accounts,
+    status: async (a) => { log.push(`status ${a.token}`); const r = statuses[a.token] ?? { active: true, checkedIn: false, streakDays: 1 }; if (r instanceof Error) throw r; return r },
+    claim: async (a) => { log.push(`claim ${a.token}`); const r = claims[a.token] ?? { claimed: true as const, credit: 10, streakDays: 2 }; if (r instanceof Error) throw r; return r },
+    note: (id, text, balance) => { notes.push([id, text]); if (balance) changed.push(id) },
+    now: () => now,
+    // Local midnight is the service's day for a China account: its day, as Asia/Shanghai counts it.
+    timezone: 'Asia/Shanghai',
+    expired: '令牌已过期，没有签到：请在设置 → 账号里重新填写',
+    retryAfter
+  })
+  return { checkins, log, notes, changed, setNow: (value: number) => { now = value } }
+}
+const holding = (id: string, given: CreditsAuth | null, claims = true): CheckinAccount => ({ id, claims, auth: async () => given })
+const on = (id: string): CheckinAccount => holding(id, auth(id))
+
+describe('the daily check-in, claimed for accounts the user turned it on for', () => {
+  it('reuses a settled day across token renewal and checks another user in the same slot', async () => {
+    let signedIn = auth('a')
+    const accounts: CheckinAccount[] = [{ id: 'default', claims: true, auth: async () => signedIn }]
+    const h = harness(accounts, { 't-a': { active: true, checkedIn: true, streakDays: null } })
+    await h.checkins.run()
+    signedIn = { ...signedIn, token: 'renewed' }
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a'])
+    signedIn = auth('b')
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'status t-b', 'claim t-b'])
+  })
+
+  it('claims an account’s day once, and does not ask again that day', async () => {
+    const h = harness([on('a')])
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+    expect(h.notes).toEqual([['a', '已签到，得 10 积分，连续 2 天']])
+    expect(h.changed).toEqual(['a'])
+    h.log.length = 0
+    await h.checkins.run()
+    await h.checkins.run()
+    expect(h.log).toEqual([])
+    // The next day it claims again.
+    h.setNow(at(2) + DAY)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+  })
+
+  it('claims nothing this round when, while the status was read, the choice went off or another user signed in', async () => {
+    const statuses: Record<string, CheckinReading> = {}
+    for (const [after, why] of [[null, 'turned off'], [{ ...auth('a'), token: 't-b', userId: 'u-b' }, 'another user']] as const) {
+      let asked = 0
+      // The first ask is before the status; the second, just before the claim, sees what changed meanwhile.
+      const changing: CheckinAccount = { id: 'a', claims: true, auth: async () => (asked++ === 0 ? auth('a') : after) }
+      const h = harness([changing], statuses)
+      await h.checkins.run()
+      expect(h.log, why).toEqual(['status t-a'])
+      expect(h.notes, why).toEqual([])
+    }
+    // The same sign-in, still on: claimed.
+    const h = harness([on('a')], statuses)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+  })
+
+  it('hands what it read and claimed to the account page', async () => {
+    const seen: string[] = []
+    const checkins = new AccountCheckins({
+      accounts: () => [on('a')],
+      status: async () => ({ active: true, checkedIn: false, streakDays: 1 }),
+      claim: async () => ({ claimed: true, credit: 10, streakDays: 2 }),
+      note: () => {},
+      seen: (id, given, what) => seen.push(`${id} ${given.token} ${'claim' in what ? 'claim' : 'reading'}`),
+      now: () => at(2),
+      timezone: 'Asia/Shanghai',
+      expired: ''
+    })
+    await checkins.run()
+    expect(seen).toEqual(['a t-a reading', 'a t-a claim'])
+  })
+
+  it('touches no account the user did not turn it on for, or that holds nothing to claim with, and asks only those due for what they hold', async () => {
+    let asked = 0
+    const off: CheckinAccount = { id: 'off', claims: false, auth: async () => { asked++; return auth('off') } }
+    const h = harness([off, holding('none', null), on('yes')])
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-yes', 'claim t-yes'])
+    expect(asked).toBe(0)
+  })
+
+  it('claims only when the status says it is due: not when the day is already done or the activity is not running', async () => {
+    const h = harness([on('done'), on('idle')], { 't-done': { active: true, checkedIn: true, streakDays: 5 }, 't-idle': { active: false, checkedIn: false, streakDays: 0 } })
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-done', 'status t-idle'])
+    // A day already done is the day done: not asked again.
+    h.log.length = 0
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-idle'])
+  })
+
+  it('does not claim a day this computer cannot claim, says why once, and asks again the next day', async () => {
+    const h = harness([on('a')], { 't-a': { active: true, checkedIn: false, streakDays: null, blocked: 'device-missing' } })
+    expect(checkinDue({ active: true, checkedIn: false, streakDays: null, blocked: 'device-missing' })).toBe(false)
+    await h.checkins.run()
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a'])
+    expect(h.notes).toEqual([['a', '这台电脑没有服务认可的设备号，没有签到']])
+    expect(h.changed).toEqual([])
+    h.setNow(at(2) + DAY)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'status t-a'])
+  })
+
+  it('takes a claim the service turns away for this computer as the day settled, without reading the balance again', async () => {
+    const h = harness([on('a')], {}, { 't-a': { claimed: false, reason: 'device-used' } })
+    await h.checkins.run()
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+    expect(h.notes).toEqual([['a', '服务说这台电脑今天已经签过到了，这个账号今天没有签到']])
+    expect(h.changed).toEqual([])
+  })
+
+  it('says a sign-in that was refused, once, and does not hammer the service with it', async () => {
+    const h = harness([on('a')], { 't-a': new UsageFetchError('auth-expired', 'x') })
+    await h.checkins.run()
+    await h.checkins.run()
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a'])
+    expect(h.notes).toEqual([['a', '令牌已过期，没有签到：请在设置 → 账号里重新填写']])
+    // The same account given a token that is refused too says so again, once: it is a new token, a new thing to tell.
+    let given = auth('a')
+    const twice = harness([{ id: 'a', claims: true, auth: async () => given }], { 't-a': new UsageFetchError('auth-expired', 'x'), 't-a2': new UsageFetchError('auth-expired', 'x') })
+    await twice.checkins.run()
+    await twice.checkins.run()
+    given = auth('a2')
+    await twice.checkins.run()
+    await twice.checkins.run()
+    expect(twice.notes).toHaveLength(2)
+    expect(twice.log).toEqual(['status t-a', 'status t-a2'])
+    // A token given again is another token: it is tried.
+    const again = harness([on('a2')])
+    await again.checkins.run()
+    expect(again.log).toEqual(['status t-a2', 'claim t-a2'])
+  })
+
+  it('counts the day in the service’s zone, not the machine’s: 23:00 and 00:30 in Shanghai are two days, 90 minutes apart', async () => {
+    // 15:00 UTC on the 2nd is 23:00 on the 2nd in Shanghai; 16:00 UTC is 00:00 on the 3rd there, though still the 2nd in UTC.
+    const late = Date.UTC(2026, 11, 2, 15, 0, 0)
+    const h = harness([on('a')])
+    h.setNow(late)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+    // 23:30 there: the same day, so nothing is asked.
+    h.log.length = 0
+    h.setNow(late + 30 * 60_000)
+    await h.checkins.run()
+    expect(h.log).toEqual([])
+    // 00:30 there, the 3rd: a new day, though the machine on UTC still reads the 2nd.
+    h.setNow(late + 90 * 60_000)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+  })
+
+  it('tries again later after a failure that is not the sign-in’s, but not within the same few minutes', async () => {
+    const h = harness([on('a')], { 't-a': new UsageFetchError('request-failed', 'down') })
+    await h.checkins.run()
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a'])
+    h.setNow(at(2) + 11 * 60_000)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'status t-a'])
+  })
+
+  it('waits as long as the service asks after a failure it names, before claiming again', async () => {
+    const busy = new UsageFetchError('request-failed', 'busy', { serviceCode: 9074 })
+    const h = harness([on('a')], {}, { 't-a': busy }, (error) => error === busy ? 60 * 60_000 : undefined)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+    h.log.length = 0
+    h.setNow(at(2) + 30 * 60_000)
+    await h.checkins.run()
+    expect(h.log).toEqual([])
+    h.setNow(at(2) + 61 * 60_000)
+    await h.checkins.run()
+    expect(h.log).toEqual(['status t-a', 'claim t-a'])
+  })
+
+  it('takes a claim the service says is already done or not open as the day settled, not as a failure', async () => {
+    const h = harness([on('a')], {}, { 't-a': { claimed: false, reason: 'already-claimed' } })
+    await h.checkins.run()
+    h.log.length = 0
+    await h.checkins.run()
+    expect(h.log).toEqual([])
+    expect(h.notes).toEqual([['a', '今天已经签到过了']])
+  })
+
+  it('asks the service again after a restart, which says the day is done, so a day is never claimed twice', async () => {
+    const first = harness([on('a')])
+    await first.checkins.run()
+    const second = harness([on('a')], { 't-a': { active: true, checkedIn: true, streakDays: 2 } })
+    await second.checkins.run()
+    expect(second.log).toEqual(['status t-a'])
+  })
+})

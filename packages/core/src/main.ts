@@ -71,7 +71,7 @@ import { TodoStore } from './todo-store'
 import { DiscussionService } from './discussion-service'
 import { DiscussionPresetService } from './discussion-preset-service'
 import { DiscussionPresetStore } from './discussion-preset-store'
-import { startRpcServer, type RpcServer } from './rpc-server'
+import { readsAgent, readsTask, startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
@@ -119,6 +119,7 @@ import { ModelProviderStore } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
+import { startSignInCheckins } from './account-checkins'
 import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
 import { timestampConsole } from './log-timestamps'
@@ -266,7 +267,9 @@ const conversations = new ConversationService(
       const { conversation } = event
       const task = conversation.taskId ? store.get(conversation.taskId) : null
       const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
-      server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      for (const connection of server?.connections ?? []) {
+        if (readsAgent(connection, conversation.agent)) connection.notify('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      }
       mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
@@ -310,7 +313,10 @@ const conversations = new ConversationService(
       const forChannel = Boolean(conversationsStore.get(event.conversationId)?.channel)
       if (forChannel) channels?.conversationItems(event.conversationId, event.items)
       else if (!sourceInvestigations?.managed(event.conversationId)) { if (!sourceRunHalted(event.conversationId)) limits.observe(event.conversationId, event.items) }
-      else if (event.items.some((item) => item.kind === 'usageLimit')) sourceInvestigations.waiting(event.conversationId, 'quota-exhausted')
+      else {
+        const limit = event.items.find((item) => item.kind === 'usageLimit')
+        if (limit) sourceInvestigations.waiting(event.conversationId, limit.rateLimited ? 'rate-limited' : 'quota-exhausted')
+      }
       schedules.observe(event.conversationId, event.items)
       turns.observe(event.conversationId, event.items)
       smallModels.observe(event.items)
@@ -389,7 +395,9 @@ const service = new TaskService(
   worktreeRoots,
   (event) => {
     if (event.type === 'changed') {
-      server?.broadcast('tasks.changed', { task: event.task })
+      for (const connection of server?.connections ?? []) {
+        if (readsTask(connection, event.task)) connection.notify('tasks.changed', { task: event.task })
+      }
       if (event.reviewNotice) {
         for (const connection of server?.connections ?? []) {
           if (connection.mobile) connection.notify('tasks.reviewReady', event.reviewNotice)
@@ -408,6 +416,7 @@ const service = new TaskService(
       server?.broadcast('tasks.deleted', { id: event.id })
       squadCalls?.tick()
       taskCalls?.tick()
+      pullRequests.current?.taskDeleted(event.id)
       schedules.taskDeleted(event.id)
       sources.tasksChanged()
     }
@@ -619,7 +628,7 @@ const danmakuCorpus = new DanmakuCorpusStore(path.join(paths.home, 'danmaku'))
 
 const usageSources: Partial<Record<AgentKind, UsageSource>> = {}
 const resetCreditUses: Partial<Record<AgentKind, ResetCreditUse>> = {}
-const signedIn: Partial<Record<AgentKind, () => Promise<boolean | null>>> = {}
+const signedIn: Partial<Record<AgentKind, (defaultSignedIn?: boolean | null) => Promise<boolean | null>>> = {}
 const authentication: Partial<Record<AgentKind, () => Promise<AgentAuthentication>>> = {}
 for (const kind of AGENT_KINDS) {
   const adapter = adapterOf(kind)
@@ -630,12 +639,12 @@ for (const kind of AGENT_KINDS) {
   if (adapter.useResetCredit) resetCreditUses[kind] = adapter.useResetCredit
   const check = adapter.signedIn
   // The account its next process starts on.
-  if (check) signedIn[kind] = () => accounts.activeSignedIn(kind)
+  if (check) signedIn[kind] = (defaultSignedIn) => accounts.activeSignedIn(kind, defaultSignedIn)
   const identify = adapter.authentication
   if (identify) authentication[kind] = () => identify(accounts.home(kind, accounts.activeOf(kind)))
 }
 
-// What WorkBuddy runs beside its chats (workbuddy-services.ts): its plugin store, its balance per account, its browser sign-in.
+// What WorkBuddy runs beside its chats (workbuddy-services.ts): its plugin store, its balance per account, its check-in.
 const workbuddy = workbuddyServices({ pluginStore: paths.workbuddyPlugins, accounts: () => accounts, balanceChanged: (id) => void usage.readAccount(workbuddy.agent, id) })
 usageSources[workbuddy.agent] = workbuddy.usage
 
@@ -709,7 +718,9 @@ const schedules = new ScheduleService(paths.database, {
   }
 })
 const automation = new UsageAutomation(paths.database, {
-  accounts: () => accounts.list(), usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
+  accounts: () => accounts.list(),
+  waitForAccounts: (agent) => accounts.whenInitialCheckSettled(agent),
+  usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
   switchAccount: (agent, account) => accounts.switchFrom(agent, account, usage.list(), Date.now()),
   consume: (agent, account, request, credit) => usage.useResetCredit(agent, request, credit, account),
   warmup: async (agent, account) => {
@@ -768,7 +779,9 @@ const squads = new SquadService(new SquadStore(paths.database), service, convers
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
   profile: (profile) => {
-    server?.broadcast('agentProfiles.changed', { profile })
+    for (const connection of server?.connections ?? []) {
+      if (readsAgent(connection, profile.agent)) connection.notify('agentProfiles.changed', { profile })
+    }
     // An archived agent's routines would only fail at their next occurrence.
     if (profile.archivedAt !== null) routines.pauseFor(profile.id)
     service.profileChanged(profile)
@@ -872,12 +885,17 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
     void environment.check(true).catch(() => {})
   },
   usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
+  quotaRestored: (agent) => schedules.quotaRestored(agent),
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
+  checkinChanged: (agent, id, status) => server?.broadcast('accounts.checkinChanged', { agent, id, status }),
   credentials,
   accountSessions: (agent, id) => conversationsStore.accountSessions(agent, id),
-  // WorkBuddy's browser sign-in, which goes out as the app's own client (docs/WORKBUDDY.md).
-  browserSignIn: workbuddy.browserSignIn
+  // The browser sign-in of each agent that has one, as its adapter does it (docs/WORKBUDDY.md, docs/CODEBUDDY.md).
+  browserSignIn: Object.fromEntries(AGENT_KINDS.flatMap((agent) => {
+    const flow = adapterOf(agent).accounts?.browserSignIn
+    return flow ? [[agent, flow]] : []
+  }))
 })
 channels = new ChannelService(channelStore, {
   conversations,
@@ -935,8 +953,10 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setTitleNaming(settings.titleNaming ?? 'off')
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
+  conversations.setClaudeAutoCompactWindow(settings.claudeAutoCompactWindow ?? null)
   conversations.setIsolatedHistory(settings.isolatedHistoryByAgent ?? {})
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
+  conversations.setAgentDefaultModels(settings.agentDefaultModels ?? {})
   codingRules?.setEnabled(settings.codingRulesEnabled ?? false)
   conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
@@ -979,6 +999,9 @@ setActiveAgentProxy(agentProxy)
 chooseBackends(initialChatSettings)
 await accounts.load()
 workbuddy.start()
+// Browser sign-ins are kept alive in the background, so one nobody uses for a while does not run out its refresh token.
+setInterval(() => void accounts.renewSignIns().catch((error: unknown) => console.error('[antumi-core] sign-in renewal failed', error)), 30 * 60_000).unref()
+startSignInCheckins({ accounts: () => accounts, balanceChanged: (agent, id) => void usage.readAccount(agent, id) })
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
@@ -1098,8 +1121,10 @@ conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
+conversations.setClaudeAutoCompactWindow(initialChatSettings.claudeAutoCompactWindow ?? null)
 conversations.setIsolatedHistory(initialChatSettings.isolatedHistoryByAgent)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
+conversations.setAgentDefaultModels(initialChatSettings.agentDefaultModels)
 codingRules.setEnabled(initialChatSettings.codingRulesEnabled)
 conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
@@ -1247,6 +1272,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   },
   getConversation: (id) => { try { return conversations.get(id) } catch { return null } },
   idle: (id) => conversations.agentIdle(id),
+  pendingDelivery: (id) => delivery.hasPending(id),
   receipt: (id, ref) => {
     const state = conversations.sourceDeliveryReceipt(id, ref, sourceInvestigations?.pending(id)?.submitted ? 'submitted' : 'uncertain')?.state
     return state === 'submitted' || state === 'uncertain' ? state : null
@@ -1507,6 +1533,10 @@ server = await startRpcServer({
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
+void accounts.startInitialCheck().then(() => {
+  accounts.observeUsage(usage.list(), Date.now())
+  void automation.tick()
+}).catch((error: unknown) => console.error('[antumi-core] initial account verification failed', error))
 mobile.seed(conversations.list(true, true, true))
 await mobile.start(coreUrl({ port: server.port, token }))
 channels.start()
@@ -1561,6 +1591,7 @@ async function shutdown(): Promise<void> {
   }
   shuttingDown = true
   announcements.stop()
+  automation.stop()
   await schedules.stop()
   await automation.close()
   modelProviders.stopQuotaMonitoring()

@@ -1,4 +1,5 @@
 import { agentMode, delegatesUnattended } from './agent-permissions'
+import { agentDescriptor } from './agents'
 import type { AgentCall, AgentCallModeSource, AgentProfile, DelegationMode } from './agent-profile'
 import { isLocked } from './channel'
 import { hasReadOnlyFence, type Conversation } from './conversation'
@@ -8,13 +9,14 @@ import { hasReadOnlyFence, type Conversation } from './conversation'
 // profile: the saved agent the conversation runs as, as it is now, since the user may have taken
 // that back; left out, the one frozen on the conversation when it started.
 export function canDelegate(conversation: Conversation, squadTask = false, profile: Pick<AgentProfile, 'permissions'> | null = conversation.profile ?? null): boolean {
-  return !(conversation.autoInvestigationId && conversation.workspaceReadOnly) && !isLocked(conversation) && !conversation.parentConversationId && !conversation.discussionId
+  return agentDescriptor(conversation.agent).capabilities.antumiMcp !== false
+    && !(conversation.autoInvestigationId && conversation.workspaceReadOnly) && !isLocked(conversation) && !conversation.parentConversationId && !conversation.discussionId
     && !conversation.squadRunId && (!(conversation.routineId || conversation.channel) || Boolean(profile && delegatesUnattended(profile))) && !conversation.helperOf && !squadTask && conversation.archivedAt == null
 }
 
 export function callerReadOnly(conversation: Pick<Conversation, 'workspaceReadOnly' | 'planOnly' | 'chatOptions'>): boolean {
   return Boolean(conversation.workspaceReadOnly || conversation.planOnly)
-    || ['plan', 'readOnly'].includes(conversation.chatOptions?.permissionMode ?? '')
+    || ['plan', 'readOnly', 'read-only'].includes(conversation.chatOptions?.permissionMode ?? '')
 }
 
 // Whether what a caller hands out is fenced in its agent's read-only mode rather than told to read:
@@ -22,20 +24,22 @@ export function callerReadOnly(conversation: Pick<Conversation, 'workspaceReadOn
 // instructions hands its members its own mode, and its instructions.
 export function callerFenced(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction' | 'planOnly' | 'chatOptions'>): boolean {
   return hasReadOnlyFence(conversation) || Boolean(conversation.planOnly)
-    || ['plan', 'readOnly'].includes(conversation.chatOptions?.permissionMode ?? '')
+    || ['plan', 'readOnly', 'read-only'].includes(conversation.chatOptions?.permissionMode ?? '')
 }
 
 // Most to least left to the agent. Planning and reading change nothing, so they are least.
 const WIDEST_FIRST = ['bypass', 'auto', 'acceptEdits', 'ask'] as const
+const permissionCategory = (mode: string): string =>
+  mode === 'danger-full-access' ? 'bypass' : mode === 'workspace-write' ? 'ask' : mode
 const breadth = (mode: string) => {
-  const at = WIDEST_FIRST.findIndex((each) => each === mode)
+  const at = WIDEST_FIRST.findIndex((each) => each === permissionCategory(mode))
   return at < 0 ? WIDEST_FIRST.length : at
 }
 
 // The mode a caller works in as far as it may go: everything allowed without leave for it is
 // accepting edits, and none set is asking.
 export function callerMode(mode: string | null | undefined, allowsBypass: boolean): string {
-  return mode === 'bypass' && !allowsBypass ? 'acceptEdits' : mode ?? 'ask'
+  return mode && permissionCategory(mode) === 'bypass' && !allowsBypass ? 'acceptEdits' : mode ?? 'ask'
 }
 
 export type CallerModeBlocker = 'mode-wider-than-caller'
@@ -56,7 +60,11 @@ export function handedOutMode({ user = null, picked = null, caller, allowsBypass
   const own = callerMode(caller, allowsBypass)
   const mode = user ?? (picked && breadth(picked) >= breadth(own) ? picked : own)
   const from = breadth(mode)
-  return WIDEST_FIRST.slice(Math.min(from, WIDEST_FIRST.length - 1)).find((each) => offered.includes(each)) ?? 'ask'
+  for (const level of WIDEST_FIRST.slice(Math.min(from, WIDEST_FIRST.length - 1))) {
+    const available = offered.find((each) => permissionCategory(each) === level)
+    if (available) return available
+  }
+  return 'ask'
 }
 
 // Whether a member works in less than its caller does now, so asks the user more than it would.

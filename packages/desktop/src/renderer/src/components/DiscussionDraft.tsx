@@ -14,6 +14,7 @@ import { ChatPicker } from './ChatPicker'
 import { sendsMessage } from './ChatComposer'
 import { DiscussionFlowStrip } from './DiscussionFlowStrip'
 import { DiscussionFormatCards } from './DiscussionFormatCards'
+import { discussionModeBlocked } from '../discussion-member-mode'
 import { DiscussionMemberCard } from './DiscussionMemberCard'
 import { DiscussionRoundsPicker } from './DiscussionRoundsPicker'
 import { ChevronDownIcon, CloseIcon, EnterIcon } from './icons'
@@ -209,6 +210,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   const [imagesLeft] = useState(() => composerDraft(null).images.length)
   // Names in use more than once would make @ ambiguous. A saved agent's member goes by the agent.
   const joining = members.map((member) => (profilesSupported ? memberAsJoining(member, profiles) : member))
+  const blockedModeIndex = modesSupported ? joining.findIndex((member) => discussionModeBlocked(member.agent, member.permissionMode)) : -1
   const names = joining.map((member) => (member.name ?? defaultMemberName(member.agent, member.model ?? null)).trim())
   const unavailableNames = profilesSupported ? members.flatMap((member, index) => (memberProfileUnavailable(member, profiles) ? [profiles[member.profileId ?? '']?.name ?? names[index] ?? ''] : [])) : []
   const unavailable = unavailableNames.length > 0
@@ -240,6 +242,11 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
   })
   const start = async () => {
     if (!canStart) return
+    const blockedMember = members[blockedModeIndex]
+    if (blockedMember) {
+      setEditing(blockedMember.key)
+      return
+    }
     setBusy(true)
     const created = await createDiscussion({
       topic: trimmedTopic,
@@ -382,6 +389,9 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
                     </li>
                   )}
                 </ul>
+                {blockedModeIndex >= 0 && <p className="discussion-draft-error" role="status">
+                  {t('DiscussionDraft.memberPermissionBlocked', { name: names[blockedModeIndex] ?? '' })}
+                </p>}
                 {clash && <p className="discussion-draft-error">{tr('DiscussionDraft.twoMembersAreNamedRenameOneSoThey', { clash: clash })}</p>}
                 {unavailableNames.map((name) => <p key={name} className="discussion-draft-error">{t('DiscussionDraft.profileUnavailableNote', { name })}</p>)}
               </section>

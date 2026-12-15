@@ -23,7 +23,7 @@ import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-comma
 import { ChatLog } from './chat-log'
 import { Rejection } from './rejection'
 import { AttachmentStore } from './attachment-store'
-import { fakeChatDaemon } from './fake-chat-agent'
+import { fakeChatDaemon, forgetTestChats } from './fake-chat-agent'
 import { pngBytes } from './image-fixtures'
 import { ProjectRegistry } from './project-registry'
 import { GitService } from './git-service'
@@ -64,8 +64,11 @@ describe('ConversationService', () => {
   let daemon: ReturnType<typeof fakeChatDaemon>
   let service: ConversationService
 
+  // A restart can leave more than one service holding timers for the same test.
+  const services: ConversationService[] = []
   function serve(emit: (event: ConversationEvent) => void = () => {}): ConversationService {
     const next = new ConversationService(store, daemon, path.join(root, 'sessions'), emit, projects, attachmentsAt(root), null, path.join(root, 'worktrees'))
+    services.push(next)
     daemon.deliver = (event) => {
       if (event.event === 'data') next.handleData(event)
       else if (event.event === 'exit') next.handleExit(event.sessionId, event.exitCode)
@@ -145,6 +148,7 @@ describe('ConversationService', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
+    services.splice(0).forEach(forgetTestChats)
     projects.close()
     favorites.close()
     store.close()
@@ -204,6 +208,68 @@ describe('ConversationService', () => {
     } finally { terminals.close() }
   })
 
+  it('keeps existing conversations readable when only newer clients understand OpenClaw', async () => {
+    const codex = store.create('codex', root, [root])
+    const claw = store.create('openclaw', root, [root])
+    await withLimits(async (limits) => {
+      const rpc = chatRpc(limits)
+      const old = { ...connection }
+      const current = { ...connection }
+      await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION }, old)
+      await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION, reads: ['agent-openclaw'] }, current)
+      expect((await rpc['conversations.list']({}, old)).map((c) => c.id)).toEqual([codex.id])
+      expect((await rpc['conversations.list']({}, current)).map((c) => c.id).sort()).toEqual([codex.id, claw.id].sort())
+    })
+  })
+
+  it('keeps existing tasks and profiles readable for clients without OpenClaw', async () => {
+    const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+    try {
+      const codex = profiles.save({ name: 'Codex', agent: 'codex', capability: 'develop' })
+      const claw = profiles.save({ name: 'OpenClaw', agent: 'openclaw', capability: 'develop' })
+      const unassigned = tasks.create('Unassigned')
+      const ordinary = tasks.create('Codex task', { agent: 'codex' })
+      const hidden = tasks.create('OpenClaw task', { agent: 'openclaw' })
+      const planned = tasks.update(tasks.create('Saved plan', { agent: 'codex' }).id, {
+        plan: { agent: 'openclaw', markdown: 'Plan', approved: false, stageId: null, requestId: null, createdAt: 1 }
+      })
+      await withLimits(async (limits) => {
+        const rpc = chatRpc(limits, profiles)
+        const current = { ...connection }
+        await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION, reads: ['agent-openclaw'] }, current)
+        expect((await rpc['agentProfiles.list']({}, connection)).map((profile) => profile.id)).toEqual([codex.id])
+        expect((await rpc['agentProfiles.list']({}, current)).map((profile) => profile.id).sort()).toEqual([codex.id, claw.id].sort())
+        expect((await rpc['tasks.list']({}, connection)).map((task) => task.id).sort()).toEqual([unassigned.id, ordinary.id].sort())
+        expect((await rpc['tasks.list']({}, current)).map((task) => task.id).sort()).toEqual([unassigned.id, ordinary.id, hidden.id, planned.id].sort())
+        expect(() => rpc['tasks.get']({ id: hidden.id }, connection)).toThrow(expect.objectContaining({ reason: 'agent-client-unsupported' }))
+        expect(await rpc['tasks.get']({ id: hidden.id }, current)).toMatchObject({ id: hidden.id })
+      })
+    } finally { await profiles.close() }
+  })
+
+  it('never opens a Gateway session to discover OpenClaw models, even on refresh', async () => {
+    const probe = vi.spyOn(chatCatalog, 'probeChatCatalog').mockResolvedValue(null)
+    expect(await service.chatCatalog('openclaw')).toBeNull()
+    expect(await service.chatCatalog('openclaw', undefined, true)).toBeNull()
+    expect(probe).not.toHaveBeenCalled()
+  })
+
+  it('keeps file mentions but omits delegations from an OpenClaw phone draft', async () => {
+    const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+    try {
+      profiles.save({ name: 'Reviewer', agent: 'claude', capability: 'readOnly' })
+      projects.remember([root])
+      writeFileSync(path.join(root, 'picker.ts'), '')
+      await withLimits(async (limits) => {
+        const lookup = chatRpc(limits, profiles)['mobile.draftCompletions']
+        const phone: Connection = { ...connection, mobile: { deviceId: 'phone', access: 'operate' } }
+        const list = (agent: 'codex' | 'openclaw') => lookup({ agent, kind: 'mention', projectPaths: [root], permissionMode: 'ask', query: 'picker' }, phone)
+        expect((await list('codex')).agents?.map((a) => a.name)).toContain('Reviewer')
+        expect(await list('openclaw')).toMatchObject({ files: [{ relative: 'picker.ts' }], agents: [], squads: [] })
+      })
+    } finally { await profiles.close() }
+  })
+
   it('checks every draft project before a phone may discover commands or search files', async () => {
     const read = vi.spyOn(service, 'chatCommands').mockResolvedValue([])
     mkdirSync(path.join(root, 'shared'))
@@ -255,8 +321,10 @@ describe('ConversationService', () => {
     service.setUserMcpProvider(mcp)
     service.setAccounts({ launch: account, activeOf: () => 'default', exists: () => true })
     const command = vi.spyOn(codex, 'command')
+    const driver = vi.spyOn(codex, 'createDriver')
     const probe = vi.spyOn(chatCatalog, 'probeChatCommands').mockResolvedValue([])
     expect(await service.chatCommands('codex', [root, extra], { profile, account: 'default' })).toEqual([])
+    expect(driver).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ skills: { dir: path.join(root, 'skills') } }))
     expect(skills).toHaveBeenCalledWith('codex', [])
     expect(mcp).toHaveBeenCalledWith('codex', true, [])
     expect(account).toHaveBeenCalledWith('codex', 'default')
@@ -264,6 +332,16 @@ describe('ConversationService', () => {
     expect(probe.mock.calls[0]?.[2]).toBe(realpathSync(root))
     expect(service.list()).toEqual([])
     expect(daemon.spawns).toEqual([])
+  })
+
+  it('gives a Codex conversation the skills its agent selected, as a skills root', async () => {
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Writer', agent: 'codex', capability: 'develop', skills: [{ repo: 'notes-repo', skill: 'notes' }], mcpServers: [], archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const bundle = path.join(root, 'bundle')
+    const skills = vi.fn(async () => ({ dir: bundle }))
+    service.setSkillsProvider(skills)
+    const chat = await codexOpens(service.create('codex', [], undefined, { profile }))
+    expect(skills).toHaveBeenCalledWith('codex', [{ repo: 'notes-repo', skill: 'notes' }])
+    expect(daemon.written(chat.sessionId!)).toContainEqual({ id: 'antumi-skill-roots', method: 'skills/extraRoots/set', params: { extraRoots: [path.join(bundle, '.agents', 'skills')] } })
   })
 
   it('reads an environment’s commands once for a while, and none from an agent that would open a session to list them', async () => {
@@ -914,6 +992,15 @@ describe('ConversationService', () => {
     await expect(service.send(created.id, 'start')).rejects.toThrow('Git is busy')
     expect(service.isGitPending(created.id)).toBe(false)
     expect(daemon.spawns).toHaveLength(0)
+  })
+
+  it('hands Claude the configured auto-compaction window', async () => {
+    service.setClaudeAutoCompactWindow(200_000)
+    await service.create('claude', [])
+    expect(daemon.spawns[0]?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000')
+    service.setClaudeAutoCompactWindow(null)
+    await service.create('claude', [])
+    expect(daemon.spawns[1]?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined()
   })
 
   it('keeps a Codex thread in its original history directory after changing the setting and restarting core', async () => {
@@ -2394,7 +2481,7 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toHaveLength(0)
     expect(store.workspacePreparation(created.id)).toMatchObject({ worktree: false, projects: [] })
     const starting = service.continue(created.id)
-    expect(validate).toHaveBeenCalledWith('claude', expect.objectContaining({ model: 'chosen' }), undefined)
+    expect(validate).toHaveBeenCalledWith('claude', expect.objectContaining({ model: 'chosen' }), undefined, undefined)
     expect(service.get(created.id).starting).toBe(true)
     expect(daemon.spawns).toHaveLength(0)
     finish()
@@ -3184,29 +3271,39 @@ describe('ConversationService', () => {
     expect(service.stages(created.id)[0]?.providerSessionId).toBe('thread-1')
   })
 
-  it('answers a question Codex asks in passing with a message, into the turn while it runs and after it otherwise', async () => {
+  it('answers one Codex question at a time while running and idle, preserving the others on replay', async () => {
     const created = await codexOpens(service.create('codex', []))
     const sessionId = created.sessionId!
     daemon.reply = () => {}
     await service.send(created.id, 'release it')
     await settle()
     daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } })
-    const asked = (id: string) => ({
+    const asked = (id: string, title: string) => ({
       method: 'item/completed',
-      params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id, text: '可以提交吗？\n- 可以\n- 先不要', delivery: 'async', questions: [{ title: '可以提交吗？', options: ['可以', '先不要'] }] } }
+      params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id, text: `${title}\n- 可以\n- 先不要`, delivery: 'async', questions: [{ title, options: ['可以', '先不要'] }] } }
     })
-    daemon.emit(sessionId, asked('call_1'))
+    daemon.emit(sessionId, asked('call_1', '可以提交吗？'))
     expect(service.get(created.id).chat).toMatchObject({ turn: 'running', request: { requestId: 'async:call_1', kind: 'question', title: '可以提交吗？', open: 1, async: true } })
 
-    await service.respond(created.id, 'async:call_1', { decision: 'allow', answers: { q1: ['可以'] } })
-    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以' }], expectedTurnId: 'turn-1' } })
-    expect(service.get(created.id).chat?.request).toBeUndefined()
+    daemon.emit(sessionId, asked('call_2', '可以推送吗？'))
+    await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以推送吗？\n→ 可以' }], expectedTurnId: 'turn-1' } })
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
 
-    daemon.emit(sessionId, asked('call_2'))
+    daemon.emit(sessionId, asked('call_3', '可以发布吗？'))
     daemon.emit(sessionId, { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
-    expect(service.get(created.id).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:call_2', async: true } })
-    await service.respond(created.id, 'async:call_2', { decision: 'allow', answers: { q1: ['先不要'] } })
-    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '先不要' }] } })
+    expect(service.get(created.id).chat).toMatchObject({ turn: 'idle', request: { requestId: 'async:call_1', async: true } })
+    await service.respond(created.id, 'async:call_3', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以发布吗？\n→ 可以' }] } })
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
+
+    service = serve()
+    await service.reconcile((await daemon.request('list', {})).sessions)
+    expect(service.get(created.id).chat?.request).toMatchObject({ requestId: 'async:call_1', open: 1 })
+    daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-2' } } })
+    await service.respond(created.id, 'async:call_1', { decision: 'allow', answers: { q1: ['可以'] } })
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/steer', params: { input: [{ type: 'text', text: '可以提交吗？\n→ 可以' }], expectedTurnId: 'turn-2' } })
+    expect(service.get(created.id).chat?.request).toBeUndefined()
   })
 
   it.each(['idle timeout', 'process exit'])('keeps Codex questions in passing in sync with the %s', async (scenario) => {
@@ -3234,7 +3331,7 @@ describe('ConversationService', () => {
       expect(service.get(chat.id).sessionId).toBe(sessionId)
       await service.respond(chat.id, requestId, { decision: 'allow', answers: { q1: ['可以'] } })
       expect(question()).toMatchObject({ stageId, resolution: 'answered' })
-      expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以' }] } })
+      expect(daemon.written(sessionId).at(-1)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: '可以提交吗？\n→ 可以' }] } })
     } else {
       daemon.exit(sessionId, 0)
       expect(question()).toMatchObject({ stageId, resolution: 'cancelled' })
@@ -3373,10 +3470,10 @@ describe('ConversationService', () => {
     if (!antigravity.launch) throw new Error('missing Antigravity launch')
     const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
     try {
-      expect(await service.chatCatalog('antigravity')).toEqual(catalog)
+      expect(await service.chatCatalog('antigravity')).toMatchObject(catalog)
       expect(probe).toHaveBeenCalledTimes(1)
       service = serve()
-      expect(await service.chatCatalog('antigravity')).toEqual(catalog)
+      expect(await service.chatCatalog('antigravity')).toMatchObject(catalog)
       expect(probe).toHaveBeenCalledTimes(2)
       await expect(service.validateStartOptions('antigravity', { model: 'neon', effort: 'xhigh' })).resolves.toBeUndefined()
       const sessionId = `pipe-${daemon.spawns.length + 1}`
@@ -3392,7 +3489,7 @@ describe('ConversationService', () => {
       await answer('antigravity-initial-effort', {})
       const created = await creating
       expect(service.configuration(created.id)).toMatchObject({ model: 'neon', effort: 'xhigh' })
-      expect(await service.chatCatalog('antigravity')).toEqual(catalog)
+      expect(await service.chatCatalog('antigravity')).toMatchObject(catalog)
       expect(probe).toHaveBeenCalledTimes(2)
       const live = service.stageChatItems(created.id, service.stages(created.id).at(-1)!.id).findLast((item) => item.kind === 'state')
       expect(live?.models.find((model) => model.isDefault)?.id).toBe('neon')
@@ -3965,10 +4062,10 @@ describe('ConversationService', () => {
       .mockResolvedValueOnce({ models: [model('current')] })
       .mockRejectedValueOnce(new Rejection('dsh-runtime-install-failed', 'no pnpm'))
     try {
-      expect(await service.chatCatalog('dsh')).toEqual({ models: [model('old')] })
-      expect(await service.chatCatalog('dsh')).toEqual({ models: [model('old')] })
-      expect(await service.chatCatalog('dsh', undefined, true)).toEqual({ models: [model('current')] })
-      expect(await service.chatCatalog('dsh')).toEqual({ models: [model('current')] })
+      expect(await service.chatCatalog('dsh')).toMatchObject({ models: [model('old')], source: 'probe' })
+      expect(await service.chatCatalog('dsh')).toMatchObject({ models: [model('old')], source: 'probe' })
+      expect(await service.chatCatalog('dsh', undefined, true)).toMatchObject({ models: [model('current')], source: 'probe' })
+      expect(await service.chatCatalog('dsh')).toMatchObject({ models: [model('current')], source: 'probe' })
       expect(await service.chatCatalog('dsh', undefined, true)).toBeNull()
       expect(service.chatCatalogProblem('dsh')).toEqual({ reason: 'dsh-runtime-install-failed', message: 'no pnpm' })
       expect(catalog).toHaveBeenCalledTimes(3)
@@ -3982,12 +4079,54 @@ describe('ConversationService', () => {
     const catalog = vi.spyOn(dsh, 'catalog').mockReturnValueOnce(old).mockResolvedValueOnce(fresh)
     try {
       const pending = service.chatCatalog('dsh')
-      expect(await service.chatCatalog('dsh', undefined, true)).toEqual(fresh)
+      expect(await service.chatCatalog('dsh', undefined, true)).toMatchObject(fresh)
       rejectOld(new Rejection('dsh-runtime-install-failed', 'old failure'))
       expect(await pending).toBeNull()
       expect(service.chatCatalogProblem('dsh')).toBeNull()
-      expect(await service.chatCatalog('dsh')).toEqual(fresh)
+      expect(await service.chatCatalog('dsh')).toMatchObject(fresh)
     } finally { catalog.mockRestore() }
+  })
+
+  it('keeps a speed tier a Codex model lists, for the conversation’s next start', async () => {
+    const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+    const sol = { id: 'gpt-6.2-sol', label: 'Sol', description: null, efforts: ['low'], isDefault: true, serviceTiers: tiers }
+    const mini = { id: 'gpt-mini', label: 'Mini', description: null, efforts: [], isDefault: false, serviceTiers: [] }
+    const old = { id: 'gpt-old', label: 'Old', description: null, efforts: [], isDefault: false }
+    codex.catalog = vi.fn().mockResolvedValue({ models: [sol, mini, old] })
+    try {
+      const created = await service.create('codex', [], undefined, { serviceTier: 'priority', deferStart: true })
+      expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'priority' })
+      await expect(service.create('codex', [], undefined, { serviceTier: 'ultra', deferStart: true })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.create('claude', [], undefined, { serviceTier: 'priority', deferStart: true })).rejects.toMatchObject({ reason: 'invalid-params' })
+
+      await service.setOption(created.id, 'serviceTier', 'default')
+      expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'default' })
+      await expect(service.setOption(created.id, 'serviceTier', 'ultra')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await service.setOption(created.id, 'serviceTier', 'priority')
+      // A model with only Standard keeps that; one with no tiers keeps none, which would not start.
+      await service.setOption(created.id, 'model', 'gpt-mini')
+      expect(service.get(created.id).chatOptions).toMatchObject({ model: 'gpt-mini', serviceTier: 'default' })
+      await service.setOption(created.id, 'model', 'gpt-old')
+      expect(service.get(created.id).chatOptions).not.toHaveProperty('serviceTier')
+
+      const plain = await service.create('claude', [], undefined, { deferStart: true })
+      await expect(service.setOption(plain.id, 'serviceTier', 'priority')).rejects.toMatchObject({ reason: 'invalid-params' })
+    } finally { delete codex.catalog }
+  })
+
+  it('lists Codex models again for another active account', async () => {
+    const listed = (id: string) => ({ models: [{ id, label: id, description: null, efforts: [], isDefault: true, serviceTiers: [] }] })
+    let active = 'default'
+    service.setAccounts({ launch: async () => null, activeOf: () => active, exists: () => true })
+    const catalog = vi.fn().mockResolvedValueOnce(listed('first')).mockResolvedValueOnce(listed('second'))
+    codex.catalog = catalog
+    try {
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('first')
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('first')
+      active = 'work'
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('second')
+      expect(catalog).toHaveBeenCalledTimes(2)
+    } finally { delete codex.catalog }
   })
 
   it('re-probes the whole OpenCode catalog when local config files change at runtime or after a restart', async () => {
@@ -4116,7 +4255,7 @@ describe('ConversationService', () => {
       const b = service.chatCatalog('opencode')
       const catalog1 = { models: [model('local/shared')] }
       resolveFirst(catalog1)
-      expect(await Promise.all([a, b])).toEqual([catalog1, catalog1])
+      expect(await Promise.all([a, b])).toMatchObject([catalog1, catalog1])
       expect(probe).toHaveBeenCalledTimes(1)
 
       // Failed probe records the problem and is not stuck in cache.
@@ -4128,7 +4267,7 @@ describe('ConversationService', () => {
       expect(service.chatCatalogProblem('opencode')).toEqual({ reason: 'opencode-cli-missing', message: 'missing opencode' })
       const catalog2 = { models: [model('local/recovered')] }
       probe.mockResolvedValueOnce(catalog2)
-      expect(await service.chatCatalog('opencode')).toEqual(catalog2)
+      expect(await service.chatCatalog('opencode')).toMatchObject(catalog2)
       expect(service.chatCatalogProblem('opencode')).toBeNull()
       expect(probe).toHaveBeenCalledTimes(3)
 
@@ -4143,11 +4282,11 @@ describe('ConversationService', () => {
       const pending = service.chatCatalog('opencode')
       await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(4))
       const explicit = service.chatCatalog('opencode', undefined, true)
-      expect(await explicit).toEqual(refreshed)
+      expect(await explicit).toMatchObject(refreshed)
       rejectStale(new Rejection('opencode-cli-missing', 'stale error'))
       expect(await pending).toBeNull()
       expect(service.chatCatalogProblem('opencode')).toBeNull()
-      expect(await service.chatCatalog('opencode')).toEqual(refreshed)
+      expect(await service.chatCatalog('opencode')).toMatchObject(refreshed)
       expect(probe).toHaveBeenCalledTimes(5)
     } finally {
       probe.mockRestore()
@@ -4271,7 +4410,7 @@ describe('ConversationService', () => {
       utimesSync(configFile, oldTime, oldTime)
       const full = { models: [model('local/a', ['low', 'high']), model('local/b', ['low', 'xhigh'])] }
       probe.mockResolvedValue(full)
-      expect(await service.chatCatalog('opencode')).toEqual(full)
+      expect(await service.chatCatalog('opencode')).toMatchObject(full)
 
       const sessionId = `pipe-${daemon.spawns.length + 1}`
       const creating = service.create('opencode', [])
@@ -6061,6 +6200,188 @@ describe('ConversationService', () => {
       expect(ids(await rpc['conversations.list']({ includeTasks: true, includeDelegates: true, includeWaitingMembers: true }, connection)))
         .toEqual([plain.id, openChannel.id, delegateWaiting.id, delegateIdle.id, discussionAsking.id].sort())
     })
+  })
+
+  it('applies configured agent defaults to new chats, preserves explicit overrides, and clears back to external default', async () => {
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.create('claude', [])
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+
+    // Explicit model wins and does not inherit the default's effort.
+    await service.create('claude', [], true, { model: 'haiku' })
+    const overridden = daemon.spawns.at(-1)?.args ?? []
+    expect(overridden).toEqual(expect.arrayContaining(['--model', 'haiku']))
+    expect(overridden).not.toContain('--effort')
+
+    // Explicit effort alone keeps the configured default model while overriding effort.
+    await service.create('claude', [], true, { effort: 'low' })
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'low']))
+
+    // Clearing the configured default restores the agent's own external default.
+    service.setAgentDefaultModels({ claude: null })
+    await service.create('claude', [])
+    const cleared = daemon.spawns.at(-1)?.args ?? []
+    expect(cleared).not.toContain('--model')
+    expect(cleared).not.toContain('--effort')
+  })
+
+  it('applies configured agent defaults to a delegated helper', async () => {
+    const parent = await service.create('claude', [])
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
+    await service.continue(helper.id)
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+  })
+
+  it('applies configured agent defaults when starting a task and respects explicit task model overrides', async () => {
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+
+    await service.startForTask({ ...task, id: 'task-override' }, { cwd: root, extraDirs: [], planOnly: false, session: 'new', model: 'haiku' })
+    const overridden = daemon.spawns.at(-1)?.args ?? []
+    expect(overridden).toEqual(expect.arrayContaining(['--model', 'haiku']))
+    expect(overridden).not.toContain('--effort')
+  })
+
+  it('ignores native agent default models when a conversation runs on a model provider', async () => {
+    const credentials = new CredentialStore(path.join(root, 'provider-default-credentials.json'))
+    await credentials.load()
+    const providers = new ModelProviderStore(path.join(root, 'provider-default-providers.json'), credentials)
+    await providers.load()
+    const saved = await providers.save({
+      id: null,
+      name: 'Anthropic Proxy',
+      preset: 'custom',
+      anthropic: { baseUrl: 'https://proxy.example/anthropic', auth: 'auth_token', env: {} },
+      openai: null,
+      models: [{ id: 'proxy-model', label: 'Proxy Model', contextWindow: null, maxOutput: null, efforts: [] }],
+      defaultModel: 'proxy-model',
+      smallModel: 'proxy-model',
+      agents: ['claude'],
+      apiKey: 'secret-key'
+    })
+    service.setModelProviders(providers)
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.create('claude', [], false, { modelProvider: saved.id })
+    const args = daemon.spawns.at(-1)?.args ?? []
+    expect(args).not.toEqual(expect.arrayContaining(['--model', 'sonnet']))
+    expect(args).not.toContain('--effort')
+  })
+
+  it('validates effort, auto mode, speed tiers, and unattended modes against configured agentDefaultModels', async () => {
+    const catalog = vi.spyOn(service, 'chatCatalog').mockResolvedValue({
+      models: [
+        { id: 'haiku', label: 'Haiku', description: null, efforts: ['low', 'medium'], isDefault: true, autoMode: false, serviceTiers: [] },
+        { id: 'opus', label: 'Opus', description: null, efforts: ['low', 'medium', 'high', 'max'], isDefault: false, autoMode: true, serviceTiers: [{ id: 'fast', name: 'Fast', description: 'Fast tier' }] }
+      ]
+    })
+    try {
+      // Without agentDefaultModels, CLI default (haiku) rejects max effort, fast tier, and strict auto mode.
+      await expect(service.validateStartOptions('claude', { effort: 'max' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.validateStartOptions('claude', { permissionMode: 'auto', requirePermissionMode: true })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.validateStartOptions('codex', { serviceTier: 'fast' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+
+      // With agentDefaultModels set to opus, effort-only, strict auto mode, and fast tier pass without naming opus explicitly.
+      service.setAgentDefaultModels({ claude: { model: 'opus', effort: 'high' }, codex: { model: 'opus', effort: 'high' } })
+      await expect(service.validateStartOptions('claude', { effort: 'max' })).resolves.toBeUndefined()
+      await expect(service.validateStartOptions('claude', { permissionMode: 'auto', requirePermissionMode: true })).resolves.toBeUndefined()
+      await expect(service.validateStartOptions('codex', { serviceTier: 'fast' })).resolves.toBeUndefined()
+      expect(await service.startModesFor('claude', undefined, null)).toContain('auto')
+      // Naming haiku explicitly still validates against haiku rather than opus.
+      await expect(service.validateStartOptions('claude', { model: 'haiku', effort: 'max' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    } finally {
+      catalog.mockRestore()
+    }
+  })
+
+  it('falls back from a retired installed-agent default only on a fresh provably complete catalog', async () => {
+    const models = [{ id: 'haiku', label: 'Haiku', description: null, efforts: ['low'], isDefault: true }]
+    const now = Date.now()
+    const catalog = vi.spyOn(service, 'chatCatalog').mockResolvedValue({
+      models, source: 'probe', complete: true, observedAt: now
+    })
+    service.setAgentDefaultModels({ claude: { model: 'retired', effort: 'high' } })
+
+    // Authoritative (fresh, provably complete live probe): validation and launch both fall back to CLI default.
+    await expect(service.validateStartOptions('claude', { effort: 'low' })).resolves.toBeUndefined()
+    await service.create('claude', [], true, { effort: 'low' })
+    expect(daemon.spawns.at(-1)?.args).not.toContain('retired')
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--effort', 'low']))
+    await service.create('claude', [])
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--model')
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--effort')
+
+    // Non-authoritative catalogs (live-but-incomplete, stale probe, stage-reused, cached, unproven, or null)
+    // must never silently drop the configured default or misvalidate effort against the wrong CLI default.
+    const nonAuthoritative = [
+      { models, source: 'probe' as const, complete: false, observedAt: now },
+      { models, source: 'probe' as const, complete: true, observedAt: now - 10 * 60_000 },
+      { models, source: 'stage' as const, complete: false, observedAt: now },
+      { models, source: 'cache' as const, complete: false, observedAt: now },
+      { models },
+      null
+    ]
+    for (const candidate of nonAuthoritative) {
+      catalog.mockResolvedValue(candidate)
+      await expect(service.validateStartOptions('claude', { effort: 'max' })).resolves.toBeUndefined()
+      await service.create('claude', [])
+      expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'retired', '--effort', 'high']))
+    }
+  })
+
+  it('uses the launch account for default-model retirement, validation, and cached catalogs', async () => {
+    service.setAccounts({
+      activeOf: () => 'default',
+      exists: (_agent, id) => id === 'default' || id === 'work',
+      launch: async (_agent, picked) => ({ id: picked ?? 'default', env: null })
+    })
+    const priorCatalog = codex.catalog
+    const catalog = vi.fn<NonNullable<typeof codex.catalog>>(async (_cwd, account) => ({
+      source: 'probe', complete: true, observedAt: Date.now(),
+      models: account?.id === 'work'
+        ? [{ id: 'work-model', label: 'Work model', description: null, efforts: ['high'], isDefault: false }]
+        : [{ id: 'personal-model', label: 'Personal model', description: null, efforts: ['low'], isDefault: true }]
+    }))
+    codex.catalog = catalog
+    try {
+      service.setAgentDefaultModels({ codex: { model: 'work-model' } })
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('personal-model')
+      const work = await codexOpens(service.create('codex', [], false, { account: 'work', effort: 'high' }))
+      expect(service.stages(work.id).at(-1)?.account).toBe('work')
+      expect(daemon.written(work.sessionId!)).toContainEqual(expect.objectContaining({
+        method: 'thread/start', params: expect.objectContaining({ model: 'work-model' })
+      }))
+      const personal = await codexOpens(service.create('codex', [], false, { effort: 'low' }), 'thread-2')
+      const opening = daemon.written(personal.sessionId!).find((frame) => JSON.stringify(frame).includes('"method":"thread/start"'))
+      expect(opening).toBeDefined()
+      expect(opening).not.toHaveProperty('params.model')
+      expect((await service.chatCatalog('codex', undefined, false, 'work'))?.models[0]?.id).toBe('work-model')
+      expect(catalog.mock.calls.map(([, account]) => account?.id)).toEqual(['default', 'work'])
+    } finally {
+      if (priorCatalog) codex.catalog = priorCatalog
+      else delete codex.catalog
+    }
+  })
+
+  it('marks stage-reused native catalogs as non-authoritative so an older stage never retires a configured default', async () => {
+    const prior = store.create('claude', root, [root], randomUUID(), {})
+    const stage = store.startStage(prior.id, 'claude', 'prior-session', Date.now() - 1000)
+    ChatLog.of(path.join(root, 'sessions'), prior.id, stage.id).append([
+      { dir: 'out', at: 0, frame: { type: 'control_request', request_id: 'antumi-init', request: { subtype: 'initialize' } } },
+      { dir: 'in', at: 1, frame: { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init', response: {
+        models: [
+          { value: 'default', defaultValue: 'haiku', displayName: 'Default' },
+          { value: 'haiku', displayName: 'Haiku', supportedEffortLevels: ['low'] }
+        ]
+      } } } }
+    ])
+    const reused = await service.chatCatalog('claude')
+    expect(reused).toMatchObject({ source: 'stage', complete: false, observedAt: stage.startedAt })
+    service.setAgentDefaultModels({ claude: { model: 'opus-future', effort: 'max' } })
+    await expect(service.validateStartOptions('claude', { effort: 'max' })).resolves.toBeUndefined()
+    await service.create('claude', [])
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'opus-future', '--effort', 'max']))
   })
 
 })

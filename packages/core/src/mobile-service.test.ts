@@ -319,7 +319,7 @@ describe('MobileService', () => {
       direct.conversationChanged(conversation({ turn: 'awaiting', request: { requestId: 'r1', kind: 'approval', tool: 'Bash', title: 'rm -rf build', decisions: ['allow', 'deny'], open: 1 } }), () => false)
       direct.conversationChanged(conversation({ turn: 'idle' }, { lastTurn: { stageId: 's', id: 't1', state: 'completed' } }), () => false)
       await vi.waitFor(() => expect(calls).toHaveLength(2))
-      expect(calls.map((headers) => headers.priority)).toEqual(['high', 'default'])
+      expect(calls.map((headers) => headers['x-priority'])).toEqual(['high', 'default'])
     } finally {
       vi.unstubAllGlobals()
     }

@@ -11,7 +11,7 @@ export type ChatChanges = { items: ChatItem[]; deltas: Array<{ itemId: string; a
 
 // A turn that failed because the account's usage limit was reached, as either agent says so:
 // its words, and when the limit lifts if it said.
-export type UsageLimitHit = { message: string | null; resetsAt: number | null }
+export type UsageLimitHit = Pick<Extract<ChatItem, { kind: 'usageLimit' }>, 'message' | 'resetsAt' | 'rateLimited'>
 
 const MAX_TEXT = 20_000
 
@@ -143,7 +143,7 @@ export class ChatItems {
   // done about it is core's to say; until it does, the limit only waits.
   usageLimit(turnId: string, hit: UsageLimitHit, at: number): void {
     const id = `limit:${turnId.replace(/^turn:/, '')}`
-    this.put({ id, kind: 'usageLimit', message: hit.message, resetsAt: hit.resetsAt, autoContinue: false, status: 'waiting', continueAt: null, continuedAt: null, error: null }, at)
+    this.put({ id, kind: 'usageLimit', ...hit, autoContinue: false, status: 'waiting', continueAt: null, continuedAt: null, error: null }, at)
   }
 
   list(): ChatItem[] {

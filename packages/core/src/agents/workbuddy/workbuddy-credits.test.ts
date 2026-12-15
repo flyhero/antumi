@@ -3,7 +3,8 @@ import type { AddressInfo } from 'node:net'
 import { pickAccount, quotaVerdict, rankAgents, type AgentAccount, type AgentUsage } from '@antumi/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { UsageFetchError } from '../../usage-source'
-import { checkinDue, checkinStatus, claimCheckin, creditsReading, parseSummary, workbuddyOrigin, workbuddyUsage } from './workbuddy-credits'
+import { checkinDue } from '../../account-checkins'
+import { checkinStatus, claimCheckin, creditsReading, parseSummary, workbuddyOrigin, workbuddyUsage } from './workbuddy-credits'
 
 // The answers as WorkBuddy's own app parses them (billing/meter): Packages with Cycle{Total,Remain,Used}Capacity, and the
 // check-in's code, credit and streak. Served here by a local stand-in: no account, no network to Tencent.

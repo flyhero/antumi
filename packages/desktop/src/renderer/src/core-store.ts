@@ -2,7 +2,7 @@ import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, Workbud
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, agentDescriptor, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -11,6 +11,7 @@ import {
   conversationFinished,
   USAGE_WINDOW_KINDS,
   connectRpc,
+  CoreEndpoint,
   coreUrl,
   type AgentCliStatus,
   type AgentKind,
@@ -61,6 +62,7 @@ import {
   type SquadPlanRef,
   type PullRequestLink,
   type PluginInfo,
+  CONFIG_TRANSFER_LEGACY_FILE_BYTES,
   type ConfigTransferBundle,
   type ConfigTransferCategory,
   type ConfigTransferImportRequest,
@@ -1406,7 +1408,7 @@ export async function openChatWhileStarting(taskId: string, start: () => Promise
   }
 }
 
-export type NewTaskDraft = { title: string; repos: readonly string[]; agent: AgentKind | null; squadId?: string | null; profileId?: string | null; sourceDraft?: { conversationId: string; source: TaskSource; draft: SourceTaskDraft } }
+export type NewTaskDraft = { title: string; details?: string; repos: readonly string[]; agent: AgentKind | null; squadId?: string | null; profileId?: string | null; sourceDraft?: { conversationId: string; source: TaskSource; draft: SourceTaskDraft } }
 
 export function setNewTaskOpen(open: boolean, draft: NewTaskDraft | null = null): void {
   useCore.setState({ newTaskOpen: open, newTaskDraft: open ? draft : null })
@@ -1656,8 +1658,14 @@ export function useWorkbuddyPluginsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('workbuddy-plugins') ?? false)
 }
 
-export function useAccountBrowserSignInSupported(): boolean {
-  return useCore((s) => s.rpc?.features.includes('account-browser-sign-in') ?? false)
+// The editions of an agent whose accounts core signs in in the browser: WorkBuddy's since account-browser-sign-in, those of any
+// agent's descriptor since account-browser-sign-in-agents. None where core does not.
+export function useAccountBrowserSignInEditions(agent: AgentKind): readonly string[] {
+  const offered = useCore((s) => {
+    const features = s.rpc?.features ?? []
+    return features.includes('account-browser-sign-in') && (Boolean(agentDescriptor(agent).accountCredits) || features.includes('account-browser-sign-in-agents'))
+  })
+  return offered ? agentDescriptor(agent).accountBrowserSignIn?.editions ?? [] : []
 }
 
 export async function clearAccountCredits(agent: AgentKind, id: string): Promise<void> {
@@ -1666,6 +1674,12 @@ export async function clearAccountCredits(agent: AgentKind, id: string): Promise
 
 export async function setAccountCheckin(agent: AgentKind, id: string, checkin: boolean): Promise<void> {
   await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
+}
+
+// Turns on or off the check-in of an agent whose accounts claim it with their own sign-in (TRAE's).
+export async function setAccountCheckinEnabled(agent: AgentKind, enabled: boolean): Promise<void> {
+  const accounts = await perform((rpc) => rpc.call('accounts.setCheckinEnabled', { agent, enabled }))
+  if (accounts) useCore.setState((s) => ({ accounts, ...withUsage(s.accountUsage, accounts) }))
 }
 
 // Today's check-in as core read it from the service; null when this core cannot read one.
@@ -1680,6 +1694,11 @@ export async function claimAccountCheckin(agent: AgentKind, id: string): Promise
 
 export function useAccountCheckinStatusSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-checkin-status') ?? false)
+}
+
+// Whether core reads and claims the check-in of an account with its own sign-in (descriptor accountCheckin: TRAE's).
+export function useAccountOwnCheckinSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-own-checkin') ?? false)
 }
 
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
@@ -1987,12 +2006,33 @@ export function exportConfigTransfer(categories?: ConfigTransferCategory[]): Pro
   return perform((rpc) => rpc.call('config.export', categories ? { categories } : {}))
 }
 
+// Cores that predate the hello field cap WebSocket requests at 4 MiB.
+const LEGACY_CORE_FRAME_BYTES = 4 * 1024 * 1024
+
+function configTransferRequestFits(method: 'config.previewImport' | 'config.import', params: unknown, maxFrameBytes: number): boolean {
+  // Use the maximum request ID width to cover IDs allocated by the shared RPC client.
+  const frame = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method, params })
+  return new TextEncoder().encode(frame).byteLength <= maxFrameBytes
+}
+
 export function previewConfigTransfer(content: string, pathMappings?: ConfigTransferPathMapping[]): Promise<ConfigTransferPreview | null> {
-  return perform((rpc) => rpc.call('config.previewImport', pathMappings?.length ? { content, pathMappings } : { content }))
+  const params = pathMappings?.length ? { content, pathMappings } : { content }
+  return perform((rpc) => {
+    const oversizedLegacyFile = rpc.maxFrameBytes === undefined && new TextEncoder().encode(content).byteLength > CONFIG_TRANSFER_LEGACY_FILE_BYTES
+    if (oversizedLegacyFile || !configTransferRequestFits('config.previewImport', params, rpc.maxFrameBytes ?? LEGACY_CORE_FRAME_BYTES)) {
+      throw new Error(t('ConfigTransfer.tooLarge'))
+    }
+    return rpc.call('config.previewImport', params)
+  })
 }
 
 export function importConfigTransfer(params: ConfigTransferImportRequest): Promise<ConfigTransferImportResult | null> {
-  return perform((rpc) => rpc.call('config.import', params))
+  return perform((rpc) => {
+    if (!configTransferRequestFits('config.import', params, rpc.maxFrameBytes ?? LEGACY_CORE_FRAME_BYTES)) {
+      throw new Error(t('ConfigTransfer.tooLarge'))
+    }
+    return rpc.call('config.import', params)
+  })
 }
 
 export function useSessionImportSupported(): boolean {
@@ -2242,7 +2282,9 @@ export function updateTask(id: string, patch: Omit<RpcParams<'tasks.update'>, 'i
 }
 
 const RETRY_MS = 1000
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+let connectionSeq = 0
+let unsubscribeCoreReady: (() => void) | null = null
 
 export function startupDeadline<T>(request: Promise<T>, message = 'initial core data timed out', timeoutMs = 15_000): Promise<T> {
   let deadline: ReturnType<typeof setTimeout> | undefined
@@ -2361,29 +2403,125 @@ export function retryChatSettings(): void {
 }
 
 // One loop for the app's lifetime; survives core restarts (new port and token). The card of
-// waiting requests needs tasks, chats and active squad runs: it asks for nothing else, and starts
+// waiting requests needs tasks, chats, squads and active runs: it asks for nothing else, and starts
 // nothing (the browser host) that the main window already does.
 export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): void {
+  const mySeq = ++connectionSeq
+  unsubscribeCoreReady?.()
+  unsubscribeCoreReady = null
+
   const full = scope === 'app'
+  const withSquads = full || scope === 'requests'
   const withPetContext = scope === 'app' || scope === 'pet'
+
+  let readySeq = 0
+  let wakeTimer: (() => void) | null = null
+  let activeRpc: RpcConnection | null = null
+  let supersedeActiveRpc: (() => void) | null = null
+  let connectedEndpoint: { port: number; token: string } | null = null
+  let connectingEndpoint: { port: number; token: string } | null = null
+  let abortPendingConnect: (() => void) | null = null
+
+  const sameEndpoint = (a: { port: number; token: string } | null, b: { port: number; token: string } | null): boolean =>
+    a !== null && b !== null && a.port === b.port && a.token === b.token
+
+  const waitForRetry = (ms: number): Promise<boolean> => new Promise((resolve) => {
+    const done = (woken: boolean) => {
+      if (wakeTimer === wake) wakeTimer = null
+      clearTimeout(timer)
+      resolve(woken)
+    }
+    const wake = () => done(true)
+    const timer = setTimeout(() => done(false), ms)
+    wakeTimer = wake
+  })
+
+  const notifyReady = (raw: unknown) => {
+    if (mySeq !== connectionSeq) return
+    const parsed = CoreEndpoint.safeParse(raw)
+    if (!parsed.success || parsed.data.port < 1 || parsed.data.port > 65535 || parsed.data.token.length === 0) return
+    const incoming = { port: parsed.data.port, token: parsed.data.token }
+    // Ignore duplicate ready notifications for an already-connected or in-flight endpoint.
+    if (sameEndpoint(connectedEndpoint, incoming) || sameEndpoint(connectingEndpoint, incoming)) return
+    readySeq += 1
+    if (wakeTimer) {
+      wakeTimer()
+      return
+    }
+    // Abandon an in-flight connect attempt to a stale endpoint (for example, PID reuse on a closed
+    // port) as soon as main announces a newer core endpoint.
+    if (connectingEndpoint && !sameEndpoint(connectingEndpoint, incoming)) {
+      abortPendingConnect?.()
+      return
+    }
+    // While connected, confirm via resolveCoreEndpoint() that main switched to a different core
+    // before leaving the live connection (guards against delayed broadcasts or remote fallbacks).
+    if (connectedEndpoint && activeRpc && !sameEndpoint(connectedEndpoint, incoming)) {
+      const currentRpc = activeRpc
+      const currentEndpoint = connectedEndpoint
+      void resolveCoreEndpoint().then((latest) => {
+        if (mySeq !== connectionSeq || activeRpc !== currentRpc) return
+        if (latest && !sameEndpoint(currentEndpoint, latest)) {
+          supersedeActiveRpc?.()
+          currentRpc.close()
+        }
+      }, () => {})
+    }
+  }
+
+  unsubscribeCoreReady = typeof window !== 'undefined' ? window.antumi?.onCoreReady?.(notifyReady) ?? null : null
+
   void (async () => {
     let retryMs = RETRY_MS
     for (;;) {
+      if (mySeq !== connectionSeq) break
+      const readyBefore = readySeq
       const endpoint = await resolveCoreEndpoint()
-      if (!endpoint) {
-        useCore.setState({ connection: 'waiting-for-core', connectionError: null, rpc: null })
-        await sleep(RETRY_MS)
+      if (mySeq !== connectionSeq) break
+      // A newer core-ready event arrived while resolveCoreEndpoint() was in flight (whether it
+      // returned null or a stale endpoint): re-read immediately instead of connecting to old data.
+      if (readySeq !== readyBefore) {
+        retryMs = RETRY_MS
         continue
       }
+      if (!endpoint) {
+        useCore.setState({ connection: 'waiting-for-core', connectionError: null, rpc: null })
+        const woken = await waitForRetry(RETRY_MS)
+        if (mySeq !== connectionSeq) break
+        if (woken) retryMs = RETRY_MS
+        continue
+      }
+      const attemptReadySeq = readySeq
       let opened: RpcConnection | null = null
+      let aborted = false
+      connectingEndpoint = { port: endpoint.port, token: endpoint.token }
       try {
         useCore.setState({ connection: 'connecting' })
-        const rpc = await connectRpc(coreUrl(endpoint))
+        const connectAborted = new Promise<never>((_resolve, reject) => {
+          abortPendingConnect = () => {
+            aborted = true
+            reject(new Error('superseded by newer core endpoint'))
+          }
+        })
+        const attempt = connectRpc(coreUrl(endpoint))
+        void attempt.then((late) => { if (aborted || mySeq !== connectionSeq) late.close() }, () => {})
+        const rpc = await Promise.race([attempt, connectAborted])
+        connectingEndpoint = null
+        abortPendingConnect = null
+        activeRpc = rpc
+        connectedEndpoint = { port: endpoint.port, token: endpoint.token }
         opened = rpc
         let disconnected = false
         const closed = rpc.closed.then(() => {
           disconnected = true
           if (useCore.getState().rpc === rpc) useCore.setState({ rpc: null })
+        })
+        const superseded = new Promise<void>((resolve) => {
+          supersedeActiveRpc = () => {
+            disconnected = true
+            if (useCore.getState().rpc === rpc) useCore.setState({ rpc: null })
+            resolve()
+          }
         })
         let summariesLoaded = false
         let initialized = false
@@ -2426,7 +2564,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           attentionSummaryLoading: true, attentionSummaryError: null, agentCli: {},
           ...(full ? { accounts: null, usage: null, accountUsage: [] } : {})
         })
-        if (full) rpc.on('squads.changed', ({ squad }) => {
+        if (withSquads) rpc.on('squads.changed', ({ squad }) => {
           squadChanges?.set(squad.id, squad)
           useCore.setState((state) => ({ squads: { ...state.squads, [squad.id]: squad } }))
         })
@@ -2646,7 +2784,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           })
         }
         if (supportsProfiles) void loadAgentProfiles(rpc)
-        if (full && rpc.features.includes('squads')) {
+        if (withSquads && rpc.features.includes('squads')) {
           const changes = squadChanges = new Map()
           void optionalStartupRead(rpc.call('squads.list', {})).then((squads) => {
             squadChanges = null
@@ -2736,19 +2874,33 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           }
         })
         initialized = true
-        await closed
+        await Promise.race([closed, superseded])
       } catch (error) {
         // A connection that failed while loading stays open otherwise, one more for every retry.
         opened?.close()
-        const failure = connectionFailure(error)
-        // Said once per reason, not every second.
-        if (failure !== useCore.getState().connectionError) console.warn('[antumi] cannot use core', error)
-        useCore.setState({ connectionError: failure })
+        if (!aborted) {
+          const failure = connectionFailure(error)
+          // Said once per reason, not every second.
+          if (failure !== useCore.getState().connectionError) console.warn('[antumi] cannot use core', error)
+          useCore.setState({ connectionError: failure })
+        }
+      } finally {
+        connectingEndpoint = null
+        abortPendingConnect = null
+        activeRpc = null
+        supersedeActiveRpc = null
+        connectedEndpoint = null
       }
+      if (mySeq !== connectionSeq) break
       // A sign-in belongs to the connection that started it; core has dropped it.
       useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null, environmentLoadFailed: false, chatSettings: null, chatSettingsStatus: 'loading', codingRules: [], conversationRuleSnapshots: {} })
-      await sleep(retryMs)
-      retryMs = Math.min(retryMs * 2, 15_000)
+      if (readySeq !== attemptReadySeq) {
+        retryMs = RETRY_MS
+        continue
+      }
+      const woken = await waitForRetry(retryMs)
+      if (mySeq !== connectionSeq) break
+      retryMs = woken ? RETRY_MS : Math.min(retryMs * 2, 15_000)
     }
   })()
 }

@@ -14,7 +14,7 @@ import { prepareWorkbuddyHome } from './workbuddy-account-home'
 import { workbuddyHomes, workbuddyTranscripts } from './workbuddy-transcripts'
 import { workbuddyDialect } from './workbuddy-dialect'
 import { checkinStatus, claimCheckin, workbuddyOrigin } from './workbuddy-credits'
-import { renewalDue, sessionEnded } from './workbuddy-signin'
+import { workbuddyBrowserSignIn } from './workbuddy-signin'
 
 async function workbuddyHistoryEnv(sessionsRoot: string, account?: { id: string; env?: Record<string, string> }): Promise<Record<string, string>> {
   if (!account?.env) throw new Rejection('account-missing', '请先为 WorkBuddy 选择账号')
@@ -38,8 +38,8 @@ export function workbuddyInstallation(platform: NodeJS.Platform): AgentCliInstal
 // WorkBuddy is CodeBuddy Code under its own name: the same command, folders, sessions and API-key accounts, a dialect that
 // reads each model's credit multiplier, and the words of an account out of credits.
 // What of CodeBuddy's adapter is CodeBuddy's own and not WorkBuddy's: the sessions its terminal kept, and the sign-in it
-// reads (one for the whole machine, CodeBuddy's). Left out here, so neither is taken for WorkBuddy's.
-const { transcripts: _terminalSessions, signedIn: _codebuddySignIn, ...shared } = codebuddy
+// reads (one for the whole machine, CodeBuddy's) along with its detect-sign-in shortcut. Left out here, so none is taken for WorkBuddy's.
+const { transcripts: _terminalSessions, signedIn: _codebuddySignIn, detectChecksDefaultSignIn: _codebuddyDetectSignIn, ...shared } = codebuddy
 
 // The same folders and API keys as CodeBuddy's, and the login of the WorkBuddy account run on as WorkBuddy's own app does: its access
 // token as the agent's auth token, no key, and the app's own client headers. The agent sends its own User-Agent; that one is left alone.
@@ -51,7 +51,8 @@ export const workbuddyAccounts: AccountSupport = {
   ...codebuddyAccounts,
   // No account of the user's own: the CLI's own sign-in is CodeBuddy's.
   own: false,
-  credits: { origin: workbuddyOrigin, renewalDue, sessionEnded },
+  credits: { origin: workbuddyOrigin },
+  browserSignIn: workbuddyBrowserSignIn,
   // Its day's check-in, read and claimed with the same token: the service counts its day in Shanghai.
   checkin: { timezone: 'Asia/Shanghai', status: checkinStatus, claim: claimCheckin },
   // Its sessions are the WorkBuddy app's for its site (workbuddy-account-home.ts); the user's own account has no folder of its own.

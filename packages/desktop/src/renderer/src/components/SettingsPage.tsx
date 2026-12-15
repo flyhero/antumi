@@ -161,6 +161,7 @@ function StartupSettings() {
 
 function GeneralSettings() {
   const language = usePreferences((s) => s.language)
+  const pauseBackgroundAnimations = usePreferences((s) => s.pauseBackgroundAnimations)
   const closeBehavior = useCloseBehaviorSupported()
   const storage = useAttachmentSweepSupported()
   return (
@@ -171,6 +172,8 @@ function GeneralSettings() {
             options={[{ value: 'system', label: t('SettingsPage.system') }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }]} />} />
         {canManageLoginItem() && <StartupSettings />}
         {closeBehavior && <WindowTraySettings />}
+        <SettingsRow label={t('SettingsPage.pauseBackgroundAnimations')} description={t('SettingsPage.pauseBackgroundAnimationsDescription')}
+          control={(labelId) => <Toggle labelId={labelId} checked={pauseBackgroundAnimations} onChange={(next) => setPreference('pauseBackgroundAnimations', next)} />} />
       </SettingsGroup>
       {storage && <StorageSettings />}
     </>
@@ -337,7 +340,7 @@ function useRunSettingsShown(): boolean {
 
 function usePermissionSettingsShown(): boolean {
   const chatSettings = useCore((s) => s.chatSettings)
-  return chatSettings?.defaultPermissionMode !== undefined || Boolean(chatSettings?.unattendedMode) || chatSettings?.userBrowser !== undefined
+  return chatSettings?.defaultPermissionMode !== undefined || Boolean(chatSettings?.unattendedMode)
 }
 
 function RunSettings() {
@@ -437,15 +440,6 @@ function PermissionSettings() {
               onChange={(unattendedMode) => void chooseUnattendedMode(unattendedMode)}
               options={UNATTENDED_MODES.map((value) => ({ value, label: UNATTENDED_LABEL[value] }))}
             />
-          )}
-        />
-      )}
-      {chatSettings?.userBrowser !== undefined && (
-        <SettingsRow
-          label={t('SettingsPage.letClaudeCodeUseYourChrome')}
-          description={t('SettingsPage.useTheClaudeInChromeExtensionToOpen')}
-          control={(labelId) => (
-            <Toggle labelId={labelId} checked={chatSettings.userBrowser ?? true} onChange={(next) => void setChatSettings({ userBrowser: next })} />
           )}
         />
       )}
@@ -917,7 +911,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
     group: t('AgentProfiles.title'),
     title: t('SettingsPage.localAgents'),
     description: t('SettingsPage.installationSignInAndDefaultsForAgentExecution'),
-    keywords: ['agent', '本机 Agent', 'Local Agents', '编程智能体', 'coding agents', t('ConversationList.agent'), t('SettingsPage.local'), t('InstalledAgentsSettings.installed'), t('AgentPicker.notInstalled'), t('SettingsPage.install'), t('SettingsPage.signIn'), t('SettingsPage.version'), t('SettingsPage.scan'), t('SettingsPage.environment'), t('SettingsPage.check'), 'path', t('SettingsPage.notFound'), t('RoutinesSection.enable'), t('SettingsPage.disable'), ...AGENT_KINDS],
+    keywords: ['agent', '本机 Agent', 'Local Agents', '编程智能体', 'coding agents', t('ConversationList.agent'), t('SettingsPage.local'), t('InstalledAgentsSettings.installed'), t('AgentPicker.notInstalled'), t('SettingsPage.install'), t('SettingsPage.signIn'), t('SettingsPage.version'), t('SettingsPage.scan'), t('SettingsPage.environment'), t('SettingsPage.check'), 'path', t('SettingsPage.notFound'), t('RoutinesSection.enable'), t('SettingsPage.disable'), t('ClaudeAutoCompactSettings.window'), 'auto-compaction', 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), ...AGENT_KINDS],
     Icon: RobotIcon,
     Body: AgentSettings,
     grouped: true
@@ -959,6 +953,7 @@ function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boo
     description: t('SettingsPage.generalDescription'),
     keywords: [
       'language', 'locale', 'English', '简体中文', '语言', t('language.interfaceLanguage'),
+      'performance', 'battery', '性能', '省电', t('SettingsPage.pauseBackgroundAnimations'), t('SettingsPage.pauseBackgroundAnimationsDescription'),
       ...(loginItem ? [
         'startup', 'launch', 'login', 'boot', 'autostart', 'auto start', '启动', '开机', '登录', '自动启动',
         t('Startup.title'), t('Startup.openAtLoginLabel')
@@ -997,7 +992,7 @@ const PERMISSIONS_PANEL: SettingsPanel = localized(() => ({
   description: t('SettingsPage.permissionsDescription'),
   keywords: [
     'permission', t('SettingsPage.defaultPermissionMode'), t('SettingsPage.defaultPermissionKeepExisting'), t('SettingsPage.scheduledRunPermissions'),
-    t('SettingsPage.unattended'), t('OverviewView.schedules'), t('SettingsPage.access'), 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome')
+    t('SettingsPage.unattended'), t('OverviewView.schedules'), t('SettingsPage.access')
   ],
   Body: PermissionSettings
 }))

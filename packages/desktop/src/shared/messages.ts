@@ -434,6 +434,7 @@ export const MESSAGES = {
   "AutoInvestigation.agentReadOnlyUnsupported": {"zh": "事项自动化已暂停，请选择支持只读的 Agent 继续", "en": "Issue automation is paused. Choose an agent that supports read-only access to continue."},
   "AutoInvestigation.providerUnavailable": {"zh": "模型服务商不可用，请检查配置", "en": "Model provider unavailable. Check its configuration."},
   "AutoInvestigation.quota": {"zh": "Agent 额度不足，等待恢复或手动处理", "en": "Agent quota exhausted. Waiting for quota or manual action."},
+  "AutoInvestigation.rateLimited": {"zh": "Agent 使用频率受限，等待手动处理", "en": "Agent rate limit reached. Waiting for manual action."},
   "AutoInvestigation.uncertain": {"zh": "首条指令的提交结果待确认，请打开会话检查", "en": "The initial instruction’s delivery is uncertain. Check the conversation."},
   "AutoInvestigation.storageFailed": {"zh": "运行记录保存失败，事项自动化已暂停", "en": "Could not save run records. Issue automation is paused."},
   "AutoInvestigation.userInput": {"zh": "需要你补充信息或确认方案", "en": "Needs your input or plan approval"},
@@ -907,6 +908,11 @@ export const MESSAGES = {
   "ChatCommandSettings.noMatches": {"zh": "没有匹配的命令", "en": "No matching commands"},
   "ChatCommandSettings.deleteNamed": {"zh": "删除 /{name}？之后将无法从输入框选用。", "en": "Delete /{name}? It will no longer be available in the composer."},
   "SkillsSettingsSection.emptyTitle": {"zh": "为 Agent 安装技能", "en": "Install skills for your agents"},
+  "SkillsSettingsSection.importFolder": {"zh": "从文件夹导入", "en": "Import from folder"},
+  "SkillsSettingsSection.chooseSkillFolder": {"zh": "选择包含 SKILL.md 的技能文件夹", "en": "Choose a skill folder containing SKILL.md"},
+  "SkillsSettingsSection.folderHint": {"zh": "只复制 SKILL.md 和 scripts、references、assets 里的资源。原文件夹保持不变，修改后可在「已安装」里检查更新。", "en": "Copies only SKILL.md and resources in scripts, references and assets. The original folder stays untouched. After editing it, check for updates under Installed."},
+  "SkillsSettingsSection.folderUnreadable": {"zh": "无法读取技能文件夹，请检查原文件夹的位置和访问权限。", "en": "Cannot read the skill folder. Check the original folder’s location and permissions."},
+  "SkillsSettingsSection.invalidFolder": {"zh": "请选择直接包含 SKILL.md 的技能文件夹。请使用原文件夹和原文件，避开链接。", "en": "Choose a skill folder with SKILL.md at its root. Use the original folder and files without links."},
   "SkillsSettingsSection.localTab": {"zh": "本机技能", "en": "On this machine"},
   "SkillsSettingsSection.localIntro": {"zh": "Agent 自己会从这些目录加载技能，不经过 Antumi；在这里只能查看，增删请直接改目录。悬停技能名可看说明。", "en": "Agents load these skills from their own folders, without Antumi. They are shown here only; add or remove them in the folders. Hover a name for what it does."},
   "SkillsSettingsSection.localRefresh": {"zh": "刷新", "en": "Refresh"},
@@ -920,7 +926,7 @@ export const MESSAGES = {
   "SkillsSettingsSection.filteredCount": {"zh": "显示 {count} / {total} 个仓库", "en": "Showing {count} of {total} repositories"},
   "SkillsSettingsSection.activationHelp": {"zh": "启用、更新与兼容性说明", "en": "Activation, updates and compatibility"},
   "SkillsSettingsSection.detailsAndMaintenance": {"zh": "技能明细与仓库维护", "en": "Skills and repository maintenance"},
-  "SkillsSettingsSection.installSafety": {"zh": "技能可能包含脚本，只安装你信任的仓库；安装后可选择启用范围。", "en": "Skills may contain scripts. Install only repositories you trust; choose their activation scope after installation."},
+  "SkillsSettingsSection.installSafety": {"zh": "技能可能包含脚本，请只安装信任的技能。安装后可选择启用范围。", "en": "Skills can include scripts. Install only skills you trust. Choose where to enable them after installation."},
   "McpSettingsSection.emptyTitle": {"zh": "把外部工具交给 Agent", "en": "Connect external tools to agents"},
   "McpSettingsSection.emptyHint": {"zh": "添加本地命令或远程 MCP 地址，也可导入已有配置。保存后测试连接，再查看服务器提供的工具。", "en": "Add a local command or remote MCP URL, or import existing configuration. Save and test the connection to inspect its tools."},
   "McpSettingsSection.enabled": {"zh": "已启用", "en": "Enabled"},
@@ -1104,6 +1110,8 @@ export const MESSAGES = {
   "AgentProfiles.noSearchMatches": {"zh": "没有匹配「{query}」的智能体。", "en": "No agents match “{query}”."},
   "ListSearch.byNameOrDescription": {"zh": "按名称或描述搜索", "en": "Search by name or description"},
   "AgentProfiles.role": {"zh": "智能体", "en": "Agent"},
+  "AgentProfiles.speed": {"zh": "速度档", "en": "Speed"},
+  "AgentProfiles.defaultSpeed": {"zh": "跟随默认", "en": "Follow default"},
   "AgentProfiles.configure": {"zh": "配置智能体", "en": "Configure agent"},
   "AgentProfiles.description": {"zh": "保存指令、模型与工具配置，直接聊天、加入团队或接受委派。", "en": "Save instructions, models and tools for conversations, teams and delegated work."},
   "AgentProfiles.create": {"zh": "新建智能体", "en": "New agent"},
@@ -1157,6 +1165,8 @@ export const MESSAGES = {
   "AgentProfiles.callable": {"zh": "允许调用的智能体", "en": "Agents it can call"},
   "AgentProfiles.skills": {"zh": "技能", "en": "Skills"},
   "AgentProfiles.inherit": {"zh": "沿用所选外部智能体的设置", "en": "Inherit this external agent’s settings"},
+  "AgentProfiles.skillsUnsupported": {"zh": "{agent} 暂不支持技能库里的技能", "en": "{agent} cannot use skills from the skills library yet"},
+  "AgentProfiles.skillsUnsupportedShort": {"zh": "不支持", "en": "Not supported"},
   "AgentProfiles.delegationMode": {"zh": "委派时的权限", "en": "Permission when delegated"},
   "AgentProfiles.delegationModeCaller": {"zh": "跟随主会话", "en": "Same as the calling conversation"},
   "AgentProfiles.searchSkills": {"zh": "搜索技能、描述或仓库", "en": "Search skills, descriptions or repositories"},
@@ -1166,6 +1176,7 @@ export const MESSAGES = {
   "GroupedChecklist.pickGroup": {"zh": "全选 {name}", "en": "Select all of {name}"},
   "GroupedChecklist.count": {"zh": "已选 {picked} / 共 {total}", "en": "{picked} of {total}"},
   "GroupedChecklist.noMatches": {"zh": "没有匹配的项", "en": "Nothing matches"},
+  "GroupedChecklist.unavailable": {"zh": "{name}（已不可用）", "en": "{name} (unavailable)"},
   "AgentProfiles.customMember": {"zh": "单独配置成员", "en": "Configure this member"},
   "AgentProfiles.noRole": {"zh": "直接使用外部智能体", "en": "Use an external agent directly"},
   "AgentProfiles.saveFromConversation": {"zh": "保存为智能体", "en": "Save as agent"},
@@ -1326,20 +1337,21 @@ export const MESSAGES = {
   "MobileSettings.relayChangeServer": {"zh": "更换服务器", "en": "Change server"},
   "MobileSettings.relayRemove": {"zh": "停用", "en": "Turn off"},
   "MobileSettings.relayRemoveConfirm": {"zh": "停用 WireGuard？这台电脑上的 WireGuard 密钥会删掉，手机上的 WireGuard 配置随之失效；服务器上的 WireGuard 不会动。", "en": "Turn off WireGuard? Deleting the keys on this computer also disables the phone’s tunnel. The server keeps its configuration."},
-  "MobileSettings.bridge": {"zh": "自己的服务器（Antumi 中转）", "en": "Your own server (Antumi bridge)"},
-  "MobileSettings.bridgeDescription": {"zh": "在你的服务器上装一个 Antumi 中转，手机经它连回这台电脑。手机上不用装别的，走 TCP，也不占手机的 VPN。", "en": "Install an Antumi bridge on your server, and the phone reaches this computer through it. Nothing else to install on the phone; it runs over TCP and leaves the phone's VPN free."},
-  "MobileSettings.bridgeNoServer": {"zh": "没有服务器的话，点「设置」看怎么用作者的中转。", "en": " No server? Click Set up to see how to use the author's."},
-  "MobileSettings.bridgeAuthor": {"zh": "没有服务器？用作者的中转", "en": "No server? Use the author's bridge"},
-  "MobileSettings.bridgeAuthorDescription": {"zh": "作者的中转只接受邀请：加作者微信 {wechat}（注明 Antumi），会收到一串只给你的邀请。跳过第 1 步，把它整串粘贴到第 2 步。邀请只能用一次，绑定这台电脑，不能转给别人。作者的中转带宽有限，不保证一直可用。", "en": "The author's bridge is by invitation: add the author on WeChat, {wechat} (mention Antumi), for a string made just for you. Skip step 1 and paste it whole into step 2. It works once, binds to this computer and cannot be shared. The author's bridge has limited bandwidth and may not always be up."},
-  "MobileSettings.bridgeCopyWechat": {"zh": "复制微信号", "en": "Copy WeChat ID"},
-  "MobileSettings.bridgeStep1": {"zh": "1. 在服务器上安装中转", "en": "1. Install the bridge on your server"},
+  "MobileSettings.bridge": {"zh": "自建中转", "en": "Host your own bridge"},
+  "MobileSettings.bridgeAuthor": {"zh": "联系作者开通", "en": "Ask the author for an invitation"},
+  "MobileSettings.bridgeAuthorDescription": {"zh": "手机在外也能连回这台电脑。加作者微信 {wechat}（备注 {note}）免费领取邀请，再把收到的邀请整串粘贴到下方。每份邀请仅限这台电脑使用一次。", "en": "Connect to this computer from your phone while away. Add {wechat} on WeChat (mention “{note}”) for a free invitation, then paste it in full below. Each invitation can be used once for this computer."},
+  "MobileSettings.bridgeCopyWechat": {"zh": "复制作者微信号", "en": "Copy the author’s WeChat ID"},
+  "MobileSettings.bridgeSponsor": {"zh": "赞助维护", "en": "Support maintenance"},
+  "MobileSettings.bridgeSuccess": {"zh": "中转服务连接成功", "en": "Connected to the bridge"},
+  "MobileSettings.bridgeSuccessSponsor": {"zh": "如果作者的免费中转帮到了你，欢迎随缘赞赏，支持服务持续运营。", "en": "If the author’s free bridge helped you, you’re welcome to donate to keep it running."},
+  "MobileSettings.bridgeSponsorDescription": {"zh": "如果作者的中转帮到了你，欢迎随缘赞助服务器费用。", "en": "If the author’s bridge helped you, you’re welcome to contribute toward server costs."},
   "MobileSettings.bridgeStep1Description": {"zh": "复制后用 root 登录 Linux 服务器粘贴执行，它会装好 Node.js 和中转，设成开机自动启动。再到云控制台的防火墙或安全组放行 TCP {port}。", "en": "Paste it into a root shell on a Linux server: it installs Node.js and the bridge and starts it at boot. Then allow TCP {port} in your cloud provider's firewall or security group."},
   "MobileSettings.bridgeCopyScript": {"zh": "复制安装脚本", "en": "Copy install script"},
-  "MobileSettings.bridgeStep2": {"zh": "2. 填服务器地址", "en": "2. Enter the server's address"},
+  "MobileSettings.bridgeStep2": {"zh": "填写邀请或中转地址", "en": "Enter an invitation or bridge address"},
   "MobileSettings.bridgeStep2Description": {"zh": "服务器的公网 IP 或域名；中转不在 {port} 端口时加上「:端口」。收到的是带「#」的一整串（邀请或口令）时，原样粘贴。", "en": "The server's public IP or host name; add “:port” if the bridge is not on {port}. Given a string with a “#” in it (an invitation or a code), paste it whole."},
   "MobileSettings.bridgeInvalid": {"zh": "「{address}」不是 IP 或域名（可以带 :端口，不要带 ws://）", "en": "“{address}” is not an IP or host name (a :port may follow; leave out ws://)"},
-  "MobileSettings.bridgeStep3": {"zh": "3. 手机连上", "en": "3. Phones connect"},
-  "MobileSettings.bridgeStep3Description": {"zh": "新配对的手机扫码就会用上中转；已经配对的手机在家里连上电脑一次就会记下。手机 App 要更新到最新版，旧版不认中转。", "en": "Phones paired from now on use the bridge from their QR code; one paired before picks it up the next time it connects at home. The phone app must be up to date: older versions do not know the bridge."},
+  "MobileSettings.bridgeStep3": {"zh": "连接状态", "en": "Connection status"},
+  "MobileSettings.bridgeStep3Description": {"zh": "请使用最新版手机 App，新设备扫码配对，已配对的设备直连电脑一次即可使用中转。", "en": "Use the latest mobile app, then scan to pair a new device or connect a paired device directly to this computer once to use the bridge."},
   "MobileSettings.bridgeOff": {"zh": "打开「允许手机连接」后自动连接中转。", "en": "Connects to the bridge once “Allow phones to connect” is on."},
   "MobileSettings.bridgeConnecting": {"zh": "正在连接中转……一直连不上的话，检查脚本是否执行成功、TCP 端口是否已放行。", "en": "Connecting to the bridge… If it stays like this, check that the script ran and the TCP port is allowed."},
   "MobileSettings.bridgeConnected": {"zh": "已连上中转 {address}", "en": "Connected to the bridge at {address}"},
@@ -1347,27 +1359,17 @@ export const MESSAGES = {
   "MobileSettings.bridgeFailed": {"zh": "连不上中转，正在重试：{error}", "en": "Cannot reach the bridge, retrying: {error}"},
   "MobileSettings.bridgeConnectedAs": {"zh": "已连上中转 {address}，登记为「{label}」", "en": "Connected to the bridge at {address} as “{label}”"},
   "MobileSettings.bridgeDraining": {"zh": "已连上中转 {address}，但它本月的流量快用完了，下个周期之前手机连不进来。", "en": "Connected to the bridge at {address}, but it is near its monthly traffic cap: phones cannot come through until its next period."},
-  "MobileSettings.bridgeTokenRequired": {"zh": "这个中转只接受邀请。向中转的主人要一个邀请，把「地址#邀请」整串填在第 2 步。", "en": "This bridge is by invitation only. Ask its owner for an invitation and enter the whole “address#invitation” in step 2."},
+  "MobileSettings.bridgeTokenRequired": {"zh": "这个中转只接受邀请。向中转的主人要一个邀请，把「地址#邀请」整串填到上方的地址栏。", "en": "This bridge is by invitation only. Ask its owner for an invitation and enter the whole “address#invitation” in the address field above."},
   "MobileSettings.bridgeTokenInvalid": {"zh": "邀请无效或已经用过。每个邀请只能用一次，请向中转的主人要一个新的。", "en": "This invitation is not valid or has been used. Each one works once: ask the bridge's owner for a new one."},
   "MobileSettings.bridgeTokenExpired": {"zh": "邀请已过期，请向中转的主人要一个新的。", "en": "This invitation has expired: ask the bridge's owner for a new one."},
-  "MobileSettings.bridgeCodeRequired": {"zh": "这个中转要口令才能加入。向中转的主人要「地址#code.口令」这样一整串，填在第 2 步。", "en": "This bridge needs a code to join. Ask its owner for the whole “address#code.…” string and enter it in step 2."},
-  "MobileSettings.bridgeCodeInvalid": {"zh": "口令不对。向中转的主人核对后，把「地址#code.口令」整串重新填在第 2 步。", "en": "The code is wrong. Check it with the bridge's owner and enter the whole “address#code.…” string in step 2 again."},
+  "MobileSettings.bridgeCodeRequired": {"zh": "这个中转要口令才能加入。向中转的主人要「地址#code.口令」这样一整串，填到上方的地址栏。", "en": "This bridge needs a code to join. Ask its owner for the whole “address#code.…” string and enter it in the address field above."},
+  "MobileSettings.bridgeCodeInvalid": {"zh": "口令不对。向中转的主人核对后，把「地址#code.口令」整串重新填到上方的地址栏。", "en": "The code is wrong. Check it with the bridge's owner and enter the whole “address#code.…” string in step 2 again."},
   "MobileSettings.bridgeRemoved": {"zh": "中转的主人已移除这台电脑。要重新加入，先停用中转，再用新的邀请设置。", "en": "The bridge's owner removed this computer. To join again, turn off the bridge, then set it up with a new invitation."},
   "MobileSettings.bridgeKeyMismatch": {"zh": "这个中转记着这台电脑的另一把密钥。停用中转后重新设置。", "en": "This bridge knows this computer by another key. Turn off the bridge and set it up again."},
   "MobileSettings.bridgeFull": {"zh": "中转已满，接不了新的电脑，正在重试。", "en": "The bridge is full and takes no new computers; retrying."},
   "MobileSettings.bridgeDrained": {"zh": "中转本月的流量快用完了，下个周期之前不接新的电脑，正在重试。", "en": "The bridge is near its monthly traffic cap and takes no new computers until its next period; retrying."},
   "MobileSettings.bridgeInvalidToken": {"zh": "「#」后面的邀请不完整：把收到的整串原样粘贴。", "en": "The invitation after “#” is incomplete: paste the whole string as you received it."},
   "MobileSettings.bridgeInvalidCode": {"zh": "「#code.」后面的口令不对：要 16 到 128 个字母、数字、- 或 _。", "en": "The code after “#code.” must be 16 to 128 letters, digits, - or _."},
-  "MobileSettings.bridgeNodes": {"zh": "也使用这台中转推荐的节点", "en": "Also use the nodes this bridge recommends"},
-  "MobileSettings.bridgeNodesDescription": {"zh": "节点是别人运营的中转，只经手加密后的内容，但能看到这台电脑和手机的 IP 地址。", "en": "Nodes are bridges run by other people: they carry only encrypted content, but can see this computer's and the phone's IP addresses."},
-  "MobileSettings.bridgeNodeOff": {"zh": "未连接", "en": "Not connected"},
-  "MobileSettings.bridgeNodeConnecting": {"zh": "正在连接……", "en": "Connecting…"},
-  "MobileSettings.bridgeNodeConnected": {"zh": "已连上", "en": "Connected"},
-  "MobileSettings.bridgeNodeDraining": {"zh": "已连上，但它本月的流量快用完了，手机暂时连不进来", "en": "Connected, but near its monthly traffic cap: phones cannot come through for now"},
-  "MobileSettings.bridgeNodePassInvalid": {"zh": "节点不认这台电脑的通行证，等中转发来新的", "en": "The node does not accept this computer's pass; waiting for a new one from the bridge"},
-  "MobileSettings.bridgeNodePassExpired": {"zh": "通行证已过期，等中转发来新的", "en": "The pass has expired; waiting for a new one from the bridge"},
-  "MobileSettings.bridgeNodeRemoved": {"zh": "节点的主人已移除这台电脑", "en": "The node's owner removed this computer"},
-  "MobileSettings.bridgeNodeFailed": {"zh": "连不上，正在重试：{error}", "en": "Cannot reach it, retrying: {error}"},
   "MobileSettings.bridgeRemoveConfirm": {"zh": "停用 Antumi 中转？手机将无法通过它连接这台电脑。服务器会保留中转服务。", "en": "Turn off Antumi bridge? Phones will lose access through this bridge. The service stays on the server."},
   "MobileSettings.projectRoot": {"zh": "手机可选项目目录", "en": "Shared project folder"},
   "MobileSettings.projectRootDescription": {"zh": "允许可操作的手机在此目录及其子目录中新建会话。", "en": "Allow operating phones to start conversations in this folder and its subfolders."},
@@ -1541,7 +1543,8 @@ export const MESSAGES = {
   "labels.chatCatalogEmpty": {"zh": "没有返回可用模型，请检查它的账号或模型配置", "en": "It returned no models; check its account or model settings"},
   "labels.dshCatalogEmpty": {"zh": "antumi 配置未返回可用模型。Harness 桌面版的专属服务商配置不会自动带入。请检查此配置的服务商和 DeepSeek 凭据，或在会话中选择 Antumi 的模型服务商。", "en": "The antumi profile returned no models. Harness Desktop’s private provider settings are separate. Check this profile’s providers and DeepSeek credentials, or select an Antumi model provider in the conversation."},
   "labels.dshCatalogNoApiKey": {"zh": "DeepSeek Harness 报告 antumi 配置缺少服务商 API Key。请检查凭据，或在会话中选择 Antumi 的模型服务商。", "en": "DeepSeek Harness reported a missing provider API key in the antumi profile. Check the credentials or select an Antumi model provider in the conversation."},
-  "labels.dshRuntimeInstallFailed": {"zh": "DeepSeek Harness 首次准备失败，需要 pnpm 和网络，就绪后重试", "en": "DeepSeek Harness could not prepare; it needs pnpm and a network connection, then try again"},
+  "labels.dshPnpmStoreMismatch": {"zh": "pnpm 存储不匹配。退出 Antumi 和相关 DeepSeek Harness 会话，将详情中的 node_modules 目录改名备份，再打开 Antumi 重新验证本机模型", "en": "pnpm store mismatch. Quit Antumi and related DeepSeek Harness sessions, rename the node_modules directory shown in the details to keep a backup, then reopen Antumi and verify local models again"},
+  "labels.dshRuntimeInstallFailed": {"zh": "DeepSeek Harness 运行时准备失败", "en": "DeepSeek Harness runtime preparation failed"},
   "labels.dshRuntimeMissing": {"zh": "Antumi 缺少 DeepSeek Harness 运行时，请重新安装 Antumi", "en": "Antumi is missing the DeepSeek Harness runtime; reinstall Antumi"},
   "SkillsSettingsSection.activationMode": { "zh": "启用方式", "en": "Activation" },
   "SkillsSettingsSection.enableAll": { "zh": "全部启用", "en": "Enable all" },
@@ -1828,6 +1831,12 @@ export const MESSAGES = {
   "InstalledAgentsSettings.backendAuto": {"zh":"自动","en":"Auto"},
   "InstalledAgentsSettings.backendActive": {"zh":"当前使用：{active} · 切换后对新对话生效","en":"Active: {active} · applies to new conversations"},
   "InstalledAgentsSettings.backendHint": {"zh":"切换后对新对话生效；已有会话保持原后端。","en":"Applies to new conversations; existing chats stay on their current backend."},
+  "InstalledAgentsSettings.backendUpgradeHint": {"zh":"检测到本机已安装 {preferred}，可在上方切换（对新对话生效）。","en":"{preferred} is installed on this machine. You can switch above (applies to new conversations)."},
+  "InstalledAgentsSettings.defaultModel": {"zh":"默认模型","en":"Default model"},
+  "InstalledAgentsSettings.defaultModelFollow": {"zh":"跟随外部默认","en":"Follow agent default"},
+  "InstalledAgentsSettings.defaultModelFollowActive": {"zh":"跟随外部默认（当前：{model}）","en":"Follows agent default (currently {model})"},
+  "InstalledAgentsSettings.defaultModelFollowHint": {"zh":"未单独指定时，使用该工具自身的默认模型。","en":"Uses the agent's own default model unless overridden."},
+  "InstalledAgentsSettings.defaultModelOverrideHint": {"zh":"仅在 Antumi 内对新对话、委派和任务生效，不修改该工具的本地配置。","en":"Applies to new conversations, delegations, and tasks in Antumi only; does not change the tool's own config."},
   "InstalledAgentsSettings.details": {"zh": "详情", "en": "Details"},
   "InstalledAgentsSettings.ready": {"zh": "已就绪", "en": "Ready"},
   "InstalledAgentsSettings.needsSignIn": {"zh": "需登录", "en": "Sign-in required"},
@@ -2383,6 +2392,10 @@ export const MESSAGES = {
   "AgentModelPicker.agentDefaultModel": {
     "zh": "Agent 默认模型",
     "en": "Agent default model"
+  },
+  "AgentModelPicker.defaultOption": {
+    "zh": "默认",
+    "en": "Default"
   },
   "AgentModelPicker.unlisted": {
     "zh": "不在当前模型列表中，仍按这个名字启动",
@@ -3628,6 +3641,7 @@ export const MESSAGES = {
     "zh": "沿用本次团队配置",
     "en": "Use this team's configuration"
   },
+  "ChatOptionsBar.changeSpeedAfterThisTurn": {"zh": "回合结束后才能换速度档", "en": "Change the speed after this turn ends"},
   "ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn": {
     "zh": "回合结束后才能换模型和推理强度",
     "en": "Change model and reasoning effort after this turn ends"
@@ -3827,6 +3841,14 @@ export const MESSAGES = {
   "ChatPlan.afterApprovalTheLeaderAssignsWorkToMembers": {
     "zh": "批准后，队长按这份计划给「{value1}」的成员派活。",
     "en": "After approval, the team lead assigns work to members of “{value1}” using this plan."
+  },
+  "ChatPlan.teamUnavailable": {
+    "zh": "团队资料暂不可用，可以先保存计划，稍后再交给团队。",
+    "en": "Team details are unavailable. You can save the plan now and assign it to the team later."
+  },
+  "ChatPlan.chooseAgain": {
+    "zh": "请重新选择",
+    "en": "Choose again"
   },
   "ChatPlan.dependenciesAreUnfinishedSaveThePlanNowThen": {
     "zh": "依赖的任务还没完成：现在只能保存计划，等它们完成后开始执行时再按计划做。",
@@ -4454,6 +4476,14 @@ export const MESSAGES = {
   "ChatUsageLimit.conversationQuotaExhausted": {
     "zh": "会话额度已用完",
     "en": "Conversation quota exhausted"
+  },
+  "ChatUsageLimit.workbuddyRateLimited": {
+    "zh": "WorkBuddy 使用频率受限",
+    "en": "WorkBuddy rate limit reached"
+  },
+  "ChatUsageLimit.limitResetsAt": {
+    "zh": "限制重置时间 {time}",
+    "en": "Limit resets at {time}"
   },
   "ChatUsageLimit.autoResumeStopped": {
     "zh": "连续 3 次自动续跑都又撞上额度，中间没有一轮跑完，已停止自动续跑。可以稍后手动重试，或重新勾选自动继续。",
@@ -5892,6 +5922,9 @@ export const MESSAGES = {
   "DiscussionAttachments.uploading": {"zh": "正在上传文本文件…", "en": "Uploading text files…"},
   "DiscussionDraft.imagesStayBehind": {"zh": "单人会话草稿中仍保留已添加的 {count} 张图片。", "en": "The one-agent draft still has its {count} {count, plural, one {image} other {images}}."},
   "DiscussionDraft.membersReadOnly": {"zh": "成员只读", "en": "Read-only members"},
+  "ChatOptionsBar.permissionUnavailableInSession": {"zh": "当前会话无法切换到完全权限，已保留当前权限模式。", "en": "Full access is unavailable in this conversation. Your current permission mode is still active."},
+  "DiscussionDraft.permissionRequiresProtectedAttachments": {"zh": "群聊需要保护附件目录。请选另一种权限模式。", "en": "Group chats protect their attachments. Choose another permission mode."},
+  "DiscussionDraft.memberPermissionBlocked": {"zh": "请为「{name}」选择群聊可用的权限模式。", "en": "Choose a permission mode available in group chats for {name}."},
   "DiscussionDraft.membersReadOnlyHint": {"zh": "讨论规则要求成员只读：可以读所选项目的代码，不改文件、不执行计划。权限模式只决定它们是否先问你", "en": "The discussion's rules keep members read-only: they read the projects' code but do not edit files or run plans. The permission mode only decides whether they ask you first"},
   "DiscussionDraft.newGroupChat": {
     "zh": "新群聊",
@@ -7300,6 +7333,14 @@ export const MESSAGES = {
     "zh": "已登录",
     "en": "Signed in"
   },
+  "InstalledAgentsSettings.signInChecking": {
+    "zh": "确认中",
+    "en": "Checking"
+  },
+  "InstalledAgentsSettings.signInCheckFailed": {
+    "zh": "校验失败",
+    "en": "Check failed"
+  },
   "InstalledAgentsSettings.notSignedIn": {
     "zh": "未登录",
     "en": "Not signed in"
@@ -8091,6 +8132,134 @@ export const MESSAGES = {
   "OverviewView.noWorkInProgress": {
     "zh": "暂时没有进行中的工作",
     "en": "No work in progress"
+  },
+  "OverviewView.todoViewMode": {
+    "zh": "待办分组方式",
+    "en": "To-do grouping"
+  },
+  "OverviewView.groupByConversation": {
+    "zh": "按会话",
+    "en": "By conversation"
+  },
+  "OverviewView.groupByProject": {
+    "zh": "按项目",
+    "en": "By project"
+  },
+  "OverviewView.todoOwnerFilter": {
+    "zh": "按归属筛选待办",
+    "en": "Filter to-dos by owner"
+  },
+  "OverviewView.ownerAll": {
+    "zh": "全部",
+    "en": "All"
+  },
+  "OverviewView.ownerUser": {
+    "zh": "归我",
+    "en": "For me"
+  },
+  "OverviewView.ownerAgent": {
+    "zh": "Agent 可接着做",
+    "en": "Agent can continue"
+  },
+  "OverviewView.batchComplete": {
+    "zh": "批量完成",
+    "en": "Batch complete"
+  },
+  "OverviewView.selectedCount": {
+    "zh": "已选 {value1} 项",
+    "en": "{value1} selected"
+  },
+  "OverviewView.selectedAcrossConversations": {
+    "zh": "已选 {value1} 项（来自 {value2} 个会话）",
+    "en": "{value1} selected across {value2} {value2, plural, one {conversation} other {conversations}}"
+  },
+  "OverviewView.selectAllCurrent": {
+    "zh": "全选当前",
+    "en": "Select all"
+  },
+  "OverviewView.clearSelection": {
+    "zh": "取消全选",
+    "en": "Clear selection"
+  },
+  "OverviewView.markSelectedDone": {
+    "zh": "标记完成 ({value1})",
+    "en": "Mark done ({value1})"
+  },
+  "OverviewView.markingSelectedDone": {
+    "zh": "标记中…",
+    "en": "Marking…"
+  },
+  "OverviewView.selectTodoItem": {
+    "zh": "选择：{value1}",
+    "en": "Select: {value1}"
+  },
+  "OverviewView.deselectTodoItem": {
+    "zh": "取消选择：{value1}",
+    "en": "Deselect: {value1}"
+  },
+  "OverviewView.selectTodoItemFromSource": {
+    "zh": "选择：{value1}（{value2}）",
+    "en": "Select: {value1} ({value2})"
+  },
+  "OverviewView.deselectTodoItemFromSource": {
+    "zh": "取消选择：{value1}（{value2}）",
+    "en": "Deselect: {value1} ({value2})"
+  },
+  "OverviewView.completeTodoItemFromSource": {
+    "zh": "完成：{value1}（{value2}）",
+    "en": "Complete: {value1} ({value2})"
+  },
+  "OverviewView.markIncompleteFromSource": {
+    "zh": "取消完成：{value1}（{value2}）",
+    "en": "Mark incomplete: {value1} ({value2})"
+  },
+  "OverviewView.selectGroupTodos": {
+    "zh": "全选「{value1}」的待办",
+    "en": "Select all to-dos in “{value1}”"
+  },
+  "OverviewView.deselectGroupTodos": {
+    "zh": "取消全选「{value1}」的待办",
+    "en": "Deselect all to-dos in “{value1}”"
+  },
+  "OverviewView.fromConversations": {
+    "zh": "{value1} 个会话",
+    "en": "{value1} {value1, plural, one {conversation} other {conversations}}"
+  },
+  "OverviewView.openSourceConversation": {
+    "zh": "查看来源会话：{value1}",
+    "en": "Open source conversation: {value1}"
+  },
+  "OverviewView.remainingProjects": {
+    "zh": "其余 {value1} 个项目",
+    "en": "{value1} more {value1, plural, one {project} other {projects}}"
+  },
+  "OverviewView.expandRemainingItems": {
+    "zh": "展开其余 {value1} 项",
+    "en": "Show {value1} more"
+  },
+  "OverviewView.collapseItems": {
+    "zh": "收起",
+    "en": "Show fewer"
+  },
+  "OverviewView.noMatchingToDos": {
+    "zh": "当前筛选下没有待办",
+    "en": "No to-dos match this filter"
+  },
+  "OverviewView.batchCompletePartialFailure": {
+    "zh": "已完成 {value1} 项，仍有 {value2} 项未完成，可重试",
+    "en": "Completed {value1}, {value2} failed — you can retry"
+  },
+  "OverviewView.batchCompleteUnavailable": {
+    "zh": "{value1} 项待办已不可用",
+    "en": "{value1} {value1, plural, one {to-do is} other {to-dos are}} no longer available"
+  },
+  "OverviewView.batchCompleteSomeUnavailable": {
+    "zh": "已完成 {value1} 项，另有 {value2} 项已不可用",
+    "en": "Completed {value1}; {value2} no longer available"
+  },
+  "OverviewView.batchCompletePartialFailureAndUnavailable": {
+    "zh": "已完成 {value1} 项，仍有 {value2} 项未完成可重试，另有 {value3} 项已不可用",
+    "en": "Completed {value1}; {value2} failed — you can retry; {value3} no longer available"
   },
   "PanelSeparator.resize": {
     "zh": "调整{panelName}宽度",
@@ -9789,8 +9958,8 @@ export const MESSAGES = {
     "en": "Skills"
   },
   "SettingsPage.installAgentSkillsSkillMdFromGitRepositories": {
-    "zh": "从 Git 仓库安装 Agent Skills（SKILL.md），Agent 启动时带上。",
-    "en": "Install Agent Skills (SKILL.md) from Git repositories and load them when Agents start."
+    "zh": "安装和管理 Agent Skills（SKILL.md），Agent 启动时加载已启用的技能。",
+    "en": "Install and manage Agent Skills (SKILL.md). Agents load enabled skills on startup."
   },
   "SettingsPage.plugins": {
     "zh": "插件",
@@ -10437,6 +10606,12 @@ export const MESSAGES = {
     "zh": "队长",
     "en": "Team lead"
   },
+  "SquadWorkPanel.changeModel": { "zh": "更换模型", "en": "Change model" },
+  "SquadWorkPanel.changeMemberModel": { "zh": "为{name}更换本任务使用的模型", "en": "Change the model for {name} in this task" },
+  "SquadWorkPanel.taskModel": { "zh": "更换本任务使用的模型", "en": "Change model for this task" },
+  "SquadWorkPanel.modelBusy": { "zh": "请等待当前工作结束，或先停止团队再更换模型。", "en": "Wait for this work to finish or stop the team before changing the model." },
+  "SquadWorkPanel.leaderModelHint": { "zh": "队长从下一条消息或成员结果起使用新模型，团队设置不变。", "en": "The lead uses the new model for the next message or member result. Team settings stay the same." },
+  "SquadWorkPanel.memberModelHint": { "zh": "下次派活或重试时使用新模型，团队设置不变。", "en": "The new model applies to the next assignment or retry. Team settings stay the same." },
   "SquadWorkPanel.working_1865": {
     "zh": "{working} 人在干",
     "en": "{working} working"
@@ -10456,6 +10631,12 @@ export const MESSAGES = {
   "SquadWorkPanel.pastRuns": {
     "zh": "历史运行",
     "en": "Past runs"
+  },
+  "SquadWorkPanel.teamPaused": {"zh": "团队已暂停", "en": "Team paused"},
+  "SquadWorkPanel.retryingLeader": {"zh": "正在重试唤醒队长", "en": "Retrying leader startup"},
+  "SquadWorkPanel.wakeTimeout": {
+    "zh": "队长多次启动超时，团队已暂停。成员结果已保留，点击「继续团队」重试。",
+    "en": "The team paused after repeated leader startup timeouts. Member results are saved. Select Resume team to retry."
   },
   "SquadWorkPanel.resumeSquad": {
     "zh": "继续团队",
@@ -11122,6 +11303,13 @@ export const MESSAGES = {
     "zh": "回到任务看板 Esc",
     "en": "Back to task board Esc"
   },
+  "TaskBoard.view": {"zh": "任务视图", "en": "Task view"},
+  "TaskBoard.board": {"zh": "看板", "en": "Board"},
+  "TaskBoard.list": {"zh": "列表", "en": "List"},
+  "TaskBoard.table": {"zh": "表格", "en": "Table"},
+  "TaskBoard.swimlanes": {"zh": "泳道", "en": "Swimlanes"},
+  "TaskBoard.primaryProject": {"zh": "主项目", "en": "Main project"},
+  "TaskBoard.action": {"zh": "操作", "en": "Action"},
   "TaskBoard.byRecentActivity": {
     "zh": "按最近活动",
     "en": "By recent activity"
@@ -11210,6 +11398,14 @@ export const MESSAGES = {
   "TaskBoard.allAgents": {
     "zh": "全部 Agent",
     "en": "All Agents"
+  },
+  "TaskChat.teamPlanReady": {
+    "zh": "已确认，等待团队启动",
+    "en": "Approved, waiting for team to start"
+  },
+  "TaskActions.retryTeamStart": {
+    "zh": "重试启动团队",
+    "en": "Retry team launch"
   },
   "TaskChat.assignedToDevelopmentSquad": {
     "zh": "已交给团队执行",
@@ -14010,9 +14206,13 @@ export const MESSAGES = {
     "zh": "规划用的只读副本",
     "en": "Read-only planning checkout"
   },
+  "worktreeGroups.sameTree": {
+    "zh": "内容与 {into} 的 {commit} 一致",
+    "en": "Contents match {commit} on {into}"
+  },
   "worktreeGroups.commitsNotMergedInto": {
-    "zh": "{count} 个提交还没合进 {into}",
-    "en": "{count} {count, plural, one {commit} other {commits}} not merged into {into}"
+    "zh": "{count} 个提交不在 {into} 的历史中",
+    "en": "{count} {count, plural, one {commit} other {commits}} outside the history of {into}"
   },
   "worktreeGroups.mergedInto": {
     "zh": "已合进 {into}",
@@ -14392,7 +14592,7 @@ export const MESSAGES = {
   "ChatHandoff.keepsProvider": { "zh": "沿用服务商「{value1}」", "en": "Keeps {value1}" },
   "AgentAccounts.title": { "zh": "账号", "en": "Accounts" },
   "AgentAccounts.onServer": {"zh": "后端在服务器上，账号也登录在服务器上：添加账号时，在服务器上的终端里按提示完成登录。也可以给 Agent 配模型服务商。", "en": "The backend runs on a server, so accounts sign in there: adding one opens a terminal on the server; follow its prompts. You can also give an Agent a model provider."},
-  "AgentAccounts.description": { "zh": "登录多个 Claude、Codex、Antigravity、TRAE、WorkBuddy 账号，或添加 CodeBuddy 的 API Key；在状态栏切换，也可以给每个会话单独选账号。", "en": "Sign in to several Claude, Codex, Antigravity, TRAE and WorkBuddy accounts, or add CodeBuddy API keys; switch in the status bar, or pick one for each conversation." },
+  "AgentAccounts.description": { "zh": "登录多个 Claude、Codex、Antigravity、TRAE、WorkBuddy、CodeBuddy 账号；在状态栏切换，也可以给每个会话单独选账号。", "en": "Sign in to several Claude, Codex, Antigravity, TRAE, WorkBuddy and CodeBuddy accounts; switch in the status bar, or pick one for each conversation." },
   "AgentAccounts.intro": { "zh": "每个账号在自己的配置目录里运行，会话历史、设置、技能和 MCP 服务器与本机账号共享，所以换号后会话原样接着跑。正在运行的会话保持原账号，之后启动的用当前账号；在会话输入框下方选定了账号的会话，一直用它，也不参与额度用完时的自动切换。", "en": "Each account runs in a config folder of its own that shares conversation history, settings, skills and MCP servers with your own, so a conversation carries on as it was after a switch. Running conversations keep their account; whatever starts next uses the active one. A conversation given an account below its composer keeps it, and is not moved when one runs out." },
   "AgentAccounts.own": { "zh": "本机账号", "en": "Default account" },
   "AgentAccounts.unnamed": { "zh": "账号 {value1}", "en": "Account {value1}" },
@@ -14425,6 +14625,7 @@ export const MESSAGES = {
   "AgentAccounts.freshBrowserHint": { "zh": "要登录的是另一个账号：先在浏览器里退出当前的 {value1} 账号，或把登录链接复制到无痕窗口里打开，否则授权页会直接用浏览器里已登录的账号。", "en": "To add a different account, first sign out of the {value1} account in your browser, or open the sign-in link in a private window; otherwise the page authorizes the account the browser is already signed in to." },
   "AgentAccounts.duplicate": { "zh": "这和「{value1}」是同一个账号，没有添加。{value2} 的授权页会直接用浏览器里已登录的账号：先在浏览器里退出它，或把登录链接复制到无痕窗口里打开，再添加一次。", "en": "That is the same account as {value1}, so none was added. The {value2} authorization page uses the account the browser is already signed in to: sign out of it in the browser, or open the sign-in link in a private window, then add again." },
   "AgentAccounts.addKey": { "zh": "添加", "en": "Add" },
+  "AgentAccounts.addWithKey": { "zh": "用 API Key 添加", "en": "Add with an API key" },
   "AgentAccounts.changeKey": { "zh": "更换 API Key", "en": "Change API key" },
   "AgentAccounts.creditsToken": { "zh": "令牌", "en": "Token" },
   "AgentAccounts.creditsUserId": { "zh": "用户 ID", "en": "User ID" },
@@ -14455,6 +14656,11 @@ export const MESSAGES = {
   "AgentAccounts.checkinSucceeded": { "zh": "签到成功", "en": "Checked in" },
   "AgentAccounts.checkinSucceededCredit": { "zh": "签到成功，得 {value1} 积分", "en": "Checked in; got {value1} credits" },
   "AgentAccounts.checkinAlready": { "zh": "今天已经签到过了", "en": "Already checked in today" },
+  "AgentAccounts.checkinDeviceMissing": { "zh": "这台电脑签不了", "en": "This computer cannot check in" },
+  "AgentAccounts.checkinDeviceUsed": { "zh": "这台电脑今天已经给别的账号签过到了", "en": "This computer already checked in another account today" },
+  "AgentAccounts.checkinSignInMissing": { "zh": "登录后可以查询签到", "en": "Sign in to read the check-in" },
+  "AgentAccounts.checkinSignInExpired": { "zh": "登录已过期，请重新登录这个账号后再查", "en": "The sign-in has expired; sign in to this account again, then read it again" },
+  "AgentAccounts.checkinSignInClaimExpired": { "zh": "签到失败：登录已过期，请重新登录这个账号", "en": "Could not check in: the sign-in has expired; sign in to this account again" },
   "AgentAccounts.browserSignIn": { "zh": "在浏览器里登录", "en": "Sign in in the browser" },
   "AgentAccounts.browserSignInAgain": { "zh": "重新在浏览器里登录", "en": "Sign in in the browser again" },
   "AgentAccounts.browserOpen": { "zh": "打开登录页", "en": "Open the sign-in page" },
@@ -14480,6 +14686,7 @@ export const MESSAGES = {
   "WorkbuddyPlugins.confirm": { "zh": "安装「{value1}」？它是{value2}写的第三方代码，WorkBuddy 的对话会运行它。", "en": "Install {value1}? It is third-party code by {value2} that WorkBuddy chats run." },
   "AgentAccounts.browserClose": { "zh": "关闭", "en": "Close" },
   "AgentAccounts.browserNote": { "zh": "这一步会以 WorkBuddy 官方客户端的身份（应用名与版本号）向 WorkBuddy 发请求；它不是 WorkBuddy 提供给第三方的接口，可能违反其条款，账号有被限制的风险。国内版的登录、余额和对话已在真实账号上试过，签到和国际版还没有。", "en": "This sends requests to WorkBuddy as its official client (its app name and version). It is not an interface WorkBuddy offers third parties, may break its terms, can put the account at risk. Sign-in, credits and chat have been tried on a real China-site account; check-in and the international site have not." },
+  "AgentAccounts.browserNoteCli": { "zh": "这一步按 {value1} 命令行在终端里登录的方式向 {value1} 发请求，登录后命令行用这个登录运行。还没有在真实账号上试过。", "en": "This signs in to {value1} the way its command line does from a terminal, and the command line then runs on that sign-in. It has not been tried on a real account yet." },
   "AgentAccounts.creditsFromBrowser": { "zh": "浏览器登录，自动续期", "en": "Browser sign-in, renewed automatically" },
   "AgentAccounts.creditsNone": { "zh": "没有填令牌，读不到余额", "en": "No token, so no credit balance" },
   "AgentAccounts.creditsNoneCheckin": { "zh": "没有填令牌，读不到余额和签到状态", "en": "Add a token to see the credit balance and check-in status" },
@@ -15074,6 +15281,10 @@ export const MESSAGES = {
   "labels.conversationInUseArchiveOrDeleteBeforeCleaning": {"zh": "会话还在使用，归档或删除会话后才能清理它的 worktree", "en": "The conversation is still in use. Archive or delete it before cleaning its worktree"},
   "BranchHolder.heldByArchivedConversationCleanable": {"zh": "「{branch}」仍被已归档会话「{title}」的 worktree 占用。清理那个 worktree 就能释放这个分支，分支和提交都保留，之后取出那个会话会重新建好。", "en": "{branch} is still checked out in the worktree of archived “{title}”. Cleaning up that worktree frees the branch; the branch and its commits stay, and unarchiving the conversation lays it out again."},
   "BranchHolder.cleanAndSwitch": {"zh": "清理那个 worktree 并切换", "en": "Clean up that worktree and switch"},
+  "ClaudeAutoCompactSettings.runtime": {"zh": "运行设置", "en": "Runtime settings"},
+  "ClaudeAutoCompactSettings.runtimeTitle": {"zh": "Claude Code 运行设置", "en": "Claude Code runtime settings"},
+  "ClaudeAutoCompactSettings.window": {"zh": "自动压缩窗口", "en": "Auto-compaction window"},
+  "ClaudeAutoCompactSettings.description": {"zh": "留空沿用 Claude Code 设置。填写后为使用本机配置的会话指定压缩窗口，优先于 Claude Code 保存的窗口，在下次启动进程时生效。", "en": "Leave blank to use Claude Code’s settings. A custom window takes precedence over Claude Code’s saved window for conversations using the local configuration, starting with the next process launch."},
   "WorktreeCleanSettings.cleanUpUnusedWorktrees": {"zh": "自动清理用不上的 worktree", "en": "Clean up unused worktrees automatically"},
   "WorktreeCleanSettings.description": {"zh": "已归档、已删除的会话和已删除任务的 worktree，到期后自动清理。有未提交的改动、只在那里的提交，或你自己放的被忽略文件时会保留。分支始终保留。", "en": "Worktrees of archived or deleted conversations and of deleted tasks are cleaned up once due. One with uncommitted changes, commits found nowhere else, or ignored files of your own is kept. Branches always stay."},
   "WorktreeCleanSettings.after": {"zh": "清理时间", "en": "Clean up after"},
@@ -15607,6 +15818,8 @@ export const MESSAGES = {
   "CloseConfirm.minimizeToTray": {"zh": "最小化到托盘", "en": "Minimize to tray"},
   "SettingsPage.general": {"zh": "通用", "en": "General"},
   "SettingsPage.generalDescription": {"zh": "管理界面语言和 Antumi 的常用偏好。", "en": "Manage the interface language and everyday Antumi preferences."},
+  "SettingsPage.pauseBackgroundAnimations": {"zh": "后台暂停循环动画", "en": "Pause background animations"},
+  "SettingsPage.pauseBackgroundAnimationsDescription": {"zh": "在窗口失去焦点或隐藏时暂停循环动画，减少资源占用。", "en": "Pause looping animations when the window loses focus or is hidden to save resources."},
   "WindowTray.title": {"zh": "窗口与托盘", "en": "Window & tray"},
   "WindowTray.closeActionLabel": {"zh": "点击关闭按钮时", "en": "When closing the window"},
   "WindowTray.closeActionDescription": {"zh": "最小化到系统托盘会保持通知和内置浏览器运行，可从托盘图标重新打开；直接退出仅关闭桌面窗口，后台运行的 Agent 不受影响。", "en": "Minimizing to the system tray keeps notifications and the built-in browser running and lets you reopen from the tray icon. Quitting closes only the desktop window; Agents running in the background are not affected."},

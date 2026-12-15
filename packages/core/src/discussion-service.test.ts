@@ -477,16 +477,30 @@ describe('DiscussionService', () => {
     expect(conversations.allowsBypass(dee.conversationId)).toBe(false)
   })
 
-  it('uses DSH automatic mode for a new or imported group member requesting bypass', async () => {
+  it('uses DSH workspace-write for new members and legacy bypass selections', async () => {
     const provider = await addProvider(undefined, ['dsh'])
     const discussion = await discussions.create(fields())
     await until(() => state(discussion.id) === 'done')
+    await expect(discussions.addMember(discussion.id, {
+      agent: 'dsh', name: 'Unrestricted', modelProvider: provider, permissionMode: 'danger-full-access'
+    })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
     for (const [name, permissionMode] of [['Default', undefined], ['Imported', 'bypass']] as const) {
       const joined = await discussions.addMember(discussion.id, { agent: 'dsh', name, modelProvider: provider, permissionMode })
       const member = by(joined, name)
-      expect(member.permissionMode).toBe('acceptEdits')
-      expect(conversations.get(member.conversationId).chatOptions?.permissionMode).toBe('acceptEdits')
+      expect(member.permissionMode).toBe('workspace-write')
+      expect(conversations.get(member.conversationId).chatOptions?.permissionMode).toBe('workspace-write')
       expect(conversations.allowsBypass(member.conversationId)).toBe(false)
+    }
+  })
+
+  it('keeps each CodeBuddy-family member’s native permission choice', async () => {
+    const discussion = await discussions.create(fields())
+    await until(() => state(discussion.id) === 'done')
+    for (const [agent, permissionMode] of [['codebuddy', 'dontAsk'], ['workbuddy', 'fullAccess']] as const) {
+      const joined = await discussions.addMember(discussion.id, { agent, name: agent, permissionMode })
+      const member = by(joined, agent)
+      expect(member.permissionMode).toBe(permissionMode)
+      expect(conversations.get(member.conversationId).chatOptions?.permissionMode).toBe(permissionMode)
     }
   })
 
@@ -1092,6 +1106,32 @@ describe('DiscussionService', () => {
       await until(() => state(discussion.id) === 'done')
       expect(splits).toBe(2)
       await expect(discussions.control(discussion.id, 'nextRound')).rejects.toMatchObject({ reason: 'discussion-format' })
+    })
+
+    it('lists the members by letter for the split and takes the parts given by letter, anonymous or not', async () => {
+      answer = (member, prompt) => prompt.includes('## 拆题') ? '分工：\n- A：查缓存放哪\n- 成员 B：查失效策略' : prompt.includes('## 汇总') ? 'report' : `${member} found`
+      for (const anonymous of [false, true]) {
+        const discussion = await discussions.create(research({ anonymous }))
+        await until(() => state(discussion.id) === 'done')
+        expect(prompts(discussion, 'Cid')[0]).toContain(anonymous ? '- A：成员 A' : '- A：Ann')
+        expect(prompts(discussion, 'Cid')[0]).toContain('不要启动子代理')
+        expect(prompts(discussion, 'Ann')[0]).toContain('查缓存放哪')
+        expect(prompts(discussion, 'Bob')[0]).toContain('查失效策略')
+      }
+    })
+
+    it('goes on from a split after the chair answered a mention in its round', async () => {
+      let splits = 0
+      answer = (member, prompt) => prompt.includes('## 拆题') ? (++splits, split) : prompt.includes('## 汇总') ? 'report' : prompt.includes('why?') ? 'because' : `${member} found`
+      const discussion = await discussions.create(research())
+      await discussions.control(discussion.id, 'pause')
+      await until(() => state(discussion.id) === 'paused')
+      await discussions.post(discussion.id, 'Cid, why?', [by(discussion, 'Cid').id])
+      await until(() => discussions.posts(discussion.id).some((post) => post.kind === 'reply' && post.state === 'done'))
+      await discussions.control(discussion.id, 'resume')
+      await until(() => state(discussion.id) === 'done')
+      expect(splits).toBe(1)
+      expect(prompts(discussion, 'Ann')[0]).toContain('查缓存放哪')
     })
 
     it('reports on the findings in once concluded, without one still failing', async () => {

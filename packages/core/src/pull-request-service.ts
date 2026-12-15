@@ -98,7 +98,7 @@ export class PullRequestService {
   private readonly gitlab: (PullRequestHost & PullRequestRemotes) | null
   private readonly cnb: (PullRequestHost & PullRequestRemotes) | null
   private readonly refreshing = new Map<string, Promise<PullRequestLink>>()
-  private readonly watchers = new Map<string, Set<Watcher>>()
+  private readonly watchers = new Map<string, Map<Watcher, () => void>>()
   private readonly cadence = new Map<string, Cadence>()
   private readonly discovered = new Map<string, number>()
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -213,20 +213,36 @@ export class PullRequestService {
   // A client has the task's pull requests on screen, or no longer; one that goes away takes its
   // interest with it.
   watch(taskId: string, open: boolean, watcher: Watcher): void {
-    const task = this.tasks.get(taskId)
-    const watching = this.watchers.get(task.id) ?? new Set<Watcher>()
-    if (open) {
-      if (!watching.has(watcher)) {
-        watching.add(watcher)
-        this.watchers.set(task.id, watching)
-        watcher.onClose(() => this.watch(task.id, false, watcher))
-      }
-      // Fresh at once, and often from here on.
-      for (const link of this.store.list(task.id)) this.cadence.set(this.keyOf(link), { interval: WATCH_MIN_MS, dueAt: this.now(), failures: 0 })
-    } else {
+    if (!open) {
+      // Do not look the task up when unwatching: it may have been deleted before the client leaves.
+      const watching = this.watchers.get(taskId)
+      const release = watching?.get(watcher)
+      if (!watching || !release) return
       watching.delete(watcher)
-      if (watching.size === 0) this.watchers.delete(task.id)
+      if (watching.size === 0) this.watchers.delete(taskId)
+      release()
+      this.schedule()
+      return
     }
+    const task = this.tasks.get(taskId)
+    const watching = this.watchers.get(task.id) ?? new Map<Watcher, () => void>()
+    if (!watching.has(watcher)) {
+      const release = watcher.onClose(() => this.watch(task.id, false, watcher))
+      watching.set(watcher, release)
+      this.watchers.set(task.id, watching)
+    }
+    // Fresh at once, and often from here on.
+    for (const link of this.store.list(task.id)) this.cadence.set(this.keyOf(link), { interval: WATCH_MIN_MS, dueAt: this.now(), failures: 0 })
+    this.schedule()
+  }
+
+  // Drop watchers and reschedule once a task goes, so its links stop being followed.
+  taskDeleted(taskId: string): void {
+    const watching = this.watchers.get(taskId)
+    this.watchers.delete(taskId)
+    watching?.forEach((release) => release())
+    this.discovered.delete(taskId)
+    for (const key of this.cadence.keys()) if (key.startsWith(`${taskId}\0`)) this.cadence.delete(key)
     this.schedule()
   }
 

@@ -19,12 +19,12 @@ const due = (driver: AcpDriver) => { const frames = driver.due(); frames.forEach
 const items = <K extends ChatItem['kind']>(driver: AcpDriver, kind: K) => driver.items.list().filter((item): item is Extract<ChatItem, { kind: K }> => item.kind === kind)
 
 describe('WorkBuddy on the published CodeBuddy CLI', () => {
-  it('opens its session in the five CodeBuddy modes and lists each model with its credit multiplier, window and reasoning levels', () => {
+  it('opens its session in the seven CodeBuddy modes and lists each model with its credit multiplier, window and reasoning levels', () => {
     const driver = new AcpDriver(workbuddyDialect, 'stage', options)
     recording.forEach((record) => driver.apply(record))
     expect(driver.failure()).toBeNull()
     const state = items(driver, 'state').at(-1)!
-    expect(state).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'acceptEdits', 'plan', 'auto', 'bypass'], model: 'hy4-preview', effort: 'enabled' })
+    expect(state).toMatchObject({ permissionMode: 'ask', permissionModes: ['ask', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypass', 'fullAccess'], model: 'hy4-preview', effort: 'enabled' })
     // The multiplier the CLI states for each model, the most it takes at once, and its reasoning levels:
     // the active model follows live thought_level while other models come from _meta.effortOptions.
     expect(state.models.map((model) => [model.id, model.costRate, model.contextWindow, model.efforts])).toEqual([
@@ -114,6 +114,11 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     expect(items(spent, 'usageLimit')).toMatchObject([{ status: 'waiting', resetsAt: null, message: expect.stringContaining('credit exhausted') }])
     const chinese = stop('额度已用尽，请前往控制台充值')
     expect(items(chinese, 'usageLimit')).toHaveLength(1)
+    const frequency = 'Quota exceeded: 429\n您的使用量已超出频率限制，将在 2026-12-12 23:21:25 UTC+8 重置，您也可以切换其他模型继续使用。'
+    expect(items(stop(frequency), 'usageLimit')).toMatchObject([{
+      rateLimited: true, resetsAt: Date.parse('2026-12-12T15:21:25Z'), message: expect.stringContaining(frequency)
+    }])
+    expect(workbuddyUsageLimit('Quota exceeded: 429. Rate limit reached.')).toEqual({ rateLimited: true, resetsAt: null })
     for (const message of ['Too many requests, please retry later', 'model overloaded']) {
       const failed = stop(message)
       expect(items(failed, 'turn').at(-1)).toMatchObject({ state: 'failed' })

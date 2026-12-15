@@ -7,8 +7,10 @@ import {
   ChatCommandFields,
   ConfigTransferBundle,
   CONFIG_TRANSFER_KIND,
-  CONFIG_TRANSFER_MAX_BYTES,
+  CONFIG_TRANSFER_PATH_LENGTH,
+  CONFIG_TRANSFER_PATH_LIMIT,
   CONFIG_TRANSFER_SCHEMA_VERSION,
+  RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
   SquadFields,
   agentMode,
@@ -194,12 +196,16 @@ export class ConfigTransferService {
     return paths
   }
 
-  private pathMappings(bundle: Bundle, entries: readonly ConfigTransferPathMapping[] = []): Map<string, string> {
-    const paths = new Set([
+  private sourcePaths(bundle: Bundle): Set<string> {
+    return new Set([
       ...bundle.agents.flatMap((agent) => agent.fields.projectPaths ?? []),
       ...bundle.chatCommands.flatMap((command) => command.fields.projectPath ? [command.fields.projectPath] : []),
       ...bundle.mcpServers.flatMap((server) => server.transport.type === 'stdio' && server.transport.cwd ? [server.transport.cwd] : [])
     ])
+  }
+
+  private pathMappings(bundle: Bundle, entries: readonly ConfigTransferPathMapping[] = []): Map<string, string> {
+    const paths = this.sourcePaths(bundle)
     const mappings = new Map<string, string>()
     for (const { from, to } of entries) {
       if (!paths.has(from)) continue
@@ -261,15 +267,22 @@ export class ConfigTransferService {
       source: { ...(this.deps.version ? { appVersion: this.deps.version } : {}), ...(this.deps.platform ? { platform: this.deps.platform } : {}) },
       agents, squads, discussionPresets, chatCommands, modelProviders, mcpServers, notes: notes.slice(0, 500)
     })
-    // Such a file must come back in: a file this home cannot preview is no export at all.
-    if (Buffer.byteLength(JSON.stringify(bundle), 'utf8') > CONFIG_TRANSFER_MAX_BYTES) {
-      throw new Rejection('config-transfer-too-large', '导出的配置超过 2 MB，请少选几个类别后再试')
+    const content = JSON.stringify(bundle, null, 2)
+    const frame = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method: 'config.previewImport', params: { content } })
+    // Source paths already exist in the bundle. Each target can take up to six bytes per UTF-16
+    // code unit when JSON escapes it. Include the mapping property and array separators.
+    const mappingSizes = [...this.sourcePaths(bundle)].map((from) => Buffer.byteLength(JSON.stringify({ from, to: '' })) + 1)
+    const mappingBytes = mappingSizes.length === 0 ? 0 : Buffer.byteLength(',"pathMappings":[]') + mappingSizes
+      .sort((left, right) => right - left)
+      .slice(0, CONFIG_TRANSFER_PATH_LIMIT)
+      .reduce((bytes, size) => bytes + size + 6 * CONFIG_TRANSFER_PATH_LENGTH, 0)
+    if (Buffer.byteLength(frame) + mappingBytes > RPC_MAX_FRAME_BYTES) {
+      throw new Rejection('config-transfer-too-large', '导出的配置过大，导入时无法装进单个请求，请少选几个类别或精简条目后再试')
     }
     return bundle
   }
 
   preview(content: string, options: { pathMappings?: ConfigTransferPathMapping[] } = {}): ConfigTransferPreview {
-    if (Buffer.byteLength(content, 'utf8') > CONFIG_TRANSFER_MAX_BYTES) throw new Rejection('config-transfer-too-large', '配置文件过大，无法导入')
     let raw: unknown
     try {
       raw = JSON.parse(content)
@@ -749,7 +762,7 @@ export class ConfigTransferService {
     }
     if (category === 'squads' || category === 'discussionPresets') {
       const entry = bundle[category].find((each) => each.sourceId === sourceId)
-      const fullAccess = entry?.fields.members.filter((member) => member.permissionMode === 'bypass').length ?? 0
+      const fullAccess = entry?.fields.members.filter((member) => (member.permissionMode === 'bypass' || member.permissionMode === 'fullAccess' || member.permissionMode === 'danger-full-access')).length ?? 0
       if (fullAccess > 0) notes.push({ code: 'permission-change', message: `导入此配置后，${fullAccess} 名成员的权限模式将设为「完全访问」。` })
       notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
     }

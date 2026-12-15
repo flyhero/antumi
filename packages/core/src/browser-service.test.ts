@@ -164,6 +164,35 @@ describe('BrowserService', () => {
     expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
   })
 
+  it('shows the tab the user\'s click opened, and not again for their next input', async () => {
+    const panel = fakeConnection()
+    service.watch(panel, CONV_A)
+    const opened = await service.newTab(panel, CONV_A, undefined)
+    expect(events.filter((event) => event.type === 'showTab')).toEqual([])
+    host.emit({ event: 'userInput', tabId: opened.id })
+    expect(events.filter((event) => event.type === 'showTab')).toEqual([{ type: 'showTab', tabId: opened.id, conversationId: CONV_A }])
+    expect(service.tabOf(opened.id)?.userDriving).toBe(true)
+    host.emit({ event: 'userInput', tabId: opened.id })
+    expect(events.filter((event) => event.type === 'showTab')).toHaveLength(1)
+  })
+
+  it('leaves the panel where it is when the user types in a tab that was already open', async () => {
+    const panel = fakeConnection()
+    const opened = await service.open(CONV_A, 'http://localhost:5173/')
+    service.watch(panel, CONV_A)
+    host.emit({ event: 'userInput', tabId: opened.tab.id })
+    expect(events.filter((event) => event.type === 'showTab')).toEqual([])
+    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(true)
+  })
+
+  it('shows a tab the user opened as their own, with no conversation named', async () => {
+    const panel = fakeConnection()
+    service.watchAll(panel)
+    const opened = await service.newTab(panel, null, undefined)
+    host.emit({ event: 'userInput', tabId: opened.id })
+    expect(events.filter((event) => event.type === 'showTab')).toEqual([{ type: 'showTab', tabId: opened.id, conversationId: null }])
+  })
+
   it('says when a conversation\'s agent is given something of a page, and not before', async () => {
     const served: string[] = []
     service.onPageServed((conversationId) => served.push(conversationId))

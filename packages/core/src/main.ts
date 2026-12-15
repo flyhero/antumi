@@ -370,6 +370,13 @@ const browser = new BrowserService(
     else if (event.type === 'downloads') {
       for (const connection of server?.connections ?? []) if (connection.browsing.has(WATCH_ALL)) connection.notify('browser.downloadsChanged', { downloads: event.downloads })
     }
+    else if (event.type === 'showTab') {
+      for (const connection of server?.connections ?? []) {
+        if (connection.browsing.has(WATCH_ALL) || (event.conversationId !== null && connection.browsing.has(event.conversationId))) {
+          connection.notify('browser.showTab', { tabId: event.tabId })
+        }
+      }
+    }
     else {
       const { conversationId, tabs } = event
       browserHistory.record(conversationId, tabs)

@@ -88,6 +88,16 @@ describe('finding ZCode', () => {
     })
   })
 
+  it.runIf(process.platform !== 'win32')('runs a zcode on PATH as is when the app behind it has no runtime', async () => {
+    const [app] = desktopRuntimes('darwin', macHome).slice(-1)
+    if (!app) throw new Error('no place for the app')
+    await executable(app.executable, '#!/bin/sh\n')
+    const linked = path.join(root, 'bin', 'zcode')
+    await mkdir(path.dirname(linked), { recursive: true })
+    await symlink(app.executable, linked)
+    expect(await findZCode(path.join(root, 'bin'), 'darwin', [], root, {})).toEqual({ path: linked, command: linked, leadingArgs: [], env: {} })
+  })
+
   it.runIf(process.platform === 'darwin')('detects the app behind that link without starting it', async () => {
     const [app] = desktopRuntimes('darwin', await realpath(root)).slice(-1)
     if (!app?.infoPlist) throw new Error('no place for the app metadata')

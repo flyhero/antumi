@@ -316,6 +316,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'task-redone': t('labels.aSuccessorTaskAlreadyContinuesThisTaskIt'),
   'task-conversation': t('labels.thisConversationBelongsToATaskContinueFrom'),
   'managed-workspace': t('labels.conversationsWithoutAProjectRunInAntumiS'),
+  'worktree-conversation': t('labels.worktreeConversation'),
   'conversation-project-fixed': t('labels.conversationProjectFixed'),
   'chat-unavailable': t('labels.thisCoreDoesNotSupportChat'),
   'dependencies-unfinished': t('labels.dependenciesAreUnfinishedOnlyPlanningIsAvailable'),

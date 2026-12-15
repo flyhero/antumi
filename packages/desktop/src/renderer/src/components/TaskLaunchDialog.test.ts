@@ -2,7 +2,7 @@ import { createElement, isValidElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Discussion, createRpcClient, AgentProfile, Task, type ChatCatalog, type ModelProvider, type RpcConnection } from '@antumi/protocol'
+import { Discussion, createRpcClient, AgentProfile, Squad, Task, type ChatCatalog, type ModelProvider, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
@@ -152,6 +152,42 @@ beforeEach(() => {
 })
 
 describe('TaskLaunchDialog and DelegationDialog default model alignment', () => {
+  it('keeps the selected permission and all team modes for an edited team repair', async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
+    const squad = Squad.parse({ id: id(1), name: 'Team', leaderId: id(2), createdAt: 1, updatedAt: 1, archivedAt: null, members: [
+      { id: id(2), name: 'Lead', agent: 'claude' },
+      { id: id(3), name: 'Build', agent: 'codex', capability: 'develop' },
+      { id: id(4), name: 'Check', agent: 'dsh', capability: 'develop' }
+    ] })
+    const source = { provider: 'github' as const, instance: 'default', name: 'GitHub', key: 'repo/#42', url: 'https://example.test/42' }
+    const draft = { id: id(5), squadId: squad.id, task: { title: 'Repair', details: 'Issue', agent: 'claude', repos: [{ path: '/repo' }] } }
+    let saved = false
+    const client = createRpcClient((frame) => {
+      client.receive(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(frame).id, result: saved ? null : draft }))
+    })
+    const rpc: RpcConnection = { ...client, features: ['source-start-repair', 'source-repair-permission', 'source-task-drafts', 'source-squads', 'squad-member-modes'], close() {}, closed: new Promise(() => {}) }
+    useCore.setState({ ...useCore.getInitialState(), rpc, squads: { [squad.id]: squad } }, true)
+    function render() {
+      let repair!: ReturnType<typeof useSourceRepair>
+      renderStateful(() => { repair = useSourceRepair(id(6), source, false, false, null); return createElement('div') })
+      return repair
+    }
+    render()
+    for (const effect of hookState.effects) effect()
+    await vi.waitFor(() => expect(render()?.permission).toBeDefined())
+    const before = render()!.permission!
+    expect(before.options.map((each) => each.value)).toEqual(['ask', 'acceptEdits', 'auto', 'bypass'])
+    before.onChange('acceptEdits')
+    const task = Task.parse({ ...draft.task, id: id(7), squadId: squad.id, sourceInvestigationConversationId: id(6),
+      repos: [], dependsOn: [], status: 'pending', createdAt: 1, updatedAt: 1 })
+    useCore.setState({ tasks: { [task.id]: task } })
+    saved = true
+    render()
+    for (const effect of hookState.effects) effect()
+    await vi.waitFor(() => expect(render()?.draft).toBeNull())
+    expect(render()?.permission).toMatchObject({ value: 'acceptEdits', options: before.options, disabled: false })
+  })
+
   it('keeps repair subscriptions stable when a linked draft becomes available', () => {
     const client = createRpcClient(() => {})
     const rpc: RpcConnection = { ...client, features: ['source-start-repair', 'source-repair-permission'], close() {}, closed: new Promise(() => {}) }

@@ -285,6 +285,39 @@ it('stops automation when the user takes over the reserved investigation', async
   expect(store.get(id)?.state).toBe('handed-over')
 })
 
+it('waits through member turns, returns failed checks to the team and submits only after it finishes', async () => {
+  let state: 'running' | 'paused' | 'review' = 'running'
+  service = new SourceFixService(store, { ...testDependencies(), squadState: () => state })
+  const task = await open()
+  tasks.update(task.id, { squadId: randomUUID() })
+  turn = 'idle'
+  await service.tick()
+  session = null
+  await service.tick()
+  expect(store.get(id)?.state).toBe('working')
+  expect(sequence).toEqual([])
+
+  state = 'paused'
+  await service.tick()
+  await service.tick()
+  expect(store.get(id)?.state).toBe('waiting-user')
+  state = 'running'
+  await service.tick()
+  expect(store.get(id)?.state).toBe('working')
+  state = 'review'
+  checks = ['lint failed']
+  await service.tick()
+  expect(resumed).toEqual([task.id])
+  expect(sent).toEqual([`source-fix-check:${id}:1`])
+  expect(sequence).toEqual(['check'])
+  checks = []
+  turn = 'idle'
+  session = null
+  await service.tick()
+  expect(sequence).toEqual(['check', 'check', 'pr', 'review'])
+  expect(started).toEqual([task.id])
+})
+
 it('checks before opening a PR and enters review only after delivery', async () => {
   await open(); turn = 'idle'; await service.tick()
   expect(sequence).toEqual(['check', 'pr', 'review'])

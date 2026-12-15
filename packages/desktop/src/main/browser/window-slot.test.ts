@@ -49,8 +49,8 @@ describe('window slot', () => {
     expect(browser.views).toEqual([view])
   })
 
-  it('rests a tab off the panel hidden in the main window, and lets it out while the agent works there', () => {
-    const slot = new WindowSlot()
+  it('on macOS, rests a tab off the panel hidden in the main window, and lets it out while the agent works there', () => {
+    const slot = new WindowSlot(true)
     const main = fakeWindow()
     const browser = fakeWindow()
     const [first, second] = [page(), page()]
@@ -78,8 +78,8 @@ describe('window slot', () => {
     expect(main.views).toEqual([first])
   })
 
-  it('lets the tab on show paint out of every window while the agent works under a dialog', () => {
-    const slot = new WindowSlot()
+  it('on macOS, lets the tab on show paint out of every window while the agent works under a dialog', () => {
+    const slot = new WindowSlot(true)
     const main = fakeWindow()
     const view = page()
     slot.attachWindow(main)
@@ -104,8 +104,8 @@ describe('window slot', () => {
     expect([main.views, view.visible]).toEqual([[view], true])
   })
 
-  it('puts the tab back in the panel when the dialog goes before the agent is done', () => {
-    const slot = new WindowSlot()
+  it('on macOS, puts the tab back in the panel when the dialog goes before the agent is done', () => {
+    const slot = new WindowSlot(true)
     const main = fakeWindow()
     const browser = fakeWindow()
     const view = page()
@@ -121,7 +121,36 @@ describe('window slot', () => {
     expect([main.views, browser.views, view.visible]).toEqual([[], [view], true])
   })
 
-    it('keeps a rectangle that arrived before the page was claimed', () => {
+  // Out of every window a view gets no mouse input off macOS (#442).
+  it('elsewhere, keeps the tab the agent works in hidden in a window', () => {
+    const slot = new WindowSlot(false)
+    const main = fakeWindow()
+    const browser = fakeWindow()
+    const [first, second] = [page(), page()]
+    slot.attachWindow(main)
+    slot.rest(first)
+    slot.rest(second)
+    slot.wake(second)
+    expect([main.views, second.visible]).toEqual([[first, second], false])
+    slot.rest(second)
+    expect(main.views).toEqual([first, second])
+    // The tab on show, covered by a dialog while the agent works in it.
+    slot.setBounds(browser, { x: 0, y: 0, width: 800, height: 600 })
+    slot.show(browser, 'first', first, null)
+    slot.wake(first)
+    slot.setOccluded(browser, true)
+    expect([main.views, browser.views, first.visible]).toEqual([[second, first], [], false])
+    slot.setOccluded(browser, false)
+    expect([main.views, browser.views, first.visible]).toEqual([[second], [first], true])
+    slot.rest(first)
+    expect([main.views, browser.views]).toEqual([[second], [first]])
+    // Taken off the panel while the agent works: back to the main window, hidden.
+    slot.wake(first)
+    slot.show(browser, null, null, null)
+    expect([main.views, browser.views, first.visible]).toEqual([[second, first], [], false])
+  })
+
+  it('keeps a rectangle that arrived before the page was claimed', () => {
     const slot = new WindowSlot()
     const browser = fakeWindow()
     const view = page()

@@ -42,6 +42,7 @@ import {
   type RpcParsedParams,
   type SourceSnapshot,
   type SourceTaskProposal,
+  type Squad,
   type Task,
   type TaskChannelSource,
   type TaskLaunchOptions,
@@ -92,9 +93,9 @@ const PROFILE_UNFIT: Record<TaskProfileBlocker, string> = {
 
 export type TaskSquads = {
   preparing(id: string): boolean
-  agent(id: string): AgentKind
+  agent(id: string, claimed?: Squad): AgentKind
   start(id: string, allowBypass?: boolean, options?: TaskLaunchOptions): Promise<Task>
-  resume(id: string, allowBypass?: boolean): Promise<Task>
+  resume(id: string): Promise<Task>
   cancel(id: string): Promise<void>
   remove(id: string): Promise<void>
   busy(id: string): boolean
@@ -112,6 +113,7 @@ type InvestigationTaskHooks = {
 type TaskDraftSource = {
   source: TaskSource
   snapshot: SourceSnapshot
+  squad?: Squad
   repos: SourceTaskProposal['repos']
   check(): void
   link: TaskCreationLink
@@ -120,6 +122,7 @@ type TaskDraftSource = {
 const openingCancelled = Symbol('opening cancelled')
 
 type SquadOpeningHooks = {
+  automaticSource?: boolean
   setupKey?: string
   deliveryRef?: string
   shouldSendInitial?: () => boolean
@@ -165,7 +168,8 @@ export class TaskService {
       const current = this.get(task.id)
       this.investigationTasks?.check(current, unattended)
       if (unattended) {
-        const blocker = checkScheduleTask({ ...current, status: 'pending', conversationId: null }, this.dependenciesOf(current))
+        const check = current.squadId ? checkStart : checkScheduleTask
+        const blocker = check({ ...current, status: 'pending', conversationId: null }, this.dependenciesOf(current))
         if (blocker) throw new Rejection(blocker)
       }
     } : undefined
@@ -392,7 +396,7 @@ export class TaskService {
     const repoPaths = repos && [...new Set(repos.map(normalizeRepoPath))]
     const dependencyIds = dependsOn && this.resolveIds(dependsOn)
     if (squadId && profileId) throw new Rejection('invalid-params', '任务交给一个智能体或一个团队，不能两者都选')
-    const squadAgent = squadId ? this.requireSquads().agent(squadId) : profileId ? this.taking(profileId).agent : undefined
+    const squadAgent = squadId ? this.requireSquads().agent(squadId, draft?.squad) : profileId ? this.taking(profileId).agent : undefined
     const repoOptions = new Map(draft?.repos.map((repo) => [normalizeRepoPath(repo.path), repo]))
     const projects = repoPaths && withKnownWorktrees([], repoPaths).map((repo, index) => {
       const options = repoOptions.get(repo.path)
@@ -784,7 +788,8 @@ export class TaskService {
     if (!agent) {
       throw new Rejection('invalid-task')
     }
-    if (initial) this.checkSourceInitial(task, initial, unattended !== undefined)
+    const automatic = unattended !== undefined || hooks?.automaticSource === true
+    if (initial) this.checkSourceInitial(task, initial, automatic)
     if (!chats.capacityAvailable(agent, initial?.id ?? task.conversationId)) throw new Rejection('agent-capacity')
     return this.launchChat(task, async () => {
       // What was picked for this task, over what its saved agent brings: the agent's provider
@@ -842,10 +847,11 @@ export class TaskService {
       }
       const setups = await this.trustedSetups(task)
       const checkDependenciesNow = () => {
-        if (!unattended) return
+        if (!automatic) return
         const current = this.get(task.id)
         const startable = initial ? { ...current, status: 'pending' as const, conversationId: null } : current
-        const blocker = checkScheduleTask(startable, this.dependenciesOf(current))
+        const check = hooks?.automaticSource ? checkStart : checkScheduleTask
+        const blocker = check(startable, this.dependenciesOf(current))
         if (blocker) throw new Rejection(blocker)
       }
       checkDependenciesNow()
@@ -889,7 +895,7 @@ export class TaskService {
         // A leader going on from its planning reads its brief first, in a handoff if it moved.
         deferOpening: Boolean(coordinator && (resume || initial)),
         ...(coordinator && resume ? { opening: { text: leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator), imageIds } } : {})
-      }, initial, unattended !== undefined, prepareAdoptedWorkspace, canLaunch).catch((error: unknown) => {
+      }, initial, automatic, prepareAdoptedWorkspace, canLaunch).catch((error: unknown) => {
         if (error === openingCancelled) return null
         throw error
       })
@@ -917,7 +923,7 @@ export class TaskService {
       const prompt = deferredOpening?.text ?? (coordinator
         ? leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator)
         : chatStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, waits ? 'waits' : unattended !== undefined, permissionMode, unattended ? null : this.handedOut?.note(task) ?? null))
-      const sent = await this.sendInitial(task, conversation.id, [prompt, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferredOpening?.imageIds ?? imageIds, handoff, unattended !== undefined, shouldDeliver, hooks?.deliveryRef)
+      const sent = await this.sendInitial(task, conversation.id, [prompt, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferredOpening?.imageIds ?? imageIds, handoff, automatic, shouldDeliver, hooks?.deliveryRef)
       if (sent) hooks?.onInitialSent?.()
       return this.changed(this.get(task.id))
     })
@@ -963,7 +969,7 @@ export class TaskService {
       if (receipt && !this.isLaunching(task.id)) this.store.settleSourceInitial(task.id)
     }
     // Before its squad runs, the leader plans as any task's agent does.
-    if (task.squadId && task.status !== 'pending') return this.requireSquads().resume(id, allowBypass)
+    if (task.squadId && task.status !== 'pending') return this.requireSquads().resume(id)
     const dependencies = this.dependenciesOf(task)
     const blocker = checkChatResume(task, dependencies)
     if (blocker) {
@@ -1226,6 +1232,9 @@ export class TaskService {
     const chats = this.requireChats()
     const conversation = task.conversationId ? chats.get(task.conversationId) : null
     if (!conversation) throw new Rejection('no-chat')
+    const initial = opening ? this.sourceInitial(task) : undefined
+    const automatic = opening?.automaticSource === true
+    if (initial) this.checkSourceInitial(task, initial, automatic)
     return this.launchChat(task, async () => {
       const setupAbort = new AbortController()
       const setupEntry = { key: opening?.setupKey ?? null, controller: setupAbort }
@@ -1239,7 +1248,6 @@ export class TaskService {
         const images = await this.images(task)
         const imageIds = this.chatImageIds(task, images.prompt)
         const prompt = opening && leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, opening.coordinator)
-        const initial = opening ? this.sourceInitial(task) : undefined
         const agent = initial ? task.agent ?? conversation.agent : conversation.agent
         const handoffPath = opening?.handoffPath
         if (!canLaunch()) return this.changed(this.get(id))
@@ -1253,7 +1261,7 @@ export class TaskService {
           ...(opening?.profile ? { profile: opening.profile } : {}),
           deferOpening: Boolean(opening),
           ...(prompt && !handoffPath ? { opening: { text: prompt, imageIds } } : {})
-        }, initial, false, undefined, canLaunch).catch((error: unknown) => {
+        }, initial, automatic, undefined, canLaunch).catch((error: unknown) => {
           if (error === openingCancelled) return null
           throw error
         })
@@ -1278,7 +1286,7 @@ export class TaskService {
         if (this.settingUp.get(task.id) === setupEntry) this.settingUp.delete(task.id)
         if (!shouldDeliver()) return this.changed(this.get(id))
         const text = handoffPath ? handoffMessage(handoffPath, prompt ?? '') : deferred?.text ?? prompt
-        const sent = await this.sendInitial(task, started.conversation.id, [text, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferred?.imageIds ?? imageIds, started.handoff, false, shouldDeliver, opening.deliveryRef)
+        const sent = await this.sendInitial(task, started.conversation.id, [text, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferred?.imageIds ?? imageIds, started.handoff, automatic, shouldDeliver, opening.deliveryRef)
         if (sent) opening.onInitialSent?.()
         return this.changed(this.get(id))
       } finally {

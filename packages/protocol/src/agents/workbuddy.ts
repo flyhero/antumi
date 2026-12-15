@@ -18,7 +18,7 @@ export const workbuddy: AgentDescriptor = {
       bypass: { label: 'Bypass Permissions', description: 'Skip routine approvals. Dangerous commands may still require confirmation.' }
     },
     environment: {
-      role: 'Runs with `codebuddy --acp` in chat, on WorkBuddy’s China or international site, with the WorkBuddy account you sign in to, so it spends that account’s credits.',
+      role: 'Runs with `codebuddy --acp` in chat, on WorkBuddy’s China or international site, with the WorkBuddy account you sign in to, so it spends that account’s credits, or on a model provider you add.',
       install: 'npm install -g @tencent-ai/codebuddy-code',
       signIn: 'Add an account in Settings → Accounts, pick the China or international site and sign in in the browser; an API key still works as another way'
     },
@@ -52,9 +52,9 @@ export const workbuddy: AgentDescriptor = {
   readOnlyMode: 'plan',
   // Its reviewer settles what would ask, so nothing waits on a person.
   unattendedModes: ['auto'],
-  capabilities: { isolatedHistory: 'account', readOnly: false, unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, modelProviders: [], accounts: true, managedSteer: true },
+  capabilities: { isolatedHistory: 'account', readOnly: false, unattended: true, bypass: true, autoMode: true, pathMentions: false, optionsWhileBusy: false, skills: true, userMcp: true, modelProviders: ['openai-chat'], accounts: true, managedSteer: true },
   environment: {
-    role: '聊天界面以 `codebuddy --acp` 运行它，用的是你登录的 WorkBuddy 账号（国内版 workbuddy.cn 或国际版 workbuddy.ai），花的是这个账号的积分。',
+    role: '聊天界面以 `codebuddy --acp` 运行它，用的是你登录的 WorkBuddy 账号（国内版 workbuddy.cn 或国际版 workbuddy.ai），花的是这个账号的积分；也可以改用你在「设置 → 服务商」添加的服务商。',
     install: 'npm install -g @tencent-ai/codebuddy-code',
     signIn: '在 设置 → 账号 里添加账号，选国内版或国际版，在浏览器里登录；也可以改用 API Key'
   },

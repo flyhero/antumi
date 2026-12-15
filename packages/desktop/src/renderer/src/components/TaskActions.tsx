@@ -28,7 +28,7 @@ import { readTaskChatMarkdown } from '../task-chat-markdown'
 import { downloadMarkdown } from '../download-markdown'
 import { performStart } from '../start-report'
 import { summarizeConversationRules } from '../coding-rules-presentation'
-import { resolveModel, useAgentCatalog } from '../agent-models'
+import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalog } from '../agent-models'
 import { reasonText, STATUS_HINT, STATUS_LABEL } from '../labels'
 import { waitingOn } from '../task-waiting'
 import { taskProfile, taskRunsOn } from '../task-profile'
@@ -340,9 +340,10 @@ function StartButton({ task, dependencies, labelled }: { task: Task; dependencie
     )
   }
   const plan = startKind(dependencies) === 'plan'
+  const retry = !plan && task.squadId && task.plan?.approved
   return (
     <LaunchButton
-      label={plan ? t('SquadLaunchDialog.startPlanning') : t('TaskActions.startExecution')}
+      label={retry ? t('TaskActions.retryTeamStart') : plan ? t('SquadLaunchDialog.startPlanning') : t('TaskActions.startExecution')}
       className={labelled ? 'primary' : 'run-button'}
       Icon={plan ? ChatIcon : PlayIcon}
       reason={starting ? t('SettingsPage.starting') : blocker && blockerText(blocker, unfinished(dependencies))}
@@ -354,7 +355,7 @@ function StartButton({ task, dependencies, labelled }: { task: Task; dependencie
 
 // Carrying the task out later, unattended: once its time comes and its agent has quota again.
 // Once scheduled, the button says when and leads to the page of scheduled runs.
-function ScheduleButton({ task, dependencies, labelled }: { task: Task; dependencies: readonly Task[]; labelled: boolean }) {
+export function ScheduleButton({ task, dependencies, labelled }: { task: Task; dependencies: readonly Task[]; labelled: boolean }) {
   const supported = useSchedulesSupported() && (task.agent === null || agentDescriptor(task.agent).capabilities.unattended)
   const scheduled = useCore((s) => openRunForTask(s.schedules, task.id))
   const tasks = useCore((s) => s.tasks)
@@ -363,11 +364,14 @@ function ScheduleButton({ task, dependencies, labelled }: { task: Task; dependen
   // A scheduled run takes the task's model and effort (its mode is the unattended one).
   const launchSupported = useTaskLaunchSupported()
   const providers = useCore((s) => s.modelProviders)
+  const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const conversationProvider = useCore((s) => (task.conversationId ? s.conversations[task.conversationId]?.modelProvider : undefined))
   const profile = useTaskProfile(task)
   const runs = taskRunsOn(task.launch, profile)
-  const catalog = useAgentCatalog(task.agent, open && launchSupported, providerFor(providers, conversationProvider ?? runs.modelProvider, task.agent))
-  const { model, effort } = resolveModel(catalog, { model: runs.model ?? undefined, effort: runs.effort ?? undefined })
+  const effectiveProvider = conversationProvider ?? runs.modelProvider
+  const catalog = useAgentCatalog(task.agent, open && launchSupported, providerFor(providers, effectiveProvider, task.agent))
+  const agentDefault = agentDefaultModelChoice(task.agent, effectiveProvider, agentDefaultModels, catalog)
+  const { model, effort } = resolveModel(catalog, resolveEffectiveModelChoice({ model: runs.model ?? undefined, effort: runs.effort ?? undefined }, agentDefault))
   const runsIn = model ? t('TaskActions.use', { value1: model.label, value2: effort ? ` · ${effortLabel(effort)}` : '' }) : ''
   if (!supported) return null
   if (scheduled) {
@@ -422,7 +426,7 @@ async function startNow(task: Task, launch: TaskLaunch): Promise<void> {
 }
 
 function startLabel(mode: ChatPermissionMode): string {
-  return mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' ? t('TaskActions.startAnalysis') : t('TaskActions.executeDirectly')
+  return mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' || mode === 'read-only' ? t('TaskActions.startAnalysis') : t('TaskActions.executeDirectly')
 }
 
 // Starts at once in the mode the task keeps; the menu beside it picks that mode, planning first or
@@ -430,7 +434,7 @@ function startLabel(mode: ChatPermissionMode): string {
 function StartSplitButton({ task, dependencies, launch }: { task: Task; dependencies: readonly Task[]; launch: TaskLaunch }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
-  const writes = launch.mode !== 'plan' && launch.mode !== 'readOnly'
+  const writes = launch.mode !== 'plan' && launch.mode !== 'readOnly' && launch.mode !== 'read-only'
   const inPlace = useEditsInPlace(task)
   const starting = useCore((s) => s.startingTasks.includes(task.id))
   const agent = task.agent
@@ -453,7 +457,7 @@ function StartSplitButton({ task, dependencies, launch }: { task: Task; dependen
       />
     )
   }
-  const direct = launch.offered.filter((mode) => mode !== 'plan' && mode !== 'readOnly')
+  const direct = launch.offered.filter((mode) => mode !== 'plan' && mode !== 'readOnly' && mode !== 'read-only')
   const described = option(launch.mode)
   return (
     <>

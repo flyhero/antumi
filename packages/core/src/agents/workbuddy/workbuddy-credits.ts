@@ -101,7 +101,6 @@ export async function creditsReading(auth: CreditsAuth): Promise<CreditsReading>
   return { signedIn: true, plan, left, total, windows: [window] }
 }
 
-export type CheckinStatus = CheckinReading
 const Status = z.looseObject({
   active: z.boolean().optional(),
   today_checked_in: z.boolean().optional(),
@@ -122,12 +121,6 @@ export async function checkinStatus(auth: CreditsAuth): Promise<CheckinReading |
   return { active: status.active ?? null, checkedIn, streakDays: status.streak_days ?? null }
 }
 
-// Only while the check-in is known to run and today's is known not to be claimed.
-export function checkinDue(status: CheckinReading | null): boolean {
-  return status !== null && status.active === true && status.checkedIn === false
-}
-
-export type Claim = CheckinClaim
 const Claimed = z.looseObject({ credit: z.number().optional(), streak_days: z.number().optional() })
 const NOT_CLAIMED: Record<number, 'already-claimed' | 'not-eligible' | 'event-ended'> = { 1001: 'already-claimed', 1002: 'not-eligible', 1003: 'event-ended' }
 

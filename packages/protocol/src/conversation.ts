@@ -104,7 +104,10 @@ export const Conversation = z.object({
     effort: z.string().nullable(),
     // The account chosen for it (conversations.setAccount); null: the agent's active one. Older
     // cores leave it out.
-    account: z.string().nullable().optional()
+    account: z.string().nullable().optional(),
+    // The speed tier chosen for it ('default' is Standard); null: Codex's own default. Older cores
+    // leave it out.
+    serviceTier: z.string().nullable().optional()
   }).optional(),
   // The task this conversation runs, which keeps it out of the free conversations. Older cores leave it out.
   taskId: z.string().nullable().optional(),
@@ -319,6 +322,33 @@ export function checkEditAdditionalProjects(
 ): AdditionalProjectsBlocker | null {
   if (conversation.taskId) return 'task-conversation'
   if (conversation.managedWorkspace) return 'managed-workspace'
+  return checkSwitchBranch(conversation)
+}
+
+export type MoveConversationProjectBlocker =
+  | 'task-conversation'
+  | 'discussion-member'
+  | 'squad-managed'
+  | 'channel-managed'
+  | 'profile-managed'
+  | 'conversation-archived'
+  | 'conversation-running'
+  | 'chat-busy'
+
+// A standalone conversation may move to another project while its agent is idle, whether it works
+// in a project or in a projectless Antumi folder; a task's chat, a delegated member, a group
+// chat's member and a saved agent's conversation have their project elsewhere. The core checks
+// worktree copies, which the conversation record cannot tell.
+export function checkMoveConversationProject(
+  conversation: Pick<Conversation, 'taskId' | 'discussionId' | 'squadRunId' | 'routineId' | 'parentConversationId' | 'helperOf' | 'channel' | 'profile' | 'managedWorkspace' | 'archivedAt' | 'sessionId' | 'chat' | 'starting' | 'preparing'>
+): MoveConversationProjectBlocker | null {
+  if (conversation.taskId) return 'task-conversation'
+  if (conversation.discussionId) return 'discussion-member'
+  if (conversation.squadRunId || conversation.routineId || conversation.parentConversationId || conversation.helperOf) return 'squad-managed'
+  if (conversation.channel) return 'channel-managed'
+  if (conversation.profile) return 'profile-managed'
+  if (conversation.archivedAt != null) return 'conversation-archived'
+  if (conversation.starting || conversation.preparing) return 'conversation-running'
   return checkSwitchBranch(conversation)
 }
 

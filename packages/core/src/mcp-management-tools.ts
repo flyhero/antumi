@@ -12,7 +12,7 @@ function managementAccess(conversation: Conversation, squad: boolean): Access {
   if (squad || conversation.parentConversationId || conversation.discussionId || conversation.squadRunId
     || conversation.routineId || conversation.helperOf || conversation.archivedAt != null) return 'none'
   return conversation.workspaceReadOnly || conversation.planOnly
-    || ['plan', 'readOnly'].includes(conversation.chatOptions?.permissionMode ?? '') ? 'readOnly' : 'write'
+    || ['plan', 'readOnly', 'read-only'].includes(conversation.chatOptions?.permissionMode ?? '') ? 'readOnly' : 'write'
 }
 
 async function scope(rpc: RpcConnection, id: string) {

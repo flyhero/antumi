@@ -614,6 +614,34 @@ describe('ScheduleService', () => {
       expect(statusOf(item)?.status).toBe('continued')
     })
 
+    it.each(['rate limit', 'team member'])('keeps the %s out of ordinary quota resumes and automatic account switching', async (kind) => {
+      conversations.setAccounts({ exists: () => true, activeOf: () => 'default', launch: async () => ({ id: 'default', env: null }) })
+      const conversation = await conversations.create('claude', [])
+      const stage = conversations.stages(conversation.id).at(-1)!
+      const switchAccount = vi.fn(() => 'work')
+      limits = new UsageLimitResumes(schedules, conversations, { list: () => usage }, () => {}, () => clock, switchAccount)
+      const item: Extract<ChatItem, { kind: 'usageLimit' }> = {
+        kind: 'usageLimit', stageId: stage.id, id: 'limit:1', revision: 0, at: clock, message: 'limit reached',
+        resetsAt: clock + HOUR, autoContinue: false, status: 'waiting', continueAt: null, continuedAt: null, error: null,
+        ...(kind === 'rate limit' ? { rateLimited: true } : {})
+      }
+      vi.spyOn(conversations, 'get').mockReturnValue({
+        ...conversation, agent: 'workbuddy', ...(kind === 'team member' ? { squadRunId: 'squad-1' } : {})
+      })
+      vi.spyOn(conversations, 'chatItem').mockReturnValue(item)
+      limits.observe(conversation.id, [item])
+      expect(switchAccount).not.toHaveBeenCalled()
+      expect(schedules.list()).toEqual([])
+      const reason = kind === 'team member' ? 'squad-managed' : 'usage-limit-settled'
+      expect(() => limits.setAutoContinue(conversation.id, stage.id, item.id, true)).toThrow(expect.objectContaining({ reason }))
+      await expect(limits.retry(conversation.id, stage.id, item.id)).rejects.toMatchObject({ reason })
+
+      // An old core could already have queued one before the current core replays the turn.
+      const legacy = schedules.createResume(conversation.id, { stageId: stage.id, itemId: item.id }, item.resetsAt, { held: true })
+      await expect(schedules.runNow(legacy.id)).rejects.toMatchObject({ reason })
+      expect(continues(conversation.id)).toHaveLength(0)
+    })
+
     it('keeps a conversation on the account chosen for it: it starts and waits out its limit there, and moves only when switched', async () => {
       let active = 'default'
       const homes: Record<string, string> = { work: '/accounts/work', cn: '/accounts/cn' }

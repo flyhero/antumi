@@ -11,7 +11,7 @@ const reasoning = { id: 'reasoning_effort', category: 'thought_level', name: 'Re
 const configs = (effortConfig = reasoning) => [
   { id: 'model', category: 'model', name: 'Model', currentValue: model, options: [{ value: model, name: 'Test model' }] },
   effortConfig,
-  { id: 'antumi.permissionMode', category: 'mode', name: 'Mode', currentValue: 'ask', options: DSH_MODES.map((value) => ({ value, name: value })) }
+  { id: 'antumi.permissionMode', category: 'mode', name: 'Mode', currentValue: 'workspace-write', options: DSH_MODES.map((value) => ({ value, name: value })) }
 ]
 const initialized = { protocolVersion: 1, _meta: { antumiDshRuntime: DSH_RUNTIME_VERSION }, agentCapabilities: { sessionCapabilities: { resume: {}, additionalDirectories: {} } } }
 const items = <K extends ChatItem['kind']>(driver: AcpDriver, kind: K) => driver.items.list().filter((item): item is Extract<ChatItem, { kind: K }> => item.kind === kind)
@@ -135,7 +135,7 @@ describe('DeepSeek Harness ACP', () => {
     receive({ id: 'plan', method: '_antumi/plan', params: { sessionId: 'session', toolCallId: 'p', plan: '# Plan' } })
     expect(items(driver, 'approval').some(isPlanApproval)).toBe(true)
     const [switchMode] = driver.respond('string:plan', { decision: 'allow' })
-    expect(switchMode).toMatchObject({ method: 'session/set_config_option', params: { configId: 'antumi.permissionMode', value: 'acceptEdits' } })
+    expect(switchMode).toMatchObject({ method: 'session/set_config_option', params: { configId: 'antumi.permissionMode', value: 'workspace-write' } })
   })
 
   it('cannot approve a plan in a stage that is only allowed to plan', () => {

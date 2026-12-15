@@ -11,6 +11,10 @@ describe('canDelegate', () => {
   }) as Conversation
   const profile = (permissions: AgentPermissions | null) => ({ permissions })
 
+  it('does not offer delegation without Antumi’s MCP tools', () => {
+    expect(canDelegate(conversation({ agent: 'openclaw' }))).toBe(false)
+  })
+
   it('lets a routine\'s run delegate only as an agent the user lets delegate with nobody watching', () => {
     const routineId = '00000000-0000-4000-8000-000000000002'
     expect(canDelegate(conversation({}))).toBe(true)

@@ -2,7 +2,7 @@ import { ANTUMI_TOOL_DEFAULTS, AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS,
 import { Rejection } from './rejection'
 import path from 'node:path'
 import { z } from 'zod'
-import { ChatPermissionMode, ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
+import { AgentDefaultModel, type AgentKind, ChatPermissionMode, ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
@@ -23,9 +23,11 @@ const DEFAULTS = {
   unattendedWidened: false,
   defaultPermissionMode: null,
   agentBackends: {},
+  agentDefaultModels: {},
   maxConcurrentAgents: 20,
   agentConcurrency: {},
   wireLog: false,
+  claudeAutoCompactWindow: null,
   userBrowser: true,
   readHistory: true,
   isolatedHistory: false,
@@ -54,11 +56,23 @@ const Saved = z.object({
   titleModels: ChatSettings.shape.titleModels.unwrap().catch(DEFAULTS.titleModels),
   unattendedMode: UnattendedMode.catch(DEFAULTS.unattendedMode),
   unattendedWidened: z.boolean().catch(DEFAULTS.unattendedWidened),
-  defaultPermissionMode: ChatPermissionMode.nullable().catch(DEFAULTS.defaultPermissionMode),
+  defaultPermissionMode: ChatSettings.shape.defaultPermissionMode.unwrap().catch(DEFAULTS.defaultPermissionMode),
   agentBackends: ChatSettings.shape.agentBackends.unwrap().catch(DEFAULTS.agentBackends),
+  // Parse each known agent entry independently so one corrupted entry on disk never wipes other
+  // valid known entries, while unknown agent keys are preserved separately for disk round-trips.
+  agentDefaultModels: z.record(z.string(), z.unknown()).transform((models) => {
+    const out: Partial<Record<AgentKind, AgentDefaultModel>> = {}
+    for (const [kind, value] of Object.entries(models)) {
+      if (!isAgentKind(kind)) continue
+      const entry = AgentDefaultModel.safeParse(value)
+      if (entry.success) out[kind] = entry.data
+    }
+    return out
+  }).catch(DEFAULTS.agentDefaultModels),
   maxConcurrentAgents: ChatSettings.shape.maxConcurrentAgents.unwrap().catch(DEFAULTS.maxConcurrentAgents),
   agentConcurrency: ChatSettings.shape.agentConcurrency.unwrap().catch(DEFAULTS.agentConcurrency),
   wireLog: z.boolean().catch(DEFAULTS.wireLog),
+  claudeAutoCompactWindow: ChatSettings.shape.claudeAutoCompactWindow.unwrap().catch(DEFAULTS.claudeAutoCompactWindow),
   userBrowser: z.boolean().catch(DEFAULTS.userBrowser),
   readHistory: z.boolean().catch(DEFAULTS.readHistory),
   isolatedHistory: z.boolean().catch(DEFAULTS.isolatedHistory),
@@ -88,6 +102,9 @@ function changedLimits(limits: NonNullable<ChatSettings['agentConcurrency']>): N
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
 export class ChatSettingsStore {
   private settings: Required<ChatSettings> = DEFAULTS
+  // Raw agentDefaultModels entries for agent kinds unknown to this build, preserved on disk across
+  // subsequent saves so older builds never erase newer-version settings.
+  private preservedDefaultModels: Record<string, unknown> = {}
   private writing: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -108,9 +125,11 @@ export class ChatSettingsStore {
     }
     const earlier = Earlier.parse(saved ?? {})
     const parsed = Saved.parse(saved ?? {})
+    this.preservedDefaultModels = extractUnknownDefaultModels(saved)
     const isolatedHistoryByAgent = parsed.isolatedHistoryByAgent ?? (parsed.isolatedHistory ? { codex: true } : {})
     this.settings = {
       ...parsed,
+      agentDefaultModels: compactDefaultModels(parsed.agentDefaultModels),
       agentConcurrency: changedLimits(parsed.agentConcurrency),
       isolatedHistory: isolatedHistoryByAgent.codex ?? false,
       isolatedHistoryByAgent
@@ -167,9 +186,11 @@ export class ChatSettingsStore {
       unattendedWidened: patch.unattendedWidened === false ? false : this.settings.unattendedWidened,
       defaultPermissionMode: patch.defaultPermissionMode === undefined ? this.settings.defaultPermissionMode : patch.defaultPermissionMode,
       agentBackends: { ...this.settings.agentBackends, ...patch.agentBackends },
+      agentDefaultModels: mergeDefaultModels(this.settings.agentDefaultModels, patch.agentDefaultModels),
       maxConcurrentAgents: patch.maxConcurrentAgents ?? this.settings.maxConcurrentAgents,
       agentConcurrency: changedLimits({ ...this.settings.agentConcurrency, ...patch.agentConcurrency }),
       wireLog: patch.wireLog ?? this.settings.wireLog,
+      claudeAutoCompactWindow: patch.claudeAutoCompactWindow === undefined ? this.settings.claudeAutoCompactWindow : patch.claudeAutoCompactWindow,
       userBrowser: patch.userBrowser ?? this.settings.userBrowser,
       readHistory: patch.readHistory ?? this.settings.readHistory,
       isolatedHistory: isolatedHistoryByAgent.codex ?? false,
@@ -186,9 +207,51 @@ export class ChatSettingsStore {
       projectColors: patch.projectColors === undefined ? this.settings.projectColors : normalizeProjectColors(patch.projectColors),
       codingRulesEnabled: patch.codingRulesEnabled ?? this.settings.codingRulesEnabled
     }
-    await writePrivateJson(this.file, { version: 1, ...next })
+    const diskDefaultModels = Object.keys(this.preservedDefaultModels).length > 0
+      ? { ...this.preservedDefaultModels, ...next.agentDefaultModels }
+      : next.agentDefaultModels
+    await writePrivateJson(this.file, { version: 1, ...next, agentDefaultModels: diskDefaultModels })
     this.settings = next
     this.changed(next)
     return next
   }
+}
+
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function extractUnknownDefaultModels(saved: unknown): Record<string, unknown> {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+  const raw = (saved as Record<string, unknown>).agentDefaultModels
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const preserved: Record<string, unknown> = {}
+  for (const [kind, value] of Object.entries(raw)) {
+    if (RESERVED_KEYS.has(kind) || isAgentKind(kind) || value === null || value === undefined) continue
+    preserved[kind] = structuredClone(value)
+  }
+  return preserved
+}
+
+function compactDefaultModels(
+  models: Partial<Record<AgentKind, AgentDefaultModel | null>> | undefined
+): Partial<Record<AgentKind, AgentDefaultModel>> {
+  const out: Partial<Record<AgentKind, AgentDefaultModel>> = {}
+  if (!models) return out
+  for (const [kind, choice] of Object.entries(models)) {
+    if (isAgentKind(kind) && choice) out[kind] = choice
+  }
+  return out
+}
+
+function mergeDefaultModels(
+  current: Partial<Record<AgentKind, AgentDefaultModel | null>> | undefined,
+  patch: Partial<Record<AgentKind, AgentDefaultModel | null>> | undefined
+): Partial<Record<AgentKind, AgentDefaultModel>> {
+  const next = compactDefaultModels(current)
+  if (!patch) return next
+  for (const [kind, choice] of Object.entries(patch)) {
+    if (!isAgentKind(kind) || choice === undefined) continue
+    if (choice === null) delete next[kind]
+    else next[kind] = AgentDefaultModel.parse(choice)
+  }
+  return next
 }

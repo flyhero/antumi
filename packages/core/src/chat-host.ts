@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatModelRequest, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
-import { NO_FILES_TO_REWIND, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
+import { NO_FILES_TO_REWIND, QUESTION_REPLY_PREFIX, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { stderrExcerpt, type ChatStartSnapshot } from './chat-start-report'
 import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-status'
@@ -24,6 +24,7 @@ const STDERR_TAIL_CHARS = 8 * 1024
 const STDERR_HEAD_CHARS = 4 * 1024
 // Ended stages kept rebuilt in memory, most recently read last.
 const HISTORY_CACHE = 20
+const MESSAGE_INDEX_CACHE = 4096
 const SILENCE_NOTICE_MS = 5 * 60_000
 // How a message sent into a turn for it alone (steerInto) is waited on. settleMs: how long a turn
 // that took one is held as maybe not the last, once it ends: Claude says nothing of a message it
@@ -88,7 +89,7 @@ type Live = ChatStage & {
   // Until the daemon's buffer has been read, live output waits here.
   attached: boolean
   queued: Array<{ offset: number; data: string }>
-  exitedEarly: { code: number } | null
+  exitedEarly: { code: number | null } | null
   stderr: string
   stderrHead: string
   // All the stderr seen since the process started; null for one core attached to partway.
@@ -111,6 +112,7 @@ type Live = ChatStage & {
   lastActive: number
   // A process this stage just started: the stderr it wrote before core attached goes to the wire log too.
   freshStderr: boolean
+  requestExpiry?: { at: number; timer: ReturnType<typeof setTimeout> }
   watch: TurnWatch | null
   silence: { ref: string; timer: ReturnType<typeof setTimeout>; noticed: boolean } | null
   pendingReceipts: Set<string>
@@ -184,6 +186,7 @@ function requestsChanged(before: readonly ChatModelRequest[], after: readonly Ch
 export class ChatHost {
   private readonly lives = new Map<string, Live>()
   private readonly history = new Map<string, ChatDriver>()
+  private readonly messageIds = new Map<string, Set<string>>()
   // What a stage looked like when its start failed, by the rejection that said so.
   private readonly startFailures = new WeakMap<Error, ChatStartSnapshot>()
 
@@ -264,7 +267,7 @@ export class ChatHost {
       turnMetricsQueue: Promise.resolve()
     }
     this.lives.set(sessionId, live)
-    this.history.delete(stage.stageId)
+    this.invalidateHistory(stage.stageId)
     const started = waitForStart
       ? new Promise<void>((resolve, reject) => { live.started = { resolve, reject } })
       : null
@@ -284,12 +287,24 @@ export class ChatHost {
   // Drops a stage that never got going without logging its end.
   forget(sessionId: string, stageId: string): void {
     const live = this.lives.get(sessionId)
-    if (live) { this.clearSilence(live); this.clearWatchTimer(live) }
+    if (live) {
+      this.clearSilence(live)
+      this.clearWatchTimer(live)
+      if (live.requestExpiry) clearTimeout(live.requestExpiry.timer)
+    }
     this.lives.delete(sessionId)
-    this.history.delete(stageId)
+    this.invalidateHistory(stageId)
   }
 
-  invalidateHistory(stageId: string): void { this.history.delete(stageId) }
+  invalidateHistory(stageId: string): void {
+    this.history.delete(stageId)
+    this.messageIds.delete(stageId)
+  }
+
+  // Negative lookup only. A hit still needs the driver's delivery and rewind checks.
+  mayHaveMessage(stageId: string, ref: string): boolean {
+    return this.messageIds.get(stageId)?.has(`u:${ref}`) ?? true
+  }
 
   // Reads what the daemon holds past what the stage has seen: on open, and again after the
   // connection to the daemon dropped and output went by unseen.
@@ -343,7 +358,7 @@ export class ChatHost {
     if (!live) return
     // The attach reply may predate the exit; open() finishes the stage once it has the buffer.
     if (!live.attached) {
-      live.exitedEarly = { code: exitCode ?? -1 }
+      live.exitedEarly = { code: exitCode }
       return
     }
     this.end(live, exitCode)
@@ -526,7 +541,7 @@ export class ChatHost {
       this.record(live, { dir: 'queue', at: this.now(), ...entry, held: true })
       source.append([{ dir: 'queue', at: this.now(), ref: entry.ref, text: null }])
     }
-    this.history.delete(previous.stageId)
+    this.invalidateHistory(previous.stageId)
     this.flush(live)
   }
 
@@ -686,7 +701,7 @@ export class ChatHost {
     log.append([record])
     const driver = createDriver(stage)
     log.read().records.forEach((entry) => driver.apply(entry))
-    this.history.delete(stage.stageId)
+    this.invalidateHistory(stage.stageId)
     this.remember(stage.stageId, driver)
     const changed = driver.items.drain().items.filter((item) => item.id === record.id)
     if (changed.length) this.sink.items(stage.conversationId, changed)
@@ -763,7 +778,7 @@ export class ChatHost {
           if (changed.length) this.sink.items(live.conversationId, changed)
         } else {
           live.log.append([record])
-          this.history.delete(live.stageId)
+          this.invalidateHistory(live.stageId)
         }
       })
       .catch(() => { /* Keep driver-collected requests when local session storage is unavailable. */ })
@@ -800,6 +815,7 @@ export class ChatHost {
 
   async respond(conversationId: string, requestId: string, answer: ChatAnswer): Promise<void> {
     const live = this.running(conversationId)
+    if (live.requestExpiry && live.requestExpiry.at <= this.now()) this.flush(live)
     // A question asked in passing is answered by a message: into the turn while one runs that
     // takes it, after it otherwise. Logged as answered first, so the message does not pass it over.
     const reply = live.driver.replyByMessage?.(requestId, answer)
@@ -807,7 +823,7 @@ export class ChatHost {
       this.record(live, { dir: 'reply', at: this.now(), requestId, answers: reply.answers })
       this.flush(live)
       const busy = inTurn(live.driver)
-      if (reply.text) await this.send(conversationId, reply.text, [], true, busy && live.driver.canSteer())
+      if (reply.text) await this.send(conversationId, reply.text, [], true, busy && live.driver.canSteer(), QUESTION_REPLY_PREFIX + randomUUID())
       return
     }
     const frames = live.driver.respond(requestId, answer)
@@ -1109,7 +1125,29 @@ export class ChatHost {
     this.wire?.record(live.conversationId, live.stageId, entries)
   }
 
+  private expireRequests(live: Live): void {
+    if (!live.driver.requestDeadlines) return
+    const now = this.now()
+    let next = Infinity
+    for (const { requestId, at } of live.driver.requestDeadlines()) {
+      if (at <= now) this.record(live, { dir: 'answer', at, requestId, resolution: 'cancelled' })
+      else next = Math.min(next, at)
+    }
+    if (live.requestExpiry?.at === next) return
+    if (live.requestExpiry) clearTimeout(live.requestExpiry.timer)
+    live.requestExpiry = undefined
+    if (!Number.isFinite(next)) return
+    const timer = setTimeout(() => {
+      live.requestExpiry = undefined
+      this.flush(live)
+      this.pump(live)
+    }, Math.min(next - now, 2_147_483_647))
+    timer.unref()
+    live.requestExpiry = { at: next, timer }
+  }
+
   private flush(live: Live): void {
+    this.expireRequests(live)
     const changed = live.driver.items.drain()
     const failedTurns: Extract<ChatItem, { kind: 'turn' }>[] = []
     const previousTurn = live.lastTurn
@@ -1231,6 +1269,13 @@ export class ChatHost {
   }
 
   private remember(stageId: string, driver: ChatDriver): void {
+    if (!this.messageIds.has(stageId)) {
+      this.messageIds.set(stageId, driver.items.messageIds())
+      for (const oldest of this.messageIds.keys()) {
+        if (this.messageIds.size <= MESSAGE_INDEX_CACHE) break
+        this.messageIds.delete(oldest)
+      }
+    }
     this.history.set(stageId, driver)
     for (const oldest of this.history.keys()) {
       if (this.history.size <= HISTORY_CACHE) break

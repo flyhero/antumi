@@ -1,6 +1,6 @@
 import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { app, net, session, shell, WebContentsView, type DownloadItem, type Event, type Session, type WebContents } from 'electron'
+import { app, clipboard, Menu, net, session, shell, WebContentsView, type DownloadItem, type Event, type Session, type WebContents } from 'electron'
 import { chromium } from 'playwright-core'
 import { BROWSER_HOST_PROTOCOL_VERSION, writePrivateJson, type BrowserHostResult } from '@antumi/protocol/node'
 import { BROWSER_VIEWPORT, normalizeBrowserUrl, type BrowserNavigateTo, type BrowserStatus, type BrowserViewport } from '@antumi/protocol'
@@ -14,6 +14,7 @@ import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAge
 import { applyViewport, deviceOf } from './viewport'
 import type { WindowSlot } from './window-slot'
 import { bindBrowserShortcuts } from './browser-shortcuts'
+import { browserContextMenuTemplate, type BrowserContextMenuLabels } from './browser-context-menu'
 import { BrowserCapture } from './browser-capture'
 import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
 import { UserInputs } from './user-input'
@@ -100,7 +101,7 @@ export type BrowserHost = {
 // out), and how a finished download is put there for core to read.
 export type BrowserServer = { proxy: string | null; mirror: DownloadMirror | null }
 
-export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null = null): Promise<BrowserHost> {
+export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null, label: BrowserContextMenuLabels): Promise<BrowserHost> {
   const tabSession = session.fromPartition(PARTITION)
   // Chromium sends loopback addresses past any proxy unless told not to.
   if (remote?.proxy) await tabSession.setProxy({ proxyRules: remote.proxy, proxyBypassRules: '<-loopback>' })
@@ -238,14 +239,33 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // just clicked takes that tab for them before it goes, as their click took this one.
     contents.setWindowOpenHandler(({ url }) => {
       if (!/^https?:\/\//i.test(url)) return { action: 'deny' }
-      const byUser = userInputs.opensForUser(tab.id, agentActing.has(tab.id), Date.now())
-      void open(tab.conversationId, null, tab.userOwned, partition).then((opened) => {
-        if (byUser) server?.emit({ event: 'userInput', tabId: opened.id })
-        return goto(opened, { url })
-      }).catch(() => {})
+      openLinkTab(tab, url, userInputs.opensForUser(tab.id, agentActing.has(tab.id), Date.now()))
       return { action: 'deny' }
     })
     bindBrowserShortcuts(contents, tab.id, slot, process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux', () => capture.active)
+    contents.on('context-menu', (_event, params) => {
+      const template = browserContextMenuTemplate(params, {
+        back: contents.navigationHistory.canGoBack(),
+        forward: contents.navigationHistory.canGoForward()
+      }, label, {
+        openLink: (url) => openLinkTab(tab, url, true),
+        copyText: (text) => clipboard.writeText(text),
+        navigate: (step) => {
+          if (step === 'back') contents.navigationHistory.goBack()
+          else if (step === 'forward') contents.navigationHistory.goForward()
+          else contents.reload()
+        },
+        edit: (action) => {
+          if (action === 'undo') contents.undo()
+          else if (action === 'redo') contents.redo()
+          else if (action === 'cut') contents.cut()
+          else if (action === 'copy') contents.copy()
+          else if (action === 'paste') contents.paste()
+          else contents.selectAll()
+        }
+      })
+      if (template.length) Menu.buildFromTemplate(template).popup()
+    })
     // A page that asks before it is left (an editor with unsaved work) has its leaving called off
     // by Electron without a word unless this answers; the dialog Playwright is told of is gone by
     // the time it replies. Back, reload and the page's own links then all did nothing. The user is
@@ -280,6 +300,15 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     }
     await registry.refreshTitle(tab)
     return { tab: registry.describe(tab), outcome: 'done', snapshot: await actions.snapshot(page) }
+  }
+
+  // A link opened from a tab gets a tab of the same owner's; one the user opened is theirs to take,
+  // as their click took the tab it came from.
+  const openLinkTab = (opener: Tab, url: string, byUser: boolean) => {
+    void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION).then((opened) => {
+      if (byUser) server?.emit({ event: 'userInput', tabId: opened.id })
+      return goto(opened, { url })
+    }).catch(() => {})
   }
 
   // An action on a tab, then the page as it stands afterwards.

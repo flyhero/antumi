@@ -491,12 +491,12 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(catalogs).toEqual(['codex:', 'claude:custom-942a7d'])
     const id = await phone.startConversation({
       agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, text: 'fix the login',
-      images: [{ id: PICTURE_ID, width: 640, height: 480 }], files: [], permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null
+      images: [{ id: PICTURE_ID, width: 640, height: 480 }], files: [], permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null, serviceTier: 'priority'
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sent.length === 1 ? true : undefined))
     expect(steps).toEqual([
-      `create ${JSON.stringify({ agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, allowBypass: true, permissionMode: 'acceptEdits', deferStart: true, model: 'gpt' })}`,
+      `create ${JSON.stringify({ agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, allowBypass: true, permissionMode: 'acceptEdits', deferStart: true, model: 'gpt', serviceTier: 'priority' })}`,
       `continue ${NEW_ID}`,
       `send ${NEW_ID}`
     ])
@@ -1439,7 +1439,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     order.length = 0
     const id = await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sends.length === 2 ? true : undefined))
@@ -1450,7 +1450,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     failCommit = true
     expect(await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
     })).toBeNull()
     expect(order).toEqual(['create', 'upload spec.pdf', `delete ${NEW_ID}`])
     expect(phone.notice).not.toBeNull()
@@ -1459,7 +1459,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     failCommit = false
     expect(await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '', images: [], files: [{ name: 'gone.pdf', read: () => { throw new Error('revoked') } }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
     })).toBeNull()
     expect(order).toEqual(['create', `delete ${NEW_ID}`])
     expect(phone.notice).toBe(STRINGS.get('file_pick_failed'))

@@ -71,7 +71,7 @@ import { TodoStore } from './todo-store'
 import { DiscussionService } from './discussion-service'
 import { DiscussionPresetService } from './discussion-preset-service'
 import { DiscussionPresetStore } from './discussion-preset-store'
-import { startRpcServer, type RpcServer } from './rpc-server'
+import { readsAgent, readsTask, startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
 import { GitFavoriteStore } from './git-favorite-store'
@@ -119,6 +119,7 @@ import { ModelProviderStore } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
+import { startSignInCheckins } from './account-checkins'
 import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
 import { timestampConsole } from './log-timestamps'
@@ -266,7 +267,9 @@ const conversations = new ConversationService(
       const { conversation } = event
       const task = conversation.taskId ? store.get(conversation.taskId) : null
       const ordinaryTask = conversation.taskId ? Boolean(task && !task.squadId) : undefined
-      server?.broadcast('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      for (const connection of server?.connections ?? []) {
+        if (readsAgent(connection, conversation.agent)) connection.notify('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
+      }
       mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
@@ -310,7 +313,10 @@ const conversations = new ConversationService(
       const forChannel = Boolean(conversationsStore.get(event.conversationId)?.channel)
       if (forChannel) channels?.conversationItems(event.conversationId, event.items)
       else if (!sourceInvestigations?.managed(event.conversationId)) { if (!sourceRunHalted(event.conversationId)) limits.observe(event.conversationId, event.items) }
-      else if (event.items.some((item) => item.kind === 'usageLimit')) sourceInvestigations.waiting(event.conversationId, 'quota-exhausted')
+      else {
+        const limit = event.items.find((item) => item.kind === 'usageLimit')
+        if (limit) sourceInvestigations.waiting(event.conversationId, limit.rateLimited ? 'rate-limited' : 'quota-exhausted')
+      }
       schedules.observe(event.conversationId, event.items)
       turns.observe(event.conversationId, event.items)
       smallModels.observe(event.items)
@@ -389,7 +395,9 @@ const service = new TaskService(
   worktreeRoots,
   (event) => {
     if (event.type === 'changed') {
-      server?.broadcast('tasks.changed', { task: event.task })
+      for (const connection of server?.connections ?? []) {
+        if (readsTask(connection, event.task)) connection.notify('tasks.changed', { task: event.task })
+      }
       if (event.reviewNotice) {
         for (const connection of server?.connections ?? []) {
           if (connection.mobile) connection.notify('tasks.reviewReady', event.reviewNotice)
@@ -408,6 +416,7 @@ const service = new TaskService(
       server?.broadcast('tasks.deleted', { id: event.id })
       squadCalls?.tick()
       taskCalls?.tick()
+      pullRequests.current?.taskDeleted(event.id)
       schedules.taskDeleted(event.id)
       sources.tasksChanged()
     }
@@ -568,6 +577,9 @@ service.setStatusListener(() => {
 })
 service.setSourcePrompt(async (task, conversationId, original, ref) => {
   const snapshot = task.sourceSnapshot
+  if (task.squadId && sourceFixes?.taskRun(task.id)) {
+    original += '\n请让成员完成检查并提交到任务分支，不要推送。交付时先用 source_report 写 delivered 总结，再提交团队成果。'
+  }
   // An agent whose task can be written back to drafts the issue's summary for Antumi to post;
   // where the tracker takes no comments there is nothing to post it as. One from a chat platform
   // drafts it for the thread it came from.
@@ -619,7 +631,7 @@ const danmakuCorpus = new DanmakuCorpusStore(path.join(paths.home, 'danmaku'))
 
 const usageSources: Partial<Record<AgentKind, UsageSource>> = {}
 const resetCreditUses: Partial<Record<AgentKind, ResetCreditUse>> = {}
-const signedIn: Partial<Record<AgentKind, () => Promise<boolean | null>>> = {}
+const signedIn: Partial<Record<AgentKind, (defaultSignedIn?: boolean | null) => Promise<boolean | null>>> = {}
 const authentication: Partial<Record<AgentKind, () => Promise<AgentAuthentication>>> = {}
 for (const kind of AGENT_KINDS) {
   const adapter = adapterOf(kind)
@@ -630,12 +642,12 @@ for (const kind of AGENT_KINDS) {
   if (adapter.useResetCredit) resetCreditUses[kind] = adapter.useResetCredit
   const check = adapter.signedIn
   // The account its next process starts on.
-  if (check) signedIn[kind] = () => accounts.activeSignedIn(kind)
+  if (check) signedIn[kind] = (defaultSignedIn) => accounts.activeSignedIn(kind, defaultSignedIn)
   const identify = adapter.authentication
   if (identify) authentication[kind] = () => identify(accounts.home(kind, accounts.activeOf(kind)))
 }
 
-// What WorkBuddy runs beside its chats (workbuddy-services.ts): its plugin store, its balance per account, its browser sign-in.
+// What WorkBuddy runs beside its chats (workbuddy-services.ts): its plugin store, its balance per account, its check-in.
 const workbuddy = workbuddyServices({ pluginStore: paths.workbuddyPlugins, accounts: () => accounts, balanceChanged: (id) => void usage.readAccount(workbuddy.agent, id) })
 usageSources[workbuddy.agent] = workbuddy.usage
 
@@ -709,7 +721,9 @@ const schedules = new ScheduleService(paths.database, {
   }
 })
 const automation = new UsageAutomation(paths.database, {
-  accounts: () => accounts.list(), usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
+  accounts: () => accounts.list(),
+  waitForAccounts: (agent) => accounts.whenInitialCheckSettled(agent),
+  usage: () => usage.list(), refresh: (agent, account) => usage.readAccount(agent, account),
   switchAccount: (agent, account) => accounts.switchFrom(agent, account, usage.list(), Date.now()),
   consume: (agent, account, request, credit) => usage.useResetCredit(agent, request, credit, account),
   warmup: async (agent, account) => {
@@ -763,12 +777,19 @@ function notifyWorkFailure(notice: WorkFailureNotice): void {
 
 const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
   squad: (squad) => server?.broadcast('squads.changed', { squad }),
-  run: (run) => { server?.broadcast('squads.runChanged', { run }); squadCalls?.tick() },
+  run: (run) => {
+    server?.broadcast('squads.runChanged', { run })
+    squadCalls?.tick()
+    if (run.state !== 'running' && sourceFixes?.deferred(run.taskId)) void sourceFixes.tick()
+  },
+  deferSubmit: (id) => sourceFixes?.deferred(id) ?? false,
   workFailed: notifyWorkFailure
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
   profile: (profile) => {
-    server?.broadcast('agentProfiles.changed', { profile })
+    for (const connection of server?.connections ?? []) {
+      if (readsAgent(connection, profile.agent)) connection.notify('agentProfiles.changed', { profile })
+    }
     // An archived agent's routines would only fail at their next occurrence.
     if (profile.archivedAt !== null) routines.pauseFor(profile.id)
     service.profileChanged(profile)
@@ -848,6 +869,8 @@ const cliMaintenance = new AgentCliMaintenance(paths.database, {
 
 terminals.onBeforeCloseUpgrade(() => cliMaintenance.reconcile())
 
+// Set once the check-ins start, after the accounts load; a check-in turned on before then waits for the first round.
+let wakeSignInCheckins: (agent: AgentKind) => void = () => {}
 const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHomes, {
   signIn: (argv, env, title, agent, cwd, unsetEnv) => terminals.signIn(argv, env, title, agent, cwd, unsetEnv),
   waitForExit: (id) => terminals.waitForExit(id),
@@ -872,12 +895,18 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
     void environment.check(true).catch(() => {})
   },
   usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
+  quotaRestored: (agent) => schedules.quotaRestored(agent),
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
+  checkinChanged: (agent, id, status) => server?.broadcast('accounts.checkinChanged', { agent, id, status }),
+  checkinWanted: (agent) => agent === workbuddy.agent ? workbuddy.checkinWanted() : wakeSignInCheckins(agent),
   credentials,
   accountSessions: (agent, id) => conversationsStore.accountSessions(agent, id),
-  // WorkBuddy's browser sign-in, which goes out as the app's own client (docs/WORKBUDDY.md).
-  browserSignIn: workbuddy.browserSignIn
+  // The browser sign-in of each agent that has one, as its adapter does it (docs/WORKBUDDY.md, docs/CODEBUDDY.md).
+  browserSignIn: Object.fromEntries(AGENT_KINDS.flatMap((agent) => {
+    const flow = adapterOf(agent).accounts?.browserSignIn
+    return flow ? [[agent, flow]] : []
+  }))
 })
 channels = new ChannelService(channelStore, {
   conversations,
@@ -935,8 +964,10 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setTitleNaming(settings.titleNaming ?? 'off')
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
+  conversations.setClaudeAutoCompactWindow(settings.claudeAutoCompactWindow ?? null)
   conversations.setIsolatedHistory(settings.isolatedHistoryByAgent ?? {})
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
+  conversations.setAgentDefaultModels(settings.agentDefaultModels ?? {})
   codingRules?.setEnabled(settings.codingRulesEnabled ?? false)
   conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
@@ -979,6 +1010,9 @@ setActiveAgentProxy(agentProxy)
 chooseBackends(initialChatSettings)
 await accounts.load()
 workbuddy.start()
+// Browser sign-ins are kept alive in the background, so one nobody uses for a while does not run out its refresh token.
+setInterval(() => void accounts.renewSignIns().catch((error: unknown) => console.error('[antumi-core] sign-in renewal failed', error)), 30 * 60_000).unref()
+wakeSignInCheckins = startSignInCheckins({ accounts: () => accounts, balanceChanged: (agent, id) => void usage.readAccount(agent, id) })
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
@@ -1098,8 +1132,10 @@ conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
+conversations.setClaudeAutoCompactWindow(initialChatSettings.claudeAutoCompactWindow ?? null)
 conversations.setIsolatedHistory(initialChatSettings.isolatedHistoryByAgent)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
+conversations.setAgentDefaultModels(initialChatSettings.agentDefaultModels)
 codingRules.setEnabled(initialChatSettings.codingRulesEnabled)
 conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
@@ -1220,9 +1256,10 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   report: (id) => writeback.draft({ kind: 'conversation', id }),
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
   hubProfile: (id) => profiles.saved(id),
-  validate: async (config) => {
+  hubSquad: (id) => squads.resolved(id),
+  validate: async (config, squad) => {
     if (!config.agent) throw new Error('请选择 Agent')
-    const hub = await sourceHubLaunch(config, profiles)
+    const hub = await sourceHubLaunch(config, profiles, squad)
     for (const project of config.projectPaths) {
       if (!(await stat(project).catch(() => null))?.isDirectory()) throw new Error(`项目不存在：${project}`)
     }
@@ -1247,6 +1284,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   },
   getConversation: (id) => { try { return conversations.get(id) } catch { return null } },
   idle: (id) => conversations.agentIdle(id),
+  pendingDelivery: (id) => delivery.hasPending(id),
   receipt: (id, ref) => {
     const state = conversations.sourceDeliveryReceipt(id, ref, sourceInvestigations?.pending(id)?.submitted ? 'submitted' : 'uncertain')?.state
     return state === 'submitted' || state === 'uncertain' ? state : null
@@ -1254,9 +1292,9 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   launch: async (run) => {
     const config = run.config
     if (!config?.agent) throw new Error('请选择 Agent')
-    const hub = await sourceHubLaunch(config, profiles)
+    const hub = await sourceHubLaunch(config, profiles, run.squad)
     await sources.investigate(run.provider, run.instance, run.key, {
-      agent: hub.agent, projectPaths: config.projectPaths,
+      agent: hub.agent, projectPaths: config.projectPaths, ...(run.squad ? { readOnly: true } : {}),
       permissionMode: hub.permissionMode, allowBypass: hub.allowBypass,
       model: hub.model, effort: hub.effort, modelProvider: hub.modelProvider, note: config.note
     }, run.id, hub.profile)
@@ -1265,7 +1303,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     const config = run.config
     const conversation = conversations.get(run.id)
     if (!config?.agent || !conversation.source) throw new Error('分析配置或来源已丢失')
-    const hub = await sourceHubLaunch(config, profiles)
+    const hub = await sourceHubLaunch(config, profiles, run.squad)
     await conversations.openInvestigation(hub.agent, config.projectPaths, hub.allowBypass, {
       permissionMode: hub.permissionMode, readOnly: hub.readOnly,
       model: hub.model, effort: hub.effort, modelProvider: hub.modelProvider, ...(hub.profile ? { profile: hub.profile } : {})
@@ -1312,7 +1350,8 @@ const sourceFixRevision = async (task: Task): Promise<string> => JSON.stringify(
 
 async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: InvestigationRun): Promise<void> {
   // Given to a saved agent, it is checked as the agent is saved now, on its agent and provider.
-  const start = await sourceExecutorStart(proposal, chatSettings.current().unattendedMode, profiles, (agent, mode, model, provider) => conversations.unattendedStartMode(agent, mode, model, provider))
+  const start = run.squad && run.config ? await sourceHubLaunch(run.config, profiles, run.squad)
+    : await sourceExecutorStart(proposal, chatSettings.current().unattendedMode, profiles, (agent, mode, model, provider) => conversations.unattendedStartMode(agent, mode, model, provider))
   const { agent, modelProvider } = start
   const check = environment.current()?.checks.find((entry) => entry.tool === agent)
   if (!check || check.status !== 'ok' || check.problem || chatSettings.current().disabledAgents?.includes(agent)) throw new Rejection('agent-unavailable', '中枢选择的执行 Agent 当前不可用')
@@ -1345,6 +1384,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   taskReport: (task) => writeback.view({ kind: 'task', id: task.id }).report,
   task: (id) => { try { return service.get(id) } catch { return null } },
   conversation: (task) => { try { return task.conversationId ? conversations.get(task.conversationId) : null } catch { return null } },
+  squadState: (task) => squads.runs(task.id)[0]?.state,
   capacity: (proposal, conversationId) => conversations.capacityAvailable(proposal.profileId ? profiles.saved(proposal.profileId)?.agent ?? proposal.agent : proposal.agent, conversationId),
   canClaim: (run) => sourceInvestigations?.owns(run.id) === true,
   reservedTask: (id) => {
@@ -1376,21 +1416,27 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     prs: () => pullRequests.current,
     updates: () => sourceUpdates ?? null
   }),
-  create: async (_run, context, proposal, link) => {
+  create: async (run, context, proposal, link) => {
     return service.createLinkedTask({
-      title: proposal.title, agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
+      title: proposal.title, agent: proposal.agent, squadId: run.squad?.id ?? null, profileId: proposal.profileId ?? null,
       details: proposal.details,
       dependsOn: proposal.dependsOn,
       // Given to a saved agent, it takes the agent's own at each start.
-      launch: proposal.profileId ? {} : { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },
+      launch: proposal.profileId || run.squad ? {} : { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },
       repos: proposal.repos.map((repo) => ({ path: repo.path, worktreePath: null, branch: null, startRef: repo.startRef ?? null, start: null, reference: repo.reference ?? false })),
       source: context.source, sourceSnapshot: context.snapshot
     }, link)
   },
-  start: async (task) => {
+  start: async (task, run) => {
+    const mode = chatSettings.current().unattendedMode
+    if (run.squad) {
+      if (task.squadId !== run.squad.id) throw new Rejection('source-fix-taken-over')
+      if (task.status === 'running') throw new Rejection('source-setup-interrupted', '团队启动中断，请打开原会话检查后继续')
+      await squads.start(task.id, mode === 'bypass', { permissionMode: mode, source: { squad: run.squad, automatic: true } })
+      return
+    }
     const blocker = service.scheduleBlocker(task.id)
     if (blocker) throw new Rejection(blocker)
-    const mode = chatSettings.current().unattendedMode
     await service.start(task.id, mode === 'bypass', mode, task.launch)
   },
   receipt: (task) => {
@@ -1507,6 +1553,10 @@ server = await startRpcServer({
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
+void accounts.startInitialCheck().then(() => {
+  accounts.observeUsage(usage.list(), Date.now())
+  void automation.tick()
+}).catch((error: unknown) => console.error('[antumi-core] initial account verification failed', error))
 mobile.seed(conversations.list(true, true, true))
 await mobile.start(coreUrl({ port: server.port, token }))
 channels.start()
@@ -1561,6 +1611,7 @@ async function shutdown(): Promise<void> {
   }
   shuttingDown = true
   announcements.stop()
+  automation.stop()
   await schedules.stop()
   await automation.close()
   modelProviders.stopQuotaMonitoring()

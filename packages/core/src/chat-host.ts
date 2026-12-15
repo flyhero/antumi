@@ -48,9 +48,11 @@ export type ChatStage = {
 export type ChatSink = {
   maySendQueued?: (sessionId: string) => boolean
   // Changed items after their messages have been persisted, for background work on finished rounds.
-  settled?(stage: ChatStage, items: ChatItem[]): void
+  // newlySettledTurns excludes turns already replayed from disk during open() so restarts never re-trigger turn-end hooks.
+  settled?(stage: ChatStage, items: ChatItem[], newlySettledTurns?: Extract<ChatItem, { kind: 'turn' }>[]): void
   turnFailed?(stage: ChatStage, turn: Extract<ChatItem, { kind: 'turn' }>): void
-  items(conversationId: string, items: ChatItem[]): void
+  // replayedItemIds marks completed tool items already present in the stage log prior to live catch-up.
+  items(conversationId: string, items: ChatItem[], replayedItemIds?: ReadonlySet<string>): void
   delta(conversationId: string, stageId: string, itemId: string, append: string): void
   messages(stage: ChatStage, messages: StageMessage[]): void
   // The provider session (Claude session, Codex thread) the stage turned out to run.
@@ -98,6 +100,7 @@ type Live = ChatStage & {
   turnStartedAt: number | null
   lastTurn: NonNullable<Conversation['lastTurn']> | null
   settledTurns: Set<string>
+  replayedDoneTools: Set<string>
   suggestion: string | null
   // The open requests while the turn awaits them, by id, as last told to the sink.
   requests: string
@@ -247,6 +250,7 @@ export class ChatHost {
       turnStartedAt: null,
       lastTurn: null,
       settledTurns: new Set(driver.items.list().filter((item) => item.kind === 'turn').map((item) => item.id)),
+      replayedDoneTools: new Set(driver.items.list().filter((item) => item.kind === 'tool' && item.status === 'done').map((item) => item.id)),
       suggestion: driver.suggestion?.() ?? null,
       requests: '',
       doing: '',
@@ -1140,10 +1144,12 @@ export class ChatHost {
     this.expireRequests(live)
     const changed = live.driver.items.drain()
     const failedTurns: Extract<ChatItem, { kind: 'turn' }>[] = []
+    const newlySettledTurns: Extract<ChatItem, { kind: 'turn' }>[] = []
     const previousTurn = live.lastTurn
     for (const item of changed.items) {
       if (item.kind !== 'turn' || live.settledTurns.has(item.id)) continue
       live.settledTurns.add(item.id)
+      newlySettledTurns.push(item)
       live.lastTurn = { stageId: item.stageId, id: item.id, state: item.state }
       // A usage limit has its own card, from which core goes on by itself: not a failure to tell of.
       if (item.state === 'failed' && !live.driver.items.get(`limit:${item.id.replace(/^turn:/, '')}`)) failedTurns.push(item)
@@ -1159,7 +1165,16 @@ export class ChatHost {
     const diagnostic = live.driver.items.drain()
     const items = [...changed.items, ...diagnostic.items]
     const deltas = changed.deltas
-    if (items.length) this.sink.items(live.conversationId, items)
+    let replayedIds: Set<string> | undefined
+    if (live.replayedDoneTools.size > 0 && items.length > 0) {
+      for (const item of items) {
+        if (live.replayedDoneTools.delete(item.id)) {
+          replayedIds ??= new Set<string>()
+          replayedIds.add(item.id)
+        }
+      }
+    }
+    if (items.length) this.sink.items(live.conversationId, items, replayedIds)
     deltas.forEach((delta) => this.sink.delta(live.conversationId, live.stageId, delta.itemId, delta.append))
     const provider = live.driver.providerSessionId()
     if (provider && provider !== live.provider) {
@@ -1168,7 +1183,7 @@ export class ChatHost {
     }
     const messages = live.driver.takeMessages()
     if (messages.length) this.sink.messages(live, messages)
-    this.sink.settled?.(live, items)
+    this.sink.settled?.(live, items, newlySettledTurns)
     const usage = live.driver.takeUsage?.()
     if (usage) this.sink.usage(live, usage)
     const activity = live.driver.activity()

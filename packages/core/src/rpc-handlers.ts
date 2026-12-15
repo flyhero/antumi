@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 import type { AgentProxyService } from './agent-proxy'
 import { CcSwitchImport } from './cc-switch-import'
 import type { SquadCallService } from './squad-call-service'
@@ -80,6 +81,11 @@ import { QuickRequests } from './quick-request'
 import { TranslationService } from './translation-service'
 import { FormatSuggestions } from './discussion-format-suggestion'
 import { DanmakuService } from './danmaku-service'
+import { ProjectWikiStore } from './wiki/wiki-store'
+import { ProjectWikiService } from './wiki/wiki-service'
+import { wikiRpcHandlers } from './wiki/wiki-rpc-handlers'
+import { availableWikiSummaryAgents, createWikiModelRunner } from './wiki/wiki-model-runner'
+import type { WikiJobState } from '@antumi/protocol'
 import { DanmakuRoutes } from './danmaku-route'
 import type { DanmakuCorpusStore } from './danmaku-corpus'
 import { inspectKnowledgeFolder, readObsidianVaults } from './obsidian-vaults'
@@ -170,6 +176,14 @@ export function createRpcHandlers(
   discussionPresets?: DiscussionPresetService,
   taskCalls?: TaskCallService,
   codingRules?: CodingRuleService,
+  wiki?: {
+    store: ProjectWikiStore
+    defaultStorageDir?: string
+    changed: (repoKey: string | null) => void
+    draftsChanged: (repoKey: string) => void
+    jobChanged: (state: WikiJobState) => void
+    ready?: (service: ProjectWikiService) => void
+  },
   configTransfer?: ConfigTransferService
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
@@ -232,7 +246,7 @@ export function createRpcHandlers(
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (!['project-wiki', 'project-wiki-v2'].includes(feature) || Boolean(wiki)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const presetService = (): DiscussionPresetService => {
     if (!discussionPresets) throw new Rejection('discussion-presets-unavailable')
     return discussionPresets
@@ -370,19 +384,101 @@ export function createRpcHandlers(
     failed: (error) => console.error('[antumi-core] memory review failed', error)
   }) : null
   const formatSuggestions = new FormatSuggestions(quick)
+  const smallJobRoutes = new DanmakuRoutes({
+    environment: () => environment.current(),
+    disabledAgents: () => chatSettings.current().disabledAgents ?? [],
+    providers: () => modelProviders?.list() ?? [],
+    providerFor: (id, agent) => conversations.quickProviderFor(id, agent),
+    conversation: (id) => conversations.get(id),
+    conversationProvider: (id) => conversations.quickProvider(id),
+    smallJobModel: (agent) => chatSettings.current().titleModels[agent]
+  })
+  const wikiService = wiki ? new ProjectWikiService(wiki.store, {
+    ...(wiki.defaultStorageDir ? { defaultStorageDir: wiki.defaultStorageDir } : {}),
+    onStorageDirChanged: async (dir) => { await chatSettings.update({ wikiStorageDir: dir }) },
+    changed: wiki.changed,
+    draftsChanged: wiki.draftsChanged,
+    jobChanged: wiki.jobChanged,
+    runModel: createWikiModelRunner({
+      quick,
+      routes: smallJobRoutes,
+      environment: () => environment.current(),
+      disabledAgents: () => chatSettings.current().disabledAgents ?? [],
+      providers: () => modelProviders?.list() ?? [],
+      resolveProvider: (id) => modelProviders?.resolve(id) ?? null,
+      smallJobModel: (agent) => chatSettings.current().titleModels[agent]
+    }),
+    isConversationTainted: (conversationId) => {
+      // Fail-Closed: without the memory taint checker, treat conversation content as potentially tainted.
+      if (!memories) return true
+      try {
+        return memories.hasOutsideContent(conversations.get(conversationId))
+      } catch {
+        return true
+      }
+    },
+    isConversationUnconfirmed: (conversationId) => {
+      if (!memories) return true
+      try {
+        return memories.isUnconfirmed(conversations.get(conversationId))
+      } catch {
+        return true
+      }
+    },
+    conversationFor: (conversationId) => {
+      try { return conversations.get(conversationId) } catch { return null }
+    },
+    conversationSummaryFor: (conversationId) => {
+      try {
+        const conv = conversations.get(conversationId)
+        const page = conversations.chatPage(conversationId, undefined, 80)
+        const roots = [conv.workspacePath, conv.projectGroupPath, ...conv.projectPaths].filter((p): p is string => Boolean(p))
+        const files = new Set<string>()
+        const snippets: string[] = []
+        for (const item of page.items) {
+          if (item.kind === 'tool') {
+            for (const diff of item.diffs) {
+              if (!path.isAbsolute(diff.path)) {
+                files.add(diff.path)
+                continue
+              }
+              const resolved = path.resolve(diff.path)
+              let matchedRel: string | null = null
+              for (const root of roots) {
+                const rel = path.relative(path.resolve(root), resolved)
+                if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+                  matchedRel = rel.replace(/\\/g, '/')
+                  break
+                }
+              }
+              files.add(matchedRel ?? diff.path)
+            }
+          } else if (item.kind === 'assistant' && !item.streaming && item.text.trim()) {
+            snippets.push(item.text.trim().slice(0, 1200))
+          }
+        }
+        return { title: conv.title, text: snippets.slice(-3).join('\n\n'), files: [...files] }
+      } catch {
+        return null
+      }
+    },
+    discussionSummaryFor: (discussionId) => {
+      try {
+        const disc = discussions.get(discussionId)
+        const posts = discussions.posts(discussionId).filter((post) => post.state === 'done' && post.text.trim())
+        const summaryPost = posts.findLast((post) => post.kind === 'summary') ?? posts.at(-1)
+        return summaryPost ? { title: disc.title, text: summaryPost.text.slice(0, 6000) } : null
+      } catch {
+        return null
+      }
+    }
+  }) : null
+  if (wikiService) wiki?.ready?.(wikiService)
   const danmaku = danmakuCorpus ? new DanmakuService({
     quick,
     corpus: danmakuCorpus,
     smallModels,
-    routes: new DanmakuRoutes({
-      environment: () => environment.current(),
-      disabledAgents: () => chatSettings.current().disabledAgents ?? [],
-      providers: () => modelProviders?.list() ?? [],
-      providerFor: (id, agent) => conversations.quickProviderFor(id, agent),
-      conversation: (id) => conversations.get(id),
-      conversationProvider: (id) => conversations.quickProvider(id),
-      smallJobModel: (agent) => chatSettings.current().titleModels[agent]
-    })
+    routes: smallJobRoutes
   }) : null
   const danmakuService = (): DanmakuService => {
     if (!danmaku) throw new Rejection('danmaku-unavailable')
@@ -945,7 +1041,12 @@ export function createRpcHandlers(
     'system.agentProxyStatus': ({ refresh }) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.status(refresh) },
     'system.testAgentProxy': (params) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.test(params) },
     'system.chatSettings': () => chatSettings.current(),
-    'system.setChatSettings': (patch) => chatSettings.update(patch),
+    'system.setChatSettings': (patch) => {
+      if (patch.wikiStorageDir !== undefined && patch.wikiStorageDir !== chatSettings.current().wikiStorageDir) {
+        throw new Rejection('wiki-storage-invalid', '请通过 wiki.setStorageDir 修改项目 Wiki 存储目录')
+      }
+      return chatSettings.update(patch)
+    },
     'knowledge.vaults': () => readObsidianVaults(),
     'knowledge.inspect': ({ path }) => inspectKnowledgeFolder(path),
     'skills.list': () => [...skillsLibrary().list()],
@@ -1683,6 +1784,7 @@ export function createRpcHandlers(
     'danmaku.generate': (params) => danmakuService().generate(params),
     'danmaku.status': (params) => danmakuService().status(params),
     'danmaku.corpus': (params) => danmakuService().corpus(params),
-    'danmaku.clearCorpus': ({ tone }) => danmakuService().clearCorpus(tone)
+    'danmaku.clearCorpus': ({ tone }) => danmakuService().clearCorpus(tone),
+    ...wikiRpcHandlers(() => wikiService, (id) => conversations.get(id), () => availableWikiSummaryAgents(chatSettings.current().disabledAgents ?? []))
   }
 }

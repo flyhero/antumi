@@ -1,6 +1,7 @@
 import { localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWorktreesSupported, type ConnectionState } from '../core-store'
+import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, toggleWikiPanel, useAwakeSupported, useFilesContextScope, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWikiContextRoots, useWorktreesSupported, type ConnectionState } from '../core-store'
+import { resolveActiveWikiProject, useWikiEnabled, useWikiStore } from '../wiki/wiki-store'
 import { ALL_TABS, useBrowserTabs } from '../browser-state'
 import { formatBytes, worktreeRows, worktreeSummary } from '../worktree-groups'
 import { useWorktrees } from '../worktree-store'
@@ -320,11 +321,43 @@ type TooltipSide = 'top-end' | undefined
 
 // The dock's panels, one switch each. Beside the menu collapsed to icons they sit in the title bar
 // instead, under it rather than over the status bar.
+// Shown whenever the global Wiki switch is enabled so users can open the panel directly
+// and enable Wiki for the active project in 1 click without visiting Settings first.
+function WikiButton({ side }: { side?: TooltipSide }) {
+  const enabled = useWikiEnabled()
+  const open = useCore((s) => s.wikiPanelOpen)
+  const roots = useWikiContextRoots()
+  const activeProject = useWikiStore((s) => {
+    if (!enabled) return null
+    const resolved = resolveActiveWikiProject(s.projects, roots, s.pickedProjectPath)
+    return resolved?.enabled ? resolved : null
+  })
+  if (!enabled) return null
+  const drafts = activeProject?.pendingDraftCount ?? 0
+  return (
+    <button
+      type="button"
+      className="tool-button utility-panel-button statusbar-wiki"
+      aria-label={t('ProjectWiki.panelTitle')}
+      aria-pressed={open}
+      data-active={open || drafts > 0}
+      data-tooltip={open ? t('ProjectWiki.hidePanel') : activeProject ? t('ProjectWiki.openPanelTooltip') : t('ProjectWiki.openOrEnablePanelTooltip')}
+      data-tooltip-side={side}
+      onClick={toggleWikiPanel}
+    >
+      <BookIcon />
+      <span className="statusbar-label">Wiki</span>
+      {drafts > 0 && <span className="count">{drafts}</span>}
+    </button>
+  )
+}
+
 export function UtilityPanelButtons({ side }: { side?: TooltipSide }) {
   return (
     <>
       <FilesButton side={side} />
       <GitButton side={side} />
+      <WikiButton side={side} />
       <BrowserButton side={side} />
       <TerminalButton side={side} />
       <PortsButton side={side} />

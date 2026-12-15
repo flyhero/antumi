@@ -12,6 +12,7 @@ export type ProviderCall = { endpoint: ProviderEndpoint; apiKey: string; model: 
 export type AskProviderOptions = {
   maxTokens?: number
   timeoutMs?: number
+  signal?: AbortSignal
   fetchImpl?: typeof fetch
   // Notifies callers (such as a multi-endpoint probe) when a gateway required a temporary routing
   // session header, so subsequent requests in the same probe can send it up front.
@@ -157,13 +158,14 @@ const hasHeader = (headers: Readonly<Record<string, string>>, target: string) =>
 const needsOpenCodeSession = (status: number, text: string, headers: Readonly<Record<string, string>>) =>
   status === 400 && !hasHeader(headers, OPENCODE_SESSION_HEADER) && MISSING_OPENCODE_SESSION.test(text)
 
-export async function askProvider(call: ProviderCall, prompt: string, { maxTokens = 16, timeoutMs = 30_000, fetchImpl, onSessionHeader }: AskProviderOptions = {}): Promise<ProviderReply> {
+export async function askProvider(call: ProviderCall, prompt: string, { maxTokens = 16, timeoutMs = 30_000, signal: callerSignal, fetchImpl, onSessionHeader }: AskProviderOptions = {}): Promise<ProviderReply> {
   const { url, headers, body } = build(call, prompt, maxTokens)
   const payload = JSON.stringify(body)
   const started = Date.now()
   const elapsed = () => Date.now() - started
-  // One deadline shared across the initial attempt and any session-header retry.
-  const signal = AbortSignal.timeout(Math.max(0, Math.trunc(timeoutMs)))
+  // One deadline shared across the initial attempt and any session-header retry, combined with caller cancellation.
+  const timeoutSignal = AbortSignal.timeout(Math.max(0, Math.trunc(timeoutMs)))
+  const signal = callerSignal ? AbortSignal.any([timeoutSignal, callerSignal]) : timeoutSignal
   const run = fetchImpl
     ? (input: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'error'; signal: AbortSignal }) => fetchImpl(input, init)
     : call.endpoint.wire === 'gemini' && call.endpoint.gemini?.proxy !== 'direct'
@@ -177,7 +179,10 @@ export async function askProvider(call: ProviderCall, prompt: string, { maxToken
       const text = await response.text().catch(() => '')
       return { response, text }
     } catch (error) {
-      const timedOut = signal.aborted || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+      if (callerSignal?.aborted) {
+        return { ok: false, status: null, message: '请求已取消', latencyMs: elapsed() }
+      }
+      const timedOut = timeoutSignal.aborted || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
       const reason = timedOut ? `${Math.round(timeoutMs / 1000)} 秒内没有回应` : `连不上 ${new URL(url).host}：${error instanceof Error ? error.message : String(error)}`
       return { ok: false, status: null, message: failureText(reason, call.apiKey), latencyMs: elapsed() }
     }

@@ -143,6 +143,9 @@ export class DiscussionService {
   private profiles: DiscussionProfiles | null = null
   setProfiles(profiles: DiscussionProfiles): void { this.profiles = profiles }
 
+  private summaryHook: ((discussion: Discussion, summaryText: string) => void) | null = null
+  setSummaryHook(hook: (discussion: Discussion, summaryText: string) => void): void { this.summaryHook = hook }
+
   // A member that is a saved agent, as the agent is now (discussionMemberOf), in the mode the user
   // holds it to where the member picked none; one set up here alone, as it is.
   private async resolveMember(fields: MemberFields): Promise<{ member: MemberFields; profile: AgentProfile | null }> {
@@ -651,6 +654,7 @@ export class DiscussionService {
       const summed = posts.findLast((post) => post.kind === 'summary')
       if (summed?.state === 'done') {
         this.write(id, { state: 'done' })
+        if (summed.text.trim()) this.summaryHook?.(this.get(id), summed.text)
       } else {
         this.notice(id, discussion.round, '主持人没能写出总结，讨论已暂停；可以继续以重试，或换个方式追问。')
         this.write(id, { state: 'paused' })
@@ -893,6 +897,7 @@ export class DiscussionService {
     if (!draft) return
     this.announcePosts(id, [this.insertPost(id, { round: discussion.round, memberId: discussion.chairId, kind: 'summary', text: draft.text, mentions: [], state: 'done', stage: 'final', version: next.version, verdict: next.verdict, modelSettings: draft.modelSettings })])
     this.write(id, { state: 'done', step: 'summary' })
+    if (draft.text.trim()) this.summaryHook?.(this.get(id), draft.text)
   }
 
   // The author writes in a review's odd rounds, the reviewers in its even ones. A reviewer sees the

@@ -34,7 +34,8 @@ import { ConversationGroupActivity } from './ConversationGroupActivity'
 import { ConversationPeek, DiscussionPeek, useConversationPeek } from './ConversationPeek'
 import { conversationActivity, latestSquadRun, squadStatusLabel } from '../work-activity'
 import { ContextMenu, MenuCheckboxItem, MenuItem, menuPoint, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
-import { AgentIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon } from './icons'
+import { AgentIcon, BoardIcon, BookIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon } from './icons'
+import { findWikiProject, openProjectWikiPanel, setWikiProjectConfig, useWikiEnabled, useWikiStore } from '../wiki/wiki-store'
 import { ProfileAvatar } from './AgentAvatar'
 import { ProjectIcon } from './ProjectIcon'
 import { defaultProjectColor, PROJECT_COLORS, projectColorKey, setProjectColor } from '../project-colors'
@@ -258,11 +259,12 @@ function useMinute(): number {
   return now
 }
 
-export function ProjectContextMenu({ path, at, onRename, onClose }: {
+export function ProjectContextMenu({ path, at, onRename, onClose, wikiAction }: {
   path: string
   at: MenuPoint
   onRename: () => void
   onClose: () => void
+  wikiAction?: { label: string; onSelect: () => void } | null
 }) {
   const [colorOpen, setColorOpen] = useState(false)
   const key = projectColorKey(path)
@@ -276,6 +278,16 @@ export function ProjectContextMenu({ path, at, onRename, onClose }: {
         onClose()
         onRename()
       }} />
+      {wikiAction && (
+        <MenuItem
+          label={wikiAction.label}
+          icon={<BookIcon />}
+          onSelect={() => {
+            onClose()
+            wikiAction.onSelect()
+          }}
+        />
+      )}
       <MenuSubmenu
         label={t('ProjectColor.label')}
         icon={swatch(activeColor)}
@@ -566,6 +578,8 @@ export function ConversationList() {
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint } | null>(null)
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
+  const wikiEnabled = useWikiEnabled()
+  const projectMenuWiki = useWikiStore((s) => (wikiEnabled && projectMenu ? findWikiProject(s.projects, projectMenu.path) : null))
   const [renamingProject, setRenamingProject] = useState<string | null>(null)
   const menuItem = menu ? byId.get(menu.id) : undefined
   const menuTarget = menuItem ? originSource(itemOrigin(menuItem), conversations, tasks)?.target : undefined
@@ -898,6 +912,19 @@ export function ConversationList() {
           at={projectMenu.at}
           onRename={() => setRenamingProject(projectMenu.path)}
           onClose={closeProjectMenu}
+          wikiAction={wikiEnabled
+            ? {
+                label: projectMenuWiki?.enabled ? t('ProjectWiki.openWiki') : t('ProjectWiki.enableAndOpenWiki'),
+                onSelect: () => {
+                  const target = projectMenu.path
+                  if (projectMenuWiki?.enabled) {
+                    openProjectWikiPanel(target)
+                  } else {
+                    void setWikiProjectConfig({ projectPath: target, enabled: true }).then(() => openProjectWikiPanel(target))
+                  }
+                }
+              }
+            : null}
         />
       )}
       {menu && menuItem?.kind === 'conversation' && (

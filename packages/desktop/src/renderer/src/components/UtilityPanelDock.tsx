@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { UTILITY_PANEL_NAME, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from '../utility-panel-order'
 import { BrowserSidePanel } from './BrowserSidePanel'
 import { PanelSeparator } from './PanelSeparator'
@@ -15,6 +15,8 @@ import { TerminalPanel } from './TerminalPanel'
 import { PortsPanel } from './PortsPanel'
 import { FilesPanel } from './FilesPanel'
 import { GitPanel } from './GitPanel'
+
+const LazyWikiPanel = lazy(() => import('../wiki/WikiPanel').then((mod) => ({ default: mod.WikiPanel })))
 
 function StackedPanelSeparator({ ratio, upperPanel, lowerPanel, onRatioChange }: {
   ratio: number
@@ -125,7 +127,7 @@ export function UtilityPanelDock({ open, maximized, order }: {
                 onRatioChange={setUpperRatio}
               />
             )}
-            {panel === 'browser' ? <BrowserSidePanel /> : panel === 'terminal' ? <TerminalPanel /> : panel === 'files' ? <FilesPanel /> : panel === 'git' ? <GitPanel /> : <PortsPanel />}
+            {panel === 'browser' ? <BrowserSidePanel /> : panel === 'terminal' ? <TerminalPanel /> : panel === 'files' ? <FilesPanel /> : panel === 'git' ? <GitPanel /> : panel === 'wiki' ? <Suspense fallback={null}><LazyWikiPanel /></Suspense> : <PortsPanel />}
           </Fragment>
         ))}
       </section>

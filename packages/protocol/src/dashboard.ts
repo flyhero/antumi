@@ -79,6 +79,8 @@ export const DashboardParams = z.object({
   includeMemoryCosts: z.boolean().optional(),
   // The same for the desktop danmaku commentary category (feature danmaku).
   includeDanmakuCosts: z.boolean().optional(),
+  // The same for the project wiki summarization category (feature project-wiki).
+  includeWikiCosts: z.boolean().optional(),
   timeZone: z.string().refine(isTimeZone, 'unknown time zone')
 })
 

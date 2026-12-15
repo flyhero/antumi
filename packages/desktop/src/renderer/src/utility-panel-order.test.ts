@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { openUtilityPanel, updateUtilityPanelOrder, visibleUtilityPanelOrder, type UtilityPanelsOpen } from './utility-panel-order'
 
-const none: UtilityPanelsOpen = { browser: false, terminal: false, ports: false, files: false, git: false }
+const none: UtilityPanelsOpen = { browser: false, terminal: false, ports: false, files: false, git: false, wiki: false }
 
 describe('utility panel order', () => {
   it('puts a newly opened panel below one already open', () => {
@@ -38,5 +38,10 @@ describe('openUtilityPanel', () => {
 
   it('leaves a panel already open where it is', () => {
     expect(openUtilityPanel(['browser', 'terminal'], { ...none, browser: true, terminal: true }, 'browser')).toEqual(['browser', 'terminal'])
+  })
+
+  it('stacks the wiki panel like any other utility panel', () => {
+    expect(openUtilityPanel(['files'], { ...none, files: true }, 'wiki')).toEqual(['files', 'wiki'])
+    expect(openUtilityPanel(['browser', 'terminal'], { ...none, browser: true, terminal: true }, 'wiki')).toEqual(['terminal', 'wiki'])
   })
 })

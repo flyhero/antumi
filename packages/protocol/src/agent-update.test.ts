@@ -3,6 +3,7 @@ import { agentUpdateMessage, hasAgentUpdateNote, hasRenewedHomeNote, RENEWED_HOM
 import { handoffMessage, parseHandoffMessage } from './handoff'
 import { branchSwitchMessage } from './branch-switch'
 import { delegationWritingMessage } from './delegation-writing'
+import { wikiHintMessage } from './project-wiki'
 
 describe('the note that tells an agent it was edited', () => {
   it('says who it is now and what it works by, ahead of the message, and comes off again', () => {
@@ -51,8 +52,10 @@ describe('the note that tells an agent it was edited', () => {
   })
 
   it('comes off with the other notes core puts before a message', () => {
-    const sent = delegationWritingMessage(['Developer 在 /work/app'], agentUpdateMessage({ name: '夜班', instructions: '先看检查。' }, branchSwitchMessage(['app 现在在分支 main'], '看一圈')))
+    const hinted = wikiHintMessage([{ pageId: 'modules/core', title: '核心模块', filePath: '/w/modules/core.md' }], '看一圈')
+    const sent = delegationWritingMessage(['Developer 在 /work/app'], agentUpdateMessage({ name: '夜班', instructions: '先看检查。' }, branchSwitchMessage(['app 现在在分支 main'], hinted)))
     expect(withoutMessageNotes(sent)).toBe('看一圈')
+    expect(withoutMessageNotes(hinted)).toBe('看一圈')
     expect(withoutMessageNotes('看一圈')).toBe('看一圈')
   })
 

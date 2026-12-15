@@ -80,4 +80,25 @@ describe('ProjectContextMenu', () => {
     expect(usePreferences.getState().projectColors).toEqual({})
     expect(onClose).toHaveBeenCalledTimes(2)
   })
+
+  it('shows the wiki menu item only when wikiAction is passed', () => {
+    const onRename = vi.fn()
+    const onClose = vi.fn()
+    const onWiki = vi.fn()
+    const withoutWiki = collect(ProjectContextMenu({ path: '/code/antumi/', at: { x: 10, y: 20 }, onRename, onClose }))
+    expect(withoutWiki.filter((node) => node.type === MenuItem)).toHaveLength(1)
+
+    const withWiki = collect(ProjectContextMenu({
+      path: '/code/antumi/',
+      at: { x: 10, y: 20 },
+      onRename,
+      onClose,
+      wikiAction: { label: '打开项目 Wiki', onSelect: onWiki }
+    }))
+    const menuItems = withWiki.filter((node): node is ReactElement<ComponentProps<typeof MenuItem>> => node.type === MenuItem)
+    expect(menuItems.map((node) => node.props.label)).toEqual(['重命名项目', '打开项目 Wiki'])
+    menuItems[1]?.props.onSelect()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onWiki).toHaveBeenCalledTimes(1)
+  })
 })

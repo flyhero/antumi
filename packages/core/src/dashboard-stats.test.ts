@@ -123,6 +123,20 @@ describe('summarizeDashboard', () => {
       turns: 4, failedTurns: 2, interruptedTurns: 1, usageLimitTurns: 1, medianTurnMs: 3000
     })])
   })
+
+  it('gates wiki small-model costs behind includeWikiCosts for older clients', () => {
+    const jobs = [
+      { kind: 'wiki' as const, agent: 'claude' as const, model: 'haiku', endedAt: NOW - HOUR, totalTokens: 600, cost: { costUsd: 0.01, savedUsd: 0 }, metering: null }
+    ]
+    const hidden = summarizeDashboard([], [], options, jobs)
+    expect(hidden.smallModels?.current.count).toBe(0)
+    expect(hidden.smallModels?.kinds.some((k) => k.kind === 'wiki')).toBe(false)
+
+    const shown = summarizeDashboard([], [], { ...options, includeWikiCosts: true }, jobs)
+    expect(shown.smallModels?.current.count).toBe(1)
+    expect(shown.smallModels?.current.tokens).toBe(600)
+    expect(shown.smallModels?.kinds.find((k) => k.kind === 'wiki')?.count).toBe(1)
+  })
 })
 
 describe('calendarDays', () => {

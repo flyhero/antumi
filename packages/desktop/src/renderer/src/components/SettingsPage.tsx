@@ -56,6 +56,8 @@ import {
   PhoneIcon, LaptopIcon, TuningIcon, MicIcon, PenLineIcon, NutIcon, CloseCircleIcon, DownloadIcon } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
 import { CodingRulesSettings } from './CodingRulesSettings'
+import { ProjectWikiSettings } from '../wiki/ProjectWikiSettings'
+import { openProjectWikiPanel, useWikiEnabled, useWikiSupported } from '../wiki/wiki-store'
 import { VoiceSettings } from './VoiceSettings'
 import { DefaultPermissionModeSettings } from './DefaultPermissionModeSettings'
 import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
@@ -652,6 +654,7 @@ function ProjectIconStyleRow() {
 // What a project's config holds, in a few words; asked of core when the row shows and after a save.
 function ProjectRow({ projectPath, onForget }: { projectPath: string; onForget: () => void }) {
   const editable = useProjectConfigEditSupported()
+  const wikiOn = useWikiEnabled()
   const codingRules = useCodingRulesSupported()
   const rpc = useCore((s) => s.rpc)
   const [summary, setSummary] = useState<string | null>(null)
@@ -680,6 +683,7 @@ function ProjectRow({ projectPath, onForget }: { projectPath: string; onForget: 
       <ProjectColorPicker path={projectPath} />
       <span className="settings-project-actions">
         <button type="button" className="tool-button" aria-label={t('ConversationActions.rename')} data-tooltip={t('ConversationActions.rename')} onClick={() => setRenaming(true)}><PenLineIcon /></button>
+        {wikiOn && <button type="button" className="tool-button" aria-label={t('ProjectWiki.openWiki')} data-tooltip={t('ProjectWiki.openWiki')} onClick={() => { setSettingsOpen(false); openProjectWikiPanel(projectPath) }}><BookIcon /></button>}
         {codingRules && !editable && <button type="button" className="tool-button" aria-label={t('CodingRules.title')} data-tooltip={t('CodingRules.title')} onClick={() => openProjectCodingRules(projectPath)}><RulesIcon /></button>}
         {editable && <button type="button" className="tool-button" aria-label={t('ProjectConfigDialog.projectConfiguration')} data-tooltip={t('ProjectConfigDialog.projectConfiguration')} onClick={() => setEditing(true)}><NutIcon /></button>}
         <button type="button" className="tool-button" aria-label={t('ChatQuoteCards.remove')} data-tooltip={t('ChatQuoteCards.remove')} data-tooltip-side="top-end" onClick={onForget}><CloseCircleIcon /></button>
@@ -1055,6 +1059,17 @@ const CODING_RULES_PANEL: SettingsPanel = localized(() => ({
   grouped: true
 }))
 
+const PROJECT_WIKI_SECTION: Section = localized(() => ({
+  id: 'project-wiki',
+  group: t('SettingsPage.workspace'),
+  title: t('ProjectWiki.title'),
+  description: t('ProjectWiki.description'),
+  keywords: [t('ProjectWiki.title'), 'wiki', 'repowiki', 'markdown', '文档', '项目文档', '知识', '架构', '索引'],
+  Icon: BookIcon,
+  Body: ProjectWikiSettings,
+  grouped: true
+}))
+
 // Built-in desktop voice input: microphone capture, VAD auto-segmentation and local/API STT.
 const VOICE_SECTION: Section = localized(() => ({
   id: 'voice',
@@ -1285,6 +1300,7 @@ export function SettingsPage() {
   const agentProxy = useAgentProxySupported()
   const chatCommands = useChatCommandsSupported()
   const codingRules = useCodingRulesSupported()
+  const projectWiki = useWikiSupported()
   const wireLog = useWireLogSupported()
   const run = useRunSettingsShown()
   const permissions = usePermissionSettingsShown()
@@ -1301,7 +1317,7 @@ export function SettingsPage() {
         if (section.id === 'keyboard-shortcuts') return [section, generalSection(loginItem, closeBehavior, storage)]
         if (section.id === 'projects' && codingRules) return [{
           ...section,
-          tabs: [{ ...section, title: t('SettingsPage.projectList') }, CODING_RULES_PANEL]
+          tabs: [{ ...section, title: t('SettingsPage.projectList') }, CODING_RULES_PANEL, ...(projectWiki ? [PROJECT_WIKI_SECTION] : [])]
         }]
         if (section.id === 'agents') {
           const agents = agentProxy ? {
@@ -1349,7 +1365,7 @@ export function SettingsPage() {
         return [section]
       })
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourceSections(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
-  }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, locale])
+  }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, projectWiki, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, locale])
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'

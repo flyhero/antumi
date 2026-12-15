@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { AgentDefaultModel, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentDefaultModel, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, ProviderRoute, SkillRef, WikiHintTarget, WikiPageId, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -9,7 +9,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { accountsSupported, isAgentKind, isAuthoritativeCatalog, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
-import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, wikiHintMessage, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
@@ -94,6 +94,21 @@ type CodingRulesHooks = {
   prepareForStage(conversation: Conversation, stage: ConversationStage, fixedInstructionChars: number, hasMemory: boolean, resumedStageId?: string | null): Promise<string | null>
   copySnapshot(from: { conversationId: string; stageId: string }, to: { conversationId: string; stageId: string }): void
   given(conversationId: string, stageId?: string | null): string | null
+  dropConversation(conversationId: string): void
+}
+type ProjectWikiHooks = {
+  isEnabled(): boolean
+  wikiDirFor(conversation: Conversation): Promise<string | null>
+  wikiMapPathFor(conversation: Conversation): Promise<string | null>
+  prepareStartNote(conversation: Conversation, stageId: string, options?: { resumedStageId?: string | null; tool?: (name: string) => string; allowWikiDir?: boolean }): Promise<string | null>
+  copyStartNote(from: { conversationId: string; stageId: string }, to: { conversationId: string; stageId: string }): void
+  copyConversationHints(fromConversationId: string, toConversationId: string): void
+  givenStartNote(conversationId: string, stageId?: string | null): string | null
+  matchHintForMessage(conversation: Conversation, userText: string, hasReferences?: boolean, allowFilePath?: boolean): Promise<{ repoKey: string; hints: WikiHintTarget[]; pageIds: WikiPageId[] } | null>
+  markHintsSent(repoKey: string, conversationId: string, pageIds: readonly WikiPageId[]): void
+  observeToolItem(conversation: Conversation, item: Extract<ChatItem, { kind: 'tool' }>): void
+  onTurnDone(conversation: Conversation): Promise<unknown>
+  flushConversationOnHandoff(conversation: Conversation): Promise<unknown>
   dropConversation(conversationId: string): void
 }
 // All a start's instructions may run to: they ride on the command line, which Windows holds to
@@ -311,6 +326,8 @@ export class ConversationService {
   setAgentMemory(hooks: AgentMemoryHooks): void { this.agentMemory = hooks }
   private codingRules: CodingRulesHooks | null = null
   setCodingRules(hooks: CodingRulesHooks): void { this.codingRules = hooks }
+  private projectWiki: ProjectWikiHooks | null = null
+  setProjectWiki(hooks: ProjectWikiHooks): void { this.projectWiki = hooks }
   // Whether the conversation is a squad's leader: the chat of a task given to a squad, where the
   // leader plans and then leads. Nothing on the conversation itself says so.
   private squadLeader: ((conversation: Conversation) => boolean) | null = null
@@ -387,7 +404,21 @@ export class ConversationService {
     this.worktreesRoot = worktreesRoot === null ? null : worktreeRoots(worktreesRoot)
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
-      settled: (stage, items) => this.titles.observe(stage.conversationId, items),
+      settled: (stage, items, newlySettledTurns) => {
+        this.titles.observe(stage.conversationId, items)
+        const settledTurns = newlySettledTurns ?? items.filter((item): item is Extract<ChatItem, { kind: 'turn' }> => item.kind === 'turn')
+        if (this.projectWiki?.isEnabled() && settledTurns.some((item) => item.state === 'completed' && !item.resumed)) {
+          const conv = this.store.get(stage.conversationId)
+          if (conv) {
+            void this.projectWiki.onTurnDone(conv).catch((error: unknown) => {
+              console.warn('[antumi-core] wiki turn-end maintenance failed', {
+                conversationId: stage.conversationId,
+                error: error instanceof Error ? error.message : String(error)
+              })
+            })
+          }
+        }
+      },
       turnFailed: (stage, turn) => {
         const conversation = this.store.get(stage.conversationId)
         if (!conversation?.sessionId || this.stopping.has(conversation.sessionId) || !this.hasOwnFailureNotice(conversation)) return
@@ -395,11 +426,25 @@ export class ConversationService {
         const reason = turn.failureReason
         this.emit({ type: 'workFailed', notice: { id, conversationId: conversation.id, kind: 'turn', ...(reason && { reason }) } })
       },
-      items: (conversationId, items) => {
+      items: (conversationId, items, replayedIds) => {
         this.rememberMode(conversationId, items)
         this.rememberCatalog(conversationId, items)
         this.rememberContext(conversationId, items)
         this.settleAsks(items)
+        if (this.projectWiki?.isEnabled()) {
+          try {
+            const conv = this.store.get(conversationId)
+            if (conv) {
+              for (const item of items) {
+                if (item.kind === 'tool' && item.status === 'done' && !replayedIds?.has(item.id)) {
+                  this.projectWiki.observeToolItem(conv, item)
+                }
+              }
+            }
+          } catch (error) {
+            console.warn('[antumi-core] wiki tool observation failed', { conversationId, error: error instanceof Error ? error.message : String(error) })
+          }
+        }
         this.emit({ type: 'chatItems', conversationId, items })
         this.answerOpenChannel(conversationId, items)
         this.answerUnattended(conversationId, items)
@@ -1389,7 +1434,8 @@ export class ConversationService {
       await mkdir(directory, { recursive: true, mode: 0o700 })
       const file = path.join(directory, `${randomUUID()}.md`)
       const messages = withoutUnanswered(this.store.messages(id), this.store.stages(id), null)
-      await writeFile(file, buildHandoff(current, messages, '', current.agent, agent), { mode: 0o600 })
+      const wikiMapPath = this.projectWiki?.isEnabled() ? await this.projectWiki.wikiMapPathFor(current).catch(() => null) : null
+      await writeFile(file, buildHandoff(current, messages, '', current.agent, agent, undefined, wikiMapPath), { mode: 0o600 })
       bind()
       this.publishTaskConversation(id)
       return { path: file, note: handoffMessage(file, '以下任务要求适用于当前工作区。') }
@@ -1821,6 +1867,7 @@ export class ConversationService {
       const copyId = randomUUID()
       this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null, stage.workspacePath ?? null, stage.isolatedHistory)
       this.codingRules?.copySnapshot({ conversationId: sourceId, stageId: stage.id }, { conversationId: id, stageId: copyId })
+      this.projectWiki?.copyStartNote({ conversationId: sourceId, stageId: stage.id }, { conversationId: id, stageId: copyId })
       const { records } = ChatLog.of(this.sessionsRoot, sourceId, stage.id).read()
       const last = stage.id === cutStage.id ? kept.at(-1) : undefined
       const cutAt = stage.id === cutStage.id ? (before ? before.at : last?.at ?? 0) : Infinity
@@ -1834,6 +1881,7 @@ export class ConversationService {
       }
       this.store.endStage(copyId, null)
     }
+    this.projectWiki?.copyConversationHints(sourceId, id)
     this.emit({ type: 'forked', id, sourceId })
     this.changed(created)
     await this.start(id, agent, '', false, { fork: { ...fork, newConversation: true } })
@@ -2217,7 +2265,13 @@ export class ConversationService {
       await mkdir(directory, { recursive: true, mode: 0o700 })
       handoffPath = path.join(directory, `${leaderWaits ? stageId : randomUUID()}.md`)
       const workspaceNote = movedWorkspace ? `用户已为这条会话添加项目。请在当前项目目录继续工作。旧文件仍在原工作目录：${previous.workspacePath}` : ''
-      await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent), { mode: 0o600 })
+      const wikiMapPath = this.projectWiki?.isEnabled() ? await this.projectWiki.wikiMapPathFor(current).catch(() => null) : null
+      await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent, undefined, wikiMapPath), { mode: 0o600 })
+      if (this.projectWiki?.isEnabled()) {
+        void this.projectWiki.flushConversationOnHandoff(current).catch((error: unknown) => {
+          console.warn('[antumi-core] wiki handoff flush failed', { conversationId: id, error: error instanceof Error ? error.message : String(error) })
+        })
+      }
     }
     if (launch.brief) handoffPath = launch.brief
     if (renewalWaits && handoffPath) this.renewalHandoffs.set(id, renewedHomeMessage.bind(null, handoffPath))
@@ -2268,7 +2322,8 @@ export class ConversationService {
       const directory = path.join(this.sessionsRoot, current.id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
       handoffPath = path.join(directory, `${randomUUID()}.md`)
-      await writeFile(handoffPath, buildHandoff(current, messages, '', agent, agent), { mode: 0o600 })
+      const wikiMapPath = this.projectWiki?.isEnabled() ? await this.projectWiki.wikiMapPathFor(current).catch(() => null) : null
+      await writeFile(handoffPath, buildHandoff(current, messages, '', agent, agent, undefined, wikiMapPath), { mode: 0o600 })
     }
     const stage = this.store.startStage(current.id, agent, providerSessionId, this.store.maxSequence(current.id), randomUUID(), false, route, account?.id ?? null, backend, null, isolatedHistory)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
@@ -2301,6 +2356,12 @@ export class ConversationService {
       throw new Rejection('agent-no-lockdown', `${agentDescriptor(agent).label} cannot answer from a chat platform`)
     }
     // Platform coding rules are prepared first and frozen per stage; failures never block launch.
+    // Resolve whether mounting wikiDir as a read-only reference is safe for this agent/mode:
+    // agents whose bypass mode cannot coexist with references (e.g. DSH) keep bypass intact and fall back to MCP wiki_index/wiki_read.
+    const allowWikiDir = !locked && this.allowWikiDirForStage(current, agent)
+    const wikiDir = allowWikiDir && this.projectWiki?.isEnabled()
+      ? await this.projectWiki.wikiDirFor(current).catch(() => null)
+      : null
     if (!locked) {
       const fixedChars = this.roleInstructions(current, agent, null, null).length
       const hasMemory = Boolean(this.agentMemory && current.profile && !current.discussionId)
@@ -2312,6 +2373,16 @@ export class ConversationService {
         console.warn('[antumi-core] coding rules preparation failed', { conversationId: id, stageId: stage.id, error: error instanceof Error ? error.message : String(error) })
         this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'coding-rules-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
       })
+      if (this.projectWiki?.isEnabled()) {
+        const wikiTool = (name: string) => adapterOf(agent).mcpToolName?.(name) ?? name
+        await this.projectWiki.prepareStartNote(current, stage.id, {
+          resumedStageId: resumed,
+          tool: wikiTool,
+          allowWikiDir: Boolean(wikiDir)
+        }).catch((error: unknown) => {
+          console.warn('[antumi-core] project wiki start note failed', { conversationId: id, stageId: stage.id, error: error instanceof Error ? error.message : String(error) })
+        })
+      }
     }
     // What its agent noted down in earlier runs, read before anything is built: the launch and the
     // chat stage then say the same. Never for a chat platform's asker. Short of room after the
@@ -2342,12 +2413,12 @@ export class ConversationService {
     const configuredModel = configuredDefault?.model
     const catalog = configuredModel ? await this.chatCatalog(agent, undefined, false, stage.account ?? undefined).catch(() => null) : null
     const effectiveDefault = configuredDefault && (!isAuthoritativeCatalog(catalog) || catalog!.models.some((model) => model.id === configuredModel)) ? configuredDefault : null
-    const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault)
+    const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault, wikiDir)
     const { launch } = adapterOf(agent)
     const recovery = locked ? undefined : launch?.recovery
     const agentStage = this.agentStage(id, stage)
     const pastedText = this.attachments.pastedTextDir(id)
-    const referencePaths = [...current.referencePaths ?? [], ...(current.discussionId ? [pastedText] : [])]
+    const referencePaths = [...new Set([...(options.references ?? []), ...(current.discussionId ? [pastedText] : [])])]
     const nativeMemory = this.withoutNativeMemory(current) ? { nativeMemory: 'off' as const } : {}
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
@@ -2476,7 +2547,7 @@ export class ConversationService {
           text: JSON.stringify({ event: `${agent}-lifecycle`, phase: 'process-spawned', sessionId })
         }])
       }
-      const opened = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault)
+      const opened = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault, wikiDir)
       if (pending) pending.opening = opening
       try {
         await this.chats.open(opened, sessionId, 0, true)
@@ -2691,6 +2762,8 @@ export class ConversationService {
       notes.push(handedOutNote(tool, this.handsOutTasks))
     }
     if (agentDescriptor(agent).capabilities.antumiMcp !== false && (conversation.agentCallId || (conversation.taskId && this.handedOutTask?.(conversation)))) notes.push(askCallerNote(tool))
+    const wikiNote = stageId ? this.projectWiki?.givenStartNote(conversation.id, stageId) ?? null : null
+    if (wikiNote) notes.push(wikiNote)
     if (memory) notes.push(memory)
     return notes.filter(Boolean).join('\n\n')
   }
@@ -2718,7 +2791,19 @@ export class ConversationService {
     return Boolean(isLocked(conversation) || conversation.profile || conversation.squadRunId || this.squadLeader?.(conversation))
   }
 
-  private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, knowledgeBase?: KnowledgeBase, userMcp: readonly AgentMcpServer[] = [], skills: { dir: string } | null = null, launchDefault?: AgentDefaultModel | null): ChatStage {
+  // Agents whose bypass mode cannot coexist with read-only references (e.g. DSH) keep bypass intact
+  // and read Wiki through MCP wiki_index/wiki_read instead of mounting wikiDir into references.
+  private allowWikiDirForStage(conversation: Conversation, agent: AgentKind): boolean {
+    if (isLocked(conversation)) return false
+    if (agentDescriptor(agent).bypassWithReferences === false) {
+      const chosen = this.store.chatOptions(conversation.id)
+      const bypassMode = agentBypassMode(agent)
+      if (chosen.allowBypass || (bypassMode && chosen.permissionMode === bypassMode)) return false
+    }
+    return true
+  }
+
+  private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, knowledgeBase?: KnowledgeBase, userMcp: readonly AgentMcpServer[] = [], skills: { dir: string } | null = null, launchDefault?: AgentDefaultModel | null, wikiDir: string | null = null): ChatStage {
     const chosen = this.store.chatOptions(conversation.id)
     // Locked down for an asker: the channel it answers, whose tools and prompt it runs with.
     const locked = isLocked(conversation) ? conversation.channel : null
@@ -2729,8 +2814,9 @@ export class ConversationService {
     const { fallbackMode, launch, providerModels } = adapter
     // A member read-only by its instructions runs as its caller does, bypass included.
     const fenced = hasReadOnlyFence(conversation)
+    const stageReferences = [...new Set([...(conversation.referencePaths ?? []), ...(wikiDir ? [wikiDir] : [])])]
     const protectedReferences = agentDescriptor(stage.agent).bypassWithReferences === false &&
-      Boolean(conversation.discussionId || conversation.referencePaths?.length || knowledgeBase?.write === false)
+      Boolean(conversation.discussionId || stageReferences.length || knowledgeBase?.write === false)
     const allowBypass = !locked && !stage.planOnly && !fenced && !protectedReferences && (chosen.allowBypass ?? false)
     const permissionModes = adapter.permissionModesFor?.(stage.backend, Boolean(stage.route)) ?? adapter.permissionModes
     const descriptor = agentDescriptor(stage.agent)
@@ -2780,7 +2866,7 @@ export class ConversationService {
           ...(stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1)),
           ...(!locked && this.mcp ? [this.previewRoot(conversation.id).path] : [])
         ],
-        ...(conversation.referencePaths?.length ? { references: conversation.referencePaths } : {}),
+        ...(stageReferences.length ? { references: stageReferences } : {}),
         resume: stage.providerSessionId,
         fork: forkAt,
         // Both constraints survive a restart; coordination is not task planning.
@@ -3470,10 +3556,25 @@ export class ConversationService {
       // What changed in its memory since its session was given it: never in the way of the message.
       const memory = how.strict || (how.retry && hasMemoryUpdateNote(withoutWorkNote(text))) ? null
         : await this.agentMemory?.changes?.(id).catch((error: unknown) => { console.error('[antumi-core] reading memory changes failed', error); return null }) ?? null
+      // 0-token per-turn Wiki micro-hint (<= 60 chars, once per page per conversation), attached right
+      // ahead of the latest user turn so earlier turns & system prompt keep full KV cache hit.
+      const convForWiki = !how.strict && !how.retry && !how.queue && this.projectWiki?.isEnabled() ? this.store.get(id) ?? null : null
+      const wikiHint = convForWiki
+        ? await this.projectWiki!.matchHintForMessage(
+            convForWiki,
+            text,
+            Boolean(references?.length),
+            this.allowWikiDirForStage(convForWiki, convForWiki.agent)
+          ).catch((error: unknown) => {
+            console.warn('[antumi-core] matching wiki hint failed', { conversationId: id, error: error instanceof Error ? error.message : String(error) })
+            return null
+          })
+        : null
       const literal = how.retry?.literalSlashPrompt
-        ?? (note || update || renewal || work || memory || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
+        ?? (note || update || renewal || work || memory || wikiHint || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
+      const hinted = wikiHint ? wikiHintMessage(wikiHint.hints, text) : text
       const prefix = note && branchSwitchMessage(note, '')
-      const switched = prefix && (!how.retry || !withoutAgentUpdateNote(withoutDelegationWritingNote(text)).startsWith(prefix)) ? prefix + text : text
+      const switched = prefix && (!how.retry || !withoutAgentUpdateNote(withoutDelegationWritingNote(text)).startsWith(prefix)) ? prefix + hinted : hinted
       const renewing = renewal ? renewal(switched) : switched
       const updated = update && !(how.retry && hasAgentUpdateNote(withoutDelegationWritingNote(text))) ? agentUpdateMessage(update, renewing) : renewing
       const written = how.writing?.length ? delegationWritingMessage(how.writing, updated) : updated
@@ -3493,6 +3594,7 @@ export class ConversationService {
       if (renewal && this.renewalHandoffs.get(id) === renewal) this.renewalHandoffs.delete(id)
       if (work) this.workNotes?.told(id, work.signature)
       if (memory) this.agentMemory?.told?.(id, memory.known)
+      if (wikiHint) this.projectWiki?.markHintsSent(wikiHint.repoKey, id, wikiHint.pageIds)
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }
 
@@ -4385,6 +4487,7 @@ export class ConversationService {
       await rmdir(directory).catch(() => {})
       await rm(this.attachments.pastedTextDir(id), { recursive: true, force: true }).catch(() => {})
       this.codingRules?.dropConversation(id)
+      this.projectWiki?.dropConversation(id)
       this.store.delete(id)
       this.emit({ type: 'deleted', id })
       if (mentioned?.size) {
@@ -4512,7 +4615,10 @@ export class ConversationService {
             })
             if (saved) this.renewalHandoffs.set(conversation.id, handoffMessage.bind(null, file))
           }
-          await this.chats.open(this.chatStage(conversation, stage), info.sessionId, this.store.chatOffset(stage.id), false)
+          const reconcileWikiDir = this.allowWikiDirForStage(conversation, stage.agent) && this.projectWiki?.isEnabled()
+            ? await this.projectWiki.wikiDirFor(conversation).catch(() => null)
+            : null
+          await this.chats.open(this.chatStage(conversation, stage, null, undefined, [], null, undefined, reconcileWikiDir), info.sessionId, this.store.chatOffset(stage.id), false)
           // A question left open across a restart has no browser navigation waiting on it now.
           if (!info.exited) this.chats.cancelAsks(conversation.id)
           if (info.exited) this.handleExit(info.sessionId, info.exitCode ?? -1)

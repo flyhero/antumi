@@ -2,6 +2,7 @@ import { withoutBranchSwitchNote } from './branch-switch'
 import { withoutDelegationWritingNote } from './delegation-writing'
 import { withoutWorkNote } from './handed-out-work'
 import { withoutMemoryUpdateNote } from './memory-update'
+import { withoutWikiHintNote } from './project-wiki'
 import { parseScheduledRun, type ScheduledRunMessage } from './scheduled-run-note'
 
 // A saved agent's home conversation goes on in the session it has while the user edits the agent,
@@ -74,7 +75,7 @@ export function withoutRenewedHomeNote(text: string): string {
 }
 
 function withoutAgentNotes(text: string): string {
-  return withoutBranchSwitchNote(withoutRenewedHomeNote(withoutAgentUpdateNote(withoutDelegationWritingNote(withoutMemoryUpdateNote(withoutWorkNote(text))))))
+  return withoutWikiHintNote(withoutBranchSwitchNote(withoutRenewedHomeNote(withoutAgentUpdateNote(withoutDelegationWritingNote(withoutMemoryUpdateNote(withoutWorkNote(text)))))))
 }
 
 // A message as its sender wrote it, without the notes core put before it for its agent.

@@ -100,6 +100,8 @@ import { BrowserSiteStore } from './browser-sites'
 import { ChatCommandStore } from './chat-commands'
 import { CodingRuleStore } from './coding-rule-store'
 import { CodingRuleService } from './coding-rule-service'
+import { ProjectWikiStore } from './wiki/wiki-store'
+import type { ProjectWikiService } from './wiki/wiki-service'
 import { ShellPrompt } from './shell-prompt'
 import { TerminalService } from './terminal-service'
 import { SessionStreamBatcher } from './session-stream-batcher'
@@ -389,12 +391,16 @@ for (const stale of ['ms-playwright', 'profile']) {
   void stat(dir).then(() => rm(dir, { recursive: true, force: true }).then(() => console.log(`[antumi-core] removed ${dir}: the browser now runs in the app`)), () => {})
 }
 
+const lastTaskStatuses = new Map<string, string>()
+
 const service = new TaskService(
   store,
   projects,
   worktreeRoots,
   (event) => {
     if (event.type === 'changed') {
+      const prevStatus = lastTaskStatuses.get(event.task.id)
+      lastTaskStatuses.set(event.task.id, event.task.status)
       for (const connection of server?.connections ?? []) {
         if (readsTask(connection, event.task)) connection.notify('tasks.changed', { task: event.task })
       }
@@ -403,6 +409,17 @@ const service = new TaskService(
           if (connection.mobile) connection.notify('tasks.reviewReady', event.reviewNotice)
         }
         mobile.pushTaskReview(event.reviewNotice)
+      }
+      if (projectWiki?.isEnabled() && prevStatus !== event.task.status) {
+        if (event.task.status === 'review' || event.task.status === 'done') {
+          void projectWiki.onTaskSettled(event.task).catch((error: unknown) => {
+            console.warn('[antumi-core] wiki task-settled hook failed', { taskId: event.task.id, error: error instanceof Error ? error.message : String(error) })
+          })
+        } else if (event.task.status === 'abandoned') {
+          void projectWiki.onTaskAbandoned(event.task).catch((error: unknown) => {
+            console.warn('[antumi-core] wiki task-abandoned hook failed', { taskId: event.task.id, error: error instanceof Error ? error.message : String(error) })
+          })
+        }
       }
       squadCalls?.tick()
       taskCalls?.tick()
@@ -955,6 +972,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
   conversations.setAgentDefaultModels(settings.agentDefaultModels ?? {})
   codingRules?.setEnabled(settings.codingRulesEnabled ?? false)
+  projectWiki?.setEnabled(settings.wikiEnabled ?? false)
   conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
   void autoArchive.sweep()
@@ -1048,6 +1066,9 @@ const terminalCommands = new TerminalCommandStore(paths.database, (commands) => 
 const bookmarks = new BookmarkStore(paths.database, (list) => server?.broadcast('bookmarks.changed', { bookmarks: list }))
 const chatCommands = new ChatCommandStore(paths.database, (commands) => server?.broadcast('chatCommands.changed', { commands }))
 const codingRuleStore = new CodingRuleStore(paths.database)
+const defaultWikiDir = path.join(paths.home, 'wikis')
+const wikiStore = new ProjectWikiStore(initialChatSettings.wikiStorageDir ?? defaultWikiDir)
+let projectWiki: ProjectWikiService | null = null
 const codingRules = new CodingRuleService(codingRuleStore, {
   changed: (rules) => server?.broadcast('codingRules.changed', { rules }),
   snapshotsChanged: (conversationId) => server?.broadcast('codingRules.snapshotsChanged', { conversationId }),
@@ -1526,7 +1547,23 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer)
+    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, {
+      store: wikiStore,
+      defaultStorageDir: defaultWikiDir,
+      changed: (repoKey) => server?.broadcast('wiki.changed', { repoKey }),
+      draftsChanged: (repoKey) => server?.broadcast('wiki.draftsChanged', { repoKey }),
+      jobChanged: (state) => server?.broadcast('wiki.jobChanged', state),
+      ready: (wikiSvc) => {
+        projectWiki = wikiSvc
+        wikiSvc.setEnabled(initialChatSettings.wikiEnabled)
+        conversations.setProjectWiki(wikiSvc)
+        discussions.setSummaryHook((discussion, summaryText) => {
+          void wikiSvc.onDiscussionSummary(discussion, summaryText).catch((error: unknown) => {
+            console.warn('[antumi-core] wiki discussion-summary hook failed', { discussionId: discussion.id, error: error instanceof Error ? error.message : String(error) })
+          })
+        })
+      }
+    }, configTransfer)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1643,6 +1680,8 @@ async function shutdown(): Promise<void> {
   wechatStore.close()
   discussionPresetStore.close()
   codingRuleStore.close()
+  projectWiki?.close()
+  wikiStore.close()
   homeLock?.close()
   process.exit(0)
 }

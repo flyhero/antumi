@@ -23,6 +23,8 @@ export type QuickAskOptions = {
   // Caps the answer on a model provider; an agent's command answers at its own length.
   maxTokens?: number
   timeoutMs?: number
+  // Cancels an in-flight provider fetch or child CLI process cleanly.
+  signal?: AbortSignal
   // Runs at once rather than in a shared slot, for a caller that never has two requests out and
   // must not hold up translations, titles and commit messages.
   ownLane?: boolean
@@ -86,13 +88,22 @@ export class QuickRequests {
     const accounting = this.deps.accounting
     const job = tracking && accounting ? accounting.begin({ kind: tracking.kind, agent, model: provider.model, conversationId: tracking.conversationId, baseline: tracking.baseline(), unpriced: true }) : undefined
     const maxTokens = options.maxTokens ? Math.min(options.maxTokens, PROVIDER_MAX_TOKENS) : PROVIDER_MAX_TOKENS
-    const reply = await askProvider(provider, prompt, { maxTokens, timeoutMs: options.timeoutMs ?? TIMEOUT_MS, ...(this.deps.fetch ? { fetchImpl: this.deps.fetch } : {}) })
+    const reply = await askProvider(provider, prompt, {
+      maxTokens,
+      timeoutMs: options.timeoutMs ?? TIMEOUT_MS,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(this.deps.fetch ? { fetchImpl: this.deps.fetch } : {})
+    })
     const text = reply.ok ? reply.text.trim() : ''
     const metering: ModelMetering | undefined = reply.ok && reply.usage ? {
       models: [{ model: provider.model, input: reply.usage.input, output: reply.usage.output, cacheRead: null, cacheWrite: null, cacheWrite1h: null, costUsd: null }],
       calls: 1, callsEstimated: false, reportedCostUsd: null
     } : undefined
     if (metering) this.deps.observe?.({ id: job, agent, account: null, identity: null, startedAt, metering, unpriced: true })
+    if (options.signal?.aborted) {
+      if (job) accounting?.finish(job, 'interrupted', metering)
+      throw new Rejection('quick-cancelled', 'request cancelled')
+    }
     if (job) accounting?.finish(job, text ? 'completed' : 'failed', metering)
     if (!reply.ok) throw new Rejection('quick-failed', reply.message)
     if (!text) throw new Rejection('quick-failed', 'the provider gave no answer')
@@ -119,19 +130,23 @@ export class QuickRequests {
       const command = { ...base, env: { ...base.env, ...env } }
       if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
       const timeoutMs = options.timeoutMs ?? TIMEOUT_MS
-      const output = await agentCliAccess.use(agent, () => this.deps.run ? this.deps.run(command, dir) : runQuick(agent, command, dir, timeoutMs))
+      const output = await agentCliAccess.use(agent, () => this.deps.run ? this.deps.run(command, dir) : runQuick(agent, command, dir, timeoutMs, options.signal))
       const printed = typeof output === 'string' ? output : output.stdout
       const answer = quick.parse(printed, model)
       if (answer.metering) this.deps.observe?.({ id: job, agent, account: account?.id ?? null, identity: account?.identity ?? null, startedAt, metering: answer.metering, unpriced: false })
       const text = (command.output === 'file' ? await readFile(outputFile, 'utf8').catch(() => '') : answer.text).trim()
       const error = typeof output === 'string' ? null : output.error
+      if (options.signal?.aborted) {
+        if (job) accounting?.finish(job, 'interrupted', answer.metering)
+        throw new Rejection('quick-cancelled', 'request cancelled')
+      }
       const failed = error || answer.failed || !text
       if (job) accounting?.finish(job, failed ? 'failed' : 'completed', answer.metering)
       if (error) throw error
       if (failed) throw new Rejection('quick-failed', answer.failed ? text || 'the agent failed' : 'the agent gave no answer')
       return { text, model }
     } catch (error) {
-      if (job) accounting?.finish(job, 'failed')
+      if (job) accounting?.finish(job, options.signal?.aborted ? 'interrupted' : 'failed')
       throw error
     } finally {
       await removeScratchDir(dir)
@@ -152,15 +167,20 @@ export class QuickRequests {
       if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
       const outcome = await agentCliAccess.use(agent, () => runDriverQuick({
         agent, prompt, model, cwd: dir, timeoutMs: options.timeoutMs ?? TIMEOUT_MS,
+        ...(options.signal ? { signal: options.signal } : {}),
         ...(account ? { account: { id: account.id, home: account.home, env: account.env ?? {} } } : {})
       }))
       if (outcome.metering) this.deps.observe?.({ id: job, agent, account: account?.id ?? null, identity: account?.identity ?? null, startedAt, metering: outcome.metering, unpriced: false })
+      if (options.signal?.aborted) {
+        if (job) accounting?.finish(job, 'interrupted', outcome.metering)
+        throw new Rejection('quick-cancelled', 'request cancelled')
+      }
       const failed = outcome.failed || !outcome.text
       if (job) accounting?.finish(job, failed ? 'failed' : 'completed', outcome.metering)
       if (failed) throw new Rejection('quick-failed', outcome.error || 'the agent failed')
       return { text: outcome.text, model: outcome.model ?? model }
     } catch (error) {
-      if (job) accounting?.finish(job, 'failed')
+      if (job) accounting?.finish(job, options.signal?.aborted ? 'interrupted' : 'failed')
       throw error
     } finally {
       await removeScratchDir(dir)
@@ -179,9 +199,16 @@ export class QuickRequests {
   }
 }
 
-async function runQuick(agent: AgentKind, command: QuickCommand, cwd: string, timeoutMs: number): Promise<QuickOutput> {
+async function runQuick(agent: AgentKind, command: QuickCommand, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<QuickOutput> {
+  if (signal?.aborted) {
+    return { stdout: '', error: new Rejection('quick-cancelled', 'the request was cancelled') }
+  }
   await refreshActiveAgentProxy()
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      resolve({ stdout: '', error: new Rejection('quick-cancelled', 'the request was cancelled') })
+      return
+    }
     let launch
     try {
       launch = planLaunch(command.command, command.args, cwd, buildActiveAgentChildEnv(agent, command.env, command.unsetEnv))
@@ -192,21 +219,35 @@ async function runQuick(agent: AgentKind, command: QuickCommand, cwd: string, ti
     let out = ''
     let err = ''
     let timedOut = false
+    let cancelled = false
     let force: ReturnType<typeof setTimeout> | undefined
-    const timer = setTimeout(() => {
-      timedOut = true
+    const terminate = () => {
       child.kill()
       force = setTimeout(() => child.kill('SIGKILL'), 2000)
+    }
+    const timer = setTimeout(() => {
+      timedOut = true
+      terminate()
     }, timeoutMs)
+    const onAbort = () => {
+      cancelled = true
+      terminate()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    const cleanup = () => {
+      clearTimeout(timer)
+      if (force) clearTimeout(force)
+      signal?.removeEventListener('abort', onAbort)
+    }
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { out += chunk })
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => { err = (err + chunk).slice(-2000) })
     child.on('error', (error) => {
-      clearTimeout(timer)
+      cleanup()
       reject(new Rejection('quick-failed', error.message))
     })
     child.on('close', (code) => {
-      clearTimeout(timer)
-      if (force) clearTimeout(force)
+      cleanup()
+      if (cancelled) { resolve({ stdout: out, error: new Rejection('quick-cancelled', 'the request was cancelled') }); return }
       if (timedOut) { resolve({ stdout: out, error: new Rejection('quick-timeout', 'the agent took too long') }); return }
       resolve({ stdout: out, error: code === 0 ? null : new Rejection('quick-failed', err.trim().split('\n').at(-1) || `exited with ${code}`) })
     })

@@ -56,7 +56,11 @@ export async function runDriverQuick(params: {
   cwd: string
   account?: { id: string; home?: string; env: Record<string, string> }
   timeoutMs?: number
+  signal?: AbortSignal
 }): Promise<DriverQuickOutput> {
+  if (params.signal?.aborted) {
+    return { text: '', model: params.model, failed: true, error: 'request cancelled' }
+  }
   const adapter = adapterOf(params.agent)
   const declared = adapter.driverQuick
   if (!declared) return { text: '', model: params.model, failed: true, error: `${params.agent} takes no one-off requests` }
@@ -109,7 +113,8 @@ export async function runDriverQuick(params: {
       cwd: params.cwd,
       prompt: params.prompt,
       model: params.model,
-      timeoutMs: params.timeoutMs ?? DEFAULT_TIMEOUT_MS
+      timeoutMs: params.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      ...(params.signal ? { signal: params.signal } : {})
     })
   } finally {
     const sessionId = driver?.providerSessionId()
@@ -135,9 +140,17 @@ export async function executeDriverTurn(params: {
   prompt: string
   model: string | null
   timeoutMs: number
+  signal?: AbortSignal
 }): Promise<DriverQuickOutput> {
-  const { agent, driver, command, cwd, prompt, model, timeoutMs } = params
+  const { agent, driver, command, cwd, prompt, model, timeoutMs, signal } = params
+  if (signal?.aborted) {
+    return { text: '', model, failed: true, error: 'request cancelled' }
+  }
   await refreshActiveAgentProxy()
+  // Re-check after awaiting proxy refresh so a signal aborted during refresh never spawns an orphan child.
+  if (signal?.aborted) {
+    return { text: '', model, failed: true, error: 'request cancelled' }
+  }
 
   return new Promise<DriverQuickOutput>((resolve) => {
     let launch
@@ -187,6 +200,7 @@ export async function executeDriverTurn(params: {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
       if (closed || child.pid === undefined) {
         resolve(outcome)
         return
@@ -203,6 +217,11 @@ export async function executeDriverTurn(params: {
       child.stdin.end()
       killChild(false)
     }
+
+    const onAbort = () => {
+      finish({ text: '', model, failed: true, error: 'request cancelled' })
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
 
     const writeFrame = (frame: unknown) => {
       if (settled || closed || !child.stdin.writable) return

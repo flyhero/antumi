@@ -6,7 +6,8 @@ export function buildHandoff(
   note: string,
   fromAgent: string,
   toAgent: string,
-  now = new Date()
+  now = new Date(),
+  wikiMapPath?: string | null
 ): string {
   const lines = [
     '# Antumi 会话移交',
@@ -16,6 +17,7 @@ export function buildHandoff(
     `项目：${conversation.managedWorkspace ? '无项目（Antumi 托管目录）' : conversation.projectPaths.map((project, index) => `${index + 1}. ${project}`).join('；')}`,
     `当前目录：${conversation.workspacePath}`,
     `移交：${fromAgent} → ${toAgent}`,
+    ...(wikiMapPath ? [`项目 Wiki 导航：${wikiMapPath}（只读，含已整理模块边界与踩坑）`] : []),
     '',
     '## 当前用户补充说明',
     note.trim() || '（无）',

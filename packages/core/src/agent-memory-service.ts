@@ -424,6 +424,16 @@ export class AgentMemoryService {
   // Whether what the conversation has been told holds text from outside: it or one it answers to
   // was opened on such text or reached by outside content, or one it answers to is gone. Unlike
   // nobody watching, which passes, this stays true of what it wrote and of whatever reads that.
+  // Read-only taint query for auxiliary opt-in modules (such as Project Wiki) without exposing internals.
+  hasOutsideContent(conversation: Conversation): boolean {
+    return this.holdsOutside(conversation)
+  }
+
+  // Read-only unconfirmed query (external taint OR unattended routine/ancestor) for auxiliary opt-in modules.
+  isUnconfirmed(conversation: Conversation): boolean {
+    return this.unconfirmed(conversation)
+  }
+
   private holdsOutside(conversation: Conversation): boolean {
     const { chain, lost } = this.answersTo(conversation)
     return lost || [conversation, ...chain].some((each) => this.fromOutside(each) || this.store.outside(each.id))

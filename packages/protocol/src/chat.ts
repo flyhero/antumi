@@ -141,7 +141,13 @@ export const ChatSettings = z.object({
   projectColors: ProjectColors.optional(),
   // Whether Antumi injects user-defined unified coding rules into eligible conversations and tasks.
   // Off by default so turning nothing on incurs zero UI or prompt overhead. Older cores omit it.
-  codingRulesEnabled: z.boolean().optional()
+  codingRulesEnabled: z.boolean().optional(),
+  // Whether the pluggable per-project Wiki module is enabled (feature project-wiki).
+  // Off by default so turning nothing on incurs zero DB, MCP, prompt or UI overhead.
+  wikiEnabled: z.boolean().optional(),
+  // Custom local root directory holding Project Wiki files (wiki.sqlite + per-project Markdown).
+  // null uses the default under Antumi's home (<ANTUMI_HOME>/wikis). Older cores omit it.
+  wikiStorageDir: z.string().trim().min(1).max(4096).nullable().optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 

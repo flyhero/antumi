@@ -42,7 +42,9 @@ const DEFAULTS = {
   disabledAgents: [],
   pullRequestAutoAccept: false,
   projectColors: {},
-  codingRulesEnabled: false
+  codingRulesEnabled: false,
+  wikiEnabled: false,
+  wikiStorageDir: null
 } satisfies Required<ChatSettings>
 // What a new install starts with. Written at once, so it is what that install keeps; one from
 // before keeps what it had, even with no file yet.
@@ -88,7 +90,9 @@ const Saved = z.object({
   disabledAgents: ChatSettings.shape.disabledAgents.unwrap().catch(DEFAULTS.disabledAgents),
   pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
   projectColors: ProjectColors.transform(normalizeProjectColors).catch(DEFAULTS.projectColors),
-  codingRulesEnabled: z.boolean().catch(DEFAULTS.codingRulesEnabled)
+  codingRulesEnabled: z.boolean().catch(DEFAULTS.codingRulesEnabled),
+  wikiEnabled: z.boolean().catch(DEFAULTS.wikiEnabled),
+  wikiStorageDir: z.string().refine((dir) => path.isAbsolute(dir)).nullable().catch(DEFAULTS.wikiStorageDir)
 }).catch(DEFAULTS)
 
 // Only the limits the user set apart from the default are kept and sent: a kind listed that an older
@@ -205,7 +209,9 @@ export class ChatSettingsStore {
       disabledAgents: patch.disabledAgents ?? this.settings.disabledAgents,
       pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,
       projectColors: patch.projectColors === undefined ? this.settings.projectColors : normalizeProjectColors(patch.projectColors),
-      codingRulesEnabled: patch.codingRulesEnabled ?? this.settings.codingRulesEnabled
+      codingRulesEnabled: patch.codingRulesEnabled ?? this.settings.codingRulesEnabled,
+      wikiEnabled: patch.wikiEnabled ?? this.settings.wikiEnabled,
+      wikiStorageDir: patch.wikiStorageDir === undefined ? this.settings.wikiStorageDir : patch.wikiStorageDir
     }
     const diskDefaultModels = Object.keys(this.preservedDefaultModels).length > 0
       ? { ...this.preservedDefaultModels, ...next.agentDefaultModels }

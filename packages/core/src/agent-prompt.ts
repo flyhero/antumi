@@ -14,6 +14,7 @@ import {
   todoToolName,
   MEMORY_NOTE_TOOL,
   stripLeadingCodingRulesNote,
+  isWikiStartNoteParagraph,
   untrustedSource,
   UNATTENDED_NOTE,
   UNATTENDED_WAITS_NOTE,
@@ -312,7 +313,7 @@ export const READ_ONLY_NOTE = '你只读，不改文件：只阅读、分析和�
 // whole paragraphs that are one of these notes come off, and only from the start: what the user wrote is never touched, even when it
 // quotes one of them.
 export function withoutStartNote(text: string): string {
-  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph.startsWith(COORDINATOR_PREFIX) || paragraph === READ_ONLY_NOTE || paragraph === STEP_PROGRESS_NOTE || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph)
+  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph.startsWith(COORDINATOR_PREFIX) || paragraph === READ_ONLY_NOTE || paragraph === STEP_PROGRESS_NOTE || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || isWikiStartNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph)
   let rest = text
   for (;;) {
     // Platform coding rules span multiple paragraphs inside <antumi_rules>...</antumi_rules>.

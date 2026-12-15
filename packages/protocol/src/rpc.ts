@@ -35,6 +35,7 @@ import { ProjectConfig, ProjectConfigInfo } from './project-config'
 import { ProjectColors } from './project-color'
 import { ChatCommandFields, SavedChatCommand } from './chat-commands'
 import { CodingRule, CodingRuleFields, CodingRulesPreview, ConversationRuleSnapshots } from './coding-rules'
+import { WikiAutoMaintain, WikiAutoThresholds, WikiAutomationMode, WikiDensity, WikiDraft, WikiGlobalSettings, WikiIndexResult, WikiJobState, WikiLintReport, WikiModelChoice, WikiPageId, WikiPageRevision, WikiPendingNoteKind, WikiPendingQueueItem, WikiProjectSettings, WikiReadResult, WikiScope, WikiStats, WikiWritePolicy } from './project-wiki'
 import { ProjectFileMatch } from './project-files'
 import { DirectoryListing, FileRead, FileWrite, MAX_FILE_PREVIEW_BYTES, ResolvedFile } from './files'
 import { AgentPreviewRef, VisualizationFile } from './visualization'
@@ -189,7 +190,8 @@ const UsageParams = z.object({ windowKinds: z.array(z.string()).optional() })
 //   conversations.chatItems `beforeItem`).
 // agent-process-check: Antumi's MCP server acts for its conversation only from under that conversation's
 //   running agent process (conversations.ownsProcess).
-export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'mobile', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'codebuddy-native-permission-modes', 'dsh-native-permission-presets', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'discussion-presets', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'skills-import-folder', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-requests-gitlab', 'pull-requests-cnb', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'mobile-handoff', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'managed-steer-images', 'agent-call-redirect', 'delegation-chat', 'mobile-push', 'delegation-scope', 'mobile-push-harmony', 'mobile-translate', 'mobile-conversation-actions', 'agent-memory', 'agent-memory-review', 'mobile-todos', 'mobile-agent-calls', 'mobile-background', 'chat-interrupt-settle', 'conversation-rewind', 'mobile-push-failure-v2', 'mobile-push-task-review', 'mobile-offline-alerts', 'quota-alerts', 'new-api-quota', 'new-api-quota-refresh', 'mobile-task-chat-resume', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'mobile-mentions', 'mobile-draft-completions', 'mobile-project-folders', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'account-credits', 'account-browser-sign-in', 'account-browser-sign-in-agents', 'account-checkin-status', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode', 'routine-conversation-mode', 'routine-cron', 'mobile-routines', 'project-colors', 'discussion-member-modes', 'project-icons', 'unattended-allowed', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'channel-task-profile', 'agent-work', 'channel-open', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'task-calls', 'agent-coordinator', 'routine-todos', 'agent-patrol', 'agent-mobile', 'channel-connection-open', 'read-only-by-instruction', 'caller-permission-mode', 'agent-avatar', 'agent-groups', 'discussion-profiles', 'team-call-waiting', 'wechat-agents', 'agent-profile-deletion', 'agent-profile-active-deletion', 'coding-rules', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch', 'chat-start-report', 'mobile-file-attachments', 'mobile-disabled-agents', 'waiting-members', 'mobile-routine-run', 'chat-page-resume', 'discussion-free', 'mobile-conversation-pin', 'conversation-retire-impact', 'config-transfer', 'chat-export', 'delegation-service-tier', 'chat-service-tier', 'todo-batch-check', 'mobile-self-revoke', 'account-own-checkin'] as const
+// project-wiki: opt-in zero-intrusion per-project Markdown wiki (wiki.*, ChatSettings.wikiEnabled).
+export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'chat-queue-order', 'agent-proxy', 'squad-calls', 'mobile', 'wechat-remote', 'source-auto-investigation', 'chat-references', 'conversation-references', 'agent-profiles', 'pets', 'pets-ecosystem', 'pets-community-thumbnails', 'plugins', 'plugin-recommendations', 'plugin-packages', 'chat-options', 'codebuddy-native-permission-modes', 'dsh-native-permission-presets', 'chat-images', 'task-start', 'worktrees', 'conversation-branches', 'conversation-commit-push', 'find-file', 'conversation-projects', 'conversation-add-project', 'browser', 'browser-collaboration', 'browser-file-transfers', 'keep-awake', 'terminal-commands', 'bookmarks', 'browser-history', 'usage-limit', 'agent-stats', 'conversation-stats', 'prompt-suggestions', 'environment', 'conversation-pin', 'schedules', 'chat-commands', 'file-mentions', 'plan-modes', 'agent-terminals', 'schedule-images', 'dashboard', 'task-conversation-summaries', 'routines', 'ports', 'conversation-fork', 'conversation-configuration', 'conversation-commit-steps', 'conversation-worktrees', 'conversation-start-branch', 'wire-log', 'file-preview', 'deferred-conversation-start', 'agent-cli-installation', 'agent-cli-maintenance', 'task-launch-options', 'git-management', 'git-commit-branches', 'task-handoff', 'handoff-model', 'handoff-mode', 'task-launch', 'discussions', 'discussion-members', 'discussion-projects', 'discussion-topics', 'discussion-requirements', 'discussion-model-providers', 'discussion-presets', 'task-cancel', 'task-redo-in-place', 'conversation-archive', 'discussion-archive', 'translate', 'commit-message', 'squads', 'squad-leader-planning', 'conversation-todos', 'knowledge-base', 'knowledge-base-kind', 'skills-library', 'skills-search', 'skills-activation', 'skills-import-folder', 'mcp-servers', 'source-investigate', 'source-investigate-images', 'source-issue-preview', 'todo-overview', 'conversation-helper', 'small-model-stats', 'terminal-color-prompt', 'git-commit-actions', 'file-editor', 'project-config', 'project-config-edit', 'model-providers', 'git-update', 'git-push-target', 'git-cherry-pick', 'git-amend', 'git-force-push', 'task-auto-run', 'session-import', 'agent-accounts', 'usage-analytics', 'task-references', 'release-idle-chats', 'project-star', 'git-favorites', 'project-files', 'git-projects', 'git-branch-browser', 'git-rebase', 'direct-agent-calls', 'discussion-formats', 'discussion-format-suggest', 'discussion-attachments', 'agent-call-resume', 'delegation-worktree', 'pasted-text', 'task-conversation-rows', 'inline-visualizations', 'archived-worktrees', 'model-provider-models', 'skills-local', 'model-provider-headers', 'provider-model-images', 'source-comments-v1', 'pull-requests', 'pull-request-base-branches', 'pull-requests-gitlab', 'pull-requests-cnb', 'browser-sites', 'chat-command-pins', 'agent-profile-delegation-mode', 'attachment-sweep', 'mobile-handoff', 'channels', 'chat-catalog-problem', 'chat-catalog-refresh', 'channel-readiness', 'channel-tasks', 'plugin-pages', 'plugin-browser-sessions', 'account-keys', 'conversation-accounts', 'handoff-images', 'handoff-provider', 'source-writeback', 'cc-switch-import', 'plugin-update-check', 'source-writeback-lanes', 'source-writeback-per-type', 'source-auto-fix', 'source-agent-task-proposals', 'project-choices', 'project-suggestions', 'source-hub-tasks', 'source-task-drafts', 'source-start-repair', 'source-repair-permission', 'source-investigation-tasks', 'source-investigation-configured-permissions', 'draft-mention-targets', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools', 'channel-follow-ups', 'managed-steer', 'managed-steer-images', 'agent-call-redirect', 'delegation-chat', 'mobile-push', 'delegation-scope', 'mobile-push-harmony', 'mobile-translate', 'mobile-conversation-actions', 'agent-memory', 'agent-memory-review', 'mobile-todos', 'mobile-agent-calls', 'mobile-background', 'chat-interrupt-settle', 'conversation-rewind', 'mobile-push-failure-v2', 'mobile-push-task-review', 'mobile-offline-alerts', 'quota-alerts', 'new-api-quota', 'new-api-quota-refresh', 'mobile-task-chat-resume', 'chat-queue-edit', 'chat-queue-edit-receipt', 'chat-turn-retry-receipt', 'task-turn-retry', 'chat-send-attempt', 'scoped-agent-previews', 'worktree-root', 'chat-command-discovery', 'agent-process-check', 'squad-permission-mode', 'mobile-mentions', 'mobile-draft-completions', 'mobile-project-folders', 'account-notices', 'account-sign-in-link', 'source-run-reconcile', 'source-tracker-questions', 'source-rework', 'danmaku', 'chat-interrupt-recovery', 'account-credits', 'account-browser-sign-in', 'account-browser-sign-in-agents', 'account-checkin-status', 'workbuddy-images', 'workbuddy-video', 'workbuddy-plugins', 'model-provider-gemini', 'default-permission-mode', 'routine-conversation-mode', 'routine-cron', 'mobile-routines', 'project-colors', 'discussion-member-modes', 'project-icons', 'unattended-allowed', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'channel-task-profile', 'agent-work', 'channel-open', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'task-calls', 'agent-coordinator', 'routine-todos', 'agent-patrol', 'agent-mobile', 'channel-connection-open', 'read-only-by-instruction', 'caller-permission-mode', 'agent-avatar', 'agent-groups', 'discussion-profiles', 'team-call-waiting', 'wechat-agents', 'agent-profile-deletion', 'agent-profile-active-deletion', 'coding-rules', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch', 'chat-start-report', 'mobile-file-attachments', 'mobile-disabled-agents', 'waiting-members', 'mobile-routine-run', 'chat-page-resume', 'discussion-free', 'mobile-conversation-pin', 'conversation-retire-impact', 'config-transfer', 'chat-export', 'delegation-service-tier', 'chat-service-tier', 'todo-batch-check', 'mobile-self-revoke', 'account-own-checkin', 'project-wiki', 'project-wiki-v2'] as const
 // todo-batch-check: check multiple to-do items across conversations in one pass per source conversation, saving and broadcasting once per changed conversation (todos.checkMany).
 // chat-service-tier: a Codex conversation takes a speed tier when created (conversations.create serviceTier) and between turns (conversations.setOption serviceTier); its state item and chatOptions show it.
 // coding-rules: opt-in cross-agent coding rules (codingRules.*, ChatSettings.codingRulesEnabled, AgentProfileFields.inheritCodingRules, Conversation.codingRulesDisabled, Conversation.codingRuleIds).
@@ -1574,7 +1576,189 @@ export const rpcMethods = {
   'danmaku.status': { params: DanmakuStatusParams, result: DanmakuStatus },
   // The lines kept. Needs danmaku.
   'danmaku.corpus': { params: DanmakuCorpusParams, result: DanmakuCorpusInfo },
-  'danmaku.clearCorpus': { params: z.object({ tone: DanmakuTone.optional() }), result: DanmakuCorpusInfo }
+  'danmaku.clearCorpus': { params: z.object({ tone: DanmakuTone.optional() }), result: DanmakuCorpusInfo },
+  // Pluggable per-project Wiki (feature project-wiki), off by default in ChatSettings and per-project.
+  'wiki.settings': { params: z.object({}), result: WikiGlobalSettings },
+  'wiki.availableAgents': { params: z.object({}), result: z.array(AgentKind) },
+  'wiki.updateSettings': {
+    params: z.object({
+      defaultModel: WikiModelChoice.optional(),
+      defaultDensity: WikiDensity.optional(),
+      defaultWritePolicy: WikiWritePolicy.optional(),
+      defaultAutoMaintain: WikiAutoMaintain.optional(),
+      defaultAutomationMode: WikiAutomationMode.optional(),
+      dailyAutoLimit: z.number().int().min(0).max(50).optional(),
+      autoThresholds: WikiAutoThresholds.partial().optional(),
+      maxPagesPerProject: z.number().int().min(10).max(80).optional()
+    }),
+    result: WikiGlobalSettings
+  },
+  'wiki.listProjects': { params: z.object({}), result: z.array(WikiProjectSettings) },
+  'wiki.setProject': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      enabled: z.boolean().optional(),
+      model: WikiModelChoice.nullable().optional(),
+      density: WikiDensity.nullable().optional(),
+      writePolicy: WikiWritePolicy.nullable().optional(),
+      autoMaintain: WikiAutoMaintain.nullable().optional(),
+      automationMode: WikiAutomationMode.nullable().optional(),
+      resumeAuto: z.boolean().optional(),
+      clearError: z.boolean().optional()
+    }),
+    result: WikiProjectSettings
+  },
+  'wiki.scope': { params: z.object({ conversationId: z.string().min(1) }), result: WikiScope },
+  'wiki.index': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096).optional(),
+      conversationId: z.string().min(1).optional()
+    }),
+    result: WikiIndexResult
+  },
+  'wiki.readPage': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096).optional(),
+      conversationId: z.string().min(1).optional(),
+      pageId: WikiPageId,
+      includeIllustration: z.boolean().optional(),
+      recordRead: z.boolean().optional()
+    }),
+    result: WikiReadResult
+  },
+  'wiki.savePageManual': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      pageId: WikiPageId,
+      title: z.string().trim().min(1).max(120),
+      summary: z.string().trim().min(1).max(240),
+      sources: z.array(z.string().trim().min(1)).max(30),
+      density: WikiDensity.optional(),
+      markdown: z.string().max(40_000)
+    }),
+    result: WikiReadResult
+  },
+  'wiki.note': {
+    params: z.object({
+      conversationId: z.string().min(1),
+      kind: WikiPendingNoteKind.default('module'),
+      targetPageId: WikiPageId.optional(),
+      fact: z.string().trim().min(1).max(2_000),
+      evidenceFiles: z.array(z.string().trim().min(1)).max(30).default([])
+    }),
+    result: z.object({ stored: z.literal(true), noteId: z.string(), targetPageId: WikiPageId.nullable() })
+  },
+  'wiki.propose': {
+    params: z.object({
+      conversationId: z.string().min(1),
+      targetPageId: WikiPageId.optional(),
+      relatedFiles: z.array(z.string().trim().min(1)).min(1).max(30),
+      summaryOfChanges: z.string().trim().min(1).max(2_000),
+      notes: z.string().trim().max(4_000).optional()
+    }),
+    result: z.object({ queued: z.literal(true), targetPageId: WikiPageId, draftId: z.string().uuid().nullable() })
+  },
+  'wiki.listDrafts': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096).optional(),
+      status: z.enum(['pending', 'accepted', 'rejected']).optional()
+    }),
+    result: z.array(WikiDraft)
+  },
+  'wiki.acceptDraft': {
+    params: z.object({
+      draftId: z.string().uuid(),
+      editedMarkdown: z.string().max(200_000).optional(),
+      editedTitle: z.string().trim().min(1).max(120).optional(),
+      editedSummary: z.string().trim().min(1).max(240).optional()
+    }),
+    result: WikiReadResult
+  },
+  'wiki.rejectDraft': { params: z.object({ draftId: z.string().uuid() }), result: Ok },
+  'wiki.refresh': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      pageId: WikiPageId.optional(),
+      draftId: z.string().uuid().optional(),
+      condense: z.boolean().optional(),
+      currentMarkdown: z.string().max(200_000).optional(),
+      moduleDir: z.string().trim().min(1).max(500).optional(),
+      files: z.array(z.string().trim().min(1)).max(30).optional()
+    }),
+    result: z.object({ draftIds: z.array(z.string().uuid()), updatedPageIds: z.array(WikiPageId) })
+  },
+  'wiki.captureConversation': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      conversationId: z.string().min(1).optional(),
+      discussionId: z.string().min(1).optional(),
+      title: z.string().trim().min(1).max(120).optional()
+    }),
+    result: z.object({ draftId: z.string().uuid().nullable(), targetPageId: WikiPageId })
+  },
+  'wiki.lint': { params: z.object({ projectPath: z.string().trim().min(1).max(4096) }), result: WikiLintReport },
+  'wiki.stats': { params: z.object({ projectPath: z.string().trim().min(1).max(4096) }), result: WikiStats },
+  'wiki.jobState': { params: z.object({ projectPath: z.string().trim().min(1).max(4096) }), result: WikiJobState },
+  'wiki.export': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      destinationDir: z.string().trim().min(1).max(4096).optional()
+    }),
+    result: z.object({
+      exportedTo: z.string().nullable(),
+      files: z.array(z.object({ relativePath: z.string(), content: z.string() }))
+    })
+  },
+  'wiki.clearProject': { params: z.object({ projectPath: z.string().trim().min(1).max(4096) }), result: Ok },
+  'wiki.pendingQueue': { params: z.object({ projectPath: z.string().trim().min(1).max(4096) }), result: z.array(WikiPendingQueueItem) },
+  'wiki.dismissPending': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      targetPageId: WikiPageId.optional(),
+      moduleDir: z.string().trim().min(1).max(500).optional()
+    }),
+    result: Ok
+  },
+  'wiki.revisions': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      pageId: WikiPageId
+    }),
+    result: z.array(WikiPageRevision)
+  },
+  'wiki.rollbackPage': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      pageId: WikiPageId,
+      revisionId: z.string().min(1).optional()
+    }),
+    result: WikiReadResult
+  },
+  'wiki.confirmPage': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      pageId: WikiPageId
+    }),
+    result: Ok
+  },
+  'wiki.archivePage': {
+    params: z.object({
+      projectPath: z.string().trim().min(1).max(4096),
+      pageId: WikiPageId
+    }),
+    result: Ok
+  },
+  'wiki.setStorageDir': {
+    params: z.object({
+      dir: z.string().trim().min(1).max(4096).nullable(),
+      migrate: z.boolean().optional()
+    }),
+    result: z.object({
+      storageDir: z.string(),
+      defaultDir: z.string(),
+      migrated: z.boolean()
+    })
+  }
 } as const
 
 export const rpcNotifications = {
@@ -1657,6 +1841,9 @@ export const rpcNotifications = {
   'chatCommands.changed': z.object({ commands: z.array(SavedChatCommand) }),
   'codingRules.changed': z.object({ rules: z.array(CodingRule) }),
   'codingRules.snapshotsChanged': z.object({ conversationId: z.string() }),
+  'wiki.changed': z.object({ repoKey: z.string().nullable() }),
+  'wiki.draftsChanged': z.object({ repoKey: z.string() }),
+  'wiki.jobChanged': WikiJobState,
   // The hosted browser: its status to every connection; a conversation's tabs to the connections
   // watching them (browser.watch).
   'browser.changed': z.object({ status: BrowserStatus }),

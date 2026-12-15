@@ -4,7 +4,7 @@ import type { Task } from '@antumi/protocol'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, handedOutTaskNote, agentPrompt, chatPlanPrompt, chatStartPrompt, knowledgeBaseNote, startNote, teamCallsNote, withoutStartNote } from './agent-prompt'
 import { memoryNote } from './agent-memory-note'
 import { PLAN_NOTE } from './plan-replies'
-import { MEMORY_NOTE_TOOL } from '@antumi/protocol'
+import { buildWikiStartNote, MEMORY_NOTE_TOOL } from '@antumi/protocol'
 import type { RefineWorkspace, Workspace } from './workspace'
 
 const workspace: Workspace = {
@@ -182,6 +182,14 @@ describe('withoutStartNote: what a message carried ahead of the user’s words, 
     expect(withoutStartNote(`${rules}\n\n${role}\n\n${agentCallsNote(own, null)}\n\n你好`)).toBe('你好')
     expect(withoutStartNote(`${rules}\n\n问题`)).toBe('问题')
     expect(withoutStartNote(`请看这段：\n\n${rules}\n\n行不行`)).toBe(`请看这段：\n\n${rules}\n\n行不行`)
+  })
+
+  it('strips an injected project wiki start note ahead of user text without touching user quotes', () => {
+    const wikiRead = buildWikiStartNote(false)
+    const wikiPropose = buildWikiStartNote(true)
+    expect(withoutStartNote(`${wikiRead}\n\n帮我看下鉴权`)).toBe('帮我看下鉴权')
+    expect(withoutStartNote(`${wikiPropose}\n\n${role}\n\n${agentCallsNote(own, null)}\n\n修一下登录`)).toBe('修一下登录')
+    expect(withoutStartNote(`请看这段：\n\n${wikiRead}\n\n合理吗`)).toBe(`请看这段：\n\n${wikiRead}\n\n合理吗`)
   })
 })
 

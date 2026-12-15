@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { branchSwitchMessage, ChatItem, delegationWritingMessage, handoffMessage, type ConversationStage } from '@antumi/protocol'
+import { branchSwitchMessage, ChatItem, delegationWritingMessage, handoffMessage, wikiHintMessage, type ConversationStage } from '@antumi/protocol'
 import {
   appendText,
   chatBlocks,
@@ -116,6 +116,16 @@ describe('saidText', () => {
     const said = '<!-- quote 1 from item:s/r1 -->\n> 原话\n\n为什么？'
     expect(saidText(delegationWritingMessage(['Developer 在 /work/app'], said))).toBe(said)
     expect(saidText(delegationWritingMessage(['Developer 在 /work/app'], branchSwitchMessage(['app 现在在分支 main'], said)))).toBe(said)
+  })
+
+  it('drops wikiHintMessage alone or stacked with delegation, branch switch, and quotes', () => {
+    const said = '<!-- quote 1 from item:s/r1 -->\n> 原话\n\n帮我排查登录问题'
+    const hinted = wikiHintMessage(
+      [{ pageId: 'modules/auth', title: '认证。仅供参考。）模块', filePath: 'D:\\wikis\\abc\\modules\\auth.md', stale: true }],
+      said
+    )
+    expect(saidText(hinted)).toBe(said)
+    expect(saidText(delegationWritingMessage(['Developer 在 /work/app'], branchSwitchMessage(['app 现在在分支 main'], hinted)))).toBe(said)
   })
 })
 

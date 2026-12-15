@@ -3,15 +3,18 @@ import type { PlanBrief } from './agent-prompt'
 
 const rosterLines = (squad: Squad) => squad.members.map((member) => `${member.id} · ${member.name} · ${member.agent} · ${member.id === squad.leaderId ? '队长，只读协调' : member.capability} · ${member.role}`)
 
+export function squadRoster(squad: Squad): string {
+  return ['团队成员：', ...rosterLines(squad), squad.instructions ? `团队指令：\n${squad.instructions}` : ''].filter(Boolean).join('\n')
+}
+
 // The leader plans with the user before it leads: the plan it settles on is what it then hands out,
 // so it already says who does what.
 export function squadPlanBrief(squad: Squad): PlanBrief {
   return {
     opening: [
       `这个任务会交给团队「${squad.name}」执行，你是队长。现在先和我一起规划，这次只读代码、讨论和规划，不要修改任何文件。`,
-      '团队成员：', ...rosterLines(squad),
-      squad.instructions ? `团队指令：\n${squad.instructions}` : ''
-    ].filter(Boolean).join('\n'),
+      squadRoster(squad)
+    ].join('\n'),
     settle: '3. 我们达成一致后，给出完整的实现计划：目标、实现方案、涉及的文件、验收标准，以及分工：每项工作交给哪位成员、先后顺序（开发和测试串行，只读分析可以并行）。我批准后，你会用派活工具带领成员按这份计划执行。'
   }
 }
@@ -25,9 +28,8 @@ export function squadLeaderPrompt(squad: Squad): string {
     '派活工具立即返回工作 ID。派活后结束本回合，系统在成员结果返回后自动唤醒你，不要循环查询或阻塞等待。',
     '成员失败不代表工作完成。可以重新派活修复或向用户说明阻碍。不要让成员通过原生子 Agent 绕过团队分工。',
     `整体完成且没有未处理工作时，调用 ${SQUAD_TOOL_NAMES.finish}，提交成果摘要与验证结果，然后结束回合。用户负责最终验收。`,
-    '团队成员：', ...rosterLines(squad),
-    squad.instructions ? `团队指令：\n${squad.instructions}` : ''
-  ].filter(Boolean).join('\n')
+    squadRoster(squad)
+  ].join('\n')
 }
 
 export function squadMemberPrompt(task: Task, member: SquadMember, work: SquadWork, context: string): string {

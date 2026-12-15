@@ -196,7 +196,7 @@ export class SquadService {
         state: 'running', permissionMode: mode, memberModes, allowBypass, summary: null, delivery: null, works: [], createdAt: at, updatedAt: at }
       const leaderReady = (conversationId: string, handoffPath: string | null, worktrees: string[]) => {
         if (created) return
-        const openingPending = { setup: worktrees.length > 0, worktrees, handoffPath }
+        const openingPending = { setup: worktrees.length > 0, worktrees, handoffPath, automaticSource: options.source?.automatic }
         created = this.store.saveRun({ ...draft, leaderConversationId: conversationId, openingPending })
         if (this.pendingRuns.get(taskId)?.id === draft.id) this.pendingRuns.delete(taskId)
         this.announce(created)
@@ -502,7 +502,7 @@ export class SquadService {
     return leader && { model: leader.model, effort: leader.effort, permissionMode: readerMode(leader.agent, run.permissionMode, run.allowBypass), allowBypass: run.allowBypass }
   }
 
-  async resume(taskId: string, _allowBypass?: boolean): Promise<Task> {
+  async resume(taskId: string, reason: 'user' | 'recovery' = 'user'): Promise<Task> {
     const latest = this.latest(taskId)
     if (!latest) throw new Rejection('squad-run-not-found')
     const task = this.tasks.get(taskId)
@@ -529,6 +529,8 @@ export class SquadService {
       // Release the run's queue before setup so Stop can abort it.
       await this.serially(run.id, async () => this.announce(this.store.patchRun(run.id, { state: 'running', summary: null })))
       return await this.tasks.resumeSquadLeader(taskId, this.leaderOptions(this.store.run(run.id)), {
+        // Only an explicit resume lets the user take over an interrupted automatic start.
+        automaticSource: reason === 'recovery' && run.openingPending.automaticSource,
         setupWorktrees: run.openingPending.setup ? run.openingPending.worktrees ?? [] : [],
         coordinator: squadLeaderPrompt(run.squad) + this.runPolicies.map((policy) => policy.brief(taskId)).join('\n'),
         handoffPath: run.openingPending.handoffPath ?? null,
@@ -647,7 +649,7 @@ export class SquadService {
         continue
       }
       // Setup can take minutes; the rest of core's recovery goes on meanwhile.
-      void this.resume(run.taskId).catch((error: unknown) => {
+      void this.resume(run.taskId, 'recovery').catch((error: unknown) => {
         if (this.closed) return
         console.error('[antumi-core] recovering squad opening failed', error)
         if (this.store.run(run.id).state === 'running') this.announce(this.store.patchRun(run.id, { state: 'paused' }))

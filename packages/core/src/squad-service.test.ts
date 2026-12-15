@@ -456,6 +456,51 @@ describe('squad execution', () => {
     expect(service.submit(taskId).status).toBe('review')
   })
 
+  it('pauses an automatic source opening interrupted during setup until the user continues', async () => {
+    const { terminals, trust } = withProjectSetup(true)
+    await trust()
+    const chat = await investigationTask()
+    const starting = squads.start(taskId, false, { source: { squad, automatic: true } })
+    await waitFor(() => terminals.waitForExit.mock.calls.length === 1)
+    const run = current()
+    await squads.control(run.id, 'stop')
+    await starting
+    store.patchRun(run.id, { state: 'running' })
+    const spawns = daemon.spawns.length
+    terminals.waitForExit.mockResolvedValue(0)
+    await restartSquads()
+    await squads.reconcile()
+    await waitFor(() => current().state === 'paused' || !current().openingPending)
+    expect(current().state).toBe('paused')
+    expect(daemon.spawns).toHaveLength(spawns)
+    expect(terminals.waitForExit).toHaveBeenCalledOnce()
+    expect(chats.sourceDeliveryReceipt(chat.id, 'source-fix:first', 'uncertain')).toBeNull()
+    await squads.control(run.id, 'resume')
+    expect(chats.sourceDeliveryReceipt(chat.id, 'source-fix:first', 'uncertain')?.state).toBe('submitted')
+  })
+
+  it.each(['before launch', 'before send', 'allowed'])('rechecks an automatic source opening after restart (%s)', async (when) => {
+    const chat = await investigationTask()
+    const enrich = vi.fn(async (_task, _id, text: string) => ({ text })).mockRejectedValueOnce(new Error('interrupted'))
+    service.setSourcePrompt(enrich)
+    await expect(squads.start(taskId, false, { source: { squad, automatic: true } })).rejects.toThrow('interrupted')
+    const run = current()
+    store.patchRun(run.id, { state: 'running' })
+    await restartSquads()
+    const check = vi.fn((_task, automatic: boolean) => {
+      if (automatic && (when === 'before launch' || (when === 'before send' && enrich.mock.calls.length === 2))) {
+        throw new Rejection('source-fix-taken-over')
+      }
+    })
+    service.setInvestigationTasks({ ref: () => 'source-fix:first', check, transfer: () => null, beforeDelete() {} })
+    await squads.reconcile()
+    await waitFor(() => current().state === 'paused' || !current().openingPending)
+    expect(check).toHaveBeenCalledWith(expect.objectContaining({ id: taskId }), true)
+    expect(current().state).toBe(when === 'allowed' ? 'running' : 'paused')
+    await squads.reconcile()
+    expect(chats.messages(chat.id).filter((message) => message.eventKey === 'chat:source-fix:first:user')).toHaveLength(when === 'allowed' ? 1 : 0)
+  })
+
   it('stops adopted investigation setup and starts the resumed leader with its frozen profile', async () => {
     const { terminals, trust } = withProjectSetup(true)
     await trust()

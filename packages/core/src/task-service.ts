@@ -94,7 +94,7 @@ export type TaskSquads = {
   preparing(id: string): boolean
   agent(id: string): AgentKind
   start(id: string, allowBypass?: boolean, options?: TaskLaunchOptions): Promise<Task>
-  resume(id: string, allowBypass?: boolean): Promise<Task>
+  resume(id: string): Promise<Task>
   cancel(id: string): Promise<void>
   remove(id: string): Promise<void>
   busy(id: string): boolean
@@ -967,7 +967,7 @@ export class TaskService {
       if (receipt && !this.isLaunching(task.id)) this.store.settleSourceInitial(task.id)
     }
     // Before its squad runs, the leader plans as any task's agent does.
-    if (task.squadId && task.status !== 'pending') return this.requireSquads().resume(id, allowBypass)
+    if (task.squadId && task.status !== 'pending') return this.requireSquads().resume(id)
     const dependencies = this.dependenciesOf(task)
     const blocker = checkChatResume(task, dependencies)
     if (blocker) {
@@ -1230,6 +1230,9 @@ export class TaskService {
     const chats = this.requireChats()
     const conversation = task.conversationId ? chats.get(task.conversationId) : null
     if (!conversation) throw new Rejection('no-chat')
+    const initial = opening ? this.sourceInitial(task) : undefined
+    const automatic = opening?.automaticSource === true
+    if (initial) this.checkSourceInitial(task, initial, automatic)
     return this.launchChat(task, async () => {
       const setupAbort = new AbortController()
       const setupEntry = { key: opening?.setupKey ?? null, controller: setupAbort }
@@ -1243,7 +1246,6 @@ export class TaskService {
         const images = await this.images(task)
         const imageIds = this.chatImageIds(task, images.prompt)
         const prompt = opening && leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, opening.coordinator)
-        const initial = opening ? this.sourceInitial(task) : undefined
         const agent = initial ? task.agent ?? conversation.agent : conversation.agent
         const handoffPath = opening?.handoffPath
         if (!canLaunch()) return this.changed(this.get(id))
@@ -1257,7 +1259,7 @@ export class TaskService {
           ...(opening?.profile ? { profile: opening.profile } : {}),
           deferOpening: Boolean(opening),
           ...(prompt && !handoffPath ? { opening: { text: prompt, imageIds } } : {})
-        }, initial, false, undefined, canLaunch).catch((error: unknown) => {
+        }, initial, automatic, undefined, canLaunch).catch((error: unknown) => {
           if (error === openingCancelled) return null
           throw error
         })
@@ -1282,7 +1284,7 @@ export class TaskService {
         if (this.settingUp.get(task.id) === setupEntry) this.settingUp.delete(task.id)
         if (!shouldDeliver()) return this.changed(this.get(id))
         const text = handoffPath ? handoffMessage(handoffPath, prompt ?? '') : deferred?.text ?? prompt
-        const sent = await this.sendInitial(task, started.conversation.id, [text, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferred?.imageIds ?? imageIds, started.handoff, false, shouldDeliver, opening.deliveryRef)
+        const sent = await this.sendInitial(task, started.conversation.id, [text, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferred?.imageIds ?? imageIds, started.handoff, automatic, shouldDeliver, opening.deliveryRef)
         if (sent) opening.onInitialSent?.()
         return this.changed(this.get(id))
       } finally {

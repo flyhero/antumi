@@ -31,7 +31,12 @@ export interface SlotWindow {
 // hidden page's are: a view out of every window counts as on show and runs them at full rate. One
 // the agent works in leaves the window for that while, since its clicks wait on a page that paints;
 // so does the tab on show while a menu or dialog covers the panel, which it must not paint over.
+// That is macOS only. Elsewhere a view out of every window has nothing to paint with and never
+// acknowledges a mouse event (#442), so the agent's tab stays hidden in the window, unthrottled,
+// which paints there but only when asked: on macOS that makes every action wait a second or so.
 export class WindowSlot {
+  constructor(private readonly paintsOutOfWindow = process.platform === 'darwin') {}
+
   private main: SlotWindow | null = null
   private host: SlotWindow | null = null
   private shown: { tabId: string; view: HostView; viewport: BrowserViewport | null } | null = null
@@ -113,7 +118,7 @@ export class WindowSlot {
 
   wake(view: HostView): void {
     this.awake.add(view)
-    if (this.shown?.view !== view || this.occluded) this.free(view)
+    if (this.freed(view) && (this.shown?.view !== view || this.occluded)) this.free(view)
   }
 
   // Its tab went: the view is no window's to hold.
@@ -164,15 +169,19 @@ export class WindowSlot {
     if (!host || host.isDestroyed() || !shown) return
     shown.view.setVisible(false)
     if (host.contentView.children.includes(shown.view)) host.contentView.removeChildView(shown.view)
-    if (this.awake.has(shown.view)) this.free(shown.view)
+    if (this.freed(shown.view)) this.free(shown.view)
     else this.park(shown.view)
   }
 
   private park(view: HostView): void {
     const { main } = this
-    if (!main || main.isDestroyed() || !this.views.has(view) || this.awake.has(view)) return
+    if (!main || main.isDestroyed() || !this.views.has(view) || this.freed(view)) return
     view.setVisible(false)
     if (!main.contentView.children.includes(view)) main.contentView.addChildView(view)
+  }
+
+  private freed(view: HostView): boolean {
+    return this.paintsOutOfWindow && this.awake.has(view)
   }
 
   private free(view: HostView): void {

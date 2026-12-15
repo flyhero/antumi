@@ -776,6 +776,8 @@ body.stacked-panel-resizing * {
 }
 .conversation-list [data-sidebar-drop="before"]::after { top: 0; }
 .conversation-list [data-sidebar-drop="after"]::after { bottom: 0; }
+/* A row held over another project's group: the whole group takes it, as a split pane does. */
+.conversation-list .conversation-group[data-project-drop] { border-radius: var(--radius-sm); outline: 1.5px dashed var(--text-3); outline-offset: -1px; background: var(--fill-2); }
 .conversation-group-title svg { width: 12px; height: 12px; flex-shrink: 0; transition: transform 0.15s; }
 .conversation-group-fold[aria-expanded='false'] > svg { transform: rotate(-90deg); }
 /* A group as a folder: its mark in the rows' icon column, its name as large as theirs and lighter,
@@ -10295,6 +10297,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .browser-history-item[data-picked] { background: var(--fill); }
 .browser-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); }
 .browser-stage[data-held] { background: var(--surface-muted); }
+/* A still of the tab keeps the page visible while a menu covers the native view, so the stage is never blank. */
+.browser-stage-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .browser-stage-frame { border: 1px solid var(--border); background: var(--bg); pointer-events: none; }
 .browser-stage-note { color: var(--text-3); font-size: 12px; }
 .browser-address .chat-picker { flex-shrink: 0; }

@@ -4956,6 +4956,152 @@ describe('ConversationService', () => {
     expect(service.get(scratch.id).projectPaths).toEqual([project])
   })
 
+  it('moves a conversation to another project, keeping its history and going on there from a handoff', async () => {
+    const app = realpathSync(mkdtempSync(path.join(root, 'app-')))
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const moved = await service.create('claude', [app])
+    const originalStage = service.stages(moved.id)[0]!
+    await service.send(moved.id, 'Build the API')
+    await settle()
+    const history = service.messages(moved.id)
+
+    await expect(service.moveToProject(moved.id, path.join(root, 'missing'))).rejects.toMatchObject({ reason: 'invalid-workspace' })
+    expect(daemon.killed).toEqual([])
+    expect(service.get(moved.id).projectPaths).toEqual([app])
+    const moved2 = await service.moveToProject(moved.id, web)
+    expect(moved2).toMatchObject({ id: moved.id, workspacePath: web, projectPaths: [web], managedWorkspace: false, sessionId: null })
+    expect(service.messages(moved.id)).toEqual(history)
+    expect(service.stages(moved.id)[0]).toMatchObject({ id: originalStage.id, workspacePath: app })
+    expect(daemon.spawns).toHaveLength(1)
+    expect(daemon.killed).toHaveLength(1)
+    expect(projects.recent()).toContain(web)
+
+    // Dropping a row on the project it already stands under changes nothing.
+    await expect(service.moveToProject(moved.id, web)).resolves.toMatchObject({ workspacePath: web })
+    expect(daemon.spawns).toHaveLength(1)
+
+    service = serve()
+    const continued = await service.continue(moved.id)
+    expect(daemon.spawns.at(-1)?.cwd).toBe(web)
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--resume')
+    expect(handoffFile(continued.sessionId!)).toContain('Build the API')
+    expect(handoffFile(continued.sessionId!)).toContain(`当前目录：${web}`)
+    await service.send(moved.id, 'Keep going')
+    await settle()
+    expect(service.messages(moved.id).some((message) => message.text === 'Keep going')).toBe(true)
+    await service.stop(moved.id)
+    await service.continue(moved.id)
+    expect(daemon.spawns.at(-1)?.args).toContain('--resume')
+  })
+
+  it('moves a conversation between the projects it holds, the new primary first and the old one out', async () => {
+    const app = realpathSync(mkdtempSync(path.join(root, 'app-')))
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const docs = realpathSync(mkdtempSync(path.join(root, 'docs-')))
+    const chat = await service.create('claude', [app], false, { deferStart: true })
+    const widened = await service.setAdditionalProjects(chat.id, [web, docs])
+    expect(widened.projectPaths).toEqual([app, web, docs])
+    expect(daemon.spawns).toHaveLength(0)
+
+    const toDocs = await service.moveToProject(chat.id, docs)
+    expect(toDocs).toMatchObject({ workspacePath: docs, projectPaths: [docs, web], sessionId: null })
+    // The old primary leaves the list and the other additional projects stay.
+    const toWeb = await service.moveToProject(chat.id, web)
+    expect(toWeb.projectPaths).toEqual([web])
+    expect(toWeb.workspacePath).toBe(web)
+    // A project the conversation already stands under: nothing changes, and nothing is restarted.
+    const spawns = daemon.spawns.length
+    const killed = daemon.killed.length
+    await expect(service.moveToProject(chat.id, web)).resolves.toMatchObject({ workspacePath: web })
+    expect(daemon.spawns).toHaveLength(spawns)
+    expect(daemon.killed).toHaveLength(killed)
+  })
+
+  it('keeps read-only references through a move, except the one that becomes the primary', async () => {
+    const app = realpathSync(mkdtempSync(path.join(root, 'app-')))
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const docs = realpathSync(mkdtempSync(path.join(root, 'docs-')))
+    const chat = await service.create('claude', [app], false, { deferStart: true, referencePaths: [web, docs] })
+    const moved = await service.moveToProject(chat.id, web)
+    expect(moved).toMatchObject({ workspacePath: web, projectPaths: [web], referencePaths: [docs] })
+
+    const scratch = await service.create('claude', [], false, { deferStart: true, referencePaths: [docs] })
+    const added = await service.addProject(scratch.id, app)
+    expect(added).toMatchObject({ workspacePath: app, projectPaths: [app], referencePaths: [docs], managedWorkspace: false })
+  })
+
+  it('moves a projectless conversation into a project, keeping its history', async () => {
+    const project = realpathSync(mkdtempSync(path.join(root, 'project-')))
+    const scratch = await service.create('claude', [])
+    const originalStage = service.stages(scratch.id)[0]!
+    await service.send(scratch.id, 'Build the API')
+    await settle()
+    const history = service.messages(scratch.id)
+
+    const moved = await service.moveToProject(scratch.id, project)
+    expect(moved).toMatchObject({ id: scratch.id, workspacePath: project, projectPaths: [project], managedWorkspace: false, sessionId: null })
+    expect(service.messages(scratch.id)).toEqual(history)
+    expect(service.stages(scratch.id)[0]).toMatchObject({ id: originalStage.id, workspacePath: scratch.workspacePath })
+
+    service = serve()
+    const continued = await service.continue(scratch.id)
+    expect(daemon.spawns.at(-1)?.cwd).toBe(project)
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--resume')
+    expect(handoffFile(continued.sessionId!)).toContain('Build the API')
+    expect(handoffFile(continued.sessionId!)).toContain(`当前目录：${project}`)
+  })
+
+  it('refuses to move a working, a task, an archived or a worktree copy conversation', async () => {
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const lib = realpathSync(mkdtempSync(path.join(root, 'lib-')))
+    daemon.reply = () => {}
+    const working = await service.create('claude', [lib])
+    await service.send(working.id, 'still going')
+    await settle()
+    await expect(service.moveToProject(working.id, web)).rejects.toMatchObject({ reason: 'chat-busy' })
+    expect(daemon.killed).toEqual([])
+    expect(service.get(working.id).projectPaths).toEqual([lib])
+
+    const member = await service.create('claude', [lib], false, { deferStart: true }, null, undefined, { id: randomUUID(), title: 'Group' })
+    await expect(service.moveToProject(member.id, web)).rejects.toMatchObject({ reason: 'discussion-member' })
+    const tasked = { id: 'task-move', title: 'Move', agent: 'claude' as const }
+    const started = await service.startForTask(tasked, { cwd: lib, extraDirs: [], planOnly: false, session: 'new' })
+    await expect(service.moveToProject(started.id, web)).rejects.toMatchObject({ reason: 'task-conversation' })
+
+    // Once its agent is stopped the same conversation may be put away, and an archived one moves nowhere.
+    await service.stop(working.id)
+    await service.setArchived(working.id, true)
+    await expect(service.moveToProject(working.id, web)).rejects.toMatchObject({ reason: 'conversation-archived' })
+    expect(service.get(working.id).projectPaths).toEqual([lib])
+  })
+
+  it('leaves a conversation running in a worktree copy with the repository it was made from', async () => {
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const app = path.join(root, 'app')
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    execFileSync('git', ['-C', app, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'])
+    const copy = await service.create('claude', [app], undefined, { worktree: true, deferStart: true })
+    expect(copy.workspacePath).not.toBe(app)
+    expect(service.get(copy.id).projectGroupPath).toBe(realpathSync(app))
+    await expect(service.moveToProject(copy.id, web)).rejects.toMatchObject({ reason: 'worktree-conversation' })
+    expect(service.get(copy.id).projectPaths).toEqual([copy.workspacePath])
+  })
+
+  it('refuses to move a conversation a saved agent runs, and one a channel owns', async () => {
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const lib = realpathSync(mkdtempSync(path.join(root, 'lib-')))
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Writer', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const saved = await service.create('claude', [lib], false, { deferStart: true })
+    store.setProfile(saved.id, profile)
+    expect(service.configuration(saved.id).profileId).toBe(profile.id)
+    await expect(service.moveToProject(saved.id, web)).rejects.toMatchObject({ reason: 'profile-managed' })
+    expect(service.get(saved.id).projectPaths).toEqual([lib])
+
+    // A conversation answering a chat platform keeps the agent that was set up for it.
+    store.setChannel(saved.id, { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' })
+    await expect(service.moveToProject(saved.id, web)).rejects.toMatchObject({ reason: 'channel-managed' })
+  })
+
   // #44: a client readies the agent, then sends; nothing should let it go as idle in between.
   it('holds an agent readied for a message as awaiting it until one goes, and refuses one while it stops', async () => {
     const chat = await service.create('claude', [root], false, { deferStart: true })

@@ -235,12 +235,16 @@ export class ConversationStore {
     return this.get(id)!
   }
 
-  addProject(id: string, oldWorkspace: string, project: string, head: string | null): void {
+  // Changes the primary project in one transaction. Earlier stages that ran in the old folder record
+  // it, so the next start hands off there instead of resuming a session bound to that folder.
+  changePrimaryProject(id: string, oldWorkspace: string, projectPaths: readonly [string, ...string[]], projectGroupPath: string | null, referencePaths: readonly string[], head: string | null): void {
+    const [primary] = projectPaths
     this.db.exec('BEGIN')
     try {
       this.db.prepare('UPDATE conversation_stages SET workspace_path = ? WHERE conversation_id = ? AND workspace_path IS NULL').run(oldWorkspace, id)
-      this.moveWorkspace(id, project, [project])
-      if (head) this.setProjectStart(id, project, head)
+      this.moveWorkspace(id, primary, projectPaths, referencePaths)
+      this.setProjectGroup(id, projectGroupPath)
+      if (head) this.setProjectStart(id, primary, head)
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')

@@ -41,8 +41,9 @@ Give Claude Code or Codex a name, a job, a memory and permissions, and it become
   <a href="#supported-agents" title="Qoder CN"><img src="docs/assets/agents/qodercn.svg" alt="Qoder CN" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#supported-agents" title="Kiro CLI"><img src="docs/assets/agents/kiro.svg" alt="Kiro CLI" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#supported-agents" title="Doubao"><img src="packages/desktop/src/renderer/src/assets/doubao.png" alt="Doubao" width="32" height="32" /></a>&nbsp;&nbsp;
-  <a href="#supported-agents" title="SenseTime Raccoon"><img src="packages/desktop/src/renderer/src/assets/raccoon.png" alt="SenseTime Raccoon" width="32" height="32" /></a>
-  <a href="#supported-agents" title="OpenClaw"><img src="docs/assets/agents/openclaw.svg" alt="OpenClaw" width="32" height="32" /></a>
+  <a href="#supported-agents" title="SenseTime Raccoon"><img src="packages/desktop/src/renderer/src/assets/raccoon.png" alt="SenseTime Raccoon" width="32" height="32" /></a>&nbsp;&nbsp;
+  <a href="#supported-agents" title="OpenClaw"><img src="docs/assets/agents/openclaw.svg" alt="OpenClaw" width="32" height="32" /></a>&nbsp;&nbsp;
+  <a href="#supported-agents" title="PenguinHarness"><img src="docs/assets/agents/penguin.svg" alt="PenguinHarness" width="32" height="32" /></a>
 </p>
 
 <img src="docs/assets/showcase.png" alt="Antumi on the desktop, the same conversation carried on from a phone, and colleagues asking an agent in Slack, Feishu and DingTalk" />
@@ -211,7 +212,7 @@ Routines, scheduled sends, automation and chat-platform answers only run while t
 
 ## Supported agents
 
-Twenty-three: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp, Hermes Agent, WorkBuddy, MiniMax Code, Qoder (Global), Qoder CN, Kiro CLI, Doubao, SenseTime Raccoon and OpenClaw. Use whichever you have installed; any of them can be an agent's engine, hand off to another, and be delegated to with `@`.
+Twenty-four: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp, Hermes Agent, WorkBuddy, MiniMax Code, Qoder (Global), Qoder CN, Kiro CLI, Doubao, SenseTime Raccoon, OpenClaw and PenguinHarness. Use whichever you have installed; any of them can be an agent's engine, hand off to another, and be delegated to with `@`.
 
 <details>
 <summary><b>Each agent's permission modes and what it supports</b></summary>
@@ -241,6 +242,7 @@ Twenty-three: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigr
 | **Doubao** | Always ask · Ask when risky · Allow all | — | — | — | — |
 | **SenseTime Raccoon** | Default · Any files · Full access | — | — | — | — |
 | [**OpenClaw**](docs/OPENCLAW.md) | Gateway default | — | — | — | — |
+| [**PenguinHarness**](docs/PENGUIN.md) | Default | — | — | — | — |
 
 - An agent marked — for read-only delegation can only be delegated work that may change code.
 - In conversations you run yourself, Allow everything is never selected by default. Unattended runs such as routines and scheduled sends always allow everything: they ask nothing, so a run can finish on its own.

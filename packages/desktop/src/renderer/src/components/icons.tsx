@@ -360,7 +360,17 @@ function OpenClawMark() {
   )
 }
 
-const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark, openclaw: OpenClawMark } satisfies Record<AgentKind, () => ReactElement>
+// PenguinHarness' own mark (penguin.ooo favicon): a penguin in one colour, eyes, beak and belly
+// cut out.
+function PenguinMark() {
+  return (
+    <svg className="agent-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path fillRule="evenodd" d="M12 1.8c-4.4 0-7.6 3.4-7.6 8.1 0 1.9.5 3.6 1.4 5-1 1.4-1.5 3-1.5 4.7 0 2.6 3.1 4.1 7.7 4.1s7.7-1.5 7.7-4.1c0-1.7-.5-3.3-1.5-4.7.9-1.4 1.4-3.1 1.4-5C19.6 5.2 16.4 1.8 12 1.8ZM9.3 7.05a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 0 0 0-2.3ZM14.7 7.05a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 0 0 0-2.3ZM12 9.1l1.5 1.4-1.5 1.5-1.5-1.5L12 9.1ZM12 12.6c-2.7 0-4.6 2.4-4.6 5.1 0 2.4 1.9 3.7 4.6 3.7s4.6-1.3 4.6-3.7c0-2.7-1.9-5.1-4.6-5.1Z" />
+    </svg>
+  )
+}
+
+const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark, openclaw: OpenClawMark, penguin: PenguinMark } satisfies Record<AgentKind, () => ReactElement>
 
 export function AgentIcon({ agent }: { agent: AgentKind | null }) {
   if (agent === null) return <NoAgentMark />

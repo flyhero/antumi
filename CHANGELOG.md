@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 新功能
+
+- 新增 PenguinHarness 支持：在「设置 → 外部智能体」里通过本机 PenguinHarness 的 Agent API（AMSP）聊天、处理命令审批并停止运行。在目标 Agent 的「API」标签页开启访问并生成 key，设为环境变量 `PENGUIN_AGENT_KEY` 即可（详见 [docs/PENGUIN.md](docs/PENGUIN.md)）。
+
 ### 修复
 
 - Windows 上用 Pi 官方安装脚本装的 Pi 不再显示「版本未知」，可以正常启动和在设置里升级。

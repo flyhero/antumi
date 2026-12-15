@@ -181,7 +181,13 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS)
     })
-    const json: unknown = await response.json().catch(() => null)
+    const raw = await response.text()
+    const json: unknown = parse(raw)
+    if (response.status === 403 && Reply.safeParse(json).data?.code == null) {
+      const safeHeader = (name: string) => (response.headers.get(name) ?? 'none').slice(0, 80).replace(/[^a-zA-Z0-9 ._/-]/g, '_')
+      const kind = /cloudflare/i.test(raw) ? 'cloudflare' : /access denied/i.test(raw) ? 'access-denied' : /forbidden/i.test(raw) ? 'forbidden' : json === null ? 'non-json' : 'json'
+      console.error(`[channel-feishu] unrecognized 403 (server=${safeHeader('server')}, type=${safeHeader('content-type')}, kind=${kind})`)
+    }
     const parsed = shape.safeParse(json)
     const code = Reply.safeParse(json).data?.code ?? null
     const limited = response.status === 429 || (code !== null && RATE_LIMITED.has(code))

@@ -11,6 +11,7 @@
 - 在「外部智能体」中选择 OpenClaw，即可使用本机已配置的 Gateway 聊天、继续会话并处理命令审批（感谢 @songzhuozhu 贡献）。
 - 「设置 → 账号」会标出 TRAE 账号的站点。启用签到后，国内版账号可查看今日状态、手动或自动签到，需在本机打开过 TRAE 国内版 IDE（感谢 @lyx14 贡献）。
 - WorkBuddy 可以使用「设置 → 服务商」里的 OpenAI Chat 兼容服务商（感谢 @Bone111 贡献）。
+- 智谱 GLM 和 Z.ai 的 GLM Coding Plan 服务商支持 GLM-5.4，可在新建会话和任务时选择（感谢 @singleton-altman 贡献）。
 
 ### 改进
 
@@ -24,7 +25,7 @@
 ### 修复
 
 - Windows 上正常停止 Claude Code 会话时，不再因第三方模型的诊断输出误报「异常退出（code 1）」（感谢 @EchoanH 贡献）。
-- ZCode 桌面版自己的 `zcode` 也在 PATH 上时，不再被当成命令行启动，模型列表和会话可以正常打开。
+- ZCode 桌面版自己的 `zcode` 也在 PATH 上时，不再被当成命令行启动，模型列表和会话可以正常打开（感谢 @singleton-altman 贡献）。
 - DeepSeek Harness 验证本机模型时，会显示运行时准备失败的具体错误，并提示如何恢复 pnpm 存储冲突。
 
 - 确认计划时，团队资料晚到不再改变已选操作，换团队后需重新选择。灵动岛、任务聊天和桌面宠物按实际依赖状态提示（感谢 @kyalpha313 贡献）。

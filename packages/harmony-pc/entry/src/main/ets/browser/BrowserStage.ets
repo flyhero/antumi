@@ -1,4 +1,5 @@
 import { webview } from '@kit.ArkWeb';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { BrowserHost, BrowserRect, BrowserTabView, BrowserViewport, DEFAULT_BROWSER_VIEWPORT } from './BrowserHost';
 
 // The shell's page layer: one Web per tab, stacked, the panel's own above a sheet that holds the
@@ -29,6 +30,17 @@ import { BrowserHost, BrowserRect, BrowserTabView, BrowserViewport, DEFAULT_BROW
 // stage moves on every change the renderer reports, and reads the geometry from the host directly.
 
 const EMPTY: BrowserRect = { x: 0, y: 0, width: 0, height: 0 };
+
+// One line of a page's right-click menu: what it says, and what it does when picked.
+class ContextMenuEntry {
+  label: string;
+  action: () => void;
+
+  constructor(label: string, action: () => void) {
+    this.label = label;
+    this.action = action;
+  }
+}
 // Where the whole layer goes when the panel is away: far enough that no window a user could have
 // reaches it, and laid out rather than clipped.
 const OFFSCREEN_STAGE_X = -6000;
@@ -90,6 +102,17 @@ struct TabPage {
   // without the loop that created it having to re-run.
   @Link revision: number;
 
+  // ArkWeb raises no menu of its own on a right click: the page asks what the web says sits under
+  // the pointer, keeps the result it is handed, and shows this menu beside the click until it is
+  // dismissed. The nonce in the loop's keys makes a menu opened twice at different things rebuild
+  // rather than hold entries of the first.
+  @State menuOpen: boolean = false;
+  @State menuX: number = 0;
+  @State menuY: number = 0;
+  @State menuEntries: ContextMenuEntry[] = [];
+  @State menuNonce: number = 0;
+  private menuResult: WebContextMenuResult | null = null;
+
   private src(): string {
     const host = this.host;
     return host === null ? '' : host.srcFor(this.tab.id);
@@ -98,6 +121,113 @@ struct TabPage {
   private controller(): webview.WebviewController {
     const host = this.host;
     return host === null ? new webview.WebviewController() : host.controllerFor(this.tab.id);
+  }
+
+  // What the menu holds, from what the web reported under the pointer: the page's own way around,
+  // the address a link carries, the picture under it, and what an editable field or a selection
+  // allows. Nothing is asked for that the web has not already said is there.
+  private menuFor(param: WebContextMenuParam, result: WebContextMenuResult): ContextMenuEntry[] {
+    const entries: ContextMenuEntry[] = [];
+    const host = this.host;
+    const controller = this.controller();
+    let canBack = false;
+    let canForward = false;
+    try {
+      canBack = controller.accessBackward();
+      canForward = controller.accessForward();
+    } catch (error) {
+      console.error(`[antumi] could not read the history of tab ${this.tab.id}`);
+    }
+    if (canBack) {
+      entries.push(new ContextMenuEntry('后退', () => {
+        try {
+          controller.backward();
+        } catch (error) {
+          console.error(`[antumi] could not go back in tab ${this.tab.id}`);
+        }
+      }));
+    }
+    if (canForward) {
+      entries.push(new ContextMenuEntry('前进', () => {
+        try {
+          controller.forward();
+        } catch (error) {
+          console.error(`[antumi] could not go forward in tab ${this.tab.id}`);
+        }
+      }));
+    }
+    entries.push(new ContextMenuEntry('重新加载', () => {
+      try {
+        controller.refresh();
+      } catch (error) {
+        console.error(`[antumi] could not reload tab ${this.tab.id}`);
+      }
+    }));
+    const link = param.getLinkUrl();
+    if (link !== '') {
+      if (host !== null) {
+        // The same road a target=_blank link takes: a tab of this tab's owner's, asked about as
+        // any tab's address is. The pick is the user's touch on this tab, as the link's click
+        // would have been, so the tab it opens is theirs to look at.
+        entries.push(new ContextMenuEntry('在新标签页中打开链接', () => {
+          host.userInput(this.tab.id);
+          host.windowNew(this.tab.id, link);
+        }));
+      }
+      entries.push(new ContextMenuEntry('复制链接地址', () => {
+        const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, link);
+        pasteboard.getSystemPasteboard().setData(data).catch(() => {
+          console.error(`[antumi] could not copy the link of tab ${this.tab.id}`);
+        });
+      }));
+    }
+    if (param.existsImageContents()) {
+      entries.push(new ContextMenuEntry('复制图片', () => {
+        result.copyImage();
+      }));
+      entries.push(new ContextMenuEntry('保存图片', () => {
+        result.saveImage();
+      }));
+    }
+    const flags = param.getEditStateFlags();
+    if (param.isEditable()) {
+      if ((flags & ContextMenuEditStateFlags.CAN_CUT) !== 0) {
+        entries.push(new ContextMenuEntry('剪切', () => {
+          result.cut();
+        }));
+      }
+      if ((flags & ContextMenuEditStateFlags.CAN_COPY) !== 0) {
+        entries.push(new ContextMenuEntry('复制', () => {
+          result.copy();
+        }));
+      }
+      if ((flags & ContextMenuEditStateFlags.CAN_PASTE) !== 0) {
+        entries.push(new ContextMenuEntry('粘贴', () => {
+          result.paste();
+        }));
+      }
+      if ((flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
+        entries.push(new ContextMenuEntry('全选', () => {
+          result.selectAll();
+        }));
+      }
+    } else if (param.getSelectionText() !== '') {
+      entries.push(new ContextMenuEntry('复制', () => {
+        result.copy();
+      }));
+    }
+    return entries;
+  }
+
+  // A picked entry runs and the menu goes; a page that has gone in the meantime does not take the
+  // app with it.
+  private pick(entry: ContextMenuEntry): void {
+    this.menuOpen = false;
+    try {
+      entry.action();
+    } catch (error) {
+      console.error(`[antumi] a menu action failed on tab ${this.tab.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   // Whether this page is the one the panel is showing: it stands above the sheet, and every other
@@ -120,6 +250,18 @@ struct TabPage {
     const rect = tabLayout(this.tab, host.shown(), host.rect(), host.occluded());
     console.error(`[antumi] tab layout: tab=${this.tab.id} at ${rect.x},${rect.y} ${rect.width}x${rect.height} (rev ${this.revision})`);
     return rect;
+  }
+
+  @Builder
+  contextMenu() {
+    Menu() {
+      ForEach(this.menuEntries, (entry: ContextMenuEntry) => {
+        MenuItem({ content: entry.label })
+          .onClick(() => {
+            this.pick(entry);
+          })
+      }, (entry: ContextMenuEntry, index: number) => `${index} ${entry.label} ${this.menuNonce}`)
+    }
   }
 
   build() {
@@ -192,6 +334,32 @@ struct TabPage {
           if (host !== null) host.userInput(this.tab.id);
         }
         return false;
+      })
+      // A right click on the page opens the page's own menu, built from what the web said sits
+      // under the pointer. The coordinates arrive in physical pixels, relative to the page.
+      .onContextMenuShow((event) => {
+        this.menuResult = event.result;
+        this.menuEntries = this.menuFor(event.param, event.result);
+        this.menuNonce += 1;
+        const ui = this.getUIContext();
+        this.menuX = Math.max(ui.px2vp(event.param.x()), 0);
+        this.menuY = Math.max(ui.px2vp(event.param.y()), 0);
+        this.menuOpen = true;
+        return true;
+      })
+      .bindPopup(this.menuOpen, {
+        builder: this.contextMenu(),
+        enableArrow: false,
+        placement: Placement.LeftTop,
+        offset: { x: this.menuX, y: this.menuY },
+        mask: false,
+        onStateChange: (state) => {
+          if (!state.isVisible) {
+            this.menuOpen = false;
+            const result = this.menuResult;
+            if (result !== null) result.closeContextMenu();
+          }
+        }
       })
       .position({ x: this.layout().x, y: this.layout().y })
       .width(this.layout().width)

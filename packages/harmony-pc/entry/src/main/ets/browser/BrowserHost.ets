@@ -26,6 +26,9 @@ const DEFAULT_URL = 'about:blank';
 const GATE_TIMEOUT_MS = 25000;
 // One userInput frame per typing burst, so a held key does not turn into a flood of frames.
 const INPUT_QUIET_MS = 500;
+// A window raised within this long of the source tab's last user input reads as the user's own
+// click, as the desktop's hosted browser reads it.
+const OPENED_BY_INPUT_MS = 2000;
 
 // A name that is plainly a local server, the rule the protocol's own address normalisation uses.
 // LOCAL_NAME reads a name as it was typed, brackets and all; LOCAL_HOST reads one already stripped of
@@ -932,6 +935,8 @@ export class BrowserHost {
   private bypass: string[] = [];
   private checks: GateCheck[] = [];
   private lastInput = 0;
+  // The last user input per tab, so a window raised from a tab the user just used reads as theirs.
+  private lastInputs = new Map<string, number>();
   // The panel the renderer draws around the tabs, and the one tab of them it shows.
   private shownId: string = '';
   private panel: BrowserRect = { x: 0, y: 0, width: 0, height: 0 };
@@ -1113,6 +1118,7 @@ export class BrowserHost {
   // frame does not go until the user has been quiet for a moment.
   userInput(tabId: string): void {
     const now = Date.now();
+    this.lastInputs.set(tabId, now);
     if (now - this.lastInput < INPUT_QUIET_MS) return;
     this.lastInput = now;
     const frame: WireEvent = { event: 'userInput', tabId };
@@ -1147,6 +1153,9 @@ export class BrowserHost {
     // its address until the gate lets it there.
     entry.view.url = entry.controller.getUrl() === '' ? entry.view.url : entry.controller.getUrl();
     entry.view.loading = false;
+    // The held load is canceled where it stands, so the tab's own first load is over: an address
+    // the gate lets through later must not wait for a page end the cancellation took away.
+    entry.ready = true;
     this.announceTabs();
     this.startCheck(entry, url);
     return true;
@@ -1163,9 +1172,16 @@ export class BrowserHost {
     }
     const source = this.find(tabId);
     const conversationId = source === null ? null : source.view.conversationId;
+    // A window the user's own click raised — the source tab heard from them just now — takes the
+    // new tab for them, so core shows it; a window the page raised on its own changes nothing.
+    const byUser = source !== null && Date.now() - (this.lastInputs.get(tabId) ?? 0) < OPENED_BY_INPUT_MS;
     const entry = this.make(conversationId, url);
     this.touch(entry);
     this.announceTabs();
+    if (byUser) {
+      const frame: WireEvent = { event: 'userInput', tabId: entry.view.id };
+      this.emit(frame);
+    }
   }
 
   // A frame the page raised that belongs to the user's browser rather than to a tab: an address the
@@ -1559,6 +1575,7 @@ export class BrowserHost {
     // that is gone would only load an address into a group that has already moved on.
     this.releaseTab(id);
     this.laidSizes.delete(id);
+    this.lastInputs.delete(id);
     if (gone !== null) {
       // The tab went away; its group's active tab moves to the last tab it still has.
       this.retake(group);
@@ -1594,6 +1611,7 @@ export class BrowserHost {
     for (const id of closed) {
       this.releaseTab(id);
       this.laidSizes.delete(id);
+      this.lastInputs.delete(id);
     }
     if (conversationId === null) {
       // Every tab the user owns is the user's own again; one of them is the group's active tab.

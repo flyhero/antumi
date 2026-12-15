@@ -476,6 +476,8 @@ export function feishuConnector(channel: GatewayChannel, emit: ConnectorEmit, op
         if (answer.reply?.code === 0) return { ok: true, platformId: answer.reply.data?.message_id ?? (job.op === 'update' ? job.target : null), retryAfterMs: null, error: null }
         if (answer.status === 0 && !answer.error) return deliveryFailed('retry', 'channel-delivery-no-token')
         if (answer.error || (answer.status < 500 && answer.status !== 408 && answer.code !== null && answer.code !== 0) || httpRefused(answer.status)) {
+          // Keep only numeric platform diagnostics; message bodies and platform text can contain secrets.
+          console.error(`[channel-feishu] delivery refused (http=${answer.status}, code=${answer.code ?? 'unknown'}, op=${job.op})`)
           return deliveryFailed('permanent', 'channel-delivery-refused')
         }
         return deliveryFailed('unknown', 'channel-delivery-unconfirmed')

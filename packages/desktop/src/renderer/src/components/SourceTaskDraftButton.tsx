@@ -54,7 +54,7 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
   const canStart = Boolean(source && rpc?.features.includes('source-start-repair'))
   const draft = useSourceTaskDraft(canStart && !started ? id : null)
   const [startRequest, setStartRequest] = useState<{ id: string } | null>(null)
-  const [choice, setChoice] = useState<{ draftId: string; mode: ChatPermissionMode } | null>(null)
+  const [choice, setChoice] = useState<{ key: string; mode: ChatPermissionMode } | null>(null)
   const tasks = useCore((s) => canStart ? s.tasks : null)
   const linked = tasks ? Object.values(tasks).find((task) => task.sourceInvestigationConversationId === id) : undefined
   const configured = linked?.sourceInvestigationOnly ? null : linked
@@ -77,7 +77,7 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
 
   const agentDefault = agentDefaultModelChoice(agent, launch?.modelProvider, agentDefaultModels, catalog)
   const { model } = resolveModel(catalog, resolveEffectiveModelChoice({ model: launch?.model ?? undefined }, agentDefault))
-  const offered = draft?.squadId ? squadTeamModes(true) : squadId
+  const offered = squadId && rpc?.features.includes('squad-member-modes') ? squadTeamModes(true) : squadId
     ? squad && profiles ? squadModes({ members: resolveSquadRoster(squad, profiles) }, true) : []
     : agent ? startModes(agent, model, backend) : []
   const dependencyIds = configured?.dependsOn ?? draft?.task.dependsOn
@@ -86,7 +86,9 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
   const preferred = squadId ? 'ask' : agent && defaultStartMode(agent, available)
   const initial = squadId ? null : sourceStartMode(given, hubMode, available, preferred)
   const defaultMode = squadId ? (preferred && available.includes(preferred) ? preferred : available[0]) : initial?.mode
-  const mode = choice?.draftId === draftId ? choice.mode : configured?.launch.permissionMode ?? defaultMode
+  // Saving an edited draft replaces its id with the task id. Keep the choice for the same team.
+  const choiceKey = squadId ? `${id}:${squadId}` : draftId
+  const mode = choice?.key === choiceKey ? choice.mode : configured?.launch.permissionMode ?? defaultMode
   const held = given && initial?.from === 'agent' ? initial.mode : null
   const note = given && held ? t('SourceTaskDraft.agentMode', { name: given.name, mode: modeLabel(given.agent, held) }) : undefined
   const listed = mode && !offered.includes(mode) ? [mode, ...offered] : offered
@@ -99,7 +101,7 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
     value: mode ?? null, options, note, disabled: starting || catalog === undefined || available.length === 0,
     onChange: (value) => {
       const selected = ChatPermissionMode.safeParse(value)
-      if (selected.success && available.includes(selected.data)) setChoice({ draftId, mode: selected.data })
+      if (selected.success && available.includes(selected.data)) setChoice({ key: choiceKey, mode: selected.data })
     }
   } : undefined
   const cannotStart = blocked || (canChoose && (!mode || !available.includes(mode) || catalog === undefined))

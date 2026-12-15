@@ -55,6 +55,20 @@ describe('browser occlusion', () => {
     expect(mod.useBrowserOcclusion.getState().backdrop).toBeNull()
   })
 
+  it('waits for the still to decode before painting it', async () => {
+    let decoded = () => {}
+    vi.stubGlobal('Image', class { src = ''; decode() { return new Promise<void>((resolve) => { decoded = resolve }) } })
+    const mod = await loadModule()
+    mod.holdBrowserCover()
+    await flushMicrotasks()
+    expect(mod.useBrowserOcclusion.getState().backdrop).toBeNull()
+    expect(bridge.setBrowserOccluded).not.toHaveBeenCalled()
+    decoded()
+    await flushMicrotasks()
+    expect(mod.useBrowserOcclusion.getState().backdrop).toEqual(picture('tab', 'data:image/jpeg;base64,AAAA'))
+    expect(bridge.setBrowserOccluded).toHaveBeenCalledWith(true)
+  })
+
   it('takes the view down without a picture when the snapshot comes back empty', async () => {
     bridge.browserSnapshot.mockResolvedValue(null)
     const mod = await loadModule()

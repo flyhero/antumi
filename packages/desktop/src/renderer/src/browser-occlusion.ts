@@ -50,6 +50,13 @@ async function occlude(): Promise<void> {
   const shot = await browserSnapshot().catch(() => null)
   if (mine !== token || useBrowserOcclusion.getState().covering === 0) return
   if (shot) {
+    // Decoded first, so the frames waited on below paint the picture rather than an empty box.
+    if (typeof Image === 'function') {
+      const image = new Image()
+      image.src = shot.image
+      await image.decode().catch(() => {})
+      if (mine !== token || useBrowserOcclusion.getState().covering === 0) return
+    }
     useBrowserOcclusion.setState({ backdrop: shot })
     // Two frames so the picture is painted before the native view comes down.
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))

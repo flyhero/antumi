@@ -26,8 +26,8 @@ function fakeWindow(): SlotWindow & { views: { setBounds(bounds: Rectangle): voi
   return Object.assign(window, { views, sent, focused: () => focused, close: () => { for (const listener of onClosed.splice(0)) listener() } })
 }
 
-function page(bounds: Rectangle | null = null) {
-  return { bounds, visible: true, setBounds(next: Rectangle) { this.bounds = next }, setVisible(next: boolean) { this.visible = next } }
+function page(bounds: Rectangle | null = null, webContents?: { capturePage(): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }) {
+  return { bounds, visible: true, setBounds(next: Rectangle) { this.bounds = next }, setVisible(next: boolean) { this.visible = next }, ...(webContents ? { webContents } : {}) }
 }
 
 describe('window slot', () => {
@@ -157,5 +157,64 @@ describe('window slot', () => {
     browser.close()
     expect(browser.views).toEqual([])
     expect(slot.shownTabId()).toBeNull()
+  })
+})
+
+describe('window slot snapshot', () => {
+  it('hands back a still of the tab on show to the window showing it', async () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    const fakeImage = { toJPEG: () => Buffer.from('show'), isEmpty: () => false }
+    const view = page(null, { capturePage: async () => fakeImage })
+    slot.attachWindow(main)
+    slot.setBounds(main, { x: 0, y: 0, width: 300, height: 200 })
+    slot.show(main, 'tab', view, null)
+    await expect(slot.snapshot(main)).resolves.toEqual({ tabId: 'tab', image: `data:image/jpeg;base64,${Buffer.from('show').toString('base64')}` })
+  })
+
+  it('hands back nothing when the tab is on another window, the view cannot be captured, or the page is blank', async () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    const browser = fakeWindow()
+    const fakeImage = { toJPEG: () => Buffer.from('show'), isEmpty: () => false }
+    const view = page(null, { capturePage: async () => fakeImage })
+    slot.attachWindow(main)
+    slot.setBounds(main, { x: 0, y: 0, width: 300, height: 200 })
+    slot.show(main, 'tab', view, null)
+    // Another window asked for the same view, so this one no longer shows it.
+    slot.show(browser, 'tab', view, null)
+    await expect(slot.snapshot(main)).resolves.toBeNull()
+    await expect(slot.snapshot(browser)).resolves.toEqual({ tabId: 'tab', image: `data:image/jpeg;base64,${Buffer.from('show').toString('base64')}` })
+    // A view without a webContents cannot be captured.
+    const plain = page(null)
+    slot.show(browser, 'tab', plain, null)
+    await expect(slot.snapshot(browser)).resolves.toBeNull()
+  })
+
+  it('hands back nothing when the page is blank, or capturing it fails', async () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    slot.attachWindow(main)
+    slot.setBounds(main, { x: 0, y: 0, width: 300, height: 200 })
+    const blankImage = { toJPEG: () => Buffer.alloc(0), isEmpty: () => true }
+    slot.show(main, 'tab', page(null, { capturePage: async () => blankImage }), null)
+    await expect(slot.snapshot(main)).resolves.toBeNull()
+    slot.show(main, 'tab', page(null, { capturePage: async () => { throw new Error('cannot capture') } }), null)
+    await expect(slot.snapshot(main)).resolves.toBeNull()
+  })
+
+  it('hands back the picture while a dialog hides the tab', async () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    slot.attachWindow(main)
+    slot.setBounds(main, { x: 0, y: 0, width: 300, height: 200 })
+    const fakeImage = { toJPEG: () => Buffer.from('show'), isEmpty: () => false }
+    const view = page(null, { capturePage: async () => fakeImage })
+    slot.show(main, 'tab', view, null)
+    // A picture is still taken while the view is up; a dialog hides it, and then the view goes down.
+    await expect(slot.snapshot(main)).resolves.toEqual({ tabId: 'tab', image: `data:image/jpeg;base64,${Buffer.from('show').toString('base64')}` })
+    slot.setOccluded(main, true)
+    // The native view is down, but the slot still knows the tab, so the picture is still there.
+    await expect(slot.snapshot(main)).resolves.toEqual({ tabId: 'tab', image: `data:image/jpeg;base64,${Buffer.from('show').toString('base64')}` })
   })
 })

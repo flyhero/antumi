@@ -8,6 +8,8 @@ import type { ShortcutSettings } from '../../shared/keyboard-shortcuts'
 interface HostView {
   setBounds(bounds: Rectangle): void
   setVisible(visible: boolean): void
+  // Only the browser's own view carries a webContents; the fake views a test builds may not.
+  webContents?: { capturePage(): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }
 }
 export interface SlotWindow {
   isDestroyed(): boolean
@@ -102,6 +104,21 @@ export class WindowSlot {
     this.occluded = occluded
     if (occluded) this.takeDown()
     else this.place()
+  }
+
+  // A still picture of the tab on show, for the app to keep behind a dialog that hides the native
+  // view. Null when this slot is not showing that view, or the view cannot be captured.
+  async snapshot(owner: SlotWindow): Promise<{ tabId: string; image: string } | null> {
+    if (this.host !== owner || !this.shown) return null
+    const { tabId, view } = this.shown
+    if (!view.webContents) return null
+    try {
+      const image = await view.webContents.capturePage()
+      if (image.isEmpty()) return null
+      return { tabId, image: `data:image/jpeg;base64,${image.toJPEG(80).toString('base64')}` }
+    } catch {
+      return null
+    }
   }
 
   rest(view: HostView): void {

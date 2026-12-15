@@ -101,7 +101,7 @@ export type BrowserHost = {
 // out), and how a finished download is put there for core to read.
 export type BrowserServer = { proxy: string | null; mirror: DownloadMirror | null }
 
-export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null = null, label: BrowserContextMenuLabels = (en, zh) => zh): Promise<BrowserHost> {
+export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null, label: BrowserContextMenuLabels): Promise<BrowserHost> {
   const tabSession = session.fromPartition(PARTITION)
   // Chromium sends loopback addresses past any proxy unless told not to.
   if (remote?.proxy) await tabSession.setProxy({ proxyRules: remote.proxy, proxyBypassRules: '<-loopback>' })
@@ -239,11 +239,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // just clicked takes that tab for them before it goes, as their click took this one.
     contents.setWindowOpenHandler(({ url }) => {
       if (!/^https?:\/\//i.test(url)) return { action: 'deny' }
-      const byUser = userInputs.opensForUser(tab.id, agentActing.has(tab.id), Date.now())
-      void open(tab.conversationId, null, tab.userOwned, partition).then((opened) => {
-        if (byUser) server?.emit({ event: 'userInput', tabId: opened.id })
-        return goto(opened, { url })
-      }).catch(() => {})
+      openLinkTab(tab, url, userInputs.opensForUser(tab.id, agentActing.has(tab.id), Date.now()))
       return { action: 'deny' }
     })
     bindBrowserShortcuts(contents, tab.id, slot, process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux', () => capture.active)
@@ -252,7 +248,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         back: contents.navigationHistory.canGoBack(),
         forward: contents.navigationHistory.canGoForward()
       }, label, {
-        openLink: (url) => openFromLink(tab, url),
+        openLink: (url) => openLinkTab(tab, url, true),
         copyText: (text) => clipboard.writeText(text),
         navigate: (step) => {
           if (step === 'back') contents.navigationHistory.goBack()
@@ -306,11 +302,11 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     return { tab: registry.describe(tab), outcome: 'done', snapshot: await actions.snapshot(page) }
   }
 
-  // A link the user right-clicked on opens in a tab of its own, the same way their click on it would.
-  const openFromLink = (opener: Tab, url: string) => {
-    const partition = pluginPartitions.get(opener.id) ?? PARTITION
-    void open(opener.conversationId, null, opener.userOwned, partition).then((opened) => {
-      server?.emit({ event: 'userInput', tabId: opened.id })
+  // A link opened from a tab gets a tab of the same owner's; one the user opened is theirs to take,
+  // as their click took the tab it came from.
+  const openLinkTab = (opener: Tab, url: string, byUser: boolean) => {
+    void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION).then((opened) => {
+      if (byUser) server?.emit({ event: 'userInput', tabId: opened.id })
       return goto(opened, { url })
     }).catch(() => {})
   }

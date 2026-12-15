@@ -1194,9 +1194,10 @@ export class ConversationService {
   }
 
   // Moves a standalone conversation to another primary project (conversations.moveToProject). The
-  // old primary is dropped, other additional projects stay and projectGroupPath follows the target.
-  // An idle live agent stops; the next start builds a handoff from the conversation's history in
-  // the new folder, as adding a project does.
+  // old primary is dropped, other additional projects stay and projectGroupPath follows the target;
+  // a projectless conversation leaves Antumi's scratch folder for the target as its primary. An
+  // idle live agent stops; the next start builds a handoff from the conversation's history in the
+  // new folder, as adding a project does.
   async moveToProject(id: string, projectPath: string): Promise<Conversation> {
     const candidate = () => {
       const current = this.own(id)

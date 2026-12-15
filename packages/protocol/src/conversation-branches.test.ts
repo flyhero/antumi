@@ -21,9 +21,10 @@ describe('checkMoveConversationProject', () => {
   const conversation = { taskId: null, managedWorkspace: false, sessionId: null }
   const profile = AgentProfile.parse({ id: '44444444-4444-4444-8444-444444444444', name: 'Writer', agent: 'claude', archivedAt: null, createdAt: 0, updatedAt: 0 })
 
-  it('moves an independent conversation, one whose agent is idle too', () => {
+  it('moves an independent conversation, one whose agent is idle too, or one that works without a project', () => {
     expect(checkMoveConversationProject(conversation)).toBeNull()
     expect(checkMoveConversationProject({ ...conversation, sessionId: 's', chat: { turn: 'idle' } })).toBeNull()
+    expect(checkMoveConversationProject({ ...conversation, managedWorkspace: true })).toBeNull()
   })
 
   it('leaves a task, a group chat, a routine, a delegated member, a helper, a channel and a saved agent alone', () => {
@@ -37,8 +38,7 @@ describe('checkMoveConversationProject', () => {
     expect(checkMoveConversationProject({ ...conversation, profile })).toBe('profile-managed')
   })
 
-  it('waits for a projectless, archived, still preparing or busy conversation', () => {
-    expect(checkMoveConversationProject({ ...conversation, managedWorkspace: true })).toBe('managed-workspace')
+  it('waits for an archived, still preparing or busy conversation', () => {
     expect(checkMoveConversationProject({ ...conversation, archivedAt: 1 })).toBe('conversation-archived')
     expect(checkMoveConversationProject({ ...conversation, starting: true })).toBe('conversation-running')
     expect(checkMoveConversationProject({ ...conversation, preparing: { step: 'issue', error: null } })).toBe('conversation-running')

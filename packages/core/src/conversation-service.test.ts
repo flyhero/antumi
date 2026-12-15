@@ -4948,7 +4948,28 @@ describe('ConversationService', () => {
     expect(daemon.killed).toHaveLength(killed)
   })
 
-  it('refuses to move a working, a projectless, a task, an archived or a worktree copy conversation', async () => {
+  it('moves a projectless conversation into a project, keeping its history', async () => {
+    const project = realpathSync(mkdtempSync(path.join(root, 'project-')))
+    const scratch = await service.create('claude', [])
+    const originalStage = service.stages(scratch.id)[0]!
+    await service.send(scratch.id, 'Build the API')
+    await settle()
+    const history = service.messages(scratch.id)
+
+    const moved = await service.moveToProject(scratch.id, project)
+    expect(moved).toMatchObject({ id: scratch.id, workspacePath: project, projectPaths: [project], managedWorkspace: false, sessionId: null })
+    expect(service.messages(scratch.id)).toEqual(history)
+    expect(service.stages(scratch.id)[0]).toMatchObject({ id: originalStage.id, workspacePath: scratch.workspacePath })
+
+    service = serve()
+    const continued = await service.continue(scratch.id)
+    expect(daemon.spawns.at(-1)?.cwd).toBe(project)
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--resume')
+    expect(handoffFile(continued.sessionId!)).toContain('Build the API')
+    expect(handoffFile(continued.sessionId!)).toContain(`当前目录：${project}`)
+  })
+
+  it('refuses to move a working, a task, an archived or a worktree copy conversation', async () => {
     const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
     const lib = realpathSync(mkdtempSync(path.join(root, 'lib-')))
     daemon.reply = () => {}
@@ -4959,9 +4980,6 @@ describe('ConversationService', () => {
     expect(daemon.killed).toEqual([])
     expect(service.get(working.id).projectPaths).toEqual([lib])
 
-    // A conversation begun without a project works in a directory of Antumi's own.
-    const scratch = await service.create('claude', [], false, { deferStart: true })
-    await expect(service.moveToProject(scratch.id, web)).rejects.toMatchObject({ reason: 'managed-workspace' })
     const member = await service.create('claude', [lib], false, { deferStart: true }, null, undefined, { id: randomUUID(), title: 'Group' })
     await expect(service.moveToProject(member.id, web)).rejects.toMatchObject({ reason: 'discussion-member' })
     const tasked = { id: 'task-move', title: 'Move', agent: 'claude' as const }

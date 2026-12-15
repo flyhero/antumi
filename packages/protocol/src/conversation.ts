@@ -331,15 +331,15 @@ export type MoveConversationProjectBlocker =
   | 'squad-managed'
   | 'channel-managed'
   | 'profile-managed'
-  | 'managed-workspace'
   | 'conversation-archived'
   | 'conversation-running'
   | 'chat-busy'
   | 'worktree-conversation'
 
-// A standalone conversation may move to another project while its agent is idle; a task's chat,
-// a delegated member, a group chat's member and a saved agent's conversation have their project
-// elsewhere. The core checks worktree copies, which the conversation record cannot tell.
+// A standalone conversation may move to another project while its agent is idle, whether it works
+// in a project or in a projectless Antumi folder; a task's chat, a delegated member, a group
+// chat's member and a saved agent's conversation have their project elsewhere. The core checks
+// worktree copies, which the conversation record cannot tell.
 export function checkMoveConversationProject(
   conversation: Pick<Conversation, 'taskId' | 'discussionId' | 'squadRunId' | 'routineId' | 'parentConversationId' | 'helperOf' | 'channel' | 'profile' | 'managedWorkspace' | 'archivedAt' | 'sessionId' | 'chat' | 'starting' | 'preparing'>
 ): MoveConversationProjectBlocker | null {
@@ -348,7 +348,6 @@ export function checkMoveConversationProject(
   if (conversation.squadRunId || conversation.routineId || conversation.parentConversationId || conversation.helperOf) return 'squad-managed'
   if (conversation.channel) return 'channel-managed'
   if (conversation.profile) return 'profile-managed'
-  if (conversation.managedWorkspace) return 'managed-workspace'
   if (conversation.archivedAt != null) return 'conversation-archived'
   if (conversation.starting || conversation.preparing) return 'conversation-running'
   return checkSwitchBranch(conversation)

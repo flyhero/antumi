@@ -69,7 +69,7 @@ function groupMark(group: ItemGroup, by: GroupBy) {
 // (`relation`, said from the root's side); `child` indents it under a family's root, and `family`
 // is a root's own fold. `underAgent`: listed under its pinned agent, whose name it need not carry.
 type RevealKeyboardMove = (target: string, through: number) => void
-type RowPlace = { origin: ItemOrigin | null; orderScope?: string; revealKeyboardMove?: RevealKeyboardMove; child?: true; relation?: OriginKind; family?: { node: LineageNode<ListItem>; expanded: boolean; toggle: () => void }; underAgent?: true; project?: string }
+type RowPlace = { origin: ItemOrigin | null; orderScope?: string; revealKeyboardMove?: RevealKeyboardMove; child?: true; relation?: OriginKind; family?: { node: LineageNode<ListItem>; expanded: boolean; toggle: () => void }; underAgent?: true; project?: string | null }
 
 // Beside a row's title: a child's relation to its root, or a root's family in counts, with what its
 // hidden rows are up to while folded.
@@ -498,7 +498,8 @@ export function ConversationList() {
     const moved = await perform((rpc) => rpc.call('conversations.moveToProject', { id: source.id, projectPath: project }))
     if (!moved || !manual) return
     const latest = usePreferences.getState().conversationSidebarOrder
-    const next = moveSidebarRowToProject(latest, `project:${source.project}`, `project:${project}`, source.id)
+    const fromScope = source.project === null ? null : `project:${source.project}`
+    const next = moveSidebarRowToProject(latest, fromScope, `project:${project}`, source.id)
     if (next !== latest) setPreference('conversationSidebarOrder', next)
   }
   const projectDrag = useSidebarProjectDrag((source, project) => void moveToProject(source, project))
@@ -607,9 +608,10 @@ export function ConversationList() {
     const hit = searching ? hits?.get(conversation.id) : undefined
     const snippet = hit?.snippet
     const origin = originText(place)
-    // A row that stands for itself carries its own project; one listed under a pinned agent belongs to
-    // that agent, and a task's or a group chat's chat has its project where the task or chat stands.
-    const projectMove = place.project && projectMoveEnabled && !place.underAgent && checkMoveConversationProject(conversation) === null
+    // A row that stands for itself carries its own project (null when it has none, as in 无项目); one
+    // listed under a pinned agent belongs to that agent, and a task's or a group chat's chat has its
+    // project where the task or chat stands.
+    const projectMove = place.project !== undefined && projectMoveEnabled && !place.underAgent && checkMoveConversationProject(conversation) === null
       ? { id: conversation.id, project: place.project }
       : undefined
     return renamingId === conversation.id
@@ -767,7 +769,7 @@ export function ConversationList() {
   // the user or is open. A child names the root's side of the relation; one drawn from a sibling
   // further down names its own source instead.
   // underAgent: the family is listed under its pinned agent.
-  const familyRows = (family: LineageNode<ListItem>, heading: GroupBy, underAgent = false, orderScope?: string, revealKeyboardMove?: RevealKeyboardMove, project?: string) => {
+  const familyRows = (family: LineageNode<ListItem>, heading: GroupBy, underAgent = false, orderScope?: string, revealKeyboardMove?: RevealKeyboardMove, project?: string | null) => {
     const under = underAgent ? { underAgent: true as const } : {}
     const place = { origin: family.origin, orderScope, revealKeyboardMove, project, ...under }
     if (family.children.length === 0) return [row(family.item, heading, place)]
@@ -846,8 +848,10 @@ export function ConversationList() {
             setLimits((saved) => ({ ...saved, [foldKey(group.key)]: next }))
           } : undefined
           // A whole project group takes a dropped row, heading and empty space alike; a group without a
-          // project, as under a pinned agent, has nowhere to move it to.
+          // project, as under a pinned agent or 无项目, has nowhere to move it to.
           const drop = projectMoveEnabled && group.project ? projectDrag.target(group.project) : {}
+          // Rows in a project group carry its path; rows in 无项目 carry null and may move to any project.
+          const rowProject = projectMoveEnabled ? (group.project ?? (group.key === 'pinned' ? undefined : null)) : undefined
           return <section key={group.key} className="conversation-group" data-tree={mark ? '' : undefined} aria-label={group.label} {...drop}>
             <h3 className="conversation-group-title" {...(orderScope && sidebarDrag.target(projectRow))}>
               {group.project && renamingProject === group.project
@@ -882,7 +886,7 @@ export function ConversationList() {
               )}
             </h3>
             {!isFolded && <ul>
-              {families.flatMap((family) => familyRows(family, group.key === 'pinned' ? 'none' : groupBy, false, orderScope, revealKeyboardMove, projectMoveEnabled && group.project ? group.project : undefined))}
+              {families.flatMap((family) => familyRows(family, group.key === 'pinned' ? 'none' : groupBy, false, orderScope, revealKeyboardMove, rowProject))}
               {!searching && group.families.length > GROUP_LIMIT && (() => {
                 const hidden = group.families.length - families.length
                 const more = limit > GROUP_LIMIT

@@ -83,14 +83,14 @@ function dropLocation(event: DragEvent<HTMLElement>, target: RowLocation): DropL
 }
 
 // A row moved to another project's group: taken out of its old project's saved order and put at the
-// end of the target's.
-export function moveSidebarRowToProject(order: SidebarOrder, fromScope: string, toScope: string, id: string): SidebarOrder {
+// end of the target's. null fromScope: a projectless row, which had no saved project order.
+export function moveSidebarRowToProject(order: SidebarOrder, fromScope: string | null, toScope: string, id: string): SidebarOrder {
   if (fromScope === toScope) return order
-  const source = order.rows[fromScope]
+  const source = fromScope === null ? undefined : order.rows[fromScope]
   const target = order.rows[toScope] ?? []
   if (!source?.includes(id) && target.includes(id)) return order
   const rows = { ...order.rows }
-  if (source) {
+  if (fromScope !== null && source) {
     const remaining = source.filter((entry) => entry !== id)
     if (remaining.length) rows[fromScope] = remaining
     else delete rows[fromScope]
@@ -99,10 +99,11 @@ export function moveSidebarRowToProject(order: SidebarOrder, fromScope: string, 
   return { ...order, rows }
 }
 
-export type ProjectDragSource = { id: string; project: string }
+export type ProjectDragSource = { id: string; project: string | null }
 
 // A row dropped on another project's group moves to that project; the source project's own manual
-// order keeps its place among its remaining rows (see useSidebarOrderDrag).
+// order keeps its place among its remaining rows (see useSidebarOrderDrag). A projectless row
+// (project null) may move into any project's group.
 export function useSidebarProjectDrag(onMove: (source: ProjectDragSource, project: string) => void) {
   const source = useRef<ProjectDragSource | null>(null)
   const [hover, setHover] = useState<string | null>(null)

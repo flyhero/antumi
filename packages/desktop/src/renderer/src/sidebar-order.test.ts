@@ -128,6 +128,12 @@ describe('sidebar manual order', () => {
       rows: { 'project:/app': ['b'], 'project:/web': ['a'] },
       children: {},
     })
+    // A projectless row had no saved project order; dropping it in adds it at the target's end.
+    expect(moveSidebarRowToProject(order, null, 'project:/web', 'loose')).toEqual({
+      projects: ['project:/app'],
+      rows: { 'project:/app': ['a', 'b'], 'project:/web': ['loose'] },
+      children: {},
+    })
   })
 
   it('forgets confirmed deletions but preserves rows and scopes that are just hidden', () => {

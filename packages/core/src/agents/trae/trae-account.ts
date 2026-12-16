@@ -1,9 +1,12 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { lstat, readdir, readFile, readlink, unlink } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { linkShared, type SharedEntry } from '../../agent-account-home'
 import type { AccountSupport } from '../agent-adapter'
+import { traeAccountCommand } from './trae-account-command'
 // The user's own folder, as TRAE CLI finds it without Antumi (TRAE_HOME, or ~/.trae).
 export function traeDefaultHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.TRAE_HOME || path.join(os.homedir(), '.trae')
@@ -11,7 +14,7 @@ export function traeDefaultHome(env: NodeJS.ProcessEnv = process.env): string {
 // Its sign-in lives in cli/auth.json under the home, and so does everything it keeps per
 // installation; the account's own folder holds just that sign-in (and its lock), so a switch of
 // account is a switch of who it is signed in as and nothing else.
-const OWN_CLI = /^(auth\.json|auth\.json\.lock|installation_id)$/
+const OWN_CLI = /^(auth\.json|auth\.json\.lock|secrets|installation_id)$/
 // The user's own folder's top level that is not tied to the sign-in: its config, skills, plugins,
 // model providers. Linked, so what the user set up applies on every account.
 const SHARED_TOP: readonly string[] = ['traecli.toml', 'skills', 'model-provider', 'plugins', 'hooks', 'AGENTS.md', 'rules']
@@ -20,6 +23,17 @@ const SHARED_TOP: readonly string[] = ['traecli.toml', 'skills', 'model-provider
 const HISTORY: readonly SharedEntry[] = [{ name: 'sessions', create: 'dir' }]
 async function prepare(home: string): Promise<void> {
   const own = traeDefaultHome()
+  // Earlier versions linked this directory into every account. Detach only the link we created.
+  const secrets = path.join(home, 'cli', 'secrets')
+  const target = await readlink(secrets).catch(() => null)
+  if (target !== null) {
+    if (path.relative(path.join(own, 'cli', 'secrets'), path.resolve(path.dirname(secrets), target)) !== '') {
+      throw new Error('TRAE 账号的凭据目录指向另一个位置，请检查目录链接')
+    }
+    await unlink(secrets).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+  }
   await linkShared(home, own, [...HISTORY, ...SHARED_TOP.map((name) => ({ name }))])
   // cli/ keeps the sign-in beside what is shared: it is a folder of the account's own, each of its
   // entries but the sign-in a link to the one in the user's cli/.
@@ -42,6 +56,27 @@ const signedOut = { ...unknownIdentity, signedIn: false }
 
 async function checkTraeIdentity(home: string | undefined) {
   try {
+    const dir = path.join(home ?? traeDefaultHome(), 'cli')
+    const secrets = path.join(dir, 'secrets')
+    const storage = await lstat(secrets).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
+      throw error
+    })
+    if (home && storage?.isSymbolicLink()) return unknownIdentity
+    if (storage) {
+      const file = await lstat(path.join(secrets, 'traecli_auth.age')).catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
+        throw error
+      })
+      if (file) {
+        if (!file.isFile()) return unknownIdentity
+        try {
+          const { readTraeAccount } = await import('./trae-usage')
+          const account = await readTraeAccount(home)
+          return account ? { identity: account.userId, email: account.email ?? null, signedIn: true } : unknownIdentity
+        } catch { return unknownIdentity }
+      }
+    }
     const parsed = Auth.safeParse(JSON.parse(await readFile(path.join(home ?? traeDefaultHome(), 'cli', 'auth.json'), 'utf8')))
     if (!parsed.success) return unknownIdentity
     const user = parsed.data.trae
@@ -90,5 +125,23 @@ export const traeAccounts: AccountSupport = {
   checkIdentity: checkTraeIdentity,
   login: PERSONAL_SIGN_IN,
   logout: ['logout'],
+  authCommand: async (action, home) => {
+    const command = await traeAccountCommand(home, action === 'login')
+    const encrypted = command !== 'traecli'
+    const args = action === 'login' ? [...(encrypted ? ['--enable', 'secret_auth_storage'] : []), ...PERSONAL_SIGN_IN] : ['logout']
+    return { command, args, ...(encrypted ? { backend: command } : {}) }
+  },
+  afterLogin: async (home, command) => {
+    if (!home || !command || command !== await traeAccountCommand(home)) return
+    // The personal browser flow in 0.219 can still leave auth.json after a successful exchange.
+    const legacy = await lstat(path.join(home, 'cli', 'auth.json')).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    if (!legacy) return
+    if (!legacy.isFile()) throw new Error('TRAE 登录文件类型异常')
+    await promisify(execFile)(command, ['login', 'migrate'], { env: { ...process.env, TRAE_HOME: home }, windowsHide: true, timeout: 15_000 })
+      .catch(() => { throw new Error('TRAE CLI 未能加密账号登录文件') })
+  },
   site: (site) => traeSiteEnv(site)
 }

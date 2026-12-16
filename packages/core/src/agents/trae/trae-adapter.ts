@@ -46,7 +46,7 @@ export const trae: AgentAdapter = {
   installWithoutApplication: true,
   launch: {
     mcp: (server) => server,
-    prepare: async () => ({ command: await requireTrae() }),
+    prepare: async (_stage, _mcp, launch) => ({ command: await requireTrae(launch.account?.env.TRAE_HOME) }),
     ready: async () => {}
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },

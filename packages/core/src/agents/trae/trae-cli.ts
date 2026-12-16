@@ -11,6 +11,7 @@ import { checkCliVersion } from '../cli-version-check'
 import type { AgentDetection, AgentLaunch, QuickCommand } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { traeDialect } from './trae-dialect'
+import { traeAccountCommand } from './trae-account-command'
 
 const execute = promisify(execFile)
 
@@ -49,8 +50,9 @@ export async function detectTrae(pathEnv: string, platform: NodeJS.Platform): Pr
   }
 }
 
-export async function requireTrae(): Promise<string> {
-  const command = await findOnPath('traecli', process.env.PATH ?? '', process.platform)
+export async function requireTrae(home?: string): Promise<string> {
+  const selected = await traeAccountCommand(home)
+  const command = selected === 'traecli' ? await findOnPath(selected, process.env.PATH ?? '', process.platform) : selected
   if (!command) throw new Rejection('trae-cli-missing', '未找到 TRAE CLI，请安装后重新检测')
   const version = await traeVersion(command)
   checkCliVersion(command, version, traeCompatible(version), new Rejection('trae-upgrade-required', '请升级到 TRAE CLI 2.0（0.217.0 以上）'))
@@ -100,8 +102,8 @@ export function traeQuickCommand(prompt: string, model: string | null, outputFil
 }
 
 // Session creation lists its models without sending anything to the model.
-export async function traeCatalog(cwd: string): Promise<ChatCatalog | null> {
-  return probeChatCatalog(new AcpDriver(traeDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command: await requireTrae(), args: [...traeTrustArgs(cwd), ...TRAE_ACP_ARGS] }, cwd, undefined, 'trae')
+export async function traeCatalog(cwd: string, account?: { env?: Record<string, string> }): Promise<ChatCatalog | null> {
+  return probeChatCatalog(new AcpDriver(traeDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command: await requireTrae(account?.env?.TRAE_HOME), args: [...traeTrustArgs(cwd), ...TRAE_ACP_ARGS], env: account?.env }, cwd, undefined, 'trae')
 }
 
 // Its official installer: into ~/.local/bin on macOS and Linux, asking before it adds that to the

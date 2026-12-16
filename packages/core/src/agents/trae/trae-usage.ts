@@ -7,6 +7,7 @@ import { planLaunch } from '@antumi/protocol/node'
 import { buildActiveAgentChildEnv, refreshActiveAgentProxy } from '../../agent-proxy'
 import { UsageFetchError, type UsageAccountContext, type UsageReading } from '../../usage-source'
 import { hasTraeCredentials, traeSiteEnv } from './trae-account'
+import { traeAccountCommand } from './trae-account-command'
 
 // TRAE CLI's app server speaks JSONL over stdio (no jsonrpc field), as its own schema describes:
 // `app-server generate-json-schema --experimental` prints it. `account/rateLimits/read` answers the
@@ -301,7 +302,7 @@ function errorOf(frame: Frame): { code: number | null; message: string } | null 
 // incrementally, so a character split across chunks survives, and caps one frame so a malformed
 // answer cannot grow without bound. A run that never answers ends at the timeout, and readTraeUsage
 // closes the process either way.
-async function rateLimitsFromAppServer(io: AppServerIo, timeoutMs = TIMEOUT_MS): Promise<unknown> {
+async function readFromAppServer(io: AppServerIo, method: 'account/read' | 'account/rateLimits/read', timeoutMs = TIMEOUT_MS): Promise<unknown> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new TraeTimeout()), timeoutMs)
@@ -327,7 +328,7 @@ async function rateLimitsFromAppServer(io: AppServerIo, timeoutMs = TIMEOUT_MS):
         }
         initialized = true
         io.send(JSON.stringify({ method: 'initialized' }))
-        io.send(JSON.stringify({ id: READ_ID, method: 'account/rateLimits/read', params: null }))
+        io.send(JSON.stringify({ id: READ_ID, method, params: method === 'account/read' ? { refreshToken: false } : null }))
         return null
       }
       if (frame.id !== READ_ID) return null
@@ -335,7 +336,7 @@ async function rateLimitsFromAppServer(io: AppServerIo, timeoutMs = TIMEOUT_MS):
       if (failure) {
         if (failure.code === METHOD_NOT_FOUND || UNSUPPORTED.test(failure.message)) throw new TraeUnsupported()
         if (AUTH_REQUIRED.test(failure.message)) throw new TraeSignedOut()
-        throw new Error(`account/rateLimits/read failed${failure.code !== null ? ` (${failure.code})` : ''}`)
+        throw new Error(`${method} failed${failure.code !== null ? ` (${failure.code})` : ''}`)
       }
       return { value: frame.result }
     }
@@ -396,6 +397,21 @@ function queryEnv(home: string | undefined, site: string | null): NodeJS.Process
   return buildActiveAgentChildEnv('trae', { ...(home ? { TRAE_HOME: home } : {}), ...siteEnv.env }, siteEnv.unsetEnv)
 }
 
+const TraeAccountResult = z.object({
+  account: z.object({ type: z.literal('trae'), userId: z.string().min(1), email: z.string().nullish() }).nullable()
+})
+
+export async function readTraeAccount(home?: string) {
+  await refreshActiveAgentProxy()
+  const launch = planLaunch(await traeAccountCommand(home), ['app-server', '--stdio'], os.tmpdir(), queryEnv(home, null))
+  const io = spawnAppServer(launch.file, launch.args, { env: launch.env, cwd: os.tmpdir(), windowsHide: true })
+  try {
+    return TraeAccountResult.parse(await readFromAppServer(io, 'account/read')).account
+  } finally {
+    await io.close()
+  }
+}
+
 export async function readTraeUsage(home?: string, account?: UsageAccountContext, deps: TraeUsageDeps = {}): Promise<UsageReading> {
   // A signed-out account needs no process. The store's answer can lag a sign-in it has not checked
   // yet, so its own folder's sign-in file gets the last word.
@@ -403,13 +419,13 @@ export async function readTraeUsage(home?: string, account?: UsageAccountContext
   await refreshActiveAgentProxy()
   let launch: ReturnType<typeof planLaunch>
   try {
-    launch = planLaunch(deps.command ?? 'traecli', deps.args ?? ['app-server', '--stdio'], os.tmpdir(), queryEnv(home, account?.site ?? null))
+    launch = planLaunch(deps.command ?? await traeAccountCommand(home), deps.args ?? ['app-server', '--stdio'], os.tmpdir(), queryEnv(home, account?.site ?? null))
   } catch {
     throw new UsageFetchError('request-failed', '未找到 TRAE CLI，无法读取额度')
   }
   const io = (deps.spawn ?? spawnAppServer)(launch.file, launch.args, { env: launch.env, cwd: os.tmpdir(), windowsHide: true })
   try {
-    const result = await rateLimitsFromAppServer(io, deps.timeoutMs)
+    const result = await readFromAppServer(io, 'account/rateLimits/read', deps.timeoutMs)
     return { signedIn: true, ...parseTraeRateLimits(result) }
   } catch (error) {
     if (error instanceof TraeSignedOut) return { signedIn: false }

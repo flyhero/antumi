@@ -45,7 +45,7 @@ it('shows the retry schedule and connection state for the matching automatic con
   const conversation = Conversation.parse({
     id: conversationId, autoInvestigationId: conversationId, source, title: 'Bug', titleLocked: true, agent: 'claude',
     workspacePath: '/w', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0,
-    preparing: { step: 'issue', error: 'timeout', reason: 'source-request-failed' }
+    preparing: { step: 'issue', error: '插件握手超时', reason: 'source-request-failed' }
   })
   const item = issue(source.key, { autoInvestigation: {
     ...source, id: conversationId, conversationId, title: 'Bug', status: 'retry-wait', attempts: 1, retryAt: Date.now() + 60_000,
@@ -55,9 +55,11 @@ it('shows the retry schedule and connection state for the matching automatic con
     useCore.setState({ inboxes: { 'github/default': { ...inbox([item]), ...patch } } })
     return renderToStaticMarkup(createElement(InvestigationPreparing, { conversation }))
   }
-  expect(card({})).toContain('也可立即重试')
+  expect(card({})).toContain('无法获取 acme/app#42（插件握手超时）')
+  expect(card({})).toMatch(/预计 \d{2}:\d{2}:\d{2} 自动重试/)
+  expect(card({})).toContain('>立即重试</button>')
   expect(card({})).not.toContain('disabled')
-  expect(card({ problem: { code: 'request-failed', message: 'timeout' } })).toContain('来源同步失败')
+  expect(card({ problem: { code: 'request-failed', message: 'timeout' } })).toContain('GitHub 同步失败')
   expect(card({ active: false })).toContain('disabled')
   expect(card({ items: [] })).not.toContain('自动重试')
 })

@@ -64,5 +64,10 @@ export function conversationState(conversation: Conversation): ConversationState
 
 // Why an issue's fetch stopped, in the words the reason has here; the core's own words otherwise.
 export function preparingError(preparing: NonNullable<Conversation['preparing']>): string {
+  if (preparing.reason === 'source-request-failed') {
+    if (preparing.error === '插件握手超时') return t('InvestigationPreparing.handshakeTimeout')
+    if (preparing.error === 'The operation was aborted due to timeout' || preparing.error === 'timeout') return t('InvestigationPreparing.timeout')
+    return t('InvestigationPreparing.requestFailed')
+  }
   return preparing.reason ? reasonText(preparing.reason, preparing.error ?? '') : preparing.error ?? ''
 }

@@ -23,9 +23,9 @@ const QUOTA_STOP = new RegExp([
 // An account with no credits left, only as WorkBuddy itself says it: "Credits exhausted", 额度已用尽, or its code for it, 14018
 // (UsageLimitUserExhausted), which promptError puts in the turn's error (or a reply's own JSON carries). Not "Quota exceeded" alone:
 // the CLI (2.176, 2.189) puts that before rate limits and overloads too, which lift in seconds. Nor insufficient_quota or 额度不足,
-// which can be a model upstream's own quota rather than the account's credits. The code is matched whole: 140185 is another. It
-// gives no reset time.
-const OUT_OF_CREDITS = /\bcredits? exhausted\b|额度已?用尽|错误码 14018(?![\d.])|["']code["']\s*:\s*["']?14018(?![\d.])/i
+// which can be a model upstream's own quota rather than the account's credits. The code is matched as a whole value, as the CLI's
+// integer codes are: 140185 and "14018abc" are not it. It gives no reset time.
+const OUT_OF_CREDITS = /\bcredits? exhausted\b|额度已?用尽|错误码 14018(?![\w.])|["']code["']\s*:\s*(?:14018|"14018"|'14018')(?![\w.])/i
 export function workbuddyUsageLimit(message: string): Omit<UsageLimitHit, 'message'> | null {
   // The CLI uses the same "Quota exceeded" heading for limits with a reset time and for spent credits.
   if (/频率限制|rate[ -]limit/i.test(message) && QUOTA_STOP.test(message)) {

@@ -164,6 +164,16 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     }
   })
 
+  it('matches the code 14018 as a whole value only, as the CLI’s codes are integers', () => {
+    // The CLI (WorkBuddy 5.11.3's codebuddy-lite-wb) keeps them as an integer enum, UsageLimitUserExhausted = 14018.
+    for (const message of ['{"code": 14018}', '{"code":"14018"}', '{"msg":"x","code":14018}', 'x（错误码 14018）', '错误码 14018，请充值']) {
+      expect(workbuddyUsageLimit(message), message).toEqual({ resetsAt: null })
+    }
+    for (const message of ['{"code":"14018abc"}', '{"code":14018abc}', "{'code':'14018x'}", '{"code":"14018 1"}', 'x（错误码 14018abc）', 'x（错误码 14018_1）']) {
+      expect(workbuddyUsageLimit(message), message).toBeNull()
+    }
+  })
+
   it('says the service’s code for a failed prompt beside its words, once', () => {
     expect(workbuddyPromptError('Credits exhausted', { message: 'Quota exceeded: Credits exhausted', data: { details: 'Credits exhausted', code: 14018 } }))
       .toBe('Quota exceeded: Credits exhausted：Credits exhausted（错误码 14018）')

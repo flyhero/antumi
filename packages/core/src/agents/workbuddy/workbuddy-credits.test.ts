@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { UsageFetchError } from '../../usage-source'
 import { checkinDue } from '../../account-checkins'
 import { checkinStatus, claimCheckin, creditsReading, extraCredits, parseSummary, workbuddyOrigin, workbuddyUsage } from './workbuddy-credits'
+// A China account's real answers (2026-12-17), its ids masked: the summary (CreditGroups of every kind, Packages one line per code with
+// the count of its packages, no ResourceId), the paid list empty, and three of the free list's 24 packages: one in use and one used up
+// of the 23 check-in rewards (007) the benefit group adds up, and the free month (008), CapacityType 4 with no SlicePeriodUsageDetails.
+import REAL from './fixtures/workbuddy-credits-china.json' with { type: 'json' }
 
 // The answers as WorkBuddy's own app parses them (billing/meter): Packages with Cycle{Total,Remain,Used}Capacity, and the
 // check-in's code, credit and streak. Served here by a local stand-in: no account, no network to Tencent.
@@ -132,7 +136,7 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
     expect(quotaVerdict({ status: 'ok', windows: none.windows, updatedAt: Date.now() }, Date.now()).state).toBe('exhausted')
   })
 
-  it('leaves the summary’s numbers when the lists cannot be read, and asks no list when the summary has the extra credits', async () => {
+  it('leaves the summary’s numbers when the lists cannot be read, and asks no list when the summary counts every extra kind', async () => {
     const spent = { code: 0, data: { Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: 500, CycleRemainCapacity: 0, CycleUsedCapacity: 500 }] } }
     for (const failing of [{ status: 500, body: {} }, { status: 200, body: { code: 10001, msg: 'PackageCodes required' } }]) {
       const origin = await serve({
@@ -143,8 +147,9 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
       expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ total: 500, left: 0, windows: [{ usedPercent: 100 }] })
       await server!.close()
     }
-    const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: SUMMARY } })
-    await creditsReading({ origin, token: 't', userId: 'u' })
+    const every = { code: 0, data: { Packages: [], CreditGroups: ['plan_base', 'plan_bonus', 'addon', 'benefit'].map((Kind) => ({ Kind, CycleTotalCapacity: '100', CycleUsedCapacity: '0' })) } }
+    const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: every } })
+    expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ total: 400, left: 400 })
     expect(seen.map((each) => each.url)).toEqual(['/billing/meter/get-user-resource-summary'])
   })
 
@@ -170,6 +175,61 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
     expect(extraCredits(packages, 'international', new Set(), now)).toEqual({ total: 30, left: 12 })
     // One the summary lists is counted there already.
     expect(extraCredits(packages, 'international', new Set(['TCACA_code_009_0XmEQc2xOf']), now)).toEqual({ total: 20, left: 8 })
+  })
+
+  describe('on the structure a real account answers', () => {
+    const now = Date.parse('2026-12-17T03:00:00Z')
+    const checkin = REAL.free.data.Accounts[0]!
+    const month = REAL.free.data.Accounts[2]!
+    // A pack bought, in the shape of the real list's packages.
+    const pack = { ...checkin, ResourceId: 'res-pack', PackageCode: 'TCACA_code_009_0XmEQc2xOf', CycleCapacitySizePrecise: '1000', CycleCapacityRemainPrecise: '400', DeductionEndTime: now + 30 * 86_400_000 }
+    const paid = (accounts: unknown[]) => ({ status: 200, body: { code: 0, msg: 'OK', data: { Accounts: accounts, TotalCount: accounts.length } } })
+    const lists = (paidReply: Reply) => ({
+      '/billing/meter/get-user-resource-paid-packages': paidReply,
+      '/billing/meter/get-user-resource-free-packages': { status: 200, body: REAL.free }
+    })
+
+    it('reads the real answers as the summary has them: its check-in rewards are counted once, not again from the free list', async () => {
+      const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: REAL.summary }, ...lists({ status: 200, body: REAL.paidEmpty }) })
+      expect(await creditsReading({ origin, token: 't', userId: 'u' }, now)).toEqual({ signedIn: true, plan: '体验版', total: 2885, left: 2673.22000032,
+        windows: [{ kind: 'monthly', model: null, usedPercent: 7.3, windowMinutes: 43200, resetsAt: null }] })
+    })
+
+    it('adds a pack bought that the summary leaves out although it counts other extra credits', async () => {
+      // The summary's benefit group counts the rewards, its addon group nothing: the pack in the paid list is not in it.
+      const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: REAL.summary }, ...lists(paid([pack])) })
+      expect(await creditsReading({ origin, token: 't', userId: 'u' }, now)).toMatchObject({ total: 3885, left: 3073.22000032, windows: [{ usedPercent: 20.9 }] })
+    })
+
+    it('does not let a code the summary lists without a capacity keep the list’s packages of it out', async () => {
+      const summary = { code: 0, data: { ...REAL.summary.data, Packages: [...REAL.summary.data.Packages, { PackageCode: 'TCACA_code_009_0XmEQc2xOf' }] } }
+      const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: summary }, ...lists(paid([pack])) })
+      expect(await creditsReading({ origin, token: 't', userId: 'u' }, now)).toMatchObject({ total: 3885, left: 3073.22000032 })
+    })
+
+    it('adds nothing of a kind the summary’s groups already count, though it lists none of its packages', async () => {
+      const groups = REAL.summary.data.CreditGroups.map((group) => (group.Kind === 'addon' ? { ...group, CycleTotalCapacity: '1000', CycleRemainCapacity: '400', CycleUsedCapacity: '600', TotalCount: 1 } : group))
+      const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: { code: 0, data: { ...REAL.summary.data, CreditGroups: groups } } }, ...lists(paid([pack])) })
+      expect(await creditsReading({ origin, token: 't', userId: 'u' }, now)).toMatchObject({ total: 3885, left: 2673.22000032 + 400 })
+    })
+
+    it('counts nothing of a package handed out by slices (CapacityType 4) that has no slice, rather than its whole cycle', () => {
+      // The real free month has no SlicePeriodUsageDetails at all, asked for today or not; an empty list of slices is the same.
+      expect(month.CapacityType).toBe(4)
+      expect('SlicePeriodUsageDetails' in month).toBe(false)
+      expect(extraCredits([month], 'international', new Set(), now)).toEqual({ total: 0, left: 0 })
+      expect(extraCredits([{ ...month, SlicePeriodUsageDetails: [] }], 'international', new Set(), now)).toEqual({ total: 0, left: 0 })
+      expect(extraCredits([{ ...month, SlicePeriodUsageDetails: [{ SlicePeriodCapacitySizePrecise: '20', SlicePeriodCapacityRemainPrecise: '5' }] }], 'international', new Set(), now))
+        .toEqual({ total: 20, left: 5 })
+    })
+
+    it('takes a list answered without Accounts as one it could not read, and keeps the summary’s numbers', async () => {
+      // An empty list is answered as {"Accounts":[],"TotalCount":0}; one with no Accounts is not that.
+      expect(REAL.paidEmpty.data).toEqual({ Accounts: [], TotalCount: 0 })
+      const spent = { code: 0, data: { Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: 500, CycleRemainCapacity: 0, CycleUsedCapacity: 500 }] } }
+      const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: spent }, ...lists({ status: 200, body: { code: 0, msg: 'OK', data: { TotalCount: 0 } } }) })
+      expect(await creditsReading({ origin, token: 't', userId: 'u' }, now)).toMatchObject({ total: 500, left: 0, windows: [{ usedPercent: 100 }] })
+    })
   })
 
   it('reads capacities the service sends as strings, as it does ("438.88"), and refuses one that is not a number', () => {
@@ -225,11 +285,10 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
   it('reads the balance with the bearer token and the user id, as a monthly window of credits used', async () => {
     const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: SUMMARY } })
     const reading = await creditsReading({ origin, token: 'tok-1', userId: 'u-9' })
+    // The lists, not served here, leave the summary's numbers.
     expect(reading).toEqual({ signedIn: true, plan: 'Pro', left: 840, total: 1200, windows: [{ kind: 'monthly', model: null, usedPercent: 30, windowMinutes: 43200, resetsAt: null }] })
-    expect(seen).toHaveLength(1)
     expect(seen[0]).toMatchObject({ method: 'POST', url: '/billing/meter/get-user-resource-summary', body: '{}' })
-    expect(seen[0]!.headers.authorization).toBe('Bearer tok-1')
-    expect(seen[0]!.headers['x-user-id']).toBe('u-9')
+    expect(seen.every((each) => each.headers.authorization === 'Bearer tok-1' && each.headers['x-user-id'] === 'u-9')).toBe(true)
   })
 
   it('reads an account with nothing left as used up, so core can move off it', async () => {
@@ -316,7 +375,7 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
     const source = workbuddyUsage((home) => (home === undefined ? 'own' : auths[home] ?? null))
     // With a token: the balance as both a wallet and a window.
     expect(await source('/homes/a')).toMatchObject({ signedIn: true, plan: 'Pro', windows: [{ kind: 'monthly', usedPercent: 30 }], wallet: { balance: '840', hasCredits: true, unlimited: false } })
-    expect(seen).toHaveLength(1)
+    expect(seen.map((each) => each.url).sort()).toEqual(['/billing/meter/get-user-resource-free-packages', '/billing/meter/get-user-resource-paid-packages', '/billing/meter/get-user-resource-summary'])
     // A key account with no token has no reading to make: signed in, nothing to show, and no request.
     seen.length = 0
     expect(await source('/homes/b')).toEqual({ signedIn: true, windows: [], plan: null })

@@ -31,6 +31,14 @@ const PLAN = new Set([pkg('002', 'AkiJS3ZHF5'), pkg('005', 'maRGyrHhw1'), pkg('0
 const PAID_EXTRA = [pkg('009', '0XmEQc2xOf'), pkg('038', 'OhvqZtiPKr'), pkg('036', 'lupO5WgNdG')]
 const FREE_EXTRA = [pkg('028', 'NtpWi0jzXs'), pkg('037', 'WxOD3MpI2o'), pkg('007', 'nzdH5h4Nl0'), pkg('029', '6wCGEWquYy'), pkg('030', 'BjSt89qTvr')]
 const FREE_EXTRA_INTERNATIONAL = [...FREE_EXTRA, FREE_MONTH, pkg('006', 'DbXS0lrypC')]
+// The summary's credit group (Kind) each extra code is counted in, as the app's panel groups them: the plan's bonus, packs bought,
+// and rewards (on the international site the free month and gifts too).
+const BONUS = [pkg('028', 'NtpWi0jzXs'), pkg('037', 'WxOD3MpI2o')]
+const REWARDS = [pkg('007', 'nzdH5h4Nl0'), pkg('029', '6wCGEWquYy'), pkg('030', 'BjSt89qTvr')]
+const KIND_CODES: Record<CreditSite, Record<string, readonly string[]>> = {
+  china: { plan_bonus: BONUS, addon: PAID_EXTRA, benefit: REWARDS },
+  international: { plan_bonus: BONUS, addon: PAID_EXTRA, benefit: [...REWARDS, FREE_MONTH, pkg('006', 'DbXS0lrypC')] }
+}
 // The service's own time, which its day and its "YYYY-MM-DD HH:MM:SS" times are in.
 const SHANGHAI_MS = 8 * 3_600_000
 
@@ -60,7 +68,7 @@ export type CreditsSummary = {
   // Packages with a remainder and no total (a prepaid balance): how many, and what they hold.
   bags: number
   prepaid: number
-  // Of total, the credits that are not the plan's own; and the codes of the packages the summary lists.
+  // Of total, the credits that are not the plan's own; and the codes of the credits it counts (see below).
   extra: number
   codes: string[]
 }
@@ -109,14 +117,21 @@ export function parseSummary(data: unknown, site: CreditSite = 'china'): Credits
   }
   if (!named) return null
   const plan = typeof summary.SubscriptionPackageName === 'string' ? summary.SubscriptionPackageName.trim() : ''
-  const codes = packages.map((each) => each.PackageCode).filter((code): code is string => typeof code === 'string')
-  return { plan: plan || null, total, used, left, bags, prepaid, extra, codes }
+  // What the summary counts, by code, since nothing else ties it to the lists (it has no ResourceId; a line per code, summing its
+  // packages): a package line with a capacity, and every code of an extra kind its groups give a total, though no line names them.
+  const codes = new Set<string>()
+  for (const each of packages) if (typeof each.PackageCode === 'string' && (capacity(each.CycleTotalCapacity) !== null || capacity(each.CycleRemainCapacity) !== null)) codes.add(each.PackageCode)
+  for (const group of groups) if (count(group.CycleTotalCapacity) > 0) for (const code of KIND_CODES[site][String(group.Kind)] ?? []) codes.add(code)
+  return { plan: plan || null, total, used, left, bags, prepaid, extra, codes: [...codes] }
 }
 
+const extraCodes = (site: CreditSite): string[] => [...PAID_EXTRA, ...(site === 'international' ? FREE_EXTRA_INTERNATIONAL : FREE_EXTRA)]
+
 // The extra credits the packages' lists hold beyond the summary, counted as WorkBuddy's usage panel counts them: a package of an extra
-// kind the summary does not list, not past its end, a daily one (CapacityType 4) by its day's slice, and none with more left than its size.
+// kind the summary does not count, not past its end, one handed out by slices (CapacityType 4) by its day's slice, and none with more
+// left than its size. One by slices with no slice counts nothing: its whole cycle is not the day's to spend.
 export function extraCredits(packages: readonly Record<string, unknown>[], site: CreditSite, summed: ReadonlySet<string>, now: number): { total: number; left: number } {
-  const kinds = new Set([...PAID_EXTRA, ...(site === 'international' ? FREE_EXTRA_INTERNATIONAL : FREE_EXTRA)])
+  const kinds = new Set(extraCodes(site))
   const seen = new Set<string>()
   let total = 0
   let left = 0
@@ -129,7 +144,9 @@ export function extraCredits(packages: readonly Record<string, unknown>[], site:
     if (id) seen.add(id)
     const end = endOf(each)
     if (end > 0 && end <= now) continue
-    const slice = Number(each.CapacityType) === 4 ? rows(each.SlicePeriodUsageDetails)[0] : undefined
+    const sliced = Number(each.CapacityType) === 4
+    const slice = sliced ? rows(each.SlicePeriodUsageDetails)[0] : undefined
+    if (sliced && !slice) continue
     const size = count(slice ? slice.SlicePeriodCapacitySizePrecise : each.CycleCapacitySizePrecise)
     total += size
     left += Math.min(size, count(slice ? slice.SlicePeriodCapacityRemainPrecise : each.CycleCapacityRemainPrecise))
@@ -175,6 +192,8 @@ async function listed(auth: CreditsAuth, path: string, codes: readonly string[],
     const answer = await post(auth, path, { PageNumber: page, PageSize: 200, Status: [0, 3], PackageCodes: codes, ...more })
     if (answer.code !== undefined && answer.code !== 0) throw new UsageFetchError('request-failed', `WorkBuddy 回了错误码 ${answer.code}`)
     const data = record(answer.data)
+    // An empty list says so ({"Accounts":[],"TotalCount":0}); one without Accounts is not read.
+    if (!Array.isArray(data.Accounts)) throw new UsageFetchError('request-failed', 'WorkBuddy 的积分包列表里没有 Accounts')
     const got = rows(data.Accounts)
     out.push(...got)
     if (got.length < 200 || out.length >= count(data.TotalCount)) break
@@ -205,10 +224,10 @@ export async function creditsReading(auth: CreditsAuth, now = Date.now()): Promi
   if (!summary) throw new UsageFetchError('request-failed', `WorkBuddy 的余额回答里没有认得出的积分包，无法读出余额。它回答的内容有：${shapeOf(answer.data)}`)
   const { plan, bags, prepaid } = summary
   let { total, left } = summary
-  // A summary of the plan's credits alone leaves out the extra ones (its bonus, packs bought, rewards) that only the packages' lists
-  // hold: WorkBuddy's own usage panel counts them, and the service goes on serving the account on them once the plan's are spent.
-  // Lists that cannot be read leave the summary's numbers.
-  if (total > 0 && summary.extra === 0) {
+  // A summary can leave out extra credits (its bonus, packs bought, rewards) that only the packages' lists hold: WorkBuddy's own usage
+  // panel counts them, and the service goes on serving the account on them once the plan's are spent. The lists are asked unless the
+  // summary counts every extra kind already; lists that cannot be read leave the summary's numbers.
+  if (total > 0 && !extraCodes(site).every((code) => summary.codes.includes(code))) {
     const more = await listedExtra(auth, site, new Set(summary.codes), now)
     if (more) {
       total += more.total

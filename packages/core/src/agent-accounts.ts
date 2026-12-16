@@ -708,7 +708,7 @@ export class AgentAccountStore {
     const permission = this.checkinAgents.get(agent)
     const auth = await this.checkinAuth(agent, id)
     if (this.checkinAgents.get(agent) !== permission) return null
-    if (!auth || auth === 'unsupported' || auth.userId !== this.find(agent, id)?.checkinUser) return null
+    if (!auth || typeof auth === 'string' || auth.userId !== this.find(agent, id)?.checkinUser) return null
     return this.ownClaims(agent, id) ? auth : null
   }
 
@@ -722,8 +722,9 @@ export class AgentAccountStore {
   }
 
   // What reads and claims the check-in of an account that claims it with its own sign-in: read from that sign-in each time,
-  // never kept. Null where it is not signed in or claims with a token; 'unsupported' where its site has no check-in.
-  async checkinAuth(agent: AgentKind, id: string): Promise<CreditsAuth | 'unsupported' | null> {
+  // never kept. Null where it is not signed in or claims with a token; 'unsupported' where its site has no check-in,
+  // 'unsupported-sign-in' where its kind of sign-in has none to read.
+  async checkinAuth(agent: AgentKind, id: string): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null> {
     const read = adapterOf(agent).accounts?.checkinAuth
     if (!agentDescriptor(agent).accountCheckin || !read || !this.find(agent, id) || !this.checkinEnabled(agent)) return null
     if (!this.ownCheckinSite(agent, id)) return 'unsupported'
@@ -783,6 +784,7 @@ export class AgentAccountStore {
         // The user's own account has no saved site: its sign-in says whether its site has one.
         const auth = this.ownCheckinSite(agent, id) ? await this.checkinAuth(agent, id) : 'unsupported'
         if (auth === 'unsupported') throw new Rejection('account-checkin-unsupported', '这个账号所在的站点没有每日签到')
+        if (auth === 'unsupported-sign-in') throw new Rejection('account-checkin-unsupported', agentDescriptor(agent).accountCheckin?.signInUnsupported ?? '这个账号的登录方式暂不支持每日签到')
         if (!auth?.userId) throw new Rejection('account-checkin-user-unknown', '读不到这个账号登录的是哪个用户，请先登录再打开')
         // Kept with the user signed in now: the choice is theirs, not the account slot's.
         await this.write(this.upsert({ ...saved, checkin: true, checkinUser: auth.userId }))
@@ -938,6 +940,7 @@ export class AgentAccountStore {
     const auth = await this.checkinAuth(agent, id)
     this.requireCheckinEnabled(agent, permission)
     if (auth === 'unsupported') return checkinState('unsupported', null, timezone, now)
+    if (auth === 'unsupported-sign-in') return { ...checkinState('unsupported', null, timezone, now), unsupported: 'sign-in' }
     if (!auth) return checkinState('missing', null, timezone, now)
     const day = dayIn(checkin.timezone, now)
     const slot = key(agent, id)
@@ -967,6 +970,7 @@ export class AgentAccountStore {
     const permission = this.checkinAgents.get(agent)
     const auth = await this.checkinAuth(agent, id)
     this.requireCheckinEnabled(agent, permission)
+    if (auth === 'unsupported-sign-in') return { outcome: 'failed', credit: null, status: { ...checkinState('unsupported', null, timezone, now), unsupported: 'sign-in' } }
     if (!auth || auth === 'unsupported') return { outcome: 'failed', credit: null, status: checkinState(auth ? 'unsupported' : 'missing', null, timezone, now) }
     const day = dayIn(checkin.timezone, now)
     try {

@@ -37,7 +37,7 @@ export function checkinStatusText(status: AccountCheckin | null | undefined, now
     case 'available': return status.blocked ? `${t('AgentAccounts.checkinAvailable')} · ${blockedText(status.blocked, agent)}` : t('AgentAccounts.checkinAvailable')
     case 'not-eligible': return t('AgentAccounts.checkinNotEligible')
     case 'ended': return t('AgentAccounts.checkinEnded')
-    case 'unsupported': return t('AgentAccounts.checkinUnsupported')
+    case 'unsupported': return (status.unsupported === 'sign-in' && agent && agentDescriptor(agent, getLocale()).accountCheckin?.signInUnsupported) || t('AgentAccounts.checkinUnsupported')
     case 'missing': return t(withSignIn(agent) ? 'AgentAccounts.checkinSignInMissing' : 'AgentAccounts.checkinMissing')
     case 'error': return withErrorCodes(t(status.error !== 'auth-expired' ? 'AgentAccounts.checkinFailed' : withSignIn(agent) ? 'AgentAccounts.checkinSignInExpired' : 'AgentAccounts.checkinAuthExpired'), status)
   }

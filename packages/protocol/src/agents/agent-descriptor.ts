@@ -122,8 +122,9 @@ export type AgentDescriptor = {
   accountBrowserSignIn?: { editions: readonly string[] }
   // Claims the day's check-in with each account's own sign-in (TRAE's: there is no token to give), where that sign-in is at one
   // of these sites (accountSites ids). enable: the switch, off by default, before which none of it is read; hint: what the switch
-  // that claims it every day says of it; deviceMissing: what this computer needs before it can claim one (AccountCheckin.blocked).
-  accountCheckin?: { sites: readonly string[]; enable: { label: string; hint: string }; hint: string; deviceMissing: string }
+  // that claims it every day says of it; deviceMissing: what this computer needs before it can claim one (AccountCheckin.blocked);
+  // signInUnsupported: what an account is told whose kind of sign-in has no check-in to read (AccountCheckin.unsupported).
+  accountCheckin?: { sites: readonly string[]; enable: { label: string; hint: string }; hint: string; deviceMissing: string; signInUnsupported?: string }
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.

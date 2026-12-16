@@ -1711,6 +1711,13 @@ describe('AgentAccountStore', () => {
     signIn(traeOwn, { access_token: 'jwt-own-sg', region: 'SG' })
     expect(await accounts.checkinStatus('trae', 'default')).toMatchObject({ state: 'unsupported' })
     await expect(accounts.setCheckin('trae', 'default', true)).rejects.toMatchObject({ reason: 'account-checkin-unsupported' })
+    // An encrypted sign-in has no token to read: it says so, not that its site has none.
+    signIn(traeOwn, { access_token: 'jwt-own-4', region: 'CN', user_name: 'me', user_id: 'user-a' })
+    mkdirSync(path.join(traeOwn, 'cli', 'secrets'), { recursive: true })
+    writeFileSync(path.join(traeOwn, 'cli', 'secrets', 'traecli_auth.age'), 'fixture')
+    expect(await accounts.checkinStatus('trae', 'default')).toMatchObject({ state: 'unsupported', unsupported: 'sign-in' })
+    await expect(accounts.setCheckin('trae', 'default', true)).rejects.toThrow('加密登录的账号暂不支持每日签到')
+    rmSync(path.join(traeOwn, 'cli', 'secrets'), { recursive: true })
     // Kept across a restart, off by the user's say.
     expect((await accounts.setCheckin('trae', 'default', false)).checkin).toBe(false)
     const again = store()

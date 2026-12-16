@@ -108,8 +108,8 @@ export type AccountSupport = {
   }
   // For an agent whose descriptor has accountCheckin: what reads and claims the check-in of the account signed in in `home` (the
   // user's own where undefined), from that sign-in, read and never written. Null where it is not signed in, 'unsupported' where
-  // the site or sign-in format does not support check-in.
-  checkinAuth?(home: string | undefined): Promise<CreditsAuth | 'unsupported' | null>
+  // its sign-in is at a site with no check-in, 'unsupported-sign-in' where its kind of sign-in has none to read.
+  checkinAuth?(home: string | undefined): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null>
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
   prepare(home: string, account?: { edition: string | null; sessions: () => readonly string[] }): Promise<void>

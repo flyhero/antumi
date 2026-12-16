@@ -115,9 +115,9 @@ const Auth = z.looseObject({
 })
 
 // What reads and claims the check-in of the account signed in in `home` (the user's own where undefined): null where it is not
-// signed in, 'unsupported' for encrypted sign-ins and sites outside China.
-export async function traeCheckinAuth(home: string | undefined, device: () => Promise<string | null> = traeIdeDeviceId): Promise<CreditsAuth | 'unsupported' | null> {
-  if ((await traeStorageArgs(home)).length) return 'unsupported'
+// signed in, 'unsupported' at a site outside China, 'unsupported-sign-in' for an encrypted sign-in.
+export async function traeCheckinAuth(home: string | undefined, device: () => Promise<string | null> = traeIdeDeviceId): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null> {
+  if ((await traeStorageArgs(home)).length) return 'unsupported-sign-in'
   const parsed = Auth.safeParse(parseJson(await readFile(path.join(home ?? traeDefaultHome(), 'cli', 'auth.json'), 'utf8').catch(() => null)))
   const user = parsed.success ? parsed.data.trae : null
   const token = typeof user?.access_token === 'string' ? user.access_token.trim() : ''

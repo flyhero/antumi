@@ -76,7 +76,9 @@ export const AccountCheckin = z.object({
   checkedAt: z.number(),
   // Of an available day this computer cannot claim, for a service that checks the device a claim comes from (TRAE's): it holds
   // no device id the service accepts, or its id already claimed a day today (another account's). Absent when it can.
-  blocked: z.enum(['device-missing', 'device-used']).optional()
+  blocked: z.enum(['device-missing', 'device-used']).optional(),
+  // Of an unsupported one: its sign-in, not its site, has none to read (accountCheckin.signInUnsupported). Absent otherwise.
+  unsupported: z.enum(['sign-in']).optional()
 })
 export type AccountCheckin = z.infer<typeof AccountCheckin>
 

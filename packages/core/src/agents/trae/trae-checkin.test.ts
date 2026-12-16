@@ -166,9 +166,9 @@ describe('what a TRAE account checks in with', () => {
     mkdirSync(secrets, { recursive: true })
     writeFileSync(path.join(secrets, 'traecli_auth.age'), 'fixture')
     const device = vi.fn(async () => null)
-    expect(await traeCheckinAuth(dir, device)).toBe('unsupported')
+    expect(await traeCheckinAuth(dir, device)).toBe('unsupported-sign-in')
     signIn(dir, { region: 'CN', access_token: 'old' })
-    expect(await traeCheckinAuth(dir, device)).toBe('unsupported')
+    expect(await traeCheckinAuth(dir, device)).toBe('unsupported-sign-in')
     expect(device).not.toHaveBeenCalled()
   })
 

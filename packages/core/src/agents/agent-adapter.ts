@@ -122,6 +122,8 @@ export type AccountSupport = {
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
   logout: readonly string[]
+  // Refuse an unsupported login before creating an account folder or opening a browser.
+  loginFlags?(): Promise<string[]>
   // Where the agent has several sites to sign in at (its descriptor's accountSites): the variables
   // that sign in at that one, beside env(home), and those to clear first so one site never inherits
   // another's. For sign-in only.

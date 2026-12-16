@@ -491,6 +491,7 @@ export class AgentAccountStore {
     if (!given && !browser && keys?.only) throw new Rejection('account-key-required', `${agentDescriptor(agent).label} 的其他账号要用 API Key 添加`)
     const edition = given ? keyEdition(agent, given.edition) : browser ? keyEdition(agent, browserEdition!) : null
     if (browser && !signsInInBrowser(agent, edition)) throw new Rejection('account-browser-unsupported', `${agentDescriptor(agent).label} 的这个版本不能在浏览器里登录，请用 API Key 添加`)
+    const flags = !given && !browser && accounts.loginFlags ? await agentCliAccess.use(agent, accounts.loginFlags) : []
     return this.serially(async () => {
       const id = this.deps.newId?.() ?? randomBytes(4).toString('hex')
       const home = this.home(agent, id)!
@@ -507,7 +508,7 @@ export class AgentAccountStore {
         this.deps.accountChanged(agent, id, false)
         return { account: this.require(agent, id) }
       }
-      const terminal = await this.signIn(agent, id, true)
+      const terminal = await this.signIn(agent, id, true, flags)
       return { account: this.require(agent, id), terminal }
     })
   }
@@ -997,13 +998,15 @@ export class AgentAccountStore {
   }
 
   async login(agent: AgentKind, id: string): Promise<Terminal> {
+    const loginFlags = adapterOf(agent).accounts?.loginFlags
+    const flags = loginFlags ? await agentCliAccess.use(agent, loginFlags) : []
     const home = this.home(agent, id)
     if (home) {
       const accounts = support(agent)
       this.require(agent, id)
       await accounts.prepare(home, this.prepared(agent, id))
     }
-    return this.signIn(agent, id)
+    return this.signIn(agent, id, false, flags)
   }
 
   // Drops an account that was added and never signed in, or signed in as an account another already is
@@ -1197,7 +1200,7 @@ export class AgentAccountStore {
   // added: this is the sign-in an account was just added for. If it ends without the account signed in (the
   // user closed the terminal or the browser page, or it failed), the account is dropped again rather than left
   // as a name nobody signed in to. Signing in again to an account that exists keeps it whatever happens.
-  private async signIn(agent: AgentKind, id: string, added = false): Promise<Terminal> {
+  private async signIn(agent: AgentKind, id: string, added: boolean, flags: string[]): Promise<Terminal> {
     const nativeLogin = id === DEFAULT_ACCOUNT ? adapterOf(agent).nativeAccountLogin : undefined
     const accounts = nativeLogin ? null : support(agent)
     const name = accounts ? this.require(agent, id) : null
@@ -1215,6 +1218,7 @@ export class AgentAccountStore {
       const { terminal, loginBackend } = await agentCliAccess.use(agent, async () => {
         const command: AccountAuthCommand = nativeLogin ? await nativeLogin() :
           await accounts?.authCommand?.('login', home) ?? { command: agentDescriptor(agent).cli, args: [...(accounts?.login ?? [])] }
+        if (flags.length) command.args = [...flags, ...command.args]
         const loginBackend = command.backend
         await refreshActiveAgentProxy()
         // The site saved for it, not the one shown: one with none (the user's own) signs in as its CLI would without Antumi.

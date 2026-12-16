@@ -72,8 +72,7 @@ describe('TRAE accounts', () => {
     writeFileSync(path.join(local, 'traecli_auth.age'), 'fixture')
     mkdirSync(path.dirname(scoped), { recursive: true })
     symlinkSync(local, scoped, 'junction')
-    await expect(traeAccounts.authCommand?.('logout', home)).rejects.toThrow(/凭据/)
-    await traeAccounts.prepare(home)
+    expect(await traeAccounts.authCommand?.('logout', home)).toEqual({ command: 'traecli', args: ['logout'] })
     expect(existsSync(scoped)).toBe(false)
     expect(existsSync(path.join(local, 'traecli_auth.age'))).toBe(true)
     mkdirSync(scoped)
@@ -106,30 +105,8 @@ describe('TRAE accounts', () => {
       read.mockRejectedValueOnce(new Error('unreadable'))
       expect((await traeAccounts.checkIdentity?.(home))?.signedIn).toBeNull()
       read.mockResolvedValueOnce(null)
-      expect((await traeAccounts.checkIdentity?.(home))?.signedIn).toBeNull()
+      expect((await traeAccounts.checkIdentity?.(home))?.signedIn).toBe(false)
     } finally { read.mockRestore() }
-  })
-
-  it.skipIf(process.platform !== 'win32' || process.arch !== 'x64')('selects the retained encrypted login only for the affected installer release', async () => {
-    const bin = path.join(root, 'Programs', 'TraeCLI', 'bin')
-    const runtime = path.join(root, 'TraeCLI')
-    const release = path.join(runtime, 'releases', '0.219.0-x86_64-pc-windows-msvc', 'traex.exe')
-    mkdirSync(bin, { recursive: true })
-    mkdirSync(path.dirname(release), { recursive: true })
-    writeFileSync(path.join(bin, 'traecli.cmd'), '')
-    writeFileSync(path.join(bin, 'trae-installation.json'), JSON.stringify({ channel: 'public' }))
-    writeFileSync(path.join(runtime, 'current_version'), '0.221.0')
-    vi.stubEnv('PATH', bin)
-    vi.stubEnv('LOCALAPPDATA', root)
-    try {
-      await expect(traeAccounts.authCommand?.('login', home)).rejects.toThrow(/0\.221\.0/)
-      writeFileSync(release, '')
-      expect(await traeAccounts.authCommand?.('login', home)).toMatchObject({
-        command: release, args: ['--enable', 'secret_auth_storage', ...traeAccounts.login]
-      })
-      writeFileSync(path.join(runtime, 'current_version'), '0.222.0')
-      expect(await traeAccounts.authCommand?.('login', home)).toMatchObject({ command: 'traecli' })
-    } finally { vi.unstubAllEnvs() }
   })
 
   it('reads the display name and stable identity from the verified sign-in', async () => {

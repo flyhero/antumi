@@ -948,6 +948,23 @@ describe('AgentAccountStore', () => {
     await settled(accounts)
   })
 
+  it.skipIf(process.platform !== 'win32' || process.arch !== 'x64')('checks the installed TRAE build before either login and leaves no failed account', async () => {
+    const accounts = store()
+    await accounts.load()
+    const version = (value: string) => writeTestNodeCommand(bin, 'traecli', `console.log('traecli ${value}\\ninstallation: public')`)
+    version('0.221.0')
+    await expect(accounts.add('trae', 'other')).rejects.toThrow('traecli update --version 0.219.0')
+    await expect(accounts.login('trae', 'default')).rejects.toThrow('0.221.0')
+    expect(signIns).toHaveLength(0)
+    expect(accounts.list().accounts.filter((a) => a.agent === 'trae')).toHaveLength(1)
+    version('0.219.0')
+    await accounts.add('trae', 'other')
+    expect(signIns[0]?.args).toContain('secret_auth_storage')
+    version('0.222.0')
+    await accounts.login('trae', 'default')
+    expect(signIns[1]?.args).toEqual(['--enable', 'personal_user_login', 'login', '--personal'])
+  })
+
   it('signs a TRAE account in at the site it was added for, keeps that for a later sign-in, and refuses a site it does not have', async () => {
     const traeOwn = path.join(root, 'own-trae')
     mkdirSync(path.join(traeOwn, 'cli'), { recursive: true })

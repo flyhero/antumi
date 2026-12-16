@@ -11,7 +11,7 @@ import { checkCliVersion } from '../cli-version-check'
 import type { AgentDetection, AgentLaunch, QuickCommand } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { traeDialect } from './trae-dialect'
-import { traeAccountCommand } from './trae-account-command'
+import { traeStorageArgs } from './trae-account'
 
 const execute = promisify(execFile)
 
@@ -22,11 +22,24 @@ export function traeCompatible(version: string | null): boolean {
   return major > 0 || minor >= 217
 }
 
-async function traeVersion(command: string): Promise<string | null> {
+async function versionOutput(command: string): Promise<string> {
   await refreshActiveAgentProxy()
   const launch = launchFile(command, ['--version'], buildActiveAgentChildEnv('trae'))
   const result = await execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }).catch(() => null)
-  return parseVersion(result?.stdout ?? '')
+  return result?.stdout ?? ''
+}
+
+export async function checkTraeLogin(): Promise<string[]> {
+  if (process.platform !== 'win32' || process.arch !== 'x64') return []
+  const command = await findOnPath('traecli', process.env.PATH ?? '', process.platform)
+  if (!command) return []
+  const output = await versionOutput(command)
+  if (!/^installation: public\s*$/m.test(output)) return []
+  const version = parseVersion(output)
+  if (version === '0.221.0') {
+    throw new Rejection('trae-login-unavailable', 'Windows 版 TRAE CLI 0.221.0 无法加密保存个人账号登录。可在 PowerShell 运行 traecli update --version 0.219.0 安装兼容版本，再重试登录。')
+  }
+  return version === '0.219.0' ? ['--enable', 'secret_auth_storage'] : []
 }
 
 // `traecli login status` says so and exits 0 once signed in, and exits non-zero while not.
@@ -42,7 +55,7 @@ async function traeSignedIn(command: string): Promise<boolean | null> {
 export async function detectTrae(pathEnv: string, platform: NodeJS.Platform): Promise<AgentDetection> {
   const path = await findOnPath('traecli', pathEnv, platform)
   if (!path) return { status: 'missing', version: null, path: null, signedIn: null }
-  const version = await traeVersion(path)
+  const version = parseVersion(await versionOutput(path))
   const compatible = traeCompatible(version)
   return {
     status: compatible ? 'ok' : 'unknown', version, path, signedIn: compatible ? await traeSignedIn(path) : null,
@@ -50,11 +63,10 @@ export async function detectTrae(pathEnv: string, platform: NodeJS.Platform): Pr
   }
 }
 
-export async function requireTrae(home?: string): Promise<string> {
-  const selected = await traeAccountCommand(home)
-  const command = selected === 'traecli' ? await findOnPath(selected, process.env.PATH ?? '', process.platform) : selected
+export async function requireTrae(): Promise<string> {
+  const command = await findOnPath('traecli', process.env.PATH ?? '', process.platform)
   if (!command) throw new Rejection('trae-cli-missing', '未找到 TRAE CLI，请安装后重新检测')
-  const version = await traeVersion(command)
+  const version = parseVersion(await versionOutput(command))
   checkCliVersion(command, version, traeCompatible(version), new Rejection('trae-upgrade-required', '请升级到 TRAE CLI 2.0（0.217.0 以上）'))
   return command
 }
@@ -103,7 +115,8 @@ export function traeQuickCommand(prompt: string, model: string | null, outputFil
 
 // Session creation lists its models without sending anything to the model.
 export async function traeCatalog(cwd: string, account?: { env?: Record<string, string> }): Promise<ChatCatalog | null> {
-  return probeChatCatalog(new AcpDriver(traeDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command: await requireTrae(account?.env?.TRAE_HOME), args: [...traeTrustArgs(cwd), ...TRAE_ACP_ARGS], env: account?.env }, cwd, undefined, 'trae')
+  const storage = await traeStorageArgs(account?.env?.TRAE_HOME)
+  return probeChatCatalog(new AcpDriver(traeDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command: await requireTrae(), args: [...storage, ...traeTrustArgs(cwd), ...TRAE_ACP_ARGS], env: account?.env }, cwd, undefined, 'trae')
 }
 
 // Its official installer: into ~/.local/bin on macOS and Linux, asking before it adds that to the

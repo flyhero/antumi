@@ -6,8 +6,7 @@ import type { UsageSubscription, UsageWallet, UsageWindow } from '@antumi/protoc
 import { planLaunch } from '@antumi/protocol/node'
 import { buildActiveAgentChildEnv, refreshActiveAgentProxy } from '../../agent-proxy'
 import { UsageFetchError, type UsageAccountContext, type UsageReading } from '../../usage-source'
-import { hasTraeCredentials, traeSiteEnv } from './trae-account'
-import { traeAccountCommand } from './trae-account-command'
+import { legacyIdentity, traeSiteEnv, traeStorageArgs } from './trae-account'
 
 // TRAE CLI's app server speaks JSONL over stdio (no jsonrpc field), as its own schema describes:
 // `app-server generate-json-schema --experimental` prints it. `account/rateLimits/read` answers the
@@ -310,6 +309,7 @@ async function readFromAppServer(io: AppServerIo, method: 'account/read' | 'acco
   const read = (async (): Promise<unknown> => {
     io.send(JSON.stringify({ id: INIT_ID, method: 'initialize', params: { clientInfo: { name: 'antumi', version: '0.1.0' }, capabilities: { experimentalApi: true } } }))
     let initialized = false
+    let unreadableStore = false
     let buffer = ''
     const decoder = new StringDecoder('utf8')
     // null: not Antumi's answer; an object carrying the result otherwise.
@@ -326,6 +326,11 @@ async function readFromAppServer(io: AppServerIo, method: 'account/read' | 'acco
           if (AUTH_REQUIRED.test(failure.message)) throw new TraeSignedOut()
           throw new Error(`initialize failed${failure.code !== null ? ` (${failure.code})` : ''}`)
         }
+        // This build reports account:null even with a valid encrypted sign-in.
+        if (method === 'account/read') {
+          const server = z.object({ userAgent: z.string() }).safeParse(frame.result)
+          unreadableStore = server.data?.userAgent.startsWith('antumi/0.221.0 (Windows ') === true && process.arch === 'x64'
+        }
         initialized = true
         io.send(JSON.stringify({ method: 'initialized' }))
         io.send(JSON.stringify({ id: READ_ID, method, params: method === 'account/read' ? { refreshToken: false } : null }))
@@ -338,6 +343,7 @@ async function readFromAppServer(io: AppServerIo, method: 'account/read' | 'acco
         if (AUTH_REQUIRED.test(failure.message)) throw new TraeSignedOut()
         throw new Error(`${method} failed${failure.code !== null ? ` (${failure.code})` : ''}`)
       }
+      if (unreadableStore && TraeAccountResult.safeParse(frame.result).data?.account === null) throw new TraeUnsupported()
       return { value: frame.result }
     }
     try {
@@ -401,12 +407,12 @@ const TraeAccountResult = z.object({
   account: z.object({ type: z.literal('trae'), userId: z.string().min(1), email: z.string().nullish() }).nullable()
 })
 
-export async function readTraeAccount(home?: string) {
+export async function readTraeAccount(home?: string, deps: TraeUsageDeps = {}) {
   await refreshActiveAgentProxy()
-  const launch = planLaunch(await traeAccountCommand(home), ['app-server', '--stdio'], os.tmpdir(), queryEnv(home, null))
-  const io = spawnAppServer(launch.file, launch.args, { env: launch.env, cwd: os.tmpdir(), windowsHide: true })
+  const launch = planLaunch(deps.command ?? 'traecli', ['--enable', 'secret_auth_storage', 'app-server', '--stdio'], os.tmpdir(), queryEnv(home, null))
+  const io = (deps.spawn ?? spawnAppServer)(launch.file, launch.args, { env: launch.env, cwd: os.tmpdir(), windowsHide: true })
   try {
-    return TraeAccountResult.parse(await readFromAppServer(io, 'account/read')).account
+    return TraeAccountResult.parse(await readFromAppServer(io, 'account/read', deps.timeoutMs)).account
   } finally {
     await io.close()
   }
@@ -415,11 +421,12 @@ export async function readTraeAccount(home?: string) {
 export async function readTraeUsage(home?: string, account?: UsageAccountContext, deps: TraeUsageDeps = {}): Promise<UsageReading> {
   // A signed-out account needs no process. The store's answer can lag a sign-in it has not checked
   // yet, so its own folder's sign-in file gets the last word.
-  if (account?.signedIn === false && !(await hasTraeCredentials(home))) return { signedIn: false }
+  const storage = await traeStorageArgs(home)
+  if (account?.signedIn === false && !storage.length && !(await legacyIdentity(home)).signedIn) return { signedIn: false }
   await refreshActiveAgentProxy()
   let launch: ReturnType<typeof planLaunch>
   try {
-    launch = planLaunch(deps.command ?? await traeAccountCommand(home), deps.args ?? ['app-server', '--stdio'], os.tmpdir(), queryEnv(home, account?.site ?? null))
+    launch = planLaunch(deps.command ?? 'traecli', deps.args ?? [...storage, 'app-server', '--stdio'], os.tmpdir(), queryEnv(home, account?.site ?? null))
   } catch {
     throw new UsageFetchError('request-failed', '未找到 TRAE CLI，无法读取额度')
   }

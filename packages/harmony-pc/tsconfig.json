@@ -4,5 +4,5 @@
     "types": ["node"],
     "lib": ["ES2023"]
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "../desktop/src/main/raw.d.ts"]
 }

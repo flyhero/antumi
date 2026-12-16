@@ -2890,6 +2890,14 @@ export class ConversationService {
       await this.chooseForNextStart(conversation, option, value)
       return
     }
+    // A stage takes only the provider's models of its start: one saved since runs from the next
+    // start, which goes on with the conversation.
+    if (option === 'model' && await this.outgrowsStage(conversation, value)) {
+      if (this.launching.has(id) || !this.agentIdle(id) || this.awaitingMessage(id)) throw new Rejection('chat-busy', '请等这一轮和后台任务结束后再换到这个模型')
+      await this.stop(id)
+      await this.chooseForNextStart(this.get(id), option, value)
+      return
+    }
     if (option === 'permissionMode') {
       const stage = this.store.activeStage(id)
       const adapter = adapterOf(agent)
@@ -2997,6 +3005,17 @@ export class ConversationService {
     this.changed(this.get(id))
   }
 
+  // Whether the model is the provider's as saved now but not among those the running stage started with.
+  private async outgrowsStage(conversation: Conversation, model: string): Promise<boolean> {
+    const stage = this.store.activeStage(conversation.id)
+    const providerId = this.catalogProvider(conversation, conversation.agent)
+    if (!stage?.route || stage.agent !== conversation.agent || providerId === undefined || stage.route.providerId !== providerId || conversation.providerChangePending) return false
+    const state = this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
+    if (state?.kind !== 'state' || state.models.some((each) => each.id === model)) return false
+    const catalog = await this.chatCatalog(conversation.agent, providerId)
+    return Boolean(catalog?.models.some((each) => each.id === model))
+  }
+
   private async chooseForNextStart(conversation: Conversation, option: ChatOption, value: string): Promise<void> {
     const { id, agent } = conversation
     const stage = this.store.stages(id).at(-1)
@@ -3008,7 +3027,8 @@ export class ConversationService {
     const adapter = adapterOf(agent)
     // Imported transcripts have messages but no model catalog until their first resume. A stage
     // that reports levels only for the model it ran cannot offer the next start another model.
-    const catalog = state?.models.length && !agentDescriptor(agent).partialStageCatalog
+    // On a provider the next start runs on its models as saved now, not as the stage started.
+    const catalog = state?.models.length && !agentDescriptor(agent).partialStageCatalog && providerId === undefined
       ? null
       : await this.chatCatalog(agent, providerId, false, account)
     const models = catalog?.models.length ? catalog.models : state?.models ?? []

@@ -153,6 +153,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const nativeDshPresets = useCore((s) => s.rpc?.features.includes('dsh-native-permission-presets') ?? false)
   const nativeModes = useCore((s) => s.rpc?.features.includes('codebuddy-native-permission-modes') ?? false)
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
+  const providerModelsCurrent = useCore((s) => s.rpc?.features.includes('provider-models-current') ?? false)
   const [switchingProvider, setSwitchingProvider] = useState(false)
   const providers = useCore((s) => s.modelProviders)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
@@ -160,10 +161,16 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const activeBackend = useAgentBackend(agent, Boolean(activeProvider))
   // A stage that lists levels only for the model it ran leaves a stopped chat's other models to the catalog, as core checks them.
   const fromCatalog = !running && (!state?.models.length || Boolean(agentDescriptor(agent).partialStageCatalog) || Boolean(conversation.providerChangePending))
-  const { catalog, refreshing: refreshingCatalog, refreshFailed: refreshCatalogFailed, refresh: refreshCatalog } = useAgentCatalogState(agent, fromCatalog, activeProvider, conversation.modelProvider, next?.account ?? undefined)
+  // A stage's list is its provider's models when it started; on a provider the next turn takes the
+  // ones saved now, models added or removed since included.
+  const onProviderCatalog = Boolean(activeProvider) && providerModelsCurrent
+  const { catalog, refreshing: refreshingCatalog, refreshFailed: refreshCatalogFailed, refresh: refreshCatalog } = useAgentCatalogState(agent, fromCatalog || onProviderCatalog, activeProvider, conversation.modelProvider, next?.account ?? undefined)
+  const stageModels = state?.models ?? []
   const availableModels = conversation.providerChangePending
     ? catalog?.models ?? []
-    : fromCatalog && catalog?.models.length ? catalog.models : state?.models ?? []
+    : fromCatalog && catalog?.models.length ? catalog.models
+      : onProviderCatalog && catalog?.models.length ? catalog.models.map((each) => stageModels.find((staged) => staged.id === each.id) ?? each)
+        : stageModels
   // An older core takes options only from a running agent.
   if (!running && !next && !repairPermission) return null
   // Work the agent left in the background runs on between turns, which take a new model as well.

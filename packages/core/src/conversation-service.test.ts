@@ -5444,6 +5444,47 @@ describe('ConversationService', () => {
       await expect(service.create('claude', [root], undefined, { modelProvider: providerId, model: 'sonnet' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
     })
 
+    describe('with models saved in settings since its stage started (#544)', () => {
+      const row = (id: string) => ({ id, label: null, contextWindow: null, maxOutput: null, efforts: [] })
+
+      it('picks from the provider\'s models as saved now once stopped, and starts on the one picked', async () => {
+        const saved = await providers.save(gateway())
+        const created = await service.create('claude', [root], undefined, { modelProvider: saved.id })
+        await service.send(created.id, 'Fix the build')
+        await settle()
+        await service.stop(created.id)
+        await providers.save(gateway({ id: saved.id, apiKey: null, models: [row('gw-big'), row('gw-new')], smallModel: 'gw-big' }))
+        await expect(service.setOption(created.id, 'model', 'gw-small')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        await service.setOption(created.id, 'model', 'gw-new')
+        await service.continue(created.id)
+        expect(lastSpawn().args).toEqual(expect.arrayContaining(['--model', 'gw-new']))
+      })
+
+      it('lets go of an idle stage that started before the provider had the model, and resumes the conversation on it', async () => {
+        const saved = await providers.save(gateway())
+        const created = await service.create('claude', [root], undefined, { modelProvider: saved.id })
+        const [first] = service.stages(created.id)
+        await service.send(created.id, 'Fix the build')
+        await settle()
+        await providers.save(gateway({ id: saved.id, apiKey: null, models: [...gateway().models, row('gw-new')] }))
+        await service.setOption(created.id, 'model', 'gw-new')
+        // Let go, not restarted: the next message starts it again.
+        expect(service.get(created.id).sessionId).toBeNull()
+        await service.continue(created.id)
+        expect(lastSpawn().args).toEqual(expect.arrayContaining(['--resume', first!.providerSessionId, '--model', 'gw-new']))
+      })
+
+      it('refuses a busy stage the model needs restarting for, leaving it running', async () => {
+        const saved = await providers.save(gateway())
+        const created = await service.create('claude', [root], undefined, { modelProvider: saved.id })
+        await providers.save(gateway({ id: saved.id, apiKey: null, models: [...gateway().models, row('gw-new')] }))
+        daemon.reply = () => {}
+        await service.send(created.id, 'still working')
+        await expect(service.setOption(created.id, 'model', 'gw-new')).rejects.toMatchObject({ reason: 'chat-busy' })
+        expect(service.get(created.id).sessionId).not.toBeNull()
+      })
+    })
+
     it('forks onto the same provider, taking the session over only on its route', async () => {
       const { id: providerId } = await providers.save(gateway())
       const source = await service.create('claude', [], undefined, { modelProvider: providerId })

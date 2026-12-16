@@ -10,6 +10,7 @@ import { codexCommand } from './codex-command'
 import { codexExecutable, detectCodex, findCodexCli } from './codex-cli'
 import { prepareCodexLockdown } from './codex-lockdown'
 import { prepareCodexHistory } from './codex-history'
+import { prepareCodexProviderCatalog } from './codex-model-catalog'
 import { codexProviderModels } from './codex-provider'
 import { codexThreadEnv } from './codex-threads'
 import { codexTranscripts } from './codex-transcripts'
@@ -46,7 +47,11 @@ export const codex: AgentAdapter = {
       const prepared = launch.lockdown
         ? await prepareCodexLockdown(stage, launch, { command: cli?.path })
         : await prepareCodexHistory(stage, launch)
-      return cli && (cli.desktop || launch.lockdown) ? { ...prepared, command: cli.path } : prepared
+      const catalog = launch.provider ? await prepareCodexProviderCatalog(stage, launch.provider, { command: cli?.path ?? 'codex' }) : {}
+      const withCatalog = catalog.args
+        ? { ...prepared, args: [...('args' in prepared ? prepared.args ?? [] : []), ...catalog.args] }
+        : prepared
+      return cli && (cli.desktop || launch.lockdown) ? { ...withCatalog, command: cli.path } : withCatalog
     },
     ready: async () => {}
   },

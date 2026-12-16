@@ -51,7 +51,7 @@ describe('ProjectContextMenu', () => {
   it('offers project color choices alongside rename and updates preferences immediately', () => {
     const onRename = vi.fn()
     const onClose = vi.fn()
-    const render = () => ProjectContextMenu({ path: '/code/antumi/', at: { x: 10, y: 20 }, onRename, onClose })
+    const render = () => ProjectContextMenu({ path: '/code/antumi/', at: { x: 10, y: 20 }, conversations: [], onRename, onClose })
 
     const items = collect(render())
     const rename = items.find((node): node is ReactElement<ComponentProps<typeof MenuItem>> => node.type === MenuItem)

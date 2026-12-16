@@ -415,6 +415,9 @@ export const MESSAGES = {
   "AutoInvestigation.modeHint": {"zh": "Agent 按所选权限模式自行分析，不会停下来问你；只读和规划模式下遇到需要授权的操作仍会等你。它可以做什么，由提示词决定。所有来源同时只主动分析 1 条事项。", "en": "The Agent analyzes on its own in the chosen permission mode without asking you; read-only and planning modes still wait when an action needs approval. The prompt says what it may do. Only one automatic analysis runs actively across all sources."},
   "AutoInvestigation.readsAnalysis": {"zh": "只读分析", "en": "Read-only analysis"},
   "AutoInvestigation.readsAnalysisDescription": {"zh": "只读，不会停下等人，方案写进报告", "en": "Only reads and never waits for anyone; plans go into the report"},
+  "AutoInvestigation.team": {"zh": "{team} · 队长 {leader}", "en": "{team} · Lead {leader}"},
+  "AutoInvestigation.teamHint": {"zh": "队长直接收到事项和提示词，先只读分析。开始执行后，队长在同一会话里按团队分工派活，成员沿用各自的配置和权限。", "en": "The lead receives the issue and prompt for read-only analysis. When execution starts, the lead assigns work in this conversation using the team’s roles, settings and permissions."},
+  "AutoInvestigation.teamUnavailable": {"zh": "团队不可用，请重新选择", "en": "Team unavailable. Choose another coordinator."},
   "AutoInvestigation.profileMode": {"zh": "按智能体的权限", "en": "As the agent is set"},
   "AutoInvestigation.profileModeHint": {"zh": "中枢带这个智能体的工作指令、记忆、模型和服务商，提示词照样发给它。没选权限模式时按智能体设的权限运行：全部放行的什么都不问，设了别的模式的遇到要确认的操作会停下等你，没设的只读分析。它新建的任务可以交给它自己（开发型时）或它能委派的智能体。", "en": "The coordinator brings this agent's instructions, memory, model and provider, and still gets the prompt. With no mode picked it runs as the agent is set: allowed everything asks nothing, another mode stops for you when an action needs approval, and none set only reads. Tasks it opens can go to itself (if it develops) or to agents it may delegate to."},
   "AutoInvestigation.profileReadsHint": {"zh": "这个智能体是只读的，中枢只读分析，带它的工作指令、记忆、模型和服务商，提示词照样发给它。", "en": "This agent only reads, so the coordinator analyzes read-only, with the agent's instructions, memory, model and provider, and still gets the prompt."},
@@ -4598,6 +4601,14 @@ export const MESSAGES = {
     "zh": "项目名称",
     "en": "Project name"
   },
+  "ConversationList.moveToProject": {
+    "zh": "移动",
+    "en": "Move"
+  },
+  "ConversationList.moveToProjectConfirm": {
+    "zh": "把「{value1}」移到「{value2}」？Agent 会在新项目里按对话记录交接后继续，不能再接回原来的会话。",
+    "en": "Move “{value1}” to {value2}? The agent goes on in the new project from a handoff of this chat and cannot pick up its earlier session."
+  },
   "ConversationActions.rename": {
     "zh": "重命名",
     "en": "Rename"
@@ -7332,6 +7343,14 @@ export const MESSAGES = {
   "InstalledAgentsSettings.signedIn": {
     "zh": "已登录",
     "en": "Signed in"
+  },
+  "InstalledAgentsSettings.signInChecking": {
+    "zh": "确认中",
+    "en": "Checking"
+  },
+  "InstalledAgentsSettings.signInCheckFailed": {
+    "zh": "校验失败",
+    "en": "Check failed"
   },
   "InstalledAgentsSettings.notSignedIn": {
     "zh": "未登录",
@@ -12263,6 +12282,62 @@ export const MESSAGES = {
     "zh": "分支和提交都会保留，任务之后继续修改时会重建 worktree。被 .gitignore 忽略的文件（如 node_modules、.env）会一起删除。",
     "en": "Branches and commits are kept. Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory."
   },
+  "WorktreeManager.branchCleanupConfirmation": {
+    "zh": "任务之后继续修改时会重建 worktree。被 .gitignore 忽略的文件（如 node_modules、.env）会一起删除。勾选下面的选项后，确认已合并且不再被用到的任务分支也会删除，其余分支保留。",
+    "en": "Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory. With the option below, task branches confirmed as merged and no longer needed are deleted too; other branches are kept."
+  },
+  "WorktreeManager.deleteMergedLocalBranches": {
+    "zh": "同时尝试删除已合并的本地任务分支",
+    "en": "Also try to delete merged local task branches"
+  },
+  "WorktreeManager.branchResults": {
+    "zh": "分支清理结果",
+    "en": "Branch cleanup results"
+  },
+  "WorktreeManager.branchNoBase": {
+    "zh": "已保留：无法确认目标基线",
+    "en": "Kept: could not confirm the target base"
+  },
+  "WorktreeManager.branchNotMergedInto": {
+    "zh": "已保留：未确认合入 {base}，请先合并",
+    "en": "Kept: merge into {base} not confirmed. Merge it first."
+  },
+  "WorktreeManager.branchNotMerged": {
+    "zh": "已保留：未确认合并，请先合并",
+    "en": "Kept: merge not confirmed. Merge it first."
+  },
+  "WorktreeManager.branchTaskActive": {
+    "zh": "已保留：任务还没结束",
+    "en": "Kept: the task is not finished"
+  },
+  "WorktreeManager.branchKept": {
+    "zh": "已保留",
+    "en": "Kept"
+  },
+  "WorktreeManager.branchTaskDependency": {
+    "zh": "已保留：有未结束的任务依赖此分支",
+    "en": "Kept: an unfinished task depends on it"
+  },
+  "WorktreeManager.branchArchived": {
+    "zh": "已保留：归档会话仍依赖此分支",
+    "en": "Kept: an archived conversation depends on it"
+  },
+  "WorktreeManager.branchCheckedOut": {
+    "zh": "已保留：另一个工作树正在使用",
+    "en": "Kept: checked out in another worktree"
+  },
+  "WorktreeManager.branchChanged": {
+    "zh": "未删除：检查后分支有变化或不可写",
+    "en": "Not deleted: the branch changed or could not be updated"
+  },
+  "WorktreeManager.branchCheckFailed": {
+    "zh": "已保留：无法完成安全检查",
+    "en": "Kept: safety check failed"
+  },
+  "WorktreeManager.branchDeleted": {
+    "zh": "本地分支已删除",
+    "en": "Local branch deleted"
+  },
   "WorktreeManager.clean": {
     "zh": "清理{subject}？\n\n{CLEAN_NOTE}",
     "en": "Clean {subject}?\n\n{CLEAN_NOTE}"
@@ -12324,8 +12399,8 @@ export const MESSAGES = {
     "en": "(Still calculating)"
   },
   "WorktreeManager.cleanupDeletesOnlyWorktreeDirectories": {
-    "zh": "清理只删 worktree 目录。{CLEAN_NOTE}",
-    "en": "Cleanup deletes only worktree directories.{CLEAN_NOTE}"
+    "zh": "默认只删 worktree 目录。{CLEAN_NOTE}",
+    "en": "By default, cleanup deletes only worktree directories. {CLEAN_NOTE}"
   },
   "WorktreeManager.cleanSelected": {
     "zh": "清理所选（{value1} 个）",
@@ -13254,6 +13329,7 @@ export const MESSAGES = {
     "zh": "会话需要先有主项目，才能添加附加项目",
     "en": "The conversation needs a primary project before you can add other projects"
   },
+  "labels.worktreeConversation": {"zh": "工作区副本中运行的会话不能移到其他项目", "en": "A conversation running in a worktree copy cannot be moved to another project"},
   "labels.thisCoreDoesNotSupportChat": {
     "zh": "这个 core 不支持聊天界面",
     "en": "This core does not support chat"
@@ -15645,6 +15721,9 @@ export const MESSAGES = {
   "ArchivedConversationSettings.archivedAt": {"zh": "归档时间", "en": "Archived"},
   "ArchivedConversationSettings.deleteSelected": {"zh": "删除所选（{count}）", "en": "Delete selected ({count})"},
   "ArchivedConversationSettings.deleting": {"zh": "正在删除…", "en": "Deleting…"},
+  "ConversationActions.archiveAllInProject": {"zh": "归档全部会话", "en": "Archive all conversations"},
+  "ConversationActions.deleteAllInProject": {"zh": "删除全部会话", "en": "Delete all conversations"},
+  "ConversationActions.archiveConversations": {"zh": "归档这 {count} 条会话？可以在已归档里恢复。", "en": "Archive these {count} {count, plural, one {conversation} other {conversations}}? They can be restored from Archived."},
   "ConversationActions.deleteConversations": {"zh": "删除这 {count} 条会话及其聊天记录？项目目录或 Antumi 托管目录都会保留，不会改动其中的文件。", "en": "Delete these {count} {count, plural, one {conversation} other {conversations}} and their chat history? Project and Antumi-managed directories and their files will be kept."},
   "ConversationActions.alsoCleanTheirWorktrees": {"zh": "同时清理它们的 {count} 个 worktree", "en": "Also clean their {count} {count, plural, one {worktree} other {worktrees}}"},
   "desktopBridge.putDroppedFailed": {"zh": "没能把文件放到服务器上。", "en": "Could not put the file on the server."},

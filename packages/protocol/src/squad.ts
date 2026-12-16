@@ -116,7 +116,10 @@ export const SquadRun = z.object({
   canGrantBypass: z.boolean().optional(),
   allowBypass: z.boolean(),
   summary: z.string().nullable(),
-  openingPending: z.object({ setup: z.boolean(), worktrees: z.array(z.string()).optional(), handoffPath: z.string().nullable().optional() }).nullable().optional(),
+  openingPending: z.object({
+    setup: z.boolean(), worktrees: z.array(z.string()).optional(), handoffPath: z.string().nullable().optional(),
+    automaticSource: z.boolean().optional()
+  }).nullable().optional(),
   delivery: z.object({
     id: z.string(), workIds: z.array(z.string().uuid()), text: z.string(),
     wakeRetry: z.object({ failures: z.number().int().positive(), retryAt: z.number().nullable() }).optional()

@@ -57,6 +57,13 @@ export class ChatItems {
     return this.deliveries.get(`u:${ref}`)
   }
 
+  // A receipt may have no visible message, and an imported user item no receipt.
+  messageIds(): Set<string> {
+    const ids = new Set(this.deliveries.keys())
+    for (const id of this.items.keys()) if (id.startsWith('u:')) ids.add(id)
+    return ids
+  }
+
   rememberReferences(ref: string, references: ChatReference[]): void {
     this.references.set(`u:${ref}`, references)
   }

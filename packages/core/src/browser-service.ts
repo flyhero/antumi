@@ -35,6 +35,7 @@ export type BrowserEvent =
   | { type: 'downloads'; downloads: BrowserDownload[] }
   | { type: 'status'; status: BrowserStatus }
   | { type: 'tabs'; conversationId: string | null; tabs: BrowserTab[] }
+  | { type: 'showTab'; tabId: string; conversationId: string | null }
 
 // What a connection watching every tab puts in its browsing set.
 export const WATCH_ALL = '*'
@@ -86,6 +87,9 @@ export class BrowserService {
   private readonly drivingTimers = new Map<string, NodeJS.Timeout>()
   private readonly acting = new Set<string>()
   private readonly userBusy = new Set<string>()
+  // Tabs the host added in the latest tabs event. User input arriving in one of them means the
+  // user's click opened it (a link's new tab); the app should show it.
+  private freshTabs = new Set<string>()
   private sites: SiteAllowance | null = null
   private served: ((conversationId: string) => void) | null = null
 
@@ -161,6 +165,8 @@ export class BrowserService {
       const status = await withTimeout(link.request('status', {}), STATUS_TIMEOUT_MS, () => new Rejection('browser-unavailable', '浏览器宿主没有响应'))
       this.setStatus({ ...status, running: true })
       this.setTabs((await link.request('tabs.list', {})).tabs)
+      // What was open when core connected is not a tab the user just opened.
+      this.freshTabs.clear()
     } catch (error) {
       link.close()
       this.hostGone(link)
@@ -184,6 +190,7 @@ export class BrowserService {
     this.userBusy.clear()
     const owners = new Set([...this.tabs.values()].map((tab) => tab.conversationId))
     this.tabs = new Map()
+    this.freshTabs.clear()
     for (const conversationId of owners) this.emitTabs(conversationId)
     this.setStatus(APP_CLOSED)
   }
@@ -203,8 +210,15 @@ export class BrowserService {
       case 'hostCheck':
         void this.hostCheck(link, event)
         return
-      case 'userInput':
-        if (this.tabs.has(event.tabId) && !this.acting.has(event.tabId)) this.markDriving(event.tabId)
+      case 'userInput': {
+        const tab = this.tabs.get(event.tabId)
+        if (tab && !this.acting.has(event.tabId)) {
+          this.markDriving(event.tabId)
+          // A tab the user's own click opened is theirs to look at, so the app shows it.
+          if (this.freshTabs.delete(event.tabId)) this.emit({ type: 'showTab', tabId: event.tabId, conversationId: tab.conversationId })
+        }
+        return
+      }
     }
   }
 
@@ -215,8 +229,11 @@ export class BrowserService {
 
   private setTabs(tabs: readonly HostTab[]): void {
     const touched = new Set([...this.tabs.values()].map((tab) => tab.conversationId))
+    const added = tabs.filter((tab) => !this.tabs.has(tab.id)).map((tab) => tab.id)
     const gone = [...this.tabs.keys()].filter((id) => !tabs.some((tab) => tab.id === id))
     this.tabs = new Map(tabs.map((tab) => [tab.id, tab]))
+    // Rebuilt on every tabs event: a tab that has been on screen a while is no longer the one just opened.
+    this.freshTabs = new Set(added)
     for (const id of gone) this.stopDriving(id)
     for (const tab of tabs) touched.add(tab.conversationId)
     for (const conversationId of touched) this.emitTabs(conversationId)

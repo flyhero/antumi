@@ -291,6 +291,17 @@ export async function deleteConversations(ids: readonly string[]): Promise<numbe
   return deleted
 }
 
+// Several at once, asked once; stops at the first one core refuses, and says why.
+export async function archiveConversations(ids: readonly string[]): Promise<number> {
+  if (ids.length === 0 || !await askConfirm({ message: t('ConversationActions.archiveConversations', { count: ids.length }), confirm: t('ConversationActions.archive') })) return 0
+  let archived = 0
+  for (const id of ids) {
+    if ((await perform((rpc) => rpc.call('conversations.setArchived', { id, archived: true }))) === null) break
+    archived++
+  }
+  return archived
+}
+
 export async function deleteConversation(conversation: Conversation): Promise<boolean> {
   const { note, delegates } = await deleteImpact([conversation.id])
   const worktrees = await worktreesToOffer([conversation.id], delegates)

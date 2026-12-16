@@ -3,8 +3,8 @@ import { PullRequestChip } from './PullRequestChip'
 import { livePullRequests, usePullRequests } from '../pull-requests'
 import { getLocale, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react'
-import { conversationProject, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
-import { openBeside, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
+import { checkMoveConversationProject, conversationProject, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
+import { openBeside, perform, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
 import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemMatches, itemOrigin, itemShown, itemSourceKey, itemTitle, shownFamilies, sortItems, taskItem, type ItemGroup, type ListItem } from '../conversation-list-items'
 import { familySummary, foldedChildren, listCandidate, originSource, pinnedAgentFamilies, pinnedAgentRows, relationLabel, visibleItems, type OriginTarget } from '../conversation-list-lineage'
 import { requestChatFind } from '../chat-find-requests'
@@ -16,13 +16,14 @@ import { TaskContextMenu } from './TaskActions'
 import { discussionProgress, renameDiscussion } from '../discussions'
 import { DiscussionContextMenu, DiscussionMark, DiscussionMarks } from './DiscussionActions'
 import { canSplit } from '../conversation-split'
+import { askConfirm } from '../confirm-dialog'
 import { endConversationDrag, startConversationDrag } from '../conversation-drag'
-import { moveSidebarItem, orderSidebarGroups, PROJECT_ORDER_SCOPE, sidebarChildScope, sidebarKeyboardMove, useSidebarOrderDrag } from '../sidebar-order'
+import { moveSidebarItem, moveSidebarRowToProject, orderSidebarGroups, PROJECT_ORDER_SCOPE, sidebarChildScope, sidebarKeyboardMove, useSidebarOrderDrag, useSidebarProjectDrag, type ProjectDragSource } from '../sidebar-order'
 import { hasPrimaryModifier } from '../shortcut-keys'
 import { conversationGlyph, conversationState, shortTimeAgo } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { CONVERSATION_DENSITIES, CONVERSATION_GROUPS, CONVERSATION_KINDS, CONVERSATION_SORTS, MAX_PROJECT_NAME, setPreference, usePreferences, type Preferences } from '../preferences'
-import { beginHandoff, ConversationContextMenu, newConversation, newConversationInProject, renameConversation } from './ConversationActions'
+import { archiveConversations, beginHandoff, ConversationContextMenu, deleteConversations, newConversation, newConversationInProject, renameConversation } from './ConversationActions'
 import { ConversationMark } from './ConversationStatus'
 import { PinnedAgentSection } from './PinnedAgentSection'
 import { arrangePinnedAgents } from '../pinned-agent-items'
@@ -34,7 +35,7 @@ import { ConversationGroupActivity } from './ConversationGroupActivity'
 import { ConversationPeek, DiscussionPeek, useConversationPeek } from './ConversationPeek'
 import { conversationActivity, latestSquadRun, squadStatusLabel } from '../work-activity'
 import { ContextMenu, MenuCheckboxItem, MenuItem, menuPoint, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
-import { AgentIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon } from './icons'
+import { AgentIcon, ArchiveIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon, TrashIcon } from './icons'
 import { ProfileAvatar } from './AgentAvatar'
 import { ProjectIcon } from './ProjectIcon'
 import { defaultProjectColor, PROJECT_COLORS, projectColorKey, setProjectColor } from '../project-colors'
@@ -69,7 +70,7 @@ function groupMark(group: ItemGroup, by: GroupBy) {
 // (`relation`, said from the root's side); `child` indents it under a family's root, and `family`
 // is a root's own fold. `underAgent`: listed under its pinned agent, whose name it need not carry.
 type RevealKeyboardMove = (target: string, through: number) => void
-type RowPlace = { origin: ItemOrigin | null; orderScope?: string; revealKeyboardMove?: RevealKeyboardMove; child?: true; relation?: OriginKind; family?: { node: LineageNode<ListItem>; expanded: boolean; toggle: () => void }; underAgent?: true }
+type RowPlace = { origin: ItemOrigin | null; orderScope?: string; revealKeyboardMove?: RevealKeyboardMove; child?: true; relation?: OriginKind; family?: { node: LineageNode<ListItem>; expanded: boolean; toggle: () => void }; underAgent?: true; project?: string | null }
 
 // Beside a row's title: a child's relation to its root, or a root's family in counts, with what its
 // hidden rows are up to while folded.
@@ -258,9 +259,11 @@ function useMinute(): number {
   return now
 }
 
-export function ProjectContextMenu({ path, at, onRename, onClose }: {
+export function ProjectContextMenu({ path, at, conversations, onRename, onClose }: {
   path: string
   at: MenuPoint
+  // The plain conversations the project's group holds; tasks and group chats keep their own menus.
+  conversations: readonly Conversation[]
   onRename: () => void
   onClose: () => void
 }) {
@@ -306,6 +309,16 @@ export function ProjectContextMenu({ path, at, onRename, onClose }: {
           />
         ))}
       </MenuSubmenu>
+      {conversations.length > 0 && <>
+        <MenuItem label={t('ConversationActions.archiveAllInProject')} icon={<ArchiveIcon />} onSelect={() => {
+          onClose()
+          void archiveConversations(conversations.filter((each) => each.archivedAt == null).map((each) => each.id))
+        }} />
+        <MenuItem label={t('ConversationActions.deleteAllInProject')} icon={<TrashIcon />} danger onSelect={() => {
+          onClose()
+          void deleteConversations(conversations.map((each) => each.id))
+        }} />
+      </>}
     </ContextMenu>
   )
 }
@@ -489,8 +502,27 @@ export function ConversationList() {
   }
 
   const sidebarDrag = useSidebarOrderDrag((source, target) => moveRow(source.scope, source.id, target.id, target.edge))
-  const sortableProps = (id: string, scope?: string, reveal?: RevealKeyboardMove, split = false) => ({
-    draggable: Boolean(scope) || split,
+
+  // A row dragged onto another project's group changes that project, which the list then re-derives:
+  // its old project keeps its remaining rows and drops out once they are gone.
+  const moveProjectSupported = useCore((s) => s.rpc?.features.includes('conversation-move-project') ?? false)
+  const projectMoveEnabled = moveProjectSupported && groupBy === 'project' && !searching
+  // The agent cannot take its session to another folder, so a slip of the mouse would cost it: ask.
+  const moveToProject = async (source: ProjectDragSource, project: string) => {
+    const confirmed = await askConfirm({
+      message: t('ConversationList.moveToProjectConfirm', { value1: source.title, value2: projectName(project) }),
+      confirm: t('ConversationList.moveToProject'),
+    })
+    if (!confirmed) return
+    const moved = await perform((rpc) => rpc.call('conversations.moveToProject', { id: source.id, projectPath: project }))
+    if (!moved || !manual) return
+    const latest = usePreferences.getState().conversationSidebarOrder
+    const next = moveSidebarRowToProject(latest, source.scope ?? null, `project:${project}`, source.id)
+    if (next !== latest) setPreference('conversationSidebarOrder', next)
+  }
+  const projectDrag = useSidebarProjectDrag((source, project) => void moveToProject(source, project))
+  const sortableProps = (id: string, scope?: string, reveal?: RevealKeyboardMove, split = false, projectMove?: ProjectDragSource) => ({
+    draggable: Boolean(scope) || split || Boolean(projectMove),
     'data-sidebar-order-id': scope ? id : undefined,
     'aria-keyshortcuts': scope ? 'Alt+ArrowUp Alt+ArrowDown' : undefined,
     onKeyDown: scope ? (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -504,17 +536,22 @@ export function ConversationList() {
       refocus.current = id
       moveRow(scope, id, move.target, move.edge)
     } : undefined,
-    onDragStart: scope || split ? (event: DragEvent<HTMLButtonElement>) => {
+    onDragStart: scope || split || projectMove ? (event: DragEvent<HTMLButtonElement>) => {
       if (split) startConversationDrag(event.dataTransfer, id)
       else {
         event.dataTransfer.setData('application/x-antumi-sidebar-row', id)
         event.dataTransfer.effectAllowed = 'move'
       }
+      if (projectMove) {
+        event.dataTransfer.setData('application/x-antumi-conversation-project', projectMove.id)
+        projectDrag.start(projectMove)
+      }
       if (scope) sidebarDrag.start({ scope, id })
     } : undefined,
-    onDragEnd: scope || split ? () => {
+    onDragEnd: scope || split || projectMove ? () => {
       if (split) endConversationDrag()
       sidebarDrag.finish()
+      projectDrag.finish()
     } : undefined,
   })
   // A delegated member under a pinned agent shows as it would in a project's group.
@@ -564,7 +601,7 @@ export function ConversationList() {
   const closeView = useCallback(() => setViewAt(null), [])
   const viewButton = useRef<HTMLButtonElement>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint } | null>(null)
+  const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint; conversations: Conversation[] } | null>(null)
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const [renamingProject, setRenamingProject] = useState<string | null>(null)
   const menuItem = menu ? byId.get(menu.id) : undefined
@@ -589,6 +626,12 @@ export function ConversationList() {
     const hit = searching ? hits?.get(conversation.id) : undefined
     const snippet = hit?.snippet
     const origin = originText(place)
+    // A row that stands for itself carries its own project (null when it has none, as in 无项目); one
+    // listed under a pinned agent belongs to that agent, and a task's or a group chat's chat has its
+    // project where the task or chat stands.
+    const projectMove = place.project !== undefined && projectMoveEnabled && !place.underAgent && checkMoveConversationProject(conversation) === null
+      ? { id: conversation.id, title: conversation.title, project: place.project, ...(place.orderScope ? { scope: place.orderScope } : {}) }
+      : undefined
     return renamingId === conversation.id
         ? <div className="task-row conversation-row" data-renaming>
           <ConversationMark conversation={conversation} />
@@ -605,7 +648,7 @@ export function ConversationList() {
           data-menu-open={menu?.id === conversation.id || undefined}
           aria-current={section === 'conversations' && selected === conversation.id}
           {...rowProps(conversation.id)}
-          {...sortableProps(conversation.id, place.orderScope, place.revealKeyboardMove, canSplit(conversation))}
+          {...sortableProps(conversation.id, place.orderScope, place.revealKeyboardMove, canSplit(conversation), projectMove)}
           // ⌘-click opens it beside the one in front, as a link opens in a new tab.
           onClick={(event) => {
             if (hit) requestChatFind(conversation.id, needle, hit.message)
@@ -744,9 +787,9 @@ export function ConversationList() {
   // the user or is open. A child names the root's side of the relation; one drawn from a sibling
   // further down names its own source instead.
   // underAgent: the family is listed under its pinned agent.
-  const familyRows = (family: LineageNode<ListItem>, heading: GroupBy, underAgent = false, orderScope?: string, revealKeyboardMove?: RevealKeyboardMove) => {
+  const familyRows = (family: LineageNode<ListItem>, heading: GroupBy, underAgent = false, orderScope?: string, revealKeyboardMove?: RevealKeyboardMove, project?: string | null) => {
     const under = underAgent ? { underAgent: true as const } : {}
-    const place = { origin: family.origin, orderScope, revealKeyboardMove, ...under }
+    const place = { origin: family.origin, orderScope, revealKeyboardMove, project, ...under }
     if (family.children.length === 0) return [row(family.item, heading, place)]
     const expanded = expandedFamilies.includes(family.item.id)
     const rootKey = itemSourceKey(family.item)
@@ -758,7 +801,7 @@ export function ConversationList() {
     return [
       row(family.item, heading, { ...place, family: { node: family, expanded, toggle: () => toggleFamily(family.item.id) } }),
       ...children.map((child) => row(child.item, heading, {
-        origin: child.origin, orderScope: childScope, revealKeyboardMove: revealChild, child: true,
+        origin: child.origin, orderScope: childScope, revealKeyboardMove: revealChild, child: true, project,
         ...(child.origin?.sourceId === rootKey ? { relation: child.origin.kind } : {}), ...under,
       })),
     ]
@@ -822,7 +865,12 @@ export function ConversationList() {
             const next = Math.ceil((through + 1) / GROUP_LIMIT) * GROUP_LIMIT
             setLimits((saved) => ({ ...saved, [foldKey(group.key)]: next }))
           } : undefined
-          return <section key={group.key} className="conversation-group" data-tree={mark ? '' : undefined} aria-label={group.label}>
+          // A whole project group takes a dropped row, heading and empty space alike; a group without a
+          // project, as under a pinned agent or 无项目, has nowhere to move it to.
+          const drop = projectMoveEnabled && group.project ? projectDrag.target(group.project) : {}
+          // Rows in a project group carry its path; rows in 无项目 carry null and may move to any project.
+          const rowProject = projectMoveEnabled ? (group.project ?? (group.key === 'pinned' ? undefined : null)) : undefined
+          return <section key={group.key} className="conversation-group" data-tree={mark ? '' : undefined} aria-label={group.label} {...drop}>
             <h3 className="conversation-group-title" {...(orderScope && sidebarDrag.target(projectRow))}>
               {group.project && renamingProject === group.project
                 ? <TitleEditor title={projectName(group.project)} label={t('ConversationList.projectName')} maxLength={MAX_PROJECT_NAME} onSave={(name) => group.project && renameProject(group.project, name)} onDone={() => setRenamingProject(null)} />
@@ -834,7 +882,7 @@ export function ConversationList() {
                   onClick={() => toggleFold(group)}
                   onContextMenu={group.project ? (event) => {
                     event.preventDefault()
-                    if (group.project) setProjectMenu({ path: group.project, at: menuPoint(event) })
+                    if (group.project) setProjectMenu({ path: group.project, at: menuPoint(event), conversations: group.items.flatMap((item) => item.kind === 'conversation' && !item.conversation.parentConversationId && !item.conversation.squadRunId && !item.conversation.discussionId ? [item.conversation] : []) })
                   } : undefined}
                 >
                   {mark ? <span className="conversation-group-mark">{mark}</span> : <ChevronDownIcon />}
@@ -856,7 +904,7 @@ export function ConversationList() {
               )}
             </h3>
             {!isFolded && <ul>
-              {families.flatMap((family) => familyRows(family, group.key === 'pinned' ? 'none' : groupBy, false, orderScope, revealKeyboardMove))}
+              {families.flatMap((family) => familyRows(family, group.key === 'pinned' ? 'none' : groupBy, false, orderScope, revealKeyboardMove, rowProject))}
               {!searching && group.families.length > GROUP_LIMIT && (() => {
                 const hidden = group.families.length - families.length
                 const more = limit > GROUP_LIMIT
@@ -896,6 +944,7 @@ export function ConversationList() {
         <ProjectContextMenu
           path={projectMenu.path}
           at={projectMenu.at}
+          conversations={projectMenu.conversations}
           onRename={() => setRenamingProject(projectMenu.path)}
           onClose={closeProjectMenu}
         />

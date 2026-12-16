@@ -26,7 +26,7 @@ import { MentionField, useMentionedText } from './ChatMentionField'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
-import { defaultStartMode, effortLabel, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
+import { defaultStartMode, effortLabel, effortOption, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
 import { AgentIcon, BrainIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon, SourceIcon, SpeedIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
@@ -278,9 +278,29 @@ export function ConversationDraft() {
 
   const catalogFailed = catalogResult === 'failed' || (key !== null && catalogResult === null)
   const catalog = catalogResult === 'retrying' ? undefined : typeof catalogResult === 'string' ? null : catalogResult
+  const [refreshingCatalogKey, setRefreshingCatalogKey] = useState<string | null>(null)
+  const [refreshFailedKey, setRefreshFailedKey] = useState<string | null>(null)
+  const canRefreshCatalog = Boolean(agent && key && !providerId && rpc?.features.includes('chat-catalog-refresh'))
   const retryCatalog = () => {
     if (!key) return
     setCatalogs((known) => ({ ...known, [key]: 'retrying' }))
+  }
+  const refreshCatalog = () => {
+    if (!agent || !key || !rpc || !canRefreshCatalog || refreshingCatalogKey === key) return
+    const targetKey = key
+    setRefreshFailedKey((prev) => (prev === targetKey ? null : prev))
+    setRefreshingCatalogKey(targetKey)
+    const request = rpc.call('conversations.chatCatalog', { agent, refresh: true, ...(catalogAccount ? { account: catalogAccount } : {}) })
+    void startupDeadline(request, 'chat catalog timed out', 30_000)
+      .then((next) => {
+        setCatalogs((known) => (next === null && known[targetKey] && typeof known[targetKey] !== 'string' ? known : { ...known, [targetKey]: next }))
+        if (next === null) setRefreshFailedKey(targetKey)
+      }, () => {
+        setRefreshFailedKey(targetKey)
+      })
+      .finally(() => {
+        setRefreshingCatalogKey((prev) => (prev === targetKey ? null : prev))
+      })
   }
   // A page starts where the agent (and its picked provider, if any) was last started from it.
   const draftChoices = usePreferences((s) => s.draftChoices)
@@ -353,7 +373,7 @@ export function ConversationDraft() {
           }
         : null
     : null
-  // Codex's speed tier, on its own account; unpicked follows Codex's default.
+  // The agent's speed tier, on its own account; unpicked follows the agent's default.
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const tierOptions = agent && !profile ? serviceTierOptions(tiersSupported, agent, Boolean(providerId), model) : null
   const serviceTier = tierOptions && pick.serviceTier && offersServiceTier(model, pick.serviceTier) ? pick.serviceTier : null
@@ -681,11 +701,14 @@ export function ConversationDraft() {
                         lead={<BrainIcon />}
                         models={[
                           ...(unlistedModel ? [{ value: unlistedModel, label: unlistedModel, description: t('AgentModelPicker.unlisted'), efforts: effort ? [{ value: effort, label: effortLabel(effort) }] : [] }] : []),
-                          ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))
+                          ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map(effortOption) }))
                         ]}
                         model={modelId}
                         effort={effort}
                         disabled={busy}
+                        onRefresh={canRefreshCatalog && !busy ? refreshCatalog : undefined}
+                        refreshing={refreshingCatalogKey === key}
+                        refreshFailed={refreshFailedKey === key}
                         onModel={(value) => {
                           const next = catalog.models.find((each) => each.id === value)
                           // An effort or a speed tier the new model does not take goes with the old one.
@@ -701,6 +724,7 @@ export function ConversationDraft() {
                         placeholder={t('AgentProfiles.defaultSpeed')}
                         value={serviceTier ?? ''}
                         options={[{ value: '', label: t('AgentProfiles.defaultSpeed') }, ...tierOptions]}
+                        tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
                         align="end"
                         disabled={busy}
                         onChange={(value) => choose({ ...pick, serviceTier: value || undefined })}

@@ -18,7 +18,7 @@ import { Chip, DRAG_DISMISSES_KEYBOARD, EmptyState, KeyboardLift, Muted, Screen,
 import { t } from '../i18n'
 import { ProviderChoice, useStartOptions } from '../components/pickers'
 import { switchProvider } from '../session'
-import { agentName, effortName, modeName, where } from '../labels'
+import { agentName, effortDetail, effortName, modeName, where } from '../labels'
 import { serviceTierChoices, serviceTierName } from '../service-tier'
 import { pop, push, useNavigation } from '../navigation'
 import { canHandOff, canOperate, cancelQueued, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadFile, useSession, viewsOnly, watch } from '../session'
@@ -274,7 +274,7 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
         <>
           <ChoiceList title={t('permissionMode')} choices={modes.map((mode) => ({ value: mode, label: modeName(agent, mode) }))} current={permissionMode} onPick={pick('permissionMode')} disabled={locks.permissionMode} />
           <ChoiceList title={t('model')} choices={models.map((each) => ({ value: each.id, label: each.label, detail: each.description }))} current={modelId} onPick={pick('model')} disabled={locks.model} />
-          <ChoiceList title={t('effort')} choices={(model?.efforts ?? []).map((effort) => ({ value: effort, label: effortName(effort) }))} current={effort} onPick={pick('effort')} disabled={locks.model} />
+          <ChoiceList title={t('effort')} choices={(model?.efforts ?? []).map((effort) => ({ value: effort, label: effortName(effort), detail: effortDetail(effort) }))} current={effort} onPick={pick('effort')} disabled={locks.model} />
           {serviceTiers ? <ChoiceList title={t('serviceTier')} choices={serviceTiers} current={serviceTier} onPick={pick('serviceTier')} disabled={locks.model} /> : null}
         </>
       ) : null}

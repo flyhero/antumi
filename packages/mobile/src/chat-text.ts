@@ -7,14 +7,6 @@ import { locale, t } from './i18n'
 type Turn = Extract<ChatItem, { kind: 'turn' }>
 type UsageLimit = Extract<ChatItem, { kind: 'usageLimit' }>
 
-const tpsUnavailableMessages = {
-  'tool-only': 'tpsToolOnly',
-  'mixed-with-tools': 'tpsMixedWithTools',
-  'no-text-stream': 'tpsNoTextStream',
-  'no-stream-duration': 'tpsNoStreamDuration',
-  'no-text-tokens': 'tpsNoTextTokens'
-} as const
-
 // How long something worked, as a person says it.
 export function workedFor(durationMs: number): string {
   const seconds = Math.max(1, Math.round(durationMs / 1000))
@@ -79,11 +71,11 @@ export function turnMetricValues(item: Pick<Turn, 'state' | 'requests'>, capabil
 export function turnRequestLines(item: Pick<Turn, 'state' | 'requests'>, capability?: TurnMetricsCapability): string[] {
   const perf = turnPerformance(item)
   const { visible, showTtfb, showTps } = turnPerformanceVisibility(item, capability, perf)
-  if (!visible || !hasRequestPerformanceDetails(perf.requests, showTps)) return []
+  if (!visible || !hasRequestPerformanceDetails(perf.requests)) return []
   return perf.requests.map((request) => {
     const parts = [t('turnRequestItem', { index: request.index })]
-    if (showTtfb) parts.push(t('turnTtfb', { value: formatTurnTtfb(request.ttfbMs) }))
-    if (showTps) parts.push(request.tpsUnavailable ? t(tpsUnavailableMessages[request.tpsUnavailable]) : t('turnTps', { value: formatTurnTps(request.tps) }))
+    if (showTtfb && request.ttfbMs !== null) parts.push(t('turnTtfb', { value: formatTurnTtfb(request.ttfbMs) }))
+    if (showTps && request.tps !== null) parts.push(t('turnTps', { value: formatTurnTps(request.tps) }))
     if (request.reportedOutputTokens !== undefined) parts.push(t('requestOutputTokens', { count: request.reportedOutputTokens }))
     return parts.join(' · ')
   })

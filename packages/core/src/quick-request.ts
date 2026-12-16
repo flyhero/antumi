@@ -115,7 +115,7 @@ export class QuickRequests {
       const account = await this.deps.account?.(agent)
       const startedAt = Date.now()
       const env = account?.env ?? await this.deps.accountEnv?.(agent)
-      const base = await quick.command(prompt, model, outputFile)
+      const base = await quick.command(prompt, model, outputFile, env)
       const command = { ...base, env: { ...base.env, ...env } }
       if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
       const timeoutMs = options.timeoutMs ?? TIMEOUT_MS

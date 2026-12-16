@@ -200,7 +200,7 @@ export const TaskLaunchOptions = z.object({
 })
 export type TaskLaunchOptions = z.infer<typeof TaskLaunchOptions>
 
-// serviceTier: Codex's speed tier, where core declares chat-service-tier.
+// serviceTier: the speed tier (Codex's tiers, Claude Code's fast mode), where core declares chat-service-tier.
 export const CHAT_OPTIONS = ['permissionMode', 'model', 'effort', 'serviceTier'] as const
 export const ChatOption = z.enum(CHAT_OPTIONS)
 export type ChatOption = z.infer<typeof ChatOption>
@@ -223,7 +223,8 @@ export const ChatModel = z.object({
   // The reasoning efforts it takes, in the agent's own words; empty when it takes none.
   efforts: z.array(z.string()),
   isDefault: z.boolean(),
-  // Codex's advertised speed tiers. An empty list means Standard is the only choice.
+  // The speed tiers it runs at besides Standard: Codex's advertised ones, Claude Code's fast mode.
+  // An empty list means Standard is the only choice.
   serviceTiers: z.array(ChatServiceTier).optional(),
   // What it takes at once, in tokens, where the agent tells. Older cores leave it out.
   contextWindow: z.number().int().positive().nullable().optional(),
@@ -353,6 +354,9 @@ export const ChatModelRequest = z.object({
   firstTextAt: z.number().nullable(),
   // Epoch ms when visible assistant body text finished streaming; null when not observed.
   streamEndedAt: z.number().nullable(),
+  // The span this request spent writing, thinking and tool input alike: from its first output to its
+  // last. Waiting on its first token is not in it. Omitted where unobserved, and by older cores.
+  generationMs: z.number().int().nonnegative().optional().catch(undefined),
   // Visible-text output tokens for this request; null when unavailable or inseparable from tool/thinking tokens.
   outputTokens: z.number().int().nonnegative().nullable(),
   // The agent's output usage for this request, which may include tool calls or reasoning.

@@ -7411,6 +7411,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A fenced block of code: its language and a copy button above it, coloured by highlight.js's
    classes against the theme's own tokens. */
 .chat-markdown .chat-code {
+  max-width: 100%;
   margin: 0.5em 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -7430,12 +7431,176 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 .chat-code-actions { display: flex; align-items: center; gap: 2px; }
-/* A mermaid block, drawn: the figure fits the column, and scrolls where it cannot shrink enough. */
-.chat-diagram-figure { padding: 8px 12px 12px; overflow-x: auto; text-align: center; }
-.chat-diagram-figure svg { max-width: 100%; height: auto; }
+/* Drawn diagrams (Mermaid and box-drawing): fit cleanly inside the reading column by default,
+   expand to 100% with horizontal scrolling on demand, and open the fullscreen vector viewer on click. */
+.chat-diagram-figure-wrap {
+  position: relative;
+}
+.chat-diagram-figure {
+  padding: 12px 14px 14px;
+  overflow-x: auto;
+  text-align: center;
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: zoom-in;
+}
+.chat-diagram-figure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.chat-diagram-figure svg {
+  display: inline-block;
+  width: min(var(--diagram-w, 100%), 100%);
+  max-width: 100%;
+  height: auto;
+  vertical-align: top;
+}
+.chat-diagram-figure[data-fit='actual'] svg {
+  width: var(--diagram-w, auto);
+  max-width: none;
+  height: auto;
+}
+.chat-diagram-zoom-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+.chat-diagram-figure-wrap:hover .chat-diagram-zoom-hint,
+.chat-diagram-figure-wrap:focus-within .chat-diagram-zoom-hint {
+  opacity: 0.94;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-diagram-zoom-hint { transition: none; }
+}
+.chat-diagram-figure foreignObject,
+.chat-diagram-scratch foreignObject,
+.diagram-viewer-canvas foreignObject { overflow: visible; }
+.chat-diagram-figure foreignObject p,
+.chat-diagram-scratch foreignObject p,
+.diagram-viewer-canvas foreignObject p {
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+/* Override Mermaid v11 state/flow edge-label dark fallback boxes so labels blend cleanly with --surface. */
+.chat-diagram-figure .edgeLabel rect,
+.diagram-viewer-canvas .edgeLabel rect {
+  fill: var(--surface) !important;
+  opacity: 0.96;
+}
+.chat-diagram-figure .edgeLabel .labelBkg,
+.diagram-viewer-canvas .edgeLabel .labelBkg,
+.chat-diagram-figure .edgeLabel span.edgeLabel,
+.diagram-viewer-canvas .edgeLabel span.edgeLabel {
+  background-color: var(--surface) !important;
+  color: var(--text) !important;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
 .chat-diagram-error { margin: 0; padding: 2px 10px 4px; color: var(--text-3); font-size: 12px; }
-/* Where Mermaid lays a diagram out before it is shown: laid out, but never seen or scrolled to. */
-.chat-diagram-scratch { position: fixed; top: 0; left: 0; width: 100%; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+/* Where Mermaid lays a diagram out before it is shown: matching font metrics, never seen or scrolled to. */
+.chat-diagram-scratch {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.4;
+}
+/* Fullscreen interactive SVG lightbox for Mermaid and box-drawing diagrams, aligned with ImageViewer. */
+.diagram-viewer {
+  width: min(1800px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+}
+.diagram-viewer[open] {
+  height: calc(100vh - 40px);
+}
+.diagram-viewer-stage { background: var(--surface); }
+.diagram-viewer-canvas {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.4;
+  transition: transform 0.12s ease-out;
+  user-select: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .diagram-viewer-canvas { transition: none; }
+}
+.diagram-viewer-canvas svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.diagram-viewer-stage[data-movable] .diagram-viewer-canvas { cursor: grab; }
+.diagram-viewer-stage[data-dragging] .diagram-viewer-canvas { cursor: grabbing; transition: none; }
+.diagram-viewer-source-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px;
+  background: var(--bg);
+}
+.diagram-viewer-source {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre;
+}
+.diagram-viewer-minimap {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+}
+.diagram-viewer-minimap-svg {
+  width: 100%;
+  height: 100%;
+  opacity: 0.72;
+  pointer-events: none;
+}
+.diagram-viewer-minimap-svg svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.diagram-viewer-minimap-viewport {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  pointer-events: none;
+}
 /* Run sits before copy: a small labelled button and, for one line, a chevron for pasting instead. */
 .chat-code-run { display: inline-flex; align-items: center; }
 .chat-code-run-button,
@@ -7462,7 +7627,14 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-code-run-button:hover,
 .chat-code-run-more:hover,
 .chat-code-run-more[aria-expanded='true'] { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
-.chat-markdown .chat-code pre { margin: 0; padding: 0 12px 12px; border-radius: 0; background: transparent; }
+.chat-markdown .chat-code pre {
+  margin: 0;
+  padding: 0 12px 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 0;
+  background: transparent;
+}
 .hljs-keyword, .hljs-selector-tag, .hljs-doctag { color: var(--code-keyword); }
 .hljs-string, .hljs-regexp, .hljs-selector-attr, .hljs-selector-pseudo, .hljs-addition { color: var(--code-string); }
 .hljs-number, .hljs-literal, .hljs-attr, .hljs-attribute, .hljs-symbol, .hljs-bullet, .hljs-link { color: var(--code-number); }
@@ -9317,6 +9489,30 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-picker[data-tone='plan'] { color: var(--status-running); }
 .chat-picker[data-tone='bypass'] { color: var(--danger); }
 .chat-picker[data-tone='warning'] { color: var(--warning); }
+/* A speed tier above the default costs more usage, so the chip stays in --warning while it is on;
+   switching it on lets one light run across the label and the bolt, once. */
+.chat-picker[data-tone='fast'] { color: var(--warning); }
+.chat-picker[data-tone='fast'][data-flash] .chat-picker-value {
+  background: linear-gradient(90deg, var(--warning) 38%, var(--text) 50%, var(--warning) 62%);
+  background-size: 300% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: chat-picker-fast-light 0.9s ease-out 1 both;
+}
+.chat-picker[data-tone='fast'][data-flash] .chat-picker-lead-icon svg { animation: chat-picker-fast-bolt 0.6s ease-out 1; }
+@keyframes chat-picker-fast-light {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+@keyframes chat-picker-fast-bolt {
+  0% { transform: scale(1); filter: none; }
+  35% { transform: scale(1.35) rotate(-8deg); filter: drop-shadow(0 0 4px var(--warning)); }
+  100% { transform: scale(1); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-picker[data-tone='fast'][data-flash] .chat-picker-value { animation: none; background: none; color: var(--warning); }
+  .chat-picker[data-tone='fast'][data-flash] .chat-picker-lead-icon svg { animation: none; }
+}
 /* An agent picked to hand the chat to: the next send goes to it. */
 .chat-picker[data-tone='handoff'] { color: var(--accent); font-weight: 600; }
 
@@ -9326,6 +9522,21 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 11px;
   font-weight: 500;
 }
+.chat-picker-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 4px;
+}
+.chat-picker-refresh {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+}
+.chat-picker-refresh svg { width: 13px; height: 13px; }
+.chat-picker-refresh[data-tone='warning'] { color: var(--warning); }
 /* Options under a heading of their own, as an agent's group, below the menu's. */
 .chat-picker-section { padding-top: 8px; }
 .chat-picker-suffix { color: var(--text-muted); }

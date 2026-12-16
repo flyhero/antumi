@@ -1,6 +1,6 @@
 import { Session } from '../session/session';
 import { ModeNote, StartModeChoice, StartModel, defaultModel, modeNote, resolveStartMode, startModes } from '../model/start';
-import { ModelProvider, agentTakesProviders, effortName } from '../model/usage';
+import { ModelProvider, agentTakesProviders, effortDetail, effortName } from '../model/usage';
 import { providerChoiceShown, servingProviders } from '../model/conversation-options';
 import { agentName } from '../model/conversation';
 import { modeDescription, modeName } from '../model/chat-text';
@@ -23,7 +23,7 @@ export class StartPick {
   loading: boolean = false;
   model: string | null = null;
   effort: string | null = null;
-  // Codex's speed tier picked here, null for its own default (a new conversation only).
+  // The agent's speed tier picked here, null for its own default (a new conversation only).
   serviceTier: string | null = null;
   // The mode the user picked here, null for none.
   mode: string | null = null;
@@ -184,7 +184,7 @@ export struct StartOptionSheet {
         out.push({ value: tier.value, label: tier.label, detail: tier.detail });
       }
     } else {
-      for (const effort of this.pick.efforts()) out.push({ value: effort, label: effortName(effort), detail: '' });
+      for (const effort of this.pick.efforts()) out.push({ value: effort, label: effortName(effort), detail: effortDetail(effort) ?? '' });
     }
     return out;
   }

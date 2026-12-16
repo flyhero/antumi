@@ -6,7 +6,7 @@ import { Session, readCache, type SessionStore } from '../entry/src/main/ets/ses
 import { conversationWaiting } from '../entry/src/main/ets/model/conversation'
 import { listed } from '../entry/src/main/ets/model/listed-conversations'
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
-import { percentText, providerServes, resetText, tightestWindow, usedText } from '../entry/src/main/ets/model/usage'
+import { effortDetail, effortName, percentText, providerServes, resetText, tightestWindow, usedText } from '../entry/src/main/ets/model/usage'
 import { checkCancel, checkMove } from '../entry/src/main/ets/model/task'
 import { startBlockerOf, startModeOf } from '../entry/src/main/ets/model/task-start'
 import { taskActions } from '../entry/src/main/ets/model/task-board'
@@ -395,6 +395,13 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(again).toBe(first)
     expect(reads).toEqual([0, 512 * 1024, 1024 * 1024])
     expect(await phone.image(`${'cd'.repeat(32)}.png`)).toBeNull()
+  })
+
+  it('names the persistent effort and says what it does, and shows an unknown one as the agent says it', () => {
+    expect(effortName('persistent')).toBe('持续')
+    expect(effortDetail('persistent')).toBe('持续工作，可能连续跑数小时，用量会很大')
+    expect(effortDetail('high')).toBeNull()
+    expect(effortName('turbo')).toBe('turbo')
   })
 
   it('reads the computer\'s providers and usage, follows their changes, and switches a conversation\'s provider', async () => {

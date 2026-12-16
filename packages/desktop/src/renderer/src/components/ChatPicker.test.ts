@@ -309,4 +309,57 @@ describe('ChatModelMenu default entry', () => {
 
     expect(html).not.toContain('title="默认"')
   })
+
+  it('shows a model refresh button in the menu header only when onRefresh is given', () => {
+    const plain = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {}
+    }))
+    expect(plain).not.toContain('chat-picker-refresh')
+
+    const withRefresh = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {},
+      onRefresh: () => {}
+    }))
+    expect(withRefresh).toContain('chat-picker-refresh')
+    expect(withRefresh).not.toContain('aria-busy="true"')
+
+    const singleBusy = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models: [opus],
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {},
+      onRefresh: () => {},
+      refreshing: true
+    }))
+    expect(singleBusy).toContain('chat-picker-refresh')
+    expect(singleBusy).toContain('aria-busy="true"')
+
+    const failed = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {},
+      onRefresh: () => {},
+      refreshFailed: true
+    }))
+    expect(failed).toContain('data-tone="warning"')
+  })
 })

@@ -5,9 +5,21 @@ import { createRpcClient, type ChatItem, type Conversation } from '@antumi/proto
 import { useAgentCatalog } from '../agent-models'
 import { useCore } from '../core-store'
 import { t } from '../i18n'
-import { ChatOptionsBar, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
+import { ChatOptionsBar, effortOption, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
 
-vi.mock('../agent-models', async (importOriginal) => ({ ...(await importOriginal<typeof import('../agent-models')>()), useAgentCatalog: vi.fn() }))
+vi.mock('../agent-models', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../agent-models')>()
+  const useAgentCatalog = vi.fn()
+  return {
+    ...actual,
+    useAgentCatalog,
+    useAgentCatalogState: vi.fn((...args: Parameters<typeof actual.useAgentCatalog>) => ({
+      catalog: useAgentCatalog(...args),
+      refreshing: false,
+      refreshFailed: false
+    }))
+  }
+})
 vi.mock('../core-store', async (importOriginal) => {
   const store = await importOriginal<typeof import('../core-store')>()
   const useCore = Object.assign(<T>(select: (state: ReturnType<typeof store.useCore.getState>) => T) => select(store.useCore.getState()), store.useCore)
@@ -139,6 +151,17 @@ describe('a team member at work', () => {
   })
 })
 
+describe('effort options', () => {
+  it('names the persistent level and says it keeps working for hours', () => {
+    expect(effortOption('persistent')).toEqual({ value: 'persistent', label: t('ChatOptionsBar.persistent'), description: t('ChatOptionsBar.persistentHint') })
+  })
+
+  it('gives the other levels a label only, and shows an unknown one as it came', () => {
+    expect(effortOption('high')).toEqual({ value: 'high', label: t('ChatOptionsBar.high'), description: null })
+    expect(effortOption('turbo')).toEqual({ value: 'turbo', label: 'turbo', description: null })
+  })
+})
+
 describe('speed tier', () => {
   const tiers = [{ id: 'priority', name: 'Fast', description: '2x speed' }]
 
@@ -168,7 +191,7 @@ describe('speed tier', () => {
 
   it('offers none on an older core, another agent, a provider or a model with no tiers', () => {
     expect(serviceTierOptions(false, 'codex', false, { serviceTiers: tiers })).toBeNull()
-    expect(serviceTierOptions(true, 'claude', false, { serviceTiers: tiers })).toBeNull()
+    expect(serviceTierOptions(true, 'gemini', false, { serviceTiers: tiers })).toBeNull()
     expect(serviceTierOptions(true, 'codex', true, { serviceTiers: tiers })).toBeNull()
     expect(serviceTierOptions(true, 'codex', false, {})).toBeNull()
   })

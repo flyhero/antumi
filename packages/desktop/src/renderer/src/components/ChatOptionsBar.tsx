@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { getLocale, localized, t } from '../i18n'
 import { agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
 import { perform, setConversationAccount, showError, useCore } from '../core-store'
-import { agentDefaultModelChoice, useAgentCatalog } from '../agent-models'
+import { agentDefaultModelChoice, useAgentCatalogState } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { beginPermissionSwitch, endPermissionSwitch, usePermissionSwitching } from '../permission-switching'
 import { ProviderPicker } from './ProviderPicker'
@@ -95,14 +95,20 @@ const EFFORT_LABEL: Record<string, string> = localized(() => ({
   high: t('ChatOptionsBar.high'),
   xhigh: t('ChatOptionsBar.extraHigh'),
   max: t('ChatOptionsBar.maximum'),
-  ultra: t('ChatOptionsBar.ultra')
+  ultra: t('ChatOptionsBar.ultra'),
+  persistent: t('ChatOptionsBar.persistent')
 }))
 
 export function effortLabel(effort: string): string {
   return EFFORT_LABEL[effort] ?? effort
 }
 
-// A model's speed tiers as Codex names them, Standard ('default') first; null where none is
+// A level that works differently from a deeper think says so; the rest are named by their label.
+export function effortOption(effort: string): PickerOption {
+  return { value: effort, label: effortLabel(effort), description: effort === 'persistent' ? t('ChatOptionsBar.persistentHint') : null }
+}
+
+// A model's speed tiers as its agent names them, Standard ('default') first; null where none is
 // offered: an older core, another agent, a model provider, or a model that lists none.
 export function serviceTierOptions(supported: boolean, agent: AgentKind, onProvider: boolean, model: Pick<ChatModel, 'serviceTiers'> | undefined): PickerOption[] | null {
   if (!supported || !agentDescriptor(agent).capabilities.serviceTiers || onProvider || !model?.serviceTiers) return null
@@ -154,7 +160,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const activeBackend = useAgentBackend(agent, Boolean(activeProvider))
   // A stage that lists levels only for the model it ran leaves a stopped chat's other models to the catalog, as core checks them.
   const fromCatalog = !running && (!state?.models.length || Boolean(agentDescriptor(agent).partialStageCatalog) || Boolean(conversation.providerChangePending))
-  const catalog = useAgentCatalog(agent, fromCatalog, activeProvider, conversation.modelProvider, next?.account ?? undefined)
+  const { catalog, refreshing: refreshingCatalog, refreshFailed: refreshCatalogFailed, refresh: refreshCatalog } = useAgentCatalogState(agent, fromCatalog, activeProvider, conversation.modelProvider, next?.account ?? undefined)
   const availableModels = conversation.providerChangePending
     ? catalog?.models ?? []
     : fromCatalog && catalog?.models.length ? catalog.models : state?.models ?? []
@@ -259,12 +265,15 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       {models.length > 0 && (
         <ChatModelPicker
           lead={<BrainIcon />}
-          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
+          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map(effortOption) }))}
           model={modelId}
           resolvedModel={effectiveModelId}
           effort={effort}
           disabled={managed || switchingProvider || switchingPermission || !idle}
           title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? (idle ? undefined : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
+          onRefresh={!managed && !switchingProvider && !switchingPermission && idle ? refreshCatalog : undefined}
+          refreshing={refreshingCatalog}
+          refreshFailed={refreshCatalogFailed}
           onModel={(value) => set('model', value)}
           onEffort={(value) => set('effort', value)}
         />
@@ -275,6 +284,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
           label={t('AgentProfiles.speed')}
           placeholder={t(serviceTier ? 'AgentProfiles.speed' : 'AgentProfiles.defaultSpeed')}
           value={serviceTier ?? ''}
+          tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
           options={tiers}
           align="end"
           disabled={managed || switchingProvider || switchingPermission || !idle}

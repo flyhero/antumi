@@ -108,7 +108,7 @@ export type AccountSupport = {
   }
   // For an agent whose descriptor has accountCheckin: what reads and claims the check-in of the account signed in in `home` (the
   // user's own where undefined), from that sign-in, read and never written. Null where it is not signed in, 'unsupported' where
-  // its sign-in is at a site with no check-in.
+  // the site or sign-in format does not support check-in.
   checkinAuth?(home: string | undefined): Promise<CreditsAuth | 'unsupported' | null>
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
@@ -367,7 +367,7 @@ export interface AgentAdapter {
   // A one-off request with no tools and nothing kept, for a small job such as translating a reply
   // (on its descriptor's quickModels): the command, `outputFile` where its answer goes to a file.
   readonly quick?: {
-    command(prompt: string, model: string | null, outputFile: string): QuickCommand | Promise<QuickCommand>
+    command(prompt: string, model: string | null, outputFile: string, accountEnv?: Record<string, string> | null): QuickCommand | Promise<QuickCommand>
     parse(printed: string, model: string | null): QuickAnswer
   }
   // Enriches a finished turn's request metrics asynchronously from agent-local session storage

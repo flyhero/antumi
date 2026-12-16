@@ -161,6 +161,17 @@ describe('what a TRAE account checks in with', () => {
     expect(await traeCheckinAuth(home, async () => null)).toEqual({ origin: 'https://api.trae.cn', token: 'jwt-cn', userId: 'u-7' })
   })
 
+  it('marks an encrypted account unsupported even if a previous login left auth.json', async () => {
+    const secrets = path.join(dir, 'cli', 'secrets')
+    mkdirSync(secrets, { recursive: true })
+    writeFileSync(path.join(secrets, 'traecli_auth.age'), 'fixture')
+    const device = vi.fn(async () => null)
+    expect(await traeCheckinAuth(dir, device)).toBe('unsupported')
+    signIn(dir, { region: 'CN', access_token: 'old' })
+    expect(await traeCheckinAuth(dir, device)).toBe('unsupported')
+    expect(device).not.toHaveBeenCalled()
+  })
+
   it('is no check-in for a sign-in at another site, and nothing for an account not signed in', async () => {
     const abroad = path.join(dir, 'abroad')
     signIn(abroad, { access_token: 'jwt-sg', region: 'SG' })

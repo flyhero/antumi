@@ -46,8 +46,10 @@ export async function checkTraeLogin(): Promise<string[]> {
 }
 
 // `traecli login status` says so and exits 0 once signed in, and exits non-zero while not.
-async function traeSignedIn(command: string): Promise<boolean | null> {
-  const launch = launchFile(command, ['login', 'status'], buildActiveAgentChildEnv('trae'))
+async function traeSignedIn(command: string, output: string, version: string | null): Promise<boolean | null> {
+  const storage = await traeStorageArgs()
+  if (storage.length) checkEncryptedStorage(output, version)
+  const launch = launchFile(command, [...storage, 'login', 'status'], buildActiveAgentChildEnv('trae'))
   const run = await execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 1024 * 1024, windowsHide: true }).then(() => true, (error: unknown) => {
     const code = (error as { code?: unknown } | null)?.code
     return typeof code === 'number' ? false : null
@@ -58,10 +60,11 @@ async function traeSignedIn(command: string): Promise<boolean | null> {
 export async function detectTrae(pathEnv: string, platform: NodeJS.Platform): Promise<AgentDetection> {
   const path = await findOnPath('traecli', pathEnv, platform)
   if (!path) return { status: 'missing', version: null, path: null, signedIn: null }
-  const version = parseVersion(await versionOutput(path))
+  const output = await versionOutput(path)
+  const version = parseVersion(output)
   const compatible = traeCompatible(version)
   return {
-    status: compatible ? 'ok' : 'unknown', version, path, signedIn: compatible ? await traeSignedIn(path) : null,
+    status: compatible ? 'ok' : 'unknown', version, path, signedIn: compatible ? await traeSignedIn(path, output, version).catch(() => null) : null,
     ...(!compatible ? { problem: version === null ? 'probe-failed' as const : 'incompatible-version' as const } : {})
   }
 }
@@ -110,10 +113,11 @@ export function traeAcpArgs(launch: Pick<AgentLaunch, 'nativeMemory' | 'cwd'>): 
 
 // A one-off request: read-only, kept nowhere, its own memories off, low effort; the prompt on stdin
 // and the last message in a file, as Codex's exec, whose flags it takes.
-export function traeQuickCommand(prompt: string, model: string | null, outputFile: string): QuickCommand {
+export async function traeQuickCommand(prompt: string, model: string | null, outputFile: string, accountEnv?: Record<string, string> | null): Promise<QuickCommand> {
+  const storage = await traeStorageArgs(accountEnv?.TRAE_HOME)
   return {
     command: 'traecli',
-    args: ['exec', '--json', ...(model ? ['-m', model] : []), ...NO_TRAE_MEMORIES, '-c', 'model_reasoning_effort="low"', '-s', 'read-only', '--skip-git-repo-check', '--ephemeral', '-o', outputFile, '--', '-'],
+    args: [...storage, 'exec', '--json', ...(model ? ['-m', model] : []), ...NO_TRAE_MEMORIES, '-c', 'model_reasoning_effort="low"', '-s', 'read-only', '--skip-git-repo-check', '--ephemeral', '-o', outputFile, '--', '-'],
     stdin: prompt,
     output: 'file'
   }

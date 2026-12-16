@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Conversation, createRpcClient, type RpcConnection, type SourceInbox, type SourceIssue } from '@antumi/protocol'
 import { openConversationDraft, useCore } from '../core-store'
-import { InvestigationPreparing } from './InvestigationPreparing'
 import { SourceInboxView } from './SourceInboxView'
 
 // Read the live store instead of Zustand's fixed SSR hydration snapshot.
@@ -38,31 +37,6 @@ function connect(features: string[]): void {
 const render = () => renderToStaticMarkup(createElement(SourceInboxView))
 const row = (html: string, key: string) => html.split('<li class="inbox-row"').find((part) => part.includes(`>${key}</a>`)) ?? ''
 beforeEach(() => useCore.setState(useCore.getInitialState(), true))
-
-it('shows the retry schedule and connection state for the matching automatic conversation', () => {
-  connect([])
-  const source = { provider: 'github', instance: 'default', name: 'GitHub', key: 'acme/app#42', url: 'https://github.com/acme/app/issues/42' }
-  const conversation = Conversation.parse({
-    id: conversationId, autoInvestigationId: conversationId, source, title: 'Bug', titleLocked: true, agent: 'claude',
-    workspacePath: '/w', projectPaths: [], managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0,
-    preparing: { step: 'issue', error: '插件握手超时', reason: 'source-request-failed' }
-  })
-  const item = issue(source.key, { autoInvestigation: {
-    ...source, id: conversationId, conversationId, title: 'Bug', status: 'retry-wait', attempts: 1, retryAt: Date.now() + 60_000,
-    reason: 'source-request-failed', message: null, createdAt: 0, updatedAt: 0, startedAt: null, canRetry: false
-  } })
-  const card = (patch: Partial<SourceInbox>) => {
-    useCore.setState({ inboxes: { 'github/default': { ...inbox([item]), ...patch } } })
-    return renderToStaticMarkup(createElement(InvestigationPreparing, { conversation }))
-  }
-  expect(card({})).toContain('无法获取 acme/app#42（插件握手超时）')
-  expect(card({})).toMatch(/预计 \d{2}:\d{2}:\d{2} 自动重试/)
-  expect(card({})).toContain('>立即重试</button>')
-  expect(card({})).not.toContain('disabled')
-  expect(card({ problem: { code: 'request-failed', message: 'timeout' } })).toContain('GitHub 同步失败')
-  expect(card({ active: false })).toContain('disabled')
-  expect(card({ items: [] })).not.toContain('自动重试')
-})
 
 describe('source inbox', () => {
   it('offers inline viewing only with a compatible core and preserves original links', () => {

@@ -3,6 +3,7 @@ import type { Conversation } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
 import { preparingError } from '../conversation-state'
 import { inboxKey } from '../source-inboxes'
+import { timeOfDay } from '../labels'
 import { t } from '../i18n'
 import { Spinner } from './Spinner'
 
@@ -20,7 +21,7 @@ export function InvestigationPreparing({ conversation }: { conversation: Convers
     const retryAt = waiting?.status === 'retry-wait' ? waiting.retryAt : null
     const hint = inbox && !inbox.active ? t('InvestigationPreparing.disconnected')
       : inbox?.problem && retryAt !== null ? t('InvestigationPreparing.refreshFailed', { source: source?.name ?? inbox.provider })
-      : retryAt !== null && retryAt > Date.now() ? t('InvestigationPreparing.retryAt', { time: new Date(retryAt).toLocaleTimeString(undefined, { hourCycle: 'h23' }) })
+      : retryAt !== null && retryAt > Date.now() ? t('InvestigationPreparing.retryAt', { time: timeOfDay(retryAt) })
       : retryAt !== null ? t('InvestigationPreparing.queued') : null
     const retry = async () => {
       setRetrying(true)

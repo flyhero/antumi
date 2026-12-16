@@ -7,7 +7,19 @@ import { useCore } from '../core-store'
 import { t } from '../i18n'
 import { ChatOptionsBar, effortOption, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
 
-vi.mock('../agent-models', async (importOriginal) => ({ ...(await importOriginal<typeof import('../agent-models')>()), useAgentCatalog: vi.fn() }))
+vi.mock('../agent-models', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../agent-models')>()
+  const useAgentCatalog = vi.fn()
+  return {
+    ...actual,
+    useAgentCatalog,
+    useAgentCatalogState: vi.fn((...args: Parameters<typeof actual.useAgentCatalog>) => ({
+      catalog: useAgentCatalog(...args),
+      refreshing: false,
+      refreshFailed: false
+    }))
+  }
+})
 vi.mock('../core-store', async (importOriginal) => {
   const store = await importOriginal<typeof import('../core-store')>()
   const useCore = Object.assign(<T>(select: (state: ReturnType<typeof store.useCore.getState>) => T) => select(store.useCore.getState()), store.useCore)

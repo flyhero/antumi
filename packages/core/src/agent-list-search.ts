@@ -33,9 +33,12 @@ export const broadNote = (count: number) => `query 匹配到 ${count} 个已保�
 export const noMatchNote = (count: number) => `${count} 个已保存的智能体里没有匹配 query 的，换个关键词再试。`
 
 // What to show of the saved agents: all of them, the ones a query finds, or a compact list.
-export function pickSaved<T extends Searchable>(saved: readonly T[], query: string | undefined): { shown: T[], compact: boolean, note?: string } {
+// A query that is a saved agent's exact id returns just that agent.
+export function pickSaved<T extends Searchable>(saved: readonly T[], query: string | undefined, idOf: (agent: T) => string | null | undefined = () => undefined): { shown: T[], compact: boolean, note?: string } {
   const text = query?.trim()
   if (text) {
+    const exact = saved.find((agent) => idOf(agent)?.toLowerCase() === text.toLowerCase())
+    if (exact) return { shown: [exact], compact: false }
     const shown = searchAgents(saved, text)
     if (!shown.length) return { shown, compact: false, note: noMatchNote(saved.length) }
     // A broad word can match most of them, which is the long list again.

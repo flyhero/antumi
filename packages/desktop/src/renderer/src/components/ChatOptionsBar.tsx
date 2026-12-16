@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { getLocale, localized, t } from '../i18n'
 import { agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
 import { perform, setConversationAccount, showError, useCore } from '../core-store'
-import { agentDefaultModelChoice, useAgentCatalog } from '../agent-models'
+import { agentDefaultModelChoice, useAgentCatalogState } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
 import { beginPermissionSwitch, endPermissionSwitch, usePermissionSwitching } from '../permission-switching'
 import { ProviderPicker } from './ProviderPicker'
@@ -160,7 +160,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const activeBackend = useAgentBackend(agent, Boolean(activeProvider))
   // A stage that lists levels only for the model it ran leaves a stopped chat's other models to the catalog, as core checks them.
   const fromCatalog = !running && (!state?.models.length || Boolean(agentDescriptor(agent).partialStageCatalog) || Boolean(conversation.providerChangePending))
-  const catalog = useAgentCatalog(agent, fromCatalog, activeProvider, conversation.modelProvider, next?.account ?? undefined)
+  const { catalog, refreshing: refreshingCatalog, refreshFailed: refreshCatalogFailed, refresh: refreshCatalog } = useAgentCatalogState(agent, fromCatalog, activeProvider, conversation.modelProvider, next?.account ?? undefined)
   const availableModels = conversation.providerChangePending
     ? catalog?.models ?? []
     : fromCatalog && catalog?.models.length ? catalog.models : state?.models ?? []
@@ -271,6 +271,9 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
           effort={effort}
           disabled={managed || switchingProvider || switchingPermission || !idle}
           title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? (idle ? undefined : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
+          onRefresh={!managed && !switchingProvider && !switchingPermission && idle ? refreshCatalog : undefined}
+          refreshing={refreshingCatalog}
+          refreshFailed={refreshCatalogFailed}
           onModel={(value) => set('model', value)}
           onEffort={(value) => set('effort', value)}
         />

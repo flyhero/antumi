@@ -278,9 +278,29 @@ export function ConversationDraft() {
 
   const catalogFailed = catalogResult === 'failed' || (key !== null && catalogResult === null)
   const catalog = catalogResult === 'retrying' ? undefined : typeof catalogResult === 'string' ? null : catalogResult
+  const [refreshingCatalogKey, setRefreshingCatalogKey] = useState<string | null>(null)
+  const [refreshFailedKey, setRefreshFailedKey] = useState<string | null>(null)
+  const canRefreshCatalog = Boolean(agent && key && !providerId && rpc?.features.includes('chat-catalog-refresh'))
   const retryCatalog = () => {
     if (!key) return
     setCatalogs((known) => ({ ...known, [key]: 'retrying' }))
+  }
+  const refreshCatalog = () => {
+    if (!agent || !key || !rpc || !canRefreshCatalog || refreshingCatalogKey === key) return
+    const targetKey = key
+    setRefreshFailedKey((prev) => (prev === targetKey ? null : prev))
+    setRefreshingCatalogKey(targetKey)
+    const request = rpc.call('conversations.chatCatalog', { agent, refresh: true, ...(catalogAccount ? { account: catalogAccount } : {}) })
+    void startupDeadline(request, 'chat catalog timed out', 30_000)
+      .then((next) => {
+        setCatalogs((known) => (next === null && known[targetKey] && typeof known[targetKey] !== 'string' ? known : { ...known, [targetKey]: next }))
+        if (next === null) setRefreshFailedKey(targetKey)
+      }, () => {
+        setRefreshFailedKey(targetKey)
+      })
+      .finally(() => {
+        setRefreshingCatalogKey((prev) => (prev === targetKey ? null : prev))
+      })
   }
   // A page starts where the agent (and its picked provider, if any) was last started from it.
   const draftChoices = usePreferences((s) => s.draftChoices)
@@ -686,6 +706,9 @@ export function ConversationDraft() {
                         model={modelId}
                         effort={effort}
                         disabled={busy}
+                        onRefresh={canRefreshCatalog && !busy ? refreshCatalog : undefined}
+                        refreshing={refreshingCatalogKey === key}
+                        refreshFailed={refreshFailedKey === key}
                         onModel={(value) => {
                           const next = catalog.models.find((each) => each.id === value)
                           // An effort or a speed tier the new model does not take goes with the old one.

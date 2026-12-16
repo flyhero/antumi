@@ -2,7 +2,7 @@ import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
-import { CheckIcon, ChevronDownIcon, PencilIcon, TrashIcon } from './icons'
+import { CheckIcon, ChevronDownIcon, PencilIcon, RefreshIcon, TrashIcon } from './icons'
 
 // `icon`: a mark before the label, in the menu and on the button, as an agent's. `section`: the
 // heading it is listed under, as an agent's group; options of one section come together. `leading`,
@@ -262,8 +262,35 @@ function usePickerSearch() {
   return { query, scrollRef, onQuery }
 }
 
-function PickerSearchHeader({ heading, label, query, onQuery, onEnter }: {
+function ModelHeading({ onRefresh, refreshing = false, refreshFailed = false }: {
+  onRefresh?: () => void
+  refreshing?: boolean
+  refreshFailed?: boolean
+}) {
+  if (!onRefresh) return <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>
+  const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : refreshFailed ? 'AgentModelPicker.refreshFailed' : 'AgentModelPicker.refreshModels')
+  return (
+    <div className="chat-picker-heading-row">
+      <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>
+      <button
+        type="button"
+        className="tool-button chat-picker-refresh"
+        disabled={refreshing}
+        aria-busy={refreshing || undefined}
+        data-tone={refreshFailed && !refreshing ? 'warning' : undefined}
+        aria-label={refreshLabel}
+        title={refreshLabel}
+        onClick={onRefresh}
+      >
+        <RefreshIcon />
+      </button>
+    </div>
+  )
+}
+
+function PickerSearchHeader({ heading, header, label, query, onQuery, onEnter }: {
   heading: string
+  header?: ReactNode
   label: string
   query: string
   onQuery: (next: string) => void
@@ -272,7 +299,7 @@ function PickerSearchHeader({ heading, label, query, onQuery, onEnter }: {
   const composing = useRef(false)
   return (
     <div className="chat-picker-header">
-      <div className="chat-picker-heading">{heading}</div>
+      {header ?? <div className="chat-picker-heading">{heading}</div>}
       <input
         className="input menu-search"
         data-menu-search=""
@@ -338,7 +365,7 @@ export type ModelOption = PickerOption & { efforts: readonly PickerOption[] }
 // explicitly, so a picked model can always be given back to the one the agent would run anyway.
 export type ModelDefaultChoice = { label: string; description?: string | null }
 
-export function ChatModelMenu({ models, model, effort, switching, efforts, defaultChoice, onPickModel, onDefault, onEffort }: {
+export function ChatModelMenu({ models, model, effort, switching, efforts, defaultChoice, onPickModel, onDefault, onEffort, onRefresh, refreshing = false, refreshFailed = false }: {
   models: readonly ModelOption[]
   model: string | null
   effort: string | null
@@ -348,15 +375,20 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
   onPickModel: (option: ModelOption) => void
   onDefault?: () => void
   onEffort: (effort: string) => void
+  onRefresh?: () => void
+  refreshing?: boolean
+  refreshFailed?: boolean
 }) {
   const { query, scrollRef, onQuery } = usePickerSearch()
   const searchable = models.length > 1
   const shown = searchable ? filterPickerOptions(models, query) : models
+  const heading = <ModelHeading onRefresh={onRefresh} refreshing={refreshing} refreshFailed={refreshFailed} />
   return (
     <>
       {searchable && (
         <PickerSearchHeader
           heading={t('AgentModelPicker.model')}
+          header={heading}
           label={t('ChatPicker.searchModels')}
           query={query}
           onQuery={onQuery}
@@ -367,7 +399,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
         />
       )}
       <div ref={scrollRef} className="chat-picker-scroll" data-menu-scroll="">
-        {!searchable && <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>}
+        {!searchable && heading}
         {defaultChoice && <PickerItem option={{ value: '', label: defaultChoice.label, description: defaultChoice.description ?? null }} checked={model === null && switching === null} onSelect={() => onDefault?.()} />}
         {shown.map((option) => (
           <PickerItem
@@ -410,7 +442,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
 // in their own scroller above a fixed effort footer so a long list cannot scroll or shake the chips.
 // Picking a model that has efforts keeps the menu open for them. A caller that keeps a default opens
 // the menu with the way back to it.
-export function ChatModelPicker({ models, model, resolvedModel, effort, onModel, onEffort, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'end', placement, size, lead }: {
+export function ChatModelPicker({ models, model, resolvedModel, effort, onModel, onEffort, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'end', placement, size, lead, onRefresh, refreshing = false, refreshFailed = false }: {
   models: readonly ModelOption[]
   model: string | null
   // What runs while nothing is picked, which the button names even as the menu keeps the default
@@ -429,6 +461,9 @@ export function ChatModelPicker({ models, model, resolvedModel, effort, onModel,
   placement?: 'above' | 'below'
   size?: PickerSize
   lead?: ReactNode
+  onRefresh?: () => void
+  refreshing?: boolean
+  refreshFailed?: boolean
 }) {
   // A switch a running agent has yet to confirm: its efforts show, but wait for it.
   const [picked, setPicked] = useState<string | null>(null)
@@ -470,6 +505,9 @@ export function ChatModelPicker({ models, model, resolvedModel, effort, onModel,
             if (option.value !== model) onModel(option.value)
           }}
           onEffort={onEffort}
+          onRefresh={onRefresh}
+          refreshing={refreshing}
+          refreshFailed={refreshFailed}
         />
       )}
     </PickerShell>

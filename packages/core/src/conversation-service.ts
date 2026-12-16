@@ -319,6 +319,8 @@ export class ConversationService {
   private capacityReleased: (() => void) | null = null
   private readonly freshCatalogs = new Set<AgentKind>()
   private readonly catalogs = new Map<AgentKind, Map<string | undefined, CatalogCacheEntry>>()
+  // agent|account whose last catalog probe failed, so the next probe says it is a retry.
+  private readonly failedCatalogs = new Set<string>()
   // Command reads by environment, each kept a while so typing / again starts no agent.
   private readonly commandReads = new Map<string, { at: number; read: Promise<ChatCommand[] | null> }>()
   private readonly catalogProblems = new Map<AgentKind, { account: string | undefined; reason: string; message: string; detail?: string }>()
@@ -3186,6 +3188,10 @@ export class ConversationService {
       return { id: launched.id, ...(home ? { home } : {}), ...(launched.env ? { env: launched.env } : {}) }
     }
     const probedAt = Date.now()
+    // Why the cache did not answer, logged with how long the probe took: a catalog probed again on
+    // every ask (#545) shows here as repeated lines, and the reason says which rule let it go.
+    const why = refresh ? 'refresh' : known ? 'config changed' : this.failedCatalogs.has(`${agent}|${account ?? ''}`) ? 'last probe failed' : 'first ask'
+    let ranAt = probedAt
     const entry: CatalogCacheEntry = {
       promise: Promise.resolve(null),
       // Advance past configModifiedAt on probes so same-ms edits or ahead-of-clock mtimes reuse the probe instead of looping.
@@ -3194,7 +3200,7 @@ export class ConversationService {
     const current = () => this.catalogs.get(agent)?.get(account) === entry
     const catalog = found
       ? Promise.resolve({ ...found.catalog, source: 'stage' as const, complete: false, observedAt: found.startedAt })
-      : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await accountContext(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent, account)).then((result) => {
+      : agentCliAccess.use(agent, async () => { ranAt = Date.now(); return adapter.catalog ? adapter.catalog(this.sessionsRoot, await accountContext(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent, account) }).then((result) => {
         if (current() && this.catalogProblems.get(agent)?.account === account) this.catalogProblems.delete(agent)
         if (!result) return null
         this.noteEfforts(agent, result.models)
@@ -3213,6 +3219,15 @@ export class ConversationService {
       })
     entry.promise = catalog
     scope.set(account, entry)
+    if (!found) {
+      void catalog.then((result) => {
+        const failedKey = `${agent}|${account ?? ''}`
+        if (result) this.failedCatalogs.delete(failedKey)
+        else this.failedCatalogs.add(failedKey)
+        const problem = this.catalogProblems.get(agent)
+        console.log(`[antumi-core] catalog ${agent}: probed (${why}) in ${Date.now() - probedAt} ms, ${ranAt - probedAt} ms of it waiting for the CLI; ${result ? `${result.models.length} models` : `failed${problem ? `: ${problem.reason}` : ''}`}`)
+      })
+    }
     // A probe that failed is tried again next time rather than remembered.
     void catalog.then((result) => {
       if (!current()) return

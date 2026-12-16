@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { agentToolsOverCore, askCallerToolOverCore } from './mcp-agent-tools'
@@ -99,7 +99,7 @@ describe('agent delegation MCP', () => {
     expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch')).toHaveLength(1)
   })
 
-  it('lists many saved agents compactly and searches them by query, keeping external agents whole', async () => {
+  it('lists many saved agents compactly and searches them by query, keeping external agents listed', async () => {
     const quota = { state: 'ok', window: null, stale: false }
     const saved = Array.from({ length: 25 }, (_, index) => ({ profileId: `00000002-0000-4000-8000-${String(index).padStart(12, '0')}`, name: index === 7 ? '代码审查' : `Agent ${index}`,
       description: index === 7 ? `审查代码${'。'.repeat(100)}` : `d${index} ${'x'.repeat(100)}`, agent: 'claude', capability: 'readOnly', readOnly: true, model: 'm', modelProvider: 'p', quota }))
@@ -120,9 +120,83 @@ describe('agent delegation MCP', () => {
     expect(compact[1]).toEqual({ id: saved[0]!.profileId, name: 'Agent 0', capability: 'readOnly', agent: 'claude', description: expect.stringMatching(/^d0 x+…$/) })
     expect(compact.at(-1)).toEqual({ note: expect.stringContaining('25') })
     const found = JSON.parse((await list.run({ query: '审查' })).content[0]!.text)
-    expect(found).toHaveLength(2)
+    expect(found).toHaveLength(3)
     expect(found[0]).toMatchObject({ name: '代码审查', description: `审查代码${'。'.repeat(100)}` })
-    expect(found[1]).toMatchObject({ name: 'Codex' })
+    expect(found[1]).toEqual(expect.objectContaining({ name: 'Codex' }))
+    expect(found[1]).not.toHaveProperty('models')
+    expect(found[2]).toEqual({ note: expect.stringContaining('models') })
+  })
+  describe('catalog deadline', () => {
+    afterEach(() => { vi.useRealTimers() })
+    const quota = { state: 'ok', window: null, stale: false }
+    const external = (agent: string) => ({ profileId: null, name: agent, description: '', agent, capability: null, readOnly: true, quota })
+    const savedId = '00000002-0000-4000-8000-000000000001'
+    const saved = { profileId: savedId, name: 'Reviewer', description: 'Reviews', agent: 'claude', capability: 'readOnly', readOnly: true, quota }
+    const catalog = { models: [{ id: 'm', label: 'M', description: null, isDefault: true, efforts: [] }] }
+    // chatCatalog answers are held until the test settles them.
+    function rig(targets: unknown[]) {
+      const frameSchema = z.object({ id: z.number(), method: z.string(), params: z.object({ agent: z.string().optional() }).passthrough() })
+      const pending = new Map<string, () => void>()
+      const asked: string[] = []
+      const client = createRpcClient((text) => {
+        const frame = frameSchema.parse(JSON.parse(text))
+        const reply = (result: unknown) => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result }))
+        if (frame.method === 'agentCalls.targets') return queueMicrotask(() => reply(targets))
+        asked.push(frame.params.agent ?? '')
+        pending.set(frame.params.agent ?? '', () => reply(catalog))
+      })
+      const rpc: RpcConnection = { ...client, features: ['direct-agent-calls'], close: () => {}, closed: new Promise(() => {}) }
+      const list = agentToolsOverCore(async (action) => action(rpc), '00000001-0000-4000-8000-000000000000', ['direct-agent-calls']).find((tool) => tool.spec.name === 'antumi_agent_list')!
+      return { asked, answer: (agent: string) => pending.get(agent)!(), run: async (input: Record<string, unknown>) => JSON.parse((await list.run(input)).content[0]!.text) }
+    }
+    it('asks every catalog at once and leaves a slow one out after the deadline', async () => {
+      vi.useFakeTimers()
+      const { asked, answer, run } = rig([external('codex'), external('gemini'), external('trae')])
+      const listing = run({})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asked).toEqual(['codex', 'gemini', 'trae'])
+      answer('codex')
+      await vi.advanceTimersByTimeAsync(1499)
+      let done = false
+      void listing.then(() => { done = true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(done).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      const result = await listing
+      expect(result).toEqual([
+        expect.objectContaining({ name: 'codex', models: [{ id: 'm', label: 'M', default: true }] }),
+        { name: 'gemini', agent: 'gemini', readOnly: true, quota: { state: 'ok' }, modelsUnavailable: true },
+        { name: 'trae', agent: 'trae', readOnly: true, quota: { state: 'ok' }, modelsUnavailable: true },
+        { note: expect.stringContaining('modelsUnavailable') }
+      ])
+    })
+    it('adds no note and keeps the output when every catalog answers in time', async () => {
+      const { answer, run } = rig([external('codex'), saved])
+      const listing = run({})
+      await vi.waitFor(() => answer('codex'))
+      expect(await listing).toEqual([
+        expect.objectContaining({ name: 'codex', models: [{ id: 'm', label: 'M', default: true }] }),
+        { id: savedId, name: 'Reviewer', description: 'Reviews', agent: 'claude', capability: 'readOnly', quota: { state: 'ok' } }
+      ])
+    })
+    it('looks a saved agent up by name or exact id without asking any catalog', async () => {
+      const { asked, run } = rig([external('codex'), saved])
+      for (const query of ['Reviewer', savedId.toUpperCase()]) {
+        const result = await run({ query })
+        expect(result).toEqual([
+          expect.objectContaining({ id: savedId, name: 'Reviewer' }),
+          { name: 'codex', agent: 'codex', readOnly: true, quota: { state: 'ok' } },
+          { note: expect.stringContaining('不列外部智能体的 models') }
+        ])
+      }
+      expect(asked).toEqual([])
+    })
+    it('returns just the saved agent whose id the query is', async () => {
+      const other = { ...saved, profileId: '00000002-0000-4000-8000-000000000002', name: 'Other', description: savedId }
+      const { run } = rig([other, saved])
+      const result = await run({ query: savedId })
+      expect(result.filter((entry: { id?: string }) => entry.id)).toEqual([expect.objectContaining({ id: savedId })])
+    })
   })
   it('lists speed tiers for a saved Codex agent and forwards an explicit selection only to supporting cores', async () => {
     const id = '00000001-0000-4000-8000-000000000000'

@@ -1,13 +1,14 @@
 import { useEffect, useState, type ComponentProps, type ReactElement } from 'react'
 import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, Switch, Text, TextInput, View, useColorScheme } from 'react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
-import { BatteryCharging, Bell, Download, Fingerprint, Gauge, Info, KeyRound, Laptop, LogOut, MessageSquare, Palette, Pencil, RefreshCw, Settings, Shield, SunMoon, Wifi, WifiOff } from 'lucide-react-native'
+import { BatteryCharging, Bell, Download, Fingerprint, Gauge, Info, KeyRound, Laptop, LogOut, MessageSquare, Minus, Palette, Pencil, Plus, RefreshCw, Settings, Shield, SunMoon, Wifi, WifiOff } from 'lucide-react-native'
 import { androidNotices, backgroundService, computerNotices } from '../android-connection'
 import { apkUpdatesAvailable, openApkUpdate } from '../apk-update'
+import { DEFAULT_CONTEXT_THRESHOLDS } from '../context-warning'
 import { t } from '../i18n'
 import { push, reset, useNavigation } from '../navigation'
 import { APPEARANCES, PALETTE_NAMES, appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from '../appearance-choice'
-import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, renameComputer, setAppearance, setBackgroundConnection, setConversationAlerts, setLock, setPalette, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
+import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, renameComputer, setAppearance, setBackgroundConnection, setContextWarning, setConversationAlerts, setLock, setPalette, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
 import { quotaNotices, openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
 import { sshAvailable } from '../ssh'
 import { sshSummary } from '../ssh-config'
@@ -16,7 +17,8 @@ import { PALETTES, radius, space, type, useTheme } from '../theme'
 import { checkNow, currentVersion, updatesSupported, useUpdate } from '../updates'
 import { updateFailure } from '../update-failure'
 import { Dialog } from './dialog'
-import { Button, ListGroup, ListRow, Muted, Segmented, tap } from './ui'
+import { Sheet } from './sheet'
+import { Button, IconButton, ListGroup, ListRow, Muted, Segmented, tap } from './ui'
 
 // The phone's settings as groups, shared by the 我的 tab and the settings reached with no computer
 // picked: notifications, appearance, security, the current computer and about.
@@ -185,6 +187,50 @@ export function AppearanceGroup() {
   )
 }
 
+function ContextThresholdRow({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (value: number) => void }) {
+  const theme = useTheme()
+  return (
+    <View style={styles.thresholdRow}>
+      <Text style={[type.rowTitle, { color: theme.text }]}>{label}</Text>
+      <View style={styles.stepper}>
+        <IconButton icon={Minus} label={t('decrease')} disabled={value <= min} onPress={() => onChange(Math.max(min, value - 5))} />
+        <Text style={[type.title, styles.percent, { color: theme.text }]}>{value}%</Text>
+        <IconButton icon={Plus} label={t('increase')} disabled={value >= max} onPress={() => onChange(Math.min(max, value + 5))} />
+      </View>
+    </View>
+  )
+}
+
+// Where the chat page's context percentage turns yellow, then red.
+export function ContextGroup() {
+  const settings = useSession((s) => s.settings)
+  const [open, setOpen] = useState(false)
+  const contextWarning = settings.contextWarning ?? DEFAULT_CONTEXT_THRESHOLDS
+  return (
+    <>
+      <ListGroup title={t('context')}>
+        <ListRow icon={Gauge} title={t('contextWarning')}
+          subtitle={t('contextWarningLevels', { warning: contextWarning.warning, critical: contextWarning.critical })}
+          onPress={() => setOpen(true)} />
+      </ListGroup>
+      {open ? (
+        <Sheet title={t('contextWarning')} onClose={() => setOpen(false)}>
+          <Muted>{t('contextWarningHint')}</Muted>
+          <View>
+            <ContextThresholdRow label={t('contextWarningYellow')} value={contextWarning.warning}
+              min={5} max={contextWarning.critical - 5}
+              onChange={(warning) => void setContextWarning({ ...contextWarning, warning })} />
+            <ContextThresholdRow label={t('contextWarningRed')} value={contextWarning.critical}
+              min={contextWarning.warning + 5} max={100}
+              onChange={(critical) => void setContextWarning({ ...contextWarning, critical })} />
+          </View>
+          <Button label={t('reset')} kind="ghost" onPress={() => void setContextWarning(DEFAULT_CONTEXT_THRESHOLDS)} />
+        </Sheet>
+      ) : null}
+    </>
+  )
+}
+
 export function SecurityGroup() {
   const settings = useSession((s) => s.settings)
   const [lockable, setLockable] = useState<boolean | null>(null)
@@ -306,5 +352,8 @@ const styles = StyleSheet.create({
   edit: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   rename: { borderRadius: radius.control, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: 42 },
   dialogActions: { flexDirection: 'row', gap: space.sm },
-  dialogButton: { flex: 1 }
+  dialogButton: { flex: 1 },
+  thresholdRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md, paddingVertical: space.sm },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  percent: { minWidth: 52, textAlign: 'center' }
 })

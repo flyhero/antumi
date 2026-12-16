@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { APPEARANCES, PALETTE_NAMES } from './appearance-choice'
 import { SshConfig } from './ssh-config'
 import { parseStoredDrafts, serializeStoredDrafts, type StoredDraft, type StoredDrafts } from './chat-drafts'
+import { DEFAULT_CONTEXT_THRESHOLDS, normalizeContextThresholds } from './context-warning'
 
 // What the phone keeps. Its key and the computers it paired with go in the Keystore / Keychain,
 // this device only, never into a backup: a new phone pairs again. Conversations seen lately are
@@ -45,6 +46,13 @@ export type ProjectFilterTab = keyof NonNullable<Computer['projectFilters']>
 export const computerLabel = (computer: Pick<Computer, 'name' | 'customName'>): string =>
   computer.customName?.trim() || computer.name
 
+// The share of a chat's context window where its percentage turns yellow, then red.
+export const ContextWarning = z.object({
+  warning: z.number().int().catch(DEFAULT_CONTEXT_THRESHOLDS.warning),
+  critical: z.number().int().catch(DEFAULT_CONTEXT_THRESHOLDS.critical)
+}).transform(({ warning, critical }) => normalizeContextThresholds(warning, critical)).catch(DEFAULT_CONTEXT_THRESHOLDS)
+export type ContextWarning = z.infer<typeof ContextWarning>
+
 const Settings = z.object({
   lock: z.boolean().catch(false),
   backgroundConnection: z.boolean().catch(false),
@@ -52,7 +60,8 @@ const Settings = z.object({
   // Missing means the default; one this version does not know (from a newer one) reads as missing.
   palette: z.enum(PALETTE_NAMES).optional().catch(undefined),
   appearance: z.enum(APPEARANCES).optional().catch(undefined),
-  defaultProviders: z.record(z.string(), z.record(z.string(), z.string().nullable())).optional()
+  defaultProviders: z.record(z.string(), z.record(z.string(), z.string().nullable())).optional(),
+  contextWarning: ContextWarning.optional().catch(undefined)
 })
 export type Settings = z.infer<typeof Settings>
 

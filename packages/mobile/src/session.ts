@@ -71,6 +71,7 @@ import { closeSshTunnel, forgetSshPassword, listSshKeys, openSshTunnel, runSshHe
 import type { SshConfig, SshEndpoint } from './ssh-config'
 import { computerUrls, connectWithSsh, tunnelUrl } from './ssh-connection'
 import { helperEvents, helperFailure, pairingUri, SshPairingError } from './ssh-pairing'
+import { DEFAULT_CONTEXT_THRESHOLDS, normalizeContextThresholds, type ContextThresholds } from './context-warning'
 import { appendUploadedFiles, textWithoutUploadedFiles, uploadedFiles, type UploadedFile } from './uploaded-files'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
@@ -116,7 +117,7 @@ type State = {
 export const useSession = create<State>()(() => ({
   ready: false,
   locked: false,
-  settings: { lock: false, backgroundConnection: false, conversationAlerts: false },
+  settings: { lock: false, backgroundConnection: false, conversationAlerts: false, contextWarning: DEFAULT_CONTEXT_THRESHOLDS },
   computers: [],
   current: null,
   status: 'idle',
@@ -672,6 +673,10 @@ export async function setPalette(palette: PaletteName): Promise<void> {
 export async function setAppearance(appearance: AppearanceChoice): Promise<void> {
   applyLook(paletteOf(useSession.getState().settings.palette), appearance)
   await updateSettings({ appearance }).catch(() => say(t('settingsSaveFailed')))
+}
+
+export async function setContextWarning(thresholds: ContextThresholds): Promise<void> {
+  await updateSettings({ contextWarning: normalizeContextThresholds(thresholds.warning, thresholds.critical) })
 }
 
 async function updateSettings(change: Partial<Settings>): Promise<void> {

@@ -1,6 +1,6 @@
 import { ComputerList, openPairedComputer } from '../components/computers'
 import { QuotaRows, useNow } from '../components/quota'
-import { AboutGroup, AppearanceGroup, NotificationGroup, SecurityGroup, ThisComputerGroup } from '../components/settings-groups'
+import { AboutGroup, AppearanceGroup, ContextGroup, NotificationGroup, SecurityGroup, ThisComputerGroup } from '../components/settings-groups'
 import { TabScreen, useTabShown } from '../components/tab-screen'
 import { t } from '../i18n'
 import { push } from '../navigation'
@@ -19,6 +19,7 @@ export function MeScreen() {
       {computer ? <QuotaRows title={several ? t('quotaOn', { name: computerLabel(computer) }) : t('quota')} now={now} /> : null}
       <NotificationGroup computer={computer} />
       <AppearanceGroup />
+      <ContextGroup />
       <SecurityGroup />
       {computer ? <ThisComputerGroup computer={computer} /> : null}
       <AboutGroup />

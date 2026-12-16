@@ -31,6 +31,7 @@ import { bars, radius, space, type, useTheme } from '../theme'
 import { composerAction, composerShape, draftEmpty, optionsEntry } from '../composer-state'
 import { textWithoutUploadedFiles, uploadedFiles } from '../uploaded-files'
 import { handOffable } from './HandoffScreen'
+import { contextLevel, DEFAULT_CONTEXT_THRESHOLDS } from '../context-warning'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
@@ -50,12 +51,14 @@ function latestState(items: readonly ChatItem[]): StateItem | null {
 }
 
 // Where the conversation runs, then how full its context is: by share of the window, or only the
-// tokens where the agent reports no window. Tinted as it nears full, at the desktop's thresholds.
+// tokens where the agent reports no window. Tinted at the warning levels set in Settings.
 // A long place gives way; the context use always shows whole.
 function Subtitle({ place, context }: { place: string; context: ChatContextUse | null }) {
   const theme = useTheme()
+  const thresholds = useSession((s) => s.settings.contextWarning) ?? DEFAULT_CONTEXT_THRESHOLDS
   const ratio = context?.window ? Math.min(1, context.used / context.window) : null
-  const color = ratio === null || ratio < 0.6 ? theme.text3 : ratio < 0.85 ? theme.waiting : theme.danger
+  const level = contextLevel(context, thresholds)
+  const color = level === 'critical' ? theme.danger : level === 'warning' ? theme.waiting : theme.text3
   return (
     <View style={styles.subtitle}>
       <Text style={[type.meta, styles.place, { color: theme.text3 }]} numberOfLines={1}>{place}</Text>

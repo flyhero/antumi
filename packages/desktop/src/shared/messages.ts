@@ -12457,6 +12457,10 @@ export const MESSAGES = {
   "InvestigationPreparing.fetchingImages": {"zh": "{key} 的正文已拉取，正在下载附件图片，最多再等几秒…", "en": "Got the text of {key}; downloading its images, a few seconds at most…"},
   "InvestigationPreparing.failed": {"zh": "{key} 没拉取到：{error}", "en": "Could not fetch {key}: {error}"},
   "InvestigationPreparing.waitForTheIssue": {"zh": "等问题拉取完再发消息", "en": "Wait for the issue before sending"},
+  "InvestigationPreparing.disconnected": {"zh": "来源未连接，请在设置中重新连接后重试。", "en": "Reconnect the source in Settings before retrying."},
+  "InvestigationPreparing.refreshFailed": {"zh": "来源同步失败（{error}），重试时会重新检查连接。", "en": "Source sync failed ({error}). Retry to check the connection again."},
+  "InvestigationPreparing.retryAt": {"zh": "最早于 {time} 自动重试，也可立即重试。", "en": "Automatic retry from {time}. You can also retry now."},
+  "InvestigationPreparing.queued": {"zh": "已排队，等待自动重试。", "en": "Queued for automatic retry."},
   "InvestigationPreparing.retryFirst": {"zh": "先重试拉取问题", "en": "Retry fetching the issue first"},
   "conversationState.starting": {
     "zh": "启动中",

@@ -458,11 +458,13 @@ export class SourceInvestigationService {
   }
   retry(id: string): AutoInvestigationRun {
     const run = this.require(id)
-    if (this.draftAlreadyLinked(run) || !run.canRetry || run.submitted) throw new Rejection('invalid-params', '请打开会话继续处理')
+    // Expedite the existing schedule without resetting its backoff budget.
+    const waiting = run.status === 'retry-wait' && run.conversationId === id
+    if (this.draftAlreadyLinked(run) || (!waiting && !run.canRetry) || run.submitted) throw new Rejection('invalid-params', '请打开会话继续处理')
     const setting = this.store.setting(run.provider, run.instance)
     if (!setting?.config.enabled || !setting.baselineReady || run.binding !== setting.binding || run.scope !== setting.scope) throw new Rejection('source-changed', '请检查来源和事项自动化设置')
     this.store.saveSetting({ ...setting, reason: null, message: null })
-    const next = this.update(run, { status: 'retry-wait', attempts: 0, retryAt: this.now(), canRetry: false, reason: null, message: null })
+    const next = this.update(run, { status: 'retry-wait', attempts: waiting ? run.attempts : 0, retryAt: this.now(), canRetry: false, reason: null, message: null })
     void this.tick()
     return AutoInvestigationRun.parse(next)
   }

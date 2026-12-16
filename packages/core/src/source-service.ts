@@ -621,7 +621,13 @@ export class SourceService {
       const run = this.automatic.pending(conversationId)
       if (run && (run.status === 'cancelled' || run.status === 'skipped' || !this.automatic.info(run.provider, run.instance).config.enabled)) this.automatic.takeover(conversationId)
       else {
-        this.automatic.retry(conversationId)
+        const { provider, instance } = this.automatic.retry(conversationId)
+        // The scheduler needs a healthy inbox even when the retry is due now.
+        if (!this.automaticSnapshot(provider, instance)?.healthy) {
+          const inbox = await this.refresh(provider, instance)
+          if (inbox.problem) throw new Rejection(`source-${inbox.problem.code}`, inbox.problem.message)
+          if (!inbox.active) throw new Rejection('source-changed', '请检查来源和事项自动化设置')
+        }
         return this.requireConversations().get(conversationId)
       }
     }

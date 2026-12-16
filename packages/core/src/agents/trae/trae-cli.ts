@@ -11,7 +11,7 @@ import { checkCliVersion } from '../cli-version-check'
 import type { AgentDetection, AgentLaunch, QuickCommand } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { traeDialect } from './trae-dialect'
-import { traeStorageArgs } from './trae-account'
+import { TRAE_SECRET_STORAGE, traeStorageArgs } from './trae-account'
 
 const execute = promisify(execFile)
 
@@ -29,17 +29,20 @@ async function versionOutput(command: string): Promise<string> {
   return result?.stdout ?? ''
 }
 
+function checkEncryptedStorage(output: string, version: string | null): void {
+  if (version === '0.221.0' && process.platform === 'win32' && process.arch === 'x64' && /^installation: public\s*$/m.test(output)) {
+    throw new Rejection('trae-login-unavailable', 'Windows 版 TRAE CLI 0.221.0 无法读写加密登录。可在 PowerShell 运行 traecli update --version 0.219.0 安装兼容版本后重试。自动更新可能再次升级 CLI。')
+  }
+}
+
 export async function checkTraeLogin(): Promise<string[]> {
   if (process.platform !== 'win32' || process.arch !== 'x64') return []
   const command = await findOnPath('traecli', process.env.PATH ?? '', process.platform)
   if (!command) return []
   const output = await versionOutput(command)
-  if (!/^installation: public\s*$/m.test(output)) return []
   const version = parseVersion(output)
-  if (version === '0.221.0') {
-    throw new Rejection('trae-login-unavailable', 'Windows 版 TRAE CLI 0.221.0 无法加密保存个人账号登录。可在 PowerShell 运行 traecli update --version 0.219.0 安装兼容版本，再重试登录。')
-  }
-  return version === '0.219.0' ? ['--enable', 'secret_auth_storage'] : []
+  checkEncryptedStorage(output, version)
+  return version === '0.219.0' && /^installation: public\s*$/m.test(output) ? [...TRAE_SECRET_STORAGE] : []
 }
 
 // `traecli login status` says so and exits 0 once signed in, and exits non-zero while not.
@@ -63,12 +66,15 @@ export async function detectTrae(pathEnv: string, platform: NodeJS.Platform): Pr
   }
 }
 
-export async function requireTrae(): Promise<string> {
+export async function requireTrae(home?: string) {
   const command = await findOnPath('traecli', process.env.PATH ?? '', process.platform)
   if (!command) throw new Rejection('trae-cli-missing', '未找到 TRAE CLI，请安装后重新检测')
-  const version = parseVersion(await versionOutput(command))
+  const output = await versionOutput(command)
+  const version = parseVersion(output)
   checkCliVersion(command, version, traeCompatible(version), new Rejection('trae-upgrade-required', '请升级到 TRAE CLI 2.0（0.217.0 以上）'))
-  return command
+  const leadingArgs = await traeStorageArgs(home)
+  if (leadingArgs.length) checkEncryptedStorage(output, version)
+  return { command, leadingArgs }
 }
 
 export const TRAE_ACP_ARGS: readonly string[] = ['acp', 'serve']
@@ -115,8 +121,8 @@ export function traeQuickCommand(prompt: string, model: string | null, outputFil
 
 // Session creation lists its models without sending anything to the model.
 export async function traeCatalog(cwd: string, account?: { env?: Record<string, string> }): Promise<ChatCatalog | null> {
-  const storage = await traeStorageArgs(account?.env?.TRAE_HOME)
-  return probeChatCatalog(new AcpDriver(traeDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command: await requireTrae(), args: [...storage, ...traeTrustArgs(cwd), ...TRAE_ACP_ARGS], env: account?.env }, cwd, undefined, 'trae')
+  const { command, leadingArgs } = await requireTrae(account?.env?.TRAE_HOME)
+  return probeChatCatalog(new AcpDriver(traeDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command, args: [...leadingArgs, ...traeTrustArgs(cwd), ...TRAE_ACP_ARGS], env: account?.env }, cwd, undefined, 'trae')
 }
 
 // Its official installer: into ~/.local/bin on macOS and Linux, asking before it adds that to the

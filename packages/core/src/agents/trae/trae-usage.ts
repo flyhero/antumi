@@ -6,7 +6,7 @@ import type { UsageSubscription, UsageWallet, UsageWindow } from '@antumi/protoc
 import { planLaunch } from '@antumi/protocol/node'
 import { buildActiveAgentChildEnv, refreshActiveAgentProxy } from '../../agent-proxy'
 import { UsageFetchError, type UsageAccountContext, type UsageReading } from '../../usage-source'
-import { legacyIdentity, traeSiteEnv, traeStorageArgs } from './trae-account'
+import { legacyIdentity, TRAE_SECRET_STORAGE, traeSiteEnv, traeStorageArgs } from './trae-account'
 
 // TRAE CLI's app server speaks JSONL over stdio (no jsonrpc field), as its own schema describes:
 // `app-server generate-json-schema --experimental` prints it. `account/rateLimits/read` answers the
@@ -409,7 +409,7 @@ const TraeAccountResult = z.object({
 
 export async function readTraeAccount(home?: string, deps: TraeUsageDeps = {}) {
   await refreshActiveAgentProxy()
-  const launch = planLaunch(deps.command ?? 'traecli', ['--enable', 'secret_auth_storage', 'app-server', '--stdio'], os.tmpdir(), queryEnv(home, null))
+  const launch = planLaunch(deps.command ?? 'traecli', [...TRAE_SECRET_STORAGE, 'app-server', '--stdio'], os.tmpdir(), queryEnv(home, null))
   const io = (deps.spawn ?? spawnAppServer)(launch.file, launch.args, { env: launch.env, cwd: os.tmpdir(), windowsHide: true })
   try {
     return TraeAccountResult.parse(await readFromAppServer(io, 'account/read', deps.timeoutMs)).account

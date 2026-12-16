@@ -14,6 +14,7 @@ import type { CheckinClaim, CheckinReading, CreditsAuth } from './agents/agent-a
 import { readableUsage, UsageService } from './usage-service'
 import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
 import { UsageFetchError, type UsageReading } from './usage-source'
+import { requireTrae } from './agents/trae/trae-cli'
 import { writeTestNodeCommand } from './test-node-command'
 
 const originalAdapterOf = adapters.adapterOf
@@ -957,10 +958,17 @@ describe('AgentAccountStore', () => {
     await expect(accounts.login('trae', 'default')).rejects.toThrow('0.221.0')
     expect(signIns).toHaveLength(0)
     expect(accounts.list().accounts.filter((a) => a.agent === 'trae')).toHaveLength(1)
+    const home = path.join(root, 'encrypted')
+    const secrets = path.join(home, 'cli', 'secrets')
+    mkdirSync(secrets, { recursive: true })
+    await expect(requireTrae(home)).resolves.toMatchObject({ leadingArgs: [] })
+    writeFileSync(path.join(secrets, 'traecli_auth.age'), 'fixture')
+    await expect(requireTrae(home)).rejects.toThrow('traecli update --version 0.219.0')
     version('0.219.0')
     await accounts.add('trae', 'other')
-    expect(signIns[0]?.args).toContain('secret_auth_storage')
+    expect(signIns[0]?.args).toContain('features.secret_auth_storage=true')
     version('0.222.0')
+    await expect(requireTrae(home)).resolves.toMatchObject({ leadingArgs: ['-c', 'features.secret_auth_storage=true'] })
     await accounts.login('trae', 'default')
     expect(signIns[1]?.args).toEqual(['--enable', 'personal_user_login', 'login', '--personal'])
   })

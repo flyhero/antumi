@@ -64,13 +64,16 @@ async function entryAt(file: string) {
   })
 }
 
+// 0.219 and 0.221 ignore unknown feature keys in -c but reject them with --enable.
+export const TRAE_SECRET_STORAGE = ['-c', 'features.secret_auth_storage=true'] as const
+
 // A usage refresh or removal may be the first operation after upgrading.
 export async function traeStorageArgs(home?: string): Promise<string[]> {
   if (home) await detachSharedSecrets(home)
   const file = await entryAt(path.join(home ?? traeDefaultHome(), 'cli', 'secrets', 'traecli_auth.age'))
   if (!file) return []
   if (!file.isFile()) throw new Error('TRAE 账号的加密凭据不是独立文件')
-  return ['--enable', 'secret_auth_storage']
+  return [...TRAE_SECRET_STORAGE]
 }
 
 async function checkTraeIdentity(home: string | undefined) {

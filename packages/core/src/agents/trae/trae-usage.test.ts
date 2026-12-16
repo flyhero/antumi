@@ -406,7 +406,7 @@ describe('readTraeUsage over the app server', () => {
     const spawn = vi.fn<SpawnAppServer>(() => server.io)
     expect(await readTraeUsage(root, { ...account, signedIn: false }, { command: process.execPath, spawn })).toMatchObject({ signedIn: true })
     expect(spawn).toHaveBeenCalledOnce()
-    expect(spawn.mock.calls[0]?.[1]).toEqual(['--enable', 'secret_auth_storage', 'app-server', '--stdio'])
+    expect(spawn.mock.calls[0]?.[1]).toEqual(['-c', 'features.secret_auth_storage=true', 'app-server', '--stdio'])
   })
 
   it('starts the process when a sign-in the store has not checked is already in the folder', async () => {

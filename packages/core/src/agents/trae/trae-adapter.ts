@@ -4,7 +4,7 @@ import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { parseCodexQuick } from '../../model-metering'
 import { traeDialect } from './trae-dialect'
-import { traeAccounts, hasTraeCredentials, traeStorageArgs } from './trae-account'
+import { traeAccounts, hasTraeCredentials } from './trae-account'
 import { traeCheckinAuth, traeCheckinRetryAfter, traeCheckinStatus, traeClaimCheckin } from './trae-checkin'
 import { checkTraeLogin, detectTrae, requireTrae, traeAcpArgs, traeCatalog, traeInstallation, traeQuickCommand } from './trae-cli'
 import { readTraeUsage } from './trae-usage'
@@ -46,7 +46,7 @@ export const trae: AgentAdapter = {
   installWithoutApplication: true,
   launch: {
     mcp: (server) => server,
-    prepare: async (_stage, _mcp, launch) => ({ command: await requireTrae(), leadingArgs: await traeStorageArgs(launch.account?.env.TRAE_HOME) }),
+    prepare: (_stage, _mcp, launch) => requireTrae(launch.account?.env.TRAE_HOME),
     ready: async () => {}
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },

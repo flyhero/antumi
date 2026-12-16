@@ -498,6 +498,8 @@ Agent 的命令从不经过 shell，Windows 上也一样，而 npm、pnpm 装的
 
 设置 → 运行 可以限制同时运行的 Agent 进程总数（默认 20）和每款 Agent 的进程数（默认各 6）。聊天、任务、规划共用额度；等待你批准的 Agent 也占额度，终端面板和内置浏览器不占。调低上限不会结束已运行的进程。额度满时要启动新进程，core 结束空闲的进程腾出名额（`ConversationService.room`），空闲最久的先结束；上限调得比正在跑的少好几个时，一次结束到够为止，不用等 30 分钟的空闲回收：空闲的意思同下文（没有回合在跑、没有后台命令、没有等你处理的请求、没有排队的消息），也不动正在启动或已为下一条消息准备好的进程。满的是某款 Agent 自己的上限时只结束这款的。有这样的进程可结束时，查额度（`capacityAvailable`）就算有额度，启动时先占住名额再结束它，两个同时启动的不会算上同一个。被结束的会话下次发消息时接着同一个会话启动。服务（定时、委派、例程、任务等）查额度也一样。手动启动超过上限时会提示等待或预约；预约保存在 core 中，额度满时留在等待队列，不消耗失败重试次数，有会话结束便再次尝试。正在运行的进程由 daemon 持有，core 重启后会重新接管并计入额度。
 
+**线程数与 pids 限额**：`host-limits.ts` 在 core 加载时读一次 Linux 的 `/proc/self/limits` 中 `Max processes` 和 cgroup（含各级祖先）的 `pids.max`，任一有限限额不超过 1024 时认为主机受 pids 限额约束。此时 Codex 的所有启动路径（普通会话、锁定会话、quick 和 warmup）都带 `TOKIO_WORKER_THREADS=2`、`RAYON_NUM_THREADS=2`，避免每个对话的空闲 worker 按 CPU 数占满额度；其他主机保持 Codex 默认值。受限主机上 Codex 执行的 shell 命令会继承这两个变量，里面运行的 Tokio/Rayon 程序也会少用线程。Antumi 启动自己的 MCP 服务时，Node 固定带 `--v8-pool-size=1`、`--disable-sigusr1` 和 `UV_THREADPOOL_SIZE=2`（`mcp-command.ts`，需要 Node ≥ 22.14）；`mcp-main --run` 启动用户自己的 MCP 服务器时不继承 `UV_THREADPOOL_SIZE`（`user-mcp-launch.ts` 的 `serverEnv`）。
+
 
 **额度用完后自动继续**（`UsageLimitResumes`）：一轮撞上额度后，core 排一次续跑，额度恢复（或换到有额度的账号）就发「继续」。不知道什么时候恢复时（服务商通常不说），第一次立即续跑，续跑后 2 分钟内又撞上就等 15 分钟再试。连续撞上额度、中间没有一轮跑完的，第 4 次起不再自动续跑：续跑任务记为 `auto-continue-stopped`，卡片标出 `autoContinueStopped`、取消勾选，用户可以「立即重试」（为这一次新建续跑并马上发出）或重新勾选。一轮跑完、用户自己发消息或停止、重新勾选，都会让计数从头开始；计数只在内存里，core 重启后也从头算。
 ### 页面与关闭

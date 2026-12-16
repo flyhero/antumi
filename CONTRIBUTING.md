@@ -35,7 +35,7 @@
 
 ## 从源码运行
 
-需要 Node ≥ 22.13 和 pnpm 12。
+需要 Node ≥ 22.14 和 pnpm 12。
 
 ```bash
 pnpm install
@@ -108,7 +108,7 @@ Check your plan against these before you start; PRs are reviewed against them to
 
 ## Running from source
 
-You need Node ≥ 22.13 and pnpm 12.
+You need Node ≥ 22.14 and pnpm 12.
 
 ```bash
 pnpm install

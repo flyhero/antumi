@@ -11,13 +11,17 @@ import { codexExecutable, detectCodex, findCodexCli } from './codex-cli'
 import { prepareCodexLockdown } from './codex-lockdown'
 import { prepareCodexHistory } from './codex-history'
 import { codexProviderModels } from './codex-provider'
+import { codexThreadEnv } from './codex-threads'
 import { codexTranscripts } from './codex-transcripts'
 import { codexAuthentication, hasCodexCredentials, readCodexUsage, useCodexResetCredit } from './codex-usage'
 
 export const codex: AgentAdapter = {
   warmup: {
     // A desktop-only CLI is not on the daemon's PATH, and its folder moves with every update.
-    probe: async () => ({ command: await codexExecutable(), args: ['mcp', 'list', '--json'], stdin: null, output: 'stdout' }),
+    probe: async () => {
+      const env = codexThreadEnv()
+      return { command: await codexExecutable(), args: ['mcp', 'list', '--json'], stdin: null, output: 'stdout', ...(env ? { env: { ...env } } : {}) }
+    },
     args: codexWarmupArgs
   },
   usageTranscripts: { format: 'codex', home: (home) => home ?? codexDefaultHome() },
@@ -76,11 +80,15 @@ export const codex: AgentAdapter = {
   // answer comes from a file.
   quick: {
     parse: parseCodexQuick,
-    command: async (prompt, model, outputFile) => ({
-      command: await codexExecutable(),
-      args: ['exec', '--json', ...(model ? ['-m', model] : []), '-c', 'model_reasoning_effort="low"', '-s', 'read-only', '--skip-git-repo-check', '--ephemeral', '-o', outputFile, '--', '-'],
-      stdin: prompt,
-      output: 'file'
-    })
+    command: async (prompt, model, outputFile) => {
+      const env = codexThreadEnv()
+      return {
+        command: await codexExecutable(),
+        args: ['exec', '--json', ...(model ? ['-m', model] : []), '-c', 'model_reasoning_effort="low"', '-s', 'read-only', '--skip-git-repo-check', '--ephemeral', '-o', outputFile, '--', '-'],
+        stdin: prompt,
+        output: 'file',
+        ...(env ? { env: { ...env } } : {})
+      }
+    }
   }
 }

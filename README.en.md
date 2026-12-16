@@ -326,7 +326,7 @@ Yes. Under Settings → Workspace → Runtime location, move the backend into a 
 <details>
 <summary><b>How do I run it from source?</b></summary>
 
-You need Node ≥ 22.13 and pnpm 12.
+You need Node ≥ 22.14 and pnpm 12.
 
 ```bash
 git clone https://github.com/flyhero/antumi.git

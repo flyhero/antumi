@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentLaunch, AgentStage } from '../agent-adapter'
 import { CodexAppServer } from './codex-app-server'
 import { codexCommand } from './codex-command'
 import { prepareCodexLockdown } from './codex-lockdown'
+
+vi.mock('./codex-threads', () => ({ codexThreadEnv: () => ({ TOKIO_WORKER_THREADS: '2', RAYON_NUM_THREADS: '2' }) }))
 
 const launch: AgentLaunch = {
   providerSessionId: null, resume: false, handoffPath: null, extraProjects: [],
@@ -25,7 +27,7 @@ describe('Codex channel launch', () => {
 
   it('starts only the channel MCP tools, without native tools or account configuration', () => {
     const command = codexCommand({ ...launch, account: { id: 'work', env: { CODEX_HOME: '/hostile/account', SECRET: 'hostile-secret' } } })
-    expect(command.env).toBeUndefined()
+    expect(command.env).toEqual({ TOKIO_WORKER_THREADS: '2', RAYON_NUM_THREADS: '2' })
     expect(command.args).toEqual(expect.arrayContaining([
       '--strict-config', 'features.shell_tool=false', 'features.unified_exec=false', 'features.view_image=false',
       'features.multi_agent=false', 'features.multi_agent_v2=false', 'features.plugins=false', 'features.hooks=false',

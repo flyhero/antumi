@@ -326,7 +326,7 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 <details>
 <summary><b>怎么从源码运行？</b></summary>
 
-需要 Node ≥ 22.13 和 pnpm 12。
+需要 Node ≥ 22.14 和 pnpm 12。
 
 ```bash
 git clone https://github.com/flyhero/antumi.git

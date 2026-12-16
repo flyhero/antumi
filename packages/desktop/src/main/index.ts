@@ -569,6 +569,10 @@ ipcMain.handle('antumi:browser-occluded', (event, occluded: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender)
   if (owner) slot.setOccluded(owner, occluded === true)
 })
+ipcMain.handle('antumi:browser-snapshot', async (event) => {
+  const owner = BrowserWindow.fromWebContents(event.sender)
+  return owner ? slot.snapshot(owner) : null
+})
 
 const PanelShortcut = z.object({ action: ShortcutAction, addressFocused: z.boolean() })
 
@@ -1377,7 +1381,7 @@ void app.whenReady().then(async () => {
       mirror: files ? async (local: string) => { const put = await files.put(local, 'downloads'); return put.kind === 'ok' ? put.path : null } : null
     }
   }
-  void backendStart.then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote).then(
+  void backendStart.then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote, uiText).then(
     (host) => {
       browserHost = host
       backend.browserHostStarted(host.server)

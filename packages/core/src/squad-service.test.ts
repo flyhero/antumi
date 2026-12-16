@@ -702,6 +702,89 @@ describe('squad execution', () => {
       ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, ...build } : member.id === id(3) ? { ...member, ...second } : member)
     })
 
+    it('grants a paused run in place and restores capped developers without widening an explicit ask', async () => {
+      store.update(squad.id, developers({ permissionMode: 'bypass' }, { permissionMode: 'ask' }))
+      const run = await start()
+      expect(run.canGrantBypass).toBe(true)
+      expect(run.memberModes?.[id(2)]).not.toBe('bypass')
+      const leader = leaderId()
+      await squads.control(run.id, 'stop')
+      const granted = await squads.grantBypass(run.id)
+      expect(granted).toMatchObject({ state: 'paused', permissionMode: 'bypass', allowBypass: true,
+        memberModes: { [id(2)]: 'bypass', [id(3)]: 'ask' } })
+      expect(current().canGrantBypass).toBeUndefined()
+      await squads.control(run.id, 'resume')
+      expect(leaderId()).toBe(leader)
+      expect(chats.get(leader)).toMatchObject({ workspaceReadOnly: true, chatOptions: { permissionMode: 'bypass' } })
+      await expect(squads.grantBypass(run.id)).rejects.toMatchObject({ reason: 'squad-managed' })
+    })
+
+    it.each([false, true])('resumes with a grant queued just before it (opening pending: %s)', async (opening) => {
+      if (opening) {
+        const { terminals, trust } = withProjectSetup(true)
+        await trust()
+        const starting = squads.start(taskId, false, { permissionMode: 'ask' })
+        await waitFor(() => terminals.waitForExit.mock.calls.length === 1)
+        await squads.control(current().id, 'stop')
+        await starting
+        expect(current().openingPending).toBeTruthy()
+        terminals.waitForExit.mockResolvedValueOnce(0)
+      } else {
+        await squads.control((await start()).id, 'stop')
+      }
+      const run = current()
+      expect(run.permissionMode).toBe('ask')
+      // Both calls enter the queue in the same turn, before the grant can write the run.
+      const granting = squads.grantBypass(run.id)
+      const resuming = squads.control(run.id, 'resume')
+      if (opening) await expect(squads.control(run.id, 'resume')).rejects.toMatchObject({ reason: 'run-in-progress' })
+      await Promise.all([granting, resuming])
+      expect(current()).toMatchObject({ state: 'running', permissionMode: 'bypass', allowBypass: true })
+      expect(chats.get(leaderId()).chatOptions?.permissionMode).toBe('bypass')
+    })
+
+    it.each([false, true])('only protects legacy members with a conversation (first manual switch: %s)', async (switchMode) => {
+      store.update(squad.id, developers({ permissionMode: 'bypass' }, { permissionMode: 'bypass' }))
+      const run = await start()
+      await dispatch(id(2))
+      await releaseLeader()
+      const work = current().works[0]!
+      store.patchRun(run.id, { manualMemberIds: undefined, works: [work,
+        { ...work, id: id(90), memberId: id(3), state: 'queued', conversationId: null }] })
+      if (switchMode) {
+        const changed = await squads.setMemberMode(work.conversationId!, 'ask')
+        expect(changed.manualMemberIds).toEqual([id(2)])
+      }
+      const granted = await squads.grantBypass(run.id)
+      expect(granted.memberModes?.[id(2)]).toBe(switchMode ? 'ask' : run.memberModes?.[id(2)])
+      expect(granted.memberModes?.[id(3)]).toBe('bypass')
+    })
+
+    it('passes the grant with the native full-access mode to a working developer', async () => {
+      const run = await start()
+      const work = await dispatch(id(2))
+      const conversationId = id(91)
+      store.patchRun(run.id, {
+        squad: developers({ agent: 'dsh', permissionMode: 'bypass' }),
+        memberModes: { [id(2)]: 'workspace-write' },
+        works: [{ ...work, conversationId, state: 'running' }]
+      })
+      const follow = vi.spyOn(chats, 'followSquadMode').mockResolvedValue(undefined)
+      const granted = await squads.grantBypass(run.id)
+      expect(granted.memberModes?.[id(2)]).toBe('danger-full-access')
+      expect(follow).toHaveBeenCalledWith(conversationId, 'danger-full-access', true)
+    })
+
+    it('preserves a manual member choice on a running grant', async () => {
+      const run = await start()
+      await dispatch(id(2))
+      await releaseLeader()
+      await squads.setMemberMode(current().works[0]!.conversationId!, 'acceptEdits')
+      const granted = await squads.grantBypass(run.id)
+      expect(granted.memberModes?.[id(2)]).toBe('acceptEdits')
+      expect(granted.state).toBe('running')
+    })
+
     it('starts a team whose developers share no mode, each in its own, none picked going by its agent', async () => {
       // One developer with no mode of its own (a team saved before members had them), one asking.
       store.update(squad.id, developers({}, { agent: 'cursor', permissionMode: 'ask' }))

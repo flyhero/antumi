@@ -110,6 +110,8 @@ describe('turnPerformance', () => {
     expect(codexMetrics).toEqual({ tps: true })
     expect(cursorMetrics).toBeUndefined()
     expect(qoderMetrics).toBeUndefined()
+    // DSH's ACP bridge sends committed blocks; its TPS is not measurable.
+    expect(agentDescriptor('dsh').capabilities.turnMetrics).toBeUndefined()
 
     // Historical or imported turn without requests -> hidden everywhere
     expect(turnPerformanceVisibility({ state: 'completed' }, claudeMetrics)).toEqual({

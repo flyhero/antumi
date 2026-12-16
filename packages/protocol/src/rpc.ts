@@ -469,6 +469,7 @@ export const rpcMethods = {
   // approved plan with plan set. Needs squad-leader-planning.
   'squads.start': { params: TaskRef.extend({ squadId: z.string().uuid(), permissionMode: ChatPermissionMode.optional(), allowBypass: AllowBypass, plan: SquadPlanRef.optional(), planFirst: z.boolean().optional() }), result: Task },
   'squads.control': { params: z.object({ id: z.string().uuid(), action: z.enum(['stop', 'resume']) }), result: SquadRun },
+  'squads.grantBypass': { params: z.object({ id: z.string().uuid() }), result: SquadRun },
   'squads.setPermissionMode': { params: z.object({ id: z.string().uuid(), permissionMode: ChatPermissionMode }), result: SquadRun },
   'squads.setMemberModel': { params: TaskLaunchOptions.pick({ model: true, effort: true }).required().extend({ id: z.string().uuid(), memberId: z.string().uuid() }), result: SquadRun },
   'squads.retry': { params: z.object({ id: z.string().uuid(), workId: z.string().uuid() }), result: SquadRun },

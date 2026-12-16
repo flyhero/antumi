@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, Task, type RpcConnection } from '@antumi/protocol'
 import { ChatMarkdown, ChatRoots } from './ChatMarkdown'
+import { parseSvgDimensions } from './ChatDiagram'
 import { TaskPlanCard } from './TaskPlanCard'
 import { FileMarkdown } from './FileMarkdown'
 import { usePreferences } from '../preferences'
@@ -195,5 +196,26 @@ describe('chat link presentation', () => {
       expect(render(text)).not.toContain('chat-web-link')
       expect(render(text)).not.toContain('chat-link-standalone')
     }
+  })
+
+  it('renders settled box-drawing diagrams and case-insensitive mermaid fences while keeping streaming replies plain', () => {
+    const box = '┌──────────┐\n│ 中文框图 │\n└──────────┘'
+    const settled = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: `\`\`\`text\n${box}\n\`\`\`\n\n\`\`\`Mermaid\nflowchart LR\n  A --> B\n\`\`\``,
+      highlight: true
+    }))
+    expect(settled).toContain('class="chat-code chat-diagram chat-box-diagram"')
+    expect(settled).toContain('class="box-diagram-svg"')
+    expect(settled).toContain('class="chat-code chat-diagram"')
+    expect(settled).toContain('<span class="chat-code-language">mermaid</span>')
+
+    // While streaming (highlight: false), box diagrams stay plain code blocks so partial frames do not flicker.
+    const streaming = render(`\`\`\`text\n${box}\n\`\`\``)
+    expect(streaming).not.toContain('box-diagram-svg')
+    expect(streaming).toContain('中文框图')
+
+    expect(parseSvgDimensions('<svg viewBox="0 0 1240.4 680.2" width="100%"></svg>')).toEqual({ width: 1241, height: 681 })
+    expect(parseSvgDimensions('<svg width="640" height="320"></svg>')).toEqual({ width: 640, height: 320 })
+    expect(parseSvgDimensions('<svg></svg>')).toEqual({ width: 800, height: 480 })
   })
 })

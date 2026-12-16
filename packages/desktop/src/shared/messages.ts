@@ -3333,6 +3333,58 @@ export const MESSAGES = {
     "zh": "图表没能画出来，下面是源码：{value1}",
     "en": "Could not render diagram. Source: {value1}"
   },
+  "ChatDiagram.boxDiagram": {
+    "zh": "字符框线图",
+    "en": "Box diagram"
+  },
+  "ChatDiagram.zoomDiagram": {
+    "zh": "放大查看",
+    "en": "Zoom"
+  },
+  "ChatDiagram.actualSize": {
+    "zh": "原寸",
+    "en": "100%"
+  },
+  "ChatDiagram.actualSizeShortcut": {
+    "zh": "原寸 100% (1)",
+    "en": "Actual size 100% (1)"
+  },
+  "ChatDiagram.fitWidth": {
+    "zh": "适应",
+    "en": "Fit"
+  },
+  "ChatDiagram.fitWindow": {
+    "zh": "适屏",
+    "en": "Fit"
+  },
+  "ChatDiagram.fitWindowShortcut": {
+    "zh": "适应窗口 (0)",
+    "en": "Fit to window (0)"
+  },
+  "ChatDiagram.fitWidthLabel": {
+    "zh": "适宽",
+    "en": "Fit width"
+  },
+  "ChatDiagram.fitWidthShortcut": {
+    "zh": "适应宽度并对齐顶部 (W)",
+    "en": "Fit width aligned to top (W)"
+  },
+  "ChatDiagram.downloadSvg": {
+    "zh": "导出 SVG",
+    "en": "Export SVG"
+  },
+  "ChatDiagram.minimapLabel": {
+    "zh": "缩略定位导航",
+    "en": "Diagram overview minimap"
+  },
+  "ChatDiagram.viewerHint": {
+    "zh": "滚轮缩放 · 拖拽或方向键平移 · 双击切换比例",
+    "en": "Wheel to zoom · Drag or arrow keys to pan · Double-click to cycle zoom"
+  },
+  "ChatDiagram.clickToZoom": {
+    "zh": "点击放大查看（支持滚轮缩放与拖拽）",
+    "en": "Click to zoom (wheel zoom & drag to pan)"
+  },
   "ChatDock.filesChanged": {
     "zh": "{value1} 个文件改动",
     "en": "{value1} {value1, plural, one {file} other {files}} changed"
@@ -10638,6 +10690,14 @@ export const MESSAGES = {
   "SquadWorkPanel.completed": {
     "zh": "完成 {done} 项",
     "en": "{done} completed"
+  },
+  "SquadWorkPanel.grant": {
+    "zh": "本次全部放行",
+    "en": "Allow for this run"
+  },
+  "SquadWorkPanel.confirmGrant": {
+    "zh": "允许「{name}」在本次运行中无需逐项确认即可执行命令和修改文件？保留成员单独设置的更严格权限、只读职责和计划审批。无法立即切换的会话将在下次启动时使用新权限。此操作不会恢复已暂停的团队。",
+    "en": "Allow {name} to run commands and edit files without individual approvals for this run? Stricter member settings, read-only roles and plan approval still apply. Sessions that cannot switch now will use the new mode on restart. Paused teams stay paused."
   },
   "SquadWorkPanel.memberKeepsMode": {
     "zh": "{value1} 仍按「{value2}」做完手上这项工作，之后的开发工作再用新权限",

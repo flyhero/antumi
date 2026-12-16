@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatItem } from '@antumi/protocol'
-import { estimateOutputTokens, LiveOutputRate, RunningOutputTokens } from './output-speed'
+import { estimateOutputTokens, LiveOutputRate, RunningOutputTokens, WorkingOutput } from './output-speed'
 
 type TextItem = Extract<ChatItem, { kind: 'assistant' | 'reasoning' }>
 const text = (id: string, kind: TextItem['kind'], body: string): TextItem =>
@@ -112,5 +112,32 @@ describe('reading the speed of a running reply', () => {
     // nothing about it.
     meter.sample(100, 3000)
     expect(meter.speed(3000)).toBeNull()
+  })
+})
+describe('what the working line shows', () => {
+  it('counts the larger of the report and the screen, and reads the speed off the screen alone', () => {
+    const output = new WorkingOutput()
+    // The screen grows by 20 tokens each half second, 40 a second.
+    for (let i = 0; i <= 6; i++) output.sample(null, 400 + i * 20, i * 500)
+    expect(output.read(3000)).toEqual({ tokens: 520, speed: 40 })
+    // Claude reports a Write call's 8 000 tokens as its block ends: the count takes them, the speed does not
+    // read them as written in the last half second.
+    output.sample(8000, 540, 3500)
+    expect(output.read(3500)).toEqual({ tokens: 8000, speed: 40 })
+  })
+
+  it('reads no speed while only the report grows, as an agent writes a tool call it does not show', () => {
+    const output = new WorkingOutput()
+    output.sample(100, 0, 0)
+    output.sample(2000, 0, 1000)
+    output.sample(6000, 0, 2000)
+    expect(output.read(2000)).toEqual({ tokens: 6000, speed: null })
+  })
+
+  it('starts again with a new turn', () => {
+    const output = new WorkingOutput()
+    output.sample(900, 400, 0)
+    output.reset()
+    expect(output.read(0)).toEqual({ tokens: 0, speed: null })
   })
 })

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { formatTps, type ChatItem } from '@antumi/protocol'
 import { formatTokens, isSubagent, workedFor } from '../chat-tools'
 import { useTick } from '../chat-motion'
-import { LiveOutputRate } from '../output-speed'
+import { WorkingOutput } from '../output-speed'
 import { itemKey } from '../chat-state'
 import { backgroundLabel, bareCommand, isBackgroundCommand, limitAt, limitText, LIMIT_SOON_MS } from '../background-work'
 import { ChatToolIcon } from './ChatToolIcon'
@@ -118,27 +118,24 @@ export function ChatWorking({ phase, tokens, streamedTokens, background, since, 
   // when its turn ends is measured all the same, as the text on screen grows, and one that reports as it goes
   // counts what it wrote, tool input included, which the screen does not show.
   const written = Math.max(tokens ?? 0, streamedTokens ?? 0)
-  const latest = useRef(written)
-  latest.current = written
   const [now, setNow] = useState(() => Date.now())
   const [shown, setShown] = useState<{ tokens: number; speed: number | null }>(() => ({ tokens: written, speed: null }))
   const [listing, setListing] = useState(false)
   // Sample every delta so the speed window is accurate, but publish only on the refresh tick so the
   // displayed count and speed change at a steady pace instead of shimmering with every delta.
-  const rate = useRef<LiveOutputRate | null>(null)
-  rate.current ??= new LiveOutputRate()
-  useEffect(() => { rate.current?.reset() }, [since])
+  const output = useRef<WorkingOutput | null>(null)
+  output.current ??= new WorkingOutput()
+  useEffect(() => { output.current?.reset() }, [since])
   useEffect(() => {
-    rate.current?.sample(written, Date.now())
-  }, [written])
+    output.current?.sample(tokens, streamedTokens, Date.now())
+  }, [tokens, streamedTokens])
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), CLOCK_MS)
     return () => clearInterval(timer)
   }, [])
   useEffect(() => {
     const timer = setInterval(() => {
-      const at = Date.now()
-      setShown({ tokens: latest.current, speed: rate.current?.speed(at) ?? null })
+      if (output.current) setShown(output.current.read(Date.now()))
     }, OUTPUT_REFRESH_MS)
     return () => clearInterval(timer)
   }, [])

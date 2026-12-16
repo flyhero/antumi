@@ -44,8 +44,8 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
     ...(perf.tpsCoverage ? [t('ConversationChat.tpsCoverage', perf.tpsCoverage)] : [])
   ].join(' · ')
   const tpsLabel = t('ConversationChat.tps', { value: tpsValue })
-  // The turn's own average, over everything it spent its time on: it stays readable where a
-  // request's text speed does not, a call mixed with tool or thinking tokens.
+  // The turn's average over the time its requests spent writing: it stays readable where a request's
+  // text speed does not, a call mixed with tool or thinking tokens.
   const average = turnAverageTps(turn)
   const averageLabel = average === null ? '' : t('ConversationChat.averageTps', { value: formatTurnTps(average) })
   const summaryParts = [

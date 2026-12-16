@@ -20,8 +20,6 @@ type Counts = { wide: number; narrow: number }
 type Sample = { tokens: number; at: number }
 type Counted = Counts & { length: number }
 
-// Only the part of an item that grew since the last count is scanned, so a long reply costs no more per
-// delta than a short one.
 export function estimateOutputTokens(text: string): number {
   return tokens(countCharacters(text))
 }
@@ -40,7 +38,8 @@ function tokens(counts: Counts): number {
   return Math.ceil(counts.wide + counts.narrow / NARROW_PER_TOKEN)
 }
 
-// The tokens a running turn has written, thinking included.
+// The tokens a running turn has written, thinking included. Only the part of an item that grew since the last
+// count is scanned, so a long reply costs no more per delta than a short one.
 export class RunningOutputTokens {
   // What has been counted of each item, and how much of it there was.
   private seen = new Map<string, Counted>()
@@ -109,5 +108,28 @@ export class LiveOutputRate {
     if (last.at - first.at < this.minSpanMs) return null
     if (now - last.at > this.idleMs) return null
     return outputTps(last.tokens - first.tokens, last.at - first.at)
+  }
+}
+
+// What the working line shows of a running turn. The count is the larger of the agent's report and the
+// screen's estimate; the speed is the screen's alone. A report lands in steps, Claude's as each block ends and
+// Codex's as each request does, so a rate over it would read a whole tool call's input as written in the last
+// instant.
+export class WorkingOutput {
+  private readonly rate = new LiveOutputRate()
+  private tokens = 0
+
+  reset(): void {
+    this.rate.reset()
+    this.tokens = 0
+  }
+
+  sample(reported: number | null | undefined, onScreen: number | null | undefined, at: number): void {
+    this.tokens = Math.max(reported ?? 0, onScreen ?? 0)
+    this.rate.sample(onScreen ?? 0, at)
+  }
+
+  read(now: number): { tokens: number; speed: number | null } {
+    return { tokens: this.tokens, speed: this.rate.speed(now) }
   }
 }

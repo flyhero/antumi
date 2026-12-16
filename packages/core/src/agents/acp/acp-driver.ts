@@ -13,7 +13,7 @@ import { withoutCost } from '../../model-metering'
 import semver from 'semver'
 import { ACP_LITERAL_PROMPT, commandStartMode, type AcpDialect, type AcpSteer, type AcpTodos } from './acp-dialect'
 import { PLAN_RUN, PLAN_SAVED, planContinue } from '../../plan-replies'
-import { createRequestDraft, finalizeRequestDraft, recordVisibleText, separateOutputTokens, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
+import { createRequestDraft, finalizeRequestDraft, recordOutput, recordVisibleText, separateOutputTokens, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { AcpConfig, AcpConfigs, AcpOptionValue, valuesOf } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
@@ -764,18 +764,22 @@ export class AcpDriver implements ChatDriver {
       this.dialect.outputIncludesThought
         ? visibleOutputTokens({ totalOutput: outputTokens, thinkingTokens: thoughtTokens, hadThinking: req.hadThinking, hadToolCall: req.hadToolCall })
         : separateOutputTokens({ replyOutput: outputTokens, thoughtTokens, hadThinking: req.hadThinking, hadToolCall: req.hadToolCall })
+    // What the agent wrote in total, thinking included, as a turn's usage does: a dialect whose usage
+    // counts thought tokens in its output already says so, one that keeps them apart has them added here.
+    const written = (outputTokens: number | null | undefined, thoughtTokens: number | null | undefined) =>
+      outputTokens == null ? undefined : outputTokens + (this.dialect.outputIncludesThought ? 0 : (thoughtTokens ?? 0))
     if (segment.length === 1) {
       const req = segment[0]
       const tokens = this.responseTokens(rawResult)
       if (req) {
-        req.reportedOutputTokens = tokens?.outputTokens
+        req.reportedOutputTokens = written(tokens?.outputTokens, tokens?.thoughtTokens)
         req.outputTokens = resolveOutput(tokens?.outputTokens, tokens?.thoughtTokens, req)
       }
     } else if (segment.length > 1) {
       const req = segment.at(-1)
       const last = this.dialect.lastRequestTokens?.(rawResult)
       if (req && last) {
-        req.reportedOutputTokens = last.outputTokens
+        req.reportedOutputTokens = written(last.outputTokens, last.thoughtTokens)
         req.outputTokens = resolveOutput(last.outputTokens, last.thoughtTokens, req)
       }
     }
@@ -1476,6 +1480,7 @@ export class AcpDriver implements ChatDriver {
       if (req) {
         if (kind === 'reasoning') req.hadThinking = true
         else recordVisibleText(req, text, at)
+        recordOutput(req, at)
       }
     } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') this.tool(update, frame, at)
     else if (update.sessionUpdate === 'subagent_spawned') this.spawned(update, null)

@@ -1,4 +1,5 @@
 import type { ExtraProps } from 'react-markdown'
+import { isBoxDiagram } from './markdown-box-diagram'
 
 export type HastElement = NonNullable<ExtraProps['node']>
 export type HastChild = HastElement['children'][number]
@@ -7,6 +8,7 @@ export type CodeBlock = {
   language: string | null
   source: string
   diagram: boolean
+  boxDiagram: boolean
 }
 
 export function textOf(node: HastElement | HastChild): string {
@@ -22,7 +24,7 @@ export function languageOf(code: HastElement | undefined): string | null {
 }
 
 // Reads a rendered <pre> block: copies the full visible text across mixed children, and routes to
-// Mermaid only when a single mermaid <code> element is the block's sole non-whitespace content.
+// Mermaid or box-drawing diagram renderers only when a single <code> element is the sole content.
 export function codeBlockOf(node: HastElement | undefined): CodeBlock {
   const children = node?.children ?? []
   const code = children.find((child): child is HastElement => child.type === 'element' && child.tagName === 'code')
@@ -30,9 +32,11 @@ export function codeBlockOf(node: HastElement | undefined): CodeBlock {
   const source = (node ? textOf(node) : '').replace(/\n$/, '')
   const onlyCode = code !== undefined && children.every((child) =>
     child === code || (child.type === 'text' && child.value.trim() === ''))
+  const diagram = onlyCode && language?.toLowerCase() === 'mermaid'
   return {
     language,
     source,
-    diagram: onlyCode && language?.toLowerCase() === 'mermaid'
+    diagram,
+    boxDiagram: onlyCode && !diagram && isBoxDiagram(language, source)
   }
 }

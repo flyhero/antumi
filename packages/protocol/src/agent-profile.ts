@@ -73,6 +73,37 @@ export const AgentProfileFields = z.object({
 })
 export type AgentProfileFields = z.input<typeof AgentProfileFields>
 
+// What a new agent is drafted from (agentProfiles.draft, feature agent-profile-draft): what the user
+// wants in their words, and the agents to ask in order, each with the model the user picked for its
+// small jobs and the provider it runs on; the first that takes quick requests answers.
+export const AgentProfileDraftAsk = z.object({
+  description: z.string().trim().min(1).max(2000),
+  agents: z.array(z.object({ agent: AgentKind, model: z.string().trim().min(1).max(200).optional(), modelProvider: ModelProviderId.nullable().optional() })).min(1).max(40)
+})
+export type AgentProfileDraftAsk = z.input<typeof AgentProfileDraftAsk>
+// A draft fills the form and nothing more: the user reviews it before anything is saved.
+export const AgentProfileDraft = AgentProfileFields.pick({ name: true, description: true, instructions: true, capability: true }).extend({
+  // The agent that answered and the model it answered on.
+  agent: AgentKind,
+  model: z.string().nullable()
+})
+export type AgentProfileDraft = z.infer<typeof AgentProfileDraft>
+
+// A Markdown file fetched from a link (agentProfiles.fetchMarkdown, feature agent-profile-markdown-url):
+// its text, the file name from the path and the https URL actually read once a page link is made raw.
+export const AgentProfileMarkdownFetch = z.object({ url: z.string().trim().min(1).max(2000) })
+export const AgentProfileMarkdownFetched = z.object({ text: z.string(), name: z.string().nullable(), url: z.string() })
+
+// The Markdown files under a GitHub folder or repository link (agentProfiles.listMarkdown, feature
+// agent-profile-markdown-folder), each with the raw link agentProfiles.fetchMarkdown reads. At most
+// MAX_LISTED_AGENT_MARKDOWN; truncated says there were more.
+export const MAX_LISTED_AGENT_MARKDOWN = 200
+export const AgentProfileMarkdownListing = z.object({
+  files: z.array(z.object({ path: z.string(), name: z.string(), url: z.string() })).max(MAX_LISTED_AGENT_MARKDOWN),
+  truncated: z.boolean()
+})
+export type AgentProfileMarkdownListing = z.infer<typeof AgentProfileMarkdownListing>
+
 // Whether an agent is set to answer from chat platforms alone.
 export function forChannels(profile: { audience?: 'user' | 'channels' | 'both' }): boolean {
   return profile.audience === 'channels'

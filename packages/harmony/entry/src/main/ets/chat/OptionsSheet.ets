@@ -8,7 +8,7 @@ import { Conversation, agentName, handOffable } from '../model/conversation';
 import { OptionLocks, OptionPick, memberModeSwitchable, offeredPermissionModes, optionLocks, optionsNoteText, providerChoiceShown, servingProviders,
   shownOption } from '../model/conversation-options';
 import { PaletteColors } from '../model/palettes';
-import { ModelProvider, agentTakesProviders, effortName } from '../model/usage';
+import { ModelProvider, agentTakesProviders, effortDetail, effortName } from '../model/usage';
 import { say } from '../model/words';
 import { ServiceTierChoice, serviceTierChoices } from '../model/service-tier';
 import { Session } from '../session/session';
@@ -123,7 +123,7 @@ export struct OptionsSheet {
   private efforts(): Choice[] {
     const stage = this.stage();
     const model = stage === null ? undefined : stage.models.find((each: ChatModel) => each.id === this.current('model'));
-    return model === undefined ? [] : model.efforts.map((effort: string): Choice => ({ value: effort, label: effortName(effort), detail: null }));
+    return model === undefined ? [] : model.efforts.map((effort: string): Choice => ({ value: effort, label: effortName(effort), detail: effortDetail(effort) }));
   }
 
   // Codex's speed tiers on its own account, where the current model lists any.

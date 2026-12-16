@@ -99,6 +99,31 @@ describe('agent delegation MCP', () => {
     expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch')).toHaveLength(1)
   })
 
+  it('lists many saved agents compactly and searches them by query, keeping external agents whole', async () => {
+    const quota = { state: 'ok', window: null, stale: false }
+    const saved = Array.from({ length: 25 }, (_, index) => ({ profileId: `00000002-0000-4000-8000-${String(index).padStart(12, '0')}`, name: index === 7 ? '代码审查' : `Agent ${index}`,
+      description: index === 7 ? `审查代码${'。'.repeat(100)}` : `d${index} ${'x'.repeat(100)}`, agent: 'claude', capability: 'readOnly', readOnly: true, model: 'm', modelProvider: 'p', quota }))
+    const external = { profileId: null, name: 'Codex', description: '', agent: 'codex', capability: null, readOnly: true, quota }
+    const frameSchema = z.object({ id: z.number(), method: z.string(), params: z.unknown() })
+    const asked: string[] = []
+    const client = createRpcClient((text) => {
+      const frame = frameSchema.parse(JSON.parse(text))
+      asked.push(frame.method)
+      const result = frame.method === 'agentCalls.targets' ? [external, ...saved] : { models: [{ id: 'm', label: 'M', description: null, isDefault: true, efforts: [] }] }
+      queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result })))
+    })
+    const rpc: RpcConnection = { ...client, features: ['direct-agent-calls'], close: () => {}, closed: new Promise(() => {}) }
+    const list = agentToolsOverCore(async (action) => action(rpc), '00000001-0000-4000-8000-000000000000', ['direct-agent-calls']).find((tool) => tool.spec.name === 'antumi_agent_list')!
+    const compact = JSON.parse((await list.run({})).content[0]!.text)
+    expect(compact).toHaveLength(27)
+    expect(compact[0]).toMatchObject({ name: 'Codex', models: [{ id: 'm' }] })
+    expect(compact[1]).toEqual({ id: saved[0]!.profileId, name: 'Agent 0', capability: 'readOnly', agent: 'claude', description: expect.stringMatching(/^d0 x+…$/) })
+    expect(compact.at(-1)).toEqual({ note: expect.stringContaining('25') })
+    const found = JSON.parse((await list.run({ query: '审查' })).content[0]!.text)
+    expect(found).toHaveLength(2)
+    expect(found[0]).toMatchObject({ name: '代码审查', description: `审查代码${'。'.repeat(100)}` })
+    expect(found[1]).toMatchObject({ name: 'Codex' })
+  })
   it('lists speed tiers for a saved Codex agent and forwards an explicit selection only to supporting cores', async () => {
     const id = '00000001-0000-4000-8000-000000000000'
     const profileId = '00000002-0000-4000-8000-000000000000'

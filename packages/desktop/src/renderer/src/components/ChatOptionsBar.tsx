@@ -95,14 +95,20 @@ const EFFORT_LABEL: Record<string, string> = localized(() => ({
   high: t('ChatOptionsBar.high'),
   xhigh: t('ChatOptionsBar.extraHigh'),
   max: t('ChatOptionsBar.maximum'),
-  ultra: t('ChatOptionsBar.ultra')
+  ultra: t('ChatOptionsBar.ultra'),
+  persistent: t('ChatOptionsBar.persistent')
 }))
 
 export function effortLabel(effort: string): string {
   return EFFORT_LABEL[effort] ?? effort
 }
 
-// A model's speed tiers as Codex names them, Standard ('default') first; null where none is
+// A level that works differently from a deeper think says so; the rest are named by their label.
+export function effortOption(effort: string): PickerOption {
+  return { value: effort, label: effortLabel(effort), description: effort === 'persistent' ? t('ChatOptionsBar.persistentHint') : null }
+}
+
+// A model's speed tiers as its agent names them, Standard ('default') first; null where none is
 // offered: an older core, another agent, a model provider, or a model that lists none.
 export function serviceTierOptions(supported: boolean, agent: AgentKind, onProvider: boolean, model: Pick<ChatModel, 'serviceTiers'> | undefined): PickerOption[] | null {
   if (!supported || !agentDescriptor(agent).capabilities.serviceTiers || onProvider || !model?.serviceTiers) return null
@@ -259,7 +265,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       {models.length > 0 && (
         <ChatModelPicker
           lead={<BrainIcon />}
-          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
+          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map(effortOption) }))}
           model={modelId}
           resolvedModel={effectiveModelId}
           effort={effort}
@@ -275,6 +281,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
           label={t('AgentProfiles.speed')}
           placeholder={t(serviceTier ? 'AgentProfiles.speed' : 'AgentProfiles.defaultSpeed')}
           value={serviceTier ?? ''}
+          tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
           options={tiers}
           align="end"
           disabled={managed || switchingProvider || switchingPermission || !idle}

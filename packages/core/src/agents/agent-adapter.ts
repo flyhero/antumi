@@ -358,6 +358,10 @@ export interface AgentAdapter {
   }
   // Its model and effort are remembered as its state reports them after a switch, not as asked.
   readonly optionsFromState?: boolean
+  // Its model list gives every model's speed tiers, if only none, so a list kept from a stage with
+  // no tiers at all predates them and is asked again. Unset, a model may list none (Claude Code's
+  // fast mode, which only some models have).
+  readonly tiersOnEveryModel?: boolean
   // A one-off request with no tools and nothing kept, for a small job such as translating a reply
   // (on its descriptor's quickModels): the command, `outputFile` where its answer goes to a file.
   readonly quick?: {

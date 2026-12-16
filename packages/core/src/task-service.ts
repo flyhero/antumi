@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { agentBypassMode, restorePermissionMode, type ChatPermissionMode, type TaskReviewNotice } from '@antumi/protocol'
+import { squadReaderMode, agentBypassMode, restorePermissionMode, type ChatPermissionMode, type TaskReviewNotice } from '@antumi/protocol'
 import type { TaskCreationLink, TaskWriteLink } from './task-store'
 import type { AgentProfile } from '@antumi/protocol'
 import { stat } from 'node:fs/promises'
@@ -60,7 +60,6 @@ import type { AttachmentStore } from './attachment-store'
 import type { ConversationService, HandoffChoice, ModelChoice, TaskChatLaunch } from './conversation-service'
 import type { ProjectRegistry } from './project-registry'
 import { needsSlug } from './branch-slug'
-import { readerMode } from './agent-profile-service'
 import { Rejection } from './rejection'
 import { fileDiff, repoChanges } from './task-changes'
 import type { TaskPatch, TaskStore } from './task-store'
@@ -822,8 +821,8 @@ export class TaskService {
       const bypassable = !waits && (Boolean(allowBypass) || run?.kind === 'allowed' || (permissionMode === bypass && held === bypass))
       if (permissionMode === bypass && !bypassable && going !== 'bypass') throw new Rejection('chat-option-invalid', '全部放行需要先在设置中开启')
       const as = profile ?? given ?? undefined
-      // A leader coordinates in its run's mode, held to that by its brief (see readerMode).
-      const chatMode = coordinator ? readerMode(agent, permissionMode, Boolean(allowBypass)) : permissionMode
+      // A leader coordinates in its run's mode, held to that by its brief (see squadReaderMode).
+      const chatMode = coordinator ? squadReaderMode(agent, permissionMode, Boolean(allowBypass)) : permissionMode
       await chats.validateStartOptions(agent, { ...launch, permissionMode: chatMode }, provider)
       if (!unattended) {
         // A task given to a saved agent keeps what was picked for it alone: the rest is the agent's,

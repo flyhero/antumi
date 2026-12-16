@@ -9,7 +9,8 @@ import { getLocale, setLocale } from './i18n'
 import { SquadLaunchDialog, launchSquadTask } from './components/SquadLaunchDialog'
 import { usePreferences } from './preferences'
 import { SquadsEntry, SquadsView } from './components/Squads'
-import { SquadWorkPanel } from './components/SquadWorkPanel'
+import { useConfirmDialog } from './confirm-dialog'
+import { grantBypass, SquadWorkPanel } from './components/SquadWorkPanel'
 import { squadMemberModeSwitchable } from './components/ChatOptionsBar'
 
 vi.mock('./core-store', async (importOriginal) => {
@@ -192,6 +193,57 @@ describe('development squad user paths', () => {
     expect(panel).toContain('看会话')
     expect(panel).toContain('Implement export')
   })
+
+  it('only offers an explicit grant for a live run advertised by core', () => {
+    const panel = (entry: SquadRun) => renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [entry], onConversation: () => {} }))
+    expect(panel(run)).not.toContain('本次全部放行')
+    for (const state of ['running', 'paused'] as const) expect(panel({ ...run, state, canGrantBypass: true })).toContain('本次全部放行')
+    expect(panel({ ...run, state: 'review', canGrantBypass: true })).not.toContain('本次全部放行')
+  })
+
+  it.each([
+    ['danger-full-access', '完全权限'], ['workspace-write', '工作区内修改'], ['read-only', '仅可查看'],
+    ['auto', '自动审查'], ['plan', '规划']
+  ] as const)('labels DeepSeek Harness mode %s from the run and the live conversation', (permissionMode, label) => {
+    const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, agent: 'dsh' } : member) })
+    const panel = (mode: typeof permissionMode) => renderToStaticMarkup(createElement(SquadWorkPanel, {
+      runs: [{ ...run, squad: team, allowBypass: true, memberModes: { [id(2)]: mode } }], onConversation: () => {}
+    }))
+    expect(panel(permissionMode)).toContain('Build · ' + label)
+    expect(panel(permissionMode)).toContain('Lead · 逐项确认')
+    useCore.setState({ conversations: { [conversation.id]: { ...conversation, agent: 'dsh', chatOptions: { permissionMode, model: null, effort: null } } } })
+    expect(panel(permissionMode === 'auto' ? 'plan' : 'auto')).toContain('Build · ' + label)
+  })
+
+  it.each([
+    ['dsh', '完全权限'], ['hermes', '不询问'], ['kiro', '自动执行']
+  ] as const)('shows the mode a paused %s leader will resume in without a live session', (agent, label) => {
+    const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === squad.leaderId ? { ...member, agent } : member) })
+    const panel = renderToStaticMarkup(createElement(SquadWorkPanel, {
+      runs: [{ ...run, squad: team, state: 'paused', allowBypass: true, permissionMode: 'bypass' }], onConversation: () => {}
+    }))
+    expect(panel).toContain('Lead · ' + label)
+  })
+
+  it('only sends the run id after the user confirms the grant', async () => {
+    const sent: Array<{ id: number; method: string; params: unknown }> = []
+    const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
+    const rpc: RpcConnection = { ...client, features: ['squads'], close: () => {}, closed: new Promise(() => {}) }
+    useCore.setState({ rpc })
+    const entry = { ...run, canGrantBypass: true }
+    const cancelled = grantBypass(entry)
+    useConfirmDialog.getState().asking!.answer(false)
+    await cancelled
+    expect(sent).toHaveLength(0)
+    const approved = grantBypass(entry)
+    expect(useConfirmDialog.getState().asking?.message).toContain(squad.name)
+    useConfirmDialog.getState().asking!.answer(true)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({ method: 'squads.grantBypass', params: { id: run.id } })
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ...run, allowBypass: true, permissionMode: 'bypass' } }))
+    await approved
+  })
+
   it('offers model changes for the lead and members of a live run only on a supporting core', () => {
     const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['squads'], close() {}, closed: new Promise(() => {}) }
     const panel = (state: SquadRun['state']) => renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [{ ...run, state }], onConversation: () => {} }))

@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
-import { Fragment, useCallback, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
 import { CheckIcon, ChevronDownIcon, PencilIcon, TrashIcon } from './icons'
 
@@ -106,6 +106,21 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState<MenuPoint | null>(null)
+  // Switching to fast plays the light once; a picker that mounts already fast stays still. Set on
+  // the element rather than in state, so it costs no render and no extra hook.
+  const lastTone = useRef(tone)
+  useEffect(() => {
+    const switchedOn = tone === 'fast' && lastTone.current !== 'fast'
+    lastTone.current = tone
+    const element = button.current
+    if (!switchedOn || !element) return
+    element.dataset.flash = ''
+    const done = setTimeout(() => { delete element.dataset.flash }, 1200)
+    return () => {
+      clearTimeout(done)
+      delete element.dataset.flash
+    }
+  }, [tone])
   const dismiss = useCallback(() => {
     setAt(null)
     onClose?.()
@@ -375,6 +390,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
                 role="menuitemradio"
                 aria-checked={switching === null && each.value === effort}
                 className="chat-picker-chip"
+                title={each.description ?? undefined}
                 disabled={switching !== null}
                 onClick={() => {
                   if (each.value !== effort) onEffort(each.value)

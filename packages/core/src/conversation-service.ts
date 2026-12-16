@@ -165,7 +165,7 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
   if (nativeFork === 'latest' && fork.latest) return 'whole'
   return nativeFork === 'any' && fork.at !== null ? 'at' : null
 }
-// A speed tier is for an agent that lists them, on its own account (Codex's serviceTier).
+// A speed tier is for an agent that lists them, on its own account (Codex's tiers, Claude Code's fast mode).
 function noServiceTier(agent: AgentKind): Rejection {
   return new Rejection('invalid-params', `${agentDescriptor(agent).label} 只有在自带账号上才能指定速度档`)
 }
@@ -3353,7 +3353,7 @@ export class ConversationService {
     const conversation = this.store.get(stage.conversationId)
     const catalog = conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
     // A catalog from before the agent advertised speed tiers is asked again.
-    if (agentDescriptor(agent).capabilities.serviceTiers && !catalog?.models.some((model) => model.serviceTiers)) return null
+    if (adapterOf(agent).tiersOnEveryModel && !catalog?.models.some((model) => model.serviceTiers)) return null
     return catalog ? { catalog, startedAt: stage.startedAt } : null
   }
 

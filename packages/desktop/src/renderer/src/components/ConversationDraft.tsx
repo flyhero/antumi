@@ -26,7 +26,7 @@ import { MentionField, useMentionedText } from './ChatMentionField'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
-import { defaultStartMode, effortLabel, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
+import { defaultStartMode, effortLabel, effortOption, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
 import { AgentIcon, BrainIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon, SourceIcon, SpeedIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
@@ -353,7 +353,7 @@ export function ConversationDraft() {
           }
         : null
     : null
-  // Codex's speed tier, on its own account; unpicked follows Codex's default.
+  // The agent's speed tier, on its own account; unpicked follows the agent's default.
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const tierOptions = agent && !profile ? serviceTierOptions(tiersSupported, agent, Boolean(providerId), model) : null
   const serviceTier = tierOptions && pick.serviceTier && offersServiceTier(model, pick.serviceTier) ? pick.serviceTier : null
@@ -681,7 +681,7 @@ export function ConversationDraft() {
                         lead={<BrainIcon />}
                         models={[
                           ...(unlistedModel ? [{ value: unlistedModel, label: unlistedModel, description: t('AgentModelPicker.unlisted'), efforts: effort ? [{ value: effort, label: effortLabel(effort) }] : [] }] : []),
-                          ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))
+                          ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map(effortOption) }))
                         ]}
                         model={modelId}
                         effort={effort}
@@ -701,6 +701,7 @@ export function ConversationDraft() {
                         placeholder={t('AgentProfiles.defaultSpeed')}
                         value={serviceTier ?? ''}
                         options={[{ value: '', label: t('AgentProfiles.defaultSpeed') }, ...tierOptions]}
+                        tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
                         align="end"
                         disabled={busy}
                         onChange={(value) => choose({ ...pick, serviceTier: value || undefined })}

@@ -4179,7 +4179,7 @@ describe('ConversationService', () => {
       const created = await service.create('codex', [], undefined, { serviceTier: 'priority', deferStart: true })
       expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'priority' })
       await expect(service.create('codex', [], undefined, { serviceTier: 'ultra', deferStart: true })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
-      await expect(service.create('claude', [], undefined, { serviceTier: 'priority', deferStart: true })).rejects.toMatchObject({ reason: 'invalid-params' })
+      await expect(service.create('gemini', [], undefined, { serviceTier: 'priority', deferStart: true })).rejects.toMatchObject({ reason: 'invalid-params' })
 
       await service.setOption(created.id, 'serviceTier', 'default')
       expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'default' })
@@ -4191,8 +4191,9 @@ describe('ConversationService', () => {
       await service.setOption(created.id, 'model', 'gpt-old')
       expect(service.get(created.id).chatOptions).not.toHaveProperty('serviceTier')
 
+      // Claude Code lists fast mode as its own tier, never Codex's.
       const plain = await service.create('claude', [], undefined, { deferStart: true })
-      await expect(service.setOption(plain.id, 'serviceTier', 'priority')).rejects.toMatchObject({ reason: 'invalid-params' })
+      await expect(service.setOption(plain.id, 'serviceTier', 'priority')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
     } finally { delete codex.catalog }
   })
 

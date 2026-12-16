@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { addedPatch, browserToolKind, CONTEXT_COMPACTED, editPatch, takeImageMarkers, type ChatDiff, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatTurnActivity, type ChatTurnState, type ModelTokens } from '@antumi/protocol'
-import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
+import { createRequestDraft, finalizeRequestDraft, recordOutput, recordToolOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { offeredCommand } from '../../agent-commands'
 import { AntumiRequests } from '../../antumi-requests'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
@@ -759,11 +759,20 @@ export class PiRpc implements ChatDriver {
     turn.sawStream = true
     const event = update.assistantMessageEvent
     if (event.type === 'text_delta') {
-      if (turn.currentRequest) recordVisibleText(turn.currentRequest, event.delta ?? '', at)
+      if (turn.currentRequest) {
+        recordVisibleText(turn.currentRequest, event.delta ?? '', at)
+        recordOutput(turn.currentRequest, at)
+      }
     } else if (event.type === 'thinking_start' || event.type === 'thinking_delta') {
-      if (turn.currentRequest) turn.currentRequest.hadThinking = true
+      if (turn.currentRequest) {
+        turn.currentRequest.hadThinking = true
+        recordOutput(turn.currentRequest, at)
+      }
     } else if (event.type === 'toolcall_start' || event.type === 'toolcall_delta') {
-      if (turn.currentRequest) turn.currentRequest.hadToolCall = true
+      if (turn.currentRequest) {
+        turn.currentRequest.hadToolCall = true
+        recordToolOutput(turn.currentRequest, at)
+      }
     }
     if (event.type === 'text_delta' || event.type === 'thinking_delta') {
       const kind = event.type === 'text_delta' ? 'assistant' : 'reasoning'

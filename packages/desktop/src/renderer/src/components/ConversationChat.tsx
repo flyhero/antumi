@@ -51,6 +51,7 @@ import { ChatSubagents } from './ChatSubagents'
 import { ChatTodosLine, TodoHistory } from './ChatTodos'
 import { ChatUsageLimitEntry } from './ChatUsageLimit'
 import { ChatWorking, type WorkingPhase } from './ChatWorking'
+import { RunningOutputTokens } from '../output-speed'
 import { CopyButton } from './CopyButton'
 import { ChatEditsCard, ChatPaths, ChatToolCard, ChatToolRun, editDisclosures } from './ChatToolCard'
 import { ChatMemoryOwner } from '../agent-memories'
@@ -1232,6 +1233,11 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   }), [conversation.agent, conversation.route, modelId, state?.models, effort, stages, items, getLocale()])
   const turnStartedAt = conversation.chat?.turnStartedAt
   const since = turnStartedAt === undefined ? items.findLast((item) => item.kind === 'user')?.at ?? null : turnStartedAt
+  // How much the running turn has written, thinking included, counted from the text on screen, which the
+  // working line shows beside whatever the agent itself has reported as the larger of the two.
+  const onScreen = useRef<RunningOutputTokens | null>(null)
+  onScreen.current ??= new RunningOutputTokens()
+  const streamedTokens = onScreen.current.count(items)
   const followSentMessage = useCallback(() => { pinned.current = true }, [])
   const lastUserKey = blocks.findLast((block) => userItem(block) !== null)?.key
   const source = variant === 'full' && conversation.autoInvestigationId && conversation.archivedAt == null ? conversation.source ?? null : null
@@ -1332,6 +1338,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
           <ChatWorking
             phase={running.phase}
             tokens={state?.turnUsage?.output ?? null}
+            streamedTokens={streamedTokens}
             background={running.background}
             since={since}
             onReveal={revealTool}

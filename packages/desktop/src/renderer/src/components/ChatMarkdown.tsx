@@ -5,13 +5,14 @@ import Markdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeRaw from 'rehype-raw'
 import { rehypeMath, remarkChatHtml, remarkMathSyntax, remarkPlugins } from '../markdown-syntax'
-import { languageOf, textOf, type HastElement } from '../markdown-code-block'
+import { codeBlockOf, type HastElement } from '../markdown-code-block'
 import { remarkChatLinks } from '../markdown-links'
 import { perform, showError, useCore, useFindFileSupported } from '../core-store'
 import { canRevealFile, revealFile } from '../desktop-bridge'
 import { fileCandidates, fileReference, isAbsolutePath, isImagePath, linkTarget, previewUrl, type FileReference, type LinkTarget } from '../file-links'
 import { CopyButton } from './CopyButton'
 import { ChatCodeRun, ChatRunnable } from './ChatCodeRun'
+import { ChatBoxDiagram } from './ChatBoxDiagram'
 import { ChatDiagram } from './ChatDiagram'
 import { blockCommand } from '../code-commands'
 import { FILE_MANAGER, showChatFile, useFilePreviewSupported } from '../file-actions'
@@ -203,12 +204,10 @@ const components: Components = {
     return reference ? <FileLink reference={reference}>{children}</FileLink> : <code className={className} {...props}>{children}</code>
   },
   pre: ({ node, ...props }) => {
-    const code = node?.children.find((child): child is HastElement => child.type === 'element' && child.tagName === 'code')
-    const language = languageOf(code)
-    const text = code ? textOf(code) : ''
-    const command = blockCommand(language, text)
-    const source = text.replace(/\n$/, '')
-    if (language === 'mermaid') return <SettledDiagram source={source} code={<pre {...props} />} />
+    const { language, source, diagram, boxDiagram } = codeBlockOf(node)
+    const command = blockCommand(language, source)
+    if (diagram) return <SettledDiagram source={source} code={<pre className="code__pre" {...props} />} />
+    if (boxDiagram) return <SettledBoxDiagram language={language} source={source} code={<pre className="code__pre" {...props} />} />
     return (
       <div className="chat-code">
         <div className="chat-code-header">
@@ -226,6 +225,12 @@ const components: Components = {
 
 function SettledDiagram({ source, code }: { source: string; code: ReactNode }) {
   return useContext(ChatSettled) ? <ChatDiagram source={source} code={code} /> : <div className="chat-code"><div className="chat-code-header"><span className="chat-code-language">mermaid</span></div>{code}</div>
+}
+
+function SettledBoxDiagram({ language, source, code }: { language: string | null; source: string; code: ReactNode }) {
+  return useContext(ChatSettled)
+    ? <ChatBoxDiagram language={language} source={source} code={code} />
+    : <div className="chat-code"><div className="chat-code-header"><span className="chat-code-language">{language ?? ''}</span></div>{code}</div>
 }
 
 const transformWindowsUrl = (url: string) => urlTransform(url, true)

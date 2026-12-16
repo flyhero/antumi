@@ -1,11 +1,12 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { create } from 'zustand'
-import type { AgentProfileFields, AgentProfile, AgentProfileDeletionBlocker } from '@antumi/protocol'
+import type { AgentProfileFields, AgentProfile, AgentProfileDeletionBlocker, AgentProfileDraft } from '@antumi/protocol'
 import { agentProfileTemplateSeed, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, selectSquad, useAgentGroupsSupported, useCore, useDiscussionPresetsSupported } from '../core-store'
 import { askConfirm } from '../confirm-dialog'
 import { agentProfileCopySeed } from '../configuration-copy'
-import { PROFILE_IMPORT_DRAFT_KEY, profileCopyDraftKey, saveProfileDraft } from '../agent-profile-drafts'
+import { PROFILE_DRAFTED_KEY, PROFILE_IMPORT_DRAFT_KEY, profileCopyDraftKey, saveProfileDraft } from '../agent-profile-drafts'
+import { agentProfileDraftSeed } from '../agent-profile-drafting'
 import { downloadAgentProfileMarkdown, type AgentProfileMarkdownWarning } from '../agent-profile-markdown'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
@@ -22,6 +23,8 @@ import { SquadsView } from './Squads'
 import { Segmented } from './SettingsControls'
 import { AgentProfileTemplatesDialog } from './AgentProfileTemplates'
 import { AgentProfileMarkdownDialog, type ImportedAgentMarkdown } from './AgentProfileMarkdownDialog'
+import type { BatchImportResult } from './AgentMarkdownBatch'
+import { runLimited } from '../agent-markdown-batch'
 import { channelStateText } from './AgentChannels'
 import { useChannels } from '../channels'
 import { agentMode, channelPlatform, coordinates, forChannels, allowsChannels } from '@antumi/protocol'
@@ -39,19 +42,21 @@ import './agent-profiles.css'
 // section: the one the editor opens on, where something led here about it (an agent's memory).
 // groupFilter: the group the list shows, kept while the user goes to other tabs and back.
 // newGroupId: the group a profile being created goes in: the one shown, or the copied one's.
+// describing: what the user wrote to have a new agent drafted, kept while they change the starting
+// point. drafted: the words the form's draft came from.
 type ImportedOrigin = { sourceName: string | null; warnings: readonly AgentProfileMarkdownWarning[] }
-const useProfileEditor = create<{ editorKey: string; view: 'list' | 'editor'; templatesOpen: boolean; importOpen: boolean; profile: AgentProfile | null; seed: AgentProfileFields | null; template: AgentProfileTemplate | null; copyFrom: string | null; imported: ImportedOrigin | null; section?: ProfileEditorSection; groupFilter: GroupFilter; newGroupId: string | null }>(() => ({ editorKey: crypto.randomUUID(), view: 'list', templatesOpen: false, importOpen: false, profile: null, seed: null, template: null, copyFrom: null, imported: null, groupFilter: ALL_GROUPS, newGroupId: null }))
+const useProfileEditor = create<{ editorKey: string; view: 'list' | 'editor'; templatesOpen: boolean; importOpen: boolean; profile: AgentProfile | null; seed: AgentProfileFields | null; template: AgentProfileTemplate | null; copyFrom: string | null; imported: ImportedOrigin | null; drafted: string | null; describing: string; section?: ProfileEditorSection; groupFilter: GroupFilter; newGroupId: string | null }>(() => ({ editorKey: crypto.randomUUID(), view: 'list', templatesOpen: false, importOpen: false, profile: null, seed: null, template: null, copyFrom: null, imported: null, drafted: null, describing: '', groupFilter: ALL_GROUPS, newGroupId: null }))
 export function openAgentProfile(id: string, section?: ProfileEditorSection): void {
   const profile = useCore.getState().agentProfiles[id]
   if (!profile) return
   selectSquad(null)
   useCore.setState({ agentProfilesTab: 'profiles' })
-  useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile, seed: null, template: null, copyFrom: null, imported: null, section })
+  useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile, seed: null, template: null, copyFrom: null, imported: null, drafted: null, section })
 }
 export function editAgentProfile(seed: AgentProfileFields): void {
   selectSquad(null)
   useCore.setState({ agentProfilesTab: 'profiles' })
-  useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null, seed, template: null, copyFrom: null, imported: null, section: undefined, newGroupId: null })
+  useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null, seed, template: null, copyFrom: null, imported: null, drafted: null, section: undefined, newGroupId: null })
 }
 // As the page's own 新建智能体, from elsewhere: the agents page, with its templates to start from.
 export function createAgentProfile(): void {
@@ -112,7 +117,8 @@ function ProfilesView() {
   const canDeleteActive = useCore((state) => state.rpc?.features.includes('agent-profile-active-deletion') ?? false)
   const [tab, setTab] = useState<'active' | 'archived'>('active')
   const tabsId = useId()
-  const { view, templatesOpen, importOpen, profile, seed, template, editorKey, copyFrom, imported, section, groupFilter, newGroupId } = useProfileEditor()
+  const { view, templatesOpen, importOpen, profile, seed, template, editorKey, copyFrom, imported, drafted, describing, section, groupFilter, newGroupId } = useProfileEditor()
+  const defaultProviders = usePreferences((state) => state.defaultProviders)
   const editing = view === 'editor'
   const all = Object.values(profiles).sort((a, b) => b.updatedAt - a.updatedAt)
   const archived = all.filter((item) => item.archivedAt !== null)
@@ -133,26 +139,41 @@ function ProfilesView() {
   // A card's ⋯ menu: what a card does less often, so its row of buttons stays one row.
   const [cardMenu, setCardMenu] = useState<{ at: MenuPoint; trigger: HTMLElement; item: AgentProfile } | null>(null)
   const stopSelecting = () => { setSelecting(false); setChosen([]) }
+  // What a batch import did, said for a few seconds above the list.
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 8000)
+    return () => clearTimeout(timer)
+  }, [notice])
   const toggle = (id: string) => setChosen((current) => current.includes(id) ? current.filter((each) => each !== id) : [...current, id])
   const setFilter = (next: GroupFilter) => { useProfileEditor.setState({ groupFilter: next }); setChosen([]) }
   const now = Date.now()
   const shownGroup = filter !== ALL_GROUPS && filter !== UNGROUPED ? filter : null
   const create = () => useProfileEditor.setState({ templatesOpen: true, importOpen: false, newGroupId: shownGroup })
   const openImport = () => useProfileEditor.setState({ templatesOpen: false, importOpen: true, newGroupId: shownGroup })
-  const blank = () => useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null, seed: null, template: null, copyFrom: null, imported: null, section: undefined })
-  const pick = (template: AgentProfileTemplate) => useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null, seed: agentProfileTemplateSeed(template, installed), template, copyFrom: null, imported: null, section: undefined })
+  const blank = () => useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null, seed: null, template: null, copyFrom: null, imported: null, drafted: null, section: undefined })
+  const pick = (template: AgentProfileTemplate) => useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null, seed: agentProfileTemplateSeed(template, installed), template, copyFrom: null, imported: null, drafted: null, section: undefined })
+  // A new draft starts from what it says, not from edits left over from an earlier one.
+  const applyDraft = (draft: AgentProfileDraft, description: string) => {
+    saveProfileDraft(PROFILE_DRAFTED_KEY, null)
+    useProfileEditor.setState({
+      editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null,
+      seed: agentProfileDraftSeed(draft, defaultProviders[draft.agent] ?? null), template: null, copyFrom: null, imported: null, drafted: description, section: undefined
+    })
+  }
   const applyImport = (result: ImportedAgentMarkdown) => {
     saveProfileDraft(PROFILE_IMPORT_DRAFT_KEY, null)
     useProfileEditor.setState({
       editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null,
-      seed: result.fields, template: null, copyFrom: null,
+      seed: result.fields, template: null, copyFrom: null, drafted: null,
       imported: { sourceName: result.sourceName, warnings: result.warnings }, section: undefined
     })
   }
-  const edit = (profile: AgentProfile) => useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile, seed: null, template: null, copyFrom: null, imported: null, section: undefined })
+  const edit = (profile: AgentProfile) => useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile, seed: null, template: null, copyFrom: null, imported: null, drafted: null, section: undefined })
   const copy = (source: AgentProfile) => useProfileEditor.setState({
     editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null,
-    seed: agentProfileCopySeed(source, all), template: null, copyFrom: source.id, imported: null, section: undefined, newGroupId: source.groupId ?? null
+    seed: agentProfileCopySeed(source, all), template: null, copyFrom: source.id, imported: null, drafted: null, section: undefined, newGroupId: source.groupId ?? null
   })
   const leave = () => {
     if (copyFrom) {
@@ -160,16 +181,38 @@ function ProfilesView() {
       setTab(profiles[copyFrom]?.archivedAt != null ? 'archived' : 'active')
     }
     if (imported) saveProfileDraft(PROFILE_IMPORT_DRAFT_KEY, null)
-    useProfileEditor.setState({ view: 'list', templatesOpen: false, importOpen: false, copyFrom: null, imported: null })
+    if (drafted) saveProfileDraft(PROFILE_DRAFTED_KEY, null)
+    useProfileEditor.setState({ view: 'list', templatesOpen: false, importOpen: false, copyFrom: null, imported: null, drafted: null })
   }
+  // Back to the starting points, with what was written to draft from still in its box.
+  const restart = () => { leave(); useProfileEditor.setState({ templatesOpen: true }) }
   const showSaved = (saved: AgentProfile) => {
     const current = useProfileEditor.getState()
     if (current.view !== 'editor' || current.editorKey !== editorKey) return
     if (!current.profile) setQuery('')
     setTab('active')
-    useProfileEditor.setState({ profile: saved, seed: null, template: null, copyFrom: null, imported: null })
+    useProfileEditor.setState({ profile: saved, seed: null, template: null, copyFrom: null, imported: null, drafted: null, ...(current.drafted ? { describing: '' } : {}) })
+  }
+  const batchImported = ({ count, groupId }: BatchImportResult) => {
+    setTab('active')
+    setQuery('')
+    useProfileEditor.setState({ importOpen: false, ...(groupId ? { groupFilter: groupId } : {}) })
+    setChosen([])
+    setNotice(t('AgentMarkdown.batchImported', { count }))
   }
   const routines = useCore((state) => state.routines)
+  // One question for the lot; core pauses the routines of each, as it does for one.
+  const archiveChosen = async () => {
+    const ids = picked
+    if (ids.length === 0 || !await askConfirm({ message: t('AgentProfiles.archiveSelectedQuestion', { count: ids.length }), confirm: t('AgentProfiles.archive') })) return
+    setBusy(true)
+    await runLimited(ids, 3, async (id) => {
+      const saved = await perform((rpc) => rpc.call('agentProfiles.archive', { id, archived: true }))
+      if (saved) useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [saved.id]: saved } }))
+    })
+    setBusy(false)
+    stopSelecting()
+  }
   const archive = async (item: AgentProfile) => {
     // Core pauses the routines that run it; restoring it leaves them paused, for the user to start.
     const running = item.archivedAt === null ? routines.filter((routine) => routine.enabled && routine.target.kind === 'profile' && routine.target.profileId === item.id).length : 0
@@ -197,24 +240,31 @@ function ProfilesView() {
       setBusy(false)
     }
   }
+  // The card that starts a new agent, there even before the first one.
+  const newCard = tab === 'active' && !searching && !selecting
   return <section className="worktrees-page agents-page agent-profiles-page" data-editing={editing || undefined} aria-label={t('AgentProfiles.roles')}>
-    <AgentsPageHeader title={editing ? t(profile ? 'AgentProfiles.configure' : 'AgentProfiles.create') : t('AgentProfiles.roles')} back={editing ? { label: t('AgentProfiles.back'), onClick: leave } : undefined}
+    <AgentsPageHeader title={editing ? t(profile ? 'AgentProfiles.configure' : 'AgentProfiles.create') : t('AgentProfiles.roles')}
+      description={editing && !profile ? t('AgentProfiles.createSubtitle') : undefined}
+      back={!editing ? undefined : profile || copyFrom ? { label: t('AgentProfiles.back'), onClick: leave } : { label: t('AgentProfiles.restart'), labelled: true, onClick: restart }}
       actions={view === 'list' && <div className="agent-profiles-actions"><button type="button" className="button" onClick={openImport}><DocumentIcon />{t('AgentMarkdown.importButton')}</button><button type="button" className="button primary" onClick={create}><PlusIcon />{t('AgentProfiles.create')}</button></div>} />
-    {editing ? <AgentProfileEditor key={editorKey} profile={profile} seed={seed} template={template} copyFrom={copyFrom} imported={imported} groupId={newGroupId} draftKey={imported ? PROFILE_IMPORT_DRAFT_KEY : undefined} initialSection={section} onCancelCopy={leave} onSaved={showSaved} /> : <section className="agent-profiles-section" aria-label={t('AgentProfiles.roles')}>
+    {editing ? <AgentProfileEditor key={editorKey} profile={profile} seed={seed} template={template} copyFrom={copyFrom} imported={imported} drafted={drafted} groupId={newGroupId} draftKey={imported ? PROFILE_IMPORT_DRAFT_KEY : drafted ? PROFILE_DRAFTED_KEY : undefined} initialSection={section} onCancel={leave} onSaved={showSaved} /> : <section className="agent-profiles-section" aria-label={t('AgentProfiles.roles')}>
       <div className="squads-tabs">
         <span id={tabsId} className="visually-hidden">{t('RoutinesSection.show')}</span>
         <Segmented labelId={tabsId} value={tab} options={[{ value: 'active', label: t('Squads.inUse', { value1: all.length - archived.length }) }, { value: 'archived', label: t('Squads.archived', { value1: archived.length }) }]} onChange={setTab} />
       </div>
+      {notice && <p className="muted" role="status">{notice}</p>}
       <ListSearch label={t('AgentProfiles.search')} hint={t('ListSearch.byNameOrDescription')} value={query} onChange={setQuery} />
       {groupsSupported && <AgentGroupBar items={inTab} everything={all} filter={filter} onFilter={setFilter} end={selecting
         ? <div className="agent-selection-bar" role="toolbar" aria-label={t('AgentGroups.select')}>
           <span className="muted" role="status">{t('AgentGroups.selectedCount', { count: picked.length })}</span>
           <button type="button" className="button ghost" disabled={shown.length === 0} onClick={() => setChosen(picked.length === shown.length ? [] : shown.map((item) => item.id))}>{t('AgentGroups.selectAll')}</button>
           <button type="button" className="button" aria-haspopup="menu" disabled={picked.length === 0} onClick={(event) => { const trigger = event.currentTarget; setMoving({ at: menuBelow(trigger), trigger, ids: picked, batch: true }) }}><FolderIcon />{t('AgentGroups.moveTo')}<ChevronDownIcon /></button>
+          {tab === 'active' && <button type="button" className="button" disabled={picked.length === 0 || busy} onClick={() => void archiveChosen()}><ArchiveIcon />{t('AgentProfiles.archive')}</button>}
           <button type="button" className="button primary" onClick={stopSelecting}>{t('AgentGroups.done')}</button>
         </div>
         : shown.length > 0 && <button type="button" className="button ghost agent-select-button" onClick={() => setSelecting(true)}>{t('AgentGroups.select')}</button>} />}
-      {shown.length === 0 ? <p className={!searching && tab === 'active' && filter === ALL_GROUPS ? 'agent-templates-empty muted' : 'worktrees-empty muted'}>{emptyText}</p> : <ul className="squad-cards agent-profile-list" data-selecting={selecting || undefined}>{shown.map((item) => <li key={item.id}>
+      {shown.length === 0 && <p className={!searching && tab === 'active' && filter === ALL_GROUPS ? 'agent-templates-empty muted' : 'worktrees-empty muted'}>{emptyText}</p>}
+      {(shown.length > 0 || newCard) && <ul className="squad-cards agent-profile-list" data-selecting={selecting || undefined}>{shown.map((item) => <li key={item.id}>
         <article className="squad-card agent-profile-card" data-archived={item.archivedAt !== null || undefined} data-selected={(selecting && picked.includes(item.id)) || undefined}>
           <button type="button" className="agent-profile-card-main" aria-pressed={selecting ? picked.includes(item.id) : undefined} onClick={() => selecting ? toggle(item.id) : edit(item)}>
             <span className="squad-card-top">{selecting && <span className="agent-profile-select" aria-hidden="true"><CheckIcon /></span>}<AgentCardFace profile={item} /><span className="squad-card-name">{item.name}</span>{item.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}</span>
@@ -241,10 +291,10 @@ function ProfilesView() {
           </footer>}
         </article>
       </li>)}
-      {tab === 'active' && !searching && !selecting && <li><button type="button" className="squad-card squad-card-new" onClick={create}><span className="squad-card-plus"><PlusIcon /></span>{t('AgentProfiles.create')}</button></li>}
+      {newCard && <li><button type="button" className="squad-card squad-card-new" onClick={create}><span className="squad-card-plus"><PlusIcon /></span>{t('AgentProfiles.create')}</button></li>}
       </ul>}
     </section>}
-    {templatesOpen && <AgentProfileTemplatesDialog onPick={pick} onBlank={blank} onImportMarkdown={openImport} onClose={() => useProfileEditor.setState({ templatesOpen: false })} />}
+    {templatesOpen && <AgentProfileTemplatesDialog description={describing} onDescriptionChange={(text) => useProfileEditor.setState({ describing: text })} onDrafted={applyDraft} onPick={pick} onBlank={blank} onImportMarkdown={openImport} onClose={() => useProfileEditor.setState({ templatesOpen: false })} />}
     {cardMenu && <ContextMenu at={cardMenu.at} align="end" trigger={cardMenu.trigger} label={t('AgentProfiles.moreActions')} onClose={() => setCardMenu(null)}>
       {groupsSupported && <MenuItem label={t('AgentGroups.moveTo')} icon={<FolderIcon />} onSelect={() => { const { trigger, item } = cardMenu; setCardMenu(null); setMoving({ at: menuBelow(trigger), trigger, ids: [item.id], current: groupOf(item, groups), batch: false }) }} />}
       <MenuItem label={t('AgentMarkdown.exportButton')} icon={<DownloadIcon />} onSelect={() => { setCardMenu(null); downloadAgentProfileMarkdown(cardMenu.item) }} />
@@ -255,6 +305,6 @@ function ProfilesView() {
       </>}
     </ContextMenu>}
     {moving && <MoveToGroupMenu at={moving.at} trigger={moving.trigger} ids={moving.ids} current={moving.current} onClose={() => setMoving(null)} onMoved={moving.batch ? stopSelecting : undefined} />}
-    {importOpen && <AgentProfileMarkdownDialog onImported={applyImport} onClose={() => useProfileEditor.setState({ importOpen: false })} />}
+    {importOpen && <AgentProfileMarkdownDialog onImported={applyImport} onBatchImported={batchImported} onClose={() => useProfileEditor.setState({ importOpen: false })} />}
   </section>
 }

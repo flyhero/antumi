@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import http from 'node:http'
 import path from 'node:path'
 
@@ -93,6 +93,23 @@ function apiCallerAllowed(req: http.IncomingMessage): boolean {
   return host !== undefined && origin.toLowerCase() === `http://${host}`.toLowerCase()
 }
 
+// The renderer reaches the host's API on its own origin, which the desktop build's CSP never had
+// to allow (its bridge is IPC). Add 'self' to connect-src in the document this host hands out.
+function allowOwnOriginConnections(html: string): string {
+  return html.replace(/<meta\b[^>]*>/gi, (tag) => {
+    if (!/\bhttp-equiv\s*=\s*"Content-Security-Policy"/i.test(tag)) return tag
+    return tag.replace(/\bcontent\s*=\s*"([^"]*)"/i, (_, policy: string) => {
+      const directives = policy.split(';').map((directive) => {
+        const trimmed = directive.trim()
+        if (!/^connect-src(?:\s|$)/.test(trimmed)) return trimmed
+        const sources = trimmed.split(/\s+/).slice(1)
+        return sources.includes("'self'") ? trimmed : ['connect-src', "'self'", ...sources].join(' ')
+      })
+      return `content="${directives.join('; ')}"`
+    })
+  })
+}
+
 async function serve(base: string, req: http.IncomingMessage, res: http.ServerResponse, api: WebApi | undefined): Promise<void> {
   if (!hostAllowed(req.headers.host)) {
     plain(res, 403, 'Forbidden')
@@ -129,8 +146,19 @@ async function serve(base: string, req: http.IncomingMessage, res: http.ServerRe
       plain(res, 404, 'Not found')
       return
     }
+    const extension = path.extname(target).toLowerCase()
+    if (extension === '.html') {
+      const html = allowOwnOriginConnections(await readFile(target, 'utf8'))
+      res.writeHead(200, {
+        'content-type': CONTENT_TYPES[extension] ?? 'text/html; charset=utf-8',
+        'content-length': String(Buffer.byteLength(html)),
+        'cache-control': 'no-store'
+      })
+      res.end(req.method === 'HEAD' ? undefined : html)
+      return
+    }
     res.writeHead(200, {
-      'content-type': CONTENT_TYPES[path.extname(target).toLowerCase()] ?? 'application/octet-stream',
+      'content-type': CONTENT_TYPES[extension] ?? 'application/octet-stream',
       'content-length': String(info.size),
       'cache-control': 'no-store'
     })

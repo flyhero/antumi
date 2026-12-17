@@ -86,6 +86,18 @@ describe('static server', () => {
     expect((await ask('localhost')).status).toBe(200)
   })
 
+  it('lets the served page connect to its own origin under the desktop CSP', async () => {
+    const doc = (policy: string): string => `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${policy}"></head><body>csp</body></html>`
+    writeFileSync(path.join(root, 'csp.html'), doc("default-src 'self'; connect-src ws://127.0.0.1:* blob:; img-src 'self'"))
+    const rewritten = await (await fetch(`${base}/csp.html`)).text()
+    expect(rewritten).toContain("connect-src 'self' ws://127.0.0.1:* blob:")
+    expect(rewritten).toContain("img-src 'self'")
+    writeFileSync(path.join(root, 'csp-self.html'), doc("default-src 'self'; connect-src 'self' blob:"))
+    const own = await (await fetch(`${base}/csp-self.html`)).text()
+    expect(own).toContain("connect-src 'self' blob:")
+    expect(own).not.toContain("'self' 'self'")
+  })
+
   it('marks every response uncached', async () => {
     expect((await fetch(`${base}/`)).headers.get('cache-control')).toBe('no-store')
   })

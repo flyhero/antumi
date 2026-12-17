@@ -43,7 +43,10 @@ beforeEach(() => {
   askConfirm.mockClear()
   askConfirmWithOption.mockClear()
 })
-afterEach(() => setLocale('zh-CN'))
+afterEach(() => {
+  vi.unstubAllGlobals()
+  setLocale('zh-CN')
+})
 
 describe('backend location settings', () => {
   it('shows nothing where the app cannot run its backend elsewhere', () => {
@@ -276,6 +279,7 @@ describe('backend location on a server', () => {
   })
 
   it('covers the page while the backend moves, naming the wait itself', () => {
+    vi.stubGlobal('window', { antumi: { platform: 'ohos' } })
     useBackendLocation.setState({ state: { ...MAC, servers: [{ host: 'dev@box', name: '生产机' }] }, switchingTo: { kind: 'ssh', host: 'dev@box' } })
     const html = renderToStaticMarkup(createElement(BackendLocationOverlay))
     expect(html).toContain('role="status"')
@@ -283,6 +287,12 @@ describe('backend location on a server', () => {
     expect(html).not.toContain('本机')
     expect(html).not.toContain('生产机')
     useBackendLocation.setState({ switchingTo: null })
+    expect(renderToStaticMarkup(createElement(BackendLocationOverlay))).toBe('')
+  })
+
+  it('leaves the desktop page uncovered, since the app restarts after a switch', () => {
+    vi.stubGlobal('window', { antumi: { platform: 'darwin' } })
+    useBackendLocation.setState({ switchingTo: { kind: 'ssh', host: 'dev@box' } })
     expect(renderToStaticMarkup(createElement(BackendLocationOverlay))).toBe('')
   })
 })

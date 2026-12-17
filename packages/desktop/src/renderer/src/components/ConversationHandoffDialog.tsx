@@ -62,7 +62,10 @@ export async function handoffFromConversation(rpc: Pick<RpcConnection, 'call'>, 
   const task = await rpc.call('tasks.create', fields)
   if (!handoffIsTeam(handoff.target) && handoff.autoStart) {
     try {
-      await rpc.call('tasks.start', { id: task.id, permissionMode: handoff.mode })
+      // Let core resolve the mode an unattended run goes in, as it does for a routine's own
+      // handoff. Sending the setting as a raw permissionMode makes a bypass setting fail the start
+      // ("enable bypass first"), leaving the task made but the agent idle.
+      await rpc.call('tasks.start', { id: task.id, unattended: handoff.mode })
     } catch (error) {
       // The task is already made. Keep it (pending) and say why it did not start, rather than lose
       // its id: losing it leaves this dialog open, and submitting again would create a second task.

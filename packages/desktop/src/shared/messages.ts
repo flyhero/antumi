@@ -224,7 +224,7 @@ export const MESSAGES = {
   "ConversationHandoff.taskTitle": {"zh": "{title} · 移交处理", "en": "{title} · handoff"},
   "ConversationHandoff.sourceNote": {"zh": "—— 来自定时任务「{title}」的会话", "en": "—— From the scheduled task “{title}”"},
   "ConversationHandoff.noProjects": {"zh": "这个会话没有项目，移交的任务将无处可作；先给会话加上项目。", "en": "This conversation has no projects, so a handed-off task would have none to work in. Add one to the conversation first."},
-  "ConversationHandoff.hint": {"zh": "把这次运行的结果交给指定智能体或团队接着做。", "en": "Hands this run’s result on to the chosen agent or team to pick up."},
+  "ConversationHandoff.hint": {"zh": "把当前会话的最新回复交给指定智能体或团队接着做。", "en": "Hands the latest reply in this conversation on to the chosen agent or team to pick up."},
   "ConversationHandoff.submit": {"zh": "移交", "en": "Hand off"},
   "AgentProfiles.archiveWithRoutines": {"zh": "归档「{name}」？用它的 {count} 条定时任务会暂停。", "en": "Archive “{name}”? Its {count} {count, plural, one {routine} other {routines}} will be paused."},
   "SchedulePicker.explainedInSettings": {"zh": "设置里有说明", "en": "see Settings"},

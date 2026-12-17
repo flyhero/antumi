@@ -46,7 +46,9 @@ it('starts a bare agent at once in the unattended mode', async () => {
   await handoffFromConversation(fakeRpc(), handoff())
   expect(sent.map((entry) => entry.method)).toEqual(['tasks.create', 'tasks.start'])
   expect(sent[0]?.params).toMatchObject({ title: '每日代码审查 · 移交处理', agent: 'codex' })
-  expect(sent[1]?.params).toEqual({ id: 'task-1', permissionMode: 'acceptEdits' })
+  // The mode goes as an unattended start so core resolves it, not as a raw permissionMode that a
+  // bypass setting would have refused.
+  expect(sent[1]?.params).toEqual({ id: 'task-1', unattended: 'acceptEdits' })
 })
 
 it('keeps a handed-off task pending when the user starts it', async () => {

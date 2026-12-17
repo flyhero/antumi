@@ -118,10 +118,21 @@ export function parseSummary(data: unknown, site: CreditSite = 'china'): Credits
   if (!named) return null
   const plan = typeof summary.SubscriptionPackageName === 'string' ? summary.SubscriptionPackageName.trim() : ''
   // What the summary counts, by code, since nothing else ties it to the lists (it has no ResourceId; a line per code, summing its
-  // packages): a package line with a capacity, and every code of an extra kind its groups give a total, though no line names them.
+  // packages): a package line with a capacity, and every code of an extra kind whose group's total its lines do not account for. A
+  // group its lines add up to holds those codes only, so another code of its kind in a list is still added.
   const codes = new Set<string>()
-  for (const each of packages) if (typeof each.PackageCode === 'string' && (capacity(each.CycleTotalCapacity) !== null || capacity(each.CycleRemainCapacity) !== null)) codes.add(each.PackageCode)
-  for (const group of groups) if (count(group.CycleTotalCapacity) > 0) for (const code of KIND_CODES[site][String(group.Kind)] ?? []) codes.add(code)
+  const lined = new Map<string, number>()
+  for (const each of packages) {
+    if (typeof each.PackageCode !== 'string' || (capacity(each.CycleTotalCapacity) === null && capacity(each.CycleRemainCapacity) === null)) continue
+    codes.add(each.PackageCode)
+    lined.set(each.PackageCode, (lined.get(each.PackageCode) ?? 0) + count(each.CycleTotalCapacity))
+  }
+  for (const group of groups) {
+    const kind = KIND_CODES[site][String(group.Kind)] ?? []
+    const groupTotal = count(group.CycleTotalCapacity)
+    const ofLines = kind.reduce((sum, code) => sum + (lined.get(code) ?? 0), 0)
+    if (groupTotal > 0 && ofLines < groupTotal - 1e-6) for (const code of kind) codes.add(code)
+  }
   return { plan: plan || null, total, used, left, bags, prepaid, extra, codes: [...codes] }
 }
 
@@ -185,9 +196,10 @@ async function post(auth: CreditsAuth, path: string, body: Record<string, unknow
 }
 
 // The packages of the given kinds in one of the account's two lists, asked as WorkBuddy's app asks: in use or used up (Status 0 and
-// 3), up to ten pages of 200. The service refuses a list that names no kinds.
+// 3), up to ten pages of 200; one longer than that is not read. The service refuses a list that names no kinds.
 async function listed(auth: CreditsAuth, path: string, codes: readonly string[], more: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
   const out: Array<Record<string, unknown>> = []
+  let claimed = 0
   for (let page = 1; page <= 10; page++) {
     const answer = await post(auth, path, { PageNumber: page, PageSize: 200, Status: [0, 3], PackageCodes: codes, ...more })
     if (answer.code !== undefined && answer.code !== 0) throw new UsageFetchError('request-failed', `WorkBuddy 回了错误码 ${answer.code}`)
@@ -196,8 +208,11 @@ async function listed(auth: CreditsAuth, path: string, codes: readonly string[],
     if (!Array.isArray(data.Accounts)) throw new UsageFetchError('request-failed', 'WorkBuddy 的积分包列表里没有 Accounts')
     const got = rows(data.Accounts)
     out.push(...got)
-    if (got.length < 200 || out.length >= count(data.TotalCount)) break
+    claimed = count(data.TotalCount)
+    if (got.length < 200 || out.length >= claimed) return out
   }
+  // Ten full pages and more said to follow: a part of the list is not a reading of it.
+  if (out.length < claimed) throw new UsageFetchError('request-failed', `WorkBuddy 的积分包列表有 ${claimed} 个，超出能读的页数`)
   return out
 }
 

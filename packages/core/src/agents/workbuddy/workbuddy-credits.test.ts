@@ -119,6 +119,18 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
     expect(seen.filter((each) => each.url === '/billing/meter/get-user-resource-free-packages').map((each) => JSON.parse(each.body).PageNumber)).toEqual([1, 2])
   })
 
+  it('takes a list longer than the pages it reads as one it could not read, and keeps the summary’s numbers', async () => {
+    const row = (n: number) => ({ ResourceId: `r${n}`, PackageCode: 'TCACA_code_007_nzdH5h4Nl0', CycleCapacitySizePrecise: 1, CycleCapacityRemainPrecise: 1 })
+    const origin = await serve({
+      '/billing/meter/get-user-resource-summary': { status: 200, body: { code: 0, data: { Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: 100, CycleUsedCapacity: 100 }] } } },
+      '/billing/meter/get-user-resource-paid-packages': { status: 200, body: { code: 0, data: { TotalCount: 0, Accounts: [] } } },
+      '/billing/meter/get-user-resource-free-packages': (asked) => ({ status: 200, body: { code: 0, data: { TotalCount: 2001,
+        Accounts: Array.from({ length: 200 }, (_, n) => row((Number(asked.PageNumber) - 1) * 200 + n)) } } })
+    })
+    expect(await creditsReading({ origin, token: 't', userId: 'u' })).toMatchObject({ total: 100, left: 0, windows: [{ usedPercent: 100 }] })
+    expect(seen.filter((each) => each.url === '/billing/meter/get-user-resource-free-packages')).toHaveLength(10)
+  })
+
   it('keeps an account with one credit left short of 100%, and calls it spent only at none', async () => {
     const summary = (remain: number) => ({ code: 0, data: { Packages: [{ PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: 10100, CycleRemainCapacity: remain, CycleUsedCapacity: 10100 - remain }] } })
     const lists = {
@@ -205,6 +217,16 @@ describe('WorkBuddy credits, read with a token the user gave', () => {
       const summary = { code: 0, data: { ...REAL.summary.data, Packages: [...REAL.summary.data.Packages, { PackageCode: 'TCACA_code_009_0XmEQc2xOf' }] } }
       const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: summary }, ...lists(paid([pack])) })
       expect(await creditsReading({ origin, token: 't', userId: 'u' }, now)).toMatchObject({ total: 3885, left: 3073.22000032 })
+    })
+
+    it('adds a package of a kind whose group the summary’s lines add up to, when its code is not one of those lines', async () => {
+      // The benefit group (2385) is the check-in rewards' line (007) and nothing more: a 029 reward in the free list is not in it.
+      const reward = { ...checkin, ResourceId: 'res-reward', PackageCode: 'TCACA_code_029_6wCGEWquYy', CycleCapacitySizePrecise: '50', CycleCapacityRemainPrecise: '50' }
+      const free = { ...REAL.free, data: { ...REAL.free.data, Accounts: [...REAL.free.data.Accounts, reward], TotalCount: REAL.free.data.Accounts.length + 1 } }
+      const origin = await serve({ '/billing/meter/get-user-resource-summary': { status: 200, body: REAL.summary },
+        '/billing/meter/get-user-resource-paid-packages': { status: 200, body: REAL.paidEmpty },
+        '/billing/meter/get-user-resource-free-packages': { status: 200, body: free } })
+      expect(await creditsReading({ origin, token: 't', userId: 'u' }, now)).toMatchObject({ total: 2935, left: 2723.22000032 })
     })
 
     it('adds nothing of a kind the summary’s groups already count, though it lists none of its packages', async () => {

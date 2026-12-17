@@ -88,11 +88,14 @@ describe('static server', () => {
 
   it('lets the served page connect to its own origin under the desktop CSP', async () => {
     const doc = (policy: string): string => `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${policy}"></head><body>csp</body></html>`
-    writeFileSync(path.join(root, 'csp.html'), doc("default-src 'self'; connect-src ws://127.0.0.1:* blob:; img-src 'self'"))
+    // Vite writes the policy into the attribute with its single quotes escaped as &#39;.
+    const policy = (connect: string): string => `default-src &#39;self&#39;; connect-src ${connect}; img-src &#39;self&#39;`
+    writeFileSync(path.join(root, 'csp.html'), doc(policy('ws://127.0.0.1:* blob:')))
     const rewritten = await (await fetch(`${base}/csp.html`)).text()
     expect(rewritten).toContain("connect-src 'self' ws://127.0.0.1:* blob:")
+    expect(rewritten).toContain("default-src 'self'")
     expect(rewritten).toContain("img-src 'self'")
-    writeFileSync(path.join(root, 'csp-self.html'), doc("default-src 'self'; connect-src 'self' blob:"))
+    writeFileSync(path.join(root, 'csp-self.html'), doc(policy('&#39;self&#39; blob:')))
     const own = await (await fetch(`${base}/csp-self.html`)).text()
     expect(own).toContain("connect-src 'self' blob:")
     expect(own).not.toContain("'self' 'self'")

@@ -99,7 +99,8 @@ function allowOwnOriginConnections(html: string): string {
   return html.replace(/<meta\b[^>]*>/gi, (tag) => {
     if (!/\bhttp-equiv\s*=\s*"Content-Security-Policy"/i.test(tag)) return tag
     return tag.replace(/\bcontent\s*=\s*"([^"]*)"/i, (_, policy: string) => {
-      const directives = policy.split(';').map((directive) => {
+      // Vite escapes single quotes in the attribute as &#39;; decode before splitting on ';'.
+      const directives = policy.replace(/&#(?:39|x27);/gi, "'").split(';').map((directive) => {
         const trimmed = directive.trim()
         if (!/^connect-src(?:\s|$)/.test(trimmed)) return trimmed
         const sources = trimmed.split(/\s+/).slice(1)

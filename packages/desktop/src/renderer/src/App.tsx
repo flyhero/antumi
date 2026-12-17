@@ -24,6 +24,7 @@ import { ConversationDraft } from './components/ConversationDraft'
 import { EnvironmentNotice } from './components/EnvironmentNotice'
 import { BackendLocationNotice } from './components/BackendLocationNotice'
 import { StaleDaemonNotice } from './components/StaleDaemonNotice'
+import { BackendLocationOverlay } from './components/BackendLocationOverlay'
 import { StatusBar } from './components/StatusBar'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
 import { SearchPalette } from './components/SearchPalette'
@@ -226,6 +227,7 @@ export function App() {
       {loginOpen && <SourceLoginDialog />}
       <ProjectTrustDialog />
       {error && !newTaskOpen && !taskLaunchId && !saveDiscussionPresetTarget && <ErrorToast message={error} />}
+      <BackendLocationOverlay />
       <AppPet />
       <AppDanmaku />
     </div>

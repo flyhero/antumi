@@ -37,7 +37,7 @@
 └────────────────────────────────────────────┘
 ```
 
-内置浏览器不在这条链上：标签页由桌面端主进程持有（Electron 的 `WebContentsView`），core 经本地 WebSocket 驱动它，地址写在 `~/.antumi/browser/host.json`。
+内置浏览器不在这条链上：标签页由桌面端主进程持有（Electron 的 `WebContentsView`），core 经本地 WebSocket 驱动它，地址写在 `~/.antumi/browser/host.json`。鸿蒙 PC 版同理，只是外壳不同：标签页由 ArkTS 外壳的 ArkWeb 页面层持有，经宿主里的浏览器桥按同一线路协议接入；core 仍经本地 WebSocket 驱动，地址仍写在 `~/.antumi/browser/host.json`。
 
 | 包 | 职责 |
 |---|---|
@@ -47,8 +47,9 @@
 | `packages/desktop` | Electron 桌面端：看板、详情编辑、聊天界面、终端面板；主进程还持有内置浏览器的标签页，并用 playwright-core 替 Agent 驱动它们 |
 | `packages/mobile` | Android 手机端（React Native + Expo）：配对后查看会话、回答确认、发消息；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) |
 | `packages/harmony` | 鸿蒙原生版手机端（ArkTS）：功能同 Android 版；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) 的「鸿蒙原生版」 |
+| `packages/harmony-pc` | 鸿蒙 PC 版（ArkTS）：ArkWeb 页面层承载桌面渲染层与应用内浏览器；宿主与 core 跑在应用外，见 [packages/harmony-pc/README.md](../packages/harmony-pc/README.md) |
 
-运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`（新建的 worktree 可在设置里改放到别处，见「存放位置」）、`sessions/`、`browser/`（`host.json`，桌面端写的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
+运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`（新建的 worktree 可在设置里改放到别处，见「存放位置」）、`sessions/`、`browser/`（`host.json`，桌面端主进程或鸿蒙宿主里的浏览器桥写入的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
 
 ### 进程边界
 
@@ -60,7 +61,7 @@
 ### 通信与版本
 
 - 客户端 ↔ core：JSON-RPC 2.0 over WebSocket，只绑定 `127.0.0.1`，并要求 `core.json` 里的 token，因为任何网页都能连本机的 WebSocket。
-- core ↔ daemon：NDJSON over Unix socket（Windows 上是 named pipe）。只有连接被拒绝才说明 daemon 的 socket 已失效，超时或 EPERM 不能证明什么。
+- core ↔ daemon：NDJSON over Unix socket（Windows 上是 named pipe）。只有连接被拒绝才说明 daemon 的 socket 已失效，超时或 EPERM 不能证明什么。鸿蒙 PC 的 home 挂载点拒绝创建 socket，daemon 把 socket 放在应用沙箱的 `/data/storage/el2/base/files/antumi/` 下。
 - `packages/protocol` 是唯一的类型来源：RPC 方法和通知都先在这里定义 zod schema，再在 `core/src/rpc-handlers.ts` 实现。客户端和 core 可以是不同版本；增加可选字段是安全的，破坏性改动要提升 `PROTOCOL_VERSION`（daemon 线路是 `DAEMON_PROTOCOL_VERSION`）。当前 core RPC 协议版本为 20，daemon 协议版本为 3，浏览器宿主协议版本为 3。桌面端和 core 跨越 RPC 版本时应一起升级。
 - 给会话发消息分两步。`conversations.send` 只投给正在运行的 agent：会话停着时（用户停止，或空闲 30 分钟后被结束，`sessionId` 和 `chat` 为空）返回 `chat-not-running`。先调 `conversations.continue` 让 agent 就绪再发：agent 已在运行（回合进行中也算）时它原样返回，不重启也不打断；重新启动后 `sessionId` 换新，agent 自己的会话（stage 的 `providerSessionId`）接着用，上下文不丢。回合进行中发送要带 `queue: true`，否则返回 `chat-busy`，所以不知道会话状态的调用方固定用「`continue`，再 `send {queue: true}`」。任务的会话不能 `continue`（返回 `task-conversation`），用 `tasks.resumeChat`，已结束的任务会像在界面上继续它一样被重新打开。桌面端和手机端发送前都是这样做的。
 - 启动 Agent 用 argv 数组，prompt 前加 `--`，从不经过 shell。
@@ -1102,7 +1103,7 @@ pnpm dev:core
 pnpm dev:desktop
 ```
 
-测试或截图时不要碰 `~/.antumi` 里的真实数据：用 `ANTUMI_HOME` 指到另一个目录，daemon、core 和桌面端就是一套独立的实例（各自的数据库、socket、worktree 和 core.json）。`~/.antumi-demo` 是这样一个现成的测试目录，里面有一个 `todo-web` 小项目可以拿来建任务：
+测试或截图时不要碰 `~/.antumi` 里的真实数据：用 `ANTUMI_HOME` 指到另一个目录，daemon、core 和桌面端就是一套独立的实例（各自的数据库、daemon socket、worktree 和 core.json）。`~/.antumi-demo` 是这样一个现成的测试目录，里面有一个 `todo-web` 小项目可以拿来建任务：
 
 ```bash
 ANTUMI_HOME=~/.antumi-demo pnpm dev

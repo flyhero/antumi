@@ -1,7 +1,7 @@
 import type { SpawnOptions } from 'node:child_process'
 import { join } from 'node:path'
 import { compareVersions, type CoreEndpoint } from '@antumi/protocol'
-import { antumiPaths, isProcessAlive, readCoreEndpoint } from '@antumi/protocol/node'
+import { antumiPaths, isProcessAlive, readCoreEndpoint, sshControlDir } from '@antumi/protocol/node'
 import type { BackendAccess, BackendLocation, BackendLocationState, BackendProblem, SaveBackendServer, SavedSshServer, SshStartupProgress, SshStartupStage } from '../shared/backend-location'
 import { ensureBackend, replaceOldDaemon, restoreCore } from './backend'
 import { readBackendLocation, writeBackendLocation } from './backend-location'
@@ -104,7 +104,7 @@ export class AppBackend {
         if (!archive) return
         session = new WslSession({ distro: chosen.distro, version: this.options.version, archive, fetchNode: fetchNodeInto(this.options.nodeCache) })
       } else if (chosen.kind === 'ssh') {
-        const real = nodeSshHost(join(antumiPaths().home, 'ssh'))
+        const real = nodeSshHost(sshControlDir(antumiPaths().home))
         const config = this.options.packaged ? undefined : this.options.sshConfig
         const host = config ? { ...real, spawn: (file: string, args: string[], spawnOptions: SpawnOptions) => real.spawn(file, ['-F', config, ...args], spawnOptions) } : real
         session = new SshSession({
@@ -336,7 +336,7 @@ export class AppBackend {
   watch(location: BackendLocation): WatchedBackend | null {
     if (location.kind === 'local') return { endpoint: () => readCoreEndpoint(), stop: () => {} }
     if (location.kind !== 'ssh') return null
-    const real = nodeSshHost(join(antumiPaths().home, 'ssh'))
+    const real = nodeSshHost(sshControlDir(antumiPaths().home))
     const config = this.options.packaged ? undefined : this.options.sshConfig
     const host = config ? { ...real, spawn: (file: string, args: string[], spawnOptions: SpawnOptions) => real.spawn(file, ['-F', config, ...args], spawnOptions) } : real
     return new WatchedSsh({

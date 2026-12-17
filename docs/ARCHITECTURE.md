@@ -37,7 +37,7 @@
 └────────────────────────────────────────────┘
 ```
 
-内置浏览器不在这条链上：标签页由桌面端主进程持有（Electron 的 `WebContentsView`），core 经本地 WebSocket 驱动它，地址写在 `~/.antumi/browser/host.json`。
+内置浏览器不在这条链上：标签页由桌面端主进程持有（Electron 的 `WebContentsView`），core 经本地 WebSocket 驱动它，地址写在 `~/.antumi/browser/host.json`。鸿蒙 PC 版同理，只是外壳不同：标签页由 ArkTS 外壳的 ArkWeb 页面层持有，经宿主里的浏览器桥按同一线路协议接入；core 仍经本地 WebSocket 驱动，地址仍写在 `~/.antumi/browser/host.json`。
 
 | 包 | 职责 |
 |---|---|
@@ -47,8 +47,9 @@
 | `packages/desktop` | Electron 桌面端：看板、详情编辑、聊天界面、终端面板；主进程还持有内置浏览器的标签页，并用 playwright-core 替 Agent 驱动它们 |
 | `packages/mobile` | Android 手机端（React Native + Expo）：配对后查看会话、回答确认、发消息；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) |
 | `packages/harmony` | 鸿蒙原生版手机端（ArkTS）：功能同 Android 版；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) 的「鸿蒙原生版」 |
+| `packages/harmony-pc` | 鸿蒙 PC 版（ArkTS）：ArkWeb 页面层承载桌面渲染层与应用内浏览器；宿主与 core 跑在应用外，见 [packages/harmony-pc/README.md](../packages/harmony-pc/README.md) |
 
-运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`（新建的 worktree 可在设置里改放到别处，见「存放位置」）、`sessions/`、`browser/`（`host.json`，桌面端写的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
+运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`（新建的 worktree 可在设置里改放到别处，见「存放位置」）、`sessions/`、`browser/`（`host.json`，桌面端主进程或鸿蒙宿主里的浏览器桥写入的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
 
 ### 进程边界
 
@@ -60,7 +61,7 @@
 ### 通信与版本
 
 - 客户端 ↔ core：JSON-RPC 2.0 over WebSocket，只绑定 `127.0.0.1`，并要求 `core.json` 里的 token，因为任何网页都能连本机的 WebSocket。
-- core ↔ daemon：NDJSON over Unix socket（Windows 上是 named pipe）。只有连接被拒绝才说明 daemon 的 socket 已失效，超时或 EPERM 不能证明什么。
+- core ↔ daemon：NDJSON over Unix socket（Windows 上是 named pipe）。只有连接被拒绝才说明 daemon 的 socket 已失效，超时或 EPERM 不能证明什么。鸿蒙 PC 的 home 挂载点拒绝创建 socket，daemon 把 socket 放在应用沙箱的 `/data/storage/el2/base/files/antumi/` 下。
 - `packages/protocol` 是唯一的类型来源：RPC 方法和通知都先在这里定义 zod schema，再在 `core/src/rpc-handlers.ts` 实现。客户端和 core 可以是不同版本；增加可选字段是安全的，破坏性改动要提升 `PROTOCOL_VERSION`（daemon 线路是 `DAEMON_PROTOCOL_VERSION`）。当前 core RPC 协议版本为 20，daemon 协议版本为 3，浏览器宿主协议版本为 3。桌面端和 core 跨越 RPC 版本时应一起升级。
 - 给会话发消息分两步。`conversations.send` 只投给正在运行的 agent：会话停着时（用户停止，或空闲 30 分钟后被结束，`sessionId` 和 `chat` 为空）返回 `chat-not-running`。先调 `conversations.continue` 让 agent 就绪再发：agent 已在运行（回合进行中也算）时它原样返回，不重启也不打断；重新启动后 `sessionId` 换新，agent 自己的会话（stage 的 `providerSessionId`）接着用，上下文不丢。回合进行中发送要带 `queue: true`，否则返回 `chat-busy`，所以不知道会话状态的调用方固定用「`continue`，再 `send {queue: true}`」。任务的会话不能 `continue`（返回 `task-conversation`），用 `tasks.resumeChat`，已结束的任务会像在界面上继续它一样被重新打开。桌面端和手机端发送前都是这样做的。
 - 启动 Agent 用 argv 数组，prompt 前加 `--`，从不经过 shell。
@@ -1021,10 +1022,11 @@ Codex 隔离阶段的 `CODEX_HOME` 和 `CODEX_SQLITE_HOME` 都在 `<ANTUMI_HOME>
 聊天界面里的 Agent 可以用 Antumi 托管的浏览器看页面：Antumi 的 MCP 服务给每个聊天会话提供一组 `browser_*` 工具——`browser_navigate` 打开页面，`browser_snapshot` 读无障碍树快照（每个可交互元素带 ref），`browser_click` / `browser_type` / `browser_press` / `browser_hover` / `browser_scroll` / `browser_select` 按 ref 操作，`browser_wait` 等待，`browser_screenshot` 截图，`browser_console` 读控制台、失败的请求和最近网络记录（含 HTTP 4xx/5xx，可传 `requestId` 按需读取请求和响应详情），`browser_tabs` 管标签页，`browser_bookmarks` 在用户的收藏里找地址。截图会显示在对话的卡片里。
 
 - **运行位置**：浏览器就是 Antumi 应用自带的 Chromium，标签页由桌面端主进程持有：关窗口、刷新界面都不影响它，退出应用才结束。应用没开时，Agent 的浏览器工具会提示先打开 Antumi。不用下载任何东西。
+- **弹窗**：用户点击后页面用 `window.open` 要一个自己的窗口时（带尺寸或 `new-window`，登录、支付这类流程），桌面端开一个同会话的子窗口，而不是换成一个标签页：登录页要靠 `window.opener` 把结果送回来，标签页给不了它，`window.open` 只会拿到 null，谷歌账号验证这类登录就停在原地。窗口挂在打开它的标签页下（也是父窗口的子窗口，所以拆出去的浏览器面板放回主窗口时登录弹窗会跟着关），最多 4 个，随标签页关闭，顶层跳转照旧过站点确认；弹窗里的点击和输入记到所属标签页上，弹窗里再开的弹窗同样处理。Agent 点击触发的、页面自己弹出的以及没有尺寸的链接（含 `target` 带名字的链接）都保持原来的标签页流程，普通链接的 `_blank` 也是标签页。
 - **下载与上传**：主进程监听浏览器分区的 `will-download`，文件保存到系统下载目录下的 `Antumi`，以独占创建预留重名后缀，避免覆盖已有文件。地址栏「下载」显示字节数与进度，可取消、打开文件或显示文件位置；没有标签页时仍能查看，最近 100 条已结束记录保留到应用退出，进行中的记录不裁剪。状态经宿主事件、core 通知送到正在看浏览器面板的客户端；`browser_downloads` 只返回当前会话发起的下载，可按标签页筛选。`browser_upload` 接受文件输入框或上传按钮的 ref 和 core 所在机器的绝对路径，最多 10 个普通文件、总计 20 MiB；core 校验并有界读取字节，发给宿主后由 Playwright 设置文件，支持点击按钮动态创建的文件选择器。上传遵守标签页归属、用户控制权和并发规则，只读模式不提供上传。文件内容通过宿主线路传递，桌面端不必访问 core 的本地路径；下载路径则在浏览器所在机器上。
 - **隔离与登录态**：所有标签页共用一份持久会话（Electron 的 `persist:antumi-browser` 分区），所以登录态在所有会话间共享；标签页按会话隔离，Agent 只看到自己会话的标签页，删除会话时关闭 Agent 创建的标签页，用户共享的标签页撤销共享后保留。
 - **User-Agent**：这个会话的 User-Agent 换成本机 Chrome 会发的样子（同样的平台，`Chrome/<主版本>.0.0.0`），去掉 Electron 默认带的应用名和 `Electron/…`（`user-agent.ts`）。否则 Google 登录会把它当作内嵌在应用里的浏览器而拒绝，用 Google 账号登录的网站就进不去。客户端提示（`Sec-CH-UA`）仍是 Chromium 自己的。
-- **站点确认**：`localhost`、`127.0.0.1`、`[::1]`、`*.localhost`、`*.test` 直接打开；其他站点在一个会话里第一次访问时，对话里弹出确认卡：允许一次、本会话允许、始终允许这个网站或拒绝。「本会话允许」只在内存里记这个会话和主机名；「始终允许」按完整的主机名记进 core 数据库的 `browser_sites` 表（`www.zhihu.com` 不含 `zhuanlan.zhihu.com`），所有会话都不再问，重启后仍有效，在 设置 → 集成 → 浏览器 里可以移除（`browser.sites` / `browser.forgetSite`，feature `browser-sites`）。它是确认卡 `choices` 里的 `allowAlways`，决定仍是 `allowForSession`，旧客户端只看到原来三个选项。门禁和会话的权限模式无关，全部放行也照样确认。25 秒没有回答时 Agent 会收到「等待用户确认」，你回答后它再试一次就能打开。门禁拦的是顶层导航（Agent 的打开、你在画面里点的链接、重定向都算），页面自己加载的资源不拦。你在标签页里点击或打字后的几秒内（`DRIVING_MS`），这个标签页归你，去哪儿都不用确认；你刚点的链接要新开窗口时，新开的标签页同样归你（桌面端 `user-input.ts` 看原标签页 2 秒内有没有你的点击，Agent 正在操作时不算），Agent 点开的、页面自己弹出的仍要确认。它只覆盖 Antumi 的浏览器：Agent 自己的 shell 工具、`terminal_run` 里的 curl/wget 等命令、脚本和原生 socket 的出网都不经过这道门，需要沙箱或代理层的出口白名单。
+- **站点确认**：`localhost`、`127.0.0.1`、`[::1]`、`*.localhost`、`*.test` 直接打开；其他站点在一个会话里第一次访问时，对话里弹出确认卡：允许一次、本会话允许、始终允许这个网站或拒绝。「本会话允许」只在内存里记这个会话和主机名；「始终允许」按完整的主机名记进 core 数据库的 `browser_sites` 表（`www.zhihu.com` 不含 `zhuanlan.zhihu.com`），所有会话都不再问，重启后仍有效，在 设置 → 集成 → 浏览器 里可以移除（`browser.sites` / `browser.forgetSite`，feature `browser-sites`）。它是确认卡 `choices` 里的 `allowAlways`，决定仍是 `allowForSession`，旧客户端只看到原来三个选项。门禁和会话的权限模式无关，全部放行也照样确认。25 秒没有回答时 Agent 会收到「等待用户确认」，你回答后它再试一次就能打开。门禁拦的是顶层导航（Agent 的打开、你在画面里点的链接、重定向都算），页面自己加载的资源不拦。你在标签页里点击或打字后的几秒内（`DRIVING_MS`），这个标签页归你，去哪儿都不用确认；你刚点的链接要新开窗口时，新开的标签页或弹窗同样归你（桌面端 `user-input.ts` 看原标签页 2 秒内有没有你的点击，Agent 正在操作时不算），Agent 点开的、页面自己弹出的仍要确认。它只覆盖 Antumi 的浏览器：Agent 自己的 shell 工具、`terminal_run` 里的 curl/wget 等命令、脚本和原生 socket 的出网都不经过这道门，需要沙箱或代理层的出口白名单。
 - **浏览器面板**：状态栏右下角的浏览器按钮（或 ⌘L，其他平台 Ctrl+L，同时把光标放进地址栏）打开右侧的浏览器面板，和终端面板一样可以拖宽、最大化。右侧面板列出当前会话和你自己的标签页，切回会话时恢复上次选中的页；没有选中会话时只列出你自己的标签页。从端口或助手的卡片打开别的会话的页面时，面板暂时列出那个会话的标签页，切换会话后恢复跟随。拆为独立窗口后可查看所有会话的标签页。用「＋」可以开你自己的标签页：这种标签页不属于任何会话，Agent 看不到，打开什么站点也不会问你。Agent 用浏览器时，对话里出现一个浏览器示意窗（这一回合访问过的标签页、当前页的地址和「打开」），浏览器在后台跑，点标签或「打开」才展开面板并选中那个标签页；标签页关闭后示意窗保留最后一次成功操作的标题和地址，「打开」改为不可点击的「已关闭」，关闭的标签仍可在卡片内切换回看；当前聊天订阅自身标签列表，其他回合或浏览器面板中的关闭操作也会同步到历史卡片（工具结果的格式见 `describeClosedTab`）；在 设置 → 集成 → 浏览器 里可以改成 Agent 第一次用浏览器时自动打开。
 - **独立窗口**：浏览器、文件、Git、终端可从面板标题栏拆成各自的系统窗口，并放回主窗口。Git 的项目和工作区随窗口交接，主窗口的会话切换不会覆盖独立窗口的项目；从 Git 窗口进入任务、会话、冲突终端或交给 Agent 排查时，面板带着目标返回主窗口。主进程 `PanelWindows` 只持有窗口和待接收的交接消息；文件编辑器在取快照时读取仍挂载的编辑内容，包含多项目目录、文件标签和草稿。主窗口注册监听后主动领取消息，处理完成才确认；主进程在应用存续期间保留未确认的消息，主窗口关闭或重载不丢弃。放回面板或向聊天发送内容时，主窗口不存在则重建；macOS 单纯关闭独立窗口不重开主窗口，Windows/Linux 关闭最后的文件窗口时先重建主窗口，避免应用退出而丢掉文件交接。聊天输入及浏览器截图、选区、诊断的目标选择统一由主窗口处理，待 core 数据就绪后加入草稿并回传是否成功。独立窗口显示自己的错误和授权弹窗。浏览器原生视图只挂在当前宿主窗口，原窗口迟到的卸载通知不能移除新窗口的页面；关闭面板不关浏览器标签或 daemon 的终端会话。
 - **页面**：面板里直接显示选中的标签页本身，铺满面板，和普通浏览器一样可以点击、输入（Esc 回到应用，Shift+Esc 把 Esc 发给页面）、改地址、后退刷新，也能关标签页、截图存成图片。地址栏右侧可以把页面固定成手机、平板等尺寸，固定尺寸的页面在面板里等比居中显示；Agent 调用 `browser_navigate` 或 `browser_tabs new` 时也可以传 `viewport`，之后一直保持到再改。你操作时标签页标为「你在操作」，Agent 对它的调用会被拒绝并被告知等待，5 秒没动作或点「交还给 Agent」后恢复。在页面上点击一个会新开标签页的链接时，宿主在 `tabs` 事件后对刚加入的标签发 `userInput`；core 的 `BrowserService` 据此发出 `showTab`，界面借已有的 `browser.showTab` 通知切到新打开的标签页。地址栏的收藏、下载等菜单是 DOM 弹层，原生视图要先撤下才看得见：撤下前 `WindowSlot.snapshot` 把当前标签页截成 JPEG，渲染进程解码后铺在 `.browser-stage` 里，原生视图恢复后再撤掉，页面不会变成空白。
@@ -1101,7 +1103,7 @@ pnpm dev:core
 pnpm dev:desktop
 ```
 
-测试或截图时不要碰 `~/.antumi` 里的真实数据：用 `ANTUMI_HOME` 指到另一个目录，daemon、core 和桌面端就是一套独立的实例（各自的数据库、socket、worktree 和 core.json）。`~/.antumi-demo` 是这样一个现成的测试目录，里面有一个 `todo-web` 小项目可以拿来建任务：
+测试或截图时不要碰 `~/.antumi` 里的真实数据：用 `ANTUMI_HOME` 指到另一个目录，daemon、core 和桌面端就是一套独立的实例（各自的数据库、daemon socket、worktree 和 core.json）。`~/.antumi-demo` 是这样一个现成的测试目录，里面有一个 `todo-web` 小项目可以拿来建任务：
 
 ```bash
 ANTUMI_HOME=~/.antumi-demo pnpm dev

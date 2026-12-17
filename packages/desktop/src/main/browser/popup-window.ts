@@ -7,7 +7,7 @@ import type { BrowserWindowConstructorOptions, HandlerDetails, Rectangle } from 
 // time, so a page cannot fill the screen with them.
 export const POPUPS_PER_TAB = 4
 
-export function opensAsPopup(details: Pick<HandlerDetails, 'disposition' | 'features'> & { frameName?: string }): boolean {
+export function opensAsPopup(details: Pick<HandlerDetails, 'disposition' | 'features'>): boolean {
   if (details.disposition === 'new-window') return true
   return /(?:^|,)\s*(?:width|height)\s*=/i.test(details.features)
 }

@@ -4,13 +4,11 @@ import { opensAsPopup, popupBounds, popupWindowOptions } from './popup-window'
 const workArea = { x: 0, y: 0, width: 1440, height: 900 }
 
 describe('what a page opens', () => {
-  it('takes a window that asked for a size or a new window, and a tab for a link, named or not', () => {
+  it('takes a window that asked for a size or a new window, and a tab for a link', () => {
     expect(opensAsPopup({ disposition: 'new-window', features: '' })).toBe(true)
     expect(opensAsPopup({ disposition: 'foreground-tab', features: 'width=500,height=600' })).toBe(true)
-    expect(opensAsPopup({ disposition: 'foreground-tab', features: '', frameName: 'oauth' })).toBe(false)
-    expect(opensAsPopup({ disposition: 'foreground-tab', features: '', frameName: 'docs' })).toBe(false)
-    expect(opensAsPopup({ disposition: 'foreground-tab', features: '', frameName: '' })).toBe(false)
-    expect(opensAsPopup({ disposition: 'background-tab', features: '', frameName: '' })).toBe(false)
+    expect(opensAsPopup({ disposition: 'foreground-tab', features: '' })).toBe(false)
+    expect(opensAsPopup({ disposition: 'background-tab', features: '' })).toBe(false)
   })
 })
 

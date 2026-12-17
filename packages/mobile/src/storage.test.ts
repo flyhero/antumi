@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { getItemAsync, setItemAsync } from 'expo-secure-store'
 import { dropDrafts, loadComputers, loadSettings, readDrafts, saveComputers, writeDrafts } from './storage'
+import { DEFAULT_CONTEXT_THRESHOLDS } from './context-warning'
 
 const files = new Map<string, string>()
 
@@ -94,4 +95,15 @@ it('persists drafts per computer, removes the file when empty or dropped, and fa
 
   dropDrafts('computer-b')
   expect(files.has('/doc/drafts-computer-b.json')).toBe(false)
+})
+
+it('defaults the context warnings and repairs saved ones that are out of order', async () => {
+  vi.mocked(getItemAsync).mockResolvedValue(JSON.stringify({ lock: true }))
+  expect((await loadSettings()).contextWarning ?? DEFAULT_CONTEXT_THRESHOLDS).toEqual(DEFAULT_CONTEXT_THRESHOLDS)
+
+  vi.mocked(getItemAsync).mockResolvedValue(JSON.stringify({ contextWarning: { warning: 90, critical: 85 } }))
+  expect((await loadSettings()).contextWarning).toEqual({ warning: 90, critical: 91 })
+
+  vi.mocked(getItemAsync).mockResolvedValue(JSON.stringify({ contextWarning: { warning: 'a', critical: null } }))
+  expect((await loadSettings()).contextWarning).toEqual(DEFAULT_CONTEXT_THRESHOLDS)
 })

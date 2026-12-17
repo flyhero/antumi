@@ -1,4 +1,6 @@
 local.properties
+.cache/
+.sign/
 .hvigor/
 build/
 entry/build/
@@ -6,6 +8,7 @@ signing/
 *.hap
 entry/src/main/resources/rawfile/web/
 entry/src/main/resources/rawfile/backend/
+entry/src/main/resources/rawfile/linux-backend/
 entry/.cxx/
 entry/oh_modules/
 oh_modules/

@@ -2891,8 +2891,10 @@ export class ConversationService {
       return
     }
     // A stage takes only the provider's models of its start: one saved since runs from the next
-    // start, which goes on with the conversation.
-    if (option === 'model' && await this.outgrowsStage(conversation, value)) {
+    // start, which goes on with the conversation; one removed since is not the provider's to serve.
+    const onProvider = option === 'model' ? await this.providerFit(conversation, value) : null
+    if (onProvider === 'removed') throw new Rejection('chat-option-invalid', `the provider no longer lists model ${value}`)
+    if (onProvider === 'restart') {
       if (this.launching.has(id) || !this.agentIdle(id) || this.awaitingMessage(id)) throw new Rejection('chat-busy', '请等这一轮和后台任务结束后再换到这个模型')
       await this.stop(id)
       await this.chooseForNextStart(this.get(id), option, value)
@@ -3005,15 +3007,20 @@ export class ConversationService {
     this.changed(this.get(id))
   }
 
-  // Whether the model is the provider's as saved now but not among those the running stage started with.
-  private async outgrowsStage(conversation: Conversation, model: string): Promise<boolean> {
+  // On a provider, how the running stage's models (as the provider listed them when it started)
+  // compare with the provider's as saved now: a model added since needs a new start, one removed
+  // since is refused. Null where the stage can take it as is.
+  private async providerFit(conversation: Conversation, model: string): Promise<'restart' | 'removed' | null> {
     const stage = this.store.activeStage(conversation.id)
     const providerId = this.catalogProvider(conversation, conversation.agent)
-    if (!stage?.route || stage.agent !== conversation.agent || providerId === undefined || stage.route.providerId !== providerId || conversation.providerChangePending) return false
+    if (!stage?.route || stage.agent !== conversation.agent || providerId === undefined || stage.route.providerId !== providerId || conversation.providerChangePending) return null
     const state = this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
-    if (state?.kind !== 'state' || state.models.some((each) => each.id === model)) return false
+    if (state?.kind !== 'state') return null
     const catalog = await this.chatCatalog(conversation.agent, providerId)
-    return Boolean(catalog?.models.some((each) => each.id === model))
+    if (!catalog?.models.length) return null
+    const listed = catalog.models.some((each) => each.id === model)
+    const started = state.models.some((each) => each.id === model)
+    return listed && !started ? 'restart' : started && !listed ? 'removed' : null
   }
 
   private async chooseForNextStart(conversation: Conversation, option: ChatOption, value: string): Promise<void> {

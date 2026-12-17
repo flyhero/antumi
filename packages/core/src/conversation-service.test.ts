@@ -5474,6 +5474,16 @@ describe('ConversationService', () => {
         expect(lastSpawn().args).toEqual(expect.arrayContaining(['--resume', first!.providerSessionId, '--model', 'gw-new']))
       })
 
+      it('refuses a model the provider no longer lists, though the running stage started with it', async () => {
+        const saved = await providers.save(gateway())
+        const created = await service.create('claude', [root], undefined, { modelProvider: saved.id })
+        await service.send(created.id, 'Fix the build')
+        await settle()
+        await providers.save(gateway({ id: saved.id, apiKey: null, models: [row('gw-big')], smallModel: 'gw-big' }))
+        await expect(service.setOption(created.id, 'model', 'gw-small')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        expect(service.get(created.id).sessionId).not.toBeNull()
+      })
+
       it('refuses a busy stage the model needs restarting for, leaving it running', async () => {
         const saved = await providers.save(gateway())
         const created = await service.create('claude', [root], undefined, { modelProvider: saved.id })

@@ -38,6 +38,7 @@ import { turnReply } from './chat-items'
 import type { ConversationService } from './conversation-service'
 import { Rejection } from './rejection'
 import type { ScheduleService } from './schedule-service'
+import type { TaskCreationLink } from './task-store'
 
 const SELECT = `SELECT id, title, enabled, schedule, target, handoff, next_run_at AS nextRunAt, last_fired_at AS lastFiredAt,
   conversation_mode AS conversationMode, conversation_id AS conversationId, paused_reason AS pausedReason, patrol, created_at AS createdAt, updated_at AS updatedAt FROM routines`
@@ -58,7 +59,7 @@ const PROFILE_BLOCKED: Record<RoutineProfileBlocker, string> = {
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,
     'insertRoutineRun' | 'recordSkippedRun' | 'hasBlockingRun' | 'unfinishedRoutineRuns' | 'runsFor' | 'lastRunFor' | 'unreadCount'
-    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting' | 'claimHandoff' | 'releaseHandoff' | 'pendingHandoffs'>
+    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting' | 'registerHandoff' | 'handoffLink' | 'pendingHandoffs'>
   conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine' | 'listAll' | 'agentIdle' | 'turnReply' | 'activeTurnRef'>
   usage: { list(): AgentUsage[] }
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
@@ -68,7 +69,7 @@ export type RoutineDeps = {
   // an unattended start of it goes in, and the teams it may name. Without them a handoff is skipped
   // and its target is not checked as it is saved.
   tasks?: {
-    create(fields: { title: string; details: string; repos: string[]; agent?: AgentKind; squadId?: string; profileId?: string }): Task
+    create(fields: { title: string; details: string; repos: string[]; agent?: AgentKind; squadId?: string; profileId?: string }, link?: TaskCreationLink): Task
     start(id: string, unattended: UnattendedMode): Promise<Task>
   }
   unattendedMode?: () => UnattendedMode
@@ -432,14 +433,21 @@ export class RoutineService {
 
   private finishTurn(id: string, turn: Extract<ChatItem, { kind: 'turn' }>, reply: string): void {
     const changed = this.deps.schedules.markFinished(id, turn.state, turn.at, turn.state === 'completed' ? null : turn.error, reply.slice(0, RESULT_CHARS) || null)
-    // A run that ended well goes on to whoever the routine hands it to (feature routine-handoff).
-    if (changed && turn.state === 'completed') this.handoff(id)
+    if (!changed || turn.state !== 'completed') return
+    // Register at the moment the run settles well, and only if the routine names a handoff now.
+    // A handoff turned on later must not pick this run up from history (feature routine-handoff).
+    const run = this.deps.schedules.find(id)
+    if (!run?.routineId || !this.get(run.routineId)?.handoff) return
+    // Only a fresh registration hands on now. A run settled again after a member waited on it is
+    // already registered (1) or done (2); retryHandoffs handles the former, the link guards both.
+    if (this.deps.schedules.registerHandoff(id)) this.handoff(id)
   }
 
   // A completed run's result becomes a task for the named agent or team: the run's reply is the
-  // task's details, in the routine's projects, with the handoff's instruction above them. Once per
-  // run — one settled again after a member waited on is not handed on twice. A team's task is left
-  // pending: teams do not run unattended (squad-schedule-unsupported), so the user starts it.
+  // task's details, in the projects the run actually used, with the handoff's instruction above
+  // them. Once per run: the mark to 2 shares the task's transaction, so a run settled again after a
+  // member waited on makes no second task. A team's task is left pending: teams do not run unattended
+  // (squad-schedule-unsupported), so the user starts it.
   private handoff(runId: string): void {
     const tasks = this.deps.tasks
     const mode = this.deps.unattendedMode?.()
@@ -449,16 +457,12 @@ export class RoutineService {
     const routine = this.get(run.routineId)
     const handoff = routine?.handoff
     if (!handoff) return
-    const repos = this.handoffRepos(routine)
+    const repos = this.handoffRepos(run, routine)
     if (repos.length === 0) {
       console.warn(`[antumi-core] routine ${routine.id} cannot hand its run on: no projects to work in`)
       return
     }
-    // Claimed first: a run settled twice (a member waited on after its turn) makes one task.
-    let claimed = false
     try {
-      claimed = this.deps.schedules.claimHandoff(run.id)
-      if (!claimed) return
       // TaskTitle caps a task title at 200 chars and a routine title can be that long on its own, so
       // cut the name to keep the suffix — the handoff task title stays within the protocol's limit.
       const suffix = ' · 移交处理'
@@ -469,32 +473,34 @@ export class RoutineService {
           .filter((part) => part !== undefined && part !== '').join('\n\n'),
         repos,
         ...(handoff.kind === 'agent' ? { agent: handoff.agent } : handoff.kind === 'profile' ? { profileId: handoff.profileId } : { squadId: handoff.squadId })
-      })
+      }, this.deps.schedules.handoffLink(run.id))
       if (handoff.kind !== 'squad' && handoff.autoStart !== false) {
         void tasks.start(task.id, mode).catch((error) => {
           console.warn(`[antumi-core] handoff task ${task.id} of routine ${routine.id} did not start:`, error)
         })
       }
     } catch (error) {
-      // No task was made: give the claim back so a later pass hands this run on again, once whatever
-      // broke the create is fixed, instead of losing its result for good.
-      if (claimed) this.deps.schedules.releaseHandoff(run.id)
+      // No task was committed: the run stays registered (1) for a later pass to try again, once
+      // whatever broke the create is fixed. The mark to 2 lives in the create's transaction, so a
+      // failure here rolls it back with the task rather than losing the run's result for good.
       console.warn(`[antumi-core] routine ${routine.id} could not hand its run on:`, error)
     }
   }
 
-  // The projects a handoff task works in: the routine's own, or, for a saved agent's run sent into
-  // its home with none named, the agent's.
-  private handoffRepos(routine: Routine): string[] {
+  // The projects a handoff task works in: the ones the run itself used (its conversation), so a
+  // result from project A is never sent to a project B the routine was edited to since. A run with
+  // no projects of its own falls back to what the routine names now, then to its saved agent's home.
+  private handoffRepos(run: ScheduledRun, routine: Routine): string[] {
+    const used = run.conversationId ? this.conversation(run.conversationId)?.projectPaths ?? [] : []
+    if (used.length) return [...used]
     const { target } = routine
     if (target.kind === 'new') return target.projectPaths
     return target.projectPaths.length ? target.projectPaths : this.profile(target.profileId)?.projectPaths ?? []
   }
 
-  // Handoffs that did not go through are tried again every pass: a run settled as completed whose
-  // task could not be made — the target was archived, or core stopped in between — is handed on
-  // once the way is clear, instead of its result being lost for good. The claim (handed_off) is
-  // given back when the create fails, so the run is still standing for this to pick up.
+  // Handoffs that did not go through are tried again every pass: a run registered at settle time
+  // whose task could not be made — the target was archived, or core stopped in between — is handed
+  // on once the way is clear, instead of its result being lost for good.
   private retryHandoffs(): void {
     for (const run of this.deps.schedules.pendingHandoffs()) this.handoff(run.id)
   }

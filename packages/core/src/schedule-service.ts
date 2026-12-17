@@ -32,6 +32,7 @@ import { CONTINUE_TEXT } from './agent-prompt'
 import { checkUnattended } from './agents'
 import type { ConversationService } from './conversation-service'
 import { Rejection } from './rejection'
+import type { TaskCreationLink } from './task-store'
 
 const TICK_MS = 60_000
 // The quota's clock and the provider's may disagree by a moment.
@@ -420,27 +421,31 @@ export class ScheduleService {
     return changed
   }
 
-  // Takes the handoff of a routine run (RoutineService): true the first time only, so a run
-  // settled again after a member waited on is never handed on twice.
-  claimHandoff(id: string): boolean {
+  // Registers that a routine run is to be handed on, at the moment it settles well (RoutineService).
+  // Only a run whose routine named a handoff then is registered, so turning a handoff on later never
+  // picks up older runs. 0 = not registered, 1 = registered and awaiting its task, 2 = handed on.
+  registerHandoff(id: string): boolean {
     return this.db.prepare('UPDATE scheduled_runs SET handed_off = 1, updated_at = ? WHERE id = ? AND handed_off = 0')
       .run(this.now(), id).changes === 1
   }
 
-  // Gives a handoff claim back (RoutineService): the task was not made, so the run is left to be
-  // handed on again. Only a claimed run (handed_off = 1) is given back.
-  releaseHandoff(id: string): boolean {
-    return this.db.prepare('UPDATE scheduled_runs SET handed_off = 0, updated_at = ? WHERE id = ? AND handed_off = 1')
-      .run(this.now(), id).changes === 1
+  // A task-creation link that marks the handoff done in the very transaction that stores the task
+  // (RoutineService passes it to tasks.create). The task row and handed_off = 2 commit together, so
+  // core stopping on either side of the create leaves either both or neither — never a task without
+  // the mark (which would make a second task) or the mark without a task (which would lose the result).
+  handoffLink(id: string): TaskCreationLink {
+    return { id: randomUUID(), write: (db) => {
+      const changed = db.prepare('UPDATE scheduled_runs SET handed_off = 2, updated_at = ? WHERE id = ? AND handed_off = 1')
+        .run(this.now(), id)
+      if (changed.changes !== 1) throw new Rejection('handoff-taken', '这次运行已移交')
+    } }
   }
 
-  // Completed routine runs whose handoff did not go through — the task could not be made, or core
-  // stopped in between — and whose routine still names a handoff. RoutineService tries these again,
-  // so a result is not lost for good because its task could not be made the first time.
+  // Runs registered for a handoff whose task has not been made yet. Only runs registered when they
+  // settled are here; a run from before a handoff was turned on stays at 0 and is never picked up.
   pendingHandoffs(): ScheduledRun[] {
     return this.rows(`WHERE routine_id IS NOT NULL AND status = 'started' AND finished_at IS NOT NULL
-      AND outcome = 'completed' AND handed_off = 0
-      AND EXISTS (SELECT 1 FROM routines AS r WHERE r.id = scheduled_runs.routine_id AND r.handoff IS NOT NULL)`).map(publicRun)
+      AND outcome = 'completed' AND handed_off = 1`).map(publicRun)
   }
 
   // Looking at a run sent into an agent's home conversation is looking at every run that ended

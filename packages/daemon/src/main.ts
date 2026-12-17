@@ -67,17 +67,9 @@ async function handleLine(socket: net.Socket, line: string): Promise<void> {
   }
 }
 
-const MAX_REQUEST_LINE = 1024 * 1024
-
 const server = net.createServer((socket) => {
   clients.add(socket)
-  socket.on(
-    'data',
-    createLineDecoder((line) => { void handleLine(socket, line) }, {
-      maxBytes: MAX_REQUEST_LINE,
-      onOverflow: () => socket.destroy()
-    })
-  )
+  socket.on('data', createLineDecoder((line) => { void handleLine(socket, line) }))
   socket.on('close', () => clients.delete(socket))
   socket.on('error', () => clients.delete(socket))
 })

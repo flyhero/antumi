@@ -173,42 +173,23 @@ export const DaemonInbound = z.union([
   z.object({ id: z.number(), result: z.unknown() })
 ])
 
-export type LineLimit = { maxBytes: number; onOverflow: () => void }
-
 // A socket hands over bytes in arbitrary chunks, so a character can straddle two of them; decoding
 // each chunk alone would garble it and change the text's length, which offsets are counted in.
-// A peer that never sends a newline would grow `rest` without bound, hence the optional limit.
-export function createLineDecoder(
-  onLine: (line: string) => void,
-  limit?: LineLimit
-): (chunk: Buffer | string) => void {
+export function createLineDecoder(onLine: (line: string) => void): (chunk: Buffer | string) => void {
   const decoder = new StringDecoder('utf8')
   let rest = ''
   let scanFrom = 0
-  let overflowed = false
-  const overflow = () => {
-    overflowed = true
-    rest = ''
-    scanFrom = 0
-    limit?.onOverflow()
-  }
   return (chunk) => {
-    if (overflowed) return
     const piece = typeof chunk === 'string' ? chunk : decoder.write(chunk)
     if (!piece) return
     rest += piece
     let index = rest.indexOf('\n', scanFrom)
     if (index === -1) {
       scanFrom = rest.length
-      if (limit && rest.length > limit.maxBytes) overflow()
       return
     }
     let start = 0
     while (index !== -1) {
-      if (limit && index - start > limit.maxBytes) {
-        overflow()
-        return
-      }
       const line = rest.slice(start, index)
       if (line.trim() !== '') {
         onLine(line)
@@ -218,6 +199,5 @@ export function createLineDecoder(
     }
     rest = rest.slice(start)
     scanFrom = rest.length
-    if (limit && rest.length > limit.maxBytes) overflow()
   }
 }

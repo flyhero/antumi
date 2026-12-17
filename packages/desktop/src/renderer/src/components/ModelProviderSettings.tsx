@@ -280,8 +280,8 @@ function ModelRowCells({ row, problems, locked, images, fast, focus, onChange, o
       {cell('context', t('ModelProviderSettings.limitContext'), '—', true)}
       {cell('output', t('ModelProviderSettings.limitOutput'), '—', true)}
       {cell('efforts', t('ModelProviderSettings.efforts'), '—', true)}
-      {fast && <span role="cell" className="provider-model-images"><input type="checkbox" checked={row.fast} disabled={locked} onChange={(event) => onChange({ fast: event.target.checked })} aria-label={`${name} Fast`} title={t('ModelProviderSettings.fastHint')} /></span>}
-      {images && <span role="cell" className="provider-model-images"><input type="checkbox" checked={row.images} disabled={locked} onChange={(event) => onChange({ images: event.target.checked })} aria-label={`${name} ${t('ModelProviderSettings.images')}`} /></span>}
+      {fast && <span role="cell" className="provider-model-checkbox"><input type="checkbox" checked={row.fast} disabled={locked} onChange={(event) => onChange({ fast: event.target.checked })} aria-label={`${name} Fast`} title={t('ModelProviderSettings.fastHint')} /></span>}
+      {images && <span role="cell" className="provider-model-checkbox"><input type="checkbox" checked={row.images} disabled={locked} onChange={(event) => onChange({ images: event.target.checked })} aria-label={`${name} ${t('ModelProviderSettings.images')}`} /></span>}
       <span role="cell"><button type="button" className="icon-button provider-model-remove" disabled={locked} onClick={onRemove} aria-label={`${t('ModelProviderSettings.removeModel')} ${name}`}>×</button></span>
     </div>
   )

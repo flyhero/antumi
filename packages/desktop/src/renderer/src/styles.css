@@ -5883,7 +5883,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .provider-model-row-head { padding-left: 9px; color: var(--text-muted); font-size: 12px; }
 .provider-model-row > .input { min-width: 0; height: 28px; padding: 0 8px; border-radius: var(--radius-sm); font-size: 12px; }
 .provider-model-row > .input[aria-invalid='true'] { border-color: var(--warning); }
-.provider-model-images { display: flex; justify-content: center; }
+.provider-model-checkbox { display: flex; justify-content: center; }
 .provider-model-remove { width: 24px; height: 24px; color: var(--text-muted); }
 .provider-model-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .provider-model-paste { display: flex; flex-direction: column; gap: 8px; }

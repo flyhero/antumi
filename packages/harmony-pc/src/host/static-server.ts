@@ -82,6 +82,17 @@ function hostAllowed(host: string | undefined): boolean {
   return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)
 }
 
+// Any web page can reach loopback, and its Host header is still 127.0.0.1; the Origin it sends
+// is what names the caller. Only the page this server handed out may call the API: a POST must
+// carry an Origin that is this server's own, and a GET may omit it but never name another.
+function apiCallerAllowed(req: http.IncomingMessage): boolean {
+  const origin = req.headers.origin
+  const method = req.method ?? 'GET'
+  if (origin === undefined) return method === 'GET' || method === 'HEAD'
+  const host = req.headers.host
+  return host !== undefined && origin.toLowerCase() === `http://${host}`.toLowerCase()
+}
+
 async function serve(base: string, req: http.IncomingMessage, res: http.ServerResponse, api: WebApi | undefined): Promise<void> {
   if (!hostAllowed(req.headers.host)) {
     plain(res, 403, 'Forbidden')
@@ -96,6 +107,10 @@ async function serve(base: string, req: http.IncomingMessage, res: http.ServerRe
   }
   // The API routes go before the method check: the settings pages post to them.
   if (api !== undefined && url.pathname.startsWith('/antumi/')) {
+    if (!apiCallerAllowed(req)) {
+      plain(res, 403, 'Forbidden')
+      return
+    }
     await serveApi(api, req, res, url)
     return
   }

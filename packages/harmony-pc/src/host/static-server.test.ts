@@ -116,9 +116,39 @@ describe('static server api routes', () => {
   })
 
   it('answers an api route a post reaches, ahead of the method check', async () => {
-    const response = await fetch(`${base}/antumi/echo`, { method: 'POST', body: 'asked' })
+    const response = await fetch(`${base}/antumi/echo`, { method: 'POST', headers: { origin: base }, body: 'asked' })
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('asked')
+  })
+
+  it('refuses an api post from another origin', async () => {
+    const response = await fetch(`${base}/antumi/echo`, {
+      method: 'POST',
+      headers: { origin: 'https://evil.example' },
+      body: 'asked'
+    })
+    expect(response.status).toBe(403)
+    expect(await response.text()).not.toBe('asked')
+  })
+
+  it('refuses an api post with no origin at all', async () => {
+    const outcome = await new Promise<number>((resolve) => {
+      const ask = http.request(
+        { host: '127.0.0.1', port: Number(new URL(base).port), path: '/antumi/echo', method: 'POST' },
+        (response) => {
+          response.resume()
+          response.on('end', () => resolve(response.statusCode ?? 0))
+        }
+      )
+      ask.on('error', () => resolve(0))
+      ask.end('asked')
+    })
+    expect(outcome).toBe(403)
+  })
+
+  it('refuses an api get that names another origin', async () => {
+    const response = await fetch(`${base}/antumi/unknown`, { headers: { origin: 'https://evil.example' } })
+    expect(response.status).toBe(403)
   })
 
   it('answers 404 where the api knows no route', async () => {
@@ -133,7 +163,7 @@ describe('static server api routes', () => {
     // Over the cap the socket can be reset before the 413 leaves; either way the server lives on.
     const outcome = await new Promise<number>((resolve) => {
       const ask = http.request(
-        { host: '127.0.0.1', port: Number(new URL(base).port), path: '/antumi/echo', method: 'POST' },
+        { host: '127.0.0.1', port: Number(new URL(base).port), path: '/antumi/echo', method: 'POST', headers: { origin: base } },
         (response) => {
           response.resume()
           response.on('end', () => resolve(response.statusCode ?? 0))

@@ -676,8 +676,9 @@ export const MIGRATIONS = [
   // What a routine does with its completed runs (Routine.handoff, JSON): hand the result on to a
   // named agent or team as a task (feature routine-handoff).
   `ALTER TABLE routines ADD COLUMN handoff TEXT;`,
-  // A routine run already handed on as a task, so a run settled again (a member waited on after
-  // its turn) is never handed on twice.
+  // A routine run's handoff state: 0 not registered, 1 registered when it settled well and awaiting
+  // its task, 2 handed on. Registered at settle time so turning a handoff on later misses old runs;
+  // the mark to 2 shares the task's transaction so one is never made twice or lost mid-create.
   `ALTER TABLE scheduled_runs ADD COLUMN handed_off INTEGER NOT NULL DEFAULT 0;`
 ]
 

@@ -734,7 +734,7 @@ const routines = new RoutineService(paths.database, {
   // A completed run handed on as a task (Routine.handoff): made here, and started at once for an
   // agent in the mode unattended runs go in; a team's task waits for the user (squad-schedule-unsupported).
   tasks: {
-    create: (fields) => service.create(fields),
+    create: (fields, link) => service.create(fields, undefined, undefined, link),
     start: (id, unattended) => service.start(id, undefined, unattended)
   },
   unattendedMode: () => chatSettings.current().unattendedMode,

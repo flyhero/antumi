@@ -90,10 +90,13 @@ describe('RoutineService', () => {
     routines = new RoutineService(database, { schedules, conversations, usage: { list: () => usage }, profiles: { saved: (id) => saved.get(id) ?? null, home: true },
       handedOut: { by: (conversation) => handedOut.get(conversation.id) ?? null, ownerWaits: (id) => [...handedOut].some(([task, caller]) => caller === id && conversations.get(task).chat?.turn === 'awaiting') },
       tasks: {
-        create: (fields) => {
+        create: (fields, link) => {
           if (handoffCreateFails) throw new Error('要移交的智能体已归档')
           const made = handoffTask(fields)
           handedTasks.push(made)
+          // The real TaskStore writes the link inside the task's transaction; do the same here so
+          // the handoff mark lands with the task, and a mark without a task stays impossible.
+          if (link) withTestDatabase(database, (raw) => link.write(raw))
           return made
         },
         start: async (id, unattended) => { handedStarts.push({ id, unattended }); return handedTasks.find((each) => each.id === id)! }
@@ -920,16 +923,17 @@ describe('RoutineService', () => {
       expect(title.endsWith(' · 移交处理')).toBe(true)
     })
 
-    it('gives the claim back when the task could not be made, so the run is not lost', async () => {
+    it('keeps the run registered, not marked done, when the task could not be made', async () => {
       const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
       handoffCreateFails = true
       clock = dueAt
       await tick()
       expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
       expect(handedTasks).toEqual([])
-      // The claim is given back: the run is completed but not handed off, so a later pass tries again.
+      // The link's mark shares the create's transaction: no task means no mark, so the run stays
+      // registered (1) for a later pass, instead of being lost or doubled.
       const handedOff = withTestDatabase(database, (raw) => raw.prepare('SELECT handed_off FROM scheduled_runs WHERE routine_id = ?').get(routine.id)?.handed_off)
-      expect(Number(handedOff)).toBe(0)
+      expect(Number(handedOff)).toBe(1)
     })
 
     it('hands the run on in a later pass once the way is clear', async () => {
@@ -943,6 +947,40 @@ describe('RoutineService', () => {
       await tick()
       expect(handedTasks).toHaveLength(1)
       expect(handedTasks[0]).toMatchObject({ title: '日报 · 移交处理', agent: 'codex' })
+      const handedOff = withTestDatabase(database, (raw) => raw.prepare('SELECT handed_off FROM scheduled_runs WHERE routine_id = ?').get(routine.id)?.handed_off)
+      expect(Number(handedOff)).toBe(2)
+    })
+
+    it('does not pick up a run that finished before the handoff was turned on', async () => {
+      // The run settles with no handoff, so it is never registered. Turning one on later must not
+      // reach back into history and hand an old result on (and start a task from it).
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] })
+      clock = dueAt
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
+      expect(handedTasks).toEqual([])
+      routines.update(routine.id, { handoff: { kind: 'agent', agent: 'codex' } })
+      await tick()
+      await tick()
+      expect(handedTasks).toEqual([])
+    })
+
+    it('hands the run on in the projects it actually used, not ones added to the routine since', async () => {
+      const other = path.join(root, 'repointed-project')
+      mkdirSync(other)
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+      handoffCreateFails = true
+      clock = dueAt
+      await tick()
+      expect(handedTasks).toEqual([])
+      // While the run waits to be retried, the routine is repointed at a different project.
+      routines.update(routine.id, { target: { kind: 'new', agent: 'claude', projectPaths: [other], text: '写今天的日报' } })
+      handoffCreateFails = false
+      await tick()
+      expect(handedTasks).toHaveLength(1)
+      // The result goes to where the run really worked, never to project B because of the edit.
+      expect(handedTasks[0]!.repos).toMatchObject([{ path: project }])
+      expect(handedTasks[0]!.repos).not.toMatchObject([{ path: other }])
     })
 
     it('leaves the task for the user when the handoff says not to start it', async () => {
@@ -1001,6 +1039,9 @@ describe('RoutineService', () => {
       await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' }))
       expect(handedTasks).toHaveLength(1)
       expect(handedStarts).toHaveLength(1)
+      // The mark to 2 lives with the one task that was made; the second settle cannot undo it.
+      const handedOff = withTestDatabase(database, (raw) => raw.prepare('SELECT handed_off FROM scheduled_runs WHERE routine_id = ?').get(routine.id)?.handed_off)
+      expect(Number(handedOff)).toBe(2)
     })
 
     it('keeps the handoff through updates that leave it out, and drops it when told to none', () => {

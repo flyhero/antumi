@@ -427,6 +427,31 @@ describe('CodexAppServer commands', () => {
     expect(handshake(new CodexAppServer('stage-1', OPTIONS)).open).not.toHaveProperty('params.serviceTier')
   })
 
+  it('uses the provider tier list for an alias and can clear a previous Fast override', () => {
+    const providerModels = [{ id: 'alias', label: 'Alias', isDefault: true, description: null, efforts: ['low'],
+      serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }]
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, providerModels, preferred: { effort: 'low', serviceTier: 'priority' } })
+    const { open } = handshake(driver, 'thread-1', { model: 'alias', serviceTier: 'priority' })
+    expect(open).toMatchObject({ params: { serviceTier: 'priority' } })
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-models', result: { data: providerModels } } })
+    expect(driver.ready()).toBe(true)
+    expect(driver.send('first').wire).toMatchObject({ params: { serviceTier: 'priority', effort: 'low' } })
+    driver.apply({ dir: 'in', at, frame: { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', items: [] } } } })
+    expect(driver.setOption('serviceTier', 'inherit')).toEqual([])
+    driver.apply({ dir: 'option', at, option: 'serviceTier', value: 'inherit' })
+    expect(driver.send('second').wire).toMatchObject({ params: { serviceTier: null, effort: 'low' } })
+  })
+
+  it('rejects a provider Fast start if Codex echoed the tier but did not load its metadata', () => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, preferred: { serviceTier: 'priority' },
+      providerModels: [{ id: 'alias', label: 'Alias', isDefault: true, description: null, efforts: [],
+        serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }] })
+    handshake(driver, 'thread-1', { model: 'alias', serviceTier: 'priority' })
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-models', result: { data: [{ id: 'alias' }] } } })
+    expect(driver.ready()).toBe(false)
+    expect(driver.failure()).toContain('速度档')
+  })
+
   it('switches the speed tier between turns to one the model lists, and shows what Codex reports', () => {
     const tiers = [{ id: 'priority', name: 'Fast', description: '2x speed' }]
     const driver = new CodexAppServer('stage-1', OPTIONS)

@@ -198,13 +198,13 @@ describe('agent delegation MCP', () => {
       expect(result.filter((entry: { id?: string }) => entry.id)).toEqual([expect.objectContaining({ id: savedId })])
     })
   })
-  it('lists speed tiers for a saved Codex agent and forwards an explicit selection only to supporting cores', async () => {
+  it.each([null, 'gateway'])('lists speed tiers for a saved Codex agent on %s and forwards them to supporting cores', async (modelProvider) => {
     const id = '00000001-0000-4000-8000-000000000000'
     const profileId = '00000002-0000-4000-8000-000000000000'
     const tiers = [{ id: 'priority', name: 'Fast', description: 'Increased usage' }]
     const responses: Record<string, unknown> = {
       'agentCalls.targets': [{ profileId, name: 'Sol', description: '', agent: 'codex', capability: 'readOnly', readOnly: true,
-        model: 'gpt-6.2-sol', quota: { state: 'unknown', window: null, stale: false } }],
+        model: 'gpt-6.2-sol', modelProvider, quota: { state: 'unknown', window: null, stale: false } }],
       'conversations.chatCatalog': { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', description: null, isDefault: true, efforts: ['low'], serviceTiers: tiers }] }
     }
     const features = ['direct-agent-calls', 'delegation-service-tier']

@@ -5228,6 +5228,26 @@ describe('ConversationService', () => {
     })
     const lastSpawn = () => daemon.spawns.at(-1)!
 
+    it('offers Fast only on declared Codex provider models and clears it on a model switch', async () => {
+      const provider = await providers.save(gateway({
+        agents: ['codex'], anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },
+        models: gateway().models.map((model) => ({ ...model, fast: model.id === 'gw-big', efforts: ['low'] }))
+      }))
+      const start = { modelProvider: provider.id, serviceTier: 'priority', effort: 'low', deferStart: true }
+      const catalog = await service.chatCatalog('codex', provider.id)
+      expect(catalog?.models[0]?.serviceTiers?.[0]?.id).toBe('priority')
+      expect(catalog?.models[1]?.serviceTiers).toBeUndefined()
+      await expect(service.create('codex', [], false, { ...start, model: 'gw-small' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      const chat = await service.create('codex', [], false, start)
+      expect(service.get(chat.id).chatOptions).toMatchObject({ serviceTier: 'priority', effort: 'low' })
+      await service.setOption(chat.id, 'serviceTier', 'inherit')
+      expect(service.get(chat.id).chatOptions).not.toHaveProperty('serviceTier')
+      await service.setOption(chat.id, 'serviceTier', 'priority')
+      await service.setOption(chat.id, 'model', 'gw-small')
+      expect(service.get(chat.id).chatOptions).not.toHaveProperty('serviceTier')
+      await expect(service.setOption(chat.id, 'serviceTier', 'priority')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    })
+
     it.each(['model-b', null])('reuses a changed profile provider with model %s and starts without stale options', async (model) => {
       const providerA = await providers.save(gateway({
         name: 'Provider A', models: [{ id: 'model-a', label: null, contextWindow: null, maxOutput: null, efforts: ['high'] }],

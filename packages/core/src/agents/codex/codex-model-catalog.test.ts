@@ -86,6 +86,15 @@ describe('Codex provider model catalog', () => {
     expect(catalog.models).toHaveLength(3)
   })
 
+  it('declares Fast on bundled and aliased provider models even without a window override', () => {
+    const catalog = parsed(codexProviderCatalog({ models: [
+      model('plain-coder', { fast: true }), model('alias', { fast: true })
+    ] }, bundled))
+    expect(catalog.models[0]).toEqual(bundled.models[0])
+    expect(catalog.models[1]).toMatchObject({ slug: 'plain-coder', service_tiers: [{ id: 'priority' }] })
+    expect(catalog.models[2]).toMatchObject({ slug: 'alias', service_tiers: [{ id: 'priority' }], context_window: 272_000 })
+  })
+
   it('leaves Codex its own catalog where no model names a window or the bundled list is unusable', () => {
     expect(codexProviderCatalog({ models: [model('plain')] }, bundled)).toBeNull()
     const windowed = { models: [model('m', { contextWindow: 1_000_000 })] }

@@ -264,8 +264,8 @@ function UnservableHint({ servable, custom, canGemini }: { servable: readonly Ag
 }
 
 // One row of the model table. locked: a preset's list on an older core, which keeps only its ids.
-function ModelRowCells({ row, problems, locked, images, focus, onChange, onRemove }: {
-  row: ModelRow; problems: readonly RowProblem[]; locked: boolean; images: boolean; focus: boolean
+function ModelRowCells({ row, problems, locked, images, fast, focus, onChange, onRemove }: {
+  row: ModelRow; problems: readonly RowProblem[]; locked: boolean; images: boolean; fast: boolean; focus: boolean
   onChange: (patch: Partial<ModelRow>) => void; onRemove: () => void
 }) {
   const name = row.id.trim() || t('ModelProviderSettings.newModel')
@@ -280,6 +280,7 @@ function ModelRowCells({ row, problems, locked, images, focus, onChange, onRemov
       {cell('context', t('ModelProviderSettings.limitContext'), '—', true)}
       {cell('output', t('ModelProviderSettings.limitOutput'), '—', true)}
       {cell('efforts', t('ModelProviderSettings.efforts'), '—', true)}
+      {fast && <span role="cell" className="provider-model-images"><input type="checkbox" checked={row.fast} disabled={locked} onChange={(event) => onChange({ fast: event.target.checked })} aria-label={`${name} Fast`} title={t('ModelProviderSettings.fastHint')} /></span>}
       {images && <span role="cell" className="provider-model-images"><input type="checkbox" checked={row.images} disabled={locked} onChange={(event) => onChange({ images: event.target.checked })} aria-label={`${name} ${t('ModelProviderSettings.images')}`} /></span>}
       <span role="cell"><button type="button" className="icon-button provider-model-remove" disabled={locked} onClick={onRemove} aria-label={`${t('ModelProviderSettings.removeModel')} ${name}`}>×</button></span>
     </div>
@@ -319,6 +320,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   useLayoutEffect(() => { form.current?.closest('.settings-content')?.scrollTo({ top: 0 }) }, [])
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
   const endpoints = endpointsOf(draft, canGemini)
+  const canFast = useCore((s) => s.rpc?.features.includes('provider-codex-fast') ?? false) && Boolean(endpoints.openai?.responsesUrl)
   const models = modelsOf(draft, canImages)
   const ids = models.map((model) => model.id)
   const servable = AGENT_KINDS.filter((agent) => providerWireFor(endpoints, agent))
@@ -493,12 +495,12 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
           {canList && <span className="provider-form-section-actions"><button type="button" className="link-button" disabled={!canFetch} title={canFetch ? undefined : t('ModelProviderSettings.fetchModelsNeeds')} onClick={() => void fetchModels()}>{listing === 'running' ? t('ModelProviderSettings.fetchingModels') : t('ModelProviderSettings.fetchModels')}</button></span>}
         </div>
         {listing && listing !== 'running' && <ModelListing listing={listing} current={ids} onChange={setListing} onTake={takeListed} />}
-        <div className="provider-model-table" role="table" aria-labelledby={modelsId} data-images={canImages}>
+        <div className="provider-model-table" role="table" aria-labelledby={modelsId} data-images={canImages} data-fast={canFast}>
           <div className="provider-model-row provider-model-row-head" role="row">
-            {[t('ModelProviderSettings.modelId'), t('ModelProviderSettings.modelLabel'), t('ModelProviderSettings.limitContext'), t('ModelProviderSettings.limitOutput'), t('ModelProviderSettings.efforts'), ...(canImages ? [t('ModelProviderSettings.images')] : [])].map((title) => <span key={title} role="columnheader">{title}</span>)}
+            {[t('ModelProviderSettings.modelId'), t('ModelProviderSettings.modelLabel'), t('ModelProviderSettings.limitContext'), t('ModelProviderSettings.limitOutput'), t('ModelProviderSettings.efforts'), ...(canFast ? ['Fast'] : []), ...(canImages ? [t('ModelProviderSettings.images')] : [])].map((title) => <span key={title} role="columnheader">{title}</span>)}
             <span role="columnheader" aria-label={t('ModelProviderSettings.removeModel')} />
           </div>
-          {shownRows.map((row) => <ModelRowCells key={row.key} row={row} problems={problems.get(row.key) ?? []} locked={locked} images={canImages} focus={row.key === focusKey}
+          {shownRows.map((row) => <ModelRowCells key={row.key} row={row} problems={problems.get(row.key) ?? []} locked={locked} images={canImages} fast={canFast} focus={row.key === focusKey}
             onChange={(patch) => setCell(row.key, patch)} onRemove={() => setRows((rows) => rows.filter((each) => each.key !== row.key))} />)}
         </div>
         <div className="provider-model-actions">

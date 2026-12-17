@@ -166,9 +166,8 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
   if (nativeFork === 'latest' && fork.latest) return 'whole'
   return nativeFork === 'any' && fork.at !== null ? 'at' : null
 }
-// A speed tier is for an agent that lists them, on its own account (Codex's tiers, Claude Code's fast mode).
 function noServiceTier(agent: AgentKind): Rejection {
-  return new Rejection('invalid-params', `${agentDescriptor(agent).label} 只有在自带账号上才能指定速度档`)
+  return new Rejection('invalid-params', `${agentDescriptor(agent).label} 当前配置不支持指定速度档`)
 }
 
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
@@ -1074,10 +1073,10 @@ export class ConversationService {
       throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(agent).label} 不支持只读模式，请选择支持只读的外部智能体`)
     }
     const deferredWorkspace = Boolean(start.deferStart && start.deferWorkspace)
-    if (serviceTier && (!agentDescriptor(agent).capabilities.serviceTiers || start.modelProvider)) throw noServiceTier(agent)
+    if (serviceTier && !agentDescriptor(agent).capabilities.serviceTiers) throw noServiceTier(agent)
     if (start.account) this.requireAccount(agent, start.account, start.modelProvider ?? null)
     const account = start.modelProvider ? undefined : start.account ?? this.catalogAccount(agent)
-    if (!deferredWorkspace) await this.validateStartOptions(agent, { permissionMode, model, effort, serviceTier }, start.modelProvider, account)
+    if (!deferredWorkspace || (serviceTier && start.modelProvider)) await this.validateStartOptions(agent, { permissionMode, model, effort, serviceTier }, start.modelProvider, account)
     const resolved = deferredWorkspace
       ? { projects: projectPaths.map(normalizeRepoPath), picked: projectPaths.map(normalizeRepoPath) }
       : await resolveProjects(projectPaths)
@@ -1273,7 +1272,7 @@ export class ConversationService {
     if (permissionMode && !allowedModes.includes(restorePermissionMode(agent, permissionMode))) {
       throw new Rejection('chat-option-invalid', `${agent} has no permission mode ${permissionMode}`)
     }
-    if (serviceTier && (!agentDescriptor(agent).capabilities.serviceTiers || onProvider)) {
+    if (serviceTier && (!agentDescriptor(agent).capabilities.serviceTiers || (providerId && !onProvider))) {
       throw noServiceTier(agent)
     }
     const checkAuto = options.requirePermissionMode && permissionMode === 'auto'
@@ -1287,7 +1286,7 @@ export class ConversationService {
       if (model && !picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${model}`)
       if (effort && !unverifiedDefault && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
       // With no list to go by, or when an unverified configured default is kept, the start's own check still holds.
-      if (serviceTier && models.length && !unverifiedDefault && !offersServiceTier(picked, serviceTier)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${serviceTier}`)
+      if (serviceTier && (onProvider || models.length) && !unverifiedDefault && !offersServiceTier(picked, serviceTier)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${serviceTier}`)
       if (checkAuto && !startModes(agent, picked, backend, onProvider).includes('auto')) {
         throw new Rejection('chat-option-invalid', '当前模型不支持自动判断，请选择其他权限模式')
       }
@@ -2819,8 +2818,7 @@ export class ConversationService {
         readOnly: !stage.planOnly && fenced,
         allowBypass,
         promptSuggestions: this.promptSuggestions,
-        // A speed tier is the agent's own account's: a stage on a provider runs without one.
-        preferred: { permissionMode, ...remembered.preferred, ...(stage.route ? { serviceTier: undefined } : {}) },
+        preferred: { permissionMode, ...remembered.preferred },
         keepImage: (data) => this.keepImage(data),
         todos: this.userTodos && !conversation.discussionId && !conversation.parentConversationId && !locked,
         ...(knowledgeBase ? { knowledgeBase } : {}),
@@ -2837,9 +2835,12 @@ export class ConversationService {
   // agent's own account: the stage stays on its provider's models.
   private rememberedOnProvider(remembered: { model?: string; effort?: string; serviceTier?: string } | undefined, offered: readonly ChatModel[] | undefined, adapter?: AgentAdapter): { preferred: { model?: string; effort?: string; serviceTier?: string }; dropped: string | null; instead: string | null } {
     const preferred = remembered ?? {}
-    if (!offered || !preferred.model) return { preferred, dropped: null, instead: null }
-    const matched = offered.find((model) => model.id === preferred.model) ?? adapter?.matchProviderModel?.(preferred.model, offered)
-    if (matched) return { preferred: matched.id === preferred.model ? preferred : { ...preferred, model: matched.id }, dropped: null, instead: null }
+    if (!offered) return { preferred, dropped: null, instead: null }
+    const selected = offered.find((model) => preferred.model ? model.id === preferred.model : model.isDefault)
+    const serviceTier = keptServiceTier(selected, preferred.serviceTier)
+    if (!preferred.model) return { preferred: { ...preferred, serviceTier }, dropped: null, instead: null }
+    const matched = selected ?? adapter?.matchProviderModel?.(preferred.model, offered)
+    if (matched) return { preferred: { ...preferred, model: matched.id, serviceTier }, dropped: null, instead: null }
     const fallback = offered.find((model) => model.isDefault) ?? offered[0]
     const effort = preferred.effort && fallback?.efforts.includes(preferred.effort) ? { effort: preferred.effort } : {}
     return { preferred: effort, dropped: preferred.model, instead: fallback ? fallback.label : null }
@@ -2868,7 +2869,7 @@ export class ConversationService {
     }
     if (isHelper(conversation) && option === 'permissionMode' && !helperAllowsMode(value)) throw new Rejection('chat-option-invalid', '小助手不能只做规划')
     const { agent } = conversation
-    if (option === 'serviceTier' && (!agentDescriptor(agent).capabilities.serviceTiers || this.catalogProvider(conversation, agent) !== undefined)) {
+    if (option === 'serviceTier' && !agentDescriptor(agent).capabilities.serviceTiers) {
       throw noServiceTier(agent)
     }
     if (isHelper(conversation) && this.chats.activity(id) === null && this.store.stages(id).length === 0) {
@@ -2879,8 +2880,11 @@ export class ConversationService {
         return
       }
       const chosen = this.store.chatOptions(id)[conversation.agent] ?? {}
-      const choice = option === 'model' ? { model: value } : { ...chosen, [option]: value }
-      await this.validateStartOptions(conversation.agent, choice, this.catalogProvider(conversation, conversation.agent), this.keptAccount(id, agent))
+      const providerId = this.catalogProvider(conversation, agent)
+      const choice = option === 'model' ? { model: value }
+        : option === 'serviceTier' && providerId && value === 'inherit' ? { ...chosen, serviceTier: undefined }
+        : { ...chosen, [option]: value }
+      await this.validateStartOptions(conversation.agent, choice, providerId, this.keptAccount(id, agent))
       this.store.setChatOptions(id, { [conversation.agent]: choice })
       this.changed(this.get(id))
       return
@@ -2965,7 +2969,7 @@ export class ConversationService {
     // The driver drops a tier the new model lacks; so does what is kept for the next start.
     const stage = option === 'model' && current.serviceTier ? this.store.activeStage(id) : null
     const state = stage ? this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state') : null
-    const serviceTier = option === 'serviceTier' ? value
+    const serviceTier = option === 'serviceTier' ? (value === 'inherit' ? undefined : value)
       : state?.kind === 'state' ? keptServiceTier(state.models.find((each) => each.id === value), current.serviceTier) : current.serviceTier
     this.store.setChatOptions(id, { [agent]: { ...current, [option]: value, serviceTier } })
   }
@@ -3070,8 +3074,9 @@ export class ConversationService {
       const effort = current.effort && picked.efforts.includes(current.effort) ? current.effort : undefined
       this.store.setChatOptions(id, { [agent]: { ...current, model: value, effort, serviceTier: keptServiceTier(picked, current.serviceTier) } })
     } else if (option === 'serviceTier') {
-      if (!offersServiceTier(effectiveModel, value)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${value}`)
-      this.store.setChatOptions(id, { [agent]: { ...current, serviceTier: value } })
+      const inherit = onProvider && value === 'inherit' && effectiveModel?.serviceTiers
+      if (!inherit && !offersServiceTier(effectiveModel, value)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${value}`)
+      this.store.setChatOptions(id, { [agent]: { ...current, serviceTier: inherit ? undefined : value } })
     } else {
       if (!effectiveModel?.efforts.includes(value)) throw new Rejection('chat-option-invalid', `the model takes no effort ${value}`)
       this.store.setChatOptions(id, { [agent]: { ...current, effort: value } })
@@ -3148,7 +3153,7 @@ export class ConversationService {
       }
       const previousOptions = this.store.chatOptions(id)
       const previousProvider = current.modelProvider ?? null
-      const { model: _model, effort: _effort, account: _account, ...rest } = previousOptions[current.agent] ?? {}
+      const { model: _model, effort: _effort, account: _account, serviceTier: _tier, ...rest } = previousOptions[current.agent] ?? {}
       this.store.setChatOptions(id, { [current.agent]: rest, providerExplicit: true })
       this.store.setModelProvider(id, modelProvider)
       this.changed(this.get(id))

@@ -375,7 +375,6 @@ export function ConversationDraft() {
           }
         : null
     : null
-  // The agent's speed tier, on its own account; unpicked follows the agent's default.
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const tierOptions = agent && !profile ? serviceTierOptions(tiersSupported, agent, Boolean(providerId), model) : null
   const serviceTier = tierOptions && pick.serviceTier && offersServiceTier(model, pick.serviceTier) ? pick.serviceTier : null
@@ -725,12 +724,12 @@ export function ConversationDraft() {
                         lead={<SpeedIcon />}
                         label={t('AgentProfiles.speed')}
                         placeholder={t('AgentProfiles.defaultSpeed')}
-                        value={serviceTier ?? ''}
-                        options={[{ value: '', label: t('AgentProfiles.defaultSpeed') }, ...tierOptions]}
+                        value={serviceTier ?? (providerId ? 'inherit' : '')}
+                        options={providerId ? tierOptions : [{ value: '', label: t('AgentProfiles.defaultSpeed') }, ...tierOptions]}
                         tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
                         align="end"
                         disabled={busy}
-                        onChange={(value) => choose({ ...pick, serviceTier: value || undefined })}
+                        onChange={(value) => choose({ ...pick, serviceTier: value === 'inherit' ? undefined : value || undefined })}
                       />
                     )}
                   </>

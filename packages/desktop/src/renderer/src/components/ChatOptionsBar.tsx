@@ -108,11 +108,10 @@ export function effortOption(effort: string): PickerOption {
   return { value: effort, label: effortLabel(effort), description: effort === 'persistent' ? t('ChatOptionsBar.persistentHint') : null }
 }
 
-// A model's speed tiers as its agent names them, Standard ('default') first; null where none is
-// offered: an older core, another agent, a model provider, or a model that lists none.
+// A provider also lets the user clear an explicit tier between turns.
 export function serviceTierOptions(supported: boolean, agent: AgentKind, onProvider: boolean, model: Pick<ChatModel, 'serviceTiers'> | undefined): PickerOption[] | null {
-  if (!supported || !agentDescriptor(agent).capabilities.serviceTiers || onProvider || !model?.serviceTiers) return null
-  return [{ value: 'default', label: 'Standard' },
+  if (!supported || !agentDescriptor(agent).capabilities.serviceTiers || !model?.serviceTiers) return null
+  return [...(onProvider ? [{ value: 'inherit', label: t('AgentProfiles.defaultSpeed') }] : []), { value: 'default', label: 'Standard' },
     ...model.serviceTiers.filter((tier) => tier.id !== 'default').map((tier) => ({ value: tier.id, label: tier.name, description: tier.description || null }))]
 }
 
@@ -168,7 +167,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const stageModels = state?.models ?? []
   const availableModels = conversation.providerChangePending
     ? catalog?.models ?? []
-    : fromCatalog && catalog?.models.length ? catalog.models
+    : (fromCatalog || (!running && onProviderCatalog)) && catalog?.models.length ? catalog.models
       : onProviderCatalog && catalog?.models.length ? catalog.models.map((each) => stageModels.find((staged) => staged.id === each.id) ?? each)
         : stageModels
   // An older core takes options only from a running agent.
@@ -211,10 +210,10 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const models = model || !effectiveModelId
     ? availableModels
     : [{ id: effectiveModelId, label: effectiveModelId, description: null, efforts: effort ? [effort] : [], isDefault: false }, ...availableModels]
-  // Codex's speed tier, on its own account, where the model lists tiers.
   const tierModel = model ?? (effectiveModelId ? undefined : availableModels.find((each) => each.isDefault))
   const tiers = serviceTierOptions(tiersSupported, agent, Boolean(activeProvider), tierModel)
-  const serviceTier = running ? state?.serviceTier : next?.serviceTier ?? (next?.model && next.model !== state?.model ? null : state?.serviceTier)
+  const serviceTier = running ? state?.serviceTier
+    : next?.serviceTier ?? (activeProvider || (next?.model && next.model !== state?.model) ? null : state?.serviceTier)
   const later = running ? null : t('ChatOptionsBar.appliesWhenYouSendTheNextMessage')
   const permission = repairPermission ?? {
     value: permissionMode,
@@ -290,7 +289,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
           lead={<SpeedIcon />}
           label={t('AgentProfiles.speed')}
           placeholder={t(serviceTier ? 'AgentProfiles.speed' : 'AgentProfiles.defaultSpeed')}
-          value={serviceTier ?? ''}
+          value={serviceTier ?? (activeProvider ? 'inherit' : '')}
           tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
           options={tiers}
           align="end"

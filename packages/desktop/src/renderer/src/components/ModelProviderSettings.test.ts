@@ -139,6 +139,19 @@ describe('ProviderForm layout', () => {
   const form = (initial: ReturnType<typeof draftOfPreset>, choosing = false) => renderToStaticMarkup(createElement(ProviderForm, { initial, choosing, onDone() {} }))
   const count = (html: string, text: string) => html.split(text).length - 1
 
+  it('lets a Responses provider opt individual models into Codex Fast on a supporting core', () => {
+    const draft = draftOfPreset('custom')
+    draft.responsesUrl = 'https://example.org/v1/responses'
+    draft.rows[0]!.id = 'gpt-6.3-astra'
+    expect(form(draft)).not.toContain('gpt-6.3-astra Fast')
+    connect(['model-providers', 'provider-model-images', 'provider-codex-fast'])
+    expect(form(draft)).toContain('gpt-6.3-astra Fast')
+    draft.rows[0]!.fast = true
+    expect(inputOf(draft, true, true, true, true).models[0]?.fast).toBe(true)
+    draft.rows[0]!.fast = false
+    expect(inputOf(draft, true, true, true, true).models[0]?.fast).toBeUndefined()
+  })
+
   it('opens the plan picker only while the plan is still to be chosen', () => {
     const choosing = form(draftOfPreset('volcengine-agent-plan'), true)
     expect(choosing).toMatch(/aria-expanded="true"[^>]*>收起</)

@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { ProviderModel } from '@antumi/protocol'
 import type { ProviderLaunch } from '../../provider-launch'
 import { launchDir, launchRoot, privateDir, writePrivateFile, type CommandRunner, type StageRef } from '../../stage-launch'
+import { codexFastTier } from './codex-provider'
 import { runCodexCli } from './codex-cli'
 
 // Codex reads what a model takes from its own model metadata. A provider model it does not know
@@ -110,7 +111,8 @@ function unknownModelEntry(template: Template, model: ProviderModel, window: num
 export function codexProviderCatalog(provider: Pick<ProviderLaunch, 'models'>, bundled: unknown): string | null {
   const windows = new Map<string, number>()
   for (const model of provider.models) if (model.contextWindow) windows.set(model.id, model.contextWindow)
-  if (!windows.size) return null
+  const fast = new Set(provider.models.filter((model) => model.fast).map((model) => model.id))
+  if (!windows.size && !fast.size) return null
   const list = recordOf(bundled)?.models
   if (!Array.isArray(list)) return null
   const entries: Recorded[] = []
@@ -124,11 +126,16 @@ export function codexProviderCatalog(provider: Pick<ProviderLaunch, 'models'>, b
   const known = new Set(entries.map((entry) => entry.slug))
   const models = entries.map((entry) => {
     const window = typeof entry.slug === 'string' ? windows.get(entry.slug) : undefined
-    return window ? { ...entry, context_window: window, max_context_window: window } : entry
+    const sized = window ? { ...entry, context_window: window, max_context_window: window } : entry
+    return typeof entry.slug === 'string' && fast.has(entry.slug) ? { ...sized, service_tiers: [codexFastTier] } : sized
   })
   const priority = Math.max(0, ...entries.map((entry) => (typeof entry.priority === 'number' ? entry.priority : 0))) + 1
   provider.models.forEach((model, index) => {
-    if (model.contextWindow && !known.has(model.id)) models.push(unknownModelEntry(template, model, model.contextWindow, priority + index))
+    if (known.has(model.id) || (!model.contextWindow && !model.fast)) return
+    // Without metadata Codex silently drops priority on aliases. Keep its 272k fallback window.
+    const entry = unknownModelEntry(template, model, model.contextWindow ?? 272_000, priority + index)
+    if (model.fast) entry.service_tiers = [codexFastTier]
+    models.push(entry)
   })
   return JSON.stringify({ models })
 }
@@ -155,7 +162,7 @@ type CatalogOptions = { command: string; run?: CommandRunner }
 // override naming it. Where the installed Codex cannot print its bundled list, the launch carries
 // on without a catalog, as before.
 export async function prepareCodexProviderCatalog(stage: StageRef, provider: Pick<ProviderLaunch, 'models'>, { command, run = runCodexCli }: CatalogOptions): Promise<{ args?: string[] }> {
-  if (!provider.models.some((model) => model.contextWindow)) return {}
+  if (!provider.models.some((model) => model.contextWindow || model.fast)) return {}
   const text = codexProviderCatalog(provider, await bundledModels(command, run))
   if (!text) return {}
   await privateDir(launchRoot(stage.sessionsRoot, stage.conversationId))

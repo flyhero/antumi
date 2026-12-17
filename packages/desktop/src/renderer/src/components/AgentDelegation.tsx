@@ -92,7 +92,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   const choice = direct ? modelChoice : { model: selected?.profileId ? profiles[selected.profileId]?.model ?? undefined : undefined,
     effort: selected?.profileId ? profiles[selected.profileId]?.effort ?? undefined : undefined }
   const effectiveChoice = resolveEffectiveModelChoice(choice, agentDefault)
-  const serviceTiers = !modelProvider && rpc?.features.includes('delegation-service-tier')
+  const serviceTiers = rpc?.features.includes('delegation-service-tier')
     ? resolveModel(catalog, effectiveChoice).model?.serviceTiers : undefined
   const edits = direct ? develop || !direct.readOnly : selected?.capability === 'develop'
   // A member that edits may work in a worktree of its own, where core lays them out and the
@@ -112,7 +112,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
       const target = selected.profileId ? { profileId: selected.profileId } : { agent: selected.agent, modelProvider, ...modelChoice, capability: edits ? 'develop' as const : 'readOnly' as const }
       const workspace = worktreeOffered && inWorktree ? { workspace: 'worktree' as const } : {}
       // The project's setup, asked about and tried again, as a start in a worktree is.
-      await withProjectTrust(rpc, (connection) => connection.call('agentCalls.dispatch', { id: conversation.id, ...target, ...workspace, ...(serviceTier ? { serviceTier } : {}), instruction: [goal.trim(), context.trim()].filter(Boolean).join('\n\n'), ref: requestRef.current }))
+      await withProjectTrust(rpc, (connection) => connection.call('agentCalls.dispatch', { id: conversation.id, ...target, ...workspace, ...(serviceTiers && serviceTier ? { serviceTier } : {}), instruction: [goal.trim(), context.trim()].filter(Boolean).join('\n\n'), ref: requestRef.current }))
       onHistory()
       onClose()
     } catch (reason) {

@@ -5879,6 +5879,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .provider-model-table { display: flex; flex-direction: column; gap: 4px; }
 .provider-model-row { display: grid; grid-template-columns: minmax(160px, 2fr) minmax(80px, 1fr) 72px 72px minmax(72px, 0.8fr) 24px; align-items: center; gap: 8px; }
 .provider-model-table[data-images='true'] .provider-model-row { grid-template-columns: minmax(160px, 2fr) minmax(80px, 1fr) 72px 72px minmax(72px, 0.8fr) 56px 24px; }
+.provider-model-table[data-fast='true'] .provider-model-row { grid-template-columns: minmax(124px, 2fr) minmax(64px, 1fr) 68px 68px minmax(68px, 0.8fr) 36px 56px 24px; }
 .provider-model-row-head { padding-left: 9px; color: var(--text-muted); font-size: 12px; }
 .provider-model-row > .input { min-width: 0; height: 28px; padding: 0 8px; border-radius: var(--radius-sm); font-size: 12px; }
 .provider-model-row > .input[aria-invalid='true'] { border-color: var(--warning); }

@@ -165,6 +165,24 @@ describe('effort options', () => {
 describe('speed tier', () => {
   const tiers = [{ id: 'priority', name: 'Fast', description: '2x speed' }]
 
+  it('uses the current provider declaration for a stopped chat even when the stage has the same model', () => {
+    const id = '00000000-0000-4000-8000-000000000123'
+    const sol = { ...model, id: 'gpt-6.3-astra', label: 'gpt-6.3-astra', efforts: ['low', 'high'] }
+    useCore.setState({
+      rpc: { ...createRpcClient(() => {}), features: ['chat-service-tier', 'provider-models-current'], close() {}, closed: new Promise(() => {}) },
+      modelProviders: [{ id, name: 'Example', agents: ['codex'], preset: 'custom', hasKey: true, revision: 1, createdAt: 0, updatedAt: 0,
+        anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },
+        models: [{ ...sol, fast: true, contextWindow: null, maxOutput: null }], defaultModel: sol.id, smallModel: sol.id }]
+    })
+    const chat: Conversation = { ...conversation, agent: 'codex', modelProvider: id, chatOptions: { permissionMode: null, model: sol.id, effort: 'high' } }
+    const stage = { ...state, model: sol.id, models: [sol] }
+    vi.mocked(useAgentCatalog).mockReturnValue({ models: [{ ...sol, serviceTiers: tiers }] })
+    const render = () => renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: chat, state: stage }))
+    expect(render()).toContain(t('AgentProfiles.defaultSpeed'))
+    vi.mocked(useAgentCatalog).mockReturnValue({ models: [sol] })
+    expect(render()).not.toContain(t('AgentProfiles.defaultSpeed'))
+  })
+
   it('shows the default-following speed until Codex reports its tier', () => {
     useCore.setState({
       rpc: { ...createRpcClient(() => {}), features: ['chat-service-tier'], close() {}, closed: new Promise(() => {}) }
@@ -189,10 +207,14 @@ describe('speed tier', () => {
     expect(serviceTierOptions(true, 'codex', false, { serviceTiers: [] })).toEqual([{ value: 'default', label: 'Standard' }])
   })
 
-  it('offers none on an older core, another agent, a provider or a model with no tiers', () => {
+  it('offers Fast and a way back to provider defaults only where declared', () => {
+    expect(serviceTierOptions(true, 'codex', true, { serviceTiers: tiers })?.map((option) => option.value)).toEqual(['inherit', 'default', 'priority'])
+    expect(serviceTierOptions(true, 'codex', true, {})).toBeNull()
+  })
+
+  it('offers none on an older core, another agent or a model with no tiers', () => {
     expect(serviceTierOptions(false, 'codex', false, { serviceTiers: tiers })).toBeNull()
     expect(serviceTierOptions(true, 'gemini', false, { serviceTiers: tiers })).toBeNull()
-    expect(serviceTierOptions(true, 'codex', true, { serviceTiers: tiers })).toBeNull()
     expect(serviceTierOptions(true, 'codex', false, {})).toBeNull()
   })
 })

@@ -480,6 +480,26 @@ describe('reusable agent roles and delegated work', () => {
     profiles.archive(caller.id, true)
     expect(() => profiles.draftTargets(caller.id)).toThrow(expect.objectContaining({ reason: 'profile-archived' }))
   })
+  it('checks a provider delegation speed against the selected model before queuing it', async () => {
+    const credentials = new CredentialStore(path.join(root, 'credentials.json'))
+    await credentials.load()
+    const providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
+    await providers.load()
+    chats.setModelProviders(providers)
+    const provider = await providers.save({
+      id: null, name: 'Gateway', preset: 'custom', agents: ['codex'], apiKey: 'fixture',
+      anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },
+      models: ['alias', 'plain'].map((id) => ({ id, label: null, contextWindow: null, maxOutput: null, efforts: [], fast: id === 'alias' })),
+      defaultModel: 'alias', smallModel: 'plain'
+    })
+    ready = [{ agent: 'codex', modelProvider: provider.id }]
+    await chats.send(parentId, 'Delegate')
+    const dispatch = (model: string) => profiles.dispatch(parentId, { agent: 'codex', model, capability: 'develop' },
+      'Implement', undefined, 'shared', undefined, undefined, undefined, 'priority')
+    await expect(dispatch('plain')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    expect(await dispatch('alias')).toMatchObject({ serviceTier: 'priority', profile: { model: 'alias', modelProvider: provider.id } })
+  })
+
   it('honors a direct delegation provider instead of its default native quota', async () => {
     const credentials = new CredentialStore(path.join(root, 'credentials.json'))
     await credentials.load()

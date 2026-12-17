@@ -14763,6 +14763,7 @@ export const MESSAGES = {
   "ModelProviderSettings.modelId": { "zh": "模型 ID", "en": "Model ID" },
   "ModelProviderSettings.modelLabel": { "zh": "显示名称", "en": "Display name" },
   "ModelProviderSettings.efforts": { "zh": "思考档位", "en": "Efforts" },
+  "ModelProviderSettings.fastHint": { "zh": "仅在服务商支持此模型的 Codex Fast 速度档时勾选，可能额外计费。", "en": "Enable only if this provider supports Codex Fast for this model. Additional charges may apply." },
   "ModelProviderSettings.images": { "zh": "支持图片", "en": "Images" },
   "ModelProviderSettings.newModel": { "zh": "新模型", "en": "New model" },
   "ModelProviderSettings.addModel": { "zh": "添加模型", "en": "Add model" },

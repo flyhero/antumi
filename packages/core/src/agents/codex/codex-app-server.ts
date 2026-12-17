@@ -706,7 +706,7 @@ export class CodexAppServer implements ChatDriver {
     const offered = this.catalog.find((model) => model.id === this.model)?.serviceTiers
     if (offered && (tier === 'default' || offered.some((option) => option.id === tier)) && this.confirmedServiceTier === tier) return null
     // Named as Codex names it, from whichever model offers it.
-    const label = tier === 'default' ? 'Standard' : this.catalog.flatMap((model) => model.serviceTiers ?? []).find((option) => option.id === tier)?.name ?? tier
+    const label = tier === 'default' ? 'Standard' : (this.options.providerModels ?? this.catalog).flatMap((model) => model.serviceTiers ?? []).find((option) => option.id === tier)?.name ?? tier
     return `当前 Codex 模型或账号无法使用速度档 ${label}。请选择可用的速度档或跟随默认。`
   }
 
@@ -809,6 +809,7 @@ export class CodexAppServer implements ChatDriver {
     const model = state.models.find((each) => each.id === state.model)
     if (option === 'serviceTier') {
       // Codex takes any tier a turn names and reports it back, so only the model's list tells.
+      if (value === 'inherit' && this.options.providerModels && model?.serviceTiers) return []
       if (!offersServiceTier(model, value)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${value}`)
       return []
     }
@@ -1037,7 +1038,9 @@ export class CodexAppServer implements ChatDriver {
       // A thread on its model's default effort reports none.
       effort: this.effort ?? current?.defaultReasoningEffort ?? null,
       // Standard is what a model that lists tiers runs at unless told otherwise.
-      serviceTier: current?.serviceTiers ? this.serviceTier ?? 'default' : null,
+      serviceTier: current?.serviceTiers
+        ? this.options.providerModels && !this.chosen.serviceTier ? null : this.serviceTier ?? 'default'
+        : null,
       permissionMode: this.options.lockdown ? 'readOnly' : this.planning ? PLAN_MODE : codexMode(this.approvalPolicy, this.sandbox),
       permissionModes: this.options.lockdown ? ['readOnly'] : this.options.planOnly ? [PLAN_MODE] : this.options.readOnly ? ['readOnly'] : ['ask', 'acceptEdits', PLAN_MODE, 'readOnly', ...(this.options.allowBypass ? ['bypass'] : [])]
     })
@@ -1069,19 +1072,29 @@ export class CodexAppServer implements ChatDriver {
       sandboxPolicy: sandboxPolicy(sandbox, [...this.options.extraDirs, ...(this.options.knowledgeBase?.write ? [this.options.knowledgeBase.path] : [])], network),
       ...(this.chosen.model ? { model: this.chosen.model } : {}),
       ...(this.chosen.effort ? { effort: this.chosen.effort } : {}),
-      ...(this.chosen.serviceTier ? { serviceTier: this.chosen.serviceTier } : {}),
+      // Omitting the field keeps the previous turn's tier. Null clears an explicit override.
+      ...(this.chosen.serviceTier ? { serviceTier: this.chosen.serviceTier } : this.options.providerModels?.some((model) => model.serviceTiers) ? { serviceTier: null } : {}),
       ...collaboration
     }
   }
 
   // Shows the choice at once; the next turn carries it to Codex, and its settings update confirms it.
   private choose(option: ChatOption, value: string): void {
+    if (option === 'serviceTier' && this.options.providerModels && value === 'inherit') {
+      delete this.chosen.serviceTier
+      this.serviceTier = null
+      return
+    }
     this.chosen[option] = value
     if (option === 'model') {
       this.model = value
       // A tier the new model does not offer goes back to Standard, outright if the thread ran another.
       const tier = this.chosen.serviceTier ?? this.serviceTier
-      if (tier && tier !== 'default' && !offersServiceTier(this.catalog.find((entry) => entry.id === value), tier)) this.chosen.serviceTier = this.serviceTier = 'default'
+      const model = this.catalog.find((entry) => entry.id === value)
+      if (this.options.providerModels && !model?.serviceTiers) {
+        delete this.chosen.serviceTier
+        this.serviceTier = null
+      } else if (tier && tier !== 'default' && !offersServiceTier(model, tier)) this.chosen.serviceTier = this.serviceTier = 'default'
     }
     if (option === 'effort') this.effort = value
     if (option === 'serviceTier') this.serviceTier = value
@@ -1180,7 +1193,19 @@ export class CodexAppServer implements ChatDriver {
       this.modelsReceived = true
       const list = ModelList.safeParse(frame.result)
       this.modelsComplete = list.success && !list.data.nextCursor
-      if (list.success && !this.options.providerModels) this.catalog = this.modelEntries(list.data.data)
+      if (list.success) {
+        const entries = this.modelEntries(list.data.data)
+        const provider = this.options.providerModels
+        if (!provider) this.catalog = entries
+        else {
+          // Codex echoes even an unsupported tier but omits it from the HTTP request.
+          for (const model of this.catalog) {
+            const declared = provider.find((each) => each.id === model.id)?.serviceTiers
+            const loaded = entries.find((each) => each.id === model.id)
+            if (declared && declared.every((tier) => offersServiceTier(loaded, tier.id))) model.serviceTiers = declared
+          }
+        }
+      }
     } else if (method === 'config/read') {
       this.configModel = ConfigRead.safeParse(frame.result).data?.config.model ?? null
     } else if (method === 'skills/extraRoots/set') {

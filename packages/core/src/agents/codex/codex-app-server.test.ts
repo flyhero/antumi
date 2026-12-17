@@ -442,6 +442,21 @@ describe('CodexAppServer commands', () => {
     expect(driver.send('second').wire).toMatchObject({ params: { serviceTier: null, effort: 'low' } })
   })
 
+  it('allows confirmed provider Standard without loaded tiers but still rejects a different tier', () => {
+    for (const confirmed of ['default', 'priority']) {
+      const driver = new CodexAppServer('stage-1', { ...OPTIONS, preferred: { serviceTier: 'default' },
+        providerModels: [{ id: 'alias', label: 'Alias', isDefault: true, description: null, efforts: [],
+          serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }] })
+      handshake(driver, 'thread-1', { model: 'alias', serviceTier: confirmed })
+      driver.apply({ dir: 'in', at, frame: { id: 'antumi-models', result: { data: [] } } })
+      expect(driver.ready()).toBe(confirmed === 'default')
+      if (confirmed === 'default') {
+        expect(driver.failure()).toBeNull()
+        expect(driver.send('go').wire).toMatchObject({ params: { serviceTier: 'default' } })
+      } else expect(driver.failure()).toContain('Standard')
+    }
+  })
+
   it('rejects a provider Fast start if Codex echoed the tier but did not load its metadata', () => {
     const driver = new CodexAppServer('stage-1', { ...OPTIONS, preferred: { serviceTier: 'priority' },
       providerModels: [{ id: 'alias', label: 'Alias', isDefault: true, description: null, efforts: [],

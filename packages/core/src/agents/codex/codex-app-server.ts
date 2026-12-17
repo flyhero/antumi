@@ -703,8 +703,10 @@ export class CodexAppServer implements ChatDriver {
   private serviceTierFailure(): string | null {
     const tier = this.options.preferred?.serviceTier
     if (!tier || !this.threadId || !this.modelsReceived) return null
-    const offered = this.catalog.find((model) => model.id === this.model)?.serviceTiers
-    if (offered && (tier === 'default' || offered.some((option) => option.id === tier)) && this.confirmedServiceTier === tier) return null
+    const model = this.catalog.find((entry) => entry.id === this.model)
+    // Standard sends no priority hint, so a provider needs no catalog entry for it.
+    const providerStandard = this.options.providerModels && tier === 'default'
+    if (this.confirmedServiceTier === tier && (providerStandard || offersServiceTier(model, tier))) return null
     // Named as Codex names it, from whichever model offers it.
     const label = tier === 'default' ? 'Standard' : (this.options.providerModels ?? this.catalog).flatMap((model) => model.serviceTiers ?? []).find((option) => option.id === tier)?.name ?? tier
     return `当前 Codex 模型或账号无法使用速度档 ${label}。请选择可用的速度档或跟随默认。`

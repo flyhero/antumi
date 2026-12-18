@@ -413,10 +413,11 @@ export class TaskService {
     draft?.check()
     const fields = { details, squadId, profileId, agent: squadAgent ?? agent, repos: projects, dependsOn: dependencyIds, images,
       launch: squadId ? undefined : launch, source: draft?.source, sourceSnapshot: draft?.snapshot, ...(plugin ? { plugin } : {}) }
-    const existing = draft?.link.investigationId ? this.store.taskForInvestigation(draft.link.investigationId) : null
-    const task = existing?.sourceInvestigationOnly && draft
-      ? this.configureInvestigation(existing, { title, ...fields }, draft.link)
-      : this.store.create(title, fields, draft?.link)
+    const creation = draft?.link ?? link
+    const existing = creation?.investigationId ? this.store.taskForInvestigation(creation.investigationId) : null
+    const task = existing?.sourceInvestigationOnly && creation
+      ? this.configureInvestigation(existing, { title, ...fields }, creation)
+      : this.store.create(title, fields, creation)
     if (repoPaths) this.projects.remember(repoPaths)
     return this.named(this.changed(this.created(task)))
   }

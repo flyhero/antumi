@@ -4,7 +4,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { fetchUsageJson, parseJson, UsageFetchError } from '../../usage-source'
 import type { CheckinClaim, CheckinReading, CreditsAuth } from '../agent-adapter'
-import { traeDefaultHome, traeSiteOf } from './trae-account'
+import { traeDefaultHome, traeSiteOf, traeStorageArgs } from './trae-account'
 
 // TRAE's daily check-in, on its China site only: the calls its IDE makes (ug/checkin_credits), made with the access token of the
 // account's own TRAE CLI sign-in, read from its cli/auth.json and never written or renewed (the CLI renews it as it runs). It is
@@ -115,8 +115,9 @@ const Auth = z.looseObject({
 })
 
 // What reads and claims the check-in of the account signed in in `home` (the user's own where undefined): null where it is not
-// signed in, 'unsupported' where its sign-in is at another site than China's.
-export async function traeCheckinAuth(home: string | undefined, device: () => Promise<string | null> = traeIdeDeviceId): Promise<CreditsAuth | 'unsupported' | null> {
+// signed in, 'unsupported' at a site outside China, 'unsupported-sign-in' for an encrypted sign-in.
+export async function traeCheckinAuth(home: string | undefined, device: () => Promise<string | null> = traeIdeDeviceId): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null> {
+  if ((await traeStorageArgs(home)).length) return 'unsupported-sign-in'
   const parsed = Auth.safeParse(parseJson(await readFile(path.join(home ?? traeDefaultHome(), 'cli', 'auth.json'), 'utf8').catch(() => null)))
   const user = parsed.success ? parsed.data.trae : null
   const token = typeof user?.access_token === 'string' ? user.access_token.trim() : ''

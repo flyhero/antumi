@@ -29,6 +29,7 @@ import { TaskDependencies } from './TaskDependencies'
 import { useTaskActivity } from '../work-activity'
 import { PullRequestChip } from './PullRequestChip'
 import { livePullRequests, usePullRequests } from '../pull-requests'
+import { PluginBadges, useHasBadges } from './PluginBadges'
 
 // The way back from a task to the board, at the start of its header; Esc goes there too.
 export function BoardCrumb() {
@@ -281,6 +282,7 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
   const action = cardAction(task, dependencies, turn, pullRequests, profile)
   // A chat task that has not started its work: planning, or holding the plan it saved.
   const planning = task.status === 'pending' && task.conversationId !== null
+  const hasBadges = useHasBadges('task', task.id)
   const assignee = task.squadId ? squadName ?? t('NewTaskDialog.developmentSquad')
     : profile?.name ?? (task.agent ? agentLabel(task.agent) : t('TaskExecutorPicker.chooseLater'))
   const projects = projectNames(task.repos.map((repo) => repo.path))
@@ -308,13 +310,14 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
           {dependencies.length > 0 && <span className="visually-hidden">{t('TaskBoard.dependencies', { titles: dependencies.map((dependency) => dependency.title).join(getLocale() === 'en' ? ', ' : '、') })}</span>}
         </button>
       )}
-      {(planning || task.source || pullRequests.length > 0 || waitingOn(task, tasks) > 0) && (
+      {(planning || task.source || pullRequests.length > 0 || waitingOn(task, tasks) > 0 || hasBadges) && (
         <span className="task-card-tags">
           {task.source && <><span className="task-tag mono">{task.source.key}</span><SourceCommentBadge target={{ kind: 'task', id: task.id }} /></>}
           {task.sourceInvestigationOnly && task.status === 'pending' && <span className="task-tag">{t('TaskBoard.sourceInvestigation')}</span>}
           {pullRequests.map((link) => <PullRequestChip key={link.repoPath} link={link} />)}
           {planning && <span className="task-tag task-tag-refining">{task.plan && !task.plan.approved ? t('TaskBoard.planSaved') : t('TaskBoard.planning')}</span>}
           {waitingOn(task, tasks) > 0 && <span className="task-tag">{t('TaskBoard.waitingForDependencies')}</span>}
+          <PluginBadges kind="task" id={task.id} />
         </span>
       )}
       <TaskAlerts task={task} />

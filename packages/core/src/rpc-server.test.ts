@@ -143,3 +143,23 @@ describe('startRpcServer oversized frames', () => {
     }
   })
 })
+describe('startRpcServer refusals', () => {
+  it('sends what a refusal says beyond its reason, for the client to read', async () => {
+    const server = await startRpcServer({
+      port: 0,
+      token: 'test-token',
+      handlers: stubHandlers({
+        'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: [] }),
+        'plugins.update': () => { throw new Rejection('plugin-access-widened', 'needs more', undefined, { version: '1.1.0' }) }
+      })
+    })
+    const client = await connectRpc(coreUrl({ port: server.port, token: 'test-token' }))
+    try {
+      await expect(client.call('plugins.update', { id: 'demo.source' })).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.1.0' } })
+      await expect(client.call('plugins.list', {})).rejects.toMatchObject({ reason: 'not-in-test', payload: undefined })
+    } finally {
+      client.close()
+      await server.close()
+    }
+  })
+})

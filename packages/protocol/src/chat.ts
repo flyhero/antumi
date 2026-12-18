@@ -9,6 +9,7 @@ import { KnowledgeBase } from './knowledge'
 import { ProjectColors } from './project-color'
 import { RESERVED_MCP_SERVER_NAME } from './mcp'
 import { ModelMetering, SmallModelCost } from './model-cost'
+import { PluginViewShown } from './plugin-views'
 
 // idle: the agent waits for a message · running: a turn is under way · awaiting: the turn waits
 // on the user to approve or answer something
@@ -133,6 +134,8 @@ export const ChatSettings = z.object({
   // The agents the user turned off on the desktop, mirrored so that core delegates to none of them.
   // Older cores omit it.
   disabledAgents: z.array(AgentKind).optional(),
+  // Only the user can opt MCP delegations into choosing a speed tier.
+  allowAgentFast: z.boolean().optional(),
   // Whether core accepts a task on the user's behalf once every pull request of its branches is
   // merged (checkAcceptOnMerge). Off by default. Older cores omit it.
   pullRequestAutoAccept: z.boolean().optional(),
@@ -141,7 +144,9 @@ export const ChatSettings = z.object({
   projectColors: ProjectColors.optional(),
   // Whether Antumi injects user-defined unified coding rules into eligible conversations and tasks.
   // Off by default so turning nothing on incurs zero UI or prompt overhead. Older cores omit it.
-  codingRulesEnabled: z.boolean().optional()
+  codingRulesEnabled: z.boolean().optional(),
+  // Plugin authors: load a plugin from a directory in place (plugins.installDev). Off by default.
+  pluginDeveloperMode: z.boolean().optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 
@@ -200,7 +205,7 @@ export const TaskLaunchOptions = z.object({
 })
 export type TaskLaunchOptions = z.infer<typeof TaskLaunchOptions>
 
-// serviceTier: Codex's speed tier, where core declares chat-service-tier.
+// serviceTier: the speed tier (Codex's tiers, Claude Code's fast mode), where core declares chat-service-tier.
 export const CHAT_OPTIONS = ['permissionMode', 'model', 'effort', 'serviceTier'] as const
 export const ChatOption = z.enum(CHAT_OPTIONS)
 export type ChatOption = z.infer<typeof ChatOption>
@@ -223,7 +228,8 @@ export const ChatModel = z.object({
   // The reasoning efforts it takes, in the agent's own words; empty when it takes none.
   efforts: z.array(z.string()),
   isDefault: z.boolean(),
-  // Codex's advertised speed tiers. An empty list means Standard is the only choice.
+  // The speed tiers it runs at besides Standard: Codex's advertised ones, Claude Code's fast mode.
+  // An empty list means Standard is the only choice.
   serviceTiers: z.array(ChatServiceTier).optional(),
   // What it takes at once, in tokens, where the agent tells. Older cores leave it out.
   contextWindow: z.number().int().positive().nullable().optional(),
@@ -353,6 +359,9 @@ export const ChatModelRequest = z.object({
   firstTextAt: z.number().nullable(),
   // Epoch ms when visible assistant body text finished streaming; null when not observed.
   streamEndedAt: z.number().nullable(),
+  // The span this request spent writing, thinking and tool input alike: from its first output to its
+  // last. Waiting on its first token is not in it. Omitted where unobserved, and by older cores.
+  generationMs: z.number().int().nonnegative().optional().catch(undefined),
   // Visible-text output tokens for this request; null when unavailable or inseparable from tool/thinking tokens.
   outputTokens: z.number().int().nonnegative().nullable(),
   // The agent's output usage for this request, which may include tool calls or reasoning.
@@ -363,7 +372,8 @@ export type ChatModelRequest = z.infer<typeof ChatModelRequest>
 
 export const ChatItem = z.discriminatedUnion('kind', [
   // steer: sent into a running turn rather than starting one; the agent took it mid-way.
-  Base.extend({ kind: z.literal('user'), text: z.string(), images: z.array(ChatImage).default([]), steer: z.boolean().optional(), references: z.array(ChatReference).optional(), delivery: z.enum(['submitted', 'undelivered']).optional() }),
+  // plugin: the plugin that sent it (a plugin's id), added as core hands it out; absent for the user's own.
+  Base.extend({ kind: z.literal('user'), text: z.string(), images: z.array(ChatImage).default([]), steer: z.boolean().optional(), references: z.array(ChatReference).optional(), delivery: z.enum(['submitted', 'undelivered']).optional(), plugin: z.string().max(120).optional() }),
   Base.extend({ kind: z.literal('assistant'), text: z.string(), streaming: z.boolean() }),
   Base.extend({ kind: z.literal('reasoning'), text: z.string(), streaming: z.boolean() }),
   Base.extend({
@@ -507,6 +517,10 @@ export const ChatItem = z.discriminatedUnion('kind', [
   }),
   // A turn's checklist as it last stood, where the turn first touched it.
   Base.extend({ kind: z.literal('todos'), todos: z.array(ChatTodo) }),
+  // A card a plugin put in the conversation (chat.card, feature plugin-chat-cards): shown to the
+  // user, never part of what the agent is sent. Core sends it as it is only to a client reading
+  // PLUGIN_CHAT_CARDS_READ; any other gets, under the same id, an info notice of fallback.
+  Base.extend({ kind: z.literal('pluginCard'), plugin: z.string().max(120), view: PluginViewShown, fallback: z.string() }),
   // The stage as it stands now, one per stage and not part of the conversation's flow: the
   // composer reads it for the options it offers and the progress it shows.
   Base.extend({

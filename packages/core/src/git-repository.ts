@@ -4,6 +4,9 @@ import type { GitCommit, ChangedFile, FileDiff } from '@antumi/protocol'
 import { git, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 import { execFileAsync } from './hidden-exec'
+import { gitMissing } from './git-workspaces'
+
+export const GIT_MISSING_DETAIL = '没有找到 Git，请先安装 Git。'
 
 
 export async function repositoryKey(dir: string): Promise<string | null> {
@@ -59,6 +62,7 @@ export async function writeGit(dir: string, args: string[]): Promise<string> {
     })
     return stdout.trim()
   } catch (error) {
+    if (gitMissing(error)) throw new Rejection('git-operation-failed', GIT_MISSING_DETAIL)
     const message = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : String(error)
     throw new Rejection('git-operation-failed', message || 'Git 操作失败或超时，请刷新检查仓库状态。')
   }

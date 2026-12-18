@@ -6,6 +6,7 @@ import { perform, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
 import { SettingsEmptyState } from './SettingsEmptyState'
+import { PluginOriginPill } from './PluginOriginPill'
 import { DownloadIcon, PlugIcon } from './icons'
 
 // The agents a server can be handed to, as their descriptors say.
@@ -242,6 +243,7 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
           <div className="settings-entry-title"><span id={labelId} className="settings-row-label mono">{server.name}</span>
             <span className="settings-state-pill">{server.transport.type === 'stdio' ? t('McpSettingsSection.localCommand') : t('McpSettingsSection.remoteUrl')}</span>
             <span className="settings-state-pill">{server.enabled ? t('McpSettingsSection.enabled') : t('McpSettingsSection.disabled')}</span>
+            {server.pluginId && <PluginOriginPill pluginId={server.pluginId} />}
           </div>
           <p className="settings-row-description mono mcp-summary" title={summary(server)}>{summary(server)}</p>
           <p className="settings-row-description">
@@ -255,9 +257,13 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
       {probe ? <ProbeResult probe={probe} /> : <p className="settings-note">{t('McpSettingsSection.notTested')}</p>}
       <div className="settings-inline-actions">
         <button type="button" className="button" disabled={busy || probe === 'running'} onClick={onProbe}>{t('McpSettingsSection.testConnection')}</button>
-        <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
-        <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>
+        {!server.pluginId && <>
+            <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
+            <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>
+          </>}
       </div></div>
+      {/* Only enabled and the agents are the user's; the rest is the plugin's and core refuses a change to it. The twenty choices need a row of their own. */}
+      {server.pluginId && <AgentChoices value={server.agents} onChange={(agents) => void run(() => perform((rpc) => rpc.call('mcpServers.save', { ...inputOf(draftOf(server)), agents })))} />}
       {removing && <div className="account-remove-confirm">
             <span className="settings-note">{t('McpSettingsSection.afterDeletionAgentsLoseTheseToolsAtTheir')}</span>
             <button type="button" className="button" disabled={busy} onClick={() => void run(() => perform((rpc) => rpc.call('mcpServers.remove', { name: server.name })))}>{t('McpSettingsSection.confirmDeletion')}</button>

@@ -4,11 +4,9 @@ import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, use
 import { updateTask, useCore, useTaskLaunchSupported } from '../core-store'
 import { providerFor } from '../model-provider-choice'
 import { taskRunsOn } from '../task-profile'
-import { ProviderPicker } from './ProviderPicker'
-import { ChatModelPicker } from './ChatPicker'
-import { effortLabel, startModes, useAgentBackend } from './ChatOptionsBar'
+import { AgentRoutePicker } from './AgentRoutePicker'
+import { startModes, useAgentBackend } from './ChatOptionsBar'
 import { useTaskProfile } from './TaskExecutorPicker'
-import { t } from '../i18n'
 
 export type TaskLaunch = ResolvedModel & {
   // undefined while core is asked, null when the agent lists none.
@@ -111,32 +109,12 @@ export function TaskModelPicker({ task, launch }: { task: Task; launch: TaskLaun
   const { catalog } = launch
   const providerId = useCore((state) => task.conversationId && state.conversations[task.conversationId] ? state.conversations[task.conversationId]?.modelProvider ?? null : task.launch.modelProvider)
   if (!task.agent) return null
-  const shown = launch.modelId ?? launch.defaultSelection?.model ?? launch.defaultModel?.id ?? null
-  const listed = (catalog?.models ?? []).map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))
-  const unlisted = shown && !listed.some((each) => each.value === shown) ? shown : null
-  const defaultLabel = launch.defaultSelection?.model
-    ? listed.find((each) => each.value === launch.defaultSelection?.model)?.label ?? launch.defaultSelection.model
-    : launch.defaultModel?.label
   const save = (next: TaskLaunchOptions) => void updateTask(task.id, { launch: { ...task.launch, ...next } })
+  // The task's own pick as the catalog takes it, so a retired model reads as the default it starts on.
   return (
-    <>
-    {!task.profileId && <ProviderPicker agent={task.agent} value={providerId ?? null} disabled={Boolean(task.conversationId)} size="large" placement="below" onChange={(modelProvider) => save({ modelProvider, model: null, effort: null })} />}
-    {catalog?.models.length || unlisted ? <ChatModelPicker
-      models={unlisted ? [{ value: unlisted, label: unlisted, description: t('AgentModelPicker.unlisted'), disabled: !task.launch.model, efforts: launch.effort ? [{ value: launch.effort, label: effortLabel(launch.effort) }] : [] }, ...listed] : listed}
-      model={task.launch.model ?? null}
-      resolvedModel={shown}
-      defaultChoice={{ label: t('AgentModelPicker.defaultOption'), description: defaultLabel }}
-      onDefault={() => save({ model: null, effort: null })}
-      effort={launch.effort ?? null}
-      align="start"
-      placement="below"
-      size="large"
-      onModel={(model) => {
-        const efforts = catalog?.models.find((each) => each.id === model)?.efforts ?? []
-        save({ model, effort: task.launch.effort && efforts.includes(task.launch.effort) ? task.launch.effort : null })
-      }}
-      onEffort={(effort) => save(task.launch.model ? { model: task.launch.model, effort } : { effort })}
-    /> : null}
-    </>
+    <AgentRoutePicker agent={task.agent} catalog={catalog} choice={{ model: launch.explicitModelId, effort: launch.explicitEffort }} defaultSelection={launch.defaultSelection}
+      modelProvider={task.profileId ? null : providerId ?? null} providerLocked={Boolean(task.conversationId)} size="large"
+      onProvider={task.profileId ? undefined : (modelProvider) => save({ modelProvider, model: null, effort: null })}
+      onChange={(next) => save(next.model ? { model: next.model, effort: next.effort ?? null } : next.effort ? { effort: next.effort } : { model: null, effort: null })} />
   )
 }

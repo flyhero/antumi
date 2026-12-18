@@ -1,14 +1,13 @@
-import { createElement, isValidElement } from 'react'
+import { Children, createElement, isValidElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { Discussion, createRpcClient, AgentProfile, Task, type ChatCatalog, type ModelProvider, type RpcConnection } from '@antumi/protocol'
+import { Discussion, createRpcClient, AgentProfile, Squad, Task, type ChatCatalog, type ModelProvider, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
-import { AgentModelPicker } from './AgentModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { DelegationDialog } from './AgentDelegation'
-import { ChatModelPicker } from './ChatPicker'
 import { DiscussionMemberCard } from './DiscussionMemberCard'
 import { MemberForm } from './DiscussionMemberForm'
 import { ScheduleButton } from './TaskActions'
@@ -29,6 +28,12 @@ const hookState = vi.hoisted(() => ({
   values: new Map<number, unknown>(),
   effects: [] as Array<() => void | (() => void)>
 }))
+
+
+// The picker inside the route field's wrapper, beside which a refresh button may sit.
+function routeOf(element: ReactNode): ReactNode {
+  return isValidElement<{ children?: ReactNode }>(element) ? Children.toArray(element.props.children)[0] : element
+}
 
 vi.mock('react', async (load) => {
   const react = await load<typeof import('react')>()
@@ -152,6 +157,42 @@ beforeEach(() => {
 })
 
 describe('TaskLaunchDialog and DelegationDialog default model alignment', () => {
+  it('keeps the selected permission and all team modes for an edited team repair', async () => {
+    const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
+    const squad = Squad.parse({ id: id(1), name: 'Team', leaderId: id(2), createdAt: 1, updatedAt: 1, archivedAt: null, members: [
+      { id: id(2), name: 'Lead', agent: 'claude' },
+      { id: id(3), name: 'Build', agent: 'codex', capability: 'develop' },
+      { id: id(4), name: 'Check', agent: 'dsh', capability: 'develop' }
+    ] })
+    const source = { provider: 'github' as const, instance: 'default', name: 'GitHub', key: 'repo/#42', url: 'https://example.test/42' }
+    const draft = { id: id(5), squadId: squad.id, task: { title: 'Repair', details: 'Issue', agent: 'claude', repos: [{ path: '/repo' }] } }
+    let saved = false
+    const client = createRpcClient((frame) => {
+      client.receive(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(frame).id, result: saved ? null : draft }))
+    })
+    const rpc: RpcConnection = { ...client, features: ['source-start-repair', 'source-repair-permission', 'source-task-drafts', 'source-squads', 'squad-member-modes'], close() {}, closed: new Promise(() => {}) }
+    useCore.setState({ ...useCore.getInitialState(), rpc, squads: { [squad.id]: squad } }, true)
+    function render() {
+      let repair!: ReturnType<typeof useSourceRepair>
+      renderStateful(() => { repair = useSourceRepair(id(6), source, false, false, null); return createElement('div') })
+      return repair
+    }
+    render()
+    for (const effect of hookState.effects) effect()
+    await vi.waitFor(() => expect(render()?.permission).toBeDefined())
+    const before = render()!.permission!
+    expect(before.options.map((each) => each.value)).toEqual(['ask', 'acceptEdits', 'auto', 'bypass'])
+    before.onChange('acceptEdits')
+    const task = Task.parse({ ...draft.task, id: id(7), squadId: squad.id, sourceInvestigationConversationId: id(6),
+      repos: [], dependsOn: [], status: 'pending', createdAt: 1, updatedAt: 1 })
+    useCore.setState({ tasks: { [task.id]: task } })
+    saved = true
+    render()
+    for (const effect of hookState.effects) effect()
+    await vi.waitFor(() => expect(render()?.draft).toBeNull())
+    expect(render()?.permission).toMatchObject({ value: 'acceptEdits', options: before.options, disabled: false })
+  })
+
   it('keeps repair subscriptions stable when a linked draft becomes available', () => {
     const client = createRpcClient(() => {})
     const rpc: RpcConnection = { ...client, features: ['source-start-repair', 'source-repair-permission'], close() {}, closed: new Promise(() => {}) }
@@ -198,9 +239,9 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     expect(html).toContain('Claude Sonnet')
     expect(html).toContain('高')
 
-    const picker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
+    const picker = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
     if (!isValidElement<{ defaultSelection?: { model?: string; effort?: string }; onChange: (next: { model?: string; effort?: string }) => void }>(picker)) {
-      throw new Error('missing AgentModelPicker')
+      throw new Error('missing AgentRoutePicker')
     }
     expect(picker.props.defaultSelection).toEqual({ model: 'sonnet', effort: 'high' })
 
@@ -215,8 +256,8 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     sent.length = 0
     hookState.values.clear()
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
-    const freshPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(freshPicker)) throw new Error('missing AgentModelPicker')
+    const freshPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(freshPicker)) throw new Error('missing AgentRoutePicker')
     freshPicker.props.onChange({ model: 'haiku' })
     const overriddenHtml = renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
     expect(overriddenHtml).toContain('Claude Haiku')
@@ -231,12 +272,12 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     sent.length = 0
     hookState.values.clear()
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
-    const pickerBeforeReset = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(pickerBeforeReset)) throw new Error('missing AgentModelPicker')
+    const pickerBeforeReset = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(pickerBeforeReset)) throw new Error('missing AgentRoutePicker')
     pickerBeforeReset.props.onChange({ model: 'haiku' })
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
-    const pickerAfter = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(pickerAfter)) throw new Error('missing AgentModelPicker')
+    const pickerAfter = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(pickerAfter)) throw new Error('missing AgentRoutePicker')
     pickerAfter.props.onChange({})
     const resetHtml = renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
     expect(resetHtml).toContain('Claude Sonnet')
@@ -358,8 +399,8 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     for (const effect of hookState.effects) effect()
     await new Promise<void>((resolve) => setImmediate(resolve))
     renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
-    const picker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(picker)) throw new Error('missing AgentModelPicker')
+    const picker = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(picker)) throw new Error('missing AgentRoutePicker')
     picker.props.onChange({ model: 'haiku' })
     const overriddenHtml = renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
     expect(overriddenHtml).toContain('Claude Haiku')
@@ -377,12 +418,12 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     for (const effect of hookState.effects) effect()
     await new Promise<void>((resolve) => setImmediate(resolve))
     renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
-    const pickerSet = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(pickerSet)) throw new Error('missing AgentModelPicker')
+    const pickerSet = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(pickerSet)) throw new Error('missing AgentRoutePicker')
     pickerSet.props.onChange({ model: 'haiku' })
     renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
-    const pickerReset = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(pickerReset)) throw new Error('missing AgentModelPicker')
+    const pickerReset = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(pickerReset)) throw new Error('missing AgentRoutePicker')
     pickerReset.props.onChange({})
     const resetHtml = renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
     expect(resetHtml).toContain('Claude Sonnet')
@@ -396,9 +437,9 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     expect(resetCall.params.effort).toBeUndefined()
 
     // Switching to a provider route ignores native agentDefaultModels.
-    const providerPicker = state.elements.find((el) => isValidElement<{ agent?: string; value?: string | null; onChange?: (value: string | null) => void }>(el) && el.props.agent === 'claude' && 'value' in el.props && typeof el.props.onChange === 'function')
-    if (!isValidElement<{ onChange: (value: string | null) => void }>(providerPicker)) throw new Error('missing ProviderPicker')
-    providerPicker.props.onChange('gw')
+    const routePicker = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement<{ onProvider?: (value: string | null) => void }>(routePicker) || !routePicker.props.onProvider) throw new Error('missing AgentRoutePicker provider')
+    routePicker.props.onProvider('gw')
     const providerHtml = renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
     expect(providerHtml).toContain('Proxy Default')
     expect(providerHtml).not.toContain('Claude Sonnet')
@@ -451,10 +492,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
 
     // 1. TaskLaunchDialog: changing only effort keeps model null; changing model drops inherited effort.
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
-    const dialogPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(dialogPicker)) throw new Error('missing AgentModelPicker')
-    const chatPicker = AgentModelPicker(dialogPicker.props as Parameters<typeof AgentModelPicker>[0])
-    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(chatPicker)) throw new Error('missing ChatModelPicker')
+    const dialogPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(dialogPicker)) throw new Error('missing AgentRoutePicker')
+    const chatPicker = routeOf(AgentRoutePicker(dialogPicker.props as Parameters<typeof AgentRoutePicker>[0]))
+    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(chatPicker)) throw new Error('missing ModelRoutePicker')
     chatPicker.props.onEffort('max')
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
     const effortForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
@@ -466,10 +507,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     sent.length = 0
     hookState.values.clear()
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
-    const freshDialogPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement(freshDialogPicker)) throw new Error('missing AgentModelPicker')
-    const freshChatPicker = AgentModelPicker(freshDialogPicker.props as Parameters<typeof AgentModelPicker>[0])
-    if (!isValidElement<{ onModel: (model: string) => void }>(freshChatPicker)) throw new Error('missing ChatModelPicker')
+    const freshDialogPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement(freshDialogPicker)) throw new Error('missing AgentRoutePicker')
+    const freshChatPicker = routeOf(AgentRoutePicker(freshDialogPicker.props as Parameters<typeof AgentRoutePicker>[0]))
+    if (!isValidElement<{ onModel: (model: string) => void }>(freshChatPicker)) throw new Error('missing ModelRoutePicker')
     freshChatPicker.props.onModel('sonnet')
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
     const modelForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
@@ -488,7 +529,7 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     })
     useCore.setState({ tasks: { [retiredTask.id]: retiredTask } })
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: retiredTask.id }))
-    const retiredPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
+    const retiredPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
     if (!isValidElement<{ choice: unknown }>(retiredPicker)) throw new Error('missing retired task picker')
     expect(retiredPicker.props.choice).toEqual({})
     const retiredForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
@@ -548,8 +589,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
       return createElement('div')
     })
     renderStateful(() => createElement(TaskModelPicker, { task, launch: unpickedLaunch! }))
-    const inlinePicker = state.elements.find((el) => isValidElement(el) && el.type === ChatModelPicker)
-    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(inlinePicker)) throw new Error('missing TaskModelPicker ChatModelPicker')
+    const inlineRoute = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement(inlineRoute)) throw new Error('missing TaskModelPicker AgentRoutePicker')
+    const inlinePicker = routeOf(AgentRoutePicker(inlineRoute.props as Parameters<typeof AgentRoutePicker>[0]))
+    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(inlinePicker)) throw new Error('missing TaskModelPicker ModelRoutePicker')
     inlinePicker.props.onEffort('max')
     await vi.waitFor(() => expect(sent.some((each) => each.method === 'tasks.update')).toBe(true))
     expect(sent.at(-1)?.params.launch).toMatchObject({ effort: 'max' })
@@ -572,10 +615,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     for (const effect of hookState.effects) effect()
     await new Promise<void>((resolve) => setImmediate(resolve))
     renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
-    const delPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement(delPicker)) throw new Error('missing DelegationDialog AgentModelPicker')
-    const delChatPicker = AgentModelPicker(delPicker.props as Parameters<typeof AgentModelPicker>[0])
-    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(delChatPicker)) throw new Error('missing DelegationDialog ChatModelPicker')
+    const delPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement(delPicker)) throw new Error('missing DelegationDialog AgentRoutePicker')
+    const delChatPicker = routeOf(AgentRoutePicker(delPicker.props as Parameters<typeof AgentRoutePicker>[0]))
+    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(delChatPicker)) throw new Error('missing DelegationDialog ModelRoutePicker')
     delChatPicker.props.onEffort('max')
     renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
     const delEffortForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
@@ -592,10 +635,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     for (const effect of hookState.effects) effect()
     await new Promise<void>((resolve) => setImmediate(resolve))
     renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
-    const delPicker2 = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
-    if (!isValidElement(delPicker2)) throw new Error('missing DelegationDialog AgentModelPicker')
-    const delChatPicker2 = AgentModelPicker(delPicker2.props as Parameters<typeof AgentModelPicker>[0])
-    if (!isValidElement<{ onModel: (model: string) => void }>(delChatPicker2)) throw new Error('missing DelegationDialog ChatModelPicker')
+    const delPicker2 = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement(delPicker2)) throw new Error('missing DelegationDialog AgentRoutePicker')
+    const delChatPicker2 = routeOf(AgentRoutePicker(delPicker2.props as Parameters<typeof AgentRoutePicker>[0]))
+    if (!isValidElement<{ onModel: (model: string) => void }>(delChatPicker2)) throw new Error('missing DelegationDialog ModelRoutePicker')
     delChatPicker2.props.onModel('sonnet')
     renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
     const delModelForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
@@ -717,8 +760,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
       updatedAt: 1
     })
     renderStateful(() => createElement(MemberForm, { discussion, onDone() {} }))
-    const memberPicker = state.elements.find((el) => isValidElement(el) && el.type === ChatModelPicker)
-    if (!isValidElement<{ onEffort: (effort: string) => void }>(memberPicker)) throw new Error('missing MemberForm ChatModelPicker')
+    const memberRoute = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement(memberRoute)) throw new Error('missing MemberForm AgentRoutePicker')
+    const memberPicker = routeOf(AgentRoutePicker(memberRoute.props as Parameters<typeof AgentRoutePicker>[0]))
+    if (!isValidElement<{ onEffort: (effort: string) => void }>(memberPicker)) throw new Error('missing MemberForm model picker')
     memberPicker.props.onEffort('max')
     renderStateful(() => createElement(MemberForm, { discussion, onDone() {} }))
     const memberForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')

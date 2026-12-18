@@ -1253,6 +1253,14 @@
       "value": "超高"
     },
     {
+      "name": "effort_persistent",
+      "value": "持续"
+    },
+    {
+      "name": "effort_persistent_hint",
+      "value": "持续工作，可能连续跑数小时，用量会很大"
+    },
+    {
       "name": "new_conversation",
       "value": "新会话"
     },

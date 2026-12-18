@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  AgentProfileFields, ChatCommandFields, MANAGEMENT_EDIT_TOOLS, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, MAX_SQUAD_MEMBERS, MIN_SQUAD_MEMBERS, RequestedTarget, RoutineSchedule, RoutineTarget, SquadFields, SquadMember, rpcMethods,
+  AgentProfileFields, ChatCommandFields, MANAGEMENT_EDIT_TOOLS, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, MAX_SQUAD_MEMBERS, MIN_SQUAD_MEMBERS, RequestedTarget, RoutineHandoff, RoutineSchedule, RoutineTarget, SquadFields, SquadMember, rpcMethods,
   type Conversation, type RpcConnection, type RpcMethod, type RpcParams, type Squad
 } from '@antumi/protocol'
 import { mcpInputSchema } from './mcp-schema'
@@ -122,7 +122,8 @@ function flattened(options: readonly z.ZodObject[]) {
 const RoutineTargetInput = flattened(RoutineTarget.options).extend({ projectPaths: RoutineTarget.options[0].shape.projectPaths, text: RoutineTarget.options[0].shape.text })
 const RoutineCreateInput = rpcMethods['routines.create'].params.omit({ patrol: true }).extend({
   schedule: flattened(RoutineSchedule.options),
-  target: RoutineTargetInput
+  target: RoutineTargetInput,
+  handoff: flattened(RoutineHandoff.options).nullable().optional()
 }).strict()
 const RoutineUpdateInput = RoutineCreateInput.partial().extend(EditId.shape).strict()
 
@@ -141,10 +142,10 @@ const tools = [
     '列出已保存的团队配置，包含 ID、归档状态、队长、成员和职责；不包含团队运行记录。只读。',
     'squads.list', rpcMethods['squads.list'].params),
   tool(MANAGEMENT_TOOLS.squadCreate, 'squads',
-    `创建团队配置，不启动任务。提供 ${MIN_SQUAD_MEMBERS}–${MAX_SQUAD_MEMBERS} 名成员（各自唯一 UUID id），leaderId 指向只读队长，至少一名 develop 成员；可用 profileId 引用已保存智能体（先查配置获取 ID）。成功返回团队和 ID。`,
+    `创建团队配置，不启动任务。提供 ${MIN_SQUAD_MEMBERS}–${MAX_SQUAD_MEMBERS} 名成员（各自唯一 UUID id），leaderId 指向其中一名成员作为队长；可用 profileId 引用已保存智能体（先查配置获取 ID）。成功返回团队和 ID。`,
     'squads.create', rpcMethods['squads.create'].params.strict(), SquadCreateInput),
   editTool(MANAGEMENT_TOOLS.squadUpdate, 'squads',
-    '修改团队配置。id 必填，仅传待改字段，其余保持原值；members 整体替换（传完整列表，leaderId 须指向只读成员且至少一名 develop）。先查团队获取 ID 和成员；不影响运行中的团队任务。',
+    '修改团队配置。id 必填，仅传待改字段，其余保持原值；members 整体替换（传完整列表，leaderId 须指向其中一名成员）。先查团队获取 ID 和成员；不影响运行中的团队任务。',
     SquadUpdateInput, '团队', (rpc) => rpc.call('squads.list', {}),
     'squads.update', rpcMethods['squads.update'].params, keepMemberModes),
   tool(MANAGEMENT_TOOLS.scheduleList, 'schedules',
@@ -160,10 +161,10 @@ const tools = [
     '列出周期例程，包含 ID、周期、任务指令、启用状态、下次执行时间及最近一次结果。只读。',
     'routines.list', rpcMethods['routines.list'].params),
   tool(MANAGEMENT_TOOLS.routineCreate, 'routines',
-    '创建周期例程（默认每次新开会话，按 core 本地时区）。schedule 按 kind 传参：hourly(every, 可选 minute 0–59 默认整点)、daily/weekdays(time HH:MM)、weekly(days 0=周日, time)、cron(expression 五段 Cron，如 0 9 1 * *)、manual。target 按 kind 传参：new(agent 或 auto, projectPaths, text, 可选 model/effort)、profile(profileId, into: new|home, projectPaths，home 传 [], text)。enabled 默认 true。',
+    '创建周期例程（默认每次新开会话，按 core 本地时区）。schedule 按 kind 传参：hourly(every, 可选 minute 0–59 默认整点)、daily/weekdays(time HH:MM)、weekly(days 0=周日, time)、cron(expression 五段 Cron，如 0 9 1 * *)、manual。target 按 kind 传参：new(agent 或 auto, projectPaths, text, 可选 model/effort)、profile(profileId, into: new|home, projectPaths，home 传 [], text)。handoff 可选，运行成功后把结果移交为任务：agent(agent, 可选 autoStart)、profile(profileId, 可选 autoStart)、squad(squadId，团队任务留待用户启动)，可选 instruction 写在运行结果前面；传 null 关闭移交。enabled 默认 true。',
     'routines.create', rpcMethods['routines.create'].params.omit({ patrol: true }).strict(), RoutineCreateInput),
   tool(MANAGEMENT_TOOLS.routineUpdate, 'routines',
-    '修改例程。id 必填，仅传待改字段（title、schedule、target、enabled、conversationMode），其余保持原值；schedule/target 整体替换（格式同 antumi_routine_create，hourly 省略 minute 恢复整点）。先查例程获取 ID；不影响当次运行。',
+    '修改例程。id 必填，仅传待改字段（title、schedule、target、handoff、enabled、conversationMode），其余保持原值；schedule/target/handoff 整体替换（格式同 antumi_routine_create，hourly 省略 minute 恢复整点）。先查例程获取 ID；不影响当次运行。',
     'routines.update', rpcMethods['routines.update'].params.omit({ patrol: true }).strict(), RoutineUpdateInput),
   tool(MANAGEMENT_TOOLS.skillList, 'skills-library',
     '列出 Antumi 已安装的技能仓库、仓库 ID、可用技能和启用策略。安装前检查是否已有，启用前从结果选择技能名称。只读。',

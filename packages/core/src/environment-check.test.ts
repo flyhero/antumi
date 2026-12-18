@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -271,6 +271,18 @@ describe('environment check', () => {
       searchPath: [bin],
       checkedAt: 1000
     })
+  })
+
+  it.skipIf(process.platform === 'win32')('counts the macOS stand-in for git as missing, without running it', async () => {
+    // Running the stand-in would offer the developer tools in a system dialog.
+    const file = path.join(bin, 'git')
+    writeFileSync(file, `#!/bin/sh\ntouch "${path.join(root, 'ran')}"\necho "git version 9.9.9"\n`)
+    chmodSync(file, 0o755)
+    const stub = new EnvironmentService({ pathEnv: bin, platform: 'darwin', applicationDirs: [root], signedIn: {}, macGitStub: async (found) => found === file })
+    expect((await stub.check()).checks[0]).toEqual({ tool: 'git', status: 'missing', version: null, path: null, signedIn: null })
+    expect(existsSync(path.join(root, 'ran'))).toBe(false)
+    const real = new EnvironmentService({ pathEnv: bin, platform: 'darwin', applicationDirs: [root], signedIn: {}, macGitStub: async () => false })
+    expect((await real.check()).checks[0]).toMatchObject({ tool: 'git', status: 'ok', version: '9.9.9' })
   })
 
   it.skipIf(process.platform === 'win32')('keeps the last answer until asked again', async () => {

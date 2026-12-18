@@ -21,7 +21,7 @@ const SELECT = `SELECT id, title, title_locked AS titleLocked, agent, workspace_
   discussion_id AS discussionId, squad_run_id AS squadRunId, workspace_read_only AS workspaceReadOnly, read_only_by_instruction AS readOnlyByInstruction, helper_of AS helperOf, source,
   agent_profile AS profile, parent_conversation_id AS parentConversationId, agent_call_id AS agentCallId,
   model_provider AS modelProvider, auto_investigation_id AS autoInvestigationId, channel,
-  coding_rules_disabled AS codingRulesDisabled, coding_rule_ids AS codingRuleIds,
+  coding_rules_disabled AS codingRulesDisabled, coding_rule_ids AS codingRuleIds, plugin_id AS plugin,
   (SELECT context_usage FROM conversation_stages WHERE conversation_id = conversations.id ORDER BY started_at DESC, rowid DESC LIMIT 1) AS context
   FROM conversations`
 const STAGE_SELECT = `SELECT id, conversation_id AS conversationId, agent, provider_session_id AS providerSessionId,
@@ -69,7 +69,7 @@ function parsedJson<T>(raw: unknown, schema: z.ZodType<T>): T | null {
 }
 
 function conversation(row: Record<string, unknown>): Conversation {
-  const { lastExitCode, lastExitAt, codingRulesDisabled, codingRuleIds, ...rest } = row
+  const { lastExitCode, lastExitAt, codingRulesDisabled, codingRuleIds, plugin, ...rest } = row
   const references: unknown = JSON.parse(String(row.referencePaths ?? '[]'))
   const selectedRuleIds = parsedJson(codingRuleIds, z.array(z.string().uuid()))
   return Conversation.parse({ ...rest, context: parsedJson(row.context, ChatContextUse), profile: parsedJson(row.profile, AgentProfile), source: source(row.source), channel: parsedJson(row.channel, ConversationChannel), projectPaths: JSON.parse(String(row.projectPaths)),
@@ -77,6 +77,7 @@ function conversation(row: Record<string, unknown>): Conversation {
     titleLocked: Boolean(row.titleLocked), managedWorkspace: Boolean(row.managedWorkspace), planOnly: Boolean(row.planOnly), workspaceReadOnly: Boolean(row.workspaceReadOnly), readOnlyByInstruction: Boolean(row.readOnlyByInstruction),
     ...(codingRulesDisabled ? { codingRulesDisabled: true } : {}),
     ...(selectedRuleIds ? { codingRuleIds: selectedRuleIds } : {}),
+    ...(typeof plugin === 'string' ? { plugin } : {}),
     lastExit: lastExitAt === null ? null : { code: lastExitCode, at: lastExitAt } })
 }
 // An unreadable route is kept as an unknown provider's rather than as the agent's own account, so
@@ -173,6 +174,11 @@ export class ConversationStore {
     return this.get(id)!
   }
 
+  // The plugin that opened it (Conversation.plugin), set once as it is made.
+  setPlugin(id: string, plugin: string): void {
+    this.db.prepare('UPDATE conversations SET plugin_id = ? WHERE id = ?').run(plugin, id)
+  }
+
   setCodingRulesDisabled(id: string, disabled: boolean): void {
     this.db.prepare('UPDATE conversations SET coding_rules_disabled = ? WHERE id = ?').run(Number(disabled), id)
   }
@@ -235,12 +241,16 @@ export class ConversationStore {
     return this.get(id)!
   }
 
-  addProject(id: string, oldWorkspace: string, project: string, head: string | null): void {
+  // Changes the primary project in one transaction. Earlier stages that ran in the old folder record
+  // it, so the next start hands off there instead of resuming a session bound to that folder.
+  changePrimaryProject(id: string, oldWorkspace: string, projectPaths: readonly [string, ...string[]], projectGroupPath: string | null, referencePaths: readonly string[], head: string | null): void {
+    const [primary] = projectPaths
     this.db.exec('BEGIN')
     try {
       this.db.prepare('UPDATE conversation_stages SET workspace_path = ? WHERE conversation_id = ? AND workspace_path IS NULL').run(oldWorkspace, id)
-      this.moveWorkspace(id, project, [project])
-      if (head) this.setProjectStart(id, project, head)
+      this.moveWorkspace(id, primary, projectPaths, referencePaths)
+      this.setProjectGroup(id, projectGroupPath)
+      if (head) this.setProjectStart(id, primary, head)
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')
@@ -285,6 +295,13 @@ export class ConversationStore {
   cleanedWorktrees(id: string): CleanedWorktree[] {
     const row = this.db.prepare('SELECT cleaned_worktrees AS value FROM conversations WHERE id = ?').get(id)
     return parsedJson(row?.value, z.array(CleanedWorktree).catch([])) ?? []
+  }
+
+  // What archived conversations would lay out again when taken out, in one read however many there are.
+  archivedCleanedWorktrees(): CleanedWorktree[] {
+    return this.db.prepare(`SELECT cleaned_worktrees AS value FROM conversations
+      WHERE archived_at IS NOT NULL AND cleaned_worktrees != '[]'`).all()
+      .flatMap((row) => parsedJson(row.value, z.array(CleanedWorktree).catch([])) ?? [])
   }
 
   // One cleaned again replaces what was recorded for its folder.
@@ -596,6 +613,11 @@ export class ConversationStore {
 
   messages(id: string, after = 0): ConversationMessage[] {
     return this.db.prepare(`${MESSAGE_SELECT} WHERE conversation_id = ? AND sequence > ? ORDER BY sequence`).all(id, after).map(message)
+  }
+
+  // The last `limit` messages, oldest first: read from the end, so a long chat costs no more.
+  latestMessages(id: string, limit: number): ConversationMessage[] {
+    return this.db.prepare(`${MESSAGE_SELECT} WHERE conversation_id = ? ORDER BY sequence DESC LIMIT ?`).all(id, limit).map(message).reverse()
   }
 
   // The latest matching message per conversation: SQLite takes the bare text column from the

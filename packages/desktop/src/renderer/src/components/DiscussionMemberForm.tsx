@@ -8,13 +8,11 @@ import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { providerFor } from '../model-provider-choice'
 import { useCore, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionProfilesSupported } from '../core-store'
-import { effortLabel } from './ChatOptionsBar'
-import { ChatModelPicker, ChatPicker } from './ChatPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { DiscussionMemberModePicker } from './MemberModePicker'
 import { DiscussionProfilePicker } from './DiscussionProfilePicker'
 import { AgentIcon } from './icons'
 import { Popover } from './Popover'
-import { ProviderPicker } from './ProviderPicker'
 
 // A name no member has: the agent's and model's, numbered when another already goes by it.
 function freeName(base: string, taken: readonly string[]): string {
@@ -77,52 +75,25 @@ export function MemberForm({ discussion, onDone }: { discussion: Discussion; onD
           onChange={(next) => { setProfile(next); setPermissionMode(undefined) }}
         />}
         {profile ? <span className="discussion-draft-engine muted"><AgentIcon agent={agent} />{[agentLabel(agent), resolved.model?.label ?? model].filter(Boolean).join(' · ')}</span> : <>
-          <ChatPicker
-            label="Agent"
-            value={agent}
-            placeholder="Agent"
-            placement="below"
-            disabled={busy}
-            options={installed.map((each) => ({ value: each, label: agentLabel(each), icon: <AgentIcon agent={each} /> }))}
-            onChange={(value) => {
-              const next = installed.find((each) => each === value)
-              if (next && next !== agent) {
-                setAgent(next)
-                setModelProvider(undefined)
-                setModel(undefined)
-                setEffort(undefined)
-                setPermissionMode(undefined)
-              }
-            }}
-          />
-          {providersSupported && <ProviderPicker
+          <AgentRoutePicker
             agent={agent}
-            value={modelProvider ?? null}
-            placement="below"
+            agents={installed}
+            onAgent={(next) => {
+              if (next === agent) return
+              setAgent(next)
+              setModelProvider(undefined)
+              setModel(undefined)
+              setEffort(undefined)
+              setPermissionMode(undefined)
+            }}
+            catalog={catalog}
+            choice={{ model, effort }}
+            defaultSelection={agentDefault}
+            modelProvider={modelProvider ?? null}
+            onProvider={providersSupported ? (next) => { setModelProvider(next ?? undefined); setModel(undefined); setEffort(undefined) } : undefined}
             disabled={busy}
-            onChange={(next) => { setModelProvider(next ?? undefined); setModel(undefined); setEffort(undefined) }}
-          />}
-          {catalog?.models.length ? (
-            <ChatModelPicker
-              align="start"
-              placement="below"
-              models={[
-                ...(!model && agentDefault?.model && !catalog.models.some((each) => each.id === agentDefault.model)
-                  ? [{ value: agentDefault.model, label: agentDefault.model, description: t('AgentModelPicker.unlisted'), disabled: true, efforts: agentDefault.effort ? [{ value: agentDefault.effort, label: effortLabel(agentDefault.effort) }] : [] }]
-                  : []),
-                ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))
-              ]}
-              model={resolved.modelId ?? (!model && agentDefault?.model ? agentDefault.model : resolved.model?.id ?? null)}
-              effort={(model || !agentDefault?.model || catalog.models.some((each) => each.id === agentDefault.model) ? resolved.effort : effort ?? agentDefault.effort) ?? null}
-              disabled={busy}
-              onModel={(next) => {
-                setModel(next)
-                const efforts = catalog.models.find((each) => each.id === next)?.efforts ?? []
-                if (ownEffort && !efforts.includes(ownEffort)) setEffort(undefined)
-              }}
-              onEffort={setEffort}
-            />
-          ) : null}
+            onChange={(next) => { setModel(next.model); setEffort(next.effort) }}
+          />
         </>}
         {modesSupported && <DiscussionMemberModePicker
           agent={agent}

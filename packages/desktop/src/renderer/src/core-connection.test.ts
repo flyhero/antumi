@@ -14,6 +14,7 @@ vi.mock('@antumi/protocol', async (original) => ({
 vi.mock('./core-endpoint', () => ({ resolveCoreEndpoint: vi.fn(async () => ({ port: 1, token: 'test', pid: 1, protocolVersion: 20 })) }))
 
 import { inboxKey } from './source-inboxes'
+import { usePluginBadges } from './plugin-badges'
 
 const terminal = { id: '00000001-0000-4000-8000-000000000000', sessionId: 'shell', cwd: '/project', title: 'shell', createdAt: 0 }
 
@@ -321,6 +322,16 @@ describe('core connection startup', () => {
     startCoreConnection()
     await vi.advanceTimersByTimeAsync(0)
     expect(useCore.getState().modelProviders).toEqual([provider])
+  })
+
+  it('shows the plugin badges core already holds when it connects', async () => {
+    const badge = { plugin: 'demo', target: { kind: 'task', id: 't1' }, text: 'P1', tone: 'warning', at: 1 }
+    const rpc = core((method, reply) => reply(method === 'plugins.badges' ? { badges: [badge] } : []), ['plugin-badges'])
+    vi.mocked(connectRpc).mockResolvedValue(rpc)
+    startCoreConnection()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useCore.getState().connection).toBe('connected')
+    expect(usePluginBadges.getState().index['task:t1']).toEqual([badge])
   })
 
   it('keeps a provider change over a late startup snapshot', async () => {
@@ -639,7 +650,7 @@ describe('core connection startup', () => {
       bridge.emit(endpointV2)
       await vi.advanceTimersByTimeAsync(0)
       expect(connectRpc).toHaveBeenCalledTimes(3)
-      expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:2222/?token=fresh')
+      expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:2222/?token=fresh', undefined, expect.any(Array))
       expect(useCore.getState()).toMatchObject({ connection: 'connected', rpc: liveRpc })
     })
 
@@ -660,13 +671,13 @@ describe('core connection startup', () => {
       startCoreConnection()
       await vi.advanceTimersByTimeAsync(0)
       expect(connectRpc).toHaveBeenCalledTimes(1)
-      expect(connectRpc).toHaveBeenCalledWith('ws://127.0.0.1:3333/?token=old')
+      expect(connectRpc).toHaveBeenCalledWith('ws://127.0.0.1:3333/?token=old', undefined, expect.any(Array))
 
       // Newer core comes up while the stale TCP connect is still pending.
       bridge.emit(fresh)
       await vi.advanceTimersByTimeAsync(0)
       expect(connectRpc).toHaveBeenCalledTimes(2)
-      expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:4444/?token=new')
+      expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:4444/?token=new', undefined, expect.any(Array))
       expect(useCore.getState()).toMatchObject({ connection: 'connected', rpc: freshRpc })
 
       // If the abandoned stale connect later resolves, it must be closed immediately.
@@ -703,7 +714,7 @@ describe('core connection startup', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(stuckFirstRpc.close).toHaveBeenCalledOnce()
       expect(connectRpc).toHaveBeenCalledTimes(2)
-      expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:5002/?token=t2')
+      expect(connectRpc).toHaveBeenLastCalledWith('ws://127.0.0.1:5002/?token=t2', undefined, expect.any(Array))
       expect(useCore.getState()).toMatchObject({ connection: 'connected', rpc: secondRpc })
 
       // A delayed stale broadcast where resolveCoreEndpoint() still reports secondEp must NOT
@@ -738,7 +749,7 @@ describe('core connection startup', () => {
       await vi.advanceTimersByTimeAsync(0)
       // Stale endpoint must NEVER be passed to connectRpc; connects directly to fresh.
       expect(connectRpc).toHaveBeenCalledTimes(1)
-      expect(connectRpc).toHaveBeenCalledWith('ws://127.0.0.1:6001/?token=t6')
+      expect(connectRpc).toHaveBeenCalledWith('ws://127.0.0.1:6001/?token=t6', undefined, expect.any(Array))
 
       // Duplicate ready for the same in-flight endpoint or semantically invalid payloads must not bypass backoff.
       bridge.emit(fresh)

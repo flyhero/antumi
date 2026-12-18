@@ -83,6 +83,20 @@ describe('ChatHost', () => {
     expect(resolution({ ...STAGE, ended: true })).toMatchObject({ resolution: 'cancelled' })
   })
 
+  it('shows the text an ended stage was still streaming as finished, keeping what it said', () => {
+    ChatLog.of(root, STAGE.conversationId, STAGE.stageId).append([
+      { dir: 'in', at: 1, frame: { type: 'stream_event', event: { type: 'message_start', message: { id: 'msg-1' } } } },
+      { dir: 'in', at: 2, frame: { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } } },
+      { dir: 'in', at: 3, frame: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'thinking' } } } },
+      { dir: 'in', at: 4, frame: { type: 'stream_event', event: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } } } },
+      { dir: 'in', at: 5, frame: { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'partial' } } } }
+    ])
+    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    const texts = (stage: ChatStage) => host.items(stage).filter((item) => item.kind === 'assistant' || item.kind === 'reasoning')
+    expect(texts(STAGE)).toMatchObject([{ kind: 'reasoning', text: 'thinking', streaming: true }, { kind: 'assistant', text: 'partial', streaming: true }])
+    expect(texts({ ...STAGE, ended: true })).toMatchObject([{ kind: 'reasoning', text: 'thinking', streaming: false }, { kind: 'assistant', text: 'partial', streaming: false }])
+  })
+
   it('initializes the agent, then carries a message and its reply', async () => {
     const recorded = recordingSink()
     const { host, sessionId } = await started(recorded.sink)
@@ -100,6 +114,25 @@ describe('ChatHost', () => {
     expect(kinds(host.items(STAGE))).toEqual(['user', 'assistant', 'turn'])
     expect(recorded.messages.map((message) => [message.role, message.text])).toEqual([['user', 'hello'], ['assistant', 'echo: hello']])
     expect(recorded.offsets.at(-1)).toBe(daemon.sessions.get(sessionId)?.output.length)
+  })
+
+  it('adds a plugin card to a running stage for the user alone, kept in its log once', async () => {
+    const recorded = recordingSink()
+    const { host, sessionId } = await started(recorded.sink)
+    await host.send(STAGE.conversationId, 'hello')
+    await flushMicrotasks()
+    const written = daemon.written(sessionId).length
+    const messages = recorded.messages.length
+    const card: ChatItem = { id: 'plugin-card:1', stageId: STAGE.stageId, revision: 1, at: 5, kind: 'pluginCard', plugin: 'acme.ci', view: { children: [] }, fallback: 'CI passed' }
+    host.addItem(STAGE, card)
+    expect(recorded.items.at(-1)).toEqual(card)
+    expect(kinds(host.items(STAGE))).toEqual(['user', 'assistant', 'turn', 'pluginCard'])
+    expect(host.activity(STAGE.conversationId)).toBe('idle')
+    // Nothing goes to the agent, and nothing counts as a message of the conversation's.
+    expect(daemon.written(sessionId)).toHaveLength(written)
+    expect(recorded.messages).toHaveLength(messages)
+    const logged = ChatLog.of(root, STAGE.conversationId, STAGE.stageId).read().records.filter((record) => record.dir === 'item')
+    expect(logged).toEqual([{ dir: 'item', at: 5, item: card }])
   })
 
   it('counts an agent idle though it writes frames the driver drops, until it writes one it keeps', async () => {

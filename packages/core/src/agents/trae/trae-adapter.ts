@@ -6,7 +6,7 @@ import { parseCodexQuick } from '../../model-metering'
 import { traeDialect } from './trae-dialect'
 import { traeAccounts, hasTraeCredentials } from './trae-account'
 import { traeCheckinAuth, traeCheckinRetryAfter, traeCheckinStatus, traeClaimCheckin } from './trae-checkin'
-import { detectTrae, requireTrae, traeAcpArgs, traeCatalog, traeInstallation, traeQuickCommand } from './trae-cli'
+import { checkTraeLogin, detectTrae, requireTrae, traeAcpArgs, traeCatalog, traeInstallation, traeQuickCommand } from './trae-cli'
 import { readTraeUsage } from './trae-usage'
 
 export const trae: AgentAdapter = {
@@ -40,13 +40,13 @@ export const trae: AgentAdapter = {
   detect: detectTrae,
   usage: readTraeUsage,
   // The China site's daily check-in, claimed with each account's own sign-in: its day is Shanghai's.
-  accounts: { ...traeAccounts, checkin: { timezone: 'Asia/Shanghai', status: traeCheckinStatus, claim: traeClaimCheckin, retryAfter: traeCheckinRetryAfter }, checkinAuth: (home) => traeCheckinAuth(home) },
+  accounts: { ...traeAccounts, loginFlags: checkTraeLogin, checkin: { timezone: 'Asia/Shanghai', status: traeCheckinStatus, claim: traeClaimCheckin, retryAfter: traeCheckinRetryAfter }, checkinAuth: (home) => traeCheckinAuth(home) },
   signedIn: hasTraeCredentials,
   installation: traeInstallation,
   installWithoutApplication: true,
   launch: {
     mcp: (server) => server,
-    prepare: async () => ({ command: await requireTrae() }),
+    prepare: (_stage, _mcp, launch) => requireTrae(launch.account?.env.TRAE_HOME),
     ready: async () => {}
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },

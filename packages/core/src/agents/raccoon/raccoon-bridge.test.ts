@@ -58,6 +58,32 @@ describe('RaccoonBridge', () => {
     ] } })
   })
 
+  it.each(['session/new', 'session/load', 'session/resume'])('uses box-agent 1.0.9 fields for %s and subsequent switches', (method) => {
+    const { subject, toAgent } = bridge({ model: 'sn-flash', effort: 'max' })
+    subject.fromClient({ id: 0, method: 'initialize' })
+    subject.fromAgent({ id: 0, result: { agentInfo: { name: 'box-agent', version: '1.0.9' } } })
+    const params = { cwd: '/work', additionalDirectories: ['/other'], ...(method === 'session/new' ? {} : { sessionId: 's1' }) }
+    subject.fromClient({ id: 1, method, params })
+    const meta = {
+      permissionMode: 'default',
+      llmBinding: { source: 'profile', version: 2, profileId: 'antumi', profileRevision: 'rev', routingMode: 'manual', model: 'sn-flash', contextWindow: 128_000 },
+      raccoonThinkingLevel: 'level_5',
+      filesystemPolicy: { allowedDirectories: ['/other'] }
+    }
+    expect(toAgent[1]).toEqual({ id: 1, method, params: { ...params, mcpServers: [], _meta: meta } })
+    subject.fromAgent({ id: 1, result: { sessionId: 's1' } })
+    subject.fromClient({ id: 2, method: 'session/set_config_option', params: { sessionId: 's1', configId: 'effort', value: 'medium' } })
+    expect(toAgent[2]).toMatchObject({ method: 'session/resume', params: { _meta: { ...meta, raccoonThinkingLevel: 'level_3' } } })
+  })
+
+  it('keeps snake_case metadata on box-agent 1.0.8', () => {
+    const { subject, toAgent } = bridge()
+    subject.fromClient({ id: 'init', method: 'initialize' })
+    subject.fromAgent({ id: 'init', result: { agentInfo: { version: '1.0.8' } } })
+    subject.fromClient({ id: 'new', method: 'session/new', params: { cwd: '/work' } })
+    expect(toAgent[1]).toMatchObject({ params: { _meta: { permission_mode: 'default', llm_binding: { model: 'sn-pro' } } } })
+  })
+
   it('applies a new value by resuming the session, and only then says it took it', () => {
     const { subject, toAgent, toClient } = opened()
     subject.fromClient({ jsonrpc: '2.0', id: 'raccoon-switch', method: 'session/set_config_option', params: { sessionId: 's1', configId: 'model', value: 'sn-flash' } })

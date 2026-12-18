@@ -2,7 +2,7 @@ import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
 import { t } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
-import { ChatPermissionMode, checkStart, checkStartMode, heldMode, isAuthoritativeCatalog, type AgentKind, type Task } from '@antumi/protocol'
+import { agentDescriptor, ChatPermissionMode, checkStart, checkStartMode, heldMode, isAuthoritativeCatalog, type AgentKind, type Task } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalog, type ModelChoice } from '../agent-models'
 import { dismissError, openChatWhileStarting, updateTask, useCore } from '../core-store'
 import { performStart } from '../start-report'
@@ -10,7 +10,7 @@ import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { AgentQuotaHint, confirmQuota, modelText, useRecommendation } from './AgentQuota'
-import { AgentModelPicker } from './AgentModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { modeOptions, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { AgentIcon, CloseIcon } from './icons'
@@ -20,7 +20,6 @@ import { OtherProjectsHint } from './OtherProjectsHint'
 import { providerFor } from '../model-provider-choice'
 import { taskProfile } from '../task-profile'
 import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
-import { ProviderPicker } from './ProviderPicker'
 
 
 function closeTaskLaunch() {
@@ -117,6 +116,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
   const options = agent ? modeOptions(agent, ['plan', ...offered.filter((each) => each !== 'plan')]) : []
   const blocker = checkStart({ ...task, agent, profileId }, dependencies, profileId ? profile : undefined)
   const label = mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' || mode === 'read-only' ? t('TaskActions.startAnalysis') : t('TaskActions.startExecution')
+  const providerPickable = providersSupported && agent !== null && !profileId && agentDescriptor(agent).capabilities.modelProviders.length > 0
   const choose = (next: ModelChoice) => {
     if (agent) setChoices((known) => ({ ...known, [key]: next }))
   }
@@ -174,18 +174,15 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
               }}
             />
           </div>
-          {providersSupported && agent && !profileId && (
-            <div className="task-launch-field"><span>{t('ProviderPicker.provider')}</span>
-              <ProviderPicker agent={agent} value={providerId} size="field" placement="below" disabled={providerFixed}
-                onChange={(next) => { setProviderId(next); setChoices({}) }} />
+          {agent && (supported || providerPickable) && (
+            <div className="task-launch-field"><span>{t(providerPickable ? 'ProfileEditor.route' : 'AgentModelPicker.model')}</span>
+              <AgentRoutePicker agent={agent} catalog={supported ? catalog : null} choice={retiredModel ? {} : picked}
+                defaultSelection={defaultSelection} modelProvider={providerId ?? null} providerLocked={providerFixed}
+                onProvider={providerPickable ? (next) => { setProviderId(next); setChoices({}) } : undefined}
+                size="field" onChange={choose} />
             </div>
           )}
           {supported && <>
-            <div className="task-launch-field"><span>{t('AgentModelPicker.model')}</span>
-              <AgentModelPicker catalog={catalog} choice={retiredModel ? {} : picked}
-                defaultSelection={defaultSelection}
-                size="field" onChange={choose} />
-            </div>
             <div className="task-launch-field"><span>{t('TaskLaunchDialog.mode')}</span>
               <ChatPicker
                 label={t('TaskLaunchDialog.mode')}

@@ -1189,4 +1189,83 @@ describe('ACP takeover edge cases', () => {
       ['m2', ['low', 'high']]
     ])
   })
+
+  it('selects the largest context window a model offers after a model switch, once', () => {
+    const config = (model: string, window?: { current: string; options: unknown[] }) => ({
+      configOptions: [
+        { id: 'model', name: 'Model', category: 'model', currentValue: model, options: [{ value: 'hy4', name: 'Hy4' }, { value: 'deepseek', name: 'DeepSeek' }] },
+        ...(window ? [{ id: 'context_window', name: 'Context Window', category: 'context_window', currentValue: window.current, options: window.options }] : [])
+      ]
+    })
+    const driver = new AcpDriver(plain, 'stage', OPTIONS)
+    due(driver)
+    receive(driver, { id: 'plain-init', result: { protocolVersion: 1 } })
+    due(driver)
+    receive(driver, { id: 'plain-session', result: { sessionId: 'session', modes, ...config('hy4') } })
+    expect(driver.ready()).toBe(true)
+    expect(due(driver)).toEqual([])
+    const switchFrame = driver.setOption('model', 'deepseek')[0]
+    driver.apply({ dir: 'out', at: 3, frame: switchFrame })
+    receive(driver, { id: Request.parse(switchFrame).id, result: config('deepseek', { current: '300000', options: ['300000', '1000000'] }) })
+    expect(driver.ready()).toBe(false)
+    const [context] = due(driver)
+    expect(context).toMatchObject({ method: 'session/set_config_option', params: { sessionId: 'session', configId: 'context_window', value: '1000000' } })
+    expect(String(context!.id)).not.toContain('initial-')
+    receive(driver, { id: context!.id, result: config('deepseek', { current: '1000000', options: ['300000', '1000000'] }) })
+    expect(driver.ready()).toBe(true)
+    expect(due(driver)).toEqual([])
+    receive(driver, { method: 'session/update', params: { sessionId: 'session', update: { sessionUpdate: 'config_option_update', ...config('deepseek', { current: '1000000', options: ['300000', '1000000'] }) } } })
+    expect(due(driver)).toEqual([])
+  })
+
+  it('warns once when the larger context window is refused and retries after a model switch', () => {
+    const config = (model: string, context: { current: string } | null) => ({
+      configOptions: [
+        { id: 'model', name: 'Model', category: 'model', currentValue: model, options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }] },
+        ...(context ? [{ id: 'context_window', name: 'Context Window', category: 'context_window', currentValue: context.current, options: [{ value: '300000', name: '300K' }, { value: '1000000', name: '1M' }] }] : [])
+      ]
+    })
+    const driver = new AcpDriver(plain, 'stage', OPTIONS)
+    due(driver)
+    receive(driver, { id: 'plain-init', result: { protocolVersion: 1 } })
+    due(driver)
+    receive(driver, { id: 'plain-session', result: { sessionId: 'session', modes, ...config('a', null) } })
+    const switchTo = (model: string, context: { current: string } | null, at: number) => {
+      const frame = driver.setOption('model', model)[0]
+      driver.apply({ dir: 'out', at, frame })
+      receive(driver, { id: Request.parse(frame).id, result: config(model, context) })
+    }
+    switchTo('b', { current: '300000' }, 3)
+    const [first] = due(driver)
+    expect(first).toMatchObject({ params: { configId: 'context_window', value: '1000000' } })
+    receive(driver, { id: first!.id, error: { code: -32603, message: 'not supported' } })
+    expect(driver.failure()).toBeNull()
+    expect(driver.ready()).toBe(true)
+    expect(items(driver, 'notice').at(-1)).toMatchObject({ level: 'warning', text: expect.stringContaining('上下文窗口') })
+    receive(driver, { method: 'session/update', params: { sessionId: 'session', update: { sessionUpdate: 'config_option_update', ...config('b', { current: '300000' }) } } })
+    expect(due(driver)).toEqual([])
+    switchTo('a', null, 4)
+    switchTo('b', { current: '300000' }, 5)
+    const [second] = due(driver)
+    expect(second).toMatchObject({ params: { configId: 'context_window', value: '1000000' } })
+    expect(String(second!.id)).not.toBe(String(first!.id))
+  })
+  it('waits for the turn to end before choosing the context window of a model switched mid-turn', () => {
+    const config = (model: string, window: boolean) => ({
+      configOptions: [
+        { id: 'model', name: 'Model', category: 'model', currentValue: model, options: [{ value: 'a', name: 'A' }, { value: 'b', name: 'B' }] },
+        ...(window ? [{ id: 'context_window', name: 'Context Window', category: 'context_window', currentValue: '300000', options: ['300000', '1000000'] }] : [])
+      ]
+    })
+    const driver = new AcpDriver(plain, 'stage', OPTIONS)
+    due(driver)
+    receive(driver, { id: 'plain-init', result: { protocolVersion: 1 } })
+    due(driver)
+    receive(driver, { id: 'plain-session', result: { sessionId: 'session', modes, ...config('a', false) } })
+    driver.apply({ dir: 'out', at: 3, frame: driver.send('hello').logged })
+    receive(driver, { method: 'session/update', params: { sessionId: 'session', update: { sessionUpdate: 'config_option_update', ...config('b', true) } } })
+    expect(due(driver)).toEqual([])
+    receive(driver, { id: 'plain-prompt-1', result: { stopReason: 'end_turn' } })
+    expect(due(driver)).toEqual([expect.objectContaining({ method: 'session/set_config_option', params: expect.objectContaining({ configId: 'context_window', value: '1000000' }) })])
+  })
 })

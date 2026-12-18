@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { createContext, useContext } from 'react'
+import { createContext, useContext, type Context } from 'react'
 import type { AgentKind, ChatItem, Conversation, SourceUpdateTarget } from '@antumi/protocol'
 import type { PlanItem } from '../chat-state'
 import { showBrowserPanel, showConversationChanges, showConversationPlan, showInspectorFile } from '../core-store'
@@ -49,7 +49,12 @@ export type ChatSurface = {
   edit?: ((item: Extract<ChatItem, { kind: 'user' }>) => void) | null
 }
 
-export const ChatSurfaceContext = createContext<ChatSurface | null>(null)
+// A hot update in development can run this module again while an open chat keeps providing the
+// context it made first; a new one would leave the chat's re-run items reading nothing, and
+// throwing. The first context is kept across updates; a build runs the module once.
+const kept: Context<ChatSurface | null> | undefined = import.meta.hot?.data.chatSurface
+export const ChatSurfaceContext = kept ?? createContext<ChatSurface | null>(null)
+if (import.meta.hot) import.meta.hot.data.chatSurface = ChatSurfaceContext
 
 export function useChatSurface(): ChatSurface {
   const surface = useContext(ChatSurfaceContext)

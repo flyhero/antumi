@@ -1,8 +1,10 @@
 import { UsageSettings } from './UsageSettings'
-import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
+import { getLocale, localized, t, tr, useLocale } from '../i18n'
 import type { BrowserSite, BrowserStatus, WireUsage } from '@antumi/protocol'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
-import { ProviderPicker } from './ProviderPicker'
+import { providerOptions } from './ProviderPicker'
+import { ModelRoutePicker } from './ModelRoutePicker'
+import { servingProviders } from '../model-provider-choice'
 import { useProviderCatalog } from '../agent-models'
 import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
 import packageJson from '../../../../package.json'
@@ -16,7 +18,6 @@ import { UNATTENDED_LABEL } from '../schedules'
 import { askConfirm } from '../confirm-dialog'
 import { modeLabel } from './ChatOptionsBar'
 import { detectedAgents, useInstalledAgents } from '../installed-agents'
-import { ChatPicker } from './ChatPicker'
 import { PluginSettings } from './PluginSettings'
 import { InstalledAgentsSettings } from './InstalledAgentsSettings'
 import { TitleNamingSettings } from './TitleNamingSettings'
@@ -40,13 +41,13 @@ import {
   FolderIcon,
   GaugeIcon,
   GlobeIcon,
+  InboxIcon,
   MegaphoneIcon,
   ArrowUpIcon,
   PlugIcon,
   CloudIcon,
   PersonIcon,
   PuzzleIcon,
-  SourceIcon,
   SearchIcon,
   SparkIcon,
   BoltIcon,
@@ -69,8 +70,9 @@ import { AgentAccountSettings } from './AgentAccountSettings'
 import { AgentProxySettings } from './AgentProxySettings'
 import { CopyButton } from './CopyButton'
 import { checkStatusText, GIT_INSTALL_HINT } from '../environment-text'
-import { settingsSectionOf } from './SourceInboxView'
-import { SourceSettingsSection } from './SourceSettingsSection'
+import { settingsSectionOf, sourceSearchTerms, SOURCES_SECTION } from '../source-settings-route'
+import { matches, matchesTerms, matchesTitle, searchPanel, sectionPanels } from '../settings-search'
+import { SourceSettingsList } from './SourceSettingsList'
 import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
 import { MobileSettings, useMobileSupported } from './MobileSettings'
@@ -184,47 +186,59 @@ function GeneralSettings() {
 // one the user picked from its catalog.
 function QuickModelPicker({ agent }: { agent: AgentKind }) {
   const [providerId, setProviderId] = useState<string | null>(null)
+  const providers = servingProviders(useCore((state) => state.modelProviders), agent)
   const provider = useCore((state) => state.modelProviders.find((item) => item.id === providerId))
   const catalog = useProviderCatalog(agent, providerId)
   const ownModel = usePreferences((s) => s.quickModels[agent])
   const picked = provider?.smallModel ?? ownModel ?? ''
   const cheapest = quickModel(agentDescriptor(agent).quickModels, catalog)
   const cheapestLabel = catalog?.models.find((model) => model.id === cheapest)?.label ?? (catalog === undefined ? '…' : t('ChatPicker.defaultModel'))
-  const options = [
-    { value: '', label: t('SettingsPage.automatic', { cheapestLabel: cheapestLabel }), description: t('SettingsPage.cheapestSmallModel') },
-    ...(catalog?.models ?? []).map((model) => ({ value: model.id, label: model.label, description: model.description || undefined })),
+  const automatic = t('SettingsPage.automatic', { cheapestLabel: cheapestLabel })
+  // Small jobs take no effort or speed, so models list bare and the menu has no rows below them.
+  const listed = (catalog?.models ?? []).map((model) => ({ value: model.id, label: model.label, description: model.description || undefined, efforts: [] }))
+  const models = [
+    ...listed,
     // A pick the catalog no longer lists stays shown, saying what translates in its place, so it can
     // be changed; core falls back on the cheapest the same way.
     ...(picked && !catalog?.models.some((model) => model.id === picked)
-      ? [{ value: picked, label: catalog ? t('SettingsPage.unavailableUsingAutomatic', { picked: picked, cheapestLabel: cheapestLabel }) : picked }]
+      ? [{ value: picked, label: catalog ? t('SettingsPage.unavailableUsingAutomatic', { picked: picked, cheapestLabel: cheapestLabel }) : picked, efforts: [] }]
       : [])
   ]
-  const pickerOptions = provider ? options.filter((option) => option.value !== '') : options
+  const hasProviders = agentDescriptor(agent).capabilities.modelProviders.length > 0
+  const pick = (value: string) => {
+    if (provider) {
+      void perform((rpc) => rpc.call('modelProviders.save', { ...provider, apiKey: null, smallModel: value }))
+      return
+    }
+    const { [agent]: _gone, ...rest } = usePreferences.getState().quickModels
+    setPreference('quickModels', value ? { ...rest, [agent]: value } : rest)
+    if (useCore.getState().chatSettings?.titleModels !== undefined) {
+      void setChatSettings({ titleModels: usePreferences.getState().quickModels })
+    }
+  }
+  // The provider only picks whose small model shows here, so it is not remembered as a chat's is;
+  // Automatic is the agent's own, as a provider always names its small model.
   return (
     <span className="quick-model">
       <AgentIcon agent={agent} />
       <span className="quick-model-agent">{agentLabel(agent)}</span>
-      <ProviderPicker agent={agent} value={providerId} remember={false} onChange={setProviderId} placement="below" />
-      <ChatPicker
-        label={t('SettingsPage.modelForQuickTasks', { value1: agentLabel(agent) })}
-        value={picked}
-        placeholder={t('SettingsPage.automatic_1569')}
-        placement="below"
+      <ModelRoutePicker
+        providers={hasProviders ? providerOptions(agent, providers, providerId) : []}
+        provider={providerId ?? ''}
+        onProvider={(next) => setProviderId(next || null)}
+        onManage={hasProviders ? () => setSettingsOpen(true, 'model-providers') : undefined}
+        placeholder={provider ? t('SettingsPage.automatic_1569') : automatic}
+        models={providerId && !provider ? [] : models}
+        model={picked || null}
+        effort={null}
+        defaultChoice={provider ? null : { label: automatic, description: t('SettingsPage.cheapestSmallModel') }}
+        onDefault={provider ? undefined : () => pick('')}
+        onModel={pick}
+        onEffort={() => {}}
+        tone={providerId && !provider ? 'warning' : undefined}
+        title={providerId && !provider ? t('ProviderPicker.unavailableHint') : undefined}
         align="end"
-        options={pickerOptions}
-        search={pickerOptions.length > 1 ? { label: t('ChatPicker.searchModels'), empty: t('ChatPicker.noMatchingModels') } : undefined}
-        disabled={Boolean(providerId && !provider)}
-        onChange={(value) => {
-          if (provider) {
-            void perform((rpc) => rpc.call('modelProviders.save', { ...provider, apiKey: null, smallModel: value }))
-            return
-          }
-          const { [agent]: _gone, ...rest } = usePreferences.getState().quickModels
-          setPreference('quickModels', value ? { ...rest, [agent]: value } : rest)
-          if (useCore.getState().chatSettings?.titleModels !== undefined) {
-            void setChatSettings({ titleModels: usePreferences.getState().quickModels })
-          }
-        }}
+        placement="below"
       />
     </span>
   )
@@ -499,6 +513,15 @@ function AntumiToolSettings() {
           description={withCount(TODO_TOOLS.length, t('AntumiToolSettings.todosDescription'))}
           control={(labelId) => (
             <Toggle labelId={labelId} checked={chatSettings.userTodos ?? true} onChange={(next) => void setChatSettings({ userTodos: next })} />
+          )}
+        />
+      )}
+      {chatSettings?.allowAgentFast !== undefined && (
+        <SettingsRow
+          label={t('AntumiToolSettings.fast')}
+          description={t('AntumiToolSettings.fastDescription')}
+          control={(labelId) => (
+            <Toggle labelId={labelId} checked={chatSettings.allowAgentFast ?? false} onChange={(next) => void setChatSettings({ allowAgentFast: next })} />
           )}
         />
       )}
@@ -795,6 +818,8 @@ type Section = SettingsPanel & {
   Icon: () => ReactElement
   tabs?: readonly SettingsPanel[]
   action?: SettingsPanel
+  // Parts of the page that search and links reach by their own id (settings-search.ts).
+  rows?: readonly SettingsPanel[]
 }
 
 // Off for most, and its settings bring the stage, the lines and their styles: loaded when opened.
@@ -1003,7 +1028,7 @@ const ANTUMI_TOOLS_PANEL: SettingsPanel = localized(() => ({
   description: t('AntumiToolSettings.description'),
   keywords: [
     t('AntumiToolSettings.title'), 'mcp', 'tool', 'tools', t('SettingsPage.tools'), t('chatTools.toDos'), 'todo', t('SettingsPage.records'), t('SettingsPage.history'),
-    t('AntumiToolSettings.todos'), t('AntumiToolSettings.history'), t('AntumiToolSettings.terminal'), 'terminal', t('AntumiToolSettings.pullRequests'), 'pull request', 'PR',
+    t('AntumiToolSettings.todos'), t('AntumiToolSettings.fast'), t('AntumiToolSettings.history'), t('AntumiToolSettings.terminal'), 'terminal', t('AntumiToolSettings.pullRequests'), 'pull request', 'PR',
     t('AntumiToolSettings.browser'), 'browser', t('AntumiToolSettings.management'), t('AntumiToolSettings.profiles'), t('AntumiToolSettings.squads'), t('AntumiToolSettings.schedules'), t('AntumiToolSettings.routines'), t('AntumiToolSettings.skills'), t('AntumiToolSettings.chatCommands'), t('OverviewView.schedules'), 'antigravity', 'token', 'context'
   ],
   Body: AntumiToolSettings
@@ -1214,53 +1239,26 @@ const PLUGINS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
-// One section per task source, from what its provider declares; they sit before 关于.
-const SOURCE_BODIES = new WeakMap<SourceDescriptor, () => ReactElement>()
-
-function sourceBody(source: SourceDescriptor): () => ReactElement {
-  const known = SOURCE_BODIES.get(source)
-  if (known) return known
-  const Body = () => <SourceSettingsSection source={source} />
-  SOURCE_BODIES.set(source, Body)
-  return Body
-}
-
-function sourceSections(sources: readonly SourceDescriptor[]): Section[] {
-  return sources.map((source) => ({
-    id: settingsSectionOf(source.provider),
+// Every task source on one page after 插件, a row each; a source's own id opens its row.
+function sourcesSection(sources: readonly SourceDescriptor[]): Section[] {
+  if (sources.length === 0) return []
+  return [{
+    id: SOURCES_SECTION,
     group: t('SettingsPage.integrations'),
-    title: source.name,
-    description: t('SettingsPage.syncIssuesAssignedToYouInToThe', { value1: source.name }),
-    keywords: [source.name, source.provider, 'token', t('SettingsPage.signIn'), t('InboxEntry.inbox_1125'), 'issue', 'bug', t('SettingsPage.integrations'), ...source.settings.map((field) => field.label)],
-    Icon: () => <SourceIcon provider={source.provider} />,
-    Body: sourceBody(source)
-  }))
-}
-
-function matchesTerms(terms: readonly string[], needle: string): boolean {
-  return terms.some((term) => messageSearchText(term).toLowerCase().includes(needle))
-}
-
-function matches(panel: SettingsPanel, needle: string): boolean {
-  return matchesTerms([panel.title, panel.description ?? '', ...(panel.keywords ?? [])], needle)
-}
-
-function sectionPanels(section: Section): readonly SettingsPanel[] {
-  const tabs = section.tabs ?? [section]
-  return section.action ? [...tabs, section.action] : tabs
-}
-
-function matchesTitle(title: string, needle: string): boolean {
-  const currentTitle = title.toLowerCase()
-  if (currentTitle === needle) return true
-  const translated = messageSearchText(title).toLowerCase()
-  return translated === `${currentTitle} ${needle}` || translated === `${needle} ${currentTitle}`
-}
-
-function searchPanel(section: Section, needle: string): SettingsPanel | undefined {
-  if (!needle) return undefined
-  const panels = sectionPanels(section)
-  return panels.find((panel) => matchesTitle(panel.title, needle)) ?? panels.find((panel) => matches(panel, needle))
+    title: t('SettingsPage.taskSources'),
+    description: t('SettingsPage.taskSourcesDescription'),
+    keywords: ['token', t('SettingsPage.signIn'), t('InboxEntry.inbox_1125'), 'issue', 'bug', 'source', t('SettingsPage.integrations')],
+    Icon: InboxIcon,
+    Body: SourceSettingsList,
+    grouped: true,
+    rows: sources.map((source) => ({
+      id: settingsSectionOf(source.provider),
+      title: source.name,
+      keywords: sourceSearchTerms(source),
+      Body: SourceSettingsList,
+      grouped: true
+    }))
+  }]
 }
 
 export function SettingsPage() {
@@ -1348,7 +1346,7 @@ export function SettingsPage() {
         }
         return [section]
       })
-    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourceSections(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
+    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
   }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, locale])
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
@@ -1374,7 +1372,9 @@ export function SettingsPage() {
     (!canNotify() && !canShowRequestPopup()) || (needle ? danmakuMatches : requestedId === 'danmaku')
   )
   const selectedId = danmakuSelected ? 'danmaku' : panel?.id
-  useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [selectedId])
+  // A row opened by a link or a search scrolls itself into view.
+  const rowSelected = active?.rows?.some((row) => row.id === selectedId) ?? false
+  useEffect(() => { if (!rowSelected) content.current?.scrollTo({ top: 0 }) }, [selectedId])
   const select = (id: string) => {
     useCore.setState({ settingsSection: id, settingsCodingRulesProject: null })
     setQuery('')

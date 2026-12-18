@@ -102,8 +102,8 @@ function tokenMatches(url: string | undefined, token: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-function errorFrame(id: number | null, code: number, message: string, reason?: string): string {
-  const data = reason ? { reason } : undefined
+function errorFrame(id: number | null, code: number, message: string, reason?: string, payload?: unknown): string {
+  const data = reason ? { reason, ...(payload !== undefined ? { payload } : {}) } : undefined
   return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message, data } })
 }
 
@@ -158,7 +158,7 @@ export function startRpcServer(options: {
         return errorFrame(id, RPC_ERROR.invalidParams, error.message, 'invalid-params')
       }
       if (error instanceof Rejection) {
-        return errorFrame(id, RPC_ERROR.rejected, error.message, error.reason)
+        return errorFrame(id, RPC_ERROR.rejected, error.message, error.reason, error.payload)
       }
       console.error(`[antumi-core] ${method} failed`, error)
       return errorFrame(id, RPC_ERROR.internal, 'internal error')

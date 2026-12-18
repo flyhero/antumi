@@ -1,6 +1,6 @@
-import { localized, t, tr } from '../i18n'
+import { localized, t, tr, useLocale } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWorktreesSupported, type ConnectionState } from '../core-store'
+import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePluginPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWorktreesSupported, type ConnectionState } from '../core-store'
 import { ALL_TABS, useBrowserTabs } from '../browser-state'
 import { formatBytes, worktreeRows, worktreeSummary } from '../worktree-groups'
 import { useWorktrees } from '../worktree-store'
@@ -8,6 +8,9 @@ import { useShortcutLabel } from '../keyboard-shortcuts'
 import { usePanelShortcut } from '../panel-shortcuts'
 import { useCompactToolbar } from '../toolbar-layout'
 import { BoltIcon, BookIcon, BugIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, TerminalIcon } from './icons'
+import { pluginOwnerName } from '../plugin-owner-name'
+import { PLUGIN_VIEWS_FEATURE, pluginViewEntries, viewMark } from '../plugin-view-surfaces'
+import { pluginPanelKind } from '../utility-panel-order'
 import { setPreference, usePreferences } from '../preferences'
 import { usePorts } from '../port-state'
 import { UsageBar } from './UsageBar'
@@ -315,6 +318,32 @@ function PortsButton({ side }: { side?: TooltipSide }) {
   )
 }
 
+// One switch per panel a plugin's view declares, after the built-in ones.
+function PluginPanelButtons({ side }: { side?: TooltipSide }) {
+  const supported = useCore((s) => s.rpc?.features.includes(PLUGIN_VIEWS_FEATURE) ?? false)
+  const plugins = useCore((s) => s.plugins)
+  const order = useCore((s) => s.utilityPanelOrder)
+  const locale = useLocale((s) => s.locale)
+  if (!supported) return null
+  return <>{pluginViewEntries(plugins, 'panel', locale).map((entry) => {
+    const open = order.includes(pluginPanelKind(entry.plugin, entry.view.id))
+    const owner = pluginOwnerName(plugins, entry.plugin)
+    return <button
+      key={`${entry.plugin}/${entry.view.id}`}
+      type="button"
+      className="tool-button utility-panel-button statusbar-plugin-panel"
+      aria-label={t('PluginView.panelOf', { title: entry.title, name: owner })}
+      aria-pressed={open}
+      data-tooltip={`${open ? t('PluginView.hidePanel', { title: entry.title }) : entry.title} · ${owner}`}
+      data-tooltip-side={side}
+      onClick={() => togglePluginPanel(entry.plugin, entry.view.id)}
+    >
+      <span className="statusbar-plugin-mark" aria-hidden="true">{viewMark(entry.title)}</span>
+      <span className="statusbar-label">{entry.title}</span>
+    </button>
+  })}</>
+}
+
 // Over the status bar a tooltip opens upward; elsewhere, below.
 type TooltipSide = 'top-end' | undefined
 
@@ -328,6 +357,7 @@ export function UtilityPanelButtons({ side }: { side?: TooltipSide }) {
       <BrowserButton side={side} />
       <TerminalButton side={side} />
       <PortsButton side={side} />
+      <PluginPanelButtons side={side} />
     </>
   )
 }

@@ -34,7 +34,7 @@ it('starts the bridge on the choice the driver would ask for, so the first promp
   expect(driver.ready()).toBe(true)
   expect(driver.items.list().findLast((item) => item.kind === 'state')).toMatchObject({
     permissionMode: 'auto', permissionModes: ['ask', 'auto', 'bypass'], model: 'sn-flash', effort: 'max',
-    models: [expect.objectContaining({ id: 'sn-pro', efforts: ['none', 'minimal', 'medium', 'max'] }), expect.objectContaining({ id: 'sn-flash' }), expect.objectContaining({ id: 'sn-plain', efforts: [] })]
+    models: [expect.objectContaining({ id: 'sn-pro', efforts: ['none', 'minimal', 'medium', 'max'] }), expect.objectContaining({ id: 'sn-flash', costRate: 'x0 限免' }), expect.objectContaining({ id: 'sn-plain', efforts: [] })]
   })
   expect(driver.setOption('effort', 'medium')).toMatchObject([{ method: 'session/set_config_option', params: { sessionId: 's1', configId: 'effort', value: 'medium' } }])
 })

@@ -103,7 +103,7 @@ export type ConfigTransferDeps = {
   profiles: Pick<AgentProfileService, 'list' | 'save' | 'saved' | 'groups' | 'saveGroup'>
   squads: Pick<SquadService, 'list' | 'create' | 'update'>
   presets: Pick<DiscussionPresetService, 'list' | 'save'>
-  chatCommands: Pick<ChatCommandStore, 'list' | 'save'>
+  chatCommands: Pick<ChatCommandStore, 'list' | 'save' | 'batch'>
   providers: Pick<ModelProviderStore, 'list' | 'save'>
   mcp: Pick<McpServerStore, 'list' | 'importServer' | 'planImport'>
   registry: ConfigImportStore
@@ -523,36 +523,38 @@ export class ConfigTransferService {
       }
     }
 
-    for (const command of bundle.chatCommands) {
-      const plan = commands.get(command.sourceId)
-      if (!plan) continue
-      const choice = choices.get(entryKey('chatCommands', command.sourceId))
-      if (plan.action === 'conflict' && choice !== 'overwrite') {
-        result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'conflict-kept' })
-        continue
-      }
-      if (!plan.usable) {
-        result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'path-missing' })
-        note('path-missing', '聊天命令的项目目录没有映射，已跳过这条命令。')
-        continue
-      }
-      if (plan.keptPath) note('path-missing', '聊天命令的项目目录没有映射，已沿用本机已有的项目目录。')
-      try {
-        const fields: CommandFieldValues & { id: string } = {
-          name: command.fields.name,
-          description: command.fields.description,
-          prompt: command.fields.prompt,
-          projectPath: plan.path,
-          id: plan.target?.id ?? command.sourceId
+    this.deps.chatCommands.batch(() => {
+      for (const command of bundle.chatCommands) {
+        const plan = commands.get(command.sourceId)
+        if (!plan) continue
+        const choice = choices.get(entryKey('chatCommands', command.sourceId))
+        if (plan.action === 'conflict' && choice !== 'overwrite') {
+          result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'conflict-kept' })
+          continue
         }
-        // The command's own rules still apply to what is written here.
-        const saved: SavedChatCommand = this.deps.chatCommands.save(fields, { createWithId: plan.target === null })
-        if (plan.action === 'conflict') this.deps.registry.set('chatCommands', command.sourceId, saved.id, saved.name)
-        result.imported.push({ category: 'chatCommands', sourceId: command.sourceId, targetId: saved.id, action: plan.target ? 'updated' : 'created' })
-      } catch (error) {
-        result.failed.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, error: failure(error) })
+        if (!plan.usable) {
+          result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'path-missing' })
+          note('path-missing', '聊天命令的项目目录没有映射，已跳过这条命令。')
+          continue
+        }
+        if (plan.keptPath) note('path-missing', '聊天命令的项目目录没有映射，已沿用本机已有的项目目录。')
+        try {
+          const fields: CommandFieldValues & { id: string } = {
+            name: command.fields.name,
+            description: command.fields.description,
+            prompt: command.fields.prompt,
+            projectPath: plan.path,
+            id: plan.target?.id ?? command.sourceId
+          }
+          // The command's own rules still apply to what is written here.
+          const saved: SavedChatCommand = this.deps.chatCommands.save(fields, { createWithId: plan.target === null })
+          if (plan.action === 'conflict') this.deps.registry.set('chatCommands', command.sourceId, saved.id, saved.name)
+          result.imported.push({ category: 'chatCommands', sourceId: command.sourceId, targetId: saved.id, action: plan.target ? 'updated' : 'created' })
+        } catch (error) {
+          result.failed.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, error: failure(error) })
+        }
       }
-    }
+    })
 
     await this.deps.registry.flush()
     return result

@@ -53,13 +53,6 @@ export function requirePickedMode(picked: DelegationMode | undefined, caller: Pi
   const own = callerMode(caller.chatOptions?.permissionMode, allowsBypass)
   throw new Rejection('mode-wider-than-caller', `permissionMode ${picked} 比当前会话的权限模式 ${own} 宽，不能指定；只能指定不比它宽的模式，不传就跟当前会话的模式`)
 }
-// What a squad's leader or its read-only work runs in: the run's mode, so neither asks more than a
-// developing member would, or the next one down its agent has. Their instructions hold them to
-// coordinating and reading.
-export function readerMode(agent: AgentKind, mode: string, allowBypass: boolean): ChatPermissionMode {
-  const { startModes, capabilities } = agentDescriptor(agent)
-  return ChatPermissionMode.parse(handedOutMode({ caller: mode, allowsBypass: allowBypass, offered: [...startModes, ...(capabilities.bypass ? [agentBypassMode(agent)] : [])] }))
-}
 const busy = (conversation: Conversation) => conversation.starting || conversation.chat?.turn === 'running' || conversation.chat?.turn === 'awaiting'
 const failure = (error: unknown) => error instanceof Error ? error.message : String(error)
 // A call with a member at work, or about to be.
@@ -460,8 +453,8 @@ export class AgentProfileService {
       const named = typeof target === 'string' ? this.store.find(target) : null
       if (!profile && named && !takesWork(named)) throw new Rejection('profile-coordinator', `「${named.name}」只协调，不接委派；代码活用 antumi_task_dispatch 派给别的智能体`)
       if (!profile) throw new Rejection('agent-call-forbidden', `此会话不能调用这个智能体。${this.callable(id)}`)
-      if (serviceTier && (!agentDescriptor(profile.agent).capabilities.serviceTiers || profile.modelProvider)) {
-        throw new Rejection('invalid-params', '只有使用 Codex 自带账号的委派可以指定速度档')
+      if (serviceTier && !agentDescriptor(profile.agent).capabilities.serviceTiers) {
+        throw new Rejection('invalid-params', '该智能体不支持指定速度档')
       }
       const quota = this.quota(profile.agent, profile.model, profile.modelProvider)
       if (quota.state === 'exhausted') {
@@ -485,7 +478,7 @@ export class AgentProfileService {
       const permissionMode = fencedCaller ? agentDescriptor(profile.agent).readOnlyMode
         : handedOutMode({ user: agentMode(profile), picked, caller: parent.chatOptions?.permissionMode, allowsBypass: this.chats.allowsBypass(id), offered: await this.offeredModes(profile) })
       const modeSource = handedOutModeSource({ user: agentMode(profile), picked, fenced: fencedCaller })
-      await this.chats.validateStartOptions(profile.agent, { permissionMode, model: profile.model, effort: profile.effort }, profile.modelProvider ?? undefined)
+      await this.chats.validateStartOptions(profile.agent, { permissionMode, model: profile.model, effort: profile.effort, serviceTier }, profile.modelProvider ?? undefined)
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()
       const call = AgentCall.parse({ id: randomUUID(), parentId: id, conversationId: randomUUID(), profile, instruction, workspace, worktree: null,

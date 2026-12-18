@@ -3,7 +3,8 @@ import { constants } from 'node:fs'
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { buffer } from 'node:stream/consumers'
-import { writeGit } from './git-repository'
+import { GIT_MISSING_DETAIL, writeGit } from './git-repository'
+import { gitMissing } from './git-workspaces'
 import { Rejection } from './rejection'
 import { MAX_BUNDLE_BYTES, safeSkillSegments } from './skill-bundle'
 
@@ -85,7 +86,7 @@ export async function snapshotSkillFolder(dir: string, folder: string): Promise<
   const snapshot = await readSnapshot(folder).catch(readFailure)
   await new Promise<void>((resolve, reject) => {
     const child = execFile('git', ['-C', dir, '--git-dir=.git', 'fast-import', '--quiet', '--force', '--done'], { windowsHide: true, timeout: 120_000 }, (error) => {
-      if (error) reject(new Rejection('git-operation-failed', '无法保存技能快照'))
+      if (error) reject(new Rejection('git-operation-failed', gitMissing(error) ? GIT_MISSING_DETAIL : '无法保存技能快照'))
       else resolve()
     })
     child.stdin?.on('error', reject).end(snapshot)

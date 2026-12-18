@@ -1,14 +1,16 @@
 import { editAgentProfile, openAgentProfile } from './AgentProfiles'
 import { t } from '../i18n'
-import { agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, isLocked, shortTaskId, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation, type RpcResult, type Terminal } from '@antumi/protocol'
+import { agentDescriptor, canReuseConversation, ChatPermissionMode, conversationCrashed, isHelper, isLocked, shortTaskId, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type Conversation, type RpcResult, type Terminal } from '@antumi/protocol'
 import { loadAgentProfiles, openBeside, openConversationDraft, perform, readsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, selectTask, showError, showView, stopTerminals, useConversationArchiveSupported, useConversationPinSupported, useCore } from '../core-store'
 import { performStart } from '../start-report'
 import { proposeHandoff } from '../chat-handoff'
 import { agentLabel, reasonText } from '../labels'
 import { offerDraft } from '../chat-drafts'
+import { withoutAddedContext } from '../added-context'
 import { saidText } from '../chat-state'
 import { confirmQuota } from './AgentQuota'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
+import { PluginCommandMenuItems } from './PluginCommandMenuItems'
 import { ArchiveIcon, ArrowUpIcon, ContinueIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, SquadIcon, StopIcon, TrashIcon } from './icons'
 import { conversationFailureKeys, dismissPetFailures } from '../pet-dismissed-failures'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
@@ -152,7 +154,8 @@ export async function sendToNewConversation(conversation: Conversation, text: st
 export async function forkConversation(id: string, item: ChatItem): Promise<void> {
   const forked = await perform((rpc) => rpc.call('conversations.fork', { id, stageId: item.stageId, itemId: item.id }))
   if (!forked) return
-  if (item.kind === 'user') offerDraft(forked.id, { text: item.text, images: item.images, references: item.references })
+  // What plugins added goes, as in an edit in place: sent from the new input, it is asked afresh.
+  if (item.kind === 'user') offerDraft(forked.id, { ...withoutAddedContext(item.text, item.references), images: item.images })
   selectConversation(forked.id)
 }
 
@@ -291,6 +294,17 @@ export async function deleteConversations(ids: readonly string[]): Promise<numbe
   return deleted
 }
 
+// Several at once, asked once; stops at the first one core refuses, and says why.
+export async function archiveConversations(ids: readonly string[]): Promise<number> {
+  if (ids.length === 0 || !await askConfirm({ message: t('ConversationActions.archiveConversations', { count: ids.length }), confirm: t('ConversationActions.archive') })) return 0
+  let archived = 0
+  for (const id of ids) {
+    if ((await perform((rpc) => rpc.call('conversations.setArchived', { id, archived: true }))) === null) break
+    archived++
+  }
+  return archived
+}
+
 export async function deleteConversation(conversation: Conversation): Promise<boolean> {
   const { note, delegates } = await deleteImpact([conversation.id])
   const worktrees = await worktreesToOffer([conversation.id], delegates)
@@ -325,7 +339,10 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
   }
   // Offered only while another agent is installed to take the work.
   const other = otherInstalledAgent(conversation.agent, useInstalledAgents())
-  const pinnable = useConversationPinSupported() && !conversation.taskId
+  // A chat-platform conversation is changed from its agent, and a helper's title is fixed: core refuses both.
+  const locked = isLocked(conversation)
+  const helper = isHelper(conversation)
+  const pinnable = useConversationPinSupported() && !conversation.taskId && !locked
   const pinned = conversation.pinnedAt != null
   // A delegated agent's conversation goes with its caller's: it is neither put away nor handed off alone.
   const member = Boolean(conversation.parentConversationId)
@@ -337,14 +354,17 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
   const pinnedAgents = usePreferences((state) => state.pinnedAgentIds)
   const profileArchived = useCore((state) => savedProfile ? state.agentProfiles[savedProfile]?.archivedAt !== null : true)
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation)
-  const handoff = other && !archived && !member
-  const restartable = !archived && !member && !conversation.taskId && !conversation.discussionId && !conversation.squadRunId && !isLocked(conversation) && !conversation.starting && !conversation.preparing && conversationCrashed(conversation)
+  // A saved agent and a helper keep their agent; core refuses to hand them off, so the menu does not offer it.
+  const handoff = other && !archived && !member && !conversation.profile && !helper
+  // Delegated members and group members are removed with what owns them.
+  const deletable = !member && !conversation.squadRunId
+  const restartable = !archived && !member && !conversation.taskId && !conversation.discussionId && !conversation.squadRunId && !locked && !conversation.starting && !conversation.preparing && conversationCrashed(conversation)
   return (
     <ContextMenu at={at} label={t('ConversationActions.actionsForConversation', { value1: conversation.title })} onClose={onClose}>
       {split && <MenuItem label={split === 'right' ? t('ConversationActions.openInRightSplitPane') : t('ConversationActions.openInOtherPane')} icon={<SplitIcon />} hint={t('ConversationActions.click', { PRIMARY_KEY_LABEL: PRIMARY_KEY_LABEL })} onSelect={pick(() => openBeside(conversation.id))} />}
       {onOpenSource && <MenuItem label={t('ConversationList.openSource')} icon={<ArrowUpIcon />} onSelect={pick(onOpenSource)} />}
       {pinnable && !archived && <MenuItem label={pinned ? t('ConversationActions.unpin') : t('ConversationActions.pin')} icon={<PinIcon />} onSelect={pick(() => void pinConversation(conversation.id, !pinned))} />}
-      <MenuItem label={t('ConversationActions.rename')} icon={<PencilIcon />} onSelect={pick(onRename)} />
+      {!locked && !helper && <MenuItem label={t('ConversationActions.rename')} icon={<PencilIcon />} onSelect={pick(onRename)} />}
       <MenuItem label={t('ConversationActions.copyConversationId')} icon={<CopyIcon />} hint={`${shortTaskId(conversation.id)}…`} onSelect={pick(() => copyConversationId(conversation.id))} />
       {/* A chat with an agent the user saved leads to that agent; saving it again would only copy it
           without its skills or servers. A direct call's stand-in profile is saved nowhere: it may be. */}
@@ -364,7 +384,8 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
         )}
         {conversation.sessionId && <MenuItem label={t('ConversationActions.stopConversation')} icon={<StopIcon />} onSelect={pick(() => void stopConversation(conversation.id))} />}
       </>}
-      <div className="menu-separator" role="separator" />
+      <PluginCommandMenuItems place="conversation" target={{ kind: 'conversation', id: conversation.id }} onClose={onClose} />
+      {(archivable || deletable) && <div className="menu-separator" role="separator" />}
       {archivable && (
         <MenuItem
           label={archived ? t('ArchivedBar.unarchive') : t('ConversationActions.archive')}
@@ -374,7 +395,7 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
           onSelect={pick(() => void archiveConversation(conversation.id, !archived))}
         />
       )}
-      <MenuItem label={t('ConversationActions.deleteConversation')} icon={<TrashIcon />} danger onSelect={pick(() => void deleteConversation(conversation))} />
+      {deletable && <MenuItem label={t('ConversationActions.deleteConversation')} icon={<TrashIcon />} danger onSelect={pick(() => void deleteConversation(conversation))} />}
     </ContextMenu>
   )
 }

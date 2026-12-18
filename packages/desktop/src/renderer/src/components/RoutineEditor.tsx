@@ -1,10 +1,10 @@
 import { agentDefaultModelChoice, useProviderCatalog } from '../agent-models'
-import { ProviderPicker } from './ProviderPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
 import { getLocale, localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { agentDescriptor, agentMode, checkRoutineProfile, HOURLY_EVERY, MAX_CRON_LENGTH, nextOccurrence, routineProfileRun, routineReads, RoutineAgent, type CronPreview, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineSchedule } from '@antumi/protocol'
+import { agentDescriptor, agentMode, AgentKind, checkRoutineProfile, HOURLY_EVERY, MAX_CRON_LENGTH, nextOccurrence, routineProfileRun, routineReads, RoutineAgent, type CronPreview, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineHandoff, type RoutineSchedule } from '@antumi/protocol'
 import type { RoutineTemplate } from '../routine-templates'
 import { dismissError, useChatOptionsSupported, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
@@ -15,8 +15,9 @@ import { scheduleTime, UNATTENDED_LABEL } from '../schedules'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentQuotaHint } from './AgentQuota'
 import { ChatAddMenu, ChatImageStrip, useComposerImages } from './ChatImages'
-import { effortLabel, modeLabel } from './ChatOptionsBar'
-import { ChatModelPicker, ChatPicker } from './ChatPicker'
+import { modeLabel } from './ChatOptionsBar'
+import { ChatPicker } from './ChatPicker'
+import { HandoffTargetPicker, handoffIsTeam, handoffValueOf, HANDOFF_START_OPTIONS, PROFILE, SQUAD } from './HandoffTargetPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { SettingsLink } from './SchedulePicker'
 import { Segmented } from './SettingsControls'
@@ -24,8 +25,6 @@ import { useOccludesBrowser } from '../browser-occlusion'
 import { useAgentHomeSupported } from '../agent-home'
 
 type Kind = RoutineSchedule['kind']
-// A saved agent among the picker's values, which are otherwise the bare agents' own names.
-const PROFILE = 'profile:'
 const KIND_OPTIONS: readonly { value: Kind; label: string }[] = localized(() => ([
   { value: 'daily', label: t('RoutineEditor.daily') },
   { value: 'weekdays', label: t('RoutineEditor.weekdays') },
@@ -113,6 +112,13 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   const [minute, setMinute] = useState(given?.kind === 'hourly' ? given.minute ?? 0 : 0)
   const [expression, setExpression] = useState(given?.kind === 'cron' ? given.expression : '')
   const [preview, setPreview] = useState<{ expression: string; rpc: typeof rpc; result: CronPreview | null } | null>(null)
+  // What becomes of a run that ends well (feature routine-handoff): its result goes on as a task
+  // to a named agent, saved agent or team, started at once or kept for the user.
+  const handoffSupported = rpc?.features.includes('routine-handoff') ?? false
+  const [handoffOn, setHandoffOn] = useState(baseline?.handoff != null)
+  const [handoffTarget, setHandoffTarget] = useState<string | null>(handoffValueOf(baseline?.handoff))
+  const [handoffAutoStart, setHandoffAutoStart] = useState(baseline?.handoff?.kind !== 'squad' && baseline?.handoff?.autoStart !== false)
+  const [handoffInstruction, setHandoffInstruction] = useState(baseline?.handoff?.instruction ?? '')
   const [busy, setBusy] = useState(false)
   const attached = useComposerImages()
   const submitting = useRef(false)
@@ -174,14 +180,25 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   // offers nothing then, and dropping it would silently change the rule. Once the catalog answers,
   // an effort the model no longer takes is left out.
   const chosenEffort = effort !== null && (!catalog || efforts.includes(effort)) ? effort : null
-  const displayEffort = chosenEffort ?? (!model && agentDefault?.effort && (!catalog || efforts.includes(agentDefault.effort)) ? agentDefault.effort : null)
   const hasPrompt = text.trim() !== '' || attached.images.length > 0
   const validSchedule = kind === 'cron' ? cronSupported && Boolean(cronPreview?.times.length) : kind === 'manual' || next !== null
   // The agent a routine named may have gone since, or become one no routine can run.
   const runnerGone = profileId !== null && profile === null
   // How its run goes with nobody watching: allowed everything, held to reading, or waiting for the user.
   const run = profile ? routineProfileRun(profile, { readOnly: reads }) : null
-  const canSubmit = connected && !busy && attached.uploading === 0 && hasPrompt && validSchedule && !runnerGone
+  const handoffTeam = handoffIsTeam(handoffTarget)
+
+  function handoffFields(): RoutineHandoff | null {
+    if (!handoffOn || handoffTarget === null) return null
+    const note = handoffInstruction.trim()
+    const base = note ? { instruction: note } : {}
+    if (handoffTarget.startsWith(PROFILE)) return { kind: 'profile', profileId: handoffTarget.slice(PROFILE.length), ...base, ...(handoffAutoStart ? {} : { autoStart: false }) }
+    // A team's task cannot run unattended, so it never carries autoStart (core keeps it pending).
+    if (handoffTeam) return { kind: 'squad', squadId: handoffTarget.slice(SQUAD.length), ...base }
+    const agent = AgentKind.safeParse(handoffTarget)
+    return agent.success ? { kind: 'agent', agent: agent.data, ...base, ...(handoffAutoStart ? {} : { autoStart: false }) } : null
+  }
+  const canSubmit = connected && !busy && attached.uploading === 0 && hasPrompt && validSchedule && !runnerGone && (!handoffOn || handoffTarget !== null)
 
   async function submit() {
     if (!canSubmit || submitting.current) return
@@ -192,6 +209,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
       title: title.trim() || text.trim().split('\n')[0]?.slice(0, 40) || t('OverviewView.routines'),
       schedule,
       ...(conversationModeSupported ? { conversationMode } : {}),
+      ...(handoffSupported ? { handoff: handoffFields() } : {}),
       target: profile ? {
         kind: 'profile',
         profileId: profile.id,
@@ -270,6 +288,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
                 label="agent"
                 value={profileId ? `${PROFILE}${profileId}` : agent}
                 placeholder={t('RoutineEditor.pickRunner')}
+                search={{ label: t('RoutineEditor.searchAgents'), empty: t('RoutineEditor.noMatchingAgents') }}
                 options={[
                   ...runnable.map((each) => ({ value: `${PROFILE}${each.id}`, label: each.name, description: t('RoutineEditor.savedAgentOn', { agent: agentLabel(each.agent) }), icon: <AgentAvatar id={each.id} /> })),
                   ...installed.map((kind) => ({ value: kind, label: agentLabel(kind) })),
@@ -285,22 +304,16 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
               {profile?.capability === 'develop' && (
                 <label className="routine-editor-reads"><input type="checkbox" checked={readOnly} disabled={busy} onChange={(event) => setReadOnly(event.target.checked)} />{t('RoutineEditor.readOnlyRun')}</label>
               )}
-              {!profileId && providersSupported && agent !== 'auto' && <ProviderPicker agent={agent} value={modelProvider} disabled={busy} onChange={(value) => { setModelProvider(value); setModel(null); setEffort(null) }} />}
-              {!profileId && agent !== 'auto' && optionsSupported && catalog && (
-                <ChatModelPicker
-                  models={[
-                    ...(modelId && !catalog.models.some((each) => each.id === modelId) ? [{ value: modelId, label: modelId, description: t('AgentModelPicker.unlisted'), efforts: displayEffort ? [{ value: displayEffort, label: effortLabel(displayEffort) }] : [] }] : []),
-                    ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))
-                  ]}
-                  model={modelId}
-                  effort={displayEffort}
+              {!profileId && agent !== 'auto' && (optionsSupported || (providersSupported && agentDescriptor(agent).capabilities.modelProviders.length > 0)) && (
+                <AgentRoutePicker
+                  agent={agent}
+                  catalog={optionsSupported ? catalog : null}
+                  choice={{ model: model ?? undefined, effort: chosenEffort ?? undefined }}
+                  defaultSelection={agentDefault}
+                  modelProvider={modelProvider}
+                  onProvider={providersSupported ? (value) => { setModelProvider(value); setModel(null); setEffort(null) } : undefined}
                   disabled={busy}
-                  onModel={(value) => {
-                    setModel(value)
-                    const picked = catalog.models.find((each) => each.id === value)
-                    if (effort && !picked?.efforts.includes(effort)) setEffort(null)
-                  }}
-                  onEffort={setEffort}
+                  onChange={(choice) => { setModel(choice.model ?? null); setEffort(choice.effort ?? null) }}
                 />
               )}
               {profile ? !profile.modelProvider && <AgentQuotaHint agent={profile.agent} className="routine-editor-quota" />
@@ -397,6 +410,49 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
             </span>
           </div>
         </div>
+
+        {/* What becomes of a run that ends well (feature routine-handoff). */}
+        {handoffSupported && (
+          <div className="modal-field">
+            <span className="modal-label" id={`${ids}-handoff`}>{t('RoutineEditor.handoff')}</span>
+            <label className="routine-editor-reads"><input type="checkbox" checked={handoffOn} disabled={busy} onChange={(event) => setHandoffOn(event.target.checked)} />{t('RoutineEditor.handoffEnable')}</label>
+            {handoffOn && (
+              <div className="routine-editor-handoff">
+                <div className="routine-editor-handoff-row">
+                  <HandoffTargetPicker
+                    value={handoffTarget}
+                    disabled={busy}
+                    onChange={(value) => { setHandoffTarget(value); if (handoffIsTeam(value)) setHandoffAutoStart(false) }}
+                  />
+                  {!handoffTeam && (
+                    <span className="routine-editor-handoff-start">
+                      <span className="modal-label" id={`${ids}-handoff-start`}>{t('RoutineEditor.handoffStart')}</span>
+                      <Segmented
+                        labelId={`${ids}-handoff-start`}
+                        value={handoffAutoStart ? 'start' : 'keep'}
+                        options={HANDOFF_START_OPTIONS}
+                        onChange={(value) => setHandoffAutoStart(value === 'start')}
+                      />
+                    </span>
+                  )}
+                </div>
+                {handoffTeam && <span className="muted routine-editor-note">{t('RoutineEditor.handoffSquadNote')}</span>}
+                <label className="routine-editor-handoff-note">
+                  <span className="modal-label">{t('RoutineEditor.handoffInstruction')}</span>
+                  <textarea
+                    className="input"
+                    value={handoffInstruction}
+                    onChange={(event) => setHandoffInstruction(event.target.value)}
+                    placeholder={t('RoutineEditor.handoffInstructionHint')}
+                    rows={2}
+                    maxLength={10000}
+                  />
+                </label>
+                <span className="muted routine-editor-note">{t('RoutineEditor.handoffHint')}</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {profile && routineReads(profile, { readOnly: reads }) && <p className="muted routine-editor-mode">{t('RoutineEditor.runsReading')}</p>}
         {run?.kind === 'waits' && profile ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsWaiting', { name: profile.name, mode: modeLabel(profile.agent, run.mode) })}</p>

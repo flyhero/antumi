@@ -26,11 +26,13 @@ import { MentionField, useMentionedText } from './ChatMentionField'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
-import { defaultStartMode, effortLabel, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
+import { defaultStartMode, effortLabel, effortOption, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
-import { AgentIcon, BrainIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon, SourceIcon, SpeedIcon } from './icons'
+import { AgentIcon, BrainIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon, SpeedIcon } from './icons'
+import { SourceMark } from './SourceMark'
 import { ProjectPicker } from './ProjectPicker'
-import { DraftBranchPicker, useNonGitProjects, useProjectBranches } from './DraftBranchPicker'
+import { DraftBranchPicker, useProjectBranches } from './DraftBranchPicker'
+import { useGitShortfall, worktreeBlockerText } from '../git-requirement'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { inboxKey, investigationMode, rememberInvestigationProjects } from '../source-inboxes'
 import { draftChoiceFor, providerChoiceKey, rememberedPick, type DraftChoice } from '../draft-choices'
@@ -230,10 +232,11 @@ export function ConversationDraft() {
   // The primary project's branch: where its worktree starts, or what it is switched to; null keeps
   // the one checked out. Picked again for each primary.
   const startBranchSupported = useStartBranchSupported()
-  // A worktree needs every project to be a git repo; core without projects.branches cannot say.
-  const nonGit = useNonGitProjects(startBranchSupported ? projectPaths : [])
+  // A worktree needs git and every project to be a git repo: the box stays, disabled, saying so.
+  const gitShortfall = useGitShortfall(projectPaths).shortfall
   const worktreesSupported = useConversationWorktreesSupported()
-  const worktreeOffered = worktreesSupported && projectPaths.length > 0 && nonGit.size === 0
+  const worktreeShown = worktreesSupported && projectPaths.length > 0
+  const worktreeOffered = worktreeShown && gitShortfall === null
   const inWorktree = worktree && worktreeOffered
   const primary = startBranchSupported ? (projectPaths[0] ?? null) : null
   const branches = useProjectBranches(primary)
@@ -278,9 +281,29 @@ export function ConversationDraft() {
 
   const catalogFailed = catalogResult === 'failed' || (key !== null && catalogResult === null)
   const catalog = catalogResult === 'retrying' ? undefined : typeof catalogResult === 'string' ? null : catalogResult
+  const [refreshingCatalogKey, setRefreshingCatalogKey] = useState<string | null>(null)
+  const [refreshFailedKey, setRefreshFailedKey] = useState<string | null>(null)
+  const canRefreshCatalog = Boolean(agent && key && !providerId && rpc?.features.includes('chat-catalog-refresh'))
   const retryCatalog = () => {
     if (!key) return
     setCatalogs((known) => ({ ...known, [key]: 'retrying' }))
+  }
+  const refreshCatalog = () => {
+    if (!agent || !key || !rpc || !canRefreshCatalog || refreshingCatalogKey === key) return
+    const targetKey = key
+    setRefreshFailedKey((prev) => (prev === targetKey ? null : prev))
+    setRefreshingCatalogKey(targetKey)
+    const request = rpc.call('conversations.chatCatalog', { agent, refresh: true, ...(catalogAccount ? { account: catalogAccount } : {}) })
+    void startupDeadline(request, 'chat catalog timed out', 30_000)
+      .then((next) => {
+        setCatalogs((known) => (next === null && known[targetKey] && typeof known[targetKey] !== 'string' ? known : { ...known, [targetKey]: next }))
+        if (next === null) setRefreshFailedKey(targetKey)
+      }, () => {
+        setRefreshFailedKey(targetKey)
+      })
+      .finally(() => {
+        setRefreshingCatalogKey((prev) => (prev === targetKey ? null : prev))
+      })
   }
   // A page starts where the agent (and its picked provider, if any) was last started from it.
   const draftChoices = usePreferences((s) => s.draftChoices)
@@ -353,7 +376,6 @@ export function ConversationDraft() {
           }
         : null
     : null
-  // Codex's speed tier, on its own account; unpicked follows Codex's default.
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const tierOptions = agent && !profile ? serviceTierOptions(tiersSupported, agent, Boolean(providerId), model) : null
   const serviceTier = tierOptions && pick.serviceTier && offersServiceTier(model, pick.serviceTier) ? pick.serviceTier : null
@@ -365,7 +387,7 @@ export function ConversationDraft() {
     ...(providerId ? { modelProvider: providerId } : {}),
     ...(pickedAccount ? { account: pickedAccount } : {})
   } : null, commandQuery(text, mentionMenu.caret, value.mentions) !== null)
-  const commandEntries = useMemo(() => [...antumiEntries(chatCommands, projectPaths), ...agentEntries(discoveredCommands.commands ?? [])], [chatCommands, projectPaths, discoveredCommands.commands, getLocale()])
+  const commandEntries = useMemo(() => [...antumiEntries(chatCommands.filter((command) => !command.run), projectPaths), ...agentEntries(discoveredCommands.commands ?? [])], [chatCommands, projectPaths, discoveredCommands.commands, getLocale()])
   const commandMenu = useChatCommandMenu({ text, caret: mentionMenu.caret, mentions: value.mentions, entries: commandEntries, agentLabel: agent ? agentLabel(agent) : '', input: mentionMenu.inputProps.input, completeOnly: true, loading: discoveredCommands.loading, sendCommand: () => {} })
   // An issue's note goes with the conversation's start, so a long paste in it stays text.
   const files = useComposerFiles({
@@ -518,7 +540,7 @@ export function ConversationDraft() {
                     <span>{t('ConversationDraft.investigationContext')}</span>
                     <span className="chat-draft-source-divider" aria-hidden="true">·</span>
                     <a href={issue.url} target="_blank" rel="noreferrer" data-tooltip={t('ConversationDraft.openIn', { value1: issue.source })}>
-                      <SourceIcon provider={issue.provider} /><span>{issue.source}</span><span className="chat-draft-source-key">{issue.key}</span><ExternalIcon />
+                      <SourceMark provider={issue.provider} /><span>{issue.source}</span><span className="chat-draft-source-key">{issue.key}</span><ExternalIcon />
                     </a>
                   </div>
                   <h1 className="chat-draft-source-title" title={issue.title}>{issue.title}</h1>
@@ -580,15 +602,16 @@ export function ConversationDraft() {
                   onPick={setBranch}
                 />
               )}
-              {worktreeOffered && (
+              {worktreeShown && (
                 <label
                   className="chat-draft-worktree"
                   data-tooltip-side="top"
                   data-tooltip={startBranchSupported
                     ? t('ConversationDraft.createABranchAndWorktreeForEachProject')
                     : t('ConversationDraft.createABranchAndWorktreeFromEachProject')}
-                >{tr('ConversationDraft.newWorktree', { value1: <input type="checkbox" checked={worktree} disabled={busy} onChange={(event) => setWorktree(event.target.checked)} /> })}</label>
+                >{tr('ConversationDraft.newWorktree', { value1: <input type="checkbox" checked={inWorktree} disabled={busy || !worktreeOffered} onChange={(event) => setWorktree(event.target.checked)} /> })}</label>
               )}
+              {worktreeShown && gitShortfall && <span className="chat-draft-worktree-note">{worktreeBlockerText(gitShortfall)}</span>}
               {!issue && (
                 <DraftRulesControl
                   agent={agent}
@@ -681,11 +704,14 @@ export function ConversationDraft() {
                         lead={<BrainIcon />}
                         models={[
                           ...(unlistedModel ? [{ value: unlistedModel, label: unlistedModel, description: t('AgentModelPicker.unlisted'), efforts: effort ? [{ value: effort, label: effortLabel(effort) }] : [] }] : []),
-                          ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))
+                          ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map(effortOption) }))
                         ]}
                         model={modelId}
                         effort={effort}
                         disabled={busy}
+                        onRefresh={canRefreshCatalog && !busy ? refreshCatalog : undefined}
+                        refreshing={refreshingCatalogKey === key}
+                        refreshFailed={refreshFailedKey === key}
                         onModel={(value) => {
                           const next = catalog.models.find((each) => each.id === value)
                           // An effort or a speed tier the new model does not take goes with the old one.
@@ -699,11 +725,12 @@ export function ConversationDraft() {
                         lead={<SpeedIcon />}
                         label={t('AgentProfiles.speed')}
                         placeholder={t('AgentProfiles.defaultSpeed')}
-                        value={serviceTier ?? ''}
-                        options={[{ value: '', label: t('AgentProfiles.defaultSpeed') }, ...tierOptions]}
+                        value={serviceTier ?? (providerId ? 'inherit' : '')}
+                        options={providerId ? tierOptions : [{ value: '', label: t('AgentProfiles.defaultSpeed') }, ...tierOptions]}
+                        tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
                         align="end"
                         disabled={busy}
-                        onChange={(value) => choose({ ...pick, serviceTier: value || undefined })}
+                        onChange={(value) => choose({ ...pick, serviceTier: value === 'inherit' ? undefined : value || undefined })}
                       />
                     )}
                   </>

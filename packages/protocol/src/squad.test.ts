@@ -39,10 +39,13 @@ describe('squad contracts', () => {
     const squad = fields()
     expect(SquadFields.parse(squad).members[0]?.role).toBe('')
     expect(SquadFields.safeParse({ ...squad, leaderId: id(9) }).success).toBe(false)
-    expect(SquadFields.safeParse({ ...squad, leaderId: id(2) }).success).toBe(false)
-    expect(SquadFields.safeParse({ ...squad, members: squad.members.map((member) => ({ ...member, capability: 'readOnly' })) }).success).toBe(false)
     expect(SquadFields.safeParse({ ...squad, members: [squad.members[0], squad.members[0], squad.members[1]] }).success).toBe(false)
     expect(SquadFields.safeParse({ ...squad, members: [squad.members[0], { ...squad.members[1], name: 'lead' }] }).success).toBe(false)
+  })
+  it('lets the user decide whether the leader edits and whether anyone develops', () => {
+    const squad = fields()
+    expect(SquadFields.safeParse({ ...squad, leaderId: id(2) }).success).toBe(true)
+    expect(SquadFields.safeParse({ ...squad, members: squad.members.map((member) => ({ ...member, capability: 'readOnly' })) }).success).toBe(true)
   })
   it.each(['gemini', 'codebuddy', 'kimi'] as const)('requires %s to work as a developer', (agent) => {
     expect(agentSupportsReadOnly(agent)).toBe(false)
@@ -63,16 +66,13 @@ describe('squad contracts', () => {
     expect(agentSupportsSquadPlanning('claude', null)).toBe(true)
   })
 
-  it('loads legacy squads and reports an unsupported lead before the other read-only members', () => {
+  it('loads legacy squads and reports read-only members without read-only support, never the lead', () => {
     const squad = Squad.parse({ ...fields(), id: id(4), archivedAt: null, createdAt: 0, updatedAt: 0, members: [
       { id: id(3), name: 'Review', agent: 'kimi', capability: 'readOnly' },
       { id: id(2), name: 'Build', agent: 'antigravity', capability: 'develop' },
       { id: id(1), name: 'Lead', agent: 'gemini', capability: 'readOnly' }
     ] })
-    expect(squadReadOnlyIssues(squad)).toEqual([
-      { memberId: id(1), memberName: 'Lead', agent: 'gemini', leader: true },
-      { memberId: id(3), memberName: 'Review', agent: 'kimi', leader: false }
-    ])
+    expect(squadReadOnlyIssues(squad)).toEqual([{ memberId: id(3), memberName: 'Review', agent: 'kimi' }])
   })
 
   it('offers the intersection of development modes without promoting permissions', () => {

@@ -38,8 +38,9 @@ const NATIVE_POSES: Array<{ pose: PetPose; walking?: boolean; label: () => strin
   { pose: 'failed', label: () => t('Pet.animFailed') }
 ]
 
-export function sourceBadgeLabel(source: PetMetadata['source'] | 'petdex' | 'official' | 'builtin'): string {
+export function sourceBadgeLabel(source: PetMetadata['source'] | 'petdex' | 'official' | 'builtin' | 'plugin'): string {
   switch (source) {
+    case 'plugin': return t('Pet.sourcePlugin')
     case 'builtin': return t('Pet.sourceBuiltin')
     case 'local': return t('Pet.sourceLocal')
     case 'codex': return t('Pet.sourceCodex')
@@ -139,7 +140,7 @@ export function PetDetailModal({
     ? 'petdex'
     : isBuiltin
       ? 'builtin'
-      : (target.entry.source ?? 'official')
+      : installedEntry?.plugin ? 'plugin' : (target.entry.source ?? 'official')
   const author = target.kind === 'community' ? target.entry.author : (target.entry.author ?? null)
   const license = target.kind === 'community' ? target.entry.license : (target.entry.license ?? null)
   const version = target.kind === 'community'
@@ -339,7 +340,7 @@ export function PetDetailModal({
                 {t('Pet.openInPetdex')}
               </a>
             )}
-            {!isBuiltin && isInstalled && !download && onRemove && (
+            {!isBuiltin && isInstalled && !installedEntry?.plugin && !download && onRemove && (
               <button type="button" className="button ghost" disabled={busy} onClick={() => onRemove(id)}>
                 {t('Pet.remove')}
               </button>

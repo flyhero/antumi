@@ -31,6 +31,7 @@ import { useTodosShown } from '../conversation-todos'
 import { WorkingSummary } from './WorkingSummary'
 import { squadStatusLabel, useTaskActivity } from '../work-activity'
 import { conversationFailureKeys, dismissPetFailures } from '../pet-dismissed-failures'
+import { PluginBadges } from './PluginBadges'
 
 // What the task kept of a plan in its chat: saved for when it can run. An approved one reads as its
 // answer already does, so it needs no word.
@@ -163,6 +164,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
           <TaskAlerts task={task} />
           <span className="muted mono">{shortTaskId(task.id)}</span>
           <SourceLink source={task.source} />
+          <PluginBadges kind="task" id={task.id} />
           {conversation?.planOnly && <span className="task-tag task-tag-refining">{task.squadId ? t('TaskChat.leaderIsPlanning') : t('TaskChat.readOnlyPlanning')}</span>}
         </div>
         {task.squadId && activity && (

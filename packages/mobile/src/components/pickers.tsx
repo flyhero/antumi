@@ -8,7 +8,7 @@ import { Button, Chip, ListGroup, ListRow, Muted, SectionLabel, tap } from './ui
 import { providerChoiceShown, servingProviders } from '../provider-choice'
 import { requestFailure } from '../request-failure'
 import { t } from '../i18n'
-import { agentName, effortName, folderName, globalPermissionModeName, modeDescription, modeName } from '../labels'
+import { agentName, effortDetail, effortName, folderName, globalPermissionModeName, modeDescription, modeName } from '../labels'
 import { resolveStartPermissionMode } from '../start-permission'
 import { keptStartTier, serviceTierChoices } from '../service-tier'
 import { agentCatalog, readyAgents, projectFolders, recentProjects, useSession, rememberProvider } from '../session'
@@ -172,7 +172,7 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   const modes = permissionModesForClient(agent, startModes(agent, model ?? undefined, from.backend, onProvider), features.includes('dsh-native-permission-presets'))
     .filter((mode) => nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess'))
   const efforts = model?.efforts ?? []
-  // Codex's speed tiers on its own account; unpicked, the computer starts at Codex's default.
+  // The agent's speed tiers on its own account; unpicked, the computer starts at the agent's default.
   const serviceTiers = serviceTierChoices(features, agent, Boolean(providerId), model)
   const serviceTier = serviceTiers ? keptStartTier(model, pick.serviceTier) ?? null : null
   const loading = !(key in catalogs)
@@ -281,7 +281,7 @@ export function StartOptionSheet({ agent, options, picking, onClose, modes = opt
         <ChoiceList choices={[{ value: '', label: t('followDefault') }, ...options.serviceTiers ?? []]} current={options.serviceTier ?? ''}
           onPick={(tier) => { options.pickServiceTier(tier || null); onClose() }} />
       ) : (
-        <ChoiceList choices={options.efforts.map((effort) => ({ value: effort, label: effortName(effort) }))} current={options.effort}
+        <ChoiceList choices={options.efforts.map((effort) => ({ value: effort, label: effortName(effort), detail: effortDetail(effort) }))} current={options.effort}
           onPick={(effort) => { options.pickEffort(effort); onClose() }} />
       )}
     </Sheet>

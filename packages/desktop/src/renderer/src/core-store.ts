@@ -13,6 +13,13 @@ import {
   connectRpc,
   CoreEndpoint,
   coreUrl,
+  PLUGIN_BADGES_READ,
+  PLUGIN_CHAT_CARDS_READ,
+  PLUGIN_NOTIFICATIONS_READ,
+  PLUGIN_PAGE_EVENTS_READ,
+  PLUGIN_VIEWS_READ,
+  type PluginBadgesChange,
+  type PluginNotification,
   type AgentCliStatus,
   type AgentKind,
   type AgentProxyStatus,
@@ -71,7 +78,12 @@ import {
   type ConfigTransferPreview
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
+import { forgetBadges, receiveBadges, receiveBadgesChange } from './plugin-badges'
+import { emitPluginPageEvents } from './plugin-page-event-bus'
+import { emitPluginViewChanged } from './plugin-view-events'
+import { withoutGonePluginPanels } from './plugin-view-surfaces'
 import { forgetPluginPageFiles } from './plugin-page-files'
+import { followPluginPalette, syncPluginLooks } from './plugin-looks'
 import { receiveChatDelta, receiveChatItems } from './chat-state'
 import { forgetDiffCommentDrafts } from './diff-comment-drafts'
 import { EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from './discussion-composer-drafts'
@@ -94,13 +106,14 @@ import { agentLabel, reasonText } from './labels'
 import { accountName } from './agent-accounts'
 import { askProjectTrust } from './project-trust'
 import { receiveTodos } from './conversation-todos'
-import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
+import { isPluginPanel, openUtilityPanel, pluginPanelKind, visibleUtilityPanelOrder, type PluginPanelKind, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
 import { closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-bridge'
 import type { PanelKind } from '../../shared/panel-window'
 import { exclusivePanels } from './side-panels'
 import { actionableItems, type ActionableItem } from './attention'
 import { overview, type Overview } from './overview'
 import { attentionSummaryMode, fetchAttentionSummaries, replaySummaryChanges, type AttentionSummaryMode } from './attention-summaries'
+import { lastTurnKey, workFailureRecovered } from './pet-dismissed-failures'
 
 export type OverviewFilter = null | 'mine' | 'todos' | 'running' | 'next' | 'unread'
 export type OverviewPane = 'now' | 'stats'
@@ -132,10 +145,14 @@ export type CoreState = {
   connectionError: string | null
   rpc: RpcConnection | null
   quotaAlert: QuotaAlert | null
+  // The last system notification a plugin asked for, told once by notifications.ts.
+  pluginNotification: PluginNotification | null
   // New API provider quota alerts not yet seen in-app, one per provider and window, newest last
   // (agent quota stays visible in UsageBar). Core tells of each change once, so none may be dropped.
   providerQuotaAlerts: QuotaAlert[]
   workFailure: WorkFailureNotice | null
+  // The failed conversation's last turn when workFailure arrived: a different one completing recovers it.
+  workFailureAfterTurn: string | null
   // The latest automatic run core stopped because its issue changed, or whose question on the
   // issue went unanswered, to tell the user of.
   sourceRunStopped: AutoInvestigationRun | null
@@ -299,6 +316,8 @@ export type CoreState = {
   panelWindows: PanelKind[]
   // Top to bottom among the utility panels that are open; reopening one moves it to the end.
   utilityPanelOrder: UtilityPanelKind[]
+  // The plugin panel shown alone in the dock, if one is.
+  pluginPanelMaximized: PluginPanelKind | null
   activeTerminalId: string | null
   // Commands kept for the terminal panel, oldest first; empty from a core that keeps none.
   terminalCommands: TerminalCommand[]
@@ -328,8 +347,10 @@ export const useCore = create<CoreState>()(() => ({
   connectionError: null,
   rpc: null,
   quotaAlert: null,
+  pluginNotification: null,
   providerQuotaAlerts: [],
   workFailure: null,
+  workFailureAfterTurn: null,
   sourceRunStopped: null,
   tasks: {},
   conversations: {},
@@ -432,6 +453,7 @@ export const useCore = create<CoreState>()(() => ({
   browserMaximized: false,
   panelWindows: [],
   utilityPanelOrder: [],
+  pluginPanelMaximized: null,
   activeTerminalId: null,
   terminalCommands: [],
   bookmarks: [],
@@ -597,7 +619,7 @@ export function showSourceUpdates(target: SourceUpdateTarget): void {
     : { conversationInspectorOpen: true, conversationInspectorTab: 'source' })
 }
 
-type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'browserPanelOpen' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'browserMaximized' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized' | 'gitPanelOpen' | 'gitMaximized'>
+type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'pluginPanelMaximized' | 'browserPanelOpen' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'browserMaximized' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized' | 'gitPanelOpen' | 'gitMaximized'>
 
 // The browser, terminal and ports panels as the dock's order says, which is what decides: those in
 // it are open, and a maximized one stays so only while it is, and only if asked to.
@@ -605,6 +627,7 @@ function utilityPanels(s: CoreState, order: UtilityPanelKind[], keepMaximized: b
   const open = (panel: UtilityPanelKind) => order.includes(panel)
   return {
     utilityPanelOrder: order,
+    pluginPanelMaximized: keepMaximized && s.pluginPanelMaximized !== null && open(s.pluginPanelMaximized) ? s.pluginPanelMaximized : null,
     browserPanelOpen: open('browser'),
     terminalPanelOpen: open('terminal'),
     portsPanelOpen: open('ports'),
@@ -623,7 +646,9 @@ function openPanels(s: CoreState): UtilityPanelsOpen {
 }
 
 export function maximizedUtilityPanel(s: CoreState): UtilityPanelKind | undefined {
-  return s.browserPanelOpen && s.browserMaximized
+  return s.pluginPanelMaximized && s.utilityPanelOrder.includes(s.pluginPanelMaximized)
+    ? s.pluginPanelMaximized
+    : s.browserPanelOpen && s.browserMaximized
     ? 'browser'
     : s.terminalPanelOpen && s.terminalMaximized
       ? 'terminal'
@@ -639,7 +664,7 @@ export function maximizedUtilityPanel(s: CoreState): UtilityPanelKind | undefine
 // One panel brought up: below what is open, the top one going past two, and no other left
 // maximized over it. Nothing changes for one already up.
 export function shownUtilityPanel(s: CoreState, panel: UtilityPanelKind): Partial<UtilityPanelState> {
-  if (openPanels(s)[panel]) return {}
+  if (isPluginPanel(panel) ? s.utilityPanelOrder.includes(panel) : openPanels(s)[panel]) return {}
   return utilityPanels(s, openUtilityPanel(s.utilityPanelOrder, openPanels(s), panel), false)
 }
 
@@ -768,6 +793,16 @@ export async function toggleTerminalPanel(): Promise<void> {
   const open = !terminalPanelOpen
   useCore.setState((s) => (open ? shownUtilityPanel(s, 'terminal') : hiddenUtilityPanel(s, 'terminal')))
   if (open && terminals.length === 0) await openTerminal()
+}
+
+// A plugin's panel (a view with slot 'panel'): open or put away, as a built-in one is.
+export function togglePluginPanel(plugin: string, view: string): void {
+  const kind = pluginPanelKind(plugin, view)
+  useCore.setState((s) => (s.utilityPanelOrder.includes(kind) ? hiddenUtilityPanel(s, kind) : shownUtilityPanel(s, kind)))
+}
+
+export function setPluginPanelMaximized(kind: PluginPanelKind, maximized: boolean): void {
+  useCore.setState((s) => (maximized && s.utilityPanelOrder.includes(kind) ? { pluginPanelMaximized: kind } : s.pluginPanelMaximized === kind ? { pluginPanelMaximized: null } : {}))
 }
 
 export function togglePortsPanel(): void {
@@ -1167,9 +1202,15 @@ export function leavePluginPage(): void {
 // ships it, closes.
 export function receivePlugins(plugins: PluginInfo[]): void {
   forgetPluginPageFiles()
-  useCore.setState({ plugins })
+  // A plugin's panel goes with its view: disabled, removed, or no longer declared.
+  useCore.setState((s) => {
+    const order = withoutGonePluginPanels(s.utilityPanelOrder, plugins)
+    return order.length === s.utilityPanelOrder.length ? { plugins } : { plugins, ...utilityPanels(s, order, true) }
+  })
   const { pluginPage } = useCore.getState()
   if (pluginPage && !findPluginPage(plugins, pluginPage)) leavePluginPage()
+  // The themes and palettes they ship, which this window holds rather than core.
+  void syncPluginLooks(plugins, useCore.getState().rpc)
 }
 
 export function usePluginPagesSupported(): boolean {
@@ -2503,7 +2544,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             reject(new Error('superseded by newer core endpoint'))
           }
         })
-        const attempt = connectRpc(coreUrl(endpoint))
+        const attempt = connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ] : [])
         void attempt.then((late) => { if (aborted || mySeq !== connectionSeq) late.close() }, () => {})
         const rpc = await Promise.race([attempt, connectAborted])
         connectingEndpoint = null
@@ -2523,6 +2564,8 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             resolve()
           }
         })
+        // The popup and the pet have no plugin list, only the palette the main window chose.
+        if (!full) followPluginPalette(rpc)
         let summariesLoaded = false
         let initialized = false
         const taskChanges = new Map<string, Task | null>()
@@ -2596,6 +2639,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           if (!summariesLoaded) conversationChanges.set(conversation.id, conversation)
           useCore.setState((s) => ({
             conversations: { ...s.conversations, [conversation.id]: conversation },
+            ...(workFailureRecovered(s.workFailure, s.workFailureAfterTurn, conversation) ? { workFailure: null, workFailureAfterTurn: null } : {}),
             ...(finishedUnseen(s, s.conversations[conversation.id], conversation) ? { unseen: { ...s.unseen, [conversation.id]: true } } : {})
           }))
           const state = useCore.getState()
@@ -2621,7 +2665,25 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           })
         })
         if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', receiveQuotaAlert)
-        if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
+        if (full && rpc.features.includes('plugin-host')) rpc.on('plugins.notification', (pluginNotification) => useCore.setState({ pluginNotification }))
+        if (full && rpc.features.includes('plugin-views')) rpc.on('plugins.viewChanged', emitPluginViewChanged)
+        if (full && rpc.features.includes('plugin-page-events')) rpc.on('plugins.pageEvents', emitPluginPageEvents)
+        if (full && rpc.features.includes('plugin-badges')) {
+          // What changes while the first listing is on its way is applied after it, not lost under it.
+          let listed = false
+          const early: PluginBadgesChange[] = []
+          rpc.on('plugins.badgesChanged', (change) => { if (listed) receiveBadgesChange(change); else early.push(change) })
+          void rpc.call('plugins.badges', {}).then(({ badges }) => {
+            // Not the store's rpc: that is set only once the lists below arrive, after this reply.
+            if (disconnected) return
+            receiveBadges(badges)
+            for (const change of early) receiveBadgesChange(change)
+          }).catch(() => {}).finally(() => { listed = true })
+        }
+        if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState((s) => ({
+          workFailure,
+          workFailureAfterTurn: lastTurnKey(s.conversations[workFailure.conversationId])
+        })))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
         if (full) rpc.on('browser.changed', ({ status }) => useCore.setState({ browser: status }))
@@ -2874,6 +2936,8 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           }
         })
         initialized = true
+        // A core with no plugins has no themes or palettes of theirs to keep.
+        if (!rpc.features.includes('plugins')) void syncPluginLooks([], null)
         await Promise.race([closed, superseded])
       } catch (error) {
         // A connection that failed while loading stays open otherwise, one more for every retry.
@@ -2893,6 +2957,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
       }
       if (mySeq !== connectionSeq) break
       // A sign-in belongs to the connection that started it; core has dropped it.
+      forgetBadges()
       useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null, environmentLoadFailed: false, chatSettings: null, chatSettingsStatus: 'loading', codingRules: [], conversationRuleSnapshots: {} })
       if (readySeq !== attemptReadySeq) {
         retryMs = RETRY_MS

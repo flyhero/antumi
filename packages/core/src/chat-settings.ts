@@ -40,9 +40,11 @@ const DEFAULTS = {
   worktreeRoot: null,
   resetAnnouncements: true,
   disabledAgents: [],
+  allowAgentFast: false,
   pullRequestAutoAccept: false,
   projectColors: {},
-  codingRulesEnabled: false
+  codingRulesEnabled: false,
+  pluginDeveloperMode: false
 } satisfies Required<ChatSettings>
 // What a new install starts with. Written at once, so it is what that install keeps; one from
 // before keeps what it had, even with no file yet.
@@ -86,9 +88,11 @@ const Saved = z.object({
   worktreeRoot: z.string().refine((root) => path.isAbsolute(root)).nullable().catch(DEFAULTS.worktreeRoot),
   resetAnnouncements: z.boolean().catch(DEFAULTS.resetAnnouncements),
   disabledAgents: ChatSettings.shape.disabledAgents.unwrap().catch(DEFAULTS.disabledAgents),
+  allowAgentFast: z.boolean().catch(DEFAULTS.allowAgentFast),
   pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
   projectColors: ProjectColors.transform(normalizeProjectColors).catch(DEFAULTS.projectColors),
-  codingRulesEnabled: z.boolean().catch(DEFAULTS.codingRulesEnabled)
+  codingRulesEnabled: z.boolean().catch(DEFAULTS.codingRulesEnabled),
+  pluginDeveloperMode: z.boolean().catch(DEFAULTS.pluginDeveloperMode)
 }).catch(DEFAULTS)
 
 // Only the limits the user set apart from the default are kept and sent: a kind listed that an older
@@ -203,9 +207,11 @@ export class ChatSettingsStore {
       worktreeRoot,
       resetAnnouncements: patch.resetAnnouncements ?? this.settings.resetAnnouncements,
       disabledAgents: patch.disabledAgents ?? this.settings.disabledAgents,
+      allowAgentFast: patch.allowAgentFast ?? this.settings.allowAgentFast,
       pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,
       projectColors: patch.projectColors === undefined ? this.settings.projectColors : normalizeProjectColors(patch.projectColors),
-      codingRulesEnabled: patch.codingRulesEnabled ?? this.settings.codingRulesEnabled
+      codingRulesEnabled: patch.codingRulesEnabled ?? this.settings.codingRulesEnabled,
+      pluginDeveloperMode: patch.pluginDeveloperMode ?? this.settings.pluginDeveloperMode
     }
     const diskDefaultModels = Object.keys(this.preservedDefaultModels).length > 0
       ? { ...this.preservedDefaultModels, ...next.agentDefaultModels }

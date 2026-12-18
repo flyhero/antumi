@@ -141,7 +141,8 @@ export async function prepareDshProfile(command: string, bundle = bundledDsh(), 
     // Some pnpm releases keep the tarball they already resolved at this path, so drop the old plugin first.
     if (existsSync(installed)) await run('remove', '@antumi/dsh-runtime').catch(() => {})
     try {
-      await run('add', bundle)
+      // The profile is its own pnpm workspace root; pnpm 8 and 9 refuse a plain `add` there.
+      await run('add', '--ignore-workspace-root-check', bundle)
       const manifest = z.looseObject({ name: z.literal('@antumi/dsh-runtime') }).safeParse(JSON.parse(await readFile(installed, 'utf8')))
       if (!manifest.success) throw new Error('Invalid @antumi/dsh-runtime package manifest')
     } catch (error) {

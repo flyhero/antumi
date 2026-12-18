@@ -491,6 +491,7 @@ export class AgentAccountStore {
     if (!given && !browser && keys?.only) throw new Rejection('account-key-required', `${agentDescriptor(agent).label} 的其他账号要用 API Key 添加`)
     const edition = given ? keyEdition(agent, given.edition) : browser ? keyEdition(agent, browserEdition!) : null
     if (browser && !signsInInBrowser(agent, edition)) throw new Rejection('account-browser-unsupported', `${agentDescriptor(agent).label} 的这个版本不能在浏览器里登录，请用 API Key 添加`)
+    const flags = !given && !browser && accounts.loginFlags ? await agentCliAccess.use(agent, accounts.loginFlags) : []
     return this.serially(async () => {
       const id = this.deps.newId?.() ?? randomBytes(4).toString('hex')
       const home = this.home(agent, id)!
@@ -507,7 +508,7 @@ export class AgentAccountStore {
         this.deps.accountChanged(agent, id, false)
         return { account: this.require(agent, id) }
       }
-      const terminal = await this.signIn(agent, id, true)
+      const terminal = await this.signIn(agent, id, true, flags)
       return { account: this.require(agent, id), terminal }
     })
   }
@@ -707,7 +708,7 @@ export class AgentAccountStore {
     const permission = this.checkinAgents.get(agent)
     const auth = await this.checkinAuth(agent, id)
     if (this.checkinAgents.get(agent) !== permission) return null
-    if (!auth || auth === 'unsupported' || auth.userId !== this.find(agent, id)?.checkinUser) return null
+    if (!auth || typeof auth === 'string' || auth.userId !== this.find(agent, id)?.checkinUser) return null
     return this.ownClaims(agent, id) ? auth : null
   }
 
@@ -721,8 +722,9 @@ export class AgentAccountStore {
   }
 
   // What reads and claims the check-in of an account that claims it with its own sign-in: read from that sign-in each time,
-  // never kept. Null where it is not signed in or claims with a token; 'unsupported' where its site has no check-in.
-  async checkinAuth(agent: AgentKind, id: string): Promise<CreditsAuth | 'unsupported' | null> {
+  // never kept. Null where it is not signed in or claims with a token; 'unsupported' where its site has no check-in,
+  // 'unsupported-sign-in' where its kind of sign-in has none to read.
+  async checkinAuth(agent: AgentKind, id: string): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null> {
     const read = adapterOf(agent).accounts?.checkinAuth
     if (!agentDescriptor(agent).accountCheckin || !read || !this.find(agent, id) || !this.checkinEnabled(agent)) return null
     if (!this.ownCheckinSite(agent, id)) return 'unsupported'
@@ -782,6 +784,7 @@ export class AgentAccountStore {
         // The user's own account has no saved site: its sign-in says whether its site has one.
         const auth = this.ownCheckinSite(agent, id) ? await this.checkinAuth(agent, id) : 'unsupported'
         if (auth === 'unsupported') throw new Rejection('account-checkin-unsupported', '这个账号所在的站点没有每日签到')
+        if (auth === 'unsupported-sign-in') throw new Rejection('account-checkin-unsupported', agentDescriptor(agent).accountCheckin?.signInUnsupported ?? '这个账号的登录方式暂不支持每日签到')
         if (!auth?.userId) throw new Rejection('account-checkin-user-unknown', '读不到这个账号登录的是哪个用户，请先登录再打开')
         // Kept with the user signed in now: the choice is theirs, not the account slot's.
         await this.write(this.upsert({ ...saved, checkin: true, checkinUser: auth.userId }))
@@ -937,6 +940,7 @@ export class AgentAccountStore {
     const auth = await this.checkinAuth(agent, id)
     this.requireCheckinEnabled(agent, permission)
     if (auth === 'unsupported') return checkinState('unsupported', null, timezone, now)
+    if (auth === 'unsupported-sign-in') return { ...checkinState('unsupported', null, timezone, now), unsupported: 'sign-in' }
     if (!auth) return checkinState('missing', null, timezone, now)
     const day = dayIn(checkin.timezone, now)
     const slot = key(agent, id)
@@ -966,6 +970,7 @@ export class AgentAccountStore {
     const permission = this.checkinAgents.get(agent)
     const auth = await this.checkinAuth(agent, id)
     this.requireCheckinEnabled(agent, permission)
+    if (auth === 'unsupported-sign-in') return { outcome: 'failed', credit: null, status: { ...checkinState('unsupported', null, timezone, now), unsupported: 'sign-in' } }
     if (!auth || auth === 'unsupported') return { outcome: 'failed', credit: null, status: checkinState(auth ? 'unsupported' : 'missing', null, timezone, now) }
     const day = dayIn(checkin.timezone, now)
     try {
@@ -997,13 +1002,15 @@ export class AgentAccountStore {
   }
 
   async login(agent: AgentKind, id: string): Promise<Terminal> {
+    const loginFlags = adapterOf(agent).accounts?.loginFlags
+    const flags = loginFlags ? await agentCliAccess.use(agent, loginFlags) : []
     const home = this.home(agent, id)
     if (home) {
       const accounts = support(agent)
       this.require(agent, id)
       await accounts.prepare(home, this.prepared(agent, id))
     }
-    return this.signIn(agent, id)
+    return this.signIn(agent, id, false, flags)
   }
 
   // Drops an account that was added and never signed in, or signed in as an account another already is
@@ -1197,7 +1204,7 @@ export class AgentAccountStore {
   // added: this is the sign-in an account was just added for. If it ends without the account signed in (the
   // user closed the terminal or the browser page, or it failed), the account is dropped again rather than left
   // as a name nobody signed in to. Signing in again to an account that exists keeps it whatever happens.
-  private async signIn(agent: AgentKind, id: string, added = false): Promise<Terminal> {
+  private async signIn(agent: AgentKind, id: string, added: boolean, flags: string[]): Promise<Terminal> {
     const nativeLogin = id === DEFAULT_ACCOUNT ? adapterOf(agent).nativeAccountLogin : undefined
     const accounts = nativeLogin ? null : support(agent)
     const name = accounts ? this.require(agent, id) : null
@@ -1215,6 +1222,7 @@ export class AgentAccountStore {
       const { terminal, loginBackend } = await agentCliAccess.use(agent, async () => {
         const command: AccountAuthCommand = nativeLogin ? await nativeLogin() :
           await accounts?.authCommand?.('login', home) ?? { command: agentDescriptor(agent).cli, args: [...(accounts?.login ?? [])] }
+        if (flags.length) command.args = [...flags, ...command.args]
         const loginBackend = command.backend
         await refreshActiveAgentProxy()
         // The site saved for it, not the one shown: one with none (the user's own) signs in as its CLI would without Antumi.

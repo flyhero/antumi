@@ -1,3 +1,4 @@
+import { PluginOriginPill } from './PluginOriginPill'
 import { TeamCallCard } from './TeamCalls'
 import { useTeamCalls } from '../team-calls'
 import { getLocale, t, tr } from '../i18n'
@@ -51,6 +52,7 @@ import { ChatSubagents } from './ChatSubagents'
 import { ChatTodosLine, TodoHistory } from './ChatTodos'
 import { ChatUsageLimitEntry } from './ChatUsageLimit'
 import { ChatWorking, type WorkingPhase } from './ChatWorking'
+import { RunningOutputTokens } from '../output-speed'
 import { CopyButton } from './CopyButton'
 import { ChatEditsCard, ChatPaths, ChatToolCard, ChatToolRun, editDisclosures } from './ChatToolCard'
 import { ChatMemoryOwner } from '../agent-memories'
@@ -75,6 +77,7 @@ import { StopBackground } from '../background-work'
 import { activityOf } from '../chat-activity'
 import { ChatActivityStep } from './ChatActivityStep'
 import { StartReportButton } from './StartReportButton'
+import { PluginChatCard } from './PluginChatCard'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 const NO_ITEMS: ChatItem[] = []
@@ -101,11 +104,12 @@ function tokensText(item: Extract<ChatItem, { kind: 'turn' }>): string {
 }
 
 // How a turn ended, how long it ran and what it cost: the one place the turn's totals read.
-function turnText(item: Extract<ChatItem, { kind: 'turn' }>): string {
+// `terse` leaves out "completed" where nothing else names the turn: only an ending that went wrong is worded.
+function turnText(item: Extract<ChatItem, { kind: 'turn' }>, terse = false): string {
   const took = (item.durationMs !== null ? ` · ${workedFor(item.durationMs)}` : '') + tokensText(item)
   // What opened a turn of the agent's own; an older core, or an agent that does not say, leaves it unnamed.
   const why = !item.resumed ? '' : item.resumedBy === 'command' ? t('ConversationChat.resumedAfterBackgroundCommand') : item.resumedBy === 'subagent' ? t('ConversationChat.resumedAfterSubAgentReturned') : t('ConversationChat.autoResumed')
-  if (item.state === 'completed') return t('ConversationChat.completed', { why: why, took: took })
+  if (item.state === 'completed') return terse && !why ? took.replace(/^ · /, '') : t('ConversationChat.completed', { why: why, took: took })
   if (item.state === 'interrupted') return t('ConversationChat.interrupted', { why: why, took: took, value3: item.error ? `：${readableNotice(item.error)}` : '' })
   return t('ConversationChat.failed', { why: why, took: took, value3: item.error ? `：${readableNotice(item.error)}` : '' })
 }
@@ -348,6 +352,8 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
   const investigation = useContext(InvestigationPrompt)
   const reference = investigation?.messageKey === itemKey(item) ? <InvestigationReference source={investigation.source} title={investigation.title} /> : null
   const handoff = parseHandoffMessage(item.text)
+  // A helper's handoff is the main conversation's context, given with its first message.
+  const withMainContext = useCore((state) => Boolean(handoff && state.conversations[conversationId]?.helperOf))
   const scheduled = scheduledRunIn(item.text)
   const { quotes, body } = parseQuotes(saidText(item.text))
   // A handoff the user added nothing to: a line saying so, where the agent's head still goes under.
@@ -364,8 +370,10 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
   return (
     <>
       {reference}
-      <div className="chat-user" data-clipped={(long && !open) || undefined} data-steer={item.steer || undefined}>
+      <div className="chat-user" data-message-id={pending ? undefined : item.id} data-clipped={(long && !open) || undefined} data-steer={item.steer || undefined}>
+        {item.plugin && <span className="chat-user-origin"><PluginOriginPill pluginId={item.plugin} /></span>}
         {item.steer && <span className="chat-user-steer" title={t('ConversationChat.messageInsertedDuringTheTurn')}>{t('ConversationChat.additionalInstructions')}</span>}
+        {withMainContext && <span className="chat-user-steer">{t('ConversationChat.withMainContext')}</span>}
         {scheduled && <span className="chat-user-steer" title={scheduled.note}>{scheduled.routine ? tr('ConversationChat.routineRun', { value1: scheduled.routine }) : t('ConversationChat.scheduledRun')}</span>}
         <ChatImageStrip images={item.images} />
         {quotes.length > 0 && <UserQuotes quotes={quotes} />}
@@ -511,6 +519,7 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
   const replyAgent = byStage.get(item.stageId)?.agent ?? current.agent
   const visualization = agentDescriptor(replyAgent).inlineVisualizations === 'codex' ? { conversationId, stageId: item.stageId } : undefined
   const foldedTurns = useContext(FoldedTurns)
+  const endingText = ending ? (compact && ending.state === 'completed' ? helperDuration(ending) : turnText(ending, !compact)) : ''
   // A stored reply can still end in Cursor's or Antigravity's raw execution error. Say what happened instead.
   const failure = item.streaming ? null : (
     cursorProviderError(item.text, getLocale())
@@ -524,14 +533,14 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
   const translated = useTranslated(conversationId, blockKey, text, (completedAt !== undefined || carried) && !item.streaming, box)
   const { shown } = translated
   return (
-    <div ref={box} className="chat-assistant" data-streaming={item.streaming || undefined} data-translated={shown !== text || undefined}>
+    <div ref={box} className="chat-assistant" data-message-id={item.id} data-streaming={item.streaming || undefined} data-translated={shown !== text || undefined}>
       {shown && <ChatMarkdown text={shown} highlight={!item.streaming} runnable={!item.streaming} visualization={visualization} />}
       {failure && <div className="chat-notice" data-level="warning">{failure.detail}</div>}
       {(completedAt !== undefined || (parentId && !item.streaming)) && text && (
         <div className="chat-message-actions">
           <CopyButton text={shown} label={shown !== text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />
           {completedAt !== undefined && <MessageTime at={completedAt} />}
-          {ending && (!compact || ending.state !== 'completed' || !foldedTurns.has(itemKey(ending))) && <><span className="chat-turn chat-turn-inline" data-state={ending.state}>{compact && ending.state === 'completed' ? helperDuration(ending) : turnText(ending)}</span>{!compact && <TurnPerformance turn={ending} agent={byStage.get(ending.stageId)?.agent ?? current.agent} collapsible />}{compact && <HelperTurnCost turn={ending} />}</>}
+          {ending && (!compact || ending.state !== 'completed' || !foldedTurns.has(itemKey(ending))) && <>{endingText && <span className="chat-turn chat-turn-inline" data-state={ending.state}>{endingText}</span>}{!compact && <TurnPerformance turn={ending} agent={byStage.get(ending.stageId)?.agent ?? current.agent} collapsible />}{compact && <HelperTurnCost turn={ending} />}</>}
           {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
           <ForkButton item={item} />
           {parentId && <button type="button" className="link-button helper-quote-button" onClick={() => { addQuote(parentId, null, shown); focusChatInput(parentId) }}>{t('ConversationChat.quoteInMainConversation')}</button>}
@@ -571,6 +580,8 @@ function Item({ conversationId, item, completedAt, blockKey }: { conversationId:
       return <ChatTodosLine item={item} />
     case 'usageLimit':
       return <ChatUsageLimitEntry conversationId={conversationId} item={item} />
+    case 'pluginCard':
+      return <PluginChatCard conversationId={conversationId} item={item} />
     case 'state':
       return null
   }
@@ -732,8 +743,8 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
       <div className="chat-message-actions chat-turn-actions">
         {reply && <CopyButton text={translated.shown} label={translated.shown !== reply.text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />}
         {reply && <MessageTime at={turn.at} />}
-        <span className="chat-turn-summary-static" data-state={turn.state}>{turnText(turn)}</span>
-        <TurnPerformance turn={turn} agent={byStage.get(turn.stageId)?.agent ?? current.agent} />
+        {turnText(turn, true) && <span className="chat-turn-summary-static" data-state={turn.state}>{turnText(turn, true)}</span>}
+        <TurnPerformance turn={turn} agent={byStage.get(turn.stageId)?.agent ?? current.agent} collapsible />
         {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
         <ForkButton item={turn} />
       </div>
@@ -1232,6 +1243,11 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   }), [conversation.agent, conversation.route, modelId, state?.models, effort, stages, items, getLocale()])
   const turnStartedAt = conversation.chat?.turnStartedAt
   const since = turnStartedAt === undefined ? items.findLast((item) => item.kind === 'user')?.at ?? null : turnStartedAt
+  // How much the running turn has written, thinking included, counted from the text on screen, which the
+  // working line shows beside whatever the agent itself has reported as the larger of the two.
+  const onScreen = useRef<RunningOutputTokens | null>(null)
+  onScreen.current ??= new RunningOutputTokens()
+  const streamedTokens = onScreen.current.count(items)
   const followSentMessage = useCallback(() => { pinned.current = true }, [])
   const lastUserKey = blocks.findLast((block) => userItem(block) !== null)?.key
   const source = variant === 'full' && conversation.autoInvestigationId && conversation.archivedAt == null ? conversation.source ?? null : null
@@ -1332,6 +1348,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
           <ChatWorking
             phase={running.phase}
             tokens={state?.turnUsage?.output ?? null}
+            streamedTokens={streamedTokens}
             background={running.background}
             since={since}
             onReveal={revealTool}

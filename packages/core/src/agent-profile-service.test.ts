@@ -371,7 +371,7 @@ describe('reusable agent roles and delegated work', () => {
   it('calls a ready agent without a profile, read-only unless asked, never from a profile caller', async () => {
     ready = [{ agent: 'claude', modelProvider: null }]
     expect(profiles.targets(parentId)).toEqual([
-      { profileId: reviewer.id, name: 'Reviewer', description: '', agent: 'claude', capability: 'readOnly', readOnly: true, quota: { state: 'unknown', window: null, stale: false } },
+      { profileId: reviewer.id, name: 'Reviewer', description: '', agent: 'claude', capability: 'readOnly', readOnly: true, quota: { state: 'unknown', window: null, stale: false }, model: null, modelProvider: null },
       { profileId: null, name: 'Claude Code', description: '', agent: 'claude', capability: null, readOnly: true, quota: { state: 'unknown', window: null, stale: false }, modelProvider: null }
     ])
     const call = await profiles.dispatch(parentId, { agent: 'claude' }, 'Look into the failure', 'direct-1')
@@ -411,9 +411,9 @@ describe('reusable agent roles and delegated work', () => {
       { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', description: null, efforts: [], isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }
     ] })
     onTestFinished(() => probe.mockRestore())
-    ready = [{ agent: 'codex', modelProvider: null }, { agent: 'claude', modelProvider: null }]
+    ready = [{ agent: 'codex', modelProvider: null }, { agent: 'gemini', modelProvider: null }]
     const developer = profiles.save({ name: 'Sol', agent: 'codex', model: 'gpt-6.2-sol', capability: 'develop' })
-    await expect(profiles.dispatch(parentId, reviewer.id, 'Review', undefined, 'shared', undefined, undefined, undefined, 'priority'))
+    await expect(profiles.dispatch(parentId, { agent: 'gemini' }, 'Review', undefined, 'shared', undefined, undefined, undefined, 'priority'))
       .rejects.toMatchObject({ reason: 'invalid-params' })
     await expect(profiles.dispatch(parentId, { agent: 'codex', modelProvider: 'custom' }, 'Review', undefined, 'shared', undefined, undefined, undefined, 'priority'))
       .rejects.toMatchObject({ reason: 'invalid-params' })
@@ -480,6 +480,26 @@ describe('reusable agent roles and delegated work', () => {
     profiles.archive(caller.id, true)
     expect(() => profiles.draftTargets(caller.id)).toThrow(expect.objectContaining({ reason: 'profile-archived' }))
   })
+  it('checks a provider delegation speed against the selected model before queuing it', async () => {
+    const credentials = new CredentialStore(path.join(root, 'credentials.json'))
+    await credentials.load()
+    const providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
+    await providers.load()
+    chats.setModelProviders(providers)
+    const provider = await providers.save({
+      id: null, name: 'Gateway', preset: 'custom', agents: ['codex'], apiKey: 'fixture',
+      anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },
+      models: ['alias', 'plain'].map((id) => ({ id, label: null, contextWindow: null, maxOutput: null, efforts: [], fast: id === 'alias' })),
+      defaultModel: 'alias', smallModel: 'plain'
+    })
+    ready = [{ agent: 'codex', modelProvider: provider.id }]
+    await chats.send(parentId, 'Delegate')
+    const dispatch = (model: string) => profiles.dispatch(parentId, { agent: 'codex', model, capability: 'develop' },
+      'Implement', undefined, 'shared', undefined, undefined, undefined, 'priority')
+    await expect(dispatch('plain')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    expect(await dispatch('alias')).toMatchObject({ serviceTier: 'priority', profile: { model: 'alias', modelProvider: provider.id } })
+  })
+
   it('honors a direct delegation provider instead of its default native quota', async () => {
     const credentials = new CredentialStore(path.join(root, 'credentials.json'))
     await credentials.load()

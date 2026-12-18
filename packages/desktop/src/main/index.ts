@@ -18,7 +18,7 @@ import { trayIconPath, trayMenuTemplate, WindowCloseController } from './system-
 import { applicationMenu } from './application-menu'
 import type { BackendFileRead } from './linux-backend/backend-elsewhere'
 import { ShortcutAction, ShortcutSettings } from '../shared/keyboard-shortcuts'
-import { ensureBackend, installBlockers, stopBackendForInstall } from './backend'
+import { ensureBackend, installBlockers, readDaemonBuild, replaceStaleDaemon, stopBackendForInstall } from './backend'
 import { AppBackend } from './app-backend'
 import { BackendLocation, SaveBackendServer, sameLocation } from '../shared/backend-location'
 import { NoticeTarget, openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend, type WatchedBackendRef } from './watched-backends'
@@ -568,6 +568,10 @@ ipcMain.on('antumi:browser-bounds', (event, bounds: unknown) => {
 ipcMain.handle('antumi:browser-occluded', (event, occluded: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender)
   if (owner) slot.setOccluded(owner, occluded === true)
+})
+ipcMain.handle('antumi:browser-snapshot', async (event) => {
+  const owner = BrowserWindow.fromWebContents(event.sender)
+  return owner ? slot.snapshot(owner) : null
 })
 
 const PanelShortcut = z.object({ action: ShortcutAction, addressFocused: z.boolean() })
@@ -1294,6 +1298,24 @@ ipcMain.handle('antumi:update-automatic', (event, automatic: unknown) => {
 })
 ipcMain.handle('antumi:update-prerelease', (_event, prerelease: unknown) => updater?.setPrerelease(prerelease === true))
 
+function publishDaemonBuild(): void {
+  void readDaemonBuild().then((state) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('antumi:daemon-build', state)
+    }
+  }).catch((error: unknown) => console.error('[antumi] leftover daemon state was not read', error))
+}
+
+ipcMain.handle('antumi:daemon-build', () => readDaemonBuild())
+ipcMain.handle('antumi:replace-stale-daemon', async (event, confirmed: unknown) => {
+  if (event.sender !== mainWindow?.webContents) return
+  const ids = z.array(z.string().min(1)).nonempty().optional().safeParse(confirmed)
+  if (!ids.success) return
+  const stop = await replaceStaleDaemon(ids.data)
+  publishDaemonBuild()
+  return stop
+})
+
 // How often a daemon an update left running, busy at launch, is asked again whether it can go,
 // and a daemon that is gone is started again.
 const OLD_DAEMON_CHECK_MS = 5 * 60_000
@@ -1377,7 +1399,7 @@ void app.whenReady().then(async () => {
       mirror: files ? async (local: string) => { const put = await files.put(local, 'downloads'); return put.kind === 'ok' ? put.path : null } : null
     }
   }
-  void backendStart.then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote).then(
+  void backendStart.then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote, uiText).then(
     (host) => {
       browserHost = host
       backend.browserHostStarted(host.server)
@@ -1387,10 +1409,15 @@ void app.whenReady().then(async () => {
   // The place the app switched away from is still running; its requests and finished turns are
   // told of while this one is shown.
   void backendStart.then(startWatchedBackend, () => {}).catch(() => {}).finally(watchedDecided)
+  void backendStart.then(() => publishDaemonBuild(), () => {})
   // A failed check is only logged: the next tick tries again.
   setInterval(
     () => {
-      if (updater?.current().status !== 'installing') void backend.replaceOldDaemon().catch((error: unknown) => console.error('[antumi] the old daemon was not replaced', error))
+      if (updater?.current().status !== 'installing') {
+        void backend.replaceOldDaemon()
+          .then(() => publishDaemonBuild())
+          .catch((error: unknown) => console.error('[antumi] the old daemon was not replaced', error))
+      }
     },
     OLD_DAEMON_CHECK_MS
   ).unref()

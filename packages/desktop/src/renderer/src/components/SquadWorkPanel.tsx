@@ -1,6 +1,7 @@
 import { localized, t, tr } from '../i18n'
+import { askConfirm } from '../confirm-dialog'
 import { useState } from 'react'
-import { ChatPermissionMode, squadModes, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { ChatPermissionMode, restorePermissionMode, squadModes, squadReaderMode, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, useProviderCatalogState, type ModelChoice } from '../agent-models'
 import { rememberSquadMode, squadModeLabel } from '../squads'
@@ -8,8 +9,8 @@ import { clockText, memberProgress, membersOffMode, orderedWorks, workHeadline, 
 import { durationText } from '../stat-format'
 import { useNow } from '../usage-format'
 import { ChatMarkdown } from './ChatMarkdown'
-import { effortLabel, modeTone } from './ChatOptionsBar'
-import { AgentModelPicker } from './AgentModelPicker'
+import { effortLabel, modeLabel, modeTone } from './ChatOptionsBar'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { ChatPicker } from './ChatPicker'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentIcon } from './icons'
@@ -69,7 +70,7 @@ function MemberModel({ runId, progress }: { runId: string; progress: MemberProgr
           onClick={() => setOpen(!open)}>{t(open ? 'ChatPlan.collapse' : 'SquadWorkPanel.changeModel')}</button>
       </div>
       {open && <>
-        {!busy && <AgentModelPicker size="field" catalog={catalog} choice={{ model: member.model ?? undefined, effort: member.effort ?? undefined }}
+        {!busy && <AgentRoutePicker size="field" agent={member.agent} catalog={catalog} choice={{ model: member.model ?? undefined, effort: member.effort ?? undefined }}
           defaultSelection={agentDefault}
           onRefresh={refresh} refreshing={refreshing} refreshFailed={refreshFailed} disabled={saving} onChange={(choice) => void change(choice)} />}
         <p className="squad-run-note muted">{t(busy ? 'SquadWorkPanel.modelBusy' : leader ? 'SquadWorkPanel.leaderModelHint' : 'SquadWorkPanel.memberModelHint')}</p>
@@ -153,6 +154,11 @@ function RunMode({ run }: { run: SquadRun }) {
     onChange={(value) => { const parsed = ChatPermissionMode.safeParse(value); if (parsed.success && parsed.data !== run.permissionMode) void switchTo(parsed.data) }} />
 }
 
+export async function grantBypass(run: SquadRun) {
+  if (!run.canGrantBypass || !await askConfirm({ message: t('SquadWorkPanel.confirmGrant', { name: run.squad.name }), confirm: t('ChatPlan.allowEverything') })) return
+  await perform((rpc) => rpc.call('squads.grantBypass', { id: run.id }))
+}
+
 function RunSection({ run, current, now, onConversation }: { run: SquadRun; current: boolean; now: number; onConversation(id: string): void }) {
   const conversations = useCore((state) => state.conversations)
   const memberModels = useCore((state) => state.rpc?.features.includes('squad-member-model-switch'))
@@ -173,13 +179,23 @@ function RunSection({ run, current, now, onConversation }: { run: SquadRun; curr
       <header className="squad-run-heading">
         <strong>{run.squad.name}</strong>
         <span className="muted">{current ? RUN_STATE[run.state] : t('SquadWorkPanel.pastRuns')}{summary && ` · ${summary}`}</span>
+        {live && run.canGrantBypass && <button type="button" className="button ghost" onClick={() => void grantBypass(run)}>{t('SquadWorkPanel.grant')}</button>}
         {live && switchable && <RunMode run={run} />}
         {live && <button type="button" className="button ghost" onClick={() => void perform((rpc) => rpc.call('squads.control', { id: run.id, action: run.state === 'paused' ? 'resume' : 'stop' }))}>{run.state === 'paused' ? t('SquadWorkPanel.resumeSquad') : t('SquadWorkPanel.stopSquad')}</button>}
       </header>
       {current && run.state === 'paused' && run.delivery?.wakeRetry?.retryAt === null && (
         <p className="squad-run-note muted">{t('SquadWorkPanel.wakeTimeout')}</p>
       )}
-      {offMode.map(({ member, mode }) => <p key={member.id} className="squad-run-note muted">{t('SquadWorkPanel.memberKeepsMode', { value1: member.name, value2: squadModeLabel(mode) })}</p>)}
+      {live && (run.canGrantBypass || run.allowBypass) && (
+        <p className="squad-run-note muted">{members.flatMap(({ member, leader, conversationId }) => {
+          const chat = conversationId ? conversations[conversationId] : undefined
+          const actual = chat?.sessionId ? chat.chatOptions?.permissionMode : null
+          const fallback = leader || member.capability === 'readOnly' ? squadReaderMode(member.agent, run.permissionMode, run.allowBypass) : null
+          const mode = ChatPermissionMode.safeParse(actual || run.memberModes?.[member.id] || fallback)
+          return mode.success ? [member.name + ' · ' + modeLabel(member.agent, restorePermissionMode(member.agent, mode.data))] : []
+        }).join(' / ')}</p>
+      )}
+      {offMode.map(({ member, mode }) => <p key={member.id} className="squad-run-note muted">{t('SquadWorkPanel.memberKeepsMode', { value1: member.name, value2: modeLabel(member.agent, restorePermissionMode(member.agent, mode)) })}</p>)}
       {current && (
         <ul className="squad-members" aria-label={t('DiscussionDraft.members')}>
           {members.map((progress) => <MemberRow key={progress.member.id} progress={progress} modelRunId={live && !run.summary && memberModels ? run.id : null} now={now} onConversation={onConversation} />)}

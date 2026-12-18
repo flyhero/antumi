@@ -10,6 +10,7 @@ import { openConversationDraft, perform, selectConversation, selectTask, setInbo
 import { defaultAgent } from '../default-agent'
 import { sourceProblemText } from '../labels'
 import { activeInboxes, inboxKey, inboxTab, investigationProjects, type ActiveInbox } from '../source-inboxes'
+import { settingsSectionOf } from '../source-settings-route'
 import { CloseIcon, GearIcon, InboxIcon, RefreshIcon } from './icons'
 import { InboxIssueDetail } from './InboxIssueDetail'
 import { SourceAutomationView } from './SourceAutomationView'
@@ -22,8 +23,6 @@ function updatedOn(ms: number): string {
   const day = t('SourceInboxView.monthAndDay', { value1: date.getMonth() + 1, value2: date.getDate() })
   return date.getFullYear() === new Date().getFullYear() ? day : t('SourceInboxView._1782', { value1: date.getFullYear(), day: day })
 }
-
-export const settingsSectionOf = (provider: string) => `source-${provider}`
 
 function IssueRow({ issue, name, busy, investigating = false, selected = false, panelId, onView, children }: { issue: SourceIssue; name: string; busy: boolean; investigating?: boolean; selected?: boolean; panelId?: string; onView?: (trigger: HTMLButtonElement) => void; children: ReactNode }) {
   const automation = issue.autoInvestigation

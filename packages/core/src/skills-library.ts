@@ -1,8 +1,9 @@
-import { randomBytes } from 'node:crypto'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { createHash, randomBytes } from 'node:crypto'
+import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { isDeepStrictEqual } from 'node:util'
 import path from 'node:path'
 import { z } from 'zod'
-import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, skillRepositoryUrl, SkillRepo, SkillRepoId, type AgentKind, type RecommendedSkillRepo, type SkillActivation, type SkillEntry, type SkillRef, type SkillUpdateCheck } from '@antumi/protocol'
+import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, skillRepositoryUrl, SkillActivation, SkillRepo, SkillRepoId, type AgentKind, type RecommendedSkillRepo, type SkillEntry, type SkillRef, type SkillUpdateCheck } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { writeGit } from './git-repository'
 import { git, gitBytesOrNull, gitOrNull } from './git-changes'
@@ -13,7 +14,8 @@ import { RECOMMENDED_SKILL_REPOS } from './skills-recommended'
 import { skillUpdateChanges } from './skill-update'
 import { skillFolder, snapshotSkillFolder } from './skill-folder'
 
-const Lock = z.object({ version: z.literal(1), repos: z.array(SkillRepo) })
+// held: the activation of a disabled plugin's skills, by plugin id, for when it is turned on again.
+const Lock = z.object({ version: z.literal(1), repos: z.array(SkillRepo), held: z.record(z.string(), SkillActivation).optional() })
 const rollbackRef = (commit: string) => `refs/antumi/rollback/${commit}`
 const README_LIMIT = 16 * 1024
 const MAX_METADATA_BYTES = 16 * 1024 * 1024
@@ -71,6 +73,7 @@ export function skillRepoId(url: string): string {
 // must use a stable pin and catalog.
 export class SkillsLibrary {
   private repos: SkillRepo[] = []
+  private held: Record<string, SkillActivation> = {}
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -89,8 +92,10 @@ export class SkillsLibrary {
       const parsed = raw === undefined ? null : Lock.safeParse(raw)
       if (parsed && !parsed.success) console.error(`[antumi-core] ${this.lockFile} is not a skills lock; ignoring it until a skill is installed`)
       this.repos = parsed?.success ? parsed.data.repos : []
+      this.held = parsed?.success ? parsed.data.held ?? {} : {}
       // The lock is authoritative after a process exit between moving HEAD and saving the pin.
       for (const repo of this.repos) {
+        if (repo.pluginId !== undefined) continue
         const dir = this.repoDir(repo.id)
         if ((await gitOrNull(dir, ['rev-parse', 'HEAD'])) !== repo.commit) {
           await this.pin(dir, repo.commit).catch((error: unknown) => console.error('[antumi-core] cannot restore skill pin:', repo.id, error))
@@ -99,6 +104,15 @@ export class SkillsLibrary {
     } catch (error) {
       console.error(`[antumi-core] cannot read ${this.lockFile}:`, error instanceof Error ? error.message : error)
       this.repos = []
+    }
+    // Copies a crash cut short; in turn with installs, which are the only writers of them.
+    void this.serially(() => this.sweepTemporary())
+  }
+
+  private async sweepTemporary(): Promise<void> {
+    const names = await readdir(reposDir(this.root)).catch(() => [])
+    for (const name of names.filter((each) => each.startsWith('.tmp-'))) {
+      await rm(path.join(reposDir(this.root), name), { recursive: true, force: true }).catch((error: unknown) => console.error('[antumi-core] cannot remove a leftover skill copy:', name, error))
     }
   }
 
@@ -117,9 +131,17 @@ export class SkillsLibrary {
     return repo
   }
 
-  private async save(repos: SkillRepo[]): Promise<void> {
-    await writePrivateJson(this.lockFile, { version: 1, repos })
+  // A plugin's entry has no git history to move through: it changes only with its plugin.
+  private requireGit(id: string): SkillRepo {
+    const repo = this.require(id)
+    if (repo.pluginId !== undefined) throw new Rejection('skills-plugin-owned', '这些技能来自插件，只能随插件更新或移除')
+    return repo
+  }
+
+  private async save(repos: SkillRepo[], held: Record<string, SkillActivation> = this.held): Promise<void> {
+    await writePrivateJson(this.lockFile, { version: 1, repos, ...(Object.keys(held).length > 0 ? { held } : {}) })
     this.repos = repos
+    this.held = held
     try { this.changed(repos) } catch (error) { console.error('[antumi-core] skills notification failed:', error) }
   }
 
@@ -222,6 +244,7 @@ export class SkillsLibrary {
   readme(id: string): Promise<string | null> {
     return this.serially(async () => {
       const repo = this.require(id)
+      if (repo.pluginId !== undefined) return null
       const text = await this.commitSource(this.repoDir(id), repo.commit).read(path.isAbsolute(repo.url) ? 'SKILL.md' : 'README.md')
       return text?.slice(0, README_LIMIT) ?? null
     })
@@ -230,7 +253,7 @@ export class SkillsLibrary {
   // Preview the current source without moving the installed pin.
   checkUpdate(id: string): Promise<SkillUpdateCheck> {
     return this.serially(async () => {
-      const repo = this.require(id)
+      const repo = this.requireGit(id)
       const dir = this.repoDir(repo.id)
       let latest: string
       if (path.isAbsolute(repo.url)) latest = await snapshotSkillFolder(dir, repo.url)
@@ -265,6 +288,7 @@ export class SkillsLibrary {
     const trees = new Map<string, Promise<CommitTree>>()
     return async (repo, skill, targets, budget) => {
       if (!safeSkillSegments(skill.dir) || !safeSkillSegments(skill.name)) throw new Rejection('skills-invalid-dir', '技能目录无效')
+      if (repo.pluginId !== undefined) return this.materializeFromDisk(repo, skill, targets, budget)
       const dir = this.repoDir(repo.id)
       const key = `${repo.id}@${repo.commit}`
       let pending = trees.get(key)
@@ -300,6 +324,39 @@ export class SkillsLibrary {
     }
   }
 
+  // A plugin's skills are plain files the contributor copied into the library, not a commit.
+  private async materializeFromDisk(repo: SkillRepo, skill: SkillEntry, targets: readonly string[], budget: { left: number }): Promise<void> {
+    const base = path.join(this.repoDir(repo.id), skill.dir)
+    const files: string[] = []
+    const walk = async (relative: string): Promise<void> => {
+      for (const entry of await readdir(path.join(base, relative), { withFileTypes: true })) {
+        const next = relative ? `${relative}/${entry.name}` : entry.name
+        if (entry.isDirectory()) await walk(next)
+        else if (entry.isFile()) files.push(next)
+        else throw new Rejection('skills-corrupt', `技能文件类型无效：${next}`)
+      }
+    }
+    await walk('').catch((error: unknown) => { throw error instanceof Rejection ? error : new Rejection('skills-corrupt', '无法读取插件技能') })
+    if (!files.includes('SKILL.md')) throw new Rejection('skills-corrupt', '技能缺少 SKILL.md')
+    for (const target of targets) await mkdir(target, { recursive: true })
+    for (const rel of files) {
+      if (!safeSkillSegments(rel)) throw new Rejection('skills-invalid-dir', `技能文件路径无效：${rel}`)
+      const file = path.join(base, ...rel.split('/'))
+      const info = await lstat(file)
+      const maxInput = rel === 'SKILL.md' ? MAX_SKILL_MARKDOWN_BYTES : Math.floor(budget.left / targets.length)
+      if (info.size > maxInput) throw new Rejection('skills-too-large', '技能文件过大')
+      const raw = await readFile(file)
+      const out = rel === 'SKILL.md' ? Buffer.from(normalizeSkillMarkdown(raw), 'utf8') : raw
+      if (out.byteLength * targets.length > budget.left) throw new Rejection('skills-too-large', '技能文件过大')
+      for (const target of targets) {
+        budget.left -= out.byteLength
+        const dest = path.join(target, ...rel.split('/'))
+        await mkdir(path.dirname(dest), { recursive: true })
+        await writeFile(dest, out, { flag: 'wx', mode: info.mode & 0o111 ? 0o755 : 0o666 })
+      }
+    }
+  }
+
   // Moves the pin to the commit the user saw; the one left is kept for a rollback.
   update(id: string, commit: string, allowUnavailable = false): Promise<SkillRepo> {
     return this.serially(() => this.moveTo(id, commit, false, allowUnavailable))
@@ -307,7 +364,7 @@ export class SkillsLibrary {
 
   rollback(id: string): Promise<SkillRepo> {
     return this.serially(async () => {
-      const repo = this.require(id)
+      const repo = this.requireGit(id)
       if (!repo.previousCommit) throw new Rejection('skills-nothing-to-rollback', '没有可回退的版本')
       // The rollback itself can be undone the same way.
       return this.moveTo(id, repo.previousCommit, true, false)
@@ -315,7 +372,7 @@ export class SkillsLibrary {
   }
 
   private async moveTo(id: string, commit: string, rollback: boolean, allowUnavailable: boolean): Promise<SkillRepo> {
-    const repo = this.require(id)
+    const repo = this.requireGit(id)
     const dir = this.repoDir(repo.id)
     await writeGit(dir, ['cat-file', '-e', `${commit}^{commit}`]).catch(() => { throw new Rejection('skills-bad-commit', '仓库里没有这个提交，请重新检查更新') })
     const source = this.commitSource(dir, commit)
@@ -347,10 +404,84 @@ export class SkillsLibrary {
 
   remove(id: string): Promise<void> {
     return this.serially(async () => {
-      const repo = this.require(id)
+      const repo = this.requireGit(id)
+      await this.dropRepos([repo])
+    })
+  }
+
+  private async dropRepos(dropped: readonly SkillRepo[]): Promise<void> {
+    for (const repo of dropped) {
       await rm(this.repoDir(repo.id), { recursive: true, force: true })
       await removeBundlesOf(this.root, repo.id)
-      await this.save(this.repos.filter((each) => each.id !== id))
+    }
+    await this.save(this.repos.filter((each) => !dropped.includes(each)))
+  }
+
+  // Makes a plugin's skills one entry of the library, owned by the plugin, from files `copy` puts in
+  // the directory it is given. Same version and skills as the entry already has: nothing is written.
+  // A new version keeps the user's activation for the skill names that remain.
+  syncPlugin(plugin: { id: string; name: string; version: string }, skills: readonly SkillEntry[], copy: (directory: string) => Promise<void>): Promise<void> {
+    return this.serially(async () => {
+      const existing = this.repos.find((repo) => repo.pluginId === plugin.id)
+      if (skills.length === 0) {
+        if (existing) await this.dropRepos([existing])
+        return
+      }
+      const info = { name: plugin.name, version: plugin.version }
+      if (existing && existing.plugin?.version === plugin.version && existing.plugin.name === plugin.name && isDeepStrictEqual(existing.skills, skills)
+        && await stat(this.repoDir(existing.id)).then((entry) => entry.isDirectory(), () => false)) return
+      let id = existing?.id
+      if (!id) {
+        const base = `plugin-${plugin.id.replace(/[^a-z0-9]+/g, '-')}`.slice(0, 60).replace(/-+$/, '')
+        id = base
+        for (let n = 2; this.repos.some((repo) => repo.id === id); n++) id = `${base}-${n}`
+      }
+      await mkdir(reposDir(this.root), { recursive: true, mode: 0o700 })
+      const tmp = path.join(reposDir(this.root), `.tmp-${randomBytes(4).toString('hex')}`)
+      try {
+        await mkdir(tmp)
+        await copy(tmp)
+        await rm(this.repoDir(id), { recursive: true, force: true })
+        await moveDir(tmp, this.repoDir(id))
+      } catch (error) {
+        await rm(tmp, { recursive: true, force: true })
+        throw error
+      }
+      // A new digest per version and skill set gives a new bundle, as a moved pin does.
+      const commit = createHash('sha1').update(JSON.stringify([plugin.id, plugin.version, skills])).digest('hex')
+      const names = new Set(skills.filter((skill) => skill.problem === null).map((skill) => skill.name))
+      const kept = existing?.activation ?? this.held[plugin.id] ?? { mode: 'selected' as const, skills: [], agents: null }
+      const now = Date.now()
+      const repo: SkillRepo = {
+        id, url: `plugin:${plugin.id}`, commit, previousCommit: null, installedAt: existing?.installedAt ?? now, updatedAt: now, plugin: info, pluginId: plugin.id, skills: [...skills],
+        activation: { ...kept, skills: kept.skills.filter((name) => names.has(name)) }
+      }
+      await removeBundlesOf(this.root, id)
+      const held = Object.fromEntries(Object.entries(this.held).filter(([held]) => held !== plugin.id))
+      await this.save(existing ? this.repos.map((each) => each === existing ? repo : each) : [...this.repos, repo], held)
+    })
+  }
+
+  // Drops the entries of the plugins `gone` names, and what was remembered of their activation.
+  dropPlugins(gone: (pluginId: string) => boolean): Promise<void> {
+    return this.serially(async () => {
+      const dropped = this.repos.filter((repo) => repo.pluginId !== undefined && gone(repo.pluginId))
+      const held = Object.fromEntries(Object.entries(this.held).filter(([id]) => !gone(id)))
+      if (dropped.length > 0) { this.held = held; await this.dropRepos(dropped) }
+      else if (Object.keys(held).length !== Object.keys(this.held).length) await this.save(this.repos, held)
+    })
+  }
+
+  // Takes the entries of the plugins `suspended` names out of the library, keeping their activation
+  // for syncPlugin: a plugin turned off comes back as the user had set it.
+  suspendPlugins(suspended: (pluginId: string) => boolean): Promise<void> {
+    return this.serially(async () => {
+      const dropped = this.repos.filter((repo) => repo.pluginId !== undefined && suspended(repo.pluginId))
+      if (dropped.length === 0) return
+      const held = { ...this.held }
+      for (const repo of dropped) if (repo.pluginId !== undefined && repo.activation) held[repo.pluginId] = repo.activation
+      this.held = held
+      await this.dropRepos(dropped)
     })
   }
 

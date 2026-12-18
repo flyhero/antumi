@@ -48,6 +48,25 @@ type Options = {
   applicationDirs?: string[]
   now?: () => number
   changed?: (environment: Environment) => void
+  // macOS only: whether the git found is the stand-in for developer tools that are not installed.
+  macGitStub?: (path: string) => Promise<boolean>
+}
+
+// On macOS /usr/bin/git is always there; without the developer tools it is a stand-in that, once
+// run, offers to install them in a system dialog. Whether they are there is asked of xcode-select,
+// which never does, so the stand-in is never started.
+export async function isMacGitStub(path: string): Promise<boolean> {
+  return path === '/usr/bin/git' && !await macDeveloperToolsInstalled()
+}
+
+async function macDeveloperToolsInstalled(): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync('xcode-select', ['-p'], { timeout: VERSION_TIMEOUT_MS })
+    const dir = stdout.trim()
+    return dir !== '' && await access(join(dir, 'usr', 'bin', 'git'), constants.X_OK).then(() => true, () => false)
+  } catch {
+    return false
+  }
 }
 
 // The first of the directories holding an executable of that name; null when none does.
@@ -237,6 +256,9 @@ export class EnvironmentService {
     }
     const path = await findOnPath(tool, pathEnv, platform)
     if (!path) return { tool, status: 'missing', version: null, path: null, signedIn: null }
+    if (tool === 'git' && platform === 'darwin' && await (this.options.macGitStub ?? isMacGitStub)(path)) {
+      return { tool, status: 'missing', version: null, path: null, signedIn: null }
+    }
     const version = await this.version(path)
     const auth = authentication?.[tool]
     const identity = auth ? await auth().catch(() => ({ signedIn: null })) : { signedIn: signedIn[tool] ? await signedIn[tool]().catch(() => null) : null }

@@ -13,7 +13,7 @@ import { ChatQueue } from '../../chat-queue'
 import { StageState } from '../../chat-stage-state'
 import { referencePathIn } from '../../reference-paths'
 import { Rejection } from '../../rejection'
-import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
+import { createRequestDraft, finalizeRequestDraft, recordOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { describeClaudeTool, inputDiffs, inputText } from '../claude/claude-stream'
 import { antumiMode, isZCodeMode, ZCODE_MODES, type ZCodePermissionMode } from './zcode-modes'
 import { CommandAck, DeltaOp, Frame, MarkerRow, PermissionRequest, ResumedSession, Row, RowChange, RowDelta, SessionState, Snapshot, StateUpdated, StorageState, SubagentRow, TextRow, ToolRow, TopicFrame, TurnHeaderRow, UserInputRequest, UserInputRow, WireFrame, type SessionConfig, type SessionSettings } from './zcode-schema'
@@ -948,6 +948,8 @@ export class ZCodeAppServer implements ChatDriver {
           if (req) {
             if (text.kind === 'reasoning') req.hadThinking = true
             else recordVisibleText(req, delta.append, at)
+            // An empty delta appended nothing, so it did not write.
+            if (delta.append) recordOutput(req, at)
           }
         }
         this.rows.set(delta.rowId, { ...text, text: text.text + delta.append })
@@ -1002,6 +1004,7 @@ export class ZCodeAppServer implements ChatDriver {
       if (this.belongsToCurrentTurn(text.data)) {
         const req = this.ensureTurnRequest()
         if (req && kind === 'reasoning') req.hadThinking = true
+        if (req && text.data.text) recordOutput(req, at)
       }
       if (!text.data.text && text.data.state === 'streaming') { this.items.put({ id: `${kind}:${row.rowId}`, kind, text: '', streaming: true }, at); return }
       this.items.put({ id: `${kind}:${row.rowId}`, kind, text: text.data.text, streaming: text.data.state === 'streaming' }, at)

@@ -108,8 +108,8 @@ export type AccountSupport = {
   }
   // For an agent whose descriptor has accountCheckin: what reads and claims the check-in of the account signed in in `home` (the
   // user's own where undefined), from that sign-in, read and never written. Null where it is not signed in, 'unsupported' where
-  // its sign-in is at a site with no check-in.
-  checkinAuth?(home: string | undefined): Promise<CreditsAuth | 'unsupported' | null>
+  // its sign-in is at a site with no check-in, 'unsupported-sign-in' where its kind of sign-in has none to read.
+  checkinAuth?(home: string | undefined): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null>
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
   prepare(home: string, account?: { edition: string | null; sessions: () => readonly string[] }): Promise<void>
@@ -122,6 +122,8 @@ export type AccountSupport = {
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
   logout: readonly string[]
+  // Refuse an unsupported login before creating an account folder or opening a browser.
+  loginFlags?(): Promise<string[]>
   // Where the agent has several sites to sign in at (its descriptor's accountSites): the variables
   // that sign in at that one, beside env(home), and those to clear first so one site never inherits
   // another's. For sign-in only.
@@ -358,10 +360,14 @@ export interface AgentAdapter {
   }
   // Its model and effort are remembered as its state reports them after a switch, not as asked.
   readonly optionsFromState?: boolean
+  // Its model list gives every model's speed tiers, if only none, so a list kept from a stage with
+  // no tiers at all predates them and is asked again. Unset, a model may list none (Claude Code's
+  // fast mode, which only some models have).
+  readonly tiersOnEveryModel?: boolean
   // A one-off request with no tools and nothing kept, for a small job such as translating a reply
   // (on its descriptor's quickModels): the command, `outputFile` where its answer goes to a file.
   readonly quick?: {
-    command(prompt: string, model: string | null, outputFile: string): QuickCommand | Promise<QuickCommand>
+    command(prompt: string, model: string | null, outputFile: string, accountEnv?: Record<string, string> | null): QuickCommand | Promise<QuickCommand>
     parse(printed: string, model: string | null): QuickAnswer
   }
   // Enriches a finished turn's request metrics asynchronously from agent-local session storage

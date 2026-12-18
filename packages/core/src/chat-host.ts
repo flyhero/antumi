@@ -177,6 +177,7 @@ function requestsChanged(before: readonly ChatModelRequest[], after: readonly Ch
       || req.streamEndedAt !== next.streamEndedAt
       || req.outputTokens !== next.outputTokens
       || req.reportedOutputTokens !== next.reportedOutputTokens
+      || req.generationMs !== next.generationMs
       || req.tpsUnavailable !== next.tpsUnavailable
   })
 }
@@ -474,7 +475,7 @@ export class ChatHost {
   // A running stage's items, or an ended one's rebuilt from its log.
   items(stage: ChatStage): ChatItem[] {
     const driver = this.driverOf(stage)
-    const items = stage.ended ? settledRequests(driver.items.list()) : driver.items.list()
+    const items = stage.ended ? settledItems(driver.items.list()) : driver.items.list()
     const { cutAt } = stage
     return cutAt == null ? items : items.filter((item) => item.kind === 'state' || item.at < cutAt)
   }
@@ -691,6 +692,15 @@ export class ChatHost {
   // Replaces a persisted notice in a live or ended stage. Retry actions must disappear only after
   // a new process is ready, so a failed reconnect remains retryable.
   updateNotice(stage: ChatStage, record: Extract<ChatRecord, { dir: 'note' }>): void {
+    this.amend(stage, record, record.id)
+  }
+
+  // An item of Antumi's own added to a live or ended stage, kept in its log as it is (a plugin's card).
+  addItem(stage: ChatStage, item: ChatItem): void {
+    this.amend(stage, { dir: 'item', at: item.at, item }, item.id)
+  }
+
+  private amend(stage: ChatStage, record: Extract<ChatRecord, { dir: 'note' | 'item' }>, id: string | undefined): void {
     const live = [...this.lives.values()].find((candidate) => candidate.stageId === stage.stageId)
     if (live) {
       this.record(live, record)
@@ -703,7 +713,7 @@ export class ChatHost {
     log.read().records.forEach((entry) => driver.apply(entry))
     this.invalidateHistory(stage.stageId)
     this.remember(stage.stageId, driver)
-    const changed = driver.items.drain().items.filter((item) => item.id === record.id)
+    const changed = driver.items.drain().items.filter((item) => item.id === id)
     if (changed.length) this.sink.items(stage.conversationId, changed)
   }
 
@@ -1451,10 +1461,11 @@ export class ChatHost {
   }
 }
 
-// An ended stage's approvals and questions still open when its agent went (one killed with core
-// down leaves no exit to close them): nothing can answer them now.
-export function settledRequests(items: ChatItem[]): ChatItem[] {
+// What an ended stage left open when its agent went (one killed with core down leaves no exit to
+// close them): text it was still streaming is all it will say, and nothing can answer its requests now.
+function settledItems(items: ChatItem[]): ChatItem[] {
   return items.map((item) => {
+    if ((item.kind === 'reasoning' || item.kind === 'assistant') && item.streaming) return { ...item, streaming: false }
     if (item.kind === 'approval' && item.resolution === null) return { ...item, resolution: 'cancelled' as const }
     if (item.kind === 'question' && item.resolution === null) return { ...item, resolution: 'cancelled' as const }
     return item

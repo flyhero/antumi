@@ -116,6 +116,18 @@ describe('TaskService', () => {
     } finally { fixes.close() }
   })
 
+  it('writes a creation link with the task, and makes no task when the link refuses', () => {
+    // A routine's handoff marks its run done through this link; a link dropped on the way would
+    // leave the run waiting and make a task every pass.
+    const writes: string[] = []
+    const task = service.create({ title: 'Handed on' }, undefined, undefined, undefined, { id: randomUUID(), write: () => { writes.push('written') } })
+    expect(writes).toEqual(['written'])
+    const before = service.list().length
+    expect(() => service.create({ title: 'Twice' }, undefined, undefined, undefined, { id: randomUUID(), write: () => { throw new Error('taken') } })).toThrow('taken')
+    expect(service.list().length).toBe(before)
+    expect(service.get(task.id).title).toBe('Handed on')
+  })
+
   it('marks background source snapshots as data-only without changing the task status', () => {
     const task = service.create({ title: 'Imported issue' })
     const before = daemon.spawns.length

@@ -138,7 +138,7 @@ if (verb === 'remove' && argv.slice(4).join('|') === '@antumi/dsh-runtime') {
   fs.rmSync(install, {recursive:true, force:true})
   process.exit(0)
 }
-if (verb !== 'add' || argv.slice(4).join('|') !== ${JSON.stringify(bundle)}) process.exit(2)
+if (verb !== 'add' || argv.slice(4).join('|') !== ${JSON.stringify(`--ignore-workspace-root-check|${bundle}`)}) process.exit(2)
 const adds = fs.readFileSync(path.join(profile, 'calls'), 'utf8').split('\\n').filter((line) => line === 'add').length
 if (${failOnce} && adds === 1) {
   console.error(${JSON.stringify(installError)})

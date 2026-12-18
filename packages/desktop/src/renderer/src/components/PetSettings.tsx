@@ -17,6 +17,8 @@ import {
   usePetLibraryStore
 } from '../pet-library'
 import { playPetSound } from '../pet-sound'
+import { pluginOwnerName } from '../plugin-owner-name'
+import { useCore } from '../core-store'
 import { DEFAULT_PREFERENCES, setPreference, usePreferences } from '../preferences'
 import { PetCommunityBrowser } from './PetCommunityBrowser'
 import { PetCreationGuide } from './PetCreationGuide'
@@ -54,6 +56,7 @@ export function nextPreviewAfterRemove(preview: PetPreviewTarget | null, removed
 export function PetStylePicker({ labelId }: { labelId: string }) {
   const selected = usePreferences((s) => s.petStyle), locale = useLocale((s) => s.locale)
   const { state, ready, supported, ecosystemSupported } = usePetLibrary()
+  const plugins = useCore((s) => s.plugins)
   const [tab, setTab] = useState<PetCenterTab>('official')
   const [problem, setProblem] = useState<string | null>(null)
   const [preview, setPreview] = useState<PetPreviewTarget | null>(null)
@@ -135,11 +138,12 @@ export function PetStylePicker({ labelId }: { labelId: string }) {
     const download = state.downloads.find((d) => d.id === entry.id)
     const catalog = state.catalog.find((p) => p.id === entry.id)
     const installedVersion = installedRecord?.version
-    const update = Boolean(catalog && installedVersion && comparePetVersions(catalog.version, installedVersion) > 0)
+    const update = Boolean(catalog && !installedRecord?.plugin && installedVersion && comparePetVersions(catalog.version, installedVersion) > 0)
     const active = selected === entry.id
     const format = installedRecord?.format ?? entry.format ?? 'antumi'
     const spriteVersion = installedRecord?.spriteVersion ?? entry.spriteVersion
-    const source = isBuiltin ? 'builtin' : (installedRecord?.source ?? entry.source ?? 'official')
+    const source = isBuiltin ? 'builtin' : installedRecord?.plugin ? 'plugin' : (installedRecord?.source ?? entry.source ?? 'official')
+    const owner = installedRecord?.plugin ? pluginOwnerName(plugins, installedRecord.plugin.id) : null
     const author = installedRecord?.author ?? entry.author
     const percent = download ? Math.floor(download.received / Math.max(1, download.total) * 100) : 0
 
@@ -171,7 +175,7 @@ export function PetStylePicker({ labelId }: { labelId: string }) {
               : download
                 ? t('Pet.downloading', { percent })
                 : installed
-                  ? (author ? `${t('Pet.authorBy', { author })} · v${installedRecord?.version ?? entry.version}` : `${t('Pet.installed')} · v${installedRecord?.version ?? entry.version}`)
+                  ? (owner !== null ? t('Pet.fromPlugin', { name: owner }) : author ? `${t('Pet.authorBy', { author })} · v${installedRecord?.version ?? entry.version}` : `${t('Pet.installed')} · v${installedRecord?.version ?? entry.version}`)
                   : t('Pet.downloadAndUse', { size: Math.ceil((catalog?.size ?? 0) / 1024) })}
           </span>
         </button>
@@ -210,7 +214,7 @@ export function PetStylePicker({ labelId }: { labelId: string }) {
                 {t('Pet.updateAndUse')}
               </button>
             )}
-            {!isBuiltin && installed && (
+            {!isBuiltin && installed && owner === null && (
               <button type="button" className="button ghost" onClick={() => void remove(entry.id)}>
                 {t('Pet.remove')}
               </button>

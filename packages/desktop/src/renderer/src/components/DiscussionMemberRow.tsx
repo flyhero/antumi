@@ -5,12 +5,10 @@ import { defaultMemberName, memberAsJoining, memberProfileUnavailable, type Disc
 import { localized, t, tr } from '../i18n'
 import { agentLabel } from '../labels'
 import { providerFor } from '../model-provider-choice'
-import { ChatPicker } from './ChatPicker'
 import { DiscussionMemberModePicker } from './MemberModePicker'
 import { DiscussionMemberModelPicker } from './DiscussionMemberModelPicker'
 import { DiscussionProfilePicker } from './DiscussionProfilePicker'
 import { AgentIcon, ArrowDownIcon, ArrowUpIcon, CloseIcon } from './icons'
-import { ProviderPicker } from './ProviderPicker'
 
 const ROLE_HINTS = localized(() => ([t('DiscussionDraft.supporter'), t('DiscussionDraft.opponent'), t('DiscussionDraft.focusOnSecurityAndRisk'), t('DiscussionDraft.focusOnPerformanceAndCost'), t('DiscussionDraft.critic')]))
 
@@ -83,8 +81,6 @@ export function DiscussionMemberFields({ member: picked, index, agents, takenPro
   const member = memberAsJoining(picked, profiles)
   const profile = member.profileId ? profiles[member.profileId] : undefined
   const unavailable = memberProfileUnavailable(member, profiles)
-  // A saved config can name an agent this machine no longer has.
-  const memberAgents = agents.includes(member.agent) ? agents : [member.agent, ...agents]
   const effectiveProvider = providersSupported ? member.modelProvider : undefined
   const provider = providersSupported ? providerFor(providers, member.modelProvider, member.agent) : null
   const catalog = useAgentCatalog(member.agent, true, provider, effectiveProvider)
@@ -109,40 +105,19 @@ export function DiscussionMemberFields({ member: picked, index, agents, takenPro
             <AgentIcon agent={member.agent} />{[agentLabel(member.agent), model?.label ?? member.model ?? agentDefault?.model].filter(Boolean).join(' · ')}
           </span>
         ) : <>
-          <ChatPicker
-            label="Agent"
-            value={member.agent}
-            placeholder="Agent"
-            disabled={busy}
-            options={memberAgents.map((agent) => ({
-              value: agent,
-              label: agentLabel(agent),
-              icon: <AgentIcon agent={agent} />,
-              ...(!agents.includes(agent) ? { description: t('AgentPicker.notInstalled') } : {})
-            }))}
-            onChange={(value) => {
-              const agent = memberAgents.find((each) => each === value)
-              if (agent && agent !== picked.agent) onChange({ ...picked, agent, modelProvider: undefined, model: undefined, effort: undefined, permissionMode: undefined })
-            }}
-          />
-          {providersSupported && (
-            <span className="discussion-draft-provider">
-              <ProviderPicker
-                agent={member.agent}
-                value={member.modelProvider ?? null}
-                disabled={busy}
-                onChange={(modelProvider) => onChange({ ...picked, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })}
-              />
-            </span>
-          )}
           <DiscussionMemberModelPicker
+            agent={member.agent}
+            agents={agents}
+            onAgent={(agent) => { if (agent !== picked.agent) onChange({ ...picked, agent, modelProvider: undefined, model: undefined, effort: undefined, permissionMode: undefined }) }}
             member={member}
             catalog={catalog}
             provider={provider}
             providersSupported={providersSupported}
             defaultSelection={agentDefault}
             disabled={busy}
+            placement="above"
             onChange={onChange}
+            onProvider={(modelProvider) => onChange({ ...picked, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })}
           />
         </>}
         {modesSupported && (

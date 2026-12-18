@@ -1337,7 +1337,7 @@ describe('ChannelService', () => {
     expect(channels.hasChannels(profile.id)).toBe(false)
   })
 
-  it('sends standalone execution stats card before Feishu/Lark replies', async () => {
+  it('sends a single Feishu/Lark reply card with collapsible process and context footer', async () => {
     const lark = await channels.save({
       profileId: profile.id,
       platform: 'lark',
@@ -1390,17 +1390,26 @@ describe('ChannelService', () => {
     await settle()
     await deliverAll()
     const delivered = sent('deliver').filter((message) => message.channelId === lark.id && (message.op === 'card' || message.op === 'post'))
-    expect(delivered.map((message) => message.op)).toEqual(['card', 'post'])
+    expect(delivered.map((message) => message.op)).toEqual(['card'])
     expect(delivered[0]?.card).toMatchObject({
       schema: '2.0',
-      header: { title: { content: '⚠️ 已完成 · 6.0s' }, template: 'orange' },
       body: {
         elements: [
-          { tag: 'markdown', content: 'Token 输入 500 / 输出 50 / 合计 550 · 缓存命中 80.0% · 工具调用 1 次' },
-          { tag: 'markdown', content: '⚠️ 建议优化：耗时超过 5 秒', text_size: 'notation' }
+          { tag: 'markdown', content: '⚠️ **已完成 · 6.0s**' },
+          { tag: 'markdown', content: '一切正常。' },
+          {
+            tag: 'collapsible_panel',
+            expanded: false,
+            header: { title: { content: '📋 执行过程（1 次工具调用）' } }
+          },
+          {
+            tag: 'markdown',
+            text_size: 'notation',
+            content: '累计 ↑500 ↓50 · 缓存命中 80%\n⚠️ 建议优化：耗时超过 5 秒'
+          }
         ]
       }
     })
-    expect(delivered[1]?.text).toBe('一切正常。')
+    expect(channels.requests(lark.id, null, 1).items[0]?.delivery).toEqual({ state: 'sent', sent: 1, total: 1, error: null })
   })
 })

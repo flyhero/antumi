@@ -33,14 +33,14 @@ import {
   type ChannelTaskReport,
   type ChannelToolCall,
   type ChannelToolSpec,
+  type ChatContextUse,
   type ChatItem,
   type RoutineProfileRun,
   type Task
 } from '@antumi/protocol'
 import { midTurn } from './delegation-delivery-service'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
-import { platformCard } from './channel-cards'
-import { buildChannelStatsCard, channelMessages, channelNotice, redact, withoutMachinePaths } from './channel-output'
+import { buildFeishuReplyCard, channelMessages, channelNotice, redact, withoutMachinePaths, type FeishuReplyToolStep } from './channel-output'
 import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
@@ -1165,12 +1165,38 @@ export class ChannelService {
         : turn.metering?.models.length ? meteringTokens(turn.metering) : null
     const answer = turn.state === 'completed' ? this.options.conversations.replyOf(request.conversationId, request.id) : ''
     if (turn.state !== 'completed') return this.fail(request, 'failed', SAY.failed, usage, turn.error)
-    const stageToolCalls = afterAsked.slice(0, turnIndex).filter((item) => item.kind === 'tool').length
+    const stageToolItems = afterAsked.slice(0, turnIndex).filter((item): item is Extract<ChatItem, { kind: 'tool' }> => item.kind === 'tool')
+    const stageToolSteps: FeishuReplyToolStep[] = stageToolItems.map((item) => ({
+      name: item.display?.name || item.name,
+      title: item.title,
+      status: item.status === 'failed' || item.status === 'interrupted' || item.status === 'running' ? item.status : 'done'
+    }))
+    const latestState = [...items].reverse().find((item): item is Extract<ChatItem, { kind: 'state' }> => item.kind === 'state' && item.context !== null)
+    let cumulativeInput = 0
+    let cumulativeOutput = 0
+    let hasCumulative = false
+    for (const item of items) {
+      if (item.kind !== 'turn') continue
+      if (item.usage && 'input' in item.usage) {
+        cumulativeInput += item.usage.input
+        cumulativeOutput += item.usage.output
+        hasCumulative = true
+      } else if (item.metering?.models.length) {
+        for (const model of item.metering.models) {
+          cumulativeInput += model.input
+          cumulativeOutput += model.output
+        }
+        hasCumulative = true
+      }
+    }
     void this.answer(request, answer || SAY.noAnswer, usage, {
       turnUsage: turn.usage,
       turnMetering: turn.metering,
       turnDurationMs: turn.durationMs,
-      stageToolCalls
+      stageToolCalls: stageToolItems.length,
+      stageToolSteps,
+      context: latestState?.context ?? null,
+      cumulativeUsage: hasCumulative ? { input: cumulativeInput, output: cumulativeOutput } : null
     })
   }
 
@@ -1183,6 +1209,9 @@ export class ChannelService {
       turnMetering: Extract<ChatItem, { kind: 'turn' }>['metering']
       turnDurationMs: number | null
       stageToolCalls: number
+      stageToolSteps: FeishuReplyToolStep[]
+      context: ChatContextUse | null
+      cumulativeUsage: { input: number; output: number } | null
     }
   ): Promise<void> {
     const channel = this.store.channel(request.channelId)
@@ -1200,18 +1229,9 @@ export class ChannelService {
       }
     }
     const endedAt = this.now()
-    const toolCalls = Math.max(stats?.stageToolCalls ?? 0, this.store.toolCalls(request.id).length)
+    const storedToolCalls = this.store.toolCalls(request.id)
+    const toolCalls = Math.max(stats?.stageToolCalls ?? 0, storedToolCalls.length)
     const durationMs = current.startedAt !== null ? Math.max(0, endedAt - current.startedAt) : (stats?.turnDurationMs ?? null)
-    const statsCard = channel.platform === 'feishu' || channel.platform === 'lark'
-      ? platformCard(channel.platform, buildChannelStatsCard({
-        durationMs,
-        usage: stats?.turnUsage ?? null,
-        metering: stats?.turnMetering ?? null,
-        totalTokens,
-        toolCalls,
-        thresholds: channel.statsThresholds
-      }))
-      : null
     const roots = projectsOf({ roots: channel.projectPaths }).map(({ name, root }) => ({ name, root }))
     const secret = current.wecom ? this.options.credentials.get(credentialProvider(channel), channel.id)?.payload.secret : null
     const hide = [email, secret].filter((value): value is string => !!value)
@@ -1219,14 +1239,41 @@ export class ChannelService {
     const { messages, redacted } = channelMessages(channel.platform, body, { home: this.home, roots, hide })
     const pieces = redacted ? [...messages, SAY.redactedNote] : messages.length ? messages : [SAY.noAnswer]
     const addressed = this.replyTo(request, thread)
+    const isFeishu = channel.platform === 'feishu' || channel.platform === 'lark'
+    const rawSteps: FeishuReplyToolStep[] = stats?.stageToolSteps.length
+      ? stats.stageToolSteps
+      : storedToolCalls.map((call) => ({
+        name: call.tool,
+        title: call.target.replace(/\s*✗$/, ''),
+        status: call.target.endsWith('✗') ? 'failed' : 'done'
+      }))
+    const sanitizedSteps = rawSteps.map((step) => ({
+      ...step,
+      title: redact(withoutMachinePaths(step.title, this.home, roots), hide).text
+    }))
+    const replyCard = isFeishu
+      ? buildFeishuReplyCard({
+        body: pieces[0] ?? SAY.noAnswer,
+        durationMs,
+        usage: stats?.turnUsage ?? null,
+        metering: stats?.turnMetering ?? null,
+        totalTokens,
+        toolCalls,
+        toolSteps: sanitizedSteps,
+        context: stats?.context ?? null,
+        cumulativeUsage: stats?.cumulativeUsage ?? null,
+        thresholds: channel.statsThresholds
+      })
+      : null
+    const postPieces = replyCard ? pieces.slice(1) : pieces
     this.store.transaction(() => {
       this.store.updateRequest(request.id, { state: 'answered', endedAt, totalTokens, redacted })
-      if (statsCard) {
+      if (replyCard) {
         this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'card', payload: {
-          place: addressed.place, thread: addressed.thread, target: null, text: null, emoji: null, card: statsCard, cardId: null
+          place: addressed.place, thread: addressed.thread, target: null, text: null, emoji: null, card: replyCard, cardId: null
         } }, endedAt)
       }
-      for (const [index, message] of pieces.entries()) {
+      for (const [index, message] of postPieces.entries()) {
         const wecom = addressed.wecom
         this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'post', payload: {
           ...addressed, target: null, text: message, emoji: null,

@@ -1,4 +1,4 @@
-import { CHANNEL_STATS_DEFAULTS, MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform, type ChannelStatsThresholds, type ChatItem, type ModelMetering } from '@antumi/protocol'
+import { CHANNEL_STATS_DEFAULTS, MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform, type ChannelStatsThresholds, type ChatContextUse, type ChatItem, type ModelMetering } from '@antumi/protocol'
 import type { ChannelCard } from './channel-cards'
 
 // What an agent answered, made fit to post where a stranger reads it: nothing that looks like a
@@ -291,5 +291,119 @@ export function buildChannelStatsCard(input: ChannelStatsFooterInput): ChannelCa
     sections: [metricParts.join(' · ')],
     buttons: [],
     ...(warning ? { note: `⚠️ 建议优化：${exceeded.join('、')}` } : {})
+  }
+}
+
+export type FeishuReplyToolStep = {
+  name: string
+  title: string
+  status: 'done' | 'failed' | 'interrupted' | 'running'
+}
+
+export type FeishuReplyCardInput = ChannelStatsFooterInput & {
+  body: string
+  toolSteps?: readonly FeishuReplyToolStep[]
+  context?: ChatContextUse | null
+  cumulativeUsage?: { input: number; output: number } | null
+}
+
+function formatCompactTokens(value: number): string {
+  if (value >= 1_000_000) {
+    const millions = value / 1_000_000
+    return `${millions.toFixed(millions % 1 === 0 ? 0 : 1)}M`
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+  }
+  return String(Math.max(0, Math.round(value)))
+}
+
+const MAX_CARD_TOOL_STEPS = 25
+const MAX_CARD_TOOL_TITLE_CHARS = 120
+
+function formatToolStepsMarkdown(steps: readonly FeishuReplyToolStep[]): string {
+  const shown = steps.slice(0, MAX_CARD_TOOL_STEPS).map((step, index) => {
+    const mark = step.status === 'failed' ? '✗' : step.status === 'interrupted' ? '⊘' : '✓'
+    const cleanName = step.name.replaceAll('`', "'").trim() || 'tool'
+    const rawTitle = step.title.replace(/\s+/g, ' ').trim()
+    const clipped = rawTitle.length > MAX_CARD_TOOL_TITLE_CHARS ? `${rawTitle.slice(0, MAX_CARD_TOOL_TITLE_CHARS)}…` : rawTitle
+    const titlePart = clipped ? ` \`${clipped.replaceAll('`', "'")}\`` : ''
+    return `${index + 1}. **${cleanName}**${titlePart} ${mark}`
+  })
+  if (steps.length > MAX_CARD_TOOL_STEPS) {
+    shown.push(`… 其余 ${steps.length - MAX_CARD_TOOL_STEPS} 次工具调用已省略`)
+  }
+  return shown.join('\n')
+}
+
+// Single-card Feishu/Lark Schema 2.0 reply: status + duration, markdown body, collapsible tool
+// process panel, and compact context / cumulative token / cache hit footer.
+export function buildFeishuReplyCard(input: FeishuReplyCardInput): Record<string, unknown> {
+  const { durationSecText, exceeded } = evaluateChannelStats(input)
+  const { inputTokens, output, total, cacheHitRate } = summarizeTurnTokens(input)
+  const warning = exceeded.length > 0
+  const statusIcon = warning ? '⚠️' : '✅'
+  const statusLine = durationSecText ? `${statusIcon} **已完成 · ${durationSecText}**` : `${statusIcon} **已完成**`
+
+  const elements: Record<string, unknown>[] = [
+    { tag: 'markdown', content: statusLine },
+    { tag: 'markdown', content: input.body }
+  ]
+
+  const steps = input.toolSteps ?? []
+  const toolCount = Math.max(input.toolCalls, steps.length)
+  if (toolCount > 0) {
+    const panelBody = steps.length > 0 ? formatToolStepsMarkdown(steps) : `本轮共执行 ${toolCount} 次工具调用。`
+    elements.push({
+      tag: 'collapsible_panel',
+      expanded: false,
+      padding: '8px 12px 8px 12px',
+      vertical_spacing: '8px',
+      border: { color: 'grey', corner_radius: '8px' },
+      header: {
+        title: { tag: 'plain_text', content: `📋 执行过程（${toolCount} 次工具调用）` },
+        vertical_align: 'center',
+        icon: { tag: 'standard_icon', token: 'down-small-ccm_outlined', size: '16px 16px' },
+        icon_position: 'right',
+        icon_expanded_angle: -180
+      },
+      elements: [{ tag: 'markdown', content: panelBody }]
+    })
+  }
+
+  const footerParts: string[] = []
+  if (input.context && input.context.used > 0) {
+    if (input.context.window && input.context.window > 0) {
+      const pct = Math.round((input.context.used / input.context.window) * 100)
+      footerParts.push(`上下文 ${formatCompactTokens(input.context.used)}/${formatCompactTokens(input.context.window)} (${pct}%)`)
+    } else {
+      footerParts.push(`上下文 ${formatCompactTokens(input.context.used)}`)
+    }
+  }
+  const cumIn = input.cumulativeUsage?.input ?? inputTokens
+  const cumOut = input.cumulativeUsage?.output ?? output
+  if (cumIn !== null && cumOut !== null) {
+    footerParts.push(`累计 ↑${formatCompactTokens(cumIn)} ↓${formatCompactTokens(cumOut)}`)
+  } else if (total !== null) {
+    footerParts.push(`Token 合计 ${formatCompactTokens(total)}`)
+  }
+  if (cacheHitRate !== null) {
+    footerParts.push(`缓存命中 ${cacheHitRate.toFixed(1).replace(/\.0$/, '')}%`)
+  }
+  if (footerParts.length > 0 || warning) {
+    const lines: string[] = []
+    if (footerParts.length > 0) lines.push(footerParts.join(' · '))
+    if (warning) lines.push(`⚠️ 建议优化：${exceeded.join('、')}`)
+    elements.push({ tag: 'markdown', content: lines.join('\n'), text_size: 'notation' })
+  }
+
+  return {
+    schema: '2.0',
+    config: { wide_screen_mode: true },
+    body: {
+      direction: 'vertical',
+      vertical_spacing: '12px',
+      elements
+    }
   }
 }

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
@@ -34,9 +35,17 @@ const ApiStatus = z.looseObject({
   serverEnabled: z.boolean().catch(true)
 })
 
+function canonicalDir(folder: string): string {
+  try {
+    return realpathSync.native(folder)
+  } catch {
+    return path.resolve(folder)
+  }
+}
+
 function sameDir(a: string, b: string): boolean {
-  const left = path.resolve(a)
-  const right = path.resolve(b)
+  const left = canonicalDir(a)
+  const right = canonicalDir(b)
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 

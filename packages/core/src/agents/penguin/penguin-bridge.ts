@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { z } from 'zod'
 import { ACP_LITERAL_PROMPT } from '../acp/acp-dialect'
@@ -108,11 +108,19 @@ function parseArguments(raw: string): unknown {
   try { return JSON.parse(raw) } catch { return raw }
 }
 
-// The same folder, as two paths name it: resolved, and case-folded where Windows does not tell
-// the case of a path apart.
+// The same folder, as two paths name it: links (junctions, symlinks) resolved, and case-folded
+// where Windows does not tell the case of a path apart.
+function canonicalFolder(folder: string): string {
+  try {
+    return realpathSync.native(folder)
+  } catch {
+    return path.resolve(folder)
+  }
+}
+
 function sameFolder(a: string, b: string): boolean {
-  const left = path.resolve(a)
-  const right = path.resolve(b)
+  const left = canonicalFolder(a)
+  const right = canonicalFolder(b)
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 

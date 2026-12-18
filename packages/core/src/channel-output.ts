@@ -1,4 +1,5 @@
 import { CHANNEL_STATS_DEFAULTS, MAX_CHANNEL_ANSWER_CHARS, channelPlatform, type ChannelPlatform, type ChannelStatsThresholds, type ChatItem, type ModelMetering } from '@antumi/protocol'
+import type { ChannelCard } from './channel-cards'
 
 // What an agent answered, made fit to post where a stranger reads it: nothing that looks like a
 // secret, no path that tells of the machine, nothing the platform would read as a mention or a
@@ -245,18 +246,21 @@ function summarizeTurnTokens(input: Pick<ChannelStatsFooterInput, 'usage' | 'met
   return { inputTokens: null, output: null, total: input.totalTokens, cacheHitRate: null }
 }
 
-// Compact execution summary appended to Feishu/Lark replies, with an optimization warning when any threshold is exceeded.
-export function formatChannelStatsFooter(input: ChannelStatsFooterInput): string {
+function evaluateChannelStats(input: ChannelStatsFooterInput): {
+  durationSecText: string | null
+  metricParts: string[]
+  exceeded: string[]
+} {
   const { inputTokens, output, total, cacheHitRate } = summarizeTurnTokens(input)
-  const parts: string[] = []
-  if (input.durationMs !== null) parts.push(`耗时 ${(Math.max(0, input.durationMs) / 1000).toFixed(1)} 秒`)
+  const durationSecText = input.durationMs !== null ? `${(Math.max(0, input.durationMs) / 1000).toFixed(1)}s` : null
+  const metricParts: string[] = []
   if (inputTokens !== null && output !== null && total !== null) {
-    parts.push(`Token 输入 ${inputTokens.toLocaleString('en-US')} / 输出 ${output.toLocaleString('en-US')} / 合计 ${total.toLocaleString('en-US')}`)
+    metricParts.push(`Token 输入 ${inputTokens.toLocaleString('en-US')} / 输出 ${output.toLocaleString('en-US')} / 合计 ${total.toLocaleString('en-US')}`)
   } else if (total !== null) {
-    parts.push(`Token 合计 ${total.toLocaleString('en-US')}`)
+    metricParts.push(`Token 合计 ${total.toLocaleString('en-US')}`)
   }
-  if (cacheHitRate !== null) parts.push(`缓存命中 ${cacheHitRate.toFixed(1)}%`)
-  parts.push(`工具调用 ${input.toolCalls} 次`)
+  if (cacheHitRate !== null) metricParts.push(`缓存命中 ${cacheHitRate.toFixed(1)}%`)
+  metricParts.push(`工具调用 ${input.toolCalls} 次`)
   const durationLimitMs = (input.thresholds?.durationSec ?? CHANNEL_STATS_DEFAULTS.durationSec) * 1000
   const tokensLimit = input.thresholds?.totalTokens ?? CHANNEL_STATS_DEFAULTS.totalTokens
   const toolsLimit = input.thresholds?.toolCalls ?? CHANNEL_STATS_DEFAULTS.toolCalls
@@ -264,5 +268,28 @@ export function formatChannelStatsFooter(input: ChannelStatsFooterInput): string
   if (input.durationMs !== null && input.durationMs > durationLimitMs) exceeded.push(`耗时超过 ${durationLimitMs / 1000} 秒`)
   if (total !== null && total > tokensLimit) exceeded.push(`Token 超过 ${tokensLimit.toLocaleString('en-US')}`)
   if (input.toolCalls > toolsLimit) exceeded.push(`工具调用超过 ${toolsLimit} 次`)
+  return { durationSecText, metricParts, exceeded }
+}
+
+// Compact execution summary text, with an optimization warning when any threshold is exceeded.
+export function formatChannelStatsFooter(input: ChannelStatsFooterInput): string {
+  const { metricParts, exceeded } = evaluateChannelStats(input)
+  const parts: string[] = []
+  if (input.durationMs !== null) parts.push(`耗时 ${(Math.max(0, input.durationMs) / 1000).toFixed(1)} 秒`)
+  parts.push(...metricParts)
   return `📊 ${parts.join(' · ')}${exceeded.length ? `\n⚠️ 建议优化：${exceeded.join('、')}` : ''}`
+}
+
+// Standalone execution stats card sent before the reply body on Feishu/Lark.
+export function buildChannelStatsCard(input: ChannelStatsFooterInput): ChannelCard {
+  const { durationSecText, metricParts, exceeded } = evaluateChannelStats(input)
+  const warning = exceeded.length > 0
+  const prefix = warning ? '⚠️ 已完成' : '✅ 已完成'
+  return {
+    title: durationSecText ? `${prefix} · ${durationSecText}` : prefix,
+    tone: warning ? 'orange' : 'green',
+    sections: [metricParts.join(' · ')],
+    buttons: [],
+    ...(warning ? { note: `⚠️ 建议优化：${exceeded.join('、')}` } : {})
+  }
 }

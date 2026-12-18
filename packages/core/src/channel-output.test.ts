@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_CHANNEL_ANSWER_CHARS } from '@antumi/protocol'
-import { channelMessages, formatChannelStatsFooter, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
+import { buildChannelStatsCard, channelMessages, formatChannelStatsFooter, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
 
 describe('what is posted for an agent', () => {
   it('hides what looks like a secret, and the values it is told to', () => {
@@ -125,5 +125,42 @@ describe('what is posted for an agent', () => {
       thresholds: { durationSec: 30 }
     })
     expect(customExceeded).toBe('📊 耗时 35.0 秒 · 工具调用 1 次\n⚠️ 建议优化：耗时超过 30 秒')
+  })
+
+  it('builds a standalone Feishu/Lark execution stats card with green/orange tone', () => {
+    const okCard = buildChannelStatsCard({
+      durationMs: 22_200,
+      usage: { input: 48_363, output: 766 },
+      metering: {
+        models: [{ model: 'gemini', input: 48_363, output: 766, cacheRead: 21_908, cacheWrite: 0, cacheWrite1h: null, costUsd: null }],
+        calls: null,
+        callsEstimated: false,
+        reportedCostUsd: null
+      },
+      totalTokens: 49_129,
+      toolCalls: 1
+    })
+    expect(okCard).toEqual({
+      title: '✅ 已完成 · 22.2s',
+      tone: 'green',
+      sections: ['Token 输入 48,363 / 输出 766 / 合计 49,129 · 缓存命中 45.3% · 工具调用 1 次'],
+      buttons: []
+    })
+
+    const warnCard = buildChannelStatsCard({
+      durationMs: 65_000,
+      usage: { input: 100, output: 50 },
+      metering: null,
+      totalTokens: 150,
+      toolCalls: 2,
+      thresholds: { durationSec: 60 }
+    })
+    expect(warnCard).toEqual({
+      title: '⚠️ 已完成 · 65.0s',
+      tone: 'orange',
+      sections: ['Token 输入 100 / 输出 50 / 合计 150 · 工具调用 2 次'],
+      buttons: [],
+      note: '⚠️ 建议优化：耗时超过 60 秒'
+    })
   })
 })

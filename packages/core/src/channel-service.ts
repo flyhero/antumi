@@ -39,7 +39,8 @@ import {
 } from '@antumi/protocol'
 import { midTurn } from './delegation-delivery-service'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
-import { channelMessages, channelNotice, formatChannelStatsFooter, redact, withoutMachinePaths } from './channel-output'
+import { platformCard } from './channel-cards'
+import { buildChannelStatsCard, channelMessages, channelNotice, redact, withoutMachinePaths } from './channel-output'
 import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
@@ -1201,25 +1202,30 @@ export class ChannelService {
     const endedAt = this.now()
     const toolCalls = Math.max(stats?.stageToolCalls ?? 0, this.store.toolCalls(request.id).length)
     const durationMs = current.startedAt !== null ? Math.max(0, endedAt - current.startedAt) : (stats?.turnDurationMs ?? null)
-    const statsFooter = channel.platform === 'feishu' || channel.platform === 'lark'
-      ? formatChannelStatsFooter({
+    const statsCard = channel.platform === 'feishu' || channel.platform === 'lark'
+      ? platformCard(channel.platform, buildChannelStatsCard({
         durationMs,
         usage: stats?.turnUsage ?? null,
         metering: stats?.turnMetering ?? null,
         totalTokens,
         toolCalls,
         thresholds: channel.statsThresholds
-      })
+      }))
       : null
     const roots = projectsOf({ roots: channel.projectPaths }).map(({ name, root }) => ({ name, root }))
     const secret = current.wecom ? this.options.credentials.get(credentialProvider(channel), channel.id)?.payload.secret : null
     const hide = [email, secret].filter((value): value is string => !!value)
-    const body = [text, ...current.notes, ...(statsFooter ? [statsFooter] : [])].join('\n\n')
+    const body = [text, ...current.notes].join('\n\n')
     const { messages, redacted } = channelMessages(channel.platform, body, { home: this.home, roots, hide })
     const pieces = redacted ? [...messages, SAY.redactedNote] : messages.length ? messages : [SAY.noAnswer]
     const addressed = this.replyTo(request, thread)
     this.store.transaction(() => {
       this.store.updateRequest(request.id, { state: 'answered', endedAt, totalTokens, redacted })
+      if (statsCard) {
+        this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'card', payload: {
+          place: addressed.place, thread: addressed.thread, target: null, text: null, emoji: null, card: statsCard, cardId: null
+        } }, endedAt)
+      }
       for (const [index, message] of pieces.entries()) {
         const wecom = addressed.wecom
         this.store.addOutbox({ id: randomUUID(), channelId: channel.id, requestId: request.id, op: 'post', payload: {

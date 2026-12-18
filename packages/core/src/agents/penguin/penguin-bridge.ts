@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { z } from 'zod'
 import { ACP_LITERAL_PROMPT } from '../acp/acp-dialect'
 
@@ -10,6 +12,12 @@ import { ACP_LITERAL_PROMPT } from '../acp/acp-dialect'
 // side and AMSP here, as the ACP server PenguinHarness does not ship would have, so Antumi's
 // generic ACP driver runs it. No process or socket: penguin-bridge-main.ts gives it the connection
 // and the stdio.
+//
+// The run request names only the Session and the input: the folder a conversation works in is the
+// Workspace on the Agent's API tab, fixed per Session. The bridge refuses a run whose
+// session_meta names another workspace than the session/cwd Antumi opened it with. Which ACP
+// Session became which AMSP Session is kept in `sessionsFile` (Antumi's conversation folder),
+// so a later stage of the same conversation loads and continues the same AMSP Session.
 
 export type PenguinFetch = (input: string, init?: RequestInit) => Promise<Response>
 
@@ -20,6 +28,8 @@ export type PenguinBridgeOptions = {
   agentId: string
   // The key from the Agent's API tab; null for keyless access.
   apiKey: string | null
+  // Where the ACP Session id → AMSP Session id map is kept across stages; omitted, only in memory.
+  sessionsFile?: string
   send: (frame: unknown) => void
   version?: string
   fetchImpl?: PenguinFetch
@@ -38,7 +48,7 @@ const ModeChange = z.looseObject({ sessionId: z.string(), modeId: z.string() })
 const Outcome = z.looseObject({ outcome: z.looseObject({ outcome: z.string(), optionId: z.string().optional() }) })
 const ErrorBody = z.looseObject({ error: z.looseObject({ code: z.string().optional(), message: z.string().optional() }) })
 
-const Record = z.looseObject({
+const Envelope = z.looseObject({
   type: z.string(),
   payload: z.looseObject({ type: z.string().optional() }),
   origin: z.array(z.string()).optional()
@@ -54,8 +64,10 @@ const FullToolCall = z.looseObject({ type: z.literal('tool_call'), name: z.strin
 const PartialToolOutput = z.looseObject({ type: z.literal('partial_tool_call_output'), event_type: z.string().optional(), output: z.string().catch(''), tool_call_id: z.string() })
 const FullToolOutput = z.looseObject({ type: z.literal('tool_call_output'), output: z.string().catch(''), status: z.string().catch('completed'), tool_call_id: z.string() })
 
-const SessionMeta = z.looseObject({ session_id: z.string(), model_context_window: z.union([z.number(), z.string()]).optional() })
-const TokenUsage = z.looseObject({ session: z.looseObject({ total: z.number().catch(0) }).optional() })
+const SessionMeta = z.looseObject({ session_id: z.string(), model_context_window: z.union([z.number(), z.string()]).optional(), workspace: z.string().optional() })
+// The usage of the latest model request: what fills the context now (session.total is the
+// conversation's running sum over all requests, not its context use).
+const TokenUsage = z.looseObject({ request: z.looseObject({ total: z.number().catch(0) }).optional() })
 const RequestEnd = z.looseObject({ status: z.string(), error_code: z.string().optional(), error_message: z.string().optional(), retry_in_ms: z.number().optional() })
 const Abort = z.looseObject({ error_code: z.string().optional(), error_message: z.string().optional() })
 
@@ -66,9 +78,10 @@ const Approvals = z.looseObject({
   })).catch([])
 })
 
+// The approval API takes only allow or deny: nothing is granted for later calls, so the card
+// offers only "allow once" and "reject".
 const OPTIONS = [
   { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
-  { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
   { optionId: 'reject', kind: 'reject_once', name: 'Reject' }
 ]
 
@@ -83,15 +96,24 @@ function kindOf(name: string): string {
   return 'other'
 }
 
+const ToolInput = z.looseObject({ path: z.string().optional(), file_path: z.string().optional(), filePath: z.string().optional() })
+
 function locationsOf(name: string, input: unknown): { path: string }[] {
-  if (!input || typeof input !== 'object') return []
-  const record = input as Record<string, unknown>
-  const file = typeof record.path === 'string' ? record.path : typeof record.file_path === 'string' ? record.file_path : typeof record.filePath === 'string' ? record.filePath : null
+  const record = ToolInput.safeParse(input).data
+  const file = record?.path ?? record?.file_path ?? record?.filePath ?? null
   return file && kindOf(name) !== 'execute' ? [{ path: file }] : []
 }
 
 function parseArguments(raw: string): unknown {
   try { return JSON.parse(raw) } catch { return raw }
+}
+
+// The same folder, as two paths name it: resolved, and case-folded where Windows does not tell
+// the case of a path apart.
+function sameFolder(a: string, b: string): boolean {
+  const left = path.resolve(a)
+  const right = path.resolve(b)
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
 const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
@@ -109,11 +131,19 @@ type Session = {
   busy: boolean
   cancelled: boolean
   error: string | null
+  // The run stream ended with [DONE].
+  done: boolean
+  // A task_begin was not closed by a task_end: the server failed while driving that task.
+  taskOpen: boolean
+  // The first session_meta was compared with cwd.
+  workspaceChecked: boolean
   // The last streamed message of each kind, so its complete record is not shown twice.
   streamedText: boolean
   streamedThinking: boolean
   toolCalls: Map<string, ToolCallState>
   answered: Set<string>
+  // The current run's request, to drop it when there is no AMSP Session id to abort through yet.
+  runAbort: AbortController | null
 }
 
 // One SSE event: its name (control frames only), id and joined data lines.
@@ -156,9 +186,20 @@ function httpError(status: number, body: string): string {
 export class PenguinBridge {
   private readonly sessions = new Map<string, Session>()
   private readonly asked = new Map<string, (result: unknown) => void>()
+  // ACP Session id → AMSP Session id, read from sessionsFile at start and written on each new one.
+  private readonly known: Record<string, string> = {}
   private permissionSerial = 0
 
-  constructor(private readonly options: PenguinBridgeOptions) {}
+  constructor(private readonly options: PenguinBridgeOptions) {
+    if (options.sessionsFile) {
+      try {
+        const parsed = z.record(z.string(), z.string()).safeParse(JSON.parse(readFileSync(options.sessionsFile, 'utf8')))
+        if (parsed.success) Object.assign(this.known, parsed.data)
+      } catch {
+        // No file yet: the first conversation writes it.
+      }
+    }
+  }
 
   // A frame from Antumi's ACP driver.
   async receive(raw: unknown): Promise<void> {
@@ -185,7 +226,7 @@ export class PenguinBridge {
       case 'initialize':
         return {
           protocolVersion: 1,
-          agentCapabilities: { loadSession: false, promptCapabilities: { image: false, embeddedContext: false } },
+          agentCapabilities: { loadSession: true, promptCapabilities: { image: false, embeddedContext: false } },
           authMethods: [],
           agentInfo: { name: 'antumi-penguin-bridge', version: this.options.version ?? '0' }
         }
@@ -214,17 +255,22 @@ export class PenguinBridge {
     return { sessionId: id }
   }
 
+  // Continues the AMSP Session this ACP Session became, from sessionsFile (or an id that is
+  // already an AMSP Session id). Unknown: session not found, and Antumi starts a handoff.
   private load(params: z.infer<typeof Opening>): Record<string, never> {
     const id = params.sessionId
     if (!id) throw new AcpError(-32602, 'sessionId is required')
-    // Only an AMSP Session id (session-…) can be continued.
-    if (!id.startsWith('session-')) throw new AcpError(-32602, `Session not found: ${id}`)
-    this.sessions.set(id, this.newSession(id, params.cwd, id))
+    const amspId = this.known[id] ?? (id.startsWith('session-') ? id : null)
+    if (!amspId) throw new AcpError(-32602, `Session not found: ${id}`)
+    this.sessions.set(id, this.newSession(id, params.cwd, amspId))
     return {}
   }
 
   private newSession(id: string, cwd: string, amspId: string | null = null): Session {
-    return { id, cwd, amspId, contextWindow: null, busy: false, cancelled: false, error: null, streamedText: false, streamedThinking: false, toolCalls: new Map(), answered: new Set() }
+    return {
+      id, cwd, amspId, contextWindow: null, busy: false, cancelled: false, error: null, done: false, taskOpen: false,
+      workspaceChecked: false, streamedText: false, streamedThinking: false, toolCalls: new Map(), answered: new Set(), runAbort: null
+    }
   }
 
   // The run that answers one prompt: everything it streams becomes session/update notifications,
@@ -238,29 +284,47 @@ export class PenguinBridge {
     session.busy = true
     session.cancelled = false
     session.error = null
+    session.done = false
+    session.taskOpen = false
     session.streamedText = false
     session.streamedThinking = false
     session.toolCalls.clear()
     session.answered.clear()
+    const controller = new AbortController()
+    session.runAbort = controller
     try {
       const body = { input, ...(session.amspId ? { session_id: session.amspId } : {}) }
-      const response = await this.fetch(`/agents/${this.agentPath()}/runs`, { method: 'POST', headers: this.headers(body !== undefined), body: JSON.stringify(body) })
+      let response: Response
+      try {
+        response = await this.request(`/agents/${this.agentPath()}/runs`, 'POST', body, controller.signal)
+      } catch (error) {
+        if (session.cancelled) return { stopReason: 'cancelled' }
+        throw error
+      }
       if (!response.ok) {
         const text = await response.text().catch(() => '')
         throw new AcpError(-32603, httpError(response.status, text))
       }
       if (!response.body) throw new AcpError(-32603, 'PenguinHarness 没有返回事件流')
-      const controller = new AbortController()
       const polling = this.pollApprovals(session, controller.signal).catch(() => {})
       try {
         await this.readRun(session, response.body)
+      } catch (error) {
+        if (!session.cancelled && !session.error) throw error
       } finally {
         controller.abort()
         await polling
       }
       if (session.error) throw new AcpError(-32603, session.error)
+      if (!session.cancelled) {
+        // The API docs: a body that ends without [DONE] means the connection broke and the run's
+        // outcome is unknown; a last task_begin with no task_end means the server failed driving it.
+        if (!session.done) throw new AcpError(-32603, 'PenguinHarness 的事件流在结束前断开（没有收到 [DONE]），这次运行的结果未知')
+        if (session.taskOpen) throw new AcpError(-32603, 'PenguinHarness 的这次运行没有正常结束（最后一个任务没有结束记录），服务端可能出错')
+      }
       return { stopReason: session.cancelled ? 'cancelled' : 'end_turn' }
     } finally {
+      session.runAbort = null
       session.busy = false
     }
   }
@@ -269,11 +333,19 @@ export class PenguinBridge {
     const reader = body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let finished = false
     try {
-      while (!finished) {
-        const { value, done } = await reader.read()
-        if (done) break
+      for (;;) {
+        let chunkDone = false
+        let value: Uint8Array | undefined
+        try {
+          const chunk = await reader.read()
+          chunkDone = chunk.done
+          value = chunk.value
+        } catch (error) {
+          if (session.cancelled || session.error) return
+          throw error
+        }
+        if (chunkDone || value === undefined) return
         buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
         let end: number
         while ((end = buffer.indexOf('\n\n')) >= 0) {
@@ -283,7 +355,7 @@ export class PenguinBridge {
           if (!event) continue
           // A named event is a control frame (ping); only unnamed events carry records.
           if (event.event !== undefined) continue
-          if (event.data === '[DONE]') { finished = true; break }
+          if (event.data === '[DONE]') { session.done = true; return }
           let parsed: unknown
           try { parsed = JSON.parse(event.data) } catch { continue }
           this.record(session, parsed)
@@ -296,22 +368,42 @@ export class PenguinBridge {
 
   // One AMSP record of the main conversation (a subagent's, which carries origin, is left out).
   private record(session: Session, raw: unknown): void {
-    const record = Record.safeParse(raw).data
-    if (!record || record.origin?.length) return
-    if (record.type === 'session_meta') {
-      const meta = SessionMeta.safeParse(record.payload).data
+    const envelope = Envelope.safeParse(raw).data
+    if (!envelope || envelope.origin?.length) return
+    if (envelope.type === 'session_meta') {
+      const meta = SessionMeta.safeParse(envelope.payload).data
       if (meta) {
         session.amspId = meta.session_id
+        this.remember(session)
         const size = Number(meta.model_context_window)
         if (Number.isFinite(size) && size > 0) session.contextWindow = size
+        if (!session.workspaceChecked) {
+          session.workspaceChecked = true
+          if (session.cwd && meta.workspace && !sameFolder(meta.workspace, session.cwd)) {
+            session.error = `PenguinHarness 的会话工作区是 ${meta.workspace}，与 Antumi 的目录 ${session.cwd} 不一致：Agent API 的工作区由 Agent 的「API」标签页决定，不能按会话指定。请把那里设为 Antumi 的工作目录后再试`
+            session.runAbort?.abort()
+          }
+        }
       }
       return
     }
-    if (record.type === 'model_msg') {
-      this.modelMessage(session, record.payload)
+    if (envelope.type === 'model_msg') {
+      this.modelMessage(session, envelope.payload)
       return
     }
-    if (record.type === 'event_msg') this.eventMessage(session, record.payload)
+    if (envelope.type === 'event_msg') this.eventMessage(session, envelope.payload)
+  }
+
+  // Remembers which AMSP Session this ACP Session became, for a later stage to load.
+  private remember(session: Session): void {
+    if (!session.amspId || !this.options.sessionsFile || this.known[session.id] === session.amspId) return
+    this.known[session.id] = session.amspId
+    try {
+      mkdirSync(path.dirname(this.options.sessionsFile), { recursive: true })
+      writeFileSync(this.options.sessionsFile, `${JSON.stringify(this.known, null, 2)}\n`)
+    } catch {
+      // Remembering is best effort: the conversation still continues in this process.
+    }
   }
 
   private modelMessage(session: Session, payload: Record<string, unknown>): void {
@@ -388,8 +480,15 @@ export class PenguinBridge {
     switch (payload.type) {
       case 'token_usage': {
         const usage = TokenUsage.safeParse(payload).data
-        const used = usage?.session?.total ?? 0
-        if (session.contextWindow) this.update(session.id, { sessionUpdate: 'usage_update', used, size: session.contextWindow })
+        if (session.contextWindow) this.update(session.id, { sessionUpdate: 'usage_update', used: usage?.request?.total ?? 0, size: session.contextWindow })
+        return
+      }
+      case 'task_begin': {
+        session.taskOpen = true
+        return
+      }
+      case 'task_end': {
+        session.taskOpen = false
         return
       }
       case 'request_end': {
@@ -419,7 +518,7 @@ export class PenguinBridge {
       if (!session.amspId) { await sleep(150, signal); continue }
       let response: Response
       try {
-        response = await this.fetch(`/sessions/${encodeURIComponent(session.amspId)}/approvals?wait=30`, { method: 'GET', headers: this.headers(), signal })
+        response = await this.request(`/sessions/${encodeURIComponent(session.amspId)}/approvals?wait=30`, 'GET', undefined, signal)
       } catch {
         if (signal.aborted) return
         await sleep(500, signal)
@@ -454,20 +553,21 @@ export class PenguinBridge {
     const outcome = Outcome.safeParse(await answered).data?.outcome
     this.asked.delete(id)
     if (!session.amspId) return
-    const allow = outcome?.outcome === 'selected' && (outcome.optionId === 'once' || outcome.optionId === 'always')
-    await this.fetch(`/sessions/${encodeURIComponent(session.amspId)}/approvals/${encodeURIComponent(call.tool_call_id)}`, {
-      method: 'POST',
-      headers: this.headers({ decision: allow ? 'allow' : 'deny' }),
-      body: JSON.stringify({ decision: allow ? 'allow' : 'deny' })
-    }).catch(() => {})
+    const allow = outcome?.outcome === 'selected' && outcome.optionId === 'once'
+    await this.request(`/sessions/${encodeURIComponent(session.amspId)}/approvals/${encodeURIComponent(call.tool_call_id)}`, 'POST', { decision: allow ? 'allow' : 'deny' }).catch(() => {})
   }
 
   private async cancel(id: string): Promise<void> {
     const session = this.sessions.get(id)
     if (!session) return
     session.cancelled = true
-    if (!session.amspId) return
-    await this.fetch(`/sessions/${encodeURIComponent(session.amspId)}/abort`, { method: 'POST', headers: this.headers({}), body: '{}' }).catch(() => {})
+    if (session.amspId) {
+      await this.request(`/sessions/${encodeURIComponent(session.amspId)}/abort`, 'POST').catch(() => {})
+      return
+    }
+    // The run's first stream names the AMSP Session (session_meta); before that there is no id
+    // to abort through the Session. Disconnecting the run aborts it, the API docs say.
+    session.runAbort?.abort()
   }
 
   private update(sessionId: string, update: Record<string, unknown>): void {
@@ -478,16 +578,21 @@ export class PenguinBridge {
     return this.options.agentId.split('/').map(encodeURIComponent).join('/')
   }
 
-  private headers(body?: unknown): Record<string, string> {
+  private headers(): Record<string, string> {
     const headers: Record<string, string> = { accept: 'text/event-stream, application/json' }
     if (this.options.apiKey) headers.authorization = `Bearer ${this.options.apiKey}`
-    if (body !== undefined) headers['content-type'] = 'application/json'
     return headers
   }
 
-  private fetch(path: string, init: RequestInit): Promise<Response> {
+  private request(route: string, method: 'GET' | 'POST', body?: unknown, signal?: AbortSignal): Promise<Response> {
+    const headers = this.headers()
+    if (body !== undefined) headers['content-type'] = 'application/json'
     const base = this.options.baseUrl.replace(/\/+$/, '')
     const impl = this.options.fetchImpl ?? fetch
-    return impl(`${base}${path}`, init)
+    return impl(`${base}${route}`, {
+      method, headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {})
+    })
   }
 }

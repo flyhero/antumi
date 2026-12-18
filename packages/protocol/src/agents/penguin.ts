@@ -27,7 +27,9 @@ export const penguin: AgentDescriptor = {
   defaultStartMode: 'ask',
   discussionMode: 'ask',
   readOnlyMode: 'ask',
-  capabilities: { unattended: false, bypass: false, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: false, modelProviders: [], accounts: false },
+  // The approval mode, model and workspace are the Agent's own API settings: Antumi cannot make
+  // it read-only, its Agent keeps its own memory, and it takes none of Antumi's MCP tools.
+  capabilities: { keepsOwnMemory: true, readOnly: false, unattended: false, bypass: false, autoMode: false, pathMentions: false, optionsWhileBusy: false, skills: false, userMcp: false, antumiMcp: false, modelProviders: [], accounts: false },
   environment: {
     role: '聊天界面通过 PenguinHarness 的本机 Agent API 运行指定 Agent；没装也可以使用其他 Agent。',
     install: '安装 PenguinHarness（https://penguin.ooo），并在目标 Agent 的「API」标签页开启 API 访问',

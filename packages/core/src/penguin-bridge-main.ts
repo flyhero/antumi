@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { z } from 'zod'
@@ -8,8 +9,13 @@ import { PenguinBridge } from './agents/penguin/penguin-bridge'
 // What an agent stage runs for PenguinHarness: the bridge between the ACP Antumi speaks on stdio
 // and the local server's Agent API (AMSP). The connection is found the way a person would: the
 // `penguin` CLI lists the Agents, an Agent with API access on is picked (PENGUIN_AGENT_API_ID
-// names one), its API status gives the real base URL, and the key comes from PENGUIN_AGENT_KEY (or is
-// left out when the Agent allows keyless access). Nothing is written anywhere.
+// names one), its API status gives the real base URL, and the key comes from PENGUIN_AGENT_KEY (or
+// is left out when the Agent allows keyless access).
+//
+// The run request names only a Session and its input: the folder a conversation works in is the
+// Workspace on the Agent's API tab, fixed for the Session. So the stage starts only where that
+// Workspace is this process's working folder (the stage's), and refuses otherwise with a message
+// saying what to set, rather than letting the Agent work in another folder.
 
 const execute = promisify(execFile)
 
@@ -24,9 +30,15 @@ const AgentRow = z.looseObject({ agentId: z.string(), apiEnabled: z.boolean().ca
 const ApiStatus = z.looseObject({
   agent: z.string(),
   baseUrl: z.string(),
-  api: z.looseObject({ enabled: z.boolean(), open: z.boolean().catch(false), approvalMode: z.string().catch(''), keys: z.array(z.unknown()).catch([]) }),
+  api: z.looseObject({ enabled: z.boolean(), open: z.boolean().catch(false), approvalMode: z.string().catch(''), workspace: z.string().nullable().catch(null), keys: z.array(z.unknown()).catch([]) }),
   serverEnabled: z.boolean().catch(true)
 })
+
+function sameDir(a: string, b: string): boolean {
+  const left = path.resolve(a)
+  const right = path.resolve(b)
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
 
 type Connection = { baseUrl: string; agentId: string; apiKey: string | null }
 
@@ -52,6 +64,13 @@ async function resolveConnection(): Promise<Connection> {
   }
   if (!status.serverEnabled) throw new Error('PenguinHarness 服务器的 Agent API 已关闭：请在 设置 → 服务器 → Agent API 打开')
   if (!status.api.enabled) throw new Error(`Agent ${status.agent} 的 API 访问未开启：请在它的「API」标签页打开「Enable API access」，或用环境变量 PENGUIN_AGENT_API_ID 指定别的 Agent`)
+  const cwd = process.cwd()
+  if (status.api.workspace === null) {
+    throw new Error(`该 Agent 的 Agent API 没有设置工作区（新会话会在临时目录里运行），当前 Antumi 的工作目录是 ${cwd}。请到该 Agent 的「API」标签页把 Workspace 设为这个目录后再试`)
+  }
+  if (!sameDir(status.api.workspace, cwd)) {
+    throw new Error(`该 Agent 的 Agent API 工作区是 ${status.api.workspace}，当前 Antumi 的工作目录是 ${cwd}，两者不一致：Agent 会在别的目录里工作。请到该 Agent 的「API」标签页把 Workspace 设为当前目录后再试`)
+  }
   const apiKey = process.env.PENGUIN_AGENT_KEY?.trim() || null
   if (!apiKey && !status.api.open) throw new Error(`缺少 API key：请在 Agent ${status.agent} 的「API」标签页「Keys」下生成一个，并把它设为本机环境变量 PENGUIN_AGENT_KEY`)
   const baseUrl = process.env.PENGUIN_AGENT_API_URL?.trim() || status.baseUrl
@@ -62,7 +81,11 @@ const write = (frame: unknown) => { process.stdout.write(`${JSON.stringify(frame
 
 async function start(): Promise<PenguinBridge> {
   const connection = await resolveConnection()
-  return new PenguinBridge({ ...connection, send: write })
+  return new PenguinBridge({
+    ...connection,
+    sessionsFile: process.env.PENGUIN_ACP_SESSIONS_FILE?.trim() || undefined,
+    send: write
+  })
 }
 
 const bridge = await start().catch((error: unknown) => {

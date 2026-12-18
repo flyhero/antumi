@@ -806,7 +806,7 @@ Kiro CLI（`kiro`）使用官方 `kiro-cli acp --agent-engine=v3` 和通用 ACP 
 
 OpenClaw 使用官方 `openclaw acp` 桥接用户已配置的 Gateway。默认由桥为每个新会话分配独立的 Gateway 键，重开优先走 `session/resume`。ACP 模式表示思考强度，权限由 Gateway 管理，Antumi 只接收它转交的命令审批。桥拒绝会话级 MCP，因此不传服务器，也不提供依赖 Antumi MCP 的委派工具。见 [OpenClaw](OPENCLAW.md)。
 
-PenguinHarness（`penguin`）不说 ACP，但本机服务提供 Agent API（AMSP，SSE）：Antumi 带一个桥（`penguin-bridge-main.ts`，打包为 `penguin-bridge.mjs`），一侧说 ACP，一侧调 `POST /agents/:project/:agent/runs` 的记录流，把 session_meta、文本、思维链、工具调用与输出、token 用量转成 ACP update；`always-ask` 下挂起的工具调用经 `GET /sessions/:id/approvals` 长轮询转成 `session/request_permission`，答案 POST 回同一个资源。连接来自 `penguin agent ls --json` 和 `penguin agent api status --json`，key 取自环境变量 `PENGUIN_AGENT_KEY`，也可用 `PENGUIN_AGENT_API_ID`、`PENGUIN_AGENT_API_URL` 覆盖。审批模式、模型和工作目录都是该 Agent 的 API 配置，Antumi 只提供 `ask` 一种模式；会话 id 是桥进程内的映射，进程退出后继续会话走交接。细节见 [PenguinHarness](PENGUIN.md)。
+PenguinHarness（`penguin`）不说 ACP，但本机服务提供 Agent API（AMSP，SSE）：Antumi 带一个桥（`penguin-bridge-main.ts`，打包为 `penguin-bridge.mjs`），一侧说 ACP，一侧调 `POST /agents/:project/:agent/runs` 的记录流，把 session_meta、文本、思维链、工具调用与输出、token 用量转成 ACP update；`always-ask` 下挂起的工具调用经 `GET /sessions/:id/approvals` 长轮询转成 `session/request_permission`，答案 POST 回同一个资源。连接来自 `penguin agent ls --json` 和 `penguin agent api status --json`，key 取自环境变量 `PENGUIN_AGENT_KEY`，也可用 `PENGUIN_AGENT_API_ID`、`PENGUIN_AGENT_API_URL` 覆盖。审批模式、模型和工作目录都是该 Agent 的 API 配置，Antumi 只提供 `ask` 一种模式，启动时核对 Agent API 的工作区与当前工作目录一致，首轮的 `session_meta` 也会再比一次；ACP 会话 id → AMSP 会话 id 记在会话目录（`penguin/sessions.json`），`session/load` 继续原会话。细节见 [PenguinHarness](PENGUIN.md)。
 
 ### 项目 Star
 

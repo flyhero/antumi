@@ -4,7 +4,7 @@ import { t } from './i18n'
 
 // Settings chosen for the call; empty on the defaults.
 export function callModelText(call: Pick<AgentCall, 'profile' | 'serviceTier'>): string {
-  const tier = call.serviceTier === 'default' ? 'Standard' : call.serviceTier === 'priority' ? 'Fast' : call.serviceTier
+  const tier = call.serviceTier === 'default' ? 'Standard' : call.serviceTier === 'priority' || call.serviceTier === 'fast' ? 'Fast' : call.serviceTier
   return [call.profile.model, call.profile.effort ? effortLabel(call.profile.effort) : null, tier].filter(Boolean).join(' · ')
 }
 

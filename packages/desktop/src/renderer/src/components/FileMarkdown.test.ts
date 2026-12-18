@@ -246,4 +246,19 @@ describe('Markdown file preview', () => {
     expect(html).not.toContain('<h2>')
     expect(html).not.toContain('<script')
   })
+
+  it('renders Unicode box-drawing diagrams as aligned vector SVGs with zoom/source controls and verbatim copy', () => {
+    copyText.mockClear()
+    const box = '┌────────┐\n│ 核心服务 │\n└────────┘'
+    const tree = 'project/\n├── src/\n└── README.md'
+    const html = render(`\`\`\`text\n${box}\n\n\`\`\`\n\n\`\`\`text\n${tree}\n\`\`\``)
+    expect(html.match(/class="chat-code chat-diagram chat-box-diagram"/g)).toHaveLength(1)
+    expect(html).toContain('class="box-diagram-svg"')
+    expect(html).toContain('放大查看')
+    expect(html).toContain('看源码')
+    expect(html).toContain('>核心服务</text>')
+    // Simple file tree stays a regular code block.
+    expect(html).toContain('├── src/')
+    expect(copyText.mock.calls).toEqual([[`${box}\n`], [tree]])
+  })
 })

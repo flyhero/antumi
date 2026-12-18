@@ -318,6 +318,43 @@ describe('send to a new conversation', () => {
     expect(renderMenu({ ...crashed, discussionId: '66666666-6666-4666-8666-666666666666' })).not.toContain('重新启动')
   })
 
+  it('offers hand off in the context menu only where core takes it', () => {
+    function InlineMenu(props: ComponentProps<typeof ConversationContextMenu>) {
+      const tree = ConversationContextMenu(props)
+      return isValidElement<{ children?: ReactNode }>(tree) ? createElement('div', null, tree.props.children) : null
+    }
+    const renderMenu = (conversation: Conversation) =>
+      renderToStaticMarkup(createElement(InlineMenu, { conversation, at: { x: 0, y: 0 }, onClose: () => {}, onRename: () => {}, onHandoff: () => {} }))
+
+    connect()
+    expect(renderMenu(source)).toContain('移交')
+    // A saved agent keeps its agent and a helper belongs to its main conversation: core refuses both.
+    expect(renderMenu({ ...source, profile })).not.toContain('移交')
+    expect(renderMenu({ ...source, helperOf: '55555555-5555-4555-8555-555555555555' })).not.toContain('移交')
+  })
+
+  it('leaves out the menu entries core refuses for the conversation', () => {
+    function InlineMenu(props: ComponentProps<typeof ConversationContextMenu>) {
+      const tree = ConversationContextMenu(props)
+      return isValidElement<{ children?: ReactNode }>(tree) ? createElement('div', null, tree.props.children) : null
+    }
+    const renderMenu = (conversation: Conversation) =>
+      renderToStaticMarkup(createElement(InlineMenu, { conversation, at: { x: 0, y: 0 }, onClose: () => {}, onRename: () => {}, onHandoff: () => {} }))
+
+    connect(['conversation-pin', 'conversation-archive'])
+    const ordinary = renderMenu(source)
+    expect(ordinary).toContain('重命名')
+    expect(ordinary).toContain('置顶')
+    expect(ordinary).toContain('删除')
+    const channel = renderMenu({ ...source, channel: { channelId: '77777777-7777-4777-8777-777777777777', platform: 'slack', asker: 'u', place: 'c' } })
+    expect(channel).not.toContain('重命名')
+    expect(channel).not.toContain('置顶')
+    expect(renderMenu({ ...source, helperOf: '55555555-5555-4555-8555-555555555555' })).not.toContain('重命名')
+    for (const member of [{ parentConversationId: '55555555-5555-4555-8555-555555555555' }, { squadRunId: '55555555-5555-4555-8555-555555555555' }]) {
+      expect(renderMenu({ ...source, ...member })).not.toContain('删除')
+    }
+  })
+
   it('dismisses only the failures captured before continueConversation started, keeping newer workFailures alive', async () => {
     const crashed: Conversation = { ...source, sessionId: null, chat: { turn: 'idle' }, lastExit: { code: 1, at: 55 } }
     const { rpc, sent } = connect(['chat-options'])

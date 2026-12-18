@@ -673,6 +673,18 @@ export const MIGRATIONS = [
    CREATE INDEX scheduled_runs_retryable_limit ON scheduled_runs(json_extract(target, '$.conversationId'), created_at)
      WHERE limit_retired = 0 AND status <> 'started'
        AND (json_extract(target, '$.kind') = 'resume' OR json_type(target, '$.resumes') = 'object');`,
+  // The plugin a command was taken from (PluginChatCommands); null, the user's own.
+  `ALTER TABLE chat_commands ADD COLUMN plugin_id TEXT;`,
+  // The pins of a disabled plugin's commands, which come back with the plugin (ChatCommandStore.suspendPlugin).
+  `CREATE TABLE plugin_command_pins (plugin_id TEXT NOT NULL, name TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY (plugin_id, name));`,
+  // The plugin that created a task or opened a conversation (Task.plugin, Conversation.plugin), and
+  // each message a plugin sent, by the ref its user item and its turn are named after (PluginOrigins).
+  `ALTER TABLE tasks ADD COLUMN plugin_id TEXT;
+   ALTER TABLE conversations ADD COLUMN plugin_id TEXT;
+   CREATE TABLE plugin_messages (conversation_id TEXT NOT NULL, ref TEXT NOT NULL, plugin_id TEXT NOT NULL, at INTEGER NOT NULL,
+     PRIMARY KEY (conversation_id, ref));`,
+  // The plugin command a plugin's slash command runs instead of expanding its prompt (SavedChatCommand.run).
+  `ALTER TABLE chat_commands ADD COLUMN run TEXT;`,
   // What a routine does with its completed runs (Routine.handoff, JSON): hand the result on to a
   // named agent or team as a task (feature routine-handoff).
   `ALTER TABLE routines ADD COLUMN handoff TEXT;`,
@@ -695,7 +707,7 @@ const SELECT = `SELECT id, title, slug, details, status, agent, squad_id AS squa
   derived_from AS derivedFrom, abandon_reason AS abandonReason, source, source_snapshot AS sourceSnapshot, channel_source AS channelSource, images,
   awaiting_input AS awaitingInput, auto_run AS autoRun, plan, launch, attempts,
   source_investigation_conversation_id AS sourceInvestigationConversationId,
-  source_investigation_only AS sourceInvestigationOnly,
+  source_investigation_only AS sourceInvestigationOnly, plugin_id AS plugin,
   (SELECT id FROM conversations WHERE task_id = tasks.id ORDER BY created_at DESC LIMIT 1) AS conversationId,
   created_at AS createdAt, updated_at AS updatedAt FROM tasks`
 
@@ -712,7 +724,8 @@ const TaskRow = Task.omit({
   sourceInvestigationOnly: true,
   plan: true,
   launch: true,
-  attempts: true
+  attempts: true,
+  plugin: true
 }).extend({
   source: z.string().nullable(),
   sourceSnapshot: z.string().nullable(),
@@ -723,7 +736,8 @@ const TaskRow = Task.omit({
   sourceInvestigationOnly: z.number(),
   plan: z.string().nullable(),
   launch: z.string().nullable(),
-  attempts: z.string().nullable()
+  attempts: z.string().nullable(),
+  plugin: z.string().nullable()
 })
 const TaskImages = z.array(TaskImage)
 const TaskAttempts = z.array(TaskAttempt)
@@ -915,8 +929,9 @@ export class TaskStore {
         .all(ids)
         .map((row) => DependencyRow.parse(row))
     )
-    return rows.map((row) => ({
+    return rows.map(({ plugin, ...row }) => ({
       ...row,
+      ...(plugin ? { plugin } : {}),
       source: parseColumn(TaskSource, row.source, `source of task ${row.id}`),
       sourceSnapshot: parseColumn(SourceSnapshot, row.sourceSnapshot, `source snapshot of task ${row.id}`),
       channelSource: parseColumn(TaskChannelSource, row.channelSource, `channel source of task ${row.id}`),
@@ -989,12 +1004,13 @@ export class TaskStore {
     return this.many(`${SELECT} WHERE json_extract(channel_source, '$.channelId') = ? AND json_extract(channel_source, '$.tenant') = ? AND json_extract(channel_source, '$.place') = ? AND json_extract(channel_source, '$.messageId') = ?`, source.channelId, source.tenant, source.place, source.messageId)[0] ?? null
   }
 
-  create(title: string, initial: Pick<TaskPatch, 'details' | 'repos' | 'channelSource' | 'images' | 'agent' | 'squadId' | 'profileId' | 'source' | 'sourceSnapshot' | 'launch' | 'dependsOn'> = {}, link?: TaskCreationLink): Task {
+  // plugin: the plugin creating it (Task.plugin), kept for good.
+  create(title: string, initial: Pick<TaskPatch, 'details' | 'repos' | 'channelSource' | 'images' | 'agent' | 'squadId' | 'profileId' | 'source' | 'sourceSnapshot' | 'launch' | 'dependsOn'> & { plugin?: string } = {}, link?: TaskCreationLink): Task {
     const id = link?.id ?? randomUUID()
     const at = this.now()
     this.transaction(() => {
-      this.db.prepare(`INSERT INTO tasks (id, title, details, channel_source, status, created_at, updated_at, agent, squad_id, profile_id, images, source, source_snapshot, launch)
-        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, title, initial.details ?? '', initial.channelSource ? JSON.stringify(initial.channelSource) : null, at, at, initial.agent ?? null, initial.squadId ?? null, initial.profileId ?? null, JSON.stringify(initial.images ?? []), initial.source ? JSON.stringify(initial.source) : null, initial.sourceSnapshot ? JSON.stringify(initial.sourceSnapshot) : null, JSON.stringify(initial.launch ?? {}))
+      this.db.prepare(`INSERT INTO tasks (id, title, details, channel_source, status, created_at, updated_at, agent, squad_id, profile_id, images, source, source_snapshot, launch, plugin_id)
+        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, title, initial.details ?? '', initial.channelSource ? JSON.stringify(initial.channelSource) : null, at, at, initial.agent ?? null, initial.squadId ?? null, initial.profileId ?? null, JSON.stringify(initial.images ?? []), initial.source ? JSON.stringify(initial.source) : null, initial.sourceSnapshot ? JSON.stringify(initial.sourceSnapshot) : null, JSON.stringify(initial.launch ?? {}), initial.plugin ?? null)
       for (const [position, repo] of (initial.repos ?? []).entries()) {
         this.db.prepare('INSERT INTO task_repos (task_id, position, path, worktree_path, branch, start_ref, is_reference) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(id, position, repo.path, repo.worktreePath, repo.branch, repo.startRef, repo.reference ? 1 : 0)

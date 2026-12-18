@@ -26,6 +26,14 @@ describe('createRpcClient', () => {
     await expect(failed).rejects.toBeInstanceOf(RpcError)
   })
 
+  it('keeps what a refusal says beyond its reason', async () => {
+    const sent: string[] = []
+    const client = createRpcClient((frame) => sent.push(frame))
+    const failed = client.call('tasks.get', { id: 'b' })
+    client.receive(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(sent[0] ?? '{}').id, error: { code: -32000, message: 'nope', data: { reason: 'plugin-access-widened', payload: { version: '1.1.0' } } } }))
+    await expect(failed).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.1.0' } })
+  })
+
   it('ignores notifications it does not know about', () => {
     const client = createRpcClient(() => {})
     const seen: string[] = []

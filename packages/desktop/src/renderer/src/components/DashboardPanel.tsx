@@ -1,5 +1,5 @@
 import { getLocale, localized, t, tr } from '../i18n'
-import { useCallback, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { AGENT_KINDS, TASK_STATUSES, type AgentKind } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { DASHBOARD_RANGES, type DashboardRange } from '../dashboard-model'
@@ -18,6 +18,9 @@ import { AgentIcon, RefreshIcon } from './icons'
 import { ModelBreakdown } from './ModelBreakdown'
 import { Segmented } from './SettingsControls'
 import { StatusIcon } from './StatusIcon'
+
+// Loaded when first drawn: it brings the Markdown renderer, which a page of figures need not.
+const PluginOverviewCards = lazy(() => import('./PluginOverviewCards').then((module) => ({ default: module.PluginOverviewCards })))
 
 const SOURCE_OPTIONS = localized(() => [
   { value: 'all', label: t('UsageAnalytics.all') }, { value: 'antumi', label: 'Antumi' }, { value: 'external', label: t('UsageAnalytics.external') }
@@ -167,6 +170,7 @@ export function DashboardPanel() {
           <ActivityHeatmap days={snapshot.stats.days} />
         </div>
       )}
+      <Suspense fallback={null}><PluginOverviewCards /></Suspense>
     </div>
   )
 }

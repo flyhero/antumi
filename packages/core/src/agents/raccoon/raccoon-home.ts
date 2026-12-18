@@ -21,9 +21,21 @@ export const raccoonFiles = (home: string) => ({
   catalog: path.join(home, 'model-catalog.json')
 })
 
-// Where the desktop app keeps its sign-in (box-agent's auth.json in the app's own profile).
-export function desktopAuthFile(home: string = os.homedir()): string {
-  return path.join(home, '.office-raccoon', 'agent', 'config', 'auth.json')
+// The desktop app keeps its sign-in in its Electron profile; earlier versions used ~/.office-raccoon.
+// Only a missing file warrants trying the old location: never override a signed-out or expired account.
+export function desktopAuthFiles(home = os.homedir(), platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
+  const auth = ['office-raccoon', 'agent', 'config', 'auth.json']
+  const legacy = path.join(home, '.office-raccoon', 'agent', 'config', 'auth.json')
+  if (platform === 'darwin') return [path.join(home, 'Library', 'Application Support', ...auth), legacy]
+  if (platform === 'win32') return [path.win32.join(env.APPDATA || path.win32.join(home, 'AppData', 'Roaming'), ...auth), legacy]
+  return [path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), ...auth), legacy]
+}
+
+async function readDesktopAuth(source: string | string[]): Promise<unknown> {
+  for (const file of typeof source === 'string' ? [source] : source) {
+    const auth = await readJsonIfExists(file).catch(() => null)
+    if (auth !== undefined) return auth
+  }
 }
 
 // On the hosted gateway the sign-in is all box-agent needs; the model comes with each session.
@@ -63,9 +75,9 @@ export type RaccoonSignIn = { state: 'ok'; token: string } | { state: 'missing' 
 
 // Copies the app's sign-in into Antumi's home whenever it differs, and removes the copy once the app
 // has none.
-export async function syncSignIn(home: string, source = desktopAuthFile(), now = Date.now()): Promise<RaccoonSignIn> {
+export async function syncSignIn(home: string, source: string | string[] = desktopAuthFiles(), now = Date.now()): Promise<RaccoonSignIn> {
   const target = raccoonFiles(home).auth
-  const copy = signInCopy(await readJsonIfExists(source).catch(() => undefined))
+  const copy = signInCopy(await readDesktopAuth(source))
   if (!copy) {
     await rm(target, { force: true })
     return { state: 'missing' }
@@ -139,17 +151,21 @@ export async function prepareRaccoonHome(home = raccoonHome(), options: { source
   if (models.length && await readJsonIfExists(files.profiles).catch(() => undefined) === undefined) await writePrivateJson(files.profiles, raccoonProfile(models, files.auth).registry)
 }
 
-export async function raccoonModels(home = raccoonHome(), options: { source?: string; fetcher?: typeof fetchCatalog } = {}): Promise<RaccoonModel[]> {
+export async function raccoonCatalogModels(home = raccoonHome(), options: { source?: string; fetcher?: typeof fetchCatalog } = {}): Promise<{ models: RaccoonModel[]; fresh: boolean }> {
   const signIn = await syncSignIn(home, options.source)
   if (signIn.state === 'missing') throw new Rejection('raccoon-signed-out', SIGNED_OUT)
   const fresh = signIn.state === 'ok' ? await refreshCatalog(home, signIn.token, options.fetcher ?? fetchCatalog).catch(() => null) : null
   const models = fresh ?? await cachedCatalog(home)
   if (!models.length) throw new Rejection(signIn.state === 'expired' ? 'raccoon-sign-in-expired' : 'chat-catalog-empty', signIn.state === 'expired' ? EXPIRED : '读不到商汤小浣熊的模型列表，请检查网络后重试')
-  return models
+  return { models, fresh: fresh !== null }
 }
 
-export async function raccoonSignedIn(source = desktopAuthFile(), now = Date.now()): Promise<boolean> {
-  const token = tokenOf(Auth.safeParse(await readJsonIfExists(source).catch(() => undefined)).data)
+export async function raccoonModels(home = raccoonHome(), options: { source?: string; fetcher?: typeof fetchCatalog } = {}): Promise<RaccoonModel[]> {
+  return (await raccoonCatalogModels(home, options)).models
+}
+
+export async function raccoonSignedIn(source: string | string[] = desktopAuthFiles(), now = Date.now()): Promise<boolean> {
+  const token = tokenOf(Auth.safeParse(await readDesktopAuth(source)).data)
   if (!token) return false
   const expiry = tokenExpiry(token)
   return expiry === null || expiry > now

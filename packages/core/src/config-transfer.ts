@@ -7,7 +7,8 @@ import {
   ChatCommandFields,
   ConfigTransferBundle,
   CONFIG_TRANSFER_KIND,
-  CONFIG_TRANSFER_PATH_RESERVE_BYTES,
+  CONFIG_TRANSFER_PATH_LENGTH,
+  CONFIG_TRANSFER_PATH_LIMIT,
   CONFIG_TRANSFER_SCHEMA_VERSION,
   RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
@@ -102,7 +103,7 @@ export type ConfigTransferDeps = {
   profiles: Pick<AgentProfileService, 'list' | 'save' | 'saved' | 'groups' | 'saveGroup'>
   squads: Pick<SquadService, 'list' | 'create' | 'update'>
   presets: Pick<DiscussionPresetService, 'list' | 'save'>
-  chatCommands: Pick<ChatCommandStore, 'list' | 'save'>
+  chatCommands: Pick<ChatCommandStore, 'list' | 'save' | 'batch'>
   providers: Pick<ModelProviderStore, 'list' | 'save'>
   mcp: Pick<McpServerStore, 'list' | 'importServer' | 'planImport'>
   registry: ConfigImportStore
@@ -195,12 +196,16 @@ export class ConfigTransferService {
     return paths
   }
 
-  private pathMappings(bundle: Bundle, entries: readonly ConfigTransferPathMapping[] = []): Map<string, string> {
-    const paths = new Set([
+  private sourcePaths(bundle: Bundle): Set<string> {
+    return new Set([
       ...bundle.agents.flatMap((agent) => agent.fields.projectPaths ?? []),
       ...bundle.chatCommands.flatMap((command) => command.fields.projectPath ? [command.fields.projectPath] : []),
       ...bundle.mcpServers.flatMap((server) => server.transport.type === 'stdio' && server.transport.cwd ? [server.transport.cwd] : [])
     ])
+  }
+
+  private pathMappings(bundle: Bundle, entries: readonly ConfigTransferPathMapping[] = []): Map<string, string> {
+    const paths = this.sourcePaths(bundle)
     const mappings = new Map<string, string>()
     for (const { from, to } of entries) {
       if (!paths.has(from)) continue
@@ -262,12 +267,16 @@ export class ConfigTransferService {
       source: { ...(this.deps.version ? { appVersion: this.deps.version } : {}), ...(this.deps.platform ? { platform: this.deps.platform } : {}) },
       agents, squads, discussionPresets, chatCommands, modelProviders, mcpServers, notes: notes.slice(0, 500)
     })
-    // The import wraps the file's text in one JSON frame; escaping and the envelope roughly double
-    // it, and the user may still map paths. An export no import could ever take back is refused
-    // here, before the download is offered, not with an opaque close at import.
     const content = JSON.stringify(bundle, null, 2)
-    const frame = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'config.previewImport', params: { content } })
-    if (Buffer.byteLength(frame, 'utf8') + CONFIG_TRANSFER_PATH_RESERVE_BYTES > RPC_MAX_FRAME_BYTES) {
+    const frame = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method: 'config.previewImport', params: { content } })
+    // Source paths already exist in the bundle. Each target can take up to six bytes per UTF-16
+    // code unit when JSON escapes it. Include the mapping property and array separators.
+    const mappingSizes = [...this.sourcePaths(bundle)].map((from) => Buffer.byteLength(JSON.stringify({ from, to: '' })) + 1)
+    const mappingBytes = mappingSizes.length === 0 ? 0 : Buffer.byteLength(',"pathMappings":[]') + mappingSizes
+      .sort((left, right) => right - left)
+      .slice(0, CONFIG_TRANSFER_PATH_LIMIT)
+      .reduce((bytes, size) => bytes + size + 6 * CONFIG_TRANSFER_PATH_LENGTH, 0)
+    if (Buffer.byteLength(frame) + mappingBytes > RPC_MAX_FRAME_BYTES) {
       throw new Rejection('config-transfer-too-large', '导出的配置过大，导入时无法装进单个请求，请少选几个类别或精简条目后再试')
     }
     return bundle
@@ -514,36 +523,38 @@ export class ConfigTransferService {
       }
     }
 
-    for (const command of bundle.chatCommands) {
-      const plan = commands.get(command.sourceId)
-      if (!plan) continue
-      const choice = choices.get(entryKey('chatCommands', command.sourceId))
-      if (plan.action === 'conflict' && choice !== 'overwrite') {
-        result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'conflict-kept' })
-        continue
-      }
-      if (!plan.usable) {
-        result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'path-missing' })
-        note('path-missing', '聊天命令的项目目录没有映射，已跳过这条命令。')
-        continue
-      }
-      if (plan.keptPath) note('path-missing', '聊天命令的项目目录没有映射，已沿用本机已有的项目目录。')
-      try {
-        const fields: CommandFieldValues & { id: string } = {
-          name: command.fields.name,
-          description: command.fields.description,
-          prompt: command.fields.prompt,
-          projectPath: plan.path,
-          id: plan.target?.id ?? command.sourceId
+    this.deps.chatCommands.batch(() => {
+      for (const command of bundle.chatCommands) {
+        const plan = commands.get(command.sourceId)
+        if (!plan) continue
+        const choice = choices.get(entryKey('chatCommands', command.sourceId))
+        if (plan.action === 'conflict' && choice !== 'overwrite') {
+          result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'conflict-kept' })
+          continue
         }
-        // The command's own rules still apply to what is written here.
-        const saved: SavedChatCommand = this.deps.chatCommands.save(fields, { createWithId: plan.target === null })
-        if (plan.action === 'conflict') this.deps.registry.set('chatCommands', command.sourceId, saved.id, saved.name)
-        result.imported.push({ category: 'chatCommands', sourceId: command.sourceId, targetId: saved.id, action: plan.target ? 'updated' : 'created' })
-      } catch (error) {
-        result.failed.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, error: failure(error) })
+        if (!plan.usable) {
+          result.skipped.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, reason: 'path-missing' })
+          note('path-missing', '聊天命令的项目目录没有映射，已跳过这条命令。')
+          continue
+        }
+        if (plan.keptPath) note('path-missing', '聊天命令的项目目录没有映射，已沿用本机已有的项目目录。')
+        try {
+          const fields: CommandFieldValues & { id: string } = {
+            name: command.fields.name,
+            description: command.fields.description,
+            prompt: command.fields.prompt,
+            projectPath: plan.path,
+            id: plan.target?.id ?? command.sourceId
+          }
+          // The command's own rules still apply to what is written here.
+          const saved: SavedChatCommand = this.deps.chatCommands.save(fields, { createWithId: plan.target === null })
+          if (plan.action === 'conflict') this.deps.registry.set('chatCommands', command.sourceId, saved.id, saved.name)
+          result.imported.push({ category: 'chatCommands', sourceId: command.sourceId, targetId: saved.id, action: plan.target ? 'updated' : 'created' })
+        } catch (error) {
+          result.failed.push({ category: 'chatCommands', sourceId: command.sourceId, name: command.fields.name, error: failure(error) })
+        }
       }
-    }
+    })
 
     await this.deps.registry.flush()
     return result

@@ -1,4 +1,4 @@
-import type { AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatModelRequest, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
+import type { AccountCheckin, AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatModelRequest, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
 import type { AccountAuthCommand, AgentCommand, AgentMcpServer, McpServer } from '../agent-command'
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
@@ -78,13 +78,15 @@ export type AccountSession = { access: string; refresh: string; expires: number;
 // a browser sign-in was made as, sent with its calls; none with a token the user gave.
 export type CreditsAuth = { origin: string; token: string; userId: string; client?: Record<string, string> }
 
-// Null fields are unknown to the service or absent from its response.
-export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null }
+// Null fields are unknown to the service or absent from its response. blocked: an open day this computer cannot claim, for a
+// service that checks the device a claim comes from (AccountCheckin.blocked).
+export type CheckinBlock = NonNullable<AccountCheckin['blocked']>
+export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null; blocked?: CheckinBlock }
 
-// Claiming today: `already-claimed` and the two refusals are answers, not failures.
+// Claiming today: `already-claimed`, the refusals and a device that cannot claim it are answers, not failures.
 export type CheckinClaim =
   | { claimed: true; credit: number | null; streakDays: number | null }
-  | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' }
+  | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' | CheckinBlock }
 
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
@@ -96,22 +98,32 @@ export type AccountSupport = {
   }
   // For an agent whose descriptor has accountBrowserSignIn: the sign-in in the browser of each of those editions (browser-sign-in.ts).
   browserSignIn?: BrowserSignInFlow
-  // The timezone defines which day the service counts as today.
+  // The timezone defines which day the service counts as today. retryAfter: how long the daily claim waits after this failure,
+  // where the service wants longer than the usual ten minutes.
   checkin?: {
     timezone: string
     status(auth: CreditsAuth): Promise<CheckinReading | null>
     claim(auth: CreditsAuth): Promise<CheckinClaim>
+    retryAfter?(error: unknown): number | undefined
   }
+  // For an agent whose descriptor has accountCheckin: what reads and claims the check-in of the account signed in in `home` (the
+  // user's own where undefined), from that sign-in, read and never written. Null where it is not signed in, 'unsupported' where
+  // its sign-in is at a site with no check-in, 'unsupported-sign-in' where its kind of sign-in has none to read.
+  checkinAuth?(home: string | undefined): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null>
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
   prepare(home: string, account?: { edition: string | null; sessions: () => readonly string[] }): Promise<void>
   identity(home: string | undefined): Promise<{ email: string | null }>
   // One snapshot for a sign-in whose own file keeps an id that outlives a rename.
   // The id stays in core memory. A null sign-in means the check could not tell.
-  checkIdentity?(home: string | undefined): Promise<{ email: string | null; identity: string | null; signedIn: boolean | null }>
+  // site: for an agent with several (accountSites), the one the sign-in is at, where its file says; shown for an account with no
+  // site saved, never used to sign it in or read it.
+  checkIdentity?(home: string | undefined, options?: { fresh?: boolean; initial?: boolean }): Promise<{ email: string | null; identity: string | null; signedIn: boolean | null; site?: string | null }>
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
   logout: readonly string[]
+  // Refuse an unsupported login before creating an account folder or opening a browser.
+  loginFlags?(): Promise<string[]>
   // Where the agent has several sites to sign in at (its descriptor's accountSites): the variables
   // that sign in at that one, beside env(home), and those to clear first so one site never inherits
   // another's. For sign-in only.
@@ -275,6 +287,10 @@ export interface AgentAdapter {
   readonly discoversCommands?: boolean
   // How the environment check finds it; without it, its kind on PATH, asked for --version.
   detect?(pathEnv: string, platform: NodeJS.Platform): Promise<AgentDetection>
+  // Opt-in when detect() and signedIn(undefined) read the exact same default-account sign-in state,
+  // so environment checks can reuse detect()'s non-null answer instead of probing twice. Leave unset
+  // if detect() and signedIn() read different sources (such as TRAE) or for new unverified adapters.
+  readonly detectChecksDefaultSignIn?: true
   // null: it could not tell.
   signedIn?(home?: string): Promise<boolean | null>
   // The CLI's native authentication, where its origin can be identified without exposing keys.
@@ -344,10 +360,14 @@ export interface AgentAdapter {
   }
   // Its model and effort are remembered as its state reports them after a switch, not as asked.
   readonly optionsFromState?: boolean
+  // Its model list gives every model's speed tiers, if only none, so a list kept from a stage with
+  // no tiers at all predates them and is asked again. Unset, a model may list none (Claude Code's
+  // fast mode, which only some models have).
+  readonly tiersOnEveryModel?: boolean
   // A one-off request with no tools and nothing kept, for a small job such as translating a reply
   // (on its descriptor's quickModels): the command, `outputFile` where its answer goes to a file.
   readonly quick?: {
-    command(prompt: string, model: string | null, outputFile: string): QuickCommand | Promise<QuickCommand>
+    command(prompt: string, model: string | null, outputFile: string, accountEnv?: Record<string, string> | null): QuickCommand | Promise<QuickCommand>
     parse(printed: string, model: string | null): QuickAnswer
   }
   // Enriches a finished turn's request metrics asynchronously from agent-local session storage

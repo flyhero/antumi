@@ -949,6 +949,10 @@
       "value": "完全访问"
     },
     {
+      "name": "mode_openclaw_ask",
+      "value": "Gateway 默认"
+    },
+    {
       "name": "mode_codearts_ask",
       "value": "Build"
     },
@@ -1247,6 +1251,14 @@
     {
       "name": "effort_ultra",
       "value": "超高"
+    },
+    {
+      "name": "effort_persistent",
+      "value": "持续"
+    },
+    {
+      "name": "effort_persistent_hint",
+      "value": "持续工作，可能连续跑数小时，用量会很大"
     },
     {
       "name": "new_conversation",
@@ -2787,6 +2799,10 @@
     {
       "name": "mode_desc_raccoon_bypass",
       "value": "跳过所有权限检查"
+    },
+    {
+      "name": "mode_desc_openclaw_ask",
+      "value": "沿用 OpenClaw 的工具权限。仅当 Gateway 请求批准命令时才询问"
     },
     {
       "name": "what_to_do",

@@ -43,6 +43,8 @@ export function isAgentCommand(text: string, entries: readonly CommandEntry[]): 
 
 // Drafts only complete names; skills always wait for the user's task before being sent.
 export function commandSelection(entry: CommandEntry, complete: boolean, prefix: '/' | '$' = '/'): { text: string; send: boolean } {
+  // One that runs a plugin command is run as typed, as a lone agent command is sent; Tab leaves room for words.
+  if (entry.source === 'antumi' && entry.command.run && !complete) return { text: `/${entry.name}`, send: true }
   if (complete || (entry.source === 'antumi' && entry.argumentHint) || (entry.source === 'agent' && entry.kind === 'skill')) {
     return { text: `${prefix}${entry.name} `, send: false }
   }
@@ -139,4 +141,11 @@ export function typedAntumiCommand(text: string, entries: readonly CommandEntry[
   const name = input.name.toLowerCase()
   const entry = entries.find((each) => each.source === 'antumi' && each.name.toLowerCase() === name)
   return entry?.source === 'antumi' ? { command: entry.command, args: input.args } : null
+}
+
+// The slash command a message names when it runs a plugin command rather than expanding a prompt.
+export function typedRunCommand(text: string, entries: readonly CommandEntry[]): { pluginId: string; run: string; name: string; args: string } | null {
+  const typed = typedAntumiCommand(text, entries)
+  const { run, pluginId } = typed?.command ?? {}
+  return typed && run && pluginId ? { pluginId, run, name: typed.command.name, args: typed.args } : null
 }

@@ -10,7 +10,7 @@ describe('speed tiers on the phone', () => {
       { value: 'default', label: 'Standard' }, { value: 'priority', label: 'Fast', detail: '1.5x speed' }])
     expect(serviceTierChoices(['chat-service-tier'], 'codex', false, { serviceTiers: [] })).toEqual([{ value: 'default', label: 'Standard' }])
     expect(serviceTierChoices([], 'codex', false, sol)).toBeNull()
-    expect(serviceTierChoices(['chat-service-tier'], 'claude', false, sol)).toBeNull()
+    expect(serviceTierChoices(['chat-service-tier'], 'gemini', false, sol)).toBeNull()
     expect(serviceTierChoices(['chat-service-tier'], 'codex', true, sol)).toBeNull()
     expect(serviceTierChoices(['chat-service-tier'], 'codex', false, {})).toBeNull()
   })

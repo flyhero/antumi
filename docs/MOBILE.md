@@ -371,7 +371,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
   - 「后台 N」：Agent 有留在后台运行的命令或派出的子 Agent 时出现，所有手机都能看。点开列出每一项：Agent 说的用途、命令（去掉环境变量和输出重定向）或「子 Agent」、已运行多久。电脑声明 `mobile-background` 且手机可操作时，电脑标了可停的那项有「停止」（`conversations.stopBackground`），点了显示「正在停止…」，直到那项在聊天里报告停下、从列表消失；没送到电脑时按钮恢复，可以再点。一次停一项，不结束 Agent 进程。逻辑在 `src/background-work.ts`。
 - 最近打开的 5 个会话（各最近 100 条）缓存在 App 沙盒，离线时可以翻看；取消配对或被撤销时清掉。
 - 聊天里的图片（含 `show_preview` 的预览图）点开看大图时，右上角可以存到手机相册（`src/photo-saving.ts`，经 expo-media-library 写进 MediaStore 的 Pictures）。Android 10 及以上不用权限；更早的系统和 iOS 第一次保存时请求只写权限。不申请读相册的权限：prebuild 会自动套用它的配置插件，加上 `READ_MEDIA_*`，这几项和库自带的 `READ_MEDIA_VISUAL_USER_SELECTED` 都在 app.json 的 `blockedPermissions` 里屏蔽。
-- 聊天页没发出的文字、已上传的图片和文件按会话留在内存里，离开再回来还在；App 被系统结束、换一台电脑、取消配对时清掉。图片和文件在电脑上已经存好，草稿只记它们的 ID 或路径。
+- 聊天页没发出的文字、已上传的图片、文件和引用按配对电脑和会话保存在 App 文档目录的草稿文件里（`src/chat-drafts.ts`、`src/storage.ts`），输入过程中自动保存，App 重启或切回同一台电脑时恢复；发送、主动清空、删除会话、撤销授权或取消配对时清掉。草稿按数量、单条长度、总大小上限与 14 天有效期自动裁剪，读取失败或损坏时安静退回空草稿，不影响聊天页；图片和文件在电脑上已经存好，草稿只记它们的 ID 或路径。
 - 外观是手机自己的一套，不跟 `DESIGN.md`：令牌（颜色、圆角、间距、字号、栏高，分浅色和深色）都在 `src/theme.ts`。配色和桌面端、鸿蒙端是同一套五种（赤陶、靛蓝、极夜、宣纸、猫爪，默认赤陶），每种有完整的浅色和深色：底色、边框、文字、强调色和状态色取自它们（鸿蒙的 `palettes.ts`），手机多出的令牌（输入框底、按下、toast 等）按赤陶里与相邻色的关系推出来。选中的标签、选中的筛选和分段、主按钮、勾、开关和发送、链接都用当前配色的强调色；状态色、项目色和 Agent 标志不随配色变，toast 用文字色。十套令牌在模块加载时一次建好，`useTheme()` 按（配色，深浅）返回同一个对象。用户在「我的 → 外观」选配色和主题（跟随系统、浅色、深色），存在手机的 `Settings` 里（`palette`、`appearance`，不认识的值当没设）；深浅用 `Appearance.setColorScheme` 全局生效，导航、弹层和状态栏都跟着变，启动时在第一屏画出来之前就设好。基础组件（`Screen`、`ListGroup`、`ListRow`、`SectionLabel`、`Button`、`IconButton`、`Chip`、`AgentAvatar`）在 `src/components/ui.tsx`，弹层在 `sheet.tsx`，标签页的页头在 `tab-screen.tsx`，底栏在 `tab-bar.tsx`，等你卡片和浮条在 `waiting.tsx`，电脑列表和弹层在 `computers.tsx`，新页面从这里取。
 - 图标用 `lucide-react-native`，Agent 的标志从桌面端的图标转成 `src/components/agent-mark.tsx`；Markdown 用 `marked` 分词后画成原生文字（`src/components/markdown.tsx`），不用 WebView。
 - 键盘：Android 15 起应用全屏绘制，系统不再为键盘缩小窗口，React Native 自带的 `KeyboardAvoidingView` 算不准。所以用 `react-native-keyboard-controller`：表单页用 `KeyboardAwareScrollView`，聊天页用它的 `KeyboardAvoidingView`。
@@ -475,6 +475,7 @@ Android 的「会话通知」默认关闭，可在手机设置里单独开启。
 - 「该提醒什么」的规则抽成了 `protocol/src/conversation-alerts.ts` 的 `conversationAlert`（等你确认、本轮结束、本轮结束并留了问题、Agent 意外退出），桌面端的 `noticesBetween` 改为调用它，文案由各端自己写。例程、额度等提醒仍在桌面端。
 - 推送由 core 的 `MobileService` 判断，而不是原计划的网关：core 本来就一直在线、本来就收到每次会话变化，放在网关里还得多开一个订阅连接。core 启动时先把已经在等的请求补发一次，按「会话 + 提醒种类 + 请求 ID」去重，同一条 30 秒内不重复。
 - 推送地址填 ntfy 主题地址（设置 → 手机 → 推送），core 用 HTTP POST 发一句话（如「有会话在等你确认或回答」），不带会话标题、代码或对话内容：公共 ntfy 服务器看得到推送的内容。Bark 等其他服务只要接受同样的 POST 也能用，没有单独适配。
+- 一句话之外还带 ntfy 的 `X-Priority` 头（不用别名 `Priority`：它和 HTTP 标准的同名请求头重名，代理可能改写或去掉）：等你确认或回答、本轮结束并留了问题、Agent 意外退出的推送用 `high`，手机上弹出来；只是本轮结束的用 `default`，留在通知中心。不认这个头的服务照旧。
 - 推送地址的推送带 ntfy 的 `Click` 头，点开就是 `antumi://chat?c=<电脑公钥>&id=<会话 ID>`（`protocol/src/mobile.ts` 的 `encodeChatLink`）：App 连上这台电脑并打开那个会话；电脑没在这部手机上配对过就不处理。链接里只有电脑的公钥和随机的会话 ID，不带标题或内容。手机访问没打开过（电脑还没有密钥）时不带这个头。Bark 等不认 `Click` 的服务照旧只显示那句话。
 
 ### App 推送（UnifiedPush）

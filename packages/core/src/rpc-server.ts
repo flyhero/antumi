@@ -4,6 +4,9 @@ import type { AddressInfo } from 'node:net'
 import { WebSocketServer, WebSocket } from 'ws'
 import { ZodError } from 'zod'
 import {
+  agentDescriptor,
+  type AgentKind,
+  type Task,
   LEGACY_USAGE_WINDOW_KINDS,
   MOBILE_NOTIFICATIONS,
   RPC_ERROR,
@@ -49,6 +52,15 @@ export type Connection = {
   reads?: ReadonlySet<string>
 }
 
+export function readsAgent(connection: Connection, agent: AgentKind | null | undefined): boolean {
+  const required = agent && agentDescriptor(agent).clientRead
+  return !required || connection.reads?.has(required) === true
+}
+
+export function readsTask(connection: Connection, task: Pick<Task, 'agent' | 'plan'>): boolean {
+  return readsAgent(connection, task.agent) && readsAgent(connection, task.plan?.agent)
+}
+
 // Holds a connection, for good, to the tools of one conversation opened for a chat platform's
 // asker: what Antumi's MCP server for it says of itself at its first word.
 export function holdToChannelTools(connection: Connection, conversationId: string): void {
@@ -90,8 +102,8 @@ function tokenMatches(url: string | undefined, token: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-function errorFrame(id: number | null, code: number, message: string, reason?: string): string {
-  const data = reason ? { reason } : undefined
+function errorFrame(id: number | null, code: number, message: string, reason?: string, payload?: unknown): string {
+  const data = reason ? { reason, ...(payload !== undefined ? { payload } : {}) } : undefined
   return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message, data } })
 }
 
@@ -146,7 +158,7 @@ export function startRpcServer(options: {
         return errorFrame(id, RPC_ERROR.invalidParams, error.message, 'invalid-params')
       }
       if (error instanceof Rejection) {
-        return errorFrame(id, RPC_ERROR.rejected, error.message, error.reason)
+        return errorFrame(id, RPC_ERROR.rejected, error.message, error.reason, error.payload)
       }
       console.error(`[antumi-core] ${method} failed`, error)
       return errorFrame(id, RPC_ERROR.internal, 'internal error')

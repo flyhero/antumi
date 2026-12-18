@@ -23,8 +23,11 @@ import { ConversationSplit } from './components/ConversationSplit'
 import { ConversationDraft } from './components/ConversationDraft'
 import { EnvironmentNotice } from './components/EnvironmentNotice'
 import { BackendLocationNotice } from './components/BackendLocationNotice'
+import { StaleDaemonNotice } from './components/StaleDaemonNotice'
+import { BackendLocationOverlay } from './components/BackendLocationOverlay'
 import { StatusBar } from './components/StatusBar'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
+import { isPluginPanel } from './utility-panel-order'
 import { SearchPalette } from './components/SearchPalette'
 import { WorktreeManager } from './components/WorktreeManager'
 import { RoutinesView } from './components/RoutinesView'
@@ -42,6 +45,7 @@ import { SetupGuide } from './components/SetupGuide'
 import { useFirstRunSetup } from './setup-controller'
 import { WindowBrand } from './components/WindowBrand'
 import { ErrorToast } from './components/ErrorToast'
+import { PluginCommandNotice } from './components/PluginCommandNotice'
 import { TaskLaunchDialog } from './components/TaskLaunchDialog'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
@@ -49,6 +53,7 @@ import { useUpdateFeed } from './update-state'
 import { useMaintenancePolling } from './maintenance-updates'
 import { ReleaseNotesDialog } from './components/ReleaseNotesDialog'
 import { useBackendLocationFeed } from './backend-location-state'
+import { useStaleDaemonFeed } from './stale-daemon-state'
 import { AppPet } from './components/AppPet'
 import { AppDanmaku } from './components/AppDanmaku'
 import { closesSettings, modalOverlayOpen, recordingPanelShortcut, usePanelShortcuts } from './panel-shortcuts'
@@ -72,6 +77,7 @@ export function App() {
   useUpdateFeed()
   useMaintenancePolling()
   useBackendLocationFeed()
+  useStaleDaemonFeed()
   const selectedId = useCore((s) => s.selectedId)
   const section = useCore((s) => s.section)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
@@ -158,6 +164,7 @@ export function App() {
               </>}
               <EnvironmentNotice />
               <BackendLocationNotice />
+              <StaleDaemonNotice />
               {!menuCollapsed && <SidebarTasks />}
               <ConversationList />
             </Sidebar>
@@ -200,7 +207,7 @@ export function App() {
           </>
         )}
         <PluginPageStack open={!settingsOpen && !overviewOpen && !inboxOpen && !worktreesOpen && !routinesOpen && section === 'plugin' ? pluginPage : null} />
-        {(portsPanelOpen || browserPanelOpen || terminalPanelOpen || filesPanelOpen || gitPanelOpen) && (
+        {(portsPanelOpen || browserPanelOpen || terminalPanelOpen || filesPanelOpen || gitPanelOpen || utilityPanelOrder.some(isPluginPanel)) && (
           <UtilityPanelDock
             open={{ browser: browserPanelOpen, terminal: terminalPanelOpen, ports: portsPanelOpen, files: filesPanelOpen, git: gitPanelOpen }}
             maximized={maximizedUtility}
@@ -222,6 +229,8 @@ export function App() {
       {loginOpen && <SourceLoginDialog />}
       <ProjectTrustDialog />
       {error && !newTaskOpen && !taskLaunchId && !saveDiscussionPresetTarget && <ErrorToast message={error} />}
+      <PluginCommandNotice />
+      <BackendLocationOverlay />
       <AppPet />
       <AppDanmaku />
     </div>

@@ -3,6 +3,7 @@ import type { AgentCommand, AgentMcpServer } from '../../agent-command'
 import { startNote } from '../../agent-prompt'
 import type { AgentLaunch } from '../agent-adapter'
 import { codexProviderLaunch } from './codex-provider'
+import { codexThreadEnv } from './codex-threads'
 import { lockedCodexCommand } from './codex-lockdown'
 
 // The ChatGPT app's own browser, which its unified-computer-use plugin gives every Codex as the
@@ -37,8 +38,8 @@ export function codexCommand(launch: AgentLaunch): AgentCommand {
   const note = startNote({ knowledgeBase, instructions, todos: Boolean(mcp) && todos })
   const onProvider = provider ? codexProviderLaunch(provider, preferred?.model) : null
   // A provider is reached with a key, not an account: it takes the place of one.
-  const env = onProvider ? onProvider.env : account?.env
-  return { command: 'codex', ...(env ? { env } : {}), args: [
+  const env = { ...codexThreadEnv(), ...(onProvider ? onProvider.env : (account?.env ?? {})) }
+  return { command: 'codex', ...(Object.keys(env).length ? { env } : {}), args: [
     'app-server',
     ...(mcp ? ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.command=${JSON.stringify(mcp.command)}`, '-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.args=${JSON.stringify(mcp.args)}`, ...(mcp.env ? ['-c', `mcp_servers.${RESERVED_MCP_SERVER_NAME}.env=${tomlTable(mcp.env)}`] : []), ...HIDDEN_CODEX_BROWSERS] : []),
     ...userMcp.flatMap((server) => ['-c', `mcp_servers.${server.name}=${codexServer(server)}`]),

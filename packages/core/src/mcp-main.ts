@@ -15,6 +15,7 @@ const { values } = parseArgs({
     'plan-only': { type: 'boolean' },
     history: { type: 'boolean' },
     'no-todos': { type: 'boolean' },
+    fast: { type: 'boolean' },
     // Comma-separated groups of tools the user turned off (AntumiToolGroup); one it does not know is ignored.
     off: { type: 'string' },
     'ready-file': { type: 'string' },
@@ -43,7 +44,7 @@ const served = values['tool-set'] !== undefined
   ? channelConversation ? serveChannelMcp(values.home, channelConversation, ready) : Promise.reject(new Error(`unknown tool set ${values['tool-set']}`))
   : values.run
   ? runUserMcp(values.home ?? antumiHome(), values.run, values['read-only'])
-  : serveMcp(values.home, values.conversation, values['plan-only'], onList ? undefined : ready, values.history, !values['no-todos'], onList ? ready : undefined, off)
+  : serveMcp(values.home, values.conversation, values['plan-only'], onList ? undefined : ready, values.history, !values['no-todos'], onList ? ready : undefined, off, values.fast)
 served.catch((error: unknown) => {
   const reason = error instanceof RpcError && error.reason ? ` (${error.reason})` : ''
   console.error(`antumi mcp: ${error instanceof Error ? error.message : String(error)}${reason}`)

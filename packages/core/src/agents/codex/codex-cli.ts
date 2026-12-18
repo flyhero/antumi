@@ -2,11 +2,22 @@ import { execFile } from 'node:child_process'
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { launchFile, nodeLaunchHost, resolveCommand } from '@antumi/protocol/node'
+import { launchFile, nodeLaunchHost, planLaunch, resolveCommand } from '@antumi/protocol/node'
 import { refreshActiveAgentProxy, buildActiveAgentChildEnv } from '../../agent-proxy'
+import type { CommandRunner } from '../../stage-launch'
 import type { AgentDetection } from '../agent-adapter'
 
 const execute = promisify(execFile)
+
+// A read-only run of the CLI before a launch, through the user's agent proxy. Its bundled model
+// catalog prints a prompt per model, past execFile's 1 MiB default.
+export const runCodexCli: CommandRunner = async (command, args) => {
+  await refreshActiveAgentProxy()
+  const launch = planLaunch(command, [...args], process.cwd(), buildActiveAgentChildEnv('codex'))
+  const pending = execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
+  pending.child.stdin?.end()
+  return (await pending).stdout
+}
 // environment-check imports the adapters, this one among them: asking it while this module loads
 // would close the cycle before the adapter exists. Only a probe needs it.
 const environmentCheck = () => import('../../environment-check')

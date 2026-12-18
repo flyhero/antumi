@@ -18,7 +18,7 @@ import readline from 'node:readline'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { AgentKind, agentDescriptor, connectRpc, MANAGEMENT_TOOL_GROUPS, managementToolsOff, type AntumiToolGroup, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
+import { AgentKind, workspaceReadOnlyFor, agentDescriptor, connectRpc, MANAGEMENT_TOOL_GROUPS, managementToolsOff, type AntumiToolGroup, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
 import { readCoreEndpoint, antumiPaths } from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
 import { BROWSER_ARGUMENTS, BROWSER_TOOL_SPECS, browserToolsOverCore, type BrowserTools, type ToolOutcome } from './mcp-browser-tools'
@@ -129,6 +129,33 @@ export type McpResponse = {
   id: string | number | null
   result?: unknown
   error?: { code: number; message: string }
+}
+
+export async function serveMcpLines(
+  lines: AsyncIterable<string>,
+  handle: (line: string) => Promise<McpResponse | null>,
+  write: (response: McpResponse) => void
+): Promise<void> {
+  const inFlight = new Set<Promise<void>>()
+  for await (const line of lines) {
+    if (!line.trim()) continue
+    const task = Promise.resolve().then(() => handle(line)).then((response) => {
+      if (response) write(response)
+    }, (error: unknown) => {
+      console.error(`antumi mcp: request failed: ${describe(error)}`)
+      try {
+        const request = Message.safeParse(JSON.parse(line))
+        if (request.success && request.data.id !== undefined) {
+          write({ jsonrpc: '2.0', id: request.data.id, error: { code: -32603, message: 'internal error' } })
+        }
+      } catch {
+        // Malformed requests have no id to answer.
+      }
+    })
+    inFlight.add(task)
+    void task.then(() => inFlight.delete(task), () => inFlight.delete(task))
+  }
+  await Promise.all(inFlight)
 }
 
 type McpResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError: boolean }
@@ -345,9 +372,9 @@ function scopedPreview(withCore: WithCore, attachments: Pick<AttachmentStore, 'p
 
 // A group chat member only talks: like a read-only workspace it gets no tool that acts, and no to-dos,
 // since its findings go to the group's summary, not onto a list of the user's.
-export function conversationToolLimits(conversation: Pick<Conversation, 'workspaceReadOnly' | 'discussionId' | 'parentConversationId'>): { readOnly: boolean; todos: boolean } {
+export function conversationToolLimits(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction' | 'taskId' | 'discussionId' | 'parentConversationId'>): { readOnly: boolean; todos: boolean } {
   const member = Boolean(conversation.discussionId)
-  return { readOnly: Boolean(conversation.workspaceReadOnly) || member, todos: !member && !conversation.parentConversationId }
+  return { readOnly: workspaceReadOnlyFor(conversation) || member, todos: !member && !conversation.parentConversationId }
 }
 
 // A server started for a conversation has the browser tools, acting for that conversation alone;
@@ -376,7 +403,7 @@ export function needsStepChecklist(scope: { agent: string; discussion?: boolean 
 }
 
 // off: the groups of tools the user turned off, neither listed nor built.
-export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>, off: readonly AntumiToolGroup[] = []): Promise<void> {
+export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>, off: readonly AntumiToolGroup[] = [], fast = false): Promise<void> {
   const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
     const endpoint = await readCoreEndpoint(home)
     if (!endpoint) {
@@ -415,7 +442,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(conversationId && manages ? { management: (await managementToolsOverCore(withCore, conversationId, planOnly)).filter((entry) => !managementOff.has(entry.spec.name)) } : {}),
     ...(conversationId && scope?.run ? { squad: squadToolsOverCore(withCore, conversationId, scope.run) } : {}),
     ...(conversationId && scope?.delegate && scope.features.includes('squad-calls') ? { teams: teamToolsOverCore(withCore, conversationId, scope.features) } : {}),
-    ...(conversationId && scope?.delegate ? { agents: agentToolsOverCore(withCore, conversationId, scope.features) } : {}),
+    ...(conversationId && scope?.delegate ? { agents: agentToolsOverCore(withCore, conversationId, scope.features, fast) } : {}),
     ...(conversationId && scope?.delegate && scope.features.includes('agent-work-tools') ? { work: workToolsOverCore(withCore, conversationId) } : {}),
     ...(conversationId && scope?.delegate && scope.features.includes('task-calls') ? { tasks: taskCallToolsOverCore(withCore, conversationId, scope.features) } : {}),
     ...(conversationId && scope?.asks ? { askCaller: askCallerToolOverCore(withCore, conversationId) } : {}),
@@ -439,12 +466,5 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(history ? { history: historyToolsOverCore(withCore, conversationId ?? null) } : {})
   })
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })
-  for await (const line of lines) {
-    if (line.trim()) {
-      const response = await handle(line)
-      if (response) {
-        process.stdout.write(`${JSON.stringify(response)}\n`)
-      }
-    }
-  }
+  await serveMcpLines(lines, handle, (response) => { process.stdout.write(`${JSON.stringify(response)}\n`) })
 }

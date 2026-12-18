@@ -350,7 +350,17 @@ function RaccoonMark() {
   )
 }
 
-const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark } satisfies Record<AgentKind, () => ReactElement>
+// OpenClaw's ui/public/favicon.svg, in one colour with the eyes cut out.
+function OpenClawMark() {
+  return (
+    <svg className="agent-mark" viewBox="0 0 120 120" fill="currentColor" aria-hidden="true">
+      <path fillRule="evenodd" d="M60 10 C30 10 15 35 15 55 C15 75 30 95 45 100 L45 110 L55 110 L55 100 C55 100 60 102 65 100 L65 110 L75 110 L75 100 C90 95 105 75 105 55 C105 35 90 10 60 10ZM39 35a6 6 0 1 0 12 0a6 6 0 1 0-12 0M69 35a6 6 0 1 0 12 0a6 6 0 1 0-12 0" />
+      <path d="M20 45 C5 40 0 50 5 60 C10 70 20 65 25 55 C28 48 25 45 20 45ZM100 45 C115 40 120 50 115 60 C110 70 100 65 95 55 C92 48 95 45 100 45ZM46 14Q35 3 29 7L31 10Q36 8 44 17ZM74 14Q85 3 91 7L89 10Q84 8 76 17Z" />
+    </svg>
+  )
+}
+
+const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark, openclaw: OpenClawMark } satisfies Record<AgentKind, () => ReactElement>
 
 export function AgentIcon({ agent }: { agent: AgentKind | null }) {
   if (agent === null) return <NoAgentMark />
@@ -468,7 +478,7 @@ export function ConversationListIcon({ shown }: { shown: boolean }) {
     <svg {...stroked}>
       <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" />
       <path d="M8 3.5v13M4.8 7.5h1M4.8 10h1M4.8 12.5h1" />
-      <path d={shown ? 'M14 7.5 11.5 10l2.5 2.5' : 'M11.5 7.5 14 10l-2.5 2.5'} />
+      <path className={shown ? 'nav-motion-fold-in' : 'nav-motion-fold-out'} d={shown ? 'M14 7.5 11.5 10l2.5 2.5' : 'M11.5 7.5 14 10l-2.5 2.5'} />
     </svg>
   )
 }
@@ -592,9 +602,9 @@ export function CoffeeIcon() {
 export function BoardIcon() {
   return (
     <svg {...solarStroked}>
-      <path d="M12 12C11.0572 12 10.5858 12 10.2929 11.7071C10 11.4142 10 10.9428 10 10V4C10 3.05719 10 2.58579 10.2929 2.29289C10.5858 2 11.0572 2 12 2C12.9428 2 13.4142 2 13.7071 2.29289C14 2.58579 14 3.05719 14 4V10C14 10.9428 14 11.4142 13.7071 11.7071C13.4142 12 12.9428 12 12 12Z" />
-      <path d="M5 16C4.05719 16 3.58579 16 3.29289 15.7071C3 15.4142 3 14.9428 3 14V4C3 3.05719 3 2.58579 3.29289 2.29289C3.58579 2 4.05719 2 5 2C5.94281 2 6.41421 2 6.70711 2.29289C7 2.58579 7 3.05719 7 4V14C7 14.9428 7 15.4142 6.70711 15.7071C6.41421 16 5.94281 16 5 16Z" />
-      <path d="M19 19C18.0572 19 17.5858 19 17.2929 18.7071C17 18.4142 17 17.9428 17 17V4C17 3.05719 17 2.58579 17.2929 2.29289C17.5858 2 18.0572 2 19 2C19.9428 2 20.4142 2 20.7071 2.29289C21 2.58579 21 3.05719 21 4V17C21 17.9428 21 18.4142 20.7071 18.7071C20.4142 19 19.9428 19 19 19Z" />
+      <path className="nav-motion-col-b" d="M12 12C11.0572 12 10.5858 12 10.2929 11.7071C10 11.4142 10 10.9428 10 10V4C10 3.05719 10 2.58579 10.2929 2.29289C10.5858 2 11.0572 2 12 2C12.9428 2 13.4142 2 13.7071 2.29289C14 2.58579 14 3.05719 14 4V10C14 10.9428 14 11.4142 13.7071 11.7071C13.4142 12 12.9428 12 12 12Z" />
+      <path className="nav-motion-col-a" d="M5 16C4.05719 16 3.58579 16 3.29289 15.7071C3 15.4142 3 14.9428 3 14V4C3 3.05719 3 2.58579 3.29289 2.29289C3.58579 2 4.05719 2 5 2C5.94281 2 6.41421 2 6.70711 2.29289C7 2.58579 7 3.05719 7 4V14C7 14.9428 7 15.4142 6.70711 15.7071C6.41421 16 5.94281 16 5 16Z" />
+      <path className="nav-motion-col-c" d="M19 19C18.0572 19 17.5858 19 17.2929 18.7071C17 18.4142 17 17.9428 17 17V4C17 3.05719 17 2.58579 17.2929 2.29289C17.5858 2 18.0572 2 19 2C19.9428 2 20.4142 2 20.7071 2.29289C21 2.58579 21 3.05719 21 4V17C21 17.9428 21 18.4142 20.7071 18.7071C20.4142 19 19.9428 19 19 19Z" />
     </svg>
   )
 }
@@ -604,10 +614,10 @@ export function BoardIcon() {
 export function DashboardIcon() {
   return (
     <svg {...stroked}>
-      <rect x="2.5" y="2.5" width="6" height="8" rx="1" />
-      <rect x="11.5" y="2.5" width="6" height="5" rx="1" />
-      <rect x="11.5" y="9.5" width="6" height="8" rx="1" />
-      <rect x="2.5" y="12.5" width="6" height="5" rx="1" />
+      <rect className="nav-motion-tile" x="2.5" y="2.5" width="6" height="8" rx="1" />
+      <rect className="nav-motion-tile" x="11.5" y="2.5" width="6" height="5" rx="1" />
+      <rect className="nav-motion-tile" x="11.5" y="9.5" width="6" height="8" rx="1" />
+      <rect className="nav-motion-tile" x="2.5" y="12.5" width="6" height="5" rx="1" />
     </svg>
   )
 }
@@ -747,9 +757,9 @@ export function AgentsIcon() {
     <svg {...stroked}>
       <rect x="3.6" y="6.4" width="12.8" height="10" rx="5" />
       <path d="M10 6.4V4.2M2.2 11v1.6M17.8 11v1.6" />
-      <circle cx="10" cy="3.4" r="1" />
-      <circle cx="7.7" cy="11" r="0.8" fill="currentColor" />
-      <circle cx="12.3" cy="11" r="0.8" fill="currentColor" />
+      <circle className="nav-motion-antenna" cx="10" cy="3.4" r="1" />
+      <circle className="nav-motion-eye" cx="7.7" cy="11" r="0.8" fill="currentColor" />
+      <circle className="nav-motion-eye" cx="12.3" cy="11" r="0.8" fill="currentColor" />
     </svg>
   )
 }
@@ -793,12 +803,18 @@ export function InfoIcon() {
 export function SquadIcon() {
   return (
     <svg {...stroked}>
-      <circle cx="10" cy="7.2" r="2.4" />
-      <path d="M5.6 16.2c.4-2.6 2.2-4.1 4.4-4.1s4 1.5 4.4 4.1" />
-      <circle cx="4.6" cy="8.6" r="1.7" />
-      <path d="M2.3 14.6c.3-1.6 1.2-2.6 2.5-2.9" />
-      <circle cx="15.4" cy="8.6" r="1.7" />
-      <path d="M17.7 14.6c-.3-1.6-1.2-2.6-2.5-2.9" />
+      <g className="nav-motion-lead">
+        <circle cx="10" cy="7.2" r="2.4" />
+        <path d="M5.6 16.2c.4-2.6 2.2-4.1 4.4-4.1s4 1.5 4.4 4.1" />
+      </g>
+      <g className="nav-motion-left">
+        <circle cx="4.6" cy="8.6" r="1.7" />
+        <path d="M2.3 14.6c.3-1.6 1.2-2.6 2.5-2.9" />
+      </g>
+      <g className="nav-motion-right">
+        <circle cx="15.4" cy="8.6" r="1.7" />
+        <path d="M17.7 14.6c-.3-1.6-1.2-2.6-2.5-2.9" />
+      </g>
     </svg>
   )
 }
@@ -815,7 +831,9 @@ export function GroupChatIcon() {
 export function ChatIcon() {
   return (
     <svg {...solarStroked}>
-      <path d="M8 11H8.009M11.991 11H12M15.991 11H16" />
+      <path className="nav-motion-dot" d="M8 11H8.009" />
+      <path className="nav-motion-dot" d="M11.991 11H12" />
+      <path className="nav-motion-dot" d="M15.991 11H16" />
       <path d="M13.6288 20.4718C14.0492 19.7614 14.2595 19.4062 14.5972 19.2098C14.9349 19.0134 15.36 19.0061 16.2104 18.9915C17.4658 18.9698 18.2531 18.8929 18.9134 18.6194C20.1386 18.1119 21.1119 17.1386 21.6194 15.9134C22 14.9946 22 13.8297 22 11.5V10.5C22 7.22657 22 5.58985 21.2632 4.38751C20.8509 3.71473 20.2853 3.14908 19.6125 2.7368C18.4101 2 16.7734 2 13.5 2H10.5C7.22657 2 5.58985 2 4.38751 2.7368C3.71473 3.14908 3.14908 3.71473 2.7368 4.38751C2 5.58985 2 7.22657 2 10.5V11.5C2 13.8297 2 14.9946 2.3806 15.9134C2.88807 17.1386 3.86144 18.1119 5.08658 18.6194C5.74689 18.8929 6.53422 18.9698 7.78958 18.9915C8.63992 19.0061 9.06509 19.0134 9.40279 19.2098C9.74049 19.4063 9.95073 19.7614 10.3712 20.4718L10.9133 21.3877C11.3965 22.204 12.6035 22.204 13.0867 21.3877L13.6288 20.4718Z" />
     </svg>
   )
@@ -825,7 +843,7 @@ export function InboxIcon() {
   return (
     <svg {...stroked}>
       <path d="M3 11.5l2-6.4A1.5 1.5 0 0 1 6.4 4h7.2a1.5 1.5 0 0 1 1.4 1.1l2 6.4v3.8a1.2 1.2 0 0 1-1.2 1.2H4.2A1.2 1.2 0 0 1 3 15.3z" />
-      <path d="M3 11.5h3.8l1 1.8h4.4l1-1.8H17" />
+      <path className="nav-motion-tray" d="M3 11.5h3.8l1 1.8h4.4l1-1.8H17" />
     </svg>
   )
 }
@@ -846,6 +864,20 @@ export function RefreshIcon() {
       <path d="M4 4.2v3.3h3.3" />
       <path d="M4 10.5a6 6 0 0 0 10.8 3.3l1.2-1.3" />
       <path d="M16 15.8v-3.3h-3.3" />
+    </svg>
+  )
+}
+
+// Six dots: what a row is dragged by.
+export function GripIcon() {
+  return (
+    <svg {...stroked}>
+      <circle cx="7.5" cy="6" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="6" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="7.5" cy="10" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="10" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="7.5" cy="14" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="14" r="0.9" fill="currentColor" stroke="none" />
     </svg>
   )
 }
@@ -1148,6 +1180,19 @@ export function MergeIcon() {
   )
 }
 
+// Two commits and the branch asking to join them: the usual pull-request mark. MergeIcon, which
+// stands for merging, reads as a person at the small size a list row draws it.
+export function PullRequestIcon() {
+  return (
+    <svg {...stroked}>
+      <circle cx="5.5" cy="4.8" r="1.8" />
+      <circle cx="5.5" cy="15.2" r="1.8" />
+      <circle cx="14.5" cy="15.2" r="1.8" />
+      <path d="M5.5 6.6v6.8M14.5 13.4V8.6a2.6 2.6 0 0 0-2.6-2.6H9.6M11.2 4.4 9.6 6l1.6 1.6" />
+    </svg>
+  )
+}
+
 export function UpdateIcon() {
   return (
     <svg {...stroked}>
@@ -1307,7 +1352,7 @@ export function ClockIcon() {
   return (
     <svg {...stroked}>
       <circle cx="10" cy="10" r="6.5" />
-      <path d="M10 6.5V10l2.5 1.5" />
+      <path className="nav-motion-hand" d="M10 6.5V10l2.5 1.5" />
     </svg>
   )
 }
@@ -1424,6 +1469,15 @@ export function RulesIcon() {
     <svg {...stroked}>
       <path d="M10 2.7 4.2 5v4.6c0 3.7 2.4 6.5 5.8 7.7 3.4-1.2 5.8-4 5.8-7.7V5L10 2.7Z" />
       <path d="m7.5 10.1 1.7 1.7 3.5-3.6" />
+    </svg>
+  )
+}
+
+export function IssueIcon() {
+  return (
+    <svg {...stroked}>
+      <circle cx="10" cy="10" r="7.2" />
+      <circle cx="10" cy="10" r="1.2" fill="currentColor" />
     </svg>
   )
 }

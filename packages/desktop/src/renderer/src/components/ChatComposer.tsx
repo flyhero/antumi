@@ -10,7 +10,8 @@ import { hasReadOnlyFence, chatReferencesIn, chatReferencesFor, hasLeadingChatRe
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { useComposerFiles } from '../composer-files'
 import { useComposerHistory } from '../composer-history'
-import { agentEntries, antumiEntries, commandQuery, expandPrompt, isAgentCommand, takesArguments } from '../chat-commands'
+import { agentEntries, antumiEntries, commandQuery, expandPrompt, isAgentCommand, takesArguments, typedRunCommand } from '../chat-commands'
+import { commandArgs, runPluginCommand } from '../plugin-command-run'
 import { useAgentCommands } from '../agent-command-catalog'
 import { composeMessage, parseQuotes, readQuotes, removeQuote, replaceQuotes, setQuoteNote, setQuotes, useQuotes, type ChatQuote } from '../chat-quotes'
 import { takeDraft } from '../chat-drafts'
@@ -536,6 +537,17 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
       setText(expanded)
       return
     }
+    // A plugin's slash command runs the plugin's command on this conversation and sends nothing.
+    const plugged = !editing && !startsWithReference ? typedRunCommand(message, commandEntries) : null
+    if (plugged) {
+      void runPluginCommand({ pluginId: plugged.pluginId, command: plugged.run, title: plugged.name }, commandArgs({ kind: 'conversation', id }, plugged.args))
+      if (message === written) {
+        inputHistory.reset()
+        setText('')
+        saveComposerDraft(id, { ...EMPTY_DRAFT, quotes: readQuotes(id) })
+      }
+      return
+    }
     if (!canTake || submitting.current || (!message.trim() && !quotes.length && !attached.images.length) || (steer && !canSteer) || (interrupting && !canInterruptSend)) return
     const images = attached.images
     // Keep the edit in memory on a failed or missing reply. The ordinary draft is independent.
@@ -615,6 +627,10 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   // ahead of whatever is typed there; one that takes none goes as it stands and leaves the input
   // alone, unless the agent cannot take it now, when it waits in the input instead.
   const runPinned = async (command: SavedChatCommand) => {
+    if (command.run && command.pluginId) {
+      void runPluginCommand({ pluginId: command.pluginId, command: command.run, title: command.name }, commandArgs({ kind: 'conversation', id }))
+      return
+    }
     const prompt = expandPrompt(command.prompt, '')
     if (!editing && !takesArguments(command) && canTake) {
       setBusy(true)

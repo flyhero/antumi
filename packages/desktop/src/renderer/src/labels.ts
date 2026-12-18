@@ -106,12 +106,20 @@ export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility,
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
+  'markdown-url-invalid': t('AgentMarkdown.urlInvalid'),
+  'markdown-url-not-file': t('AgentMarkdown.urlNotFile'),
+  'markdown-url-too-large': t('AgentMarkdown.tooLarge'),
+  'markdown-url-not-text': t('AgentMarkdown.urlNotText'),
+  'markdown-folder-invalid': t('AgentMarkdown.folderInvalid'),
+  'markdown-folder-rate-limited': t('AgentMarkdown.folderRateLimited'),
+  'markdown-folder-not-found': t('AgentMarkdown.folderNotFound'),
   'chat-catalog-empty': t('labels.chatCatalogEmpty'),
   'dsh-catalog-empty': t('labels.dshCatalogEmpty'),
   'dsh-catalog-no-api-key': t('labels.dshCatalogNoApiKey'),
   'dsh-cli-missing': t('Readiness.missing'),
   'dsh-standalone-cli-required': t('environmentText.standaloneCliRequired'),
   'dsh-version-probe-failed': t('Readiness.probe-failed'),
+  'dsh-pnpm-store-mismatch': t('labels.dshPnpmStoreMismatch'),
   'dsh-runtime-install-failed': t('labels.dshRuntimeInstallFailed'),
   'dsh-runtime-missing': t('labels.dshRuntimeMissing'),
   'squad-read-only-unsupported': t('squad.readOnlyUnsupported'),
@@ -245,6 +253,8 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'coding-rule-native-not-found': t('labels.codingRuleNativeNotFound'),
   'coding-rule-native-too-large': t('labels.codingRuleNativeTooLarge'),
   'skills-invalid-url': t('labels.onlyHttpsGitRepositoryUrlsAreAccepted'),
+  'skills-invalid-folder': t('SkillsSettingsSection.invalidFolder'),
+  'skills-folder-unreadable': t('SkillsSettingsSection.folderUnreadable'),
   'skills-already-installed': t('labels.thisRepositoryIsAlreadyInstalled'),
   'cc-switch-not-found': t('CcSwitchImport.notFound'),
   'cc-switch-read-failed': t('CcSwitchImport.readFailed'),
@@ -253,6 +263,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'skills-none-found': t('labels.noUsableSkillsFoundSkillsNameSkillMd'),
   'skills-search-failed': t('labels.skillMarketSearchFailed'),
   'skills-unknown': t('labels.skillRepositoryNotFound'),
+  'skills-plugin-owned': t('labels.skillsFromPlugin'),
   'skills-nothing-to-rollback': t('labels.noVersionToRollBackTo'),
   'skills-bad-commit': t('labels.commitNotFoundInRepositoryCheckForUpdates'),
   'skills-name-conflict': t('labels.twoRepositoriesContainSkillsWithTheSameName'),
@@ -313,6 +324,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'task-redone': t('labels.aSuccessorTaskAlreadyContinuesThisTaskIt'),
   'task-conversation': t('labels.thisConversationBelongsToATaskContinueFrom'),
   'managed-workspace': t('labels.conversationsWithoutAProjectRunInAntumiS'),
+  'worktree-conversation': t('labels.worktreeConversation'),
   'conversation-project-fixed': t('labels.conversationProjectFixed'),
   'chat-unavailable': t('labels.thisCoreDoesNotSupportChat'),
   'dependencies-unfinished': t('labels.dependenciesAreUnfinishedOnlyPlanningIsAvailable'),
@@ -381,6 +393,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
 
 // Reasons whose message says what went wrong in the agent's own words, kept after the summary.
 const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
+  'markdown-url-failed': t('AgentMarkdown.urlFailed'),
   'channel-project-not-recent': t('labels.channelProjectNotRecent'),
   'channel-wecom-duplicate': t('labels.channelWecomDuplicate'),
   'channel-credential-invalid': t('labels.channelCredentialInvalid'),

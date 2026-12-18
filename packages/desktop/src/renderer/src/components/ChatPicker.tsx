@@ -1,8 +1,8 @@
 import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
-import { Fragment, useCallback, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
-import { CheckIcon, ChevronDownIcon, PencilIcon, TrashIcon } from './icons'
+import { CheckIcon, ChevronDownIcon, PencilIcon, RefreshIcon, TrashIcon } from './icons'
 
 // `icon`: a mark before the label, in the menu and on the button, as an agent's. `section`: the
 // heading it is listed under, as an agent's group; options of one section come together. `leading`,
@@ -82,7 +82,7 @@ export function modelMeta(model: Pick<ChatModel, 'contextWindow' | 'costRate'>):
 // A choice in the composer's toolbar: its value as a small button as wide as its words, and a menu
 // above it. A native select is as wide as its longest option, which left most values far from their
 // arrow.
-function PickerShell({ id, label, spoken, tone, disabled, title, align, placement = 'above', size, iconOnly = false, lead, value, onClose, children }: {
+export function PickerShell({ id, label, spoken, tone, disabled, title, align, placement = 'above', size, iconOnly = false, lead, menuWidth, value, onClose, children }: {
   id?: string
   label: string
   // The button's name for a screen reader, which cannot see the value's colour or suffix.
@@ -100,12 +100,29 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
   iconOnly?: boolean
   // A mark for what the picker sets, before its value: a bolt for speed, a brain for the model.
   lead?: ReactNode
+  // A field's menu is as wide as the field, or this when it needs more room, as one with columns.
+  menuWidth?: number
   value: ReactNode
   onClose?: () => void
   children: (close: () => void) => ReactNode
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState<MenuPoint | null>(null)
+  // Switching to fast plays the light once; a picker that mounts already fast stays still. Set on
+  // the element rather than in state, so it costs no render and no extra hook.
+  const lastTone = useRef(tone)
+  useEffect(() => {
+    const switchedOn = tone === 'fast' && lastTone.current !== 'fast'
+    lastTone.current = tone
+    const element = button.current
+    if (!switchedOn || !element) return
+    element.dataset.flash = ''
+    const done = setTimeout(() => { delete element.dataset.flash }, 1200)
+    return () => {
+      clearTimeout(done)
+      delete element.dataset.flash
+    }
+  }, [tone])
   const dismiss = useCallback(() => {
     setAt(null)
     onClose?.()
@@ -139,7 +156,7 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
         {iconOnly ? value : <>{lead && <span className="chat-picker-icon chat-picker-lead-icon" aria-hidden="true">{lead}</span>}<span className="chat-picker-value">{value}</span><ChevronDownIcon /></>}
       </button>
       {at && (
-        <ContextMenu at={at} align={align} above={placement === 'above'} trigger={button.current} width={size === 'field' ? button.current?.getBoundingClientRect().width : undefined} label={label} onClose={dismiss}>
+        <ContextMenu at={at} align={align} above={placement === 'above'} trigger={button.current} width={size === 'field' ? Math.max(button.current?.getBoundingClientRect().width ?? 0, menuWidth ?? 0) : undefined} label={label} onClose={dismiss}>
           {children(closeAfterSelect)}
         </ContextMenu>
       )}
@@ -247,8 +264,35 @@ function usePickerSearch() {
   return { query, scrollRef, onQuery }
 }
 
-function PickerSearchHeader({ heading, label, query, onQuery, onEnter }: {
+function ModelHeading({ onRefresh, refreshing = false, refreshFailed = false }: {
+  onRefresh?: () => void
+  refreshing?: boolean
+  refreshFailed?: boolean
+}) {
+  if (!onRefresh) return <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>
+  const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : refreshFailed ? 'AgentModelPicker.refreshFailed' : 'AgentModelPicker.refreshModels')
+  return (
+    <div className="chat-picker-heading-row">
+      <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>
+      <button
+        type="button"
+        className="tool-button chat-picker-refresh"
+        disabled={refreshing}
+        aria-busy={refreshing || undefined}
+        data-tone={refreshFailed && !refreshing ? 'warning' : undefined}
+        aria-label={refreshLabel}
+        title={refreshLabel}
+        onClick={onRefresh}
+      >
+        <RefreshIcon />
+      </button>
+    </div>
+  )
+}
+
+function PickerSearchHeader({ heading, header, label, query, onQuery, onEnter }: {
   heading: string
+  header?: ReactNode
   label: string
   query: string
   onQuery: (next: string) => void
@@ -257,7 +301,7 @@ function PickerSearchHeader({ heading, label, query, onQuery, onEnter }: {
   const composing = useRef(false)
   return (
     <div className="chat-picker-header">
-      <div className="chat-picker-heading">{heading}</div>
+      {header ?? <div className="chat-picker-heading">{heading}</div>}
       <input
         className="input menu-search"
         data-menu-search=""
@@ -323,25 +367,32 @@ export type ModelOption = PickerOption & { efforts: readonly PickerOption[] }
 // explicitly, so a picked model can always be given back to the one the agent would run anyway.
 export type ModelDefaultChoice = { label: string; description?: string | null }
 
-export function ChatModelMenu({ models, model, effort, switching, efforts, defaultChoice, onPickModel, onDefault, onEffort }: {
+export function ChatModelMenu({ models, model, effort, switching, efforts, footer, defaultChoice, onPickModel, onDefault, onEffort, onRefresh, refreshing = false, refreshFailed = false }: {
   models: readonly ModelOption[]
   model: string | null
   effort: string | null
   switching: string | null
   efforts: readonly PickerOption[]
+  // Replaces the effort chips below the list, as the settings picker's rows do.
+  footer?: ReactNode
   defaultChoice?: ModelDefaultChoice | null
   onPickModel: (option: ModelOption) => void
   onDefault?: () => void
   onEffort: (effort: string) => void
+  onRefresh?: () => void
+  refreshing?: boolean
+  refreshFailed?: boolean
 }) {
   const { query, scrollRef, onQuery } = usePickerSearch()
   const searchable = models.length > 1
   const shown = searchable ? filterPickerOptions(models, query) : models
+  const heading = <ModelHeading onRefresh={onRefresh} refreshing={refreshing} refreshFailed={refreshFailed} />
   return (
     <>
       {searchable && (
         <PickerSearchHeader
           heading={t('AgentModelPicker.model')}
+          header={heading}
           label={t('ChatPicker.searchModels')}
           query={query}
           onQuery={onQuery}
@@ -352,7 +403,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
         />
       )}
       <div ref={scrollRef} className="chat-picker-scroll" data-menu-scroll="">
-        {!searchable && <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>}
+        {!searchable && heading}
         {defaultChoice && <PickerItem option={{ value: '', label: defaultChoice.label, description: defaultChoice.description ?? null }} checked={model === null && switching === null} onSelect={() => onDefault?.()} />}
         {shown.map((option) => (
           <PickerItem
@@ -364,7 +415,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
         ))}
         {searchable && shown.length === 0 && <p className="menu-note">{t('ChatPicker.noMatchingModels')}</p>}
       </div>
-      {efforts.length > 0 && (
+      {footer !== undefined ? footer : efforts.length > 0 && (
         <div className="chat-picker-efforts">
           <div className="chat-picker-heading">{t('ChatPicker.reasoningEffort_373')}</div>
           <div className="chat-picker-chips" data-menu-group="">
@@ -375,6 +426,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
                 role="menuitemradio"
                 aria-checked={switching === null && each.value === effort}
                 className="chat-picker-chip"
+                title={each.description ?? undefined}
                 disabled={switching !== null}
                 onClick={() => {
                   if (each.value !== effort) onEffort(each.value)
@@ -394,7 +446,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
 // in their own scroller above a fixed effort footer so a long list cannot scroll or shake the chips.
 // Picking a model that has efforts keeps the menu open for them. A caller that keeps a default opens
 // the menu with the way back to it.
-export function ChatModelPicker({ models, model, resolvedModel, effort, onModel, onEffort, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'end', placement, size, lead }: {
+export function ChatModelPicker({ models, model, resolvedModel, effort, onModel, onEffort, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'end', placement, size, lead, onRefresh, refreshing = false, refreshFailed = false }: {
   models: readonly ModelOption[]
   model: string | null
   // What runs while nothing is picked, which the button names even as the menu keeps the default
@@ -413,6 +465,9 @@ export function ChatModelPicker({ models, model, resolvedModel, effort, onModel,
   placement?: 'above' | 'below'
   size?: PickerSize
   lead?: ReactNode
+  onRefresh?: () => void
+  refreshing?: boolean
+  refreshFailed?: boolean
 }) {
   // A switch a running agent has yet to confirm: its efforts show, but wait for it.
   const [picked, setPicked] = useState<string | null>(null)
@@ -454,6 +509,9 @@ export function ChatModelPicker({ models, model, resolvedModel, effort, onModel,
             if (option.value !== model) onModel(option.value)
           }}
           onEffort={onEffort}
+          onRefresh={onRefresh}
+          refreshing={refreshing}
+          refreshFailed={refreshFailed}
         />
       )}
     </PickerShell>

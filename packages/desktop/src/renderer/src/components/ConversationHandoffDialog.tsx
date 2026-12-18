@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { AgentKind, RpcError, type Conversation, type RpcConnection, type RpcParams, type Routine, type UnattendedMode } from '@antumi/protocol'
+import { AgentKind, RpcError, type Conversation, type RpcConnection, type RpcParams, type Routine } from '@antumi/protocol'
 import { t } from '../i18n'
 import { reasonText } from '../labels'
 import { perform, selectTask, useCore } from '../core-store'
@@ -30,8 +30,6 @@ export type ConversationHandoff = {
   // The picked target as the picker names it: a bare agent, `profile:<id>` or `squad:<id>`.
   target: string
   autoStart: boolean
-  // How an unattended run goes, as the settings give it; a team's task never starts here.
-  mode: UnattendedMode
 }
 
 // Hands a conversation's result on as a task, as a routine's own handoff would: the reply above the
@@ -62,10 +60,9 @@ export async function handoffFromConversation(rpc: Pick<RpcConnection, 'call'>, 
   const task = await rpc.call('tasks.create', fields)
   if (!handoffIsTeam(handoff.target) && handoff.autoStart) {
     try {
-      // Let core resolve the mode an unattended run goes in, as it does for a routine's own
-      // handoff. Sending the setting as a raw permissionMode makes a bypass setting fail the start
-      // ("enable bypass first"), leaving the task made but the agent idle.
-      await rpc.call('tasks.start', { id: task.id, unattended: handoff.mode })
+      // Started as a routine's own handoff starts its task: core gives it the mode runs nobody
+      // watches go in, and holds a saved agent to the mode the user keeps it in.
+      await rpc.call('tasks.start', { id: task.id, unattended: true })
     } catch (error) {
       // The task is already made. Keep it (pending) and say why it did not start, rather than lose
       // its id: losing it leaves this dialog open, and submitting again would create a second task.
@@ -105,15 +102,13 @@ export function ConversationHandoffDialog({ conversation, routine, onClose }: {
   async function submit() {
     if (!canSubmit || busy || target === null) return
     setBusy(true)
-    const mode = useCore.getState().chatSettings?.unattendedMode ?? 'acceptEdits'
     const created = await perform((rpc) => handoffFromConversation(rpc, {
       title: routine.title,
       instruction,
       result: lastReplyText(conversation.id),
       repos: conversation.projectPaths,
       target,
-      autoStart,
-      mode
+      autoStart
     }))
     setBusy(false)
     if (!created) return

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CATALOG from './fixtures/model-catalog.json' with { type: 'json' }
-import { prepareRaccoonHome, raccoonFiles, raccoonModels, raccoonSignedIn, signInCopy, syncSignIn, tokenExpiry } from './raccoon-home'
+import { desktopAuthFiles, prepareRaccoonHome, raccoonCatalogModels, raccoonFiles, raccoonModels, raccoonSignedIn, signInCopy, syncSignIn, tokenExpiry } from './raccoon-home'
 import { parseRaccoonCatalog, raccoonProfile } from './raccoon-models'
 
 const jwt = (exp: number) => `x.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.y`
@@ -25,6 +25,33 @@ describe('Raccoon home', () => {
     source = path.join(root, '.office-raccoon', 'agent', 'config', 'auth.json')
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  it('looks in the app profile on each platform before the old location', () => {
+    const tail = ['office-raccoon', 'agent', 'config', 'auth.json']
+    expect(desktopAuthFiles(root, 'win32', { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' })).toEqual([path.win32.join('C:\\Users\\u\\AppData\\Roaming', ...tail), source])
+    expect(desktopAuthFiles(root, 'win32', {})[0]).toBe(path.win32.join(root, 'AppData', 'Roaming', ...tail))
+    expect(desktopAuthFiles(root, 'linux', {})).toEqual([path.join(root, '.config', ...tail), source])
+    expect(desktopAuthFiles(root, 'linux', { XDG_CONFIG_HOME: '/xdg' })[0]).toBe(path.join('/xdg', ...tail))
+  })
+
+  it('prefers the macOS app sign-in and only falls back when its file is missing', async () => {
+    const files = desktopAuthFiles(root, 'darwin')
+    writeSource({ access_token: 'legacy' })
+    expect(await syncSignIn(home, files)).toEqual({ state: 'ok', token: 'legacy' })
+
+    source = path.join(root, 'Library', 'Application Support', 'office-raccoon', 'agent', 'config', 'auth.json')
+    writeSource({ access_token: later, refresh_token: 'private' })
+    expect(await raccoonSignedIn(files)).toBe(true)
+    expect(await syncSignIn(home, files)).toEqual({ state: 'ok', token: later })
+    expect(JSON.parse(readFileSync(raccoonFiles(home).auth, 'utf8'))).toEqual({ access_token: later })
+
+    writeSource({ access_token: past })
+    expect(await raccoonSignedIn(files)).toBe(false)
+    expect(await syncSignIn(home, files)).toEqual({ state: 'expired' })
+    writeSource({})
+    expect(await syncSignIn(home, files)).toEqual({ state: 'missing' })
+    expect(existsSync(raccoonFiles(home).auth)).toBe(false)
+  })
 
   it('copies the app\'s sign-in without its refresh token, and never writes the app\'s', async () => {
     expect(signInCopy({ access_token: 'a', refresh_token: 'r', office_identity: 'personal' })).toEqual({ auth: { access_token: 'a', office_identity: 'personal' }, token: 'a' })
@@ -63,9 +90,11 @@ describe('Raccoon home', () => {
     expect(fetcher).toHaveBeenCalledOnce()
 
     // With a catalog kept, a start does not wait on the service, and still has it when it is down.
+    expect((await raccoonCatalogModels(home, { source, fetcher })).fresh).toBe(true)
     fetcher.mockResolvedValue(null)
     await prepareRaccoonHome(home, { source, fetcher })
     expect((await raccoonModels(home, { source, fetcher })).map((model) => model.id)).toEqual(['sn-pro', 'sn-flash', 'sn-plain'])
+    expect(await raccoonCatalogModels(home, { source, fetcher })).toMatchObject({ fresh: false })
   })
 
   it('refuses to start signed out or on an expired sign-in, saying where to sign in', async () => {

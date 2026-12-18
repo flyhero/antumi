@@ -228,8 +228,12 @@ describe('Antumi management MCP', () => {
     const squad = squads.list()[0]!
     expect((await use(MANAGEMENT_TOOLS.squadUpdate, { id: squad.id, name: 'Delivery team' })).isError).toBe(false)
     expect(squads.list()[0]).toMatchObject({ name: 'Delivery team', description: 'Ships work', leaderId: team.leaderId, members: [{ name: 'Lead' }, { name: 'Developer' }] })
-    expect((await use(MANAGEMENT_TOOLS.squadUpdate, { id: squad.id, leaderId: id(2) })).isError).toBe(true)
+    expect((await use(MANAGEMENT_TOOLS.squadUpdate, { id: squad.id, leaderId: id(9) })).isError).toBe(true)
     expect(squads.list()[0]?.leaderId).toBe(team.leaderId)
+    // Any member may lead, a developer too.
+    expect((await use(MANAGEMENT_TOOLS.squadUpdate, { id: squad.id, leaderId: id(2) })).isError).toBe(false)
+    expect(squads.list()[0]?.leaderId).toBe(id(2))
+    expect((await use(MANAGEMENT_TOOLS.squadUpdate, { id: squad.id, leaderId: team.leaderId })).isError).toBe(false)
     // A member's permission mode is the user's too: it goes before the team's, so an agent could have a member allow everything.
     const loose = { ...team, name: 'Loose team', members: team.members.map((member) => ({ ...member, permissionMode: 'bypass' })) }
     expect((await use(MANAGEMENT_TOOLS.squadCreate, loose)).isError).toBe(true)
@@ -335,7 +339,7 @@ describe('Antumi management MCP', () => {
 
   it.each([
     [MANAGEMENT_TOOLS.profileCreate, { name: '', agent: 'claude' }],
-    [MANAGEMENT_TOOLS.squadCreate, { ...team, leaderId: id(2) }],
+    [MANAGEMENT_TOOLS.squadCreate, { ...team, leaderId: id(9) }],
     [MANAGEMENT_TOOLS.squadCreate, { ...team, members: [team.members[0], team.members[0]] }],
     [MANAGEMENT_TOOLS.squadCreate, { ...team, members: [{ ...team.members[0], profile: { id: id(1) } }, team.members[1]] }],
     [MANAGEMENT_TOOLS.scheduleCreate, { target: { kind: 'resume', conversationId: id(3) }, notBefore: null }],

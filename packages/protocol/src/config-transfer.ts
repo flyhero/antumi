@@ -14,13 +14,12 @@ import { SquadFields } from './squad'
 export const CONFIG_TRANSFER_SCHEMA_VERSION = 1
 export const CONFIG_TRANSFER_KIND = 'antumi-config'
 export const CONFIG_TRANSFER_LIMIT = 500
+export const CONFIG_TRANSFER_PATH_LENGTH = 4096
+export const CONFIG_TRANSFER_PATH_LIMIT = 2000
 // The file ceiling a desktop kept before it could ask the core what the wire accepts: an older
 // core takes no larger request, so a new desktop keeps refusing early instead of letting the
 // frame die on the wire with an opaque close.
 export const CONFIG_TRANSFER_LEGACY_FILE_BYTES = 2 * 1024 * 1024
-// The import accepts up to 2000 path mappings of two 4096-char paths each; an export is only
-// offered when even a fully mapped request stays inside the frame ceiling.
-export const CONFIG_TRANSFER_PATH_RESERVE_BYTES = 2000 * (2 * 4096 + 64)
 
 // How a home compares two names as one entry: trimmed and case-insensitive, as the stores do. A chat
 // command is scoped by its project, so the same name in another project is another entry.
@@ -174,8 +173,8 @@ export type ConfigTransferConflictResolution = z.infer<typeof ConfigTransferConf
 // looked up: only a path this home can treat as its own is accepted.
 export const unsafeConfigTransferPath = (text: string): boolean => /^[\\/]{2}/.test(text) || text.includes('\0')
 export const ConfigTransferPathMapping = z.object({
-  from: z.string().min(1).max(4096),
-  to: z.string().trim().min(1).max(4096).refine((path) => !unsafeConfigTransferPath(path), { message: 'choose a local folder' })
+  from: z.string().min(1).max(CONFIG_TRANSFER_PATH_LENGTH),
+  to: z.string().trim().min(1).max(CONFIG_TRANSFER_PATH_LENGTH).refine((path) => !unsafeConfigTransferPath(path), { message: 'choose a local folder' })
 })
 export type ConfigTransferPathMapping = z.infer<typeof ConfigTransferPathMapping>
 
@@ -183,14 +182,14 @@ export const ConfigTransferPreviewRequest = z.object({
   content: z.string().min(2),
   // The target folders picked so far, so the preview says what would be added, updated or in
   // conflict once they are mapped.
-  pathMappings: z.array(ConfigTransferPathMapping).max(2000).default([])
+  pathMappings: z.array(ConfigTransferPathMapping).max(CONFIG_TRANSFER_PATH_LIMIT).default([])
 })
 export type ConfigTransferPreviewRequest = z.infer<typeof ConfigTransferPreviewRequest>
 
 export const ConfigTransferImportRequest = z.object({
   token: z.string().min(1).max(100),
   conflicts: z.array(ConfigTransferConflictResolution).max(2000).default([]),
-  pathMappings: z.array(ConfigTransferPathMapping).max(2000).default([])
+  pathMappings: z.array(ConfigTransferPathMapping).max(CONFIG_TRANSFER_PATH_LIMIT).default([])
 })
 export type ConfigTransferImportRequest = z.infer<typeof ConfigTransferImportRequest>
 

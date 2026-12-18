@@ -23,7 +23,7 @@ export const dsh: AgentAdapter = {
   catalog: dshCatalog,
   detect: detectDsh,
   installation: dshInstallation,
-  maintenance: { packageName: '@deepseek-ai/dsh', checkedVersion: '0.2.2-rc.5' },
+  maintenance: { packageName: '@deepseek-ai/dsh', checkedVersion: '0.3.0-rc.2' },
   launch: {
     mcp: (server, stage) => ({ ...server, args: [...server.args, ...(stage.planOnly ? ['--plan-only'] : [])] }),
     prepare: (stage, _mcp, launch) => prepareDsh(stage, launch.provider !== undefined, launch.isolatedHistory),

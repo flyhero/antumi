@@ -23,7 +23,7 @@ function fakeRpc(): Pick<RpcConnection, 'call'> {
 
 const handoff = (patch: Partial<ConversationHandoff> = {}): ConversationHandoff => ({
   title: '每日代码审查', instruction: '修复审查发现的问题', result: '发现 3 个问题',
-  repos: ['/work/app'], target: 'codex', autoStart: true, mode: 'acceptEdits', ...patch
+  repos: ['/work/app'], target: 'codex', autoStart: true, ...patch
 })
 
 beforeEach(() => {
@@ -48,7 +48,7 @@ it('starts a bare agent at once in the unattended mode', async () => {
   expect(sent[0]?.params).toMatchObject({ title: '每日代码审查 · 移交处理', agent: 'codex' })
   // The mode goes as an unattended start so core resolves it, not as a raw permissionMode that a
   // bypass setting would have refused.
-  expect(sent[1]?.params).toEqual({ id: 'task-1', unattended: 'acceptEdits' })
+  expect(sent[1]?.params).toEqual({ id: 'task-1', unattended: true })
 })
 
 it('keeps a handed-off task pending when the user starts it', async () => {

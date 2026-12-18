@@ -48,7 +48,9 @@ export const PetMetadata = z.object({
   id: PetId, version: PetVersion, name: Localized, description: Localized,
   format: z.enum(['antumi', 'codex']).optional(), source: z.enum(['builtin', 'official', 'local', 'codex', 'petdex']).optional(),
   spriteVersion: z.union([z.literal(1), z.literal(2)]).optional(), author: z.string().optional(), license: z.string().optional(),
-  homepage: z.string().optional(), sourceSlug: z.string().optional(), kind: z.string().optional(), installedAt: z.number().optional()
+  homepage: z.string().optional(), sourceSlug: z.string().optional(), kind: z.string().optional(), installedAt: z.number().optional(),
+  // Set on a pet a plugin contributed: which plugin and version, and the package path it came from.
+  plugin: z.object({ id: z.string(), version: z.string(), path: z.string() }).optional()
 })
 export type PetMetadata = z.infer<typeof PetMetadata>
 const Digest = z.string().regex(/^[a-f0-9]{64}$/)

@@ -9981,6 +9981,8 @@ export const MESSAGES = {
   "AntumiToolSettings.count": {"zh": "{count} 个工具", "en": "{count} {count, plural, one {tool} other {tools}}"},
   "AntumiToolSettings.todos": {"zh": "待办", "en": "To-dos"},
   "AntumiToolSettings.todosDescription": {"zh": "Agent 把要你之后去做的事记成会话的待办，在检查器和总览里逐项勾掉。关闭后立即生效，界面也不再显示待办。", "en": "Agents note what you need to do later as the conversation's to-dos, to check off in the inspector or overview. Turning it off applies at once and hides to-dos."},
+  "AntumiToolSettings.fast": {"zh": "允许智能体在委派时使用 Fast", "en": "Allow agents to use Fast when delegating"},
+  "AntumiToolSettings.fastDescription": {"zh": "所有会话的智能体都可为单次委派选择速度档。Fast 可能消耗更多额度。开启后从智能体下次启动起生效，关闭后立即生效。", "en": "Agents in all conversations can choose a speed tier per delegation. Fast may use more quota. Enabling takes effect at the next agent start. Disabling takes effect immediately."},
   "AntumiToolSettings.history": {"zh": "读取 Antumi 记录", "en": "Read Antumi records"},
   "AntumiToolSettings.historyDescription": {"zh": "Agent 可只读地列出和读取你的会话、任务和群聊（含其他 Agent 的），比如让定时任务总结本周工作。关闭后立即生效。", "en": "Agents can list and read your conversations, tasks, and group chats, including other Agents'. For example, a routine can sum up your week. Turning it off applies at once."},
   "AntumiToolSettings.terminal": {"zh": "终端", "en": "Terminal"},

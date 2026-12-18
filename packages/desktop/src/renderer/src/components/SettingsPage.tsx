@@ -516,6 +516,15 @@ function AntumiToolSettings() {
           )}
         />
       )}
+      {chatSettings?.allowAgentFast !== undefined && (
+        <SettingsRow
+          label={t('AntumiToolSettings.fast')}
+          description={t('AntumiToolSettings.fastDescription')}
+          control={(labelId) => (
+            <Toggle labelId={labelId} checked={chatSettings.allowAgentFast ?? false} onChange={(next) => void setChatSettings({ allowAgentFast: next })} />
+          )}
+        />
+      )}
       {chatSettings?.readHistory !== undefined && (
         <SettingsRow
           label={t('AntumiToolSettings.history')}
@@ -1019,7 +1028,7 @@ const ANTUMI_TOOLS_PANEL: SettingsPanel = localized(() => ({
   description: t('AntumiToolSettings.description'),
   keywords: [
     t('AntumiToolSettings.title'), 'mcp', 'tool', 'tools', t('SettingsPage.tools'), t('chatTools.toDos'), 'todo', t('SettingsPage.records'), t('SettingsPage.history'),
-    t('AntumiToolSettings.todos'), t('AntumiToolSettings.history'), t('AntumiToolSettings.terminal'), 'terminal', t('AntumiToolSettings.pullRequests'), 'pull request', 'PR',
+    t('AntumiToolSettings.todos'), t('AntumiToolSettings.fast'), t('AntumiToolSettings.history'), t('AntumiToolSettings.terminal'), 'terminal', t('AntumiToolSettings.pullRequests'), 'pull request', 'PR',
     t('AntumiToolSettings.browser'), 'browser', t('AntumiToolSettings.management'), t('AntumiToolSettings.profiles'), t('AntumiToolSettings.squads'), t('AntumiToolSettings.schedules'), t('AntumiToolSettings.routines'), t('AntumiToolSettings.skills'), t('AntumiToolSettings.chatCommands'), t('OverviewView.schedules'), 'antigravity', 'token', 'context'
   ],
   Body: AntumiToolSettings

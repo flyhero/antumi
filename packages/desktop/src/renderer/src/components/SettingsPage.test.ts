@@ -57,3 +57,12 @@ describe('SettingsPage task sources', () => {
     expect(render().split('<main')[0]).not.toContain('任务来源')
   })
 })
+
+it('shows delegation Fast consent only on a supporting core and warns about quota', () => {
+  const chatSettings = { promptSuggestions: true, userTodos: true }
+  useCore.setState({ settingsSection: 'antumi-tools', chatSettings })
+  expect(render()).not.toContain('允许智能体在委派时使用 Fast')
+  useCore.setState({ chatSettings: { ...chatSettings, allowAgentFast: false } })
+  expect(render()).toContain('允许智能体在委派时使用 Fast')
+  expect(render()).toContain('Fast 可能消耗更多额度')
+})

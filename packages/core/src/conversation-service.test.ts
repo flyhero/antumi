@@ -10,6 +10,7 @@ import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
 import { READ_ONLY_PLAN_DENIAL } from './unattended-answer'
 import { AgentCall, providerEndpoint } from '@antumi/protocol'
+import { ChatSettingsStore } from './chat-settings'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { zcode } from './agents/zcode/zcode-adapter'
@@ -94,7 +95,7 @@ describe('ConversationService', () => {
     const sources = new SourceService([], undefined!, undefined!, undefined!, taskService, tasks, attachments, undefined!)
     return createRpcHandlers(taskService, service, projects, favorites,
       daemon, undefined!, sources, { store: attachments, uploads: undefined! }, terminals!, worktrees,
-      undefined!, undefined!, undefined!, limits, undefined!, undefined!, undefined!, undefined!, undefined!,
+      undefined!, undefined!, undefined!, limits, undefined!, undefined!, new ChatSettingsStore(path.join(root, 'settings.json'), () => {}), undefined!, undefined!,
       undefined!, undefined!, undefined!, undefined!,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, profiles,
@@ -225,6 +226,28 @@ describe('ConversationService', () => {
       expect((await rpc['conversations.list']({}, old)).map((c) => c.id)).toEqual([codex.id])
       expect((await rpc['conversations.list']({}, current)).map((c) => c.id).sort()).toEqual([codex.id, claw.id].sort())
     })
+  })
+
+  it('checks agent speed permission again on dispatch without restricting a manual pick', async () => {
+    const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+    try {
+      const dispatch = vi.spyOn(profiles, 'dispatch').mockRejectedValue(new Error('reached dispatch'))
+      await withLimits(async (limits) => {
+        const rpc = chatRpc(limits, profiles)
+        const features = async () => (await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION }, connection)).features
+        const request = { id: 'parent', profileId: 'member', instruction: 'Review' }
+        const auto = () => rpc['agentCalls.dispatch']({ ...request, agentServiceTier: 'priority' }, connection)
+        expect(await features()).not.toContain('agent-delegation-fast')
+        await rpc['system.setChatSettings']({ allowAgentFast: true }, connection)
+        expect(await features()).toContain('agent-delegation-fast')
+        await expect(auto()).rejects.toThrow('reached dispatch')
+        expect(dispatch.mock.calls[0]?.at(-1)).toBe('priority')
+        await rpc['system.setChatSettings']({ allowAgentFast: false }, connection)
+        expect(auto).toThrow('已关闭')
+        await expect(rpc['agentCalls.dispatch']({ ...request, serviceTier: 'priority' }, connection)).rejects.toThrow('reached dispatch')
+        expect(dispatch).toHaveBeenCalledTimes(2)
+      })
+    } finally { await profiles.close() }
   })
 
   it('keeps existing tasks and profiles readable for clients without OpenClaw', async () => {

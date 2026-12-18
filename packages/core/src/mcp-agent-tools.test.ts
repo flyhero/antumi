@@ -229,8 +229,26 @@ describe('agent delegation MCP', () => {
     // Only the external agent's catalog is asked: a saved agent's was read just for its speed tiers.
     expect(sent.filter((frame) => frame.method === 'conversations.chatCatalog')).toHaveLength(1)
     for (const tool of [list, dispatch]) expect(JSON.stringify(tool.spec)).not.toMatch(/serviceTier|速度档/)
-    await dispatch.run({ profileId, instruction: 'Review', ref: 'speed', serviceTier: 'priority' })
+    await dispatch.run({ profileId, instruction: 'Review', ref: 'speed', serviceTier: 'priority', agentServiceTier: 'priority' })
     expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch').map((frame) => frame.params)).toEqual([{ id, profileId, instruction: 'Review', ref: 'speed' }])
+
+    features.push('agent-delegation-fast')
+    const enabled = agentToolsOverCore(async (action) => action(rpc), id, features)
+    const allowedList = enabled.find((tool) => tool.spec.name === 'antumi_agent_list')!
+    const allowedDispatch = enabled.find((tool) => tool.spec.name === 'antumi_agent_dispatch')!
+    expect(JSON.stringify(allowedDispatch.spec)).toContain('serviceTier')
+    expect(JSON.parse((await allowedList.run({})).content[0]!.text)).toMatchObject([
+      { id: profileId, serviceTiers: tiers }, { models: [{ serviceTiers: tiers }] }
+    ])
+    await allowedDispatch.run({ profileId, instruction: 'Review', ref: 'fast', serviceTier: 'priority' })
+    expect(sent.at(-1)?.params).toEqual({ id, profileId, instruction: 'Review', ref: 'fast', agentServiceTier: 'priority' })
+    await allowedDispatch.run({ agent: 'codex', instruction: 'Review', ref: 'plain' })
+    expect(sent.at(-1)?.params).toEqual({ id, agent: 'codex', instruction: 'Review', ref: 'plain' })
+    features.pop()
+    expect((await allowedList.run({})).content[0]!.text).not.toContain('serviceTiers')
+    const denied = await allowedDispatch.run({ profileId, instruction: 'Review', ref: 'revoked', serviceTier: 'priority' })
+    expect(denied.content[0]!.text).toContain('已关闭')
+    expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch')).toHaveLength(3)
   })
   it('offers a member a scope only on a core that keeps members to it', async () => {
     const sent: { method: string; params: unknown }[] = []

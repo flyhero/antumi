@@ -8,8 +8,10 @@ const PLUGIN_OWNED = '这条命令来自插件，不能修改或删除；停用�
 
 type Fields = Pick<SavedChatCommand, 'name' | 'description' | 'prompt' | 'projectPath'>
 
-const SELECT = `SELECT id, name, description, prompt, project_path AS projectPath, created_at AS createdAt, pinned_at AS pinnedAt, plugin_id AS pluginId, run
-  FROM chat_commands ORDER BY created_at, rowid`
+const COLUMNS = 'id, name, description, prompt, project_path AS projectPath, created_at AS createdAt, pinned_at AS pinnedAt, plugin_id AS pluginId, run'
+const SELECT = `SELECT ${COLUMNS} FROM chat_commands ORDER BY created_at, rowid`
+
+const parseRow = (row: Record<string, unknown>) => SavedChatCommand.parse(row.run === null ? { ...row, run: undefined } : row)
 
 // A command that runs a plugin command keeps a prompt a client from before run would insert: its description.
 const promptOf = (command: { name: string; description: string; prompt?: string }) => command.prompt ?? (command.description || `/${command.name}`)
@@ -17,6 +19,9 @@ const promptOf = (command: { name: string; description: string; prompt?: string 
 // Rows live in `chat_commands`, which TaskStore's migrations create.
 export class ChatCommandStore {
   private readonly db: DatabaseSync
+  // Inside batch(): clients are told once, when it ends.
+  private batching = 0
+  private unsent = false
 
   constructor(
     file: string,
@@ -32,14 +37,28 @@ export class ChatCommandStore {
   }
 
   list(): SavedChatCommand[] {
-    return this.db.prepare(SELECT).all().map((row) => SavedChatCommand.parse(row.run === null ? { ...row, run: undefined } : row))
+    return this.db.prepare(SELECT).all().map(parseRow)
+  }
+
+  // Many saves in a row, as an import makes: each still checks and writes on its own, but clients
+  // hear of the result once rather than receiving the whole list after every command.
+  batch<T>(run: () => T): T {
+    this.batching++
+    try {
+      return run()
+    } finally {
+      if (--this.batching === 0 && this.unsent) {
+        this.unsent = false
+        this.changed()
+      }
+    }
   }
 
   // createWithId: an import keeps the id it came with; one that is not here yet is created under
   // it. A normal edit names an id that must still be there.
   save(fields: Fields & { id?: string }, options: { createWithId?: boolean } = {}): SavedChatCommand {
     const { id, name, description, prompt, projectPath } = fields
-    if (id && this.list().some((each) => each.id === id && each.pluginId)) throw new Rejection('chat_command_from_plugin', PLUGIN_OWNED)
+    if (id && this.fromPlugin(id)) throw new Rejection('chat_command_from_plugin', PLUGIN_OWNED)
     if (this.taken(name, projectPath, id)) {
       throw new Rejection('chat_command_taken', projectPath ? `这个项目已经有 /${name} 了` : `已经有 /${name} 了`)
     }
@@ -81,7 +100,7 @@ export class ChatCommandStore {
 
   // Deleting one that is already gone is not an error: another window got there first.
   delete(id: string): void {
-    if (this.list().some((each) => each.id === id && each.pluginId)) throw new Rejection('chat_command_from_plugin', PLUGIN_OWNED)
+    if (this.fromPlugin(id)) throw new Rejection('chat_command_from_plugin', PLUGIN_OWNED)
     if (this.db.prepare('DELETE FROM chat_commands WHERE id = ?').run(id).changes > 0) this.changed()
   }
 
@@ -162,13 +181,19 @@ export class ChatCommandStore {
   }
 
   // Checked here rather than left to the unique index, to say which name clashed.
+  // Names are ASCII, so SQLite's lower() agrees with the unique index and with toLowerCase().
   private taken(name: string, projectPath: string | null, id: string | undefined): boolean {
-    const lower = name.toLowerCase()
-    return this.list().some((each) => each.id !== id && each.name.toLowerCase() === lower && each.projectPath === projectPath)
+    return this.db.prepare('SELECT 1 FROM chat_commands WHERE lower(name) = lower(?) AND project_path IS ? AND id IS NOT ? LIMIT 1')
+      .get(name, projectPath, id ?? null) !== undefined
+  }
+
+  private fromPlugin(id: string): boolean {
+    return this.db.prepare('SELECT 1 FROM chat_commands WHERE id = ? AND plugin_id IS NOT NULL').get(id) !== undefined
   }
 
   private get(id: string): SavedChatCommand {
-    const command = this.list().find((each) => each.id === id)
+    const row = this.db.prepare(`SELECT ${COLUMNS} FROM chat_commands WHERE id = ?`).get(id)
+    const command = row ? parseRow(row) : undefined
     if (!command) throw new Rejection('chat_command_not_found', '这条命令已经被删除了')
     return command
   }
@@ -178,6 +203,10 @@ export class ChatCommandStore {
   }
 
   private changed(): void {
+    if (this.batching > 0) {
+      this.unsent = true
+      return
+    }
     this.emit(this.list())
   }
 }

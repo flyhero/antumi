@@ -134,6 +134,8 @@ export const ChatSettings = z.object({
   // The agents the user turned off on the desktop, mirrored so that core delegates to none of them.
   // Older cores omit it.
   disabledAgents: z.array(AgentKind).optional(),
+  // Only the user can opt MCP delegations into choosing a speed tier.
+  allowAgentFast: z.boolean().optional(),
   // Whether core accepts a task on the user's behalf once every pull request of its branches is
   // merged (checkAcceptOnMerge). Off by default. Older cores omit it.
   pullRequestAutoAccept: z.boolean().optional(),

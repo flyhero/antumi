@@ -194,6 +194,8 @@ export class AcpDriver implements ChatDriver {
   private defaultModel: string | null = null
   private probeModels: string[] = []
   private probes = 0
+  private contextWindowAttempt: string | null = null
+  private contextWindowRequests = 0
   // Reasoning is per model and often absent from the session snapshot. The catalog names the option.
   private readonly thoughts = new Map<string, ThoughtLevel>()
   private setup = false
@@ -825,7 +827,7 @@ export class AcpDriver implements ChatDriver {
       else if (frame.method === this.dialect.models?.method) this.modelsSent = true
       else if (OPENING.has(frame.method)) this.sessionSent = true
       else if (frame.method === 'session/cancel') { this.stopping = true; this.execution = null; this.owed.delete(READ_ONLY_CANCEL) }
-      else if (['session/set_config_option', 'session/set_model'].includes(frame.method) && frame.id !== undefined && !String(frame.id).startsWith(this.id('initial-'))) this.clearDeferredInitial()
+      else if (['session/set_config_option', 'session/set_model'].includes(frame.method) && frame.id !== undefined && !String(frame.id).startsWith(this.id('initial-')) && !String(frame.id).startsWith(this.id('context-window-'))) this.clearDeferredInitial()
       else if (frame.method === 'session/prompt' && frame.id !== undefined) {
         const prompt = Prompt.safeParse(frame.params)
         if (!prompt.success) return
@@ -1064,6 +1066,7 @@ export class AcpDriver implements ChatDriver {
         // ACP's auth_required on opening a session: signed out, which a retry alone will not change.
         this.startError = !this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method) ? this.signedOut() :`${request.method}: ${errorText}`
       }
+      else if (String(frame.id).startsWith(this.id('context-window-'))) this.items.notice('warning', `${this.name} 没有采用更大的上下文窗口：${frame.error.message}`, at)
       else this.items.notice('error', frame.error.message, at)
       return
     }
@@ -1176,6 +1179,33 @@ export class AcpDriver implements ChatDriver {
     this.initial.set(keyOf(requestId), rpc(requestId, 'session/set_config_option', { sessionId: this.session, configId: modelConfig.id, value: next }))
   }
 
+  // A model can offer a larger context window than its default (WorkBuddy international's 1M
+  // DeepSeek starts at 300K). Pick the largest offered window once per config state; a failure
+  // warns and is not retried until the model changes.
+  private ensureContextWindow(): void {
+    if (this.catalogOnly || !this.session) return
+    const config = this.config.find((entry) => entry.category === 'context_window')
+    const current = Number(config?.currentValue)
+    if (!config || !Number.isFinite(current)) return
+    const target = valuesOf(config)
+      .map((entry) => ({ value: entry.value, tokens: Number(entry.value) }))
+      .filter((entry) => Number.isSafeInteger(entry.tokens) && entry.tokens > current)
+      .sort((left, right) => right.tokens - left.tokens)[0]
+    if (!target) return
+    const attempt = `${config.id}|${config.currentValue}|${target.value}`
+    if (this.contextWindowAttempt === attempt) return
+    this.contextWindowAttempt = attempt
+    const id = this.id(`context-window-${++this.contextWindowRequests}`)
+    this.initial.set(keyOf(id), rpc(id, 'session/set_config_option', { sessionId: this.session, configId: config.id, value: target.value }))
+  }
+
+  // Between turns only, so a model the agent switches to mid-turn gets its window once the turn ends.
+  // It waits in initial, so senders see the chat as starting and wait it out.
+  private maybeEnsureContextWindow(): void {
+    if (!this.setup || this.turn || this.changing() || this.initialChoices.length || this.deferredChoices.length || this.initial.size) return
+    this.ensureContextWindow()
+  }
+
   // Clear deferred choices and any unsent initial requests derived from them (e.g., when replaying
   // an older log where a prompt or manual config change was already sent before model setup).
   // Only asyncLoadModels dialects defer them; the rest keep their initial choices as before.
@@ -1224,6 +1254,7 @@ export class AcpDriver implements ChatDriver {
       }
     }
     this.enforceLockedMode()
+    this.maybeEnsureContextWindow()
   }
 
   private current(option: ChatOption): string | null {
@@ -1306,9 +1337,14 @@ export class AcpDriver implements ChatDriver {
       }) }] : [])
     ]
     const next = [...config, ...legacy.filter((entry) => !config.some((one) => one.category === entry.category))]
+    const previousModel = this.config.find((entry) => entry.category === 'model')?.currentValue
     this.config = [...this.config.filter((entry) => !next.some((one) => one.id === entry.id || one.category === entry.category)), ...next]
     const model = this.config.find((entry) => entry.category === 'model')
     if (model && this.defaultModel === null) this.defaultModel = model.currentValue
+    if (model?.currentValue !== previousModel) {
+      this.contextWindowAttempt = null
+      if (!next.some((entry) => entry.category === 'context_window')) this.config = this.config.filter((entry) => entry.category !== 'context_window')
+    }
     if (!this.dialect.models && model) {
       const effort = this.config.find((entry) => entry.category === 'thought_level')
       const values = effort ? valuesOf(effort) : []
@@ -1319,6 +1355,7 @@ export class AcpDriver implements ChatDriver {
     if (this.setup && this.deferredChoices.length && !this.turn && !this.changing() && this.config.some((entry) => entry.category === 'model')) {
       this.nextInitial(at)
     }
+    this.maybeEnsureContextWindow()
   }
 
   // An ack that only echoes the request still has to show the level just chosen.
@@ -1865,6 +1902,7 @@ export class AcpDriver implements ChatDriver {
     this.queue.turnEnded(state)
     this.state.endTurn()
     this.turn = null
+    this.maybeEnsureContextWindow()
   }
 }
 

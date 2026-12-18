@@ -17,11 +17,15 @@ const Thinking = z.looseObject({
 })
 type Thinking = z.infer<typeof Thinking>
 
+const Multiplier = z.number().nonnegative().optional().catch(undefined)
 const CatalogModel = z.looseObject({
   model_name: z.string().min(1),
   name: z.string().optional(),
   description: z.string().nullish(),
   visible: z.boolean().optional(),
+  billing_multiplier: Multiplier,
+  billing_effective_multiplier: Multiplier,
+  billing_status_note: z.string().trim().optional().catch(undefined),
   params: z.looseObject({ context_window: z.number().int().positive().optional(), raccoon_thinking: z.unknown().optional() }).optional()
 })
 const CatalogResponse = z.looseObject({ data: z.looseObject({ categories: z.array(z.looseObject({ models: z.array(z.unknown()).catch([]) })) }) })
@@ -30,6 +34,7 @@ export const RaccoonModel = z.object({
   id: z.string(),
   name: z.string(),
   contextWindow: z.number().nullable(),
+  costRate: z.string().optional(),
   thinking: Thinking.nullable()
 })
 export type RaccoonModel = z.infer<typeof RaccoonModel>
@@ -59,8 +64,12 @@ export function parseRaccoonCatalog(response: unknown): RaccoonModel[] {
   const models = categories.flatMap((category) => category.models).flatMap((raw) => {
     const model = CatalogModel.safeParse(raw).data
     if (!model || model.visible === false) return []
+    // A promotion can make the effective rate zero. Only fall back when it is absent.
+    const rate = model.billing_effective_multiplier ?? model.billing_multiplier
+    const note = model.billing_status_note
     return [{
       id: model.model_name,
+      ...(rate !== undefined ? { costRate: `x${rate}${note ? ` ${note}` : ''}` } : {}),
       name: model.description?.trim() || model.name?.trim() || model.model_name,
       contextWindow: model.params?.context_window ?? null,
       thinking: usable(model.params?.raccoon_thinking)
@@ -85,8 +94,16 @@ function defaultEffort(model: RaccoonModel): string | null {
   return level ? EFFORT_OF[level] : null
 }
 
+function modelDetails(model: RaccoonModel) {
+  return {
+    efforts: modelEfforts(model),
+    ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
+    ...(model.costRate ? { costRate: model.costRate } : {})
+  }
+}
+
 export function raccoonChatCatalog(models: readonly RaccoonModel[]): ChatCatalog {
-  return { models: models.map((model, at) => ({ id: model.id, label: model.name, description: null, efforts: modelEfforts(model), isDefault: at === 0, ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) })) }
+  return { models: models.map((model, at) => ({ id: model.id, label: model.name, description: null, isDefault: at === 0, ...modelDetails(model) })) }
 }
 
 // The one model profile Antumi keeps in its box-agent home: the hosted gateway, on the sign-in in
@@ -118,14 +135,14 @@ export function settleChoice(wanted: Partial<RaccoonChoice>, models: readonly Ra
 
 // The _meta session/new and session/load take for a choice (box_agent/acp/__init__.py): the model
 // as a binding to Antumi's profile, so its thinking level applies, and that level.
-export function sessionMeta(choice: RaccoonChoice, models: readonly RaccoonModel[], revision: string | null): Record<string, unknown> {
+export function sessionMeta(choice: RaccoonChoice, models: readonly RaccoonModel[], revision: string | null, camelCase = false): Record<string, unknown> {
   const model = models.find((each) => each.id === choice.model)
   const level = choice.effort ? levelOf(choice.effort) : null
   return {
-    permission_mode: choice.mode,
+    [camelCase ? 'permissionMode' : 'permission_mode']: choice.mode,
     ...(model && revision ? {
-      llm_binding: { source: 'profile', version: 2, profileId: RACCOON_PROFILE_ID, profileRevision: revision, routingMode: 'manual', model: model.id, ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) },
-      ...(model.thinking && level ? { raccoon_thinking_level: level } : {})
+      [camelCase ? 'llmBinding' : 'llm_binding']: { source: 'profile', version: 2, profileId: RACCOON_PROFILE_ID, profileRevision: revision, routingMode: 'manual', model: model.id, ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) },
+      ...(model.thinking && level ? { [camelCase ? 'raccoonThinkingLevel' : 'raccoon_thinking_level']: level } : {})
     } : {})
   }
 }
@@ -137,7 +154,7 @@ export function configOptions(choice: RaccoonChoice, models: readonly RaccoonMod
   const efforts = model ? modelEfforts(model) : []
   return [
     { type: 'select', id: 'mode', name: 'Permissions', category: 'mode', currentValue: choice.mode, options: Object.values(RACCOON_MODES).map((value) => ({ value, name: MODE_NAMES[value] ?? value })) },
-    ...(model ? [{ type: 'select', id: 'model', name: 'Model', category: 'model', currentValue: model.id, options: models.map((each) => ({ value: each.id, name: each.name, ...(each.contextWindow ? { contextWindow: each.contextWindow } : {}), efforts: modelEfforts(each) })) }] : []),
+    ...(model ? [{ type: 'select', id: 'model', name: 'Model', category: 'model', currentValue: model.id, options: models.map((each) => ({ value: each.id, name: each.name, ...modelDetails(each) })) }] : []),
     ...(model && efforts.length && choice.effort ? [{ type: 'select', id: 'effort', name: 'Thinking', category: 'thought_level', currentValue: choice.effort, options: efforts.map((value) => ({ value, name: effortLabel(model, value) })) }] : [])
   ]
 }

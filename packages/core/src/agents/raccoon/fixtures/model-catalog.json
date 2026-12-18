@@ -46,6 +46,9 @@
           {
             "model_name": "sn-flash",
             "name": "Flash",
+            "billing_multiplier": 0.5,
+            "billing_effective_multiplier": 0,
+            "billing_status_note": "限免",
             "params": {
               "context_window": 128000,
               "raccoon_thinking": {

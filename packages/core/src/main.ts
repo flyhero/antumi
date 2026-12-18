@@ -366,7 +366,7 @@ const conversations = new ConversationService(
   projects,
   attachments,
   // Read at each agent start, so turning history, to-dos or a group of tools off holds from the next start.
-  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, todos: chatSettings.current().userTodos, off: antumiToolsOff(chatSettings.current().antumiTools) }),
+  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, todos: chatSettings.current().userTodos, fast: chatSettings.current().allowAgentFast, off: antumiToolsOff(chatSettings.current().antumiTools) }),
   worktreeRoots,
   wire
 )

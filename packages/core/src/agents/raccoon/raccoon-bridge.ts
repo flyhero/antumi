@@ -1,3 +1,4 @@
+import { gte, valid } from 'semver'
 import { z } from 'zod'
 import { chooseOption, configOptions, type RaccoonChoice, type RaccoonModel, sessionMeta, settleChoice } from './raccoon-models'
 
@@ -17,6 +18,7 @@ import { chooseOption, configOptions, type RaccoonChoice, type RaccoonModel, ses
 
 type Id = string | number
 const Frame = z.looseObject({ id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.unknown().optional() })
+const Initialized = z.object({ agentInfo: z.object({ version: z.string() }) })
 const Opening = z.looseObject({ sessionId: z.string().optional(), cwd: z.string(), _meta: z.record(z.string(), z.unknown()).optional(), additionalDirectories: z.array(z.string()).optional() })
 const SetOption = z.looseObject({ sessionId: z.string(), configId: z.string(), value: z.string() })
 const SessionParams = z.looseObject({ sessionId: z.string() })
@@ -90,6 +92,8 @@ export class RaccoonBridge {
   // The bridge's own resumes, by its request id: the set_config_option each answers.
   private readonly applying = new Map<string, { answer: Id; sessionId: string; choice: RaccoonChoice }>()
   private next = 0
+  private initializeId?: Id
+  private camelCase = false
 
   constructor(
     private readonly models: readonly RaccoonModel[],
@@ -100,7 +104,11 @@ export class RaccoonBridge {
   ) {}
 
   private meta(choice: RaccoonChoice, extraDirs: readonly string[]): Record<string, unknown> {
-    return { ...sessionMeta(choice, this.models, this.revision), ...(extraDirs.length ? { filesystem_policy: { allowed_directories: extraDirs } } : {}) }
+    const meta = sessionMeta(choice, this.models, this.revision, this.camelCase)
+    if (!extraDirs.length) return meta
+    return this.camelCase
+      ? { ...meta, filesystemPolicy: { allowedDirectories: extraDirs } }
+      : { ...meta, filesystem_policy: { allowed_directories: extraDirs } }
   }
 
   // A frame from Antumi.
@@ -108,6 +116,7 @@ export class RaccoonBridge {
     const parsed = Frame.safeParse(frame).data
     if (!parsed?.method || parsed.id === undefined) { this.toAgent(frame); return }
     const key = String(parsed.id)
+    if (parsed.method === 'initialize') this.initializeId = parsed.id
     if (OPENING.has(parsed.method)) {
       const params = Opening.safeParse(parsed.params).data
       if (!params) { this.toAgent(frame); return }
@@ -151,6 +160,12 @@ export class RaccoonBridge {
     if (!parsed) { this.toClient(frame); return }
     if (parsed.id !== undefined && !parsed.method) {
       const key = String(parsed.id)
+      if (parsed.id === this.initializeId) {
+        // box-agent 1.0.9 rejects the earlier snake_case keys with -32602.
+        const version = valid(Initialized.safeParse(parsed.result).data?.agentInfo.version)
+        this.camelCase = version !== null && gte(version, '1.0.9')
+        this.initializeId = undefined
+      }
       const applying = this.applying.get(key)
       if (applying) {
         this.applying.delete(key)

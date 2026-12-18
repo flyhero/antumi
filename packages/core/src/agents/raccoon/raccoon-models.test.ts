@@ -17,6 +17,21 @@ describe('Raccoon model catalog', () => {
     expect(parseRaccoonCatalog({ data: null })).toEqual([])
   })
 
+  it('shows the effective multiplier, including zero, without requiring billing data', () => {
+    const entries = [
+      { model_name: 'free', billing_multiplier: 0.5, billing_effective_multiplier: 0, billing_status_note: '限免' },
+      { model_name: 'sale', billing_multiplier: 1, billing_effective_multiplier: 0.75, billing_status_note: ' 限时折扣 ' },
+      { model_name: 'regular', billing_multiplier: 0.2, billing_status_note: '' },
+      { model_name: 'unknown', billing_multiplier: -1, billing_effective_multiplier: 'invalid', billing_status_note: null },
+      { model_name: 'legacy' }
+    ]
+    const catalog = parseRaccoonCatalog({ data: { categories: [{ models: entries }] } })
+    expect(raccoonChatCatalog(catalog).models.map((model) => model.costRate)).toEqual(['x0 限免', 'x0.75 限时折扣', 'x0.2', undefined, undefined])
+    expect(configOptions(settleChoice({}, catalog), catalog)[1]).toMatchObject({
+      options: [{ costRate: 'x0 限免' }, { costRate: 'x0.75 限时折扣' }, { costRate: 'x0.2' }, { value: 'unknown' }, { value: 'legacy' }]
+    })
+  })
+
   it('names its levels as Antumi names efforts', () => {
     expect(modelEfforts(models[0]!)).toEqual(['none', 'minimal', 'medium', 'max'])
     expect(modelEfforts(models[1]!)).toEqual(['minimal', 'medium', 'max'])
@@ -54,7 +69,7 @@ describe('Raccoon model catalog', () => {
       expect.objectContaining({ id: 'mode', category: 'mode', currentValue: 'default', options: [expect.objectContaining({ value: 'default' }), expect.objectContaining({ value: 'unrestricted_filesystem' }), expect.objectContaining({ value: 'full_access' })] }),
       expect.objectContaining({ id: 'model', category: 'model', currentValue: 'sn-pro', options: [
         { value: 'sn-pro', name: 'SenseNova Pro', contextWindow: 200_000, efforts: ['none', 'minimal', 'medium', 'max'] },
-        { value: 'sn-flash', name: 'Flash', contextWindow: 128_000, efforts: ['minimal', 'medium', 'max'] },
+        { value: 'sn-flash', name: 'Flash', costRate: 'x0 限免', contextWindow: 128_000, efforts: ['minimal', 'medium', 'max'] },
         { value: 'sn-plain', name: 'sn-plain', efforts: [] }
       ] }),
       expect.objectContaining({ id: 'effort', category: 'thought_level', currentValue: 'medium', options: [{ value: 'none', name: '关闭' }, { value: 'minimal', name: '轻' }, { value: 'medium', name: '中' }, { value: 'max', name: '深' }] })

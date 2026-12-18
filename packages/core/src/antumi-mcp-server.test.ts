@@ -9,4 +9,8 @@ describe('antumiChatMcpServer', () => {
     const all = antumiChatMcpServer('/home', 'chat', { off: antumiToolsOff({ profiles: true, squads: true, schedules: true, routines: true, skills: true, chatCommands: true }) })
     expect(all.args).not.toContain('--off')
   })
+  it('lets the agent tools offer speed tiers only when the user allows it', () => {
+    expect(antumiChatMcpServer('/home', 'chat').args).not.toContain('--fast')
+    expect(antumiChatMcpServer('/home', 'chat', { fast: true }).args).toContain('--fast')
+  })
 })

@@ -83,6 +83,20 @@ describe('ChatHost', () => {
     expect(resolution({ ...STAGE, ended: true })).toMatchObject({ resolution: 'cancelled' })
   })
 
+  it('shows the text an ended stage was still streaming as finished, keeping what it said', () => {
+    ChatLog.of(root, STAGE.conversationId, STAGE.stageId).append([
+      { dir: 'in', at: 1, frame: { type: 'stream_event', event: { type: 'message_start', message: { id: 'msg-1' } } } },
+      { dir: 'in', at: 2, frame: { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } } },
+      { dir: 'in', at: 3, frame: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'thinking' } } } },
+      { dir: 'in', at: 4, frame: { type: 'stream_event', event: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } } } },
+      { dir: 'in', at: 5, frame: { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'partial' } } } }
+    ])
+    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    const texts = (stage: ChatStage) => host.items(stage).filter((item) => item.kind === 'assistant' || item.kind === 'reasoning')
+    expect(texts(STAGE)).toMatchObject([{ kind: 'reasoning', text: 'thinking', streaming: true }, { kind: 'assistant', text: 'partial', streaming: true }])
+    expect(texts({ ...STAGE, ended: true })).toMatchObject([{ kind: 'reasoning', text: 'thinking', streaming: false }, { kind: 'assistant', text: 'partial', streaming: false }])
+  })
+
   it('initializes the agent, then carries a message and its reply', async () => {
     const recorded = recordingSink()
     const { host, sessionId } = await started(recorded.sink)

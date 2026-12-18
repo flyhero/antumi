@@ -475,7 +475,7 @@ export class ChatHost {
   // A running stage's items, or an ended one's rebuilt from its log.
   items(stage: ChatStage): ChatItem[] {
     const driver = this.driverOf(stage)
-    const items = stage.ended ? settledRequests(driver.items.list()) : driver.items.list()
+    const items = stage.ended ? settledItems(driver.items.list()) : driver.items.list()
     const { cutAt } = stage
     return cutAt == null ? items : items.filter((item) => item.kind === 'state' || item.at < cutAt)
   }
@@ -1461,10 +1461,11 @@ export class ChatHost {
   }
 }
 
-// An ended stage's approvals and questions still open when its agent went (one killed with core
-// down leaves no exit to close them): nothing can answer them now.
-export function settledRequests(items: ChatItem[]): ChatItem[] {
+// What an ended stage left open when its agent went (one killed with core down leaves no exit to
+// close them): text it was still streaming is all it will say, and nothing can answer its requests now.
+function settledItems(items: ChatItem[]): ChatItem[] {
   return items.map((item) => {
+    if ((item.kind === 'reasoning' || item.kind === 'assistant') && item.streaming) return { ...item, streaming: false }
     if (item.kind === 'approval' && item.resolution === null) return { ...item, resolution: 'cancelled' as const }
     if (item.kind === 'question' && item.resolution === null) return { ...item, resolution: 'cancelled' as const }
     return item

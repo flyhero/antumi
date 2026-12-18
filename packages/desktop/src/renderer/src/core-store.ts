@@ -113,6 +113,7 @@ import { exclusivePanels } from './side-panels'
 import { actionableItems, type ActionableItem } from './attention'
 import { overview, type Overview } from './overview'
 import { attentionSummaryMode, fetchAttentionSummaries, replaySummaryChanges, type AttentionSummaryMode } from './attention-summaries'
+import { lastTurnKey, workFailureRecovered } from './pet-dismissed-failures'
 
 export type OverviewFilter = null | 'mine' | 'todos' | 'running' | 'next' | 'unread'
 export type OverviewPane = 'now' | 'stats'
@@ -150,6 +151,8 @@ export type CoreState = {
   // (agent quota stays visible in UsageBar). Core tells of each change once, so none may be dropped.
   providerQuotaAlerts: QuotaAlert[]
   workFailure: WorkFailureNotice | null
+  // The failed conversation's last turn when workFailure arrived: a different one completing recovers it.
+  workFailureAfterTurn: string | null
   // The latest automatic run core stopped because its issue changed, or whose question on the
   // issue went unanswered, to tell the user of.
   sourceRunStopped: AutoInvestigationRun | null
@@ -347,6 +350,7 @@ export const useCore = create<CoreState>()(() => ({
   pluginNotification: null,
   providerQuotaAlerts: [],
   workFailure: null,
+  workFailureAfterTurn: null,
   sourceRunStopped: null,
   tasks: {},
   conversations: {},
@@ -2635,6 +2639,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           if (!summariesLoaded) conversationChanges.set(conversation.id, conversation)
           useCore.setState((s) => ({
             conversations: { ...s.conversations, [conversation.id]: conversation },
+            ...(workFailureRecovered(s.workFailure, s.workFailureAfterTurn, conversation) ? { workFailure: null, workFailureAfterTurn: null } : {}),
             ...(finishedUnseen(s, s.conversations[conversation.id], conversation) ? { unseen: { ...s.unseen, [conversation.id]: true } } : {})
           }))
           const state = useCore.getState()
@@ -2675,7 +2680,10 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             for (const change of early) receiveBadgesChange(change)
           }).catch(() => {}).finally(() => { listed = true })
         }
-        if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
+        if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState((s) => ({
+          workFailure,
+          workFailureAfterTurn: lastTurnKey(s.conversations[workFailure.conversationId])
+        })))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
         if (full) rpc.on('browser.changed', ({ status }) => useCore.setState({ browser: status }))

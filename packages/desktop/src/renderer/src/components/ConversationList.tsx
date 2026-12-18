@@ -2,8 +2,8 @@ import { SourceUpdatesPanel, SourceCommentBadge } from './SourceUpdatesPanel'
 import { PullRequestChip } from './PullRequestChip'
 import { livePullRequests, usePullRequests } from '../pull-requests'
 import { getLocale, localized, t, tr } from '../i18n'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react'
-import { checkMoveConversationProject, conversationProject, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { checkMoveConversationProject, conversationProject, ConversationSort, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
 import { openBeside, perform, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
 import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemMatches, itemOrigin, itemShown, itemSourceKey, itemTitle, shownFamilies, sortItems, taskItem, type ItemGroup, type ListItem } from '../conversation-list-items'
 import { familySummary, foldedChildren, listCandidate, originSource, pinnedAgentFamilies, pinnedAgentRows, relationLabel, visibleItems, type OriginTarget } from '../conversation-list-lineage'
@@ -324,8 +324,34 @@ export function ProjectContextMenu({ path, at, conversations, onRename, onClose 
   )
 }
 
+type ViewMenuProps = { at: MenuPoint; trigger: HTMLElement | null; onClose: () => void }
+
+function ViewMenuButton({ label, children }: { label: string; children: (props: ViewMenuProps) => ReactNode }) {
+  const [at, setAt] = useState<MenuPoint | null>(null)
+  const close = useCallback(() => setAt(null), [])
+  const button = useRef<HTMLButtonElement>(null)
+  return <>
+    <button
+      ref={button}
+      type="button"
+      className="icon-button sidebar-tool"
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={at !== null}
+      data-tooltip={label}
+      onClick={(event) => {
+        const box = event.currentTarget.getBoundingClientRect()
+        setAt((current) => current ? null : { x: box.right, y: box.bottom + 4, flipY: box.top - 4 })
+      }}
+    >
+      <SlidersIcon />
+    </button>
+    {at && children({ at, trigger: button.current, onClose: close })}
+  </>
+}
+
 // kinds: what the list can be kept to, beyond all; the submenu goes when there is only one kind.
-function ViewMenu({ at, trigger, archived, kinds, onClose }: { at: MenuPoint; trigger: HTMLElement | null; archived: number; kinds: readonly Kinds[]; onClose: () => void }) {
+function ViewMenu({ at, trigger, archived, kinds, onClose }: ViewMenuProps & { archived: number; kinds: readonly Kinds[] }) {
   const shownKinds = usePreferences((p) => p.conversationKinds)
   const groupBy = usePreferences((p) => p.conversationGroup)
   const savedSort = usePreferences((p) => p.conversationSort)
@@ -400,6 +426,52 @@ function ViewMenu({ at, trigger, archived, kinds, onClose }: { at: MenuPoint; tr
   )
 }
 
+export function ArchiveMenu({ at, trigger, onClose, sortBy }: ViewMenuProps & { sortBy: ConversationSort }) {
+  return (
+    <ContextMenu at={at} align="end" trigger={trigger} label={t('ConversationList.archiveSort')} onClose={onClose}>
+      {ConversationSort.options.map((value) => (
+        <MenuRadioItem
+          key={value}
+          label={SORT_LABEL[value]}
+          checked={value === sortBy}
+          onSelect={() => {
+            setPreference('archivedConversationSort', value)
+            onClose()
+          }}
+        />
+      ))}
+    </ContextMenu>
+  )
+}
+
+function ArchiveGroup({ items, defaultSort, query, row }: {
+  items: ListItem[]
+  defaultSort: ConversationSort
+  query: string
+  row: (item: ListItem) => ReactNode
+}) {
+  const sortBy = usePreferences((p) => p.archivedConversationSort) ?? defaultSort
+  const savedOpen = usePreferences((p) => p.archivedConversationsOpen)
+  // Reset only the temporary fold so matching rows survive a change of query.
+  const [searchOpen, setSearchOpen] = useState(true)
+  useLayoutEffect(() => setSearchOpen(true), [query])
+  const expanded = query ? searchOpen : savedOpen
+  const toggle = () => query ? setSearchOpen(!expanded) : setPreference('archivedConversationsOpen', !expanded)
+  return (
+    <section className="conversation-group conversation-archive" aria-label={t('ConversationList.archived')}>
+      <h3 className="conversation-group-title">
+        <button type="button" className="conversation-group-fold" aria-expanded={expanded} onClick={toggle}>
+          {tr('ConversationList.archived_718', { value1: <ChevronDownIcon />, value2: <span className="count">{items.length}</span> })}
+        </button>
+        <ViewMenuButton label={t('ConversationList.archiveSort')}>
+          {(props) => <ArchiveMenu {...props} sortBy={sortBy} />}
+        </ViewMenuButton>
+      </h3>
+      {expanded && <ul>{sortItems(items, sortBy).map(row)}</ul>}
+    </section>
+  )
+}
+
 export function ConversationList() {
   const now = useMinute()
   const conversations = useCore((s) => s.conversations)
@@ -445,7 +517,6 @@ export function ConversationList() {
   const projectOrder = Object.values(conversationsById).toSorted((a, b) => a.createdAt - b.createdAt).flatMap((conversation) => conversationProject(conversation) ?? []).join('\n')
   useEffect(() => { if (projectOrder) assignProjectMarks([...new Set(projectOrder.split('\n'))]) }, [projectOrder])
   const showArchived = usePreferences((p) => p.showArchivedConversations)
-  const [archivedOpen, setArchivedOpen] = useState(true)
   // Null while the search box is closed. Groups left empty by a search drop out.
   const [query, setQuery] = useState<string | null>(null)
   const needle = query?.trim() ?? ''
@@ -473,7 +544,7 @@ export function ConversationList() {
   // Archived ones are out of the list unless asked for in the view menu, then in a group of their
   // own at the end; a search finds them either way.
   const all = arranged.rest.filter((item) => !itemArchived(item))
-  const archivedAll = sortItems(arranged.rest.filter(itemArchived), sortBy)
+  const archivedAll = arranged.rest.filter(itemArchived)
   // The open one, a conversation, a group chat or a task, stays in sight in its group.
   const current = section === 'conversations' ? selected : section === 'discussions' ? selectedDiscussion : section === 'tasks' ? selectedTask : null
   const visible = visibleItems(all, { by: groupBy, selected: current, match: searching ? found : null })
@@ -598,9 +669,6 @@ export function ConversationList() {
   const showLess = (key: string) => setLimits(({ [foldKey(key)]: _gone, ...rest }) => rest)
   const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
-  const [viewAt, setViewAt] = useState<MenuPoint | null>(null)
-  const closeView = useCallback(() => setViewAt(null), [])
-  const viewButton = useRef<HTMLButtonElement>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint; conversations: Conversation[] } | null>(null)
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
@@ -823,21 +891,9 @@ export function ConversationList() {
           query={query}
           onToggle={() => setQuery((current) => (current === null ? '' : null))}
         />
-        <button
-          ref={viewButton}
-          type="button"
-          className="icon-button sidebar-tool"
-          aria-label={t('ConversationList.groupAndSort')}
-          aria-haspopup="menu"
-          aria-expanded={viewAt !== null}
-          data-tooltip={t('ConversationList.groupAndSort')}
-          onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect()
-            setViewAt((current) => (current ? null : { x: box.right, y: box.bottom + 4 }))
-          }}
-        >
-          <SlidersIcon />
-        </button>
+        <ViewMenuButton label={t('ConversationList.groupAndSort')}>
+          {(props) => <ViewMenu {...props} archived={free.filter(itemArchived).length} kinds={kindChoices} />}
+        </ViewMenuButton>
         <button type="button" className="icon-button task-list-add sidebar-add" aria-label={t('ConversationList.newConversation')} onClick={() => newConversation()}><PlusIcon /></button>
       </header>
       {query !== null && (
@@ -932,17 +988,11 @@ export function ConversationList() {
           </section>
         })}
       {archived.length > 0 && (
-        <section className="conversation-group conversation-archive" aria-label={t('ConversationList.archived')}>
-          <h3 className="conversation-group-title">
-            <button type="button" className="conversation-group-fold" aria-expanded={searching || archivedOpen} onClick={() => setArchivedOpen(!archivedOpen)}>{tr('ConversationList.archived_718', { value1: <ChevronDownIcon />, value2: <span className="count">{archived.length}</span> })}</button>
-          </h3>
-          {(searching || archivedOpen) && <ul>{archived.map(flatRow)}</ul>}
-        </section>
+        <ArchiveGroup items={archived} defaultSort={sortBy} query={needle} row={flatRow} />
       )}
       </div>
       {peekable && peeked && <ConversationPeek conversation={peeked} row={peekable.row} />}
       {peekable && peekedDiscussion && <DiscussionPeek discussion={peekedDiscussion} row={peekable.row} />}
-      {viewAt && <ViewMenu at={viewAt} trigger={viewButton.current} archived={free.filter(itemArchived).length} kinds={kindChoices} onClose={closeView} />}
       {projectMenu && (
         <ProjectContextMenu
           path={projectMenu.path}

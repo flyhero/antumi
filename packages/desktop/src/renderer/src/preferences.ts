@@ -1,4 +1,4 @@
-import { ModelProviderId, AgentKind, ChatPermissionMode, LanguagePreference, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
+import { ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, LanguagePreference, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { BACKDROPS, BACKDROP_MODES, BACKDROP_SCOPES, BACKDROP_FITS } from './backdrops'
@@ -209,6 +209,9 @@ const Preferences = z.object({
   conversationKinds: z.enum(CONVERSATION_KINDS).catch('all'),
   // Off, archived conversations and group chats stay out of the sidebar, found only by a search.
   showArchivedConversations: z.boolean().catch(false),
+  // Follow the list's sort until a separate order is chosen for the archive.
+  archivedConversationSort: ConversationSort.nullable().catch(null),
+  archivedConversationsOpen: z.boolean().catch(true),
   // On, a group chat's first round shows its independent answers side by side, for comparing them.
   discussionSideBySide: z.boolean().catch(false),
   // What an agent's reply in another language is translated into, and whether that happens as it

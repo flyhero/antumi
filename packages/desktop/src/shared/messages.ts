@@ -5552,6 +5552,7 @@ export const MESSAGES = {
     "zh": "已归档",
     "en": "Archived"
   },
+  "ConversationList.archiveSort": {"zh": "已归档排序方式", "en": "Sort archived items"},
   "ConversationList.archived_718": {
     "zh": "{value1}已归档{value2}",
     "en": "{value1}Archived{value2}"

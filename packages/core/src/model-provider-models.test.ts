@@ -134,14 +134,15 @@ describe('fetchProviderModels', () => {
     expect(found.endpoints[0]).toEqual({ wire: 'anthropic', ok: false, count: 0, status: 401, message: 'invalid key ***' })
   })
 
+  // Only the late answer is timed tightly: a 4 MB reply on a busy machine can take longer than 100 ms.
   it.each([
-    ['a reply with no list', { status: 200, body: { hello: 'world' } }, /没有模型列表/],
-    ['a reply too large to read', { status: 200, body: 'x'.repeat(4 * 1024 * 1024 + 1) }, /回应太大/],
-    ['a redirect', { status: 302, body: {}, location: 'https://elsewhere.example.com/models' }, /连不上/],
-    ['no answer in time', { status: 200, body: { data: [] }, delayMs: 500 }, /秒内没有回应/]
-  ])('fails on %s', async (_label, answer, message) => {
+    ['a reply with no list', { status: 200, body: { hello: 'world' } }, /没有模型列表/, 4_000],
+    ['a reply too large to read', { status: 200, body: 'x'.repeat(4 * 1024 * 1024 + 1) }, /回应太大/, 4_000],
+    ['a redirect', { status: 302, body: {}, location: 'https://elsewhere.example.com/models' }, /连不上/, 4_000],
+    ['no answer in time', { status: 200, body: { data: [] }, delayMs: 500 }, /秒内没有回应/, 100]
+  ])('fails on %s', async (_label, answer, message, timeoutMs) => {
     const { base } = await serve(() => answer)
-    const found = await fetchProviderModels(openai(base), KEY, { timeoutMs: 100 })
+    const found = await fetchProviderModels(openai(base), KEY, { timeoutMs })
     expect(found.models).toEqual([])
     expect(found.endpoints[0]).toMatchObject({ ok: false, message: expect.stringMatching(message) })
   })

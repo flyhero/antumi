@@ -893,7 +893,7 @@ describe('RoutineService', () => {
     let project: string
 
     beforeEach(() => {
-      project = path.join(root, 'reviewed-project')
+      project = path.join(realpathSync(root), 'reviewed-project')
       mkdirSync(project)
     })
 
@@ -951,6 +951,37 @@ describe('RoutineService', () => {
       expect(Number(handedOff)).toBe(2)
     })
 
+    it('lets a waiting run go when its handoff is turned off, so turning it on again does not hand it on', async () => {
+      const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+      handoffCreateFails = true
+      clock = dueAt
+      await tick()
+      routines.update(routine.id, { handoff: null })
+      handoffCreateFails = false
+      await tick()
+      const handedOff = withTestDatabase(database, (raw) => raw.prepare('SELECT handed_off FROM scheduled_runs WHERE routine_id = ?').get(routine.id)?.handed_off)
+      expect(Number(handedOff)).toBe(0)
+      routines.update(routine.id, { handoff: { kind: 'agent', agent: 'codex' } })
+      await tick()
+      expect(handedTasks).toEqual([])
+    })
+
+    it('says once, not every pass, that a run cannot be handed on', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const { dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
+        handoffCreateFails = true
+        clock = dueAt
+        await tick()
+        await tick()
+        await tick()
+        const handoffWarnings = warn.mock.calls.filter((call) => String(call[0]).includes('could not hand its run on'))
+        expect(handoffWarnings).toHaveLength(1)
+      } finally {
+        warn.mockRestore()
+      }
+    })
+
     it('does not pick up a run that finished before the handoff was turned on', async () => {
       // The run settles with no handoff, so it is never registered. Turning one on later must not
       // reach back into history and hand an old result on (and start a task from it).
@@ -966,7 +997,7 @@ describe('RoutineService', () => {
     })
 
     it('hands the run on in the projects it actually used, not ones added to the routine since', async () => {
-      const other = path.join(root, 'repointed-project')
+      const other = path.join(realpathSync(root), 'repointed-project')
       mkdirSync(other)
       const { routine, dueAt } = dailySoon({ projectPaths: [project] }, { kind: 'agent', agent: 'codex' })
       handoffCreateFails = true

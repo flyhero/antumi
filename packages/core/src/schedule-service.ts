@@ -429,6 +429,13 @@ export class ScheduleService {
       .run(this.now(), id).changes === 1
   }
 
+  // Lets a registered run go (RoutineService): its routine no longer hands runs on, so it is never
+  // picked up again, even if a handoff is turned on later.
+  unregisterHandoff(id: string): boolean {
+    return this.db.prepare('UPDATE scheduled_runs SET handed_off = 0, updated_at = ? WHERE id = ? AND handed_off = 1')
+      .run(this.now(), id).changes === 1
+  }
+
   // A task-creation link that marks the handoff done in the very transaction that stores the task
   // (RoutineService passes it to tasks.create). The task row and handed_off = 2 commit together, so
   // core stopping on either side of the create leaves either both or neither — never a task without

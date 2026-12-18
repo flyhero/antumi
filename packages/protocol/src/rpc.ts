@@ -35,7 +35,7 @@ import { UsageFilter, UsageHistory, UsageScanStatus, UsageForecast, UsageAutomat
 import { AgentStats, ConversationStats } from './agent-stats'
 import { DashboardParams, DashboardStats } from './dashboard'
 import { CommitPushResult, CommitResult, Conversation, ConversationConfiguration, ConversationMessage, ConversationSearchHit, ConversationStage, FileRewind, ProjectBranches, ProjectHead, PushResult } from './conversation'
-import { ChatCatalog, ChatServiceTierId, ChatCommand, ChatDecision, ChatImage, ChatItemList, ChatOption, ChatPermissionMode, ChatSettings, DisabledAgents, TaskLaunchOptions, UnattendedMode } from './chat'
+import { ChatCatalog, ChatServiceTierId, ChatCommand, ChatDecision, ChatImage, ChatItemList, ChatOption, ChatPermissionMode, ChatSettings, DisabledAgents, TaskLaunchOptions } from './chat'
 import { TranslateLanguage, Translation } from './translation'
 import { FileDiff, FolderChanges, RepoChanges } from './changes'
 import { Terminal, TerminalCommand, TerminalCommandFields, TerminalOutput, TerminalRun } from './terminal'
@@ -797,9 +797,9 @@ export const rpcMethods = {
   // or only plans while its dependencies are unfinished. resumeChat readies its agent before a
   // message, reopening a finished task as continuing does. submit hands a running one in for
   // review. savePlan keeps a plan-only stage's plan for when the task can run.
-  // unattended: start in the mode an unattended run uses, leaving the permission to core's own
-  // resolution (as a routine handoff does) rather than sending a raw permissionMode from a client.
-  'tasks.start': { params: TaskRef.extend({ allowBypass: AllowBypass, unattended: UnattendedMode.optional() }).extend(TaskLaunchOptions.shape), result: Task },
+  // unattended: start as a run nobody watches does, in the mode core's settings give those
+  // (ChatSettings.unattendedMode), as a routine's handoff starts its task (feature routine-handoff).
+  'tasks.start': { params: TaskRef.extend({ allowBypass: AllowBypass, unattended: z.boolean().optional() }).extend(TaskLaunchOptions.shape), result: Task },
   'tasks.resumeChat': { params: TaskRef.extend({ allowBypass: AllowBypass }), result: Task },
   'tasks.submit': { params: TaskRef, result: Task },
   // Gives the task to another agent, which goes on with its chat at once from a handoff (see checkTaskHandoff).

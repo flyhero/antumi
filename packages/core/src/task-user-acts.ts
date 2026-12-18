@@ -1,4 +1,4 @@
-import type { Task, TaskLaunchOptions, TaskStatus } from '@antumi/protocol'
+import type { Task, TaskLaunchOptions, TaskStatus, UnattendedMode } from '@antumi/protocol'
 import type { SquadService } from './squad-service'
 import type { TaskService } from './task-service'
 import { Rejection } from './rejection'
@@ -24,7 +24,8 @@ export function taskUserActs(deps: TaskUserActDeps) {
   }
   return {
     takeover,
-    start: (id: string, allowBypass?: boolean, options?: TaskLaunchOptions): Promise<Task> => takeover(id, () => deps.tasks.start(id, allowBypass, undefined, options)),
+    // unattended: the mode a run nobody watches goes in, as core's settings give it.
+    start: (id: string, allowBypass?: boolean, options?: TaskLaunchOptions, unattended?: UnattendedMode): Promise<Task> => takeover(id, () => deps.tasks.start(id, allowBypass, unattended, options)),
     move: async (id: string, status: TaskStatus): Promise<Task> => {
       if (deps.tasks.isLaunching(id)) throw new Rejection('run-in-progress')
       // A team's task accepted by hand stops its team and tells the caller, as the team's own end would.

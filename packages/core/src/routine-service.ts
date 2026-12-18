@@ -59,7 +59,7 @@ const PROFILE_BLOCKED: Record<RoutineProfileBlocker, string> = {
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,
     'insertRoutineRun' | 'recordSkippedRun' | 'hasBlockingRun' | 'unfinishedRoutineRuns' | 'runsFor' | 'lastRunFor' | 'unreadCount'
-    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting' | 'registerHandoff' | 'handoffLink' | 'pendingHandoffs'>
+    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting' | 'registerHandoff' | 'unregisterHandoff' | 'handoffLink' | 'pendingHandoffs'>
   conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine' | 'listAll' | 'agentIdle' | 'turnReply' | 'activeTurnRef'>
   usage: { list(): AgentUsage[] }
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
@@ -123,6 +123,8 @@ const RESULT_CHARS = 4000
 export class RoutineService {
   private readonly db: DatabaseSync
   private pending: ReturnType<typeof setTimeout> | null = null
+  // Runs whose handoff has already said why it could not go through (warnHandoff).
+  private readonly handoffWarned = new Set<string>()
 
   constructor(
     file: string,
@@ -456,10 +458,15 @@ export class RoutineService {
     if (!run?.routineId) return
     const routine = this.get(run.routineId)
     const handoff = routine?.handoff
-    if (!handoff) return
+    // The handoff was turned off (or the routine went) before this run's task was made: the run is
+    // let go, so turning a handoff on again later does not hand on an old result.
+    if (!handoff) {
+      this.deps.schedules.unregisterHandoff(run.id)
+      return
+    }
     const repos = this.handoffRepos(run, routine)
     if (repos.length === 0) {
-      console.warn(`[antumi-core] routine ${routine.id} cannot hand its run on: no projects to work in`)
+      this.warnHandoff(run.id, `[antumi-core] routine ${routine.id} cannot hand its run on: no projects to work in`)
       return
     }
     try {
@@ -483,8 +490,15 @@ export class RoutineService {
       // No task was committed: the run stays registered (1) for a later pass to try again, once
       // whatever broke the create is fixed. The mark to 2 lives in the create's transaction, so a
       // failure here rolls it back with the task rather than losing the run's result for good.
-      console.warn(`[antumi-core] routine ${routine.id} could not hand its run on:`, error)
+      this.warnHandoff(run.id, `[antumi-core] routine ${routine.id} could not hand its run on:`, error)
     }
+  }
+
+  // A handoff that cannot go through is tried every pass; say so once per run, not every minute.
+  private warnHandoff(runId: string, ...message: unknown[]): void {
+    if (this.handoffWarned.has(runId)) return
+    this.handoffWarned.add(runId)
+    console.warn(...message)
   }
 
   // The projects a handoff task works in: the ones the run itself used (its conversation), so a

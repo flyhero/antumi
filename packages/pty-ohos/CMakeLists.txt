@@ -4,6 +4,10 @@ cmake_minimum_required(VERSION 3.20)
 # addon. The OHOS toolchain passes --no-undefined unless this is set before project().
 set(OHOS_ALLOW_UNDEFINED_SYMBOLS ON CACHE BOOL "Resolve napi symbols from the node executable" FORCE)
 
+# The host's Node runs outside the app sandbox, where libc++_shared.so is not on its search path:
+# link libc++ statically so the addon only needs libc.so.
+set(OHOS_STL c++_static CACHE STRING "OHOS C++ standard library" FORCE)
+
 project(pty_ohos CXX)
 
 set(NODE_INCLUDE "$ENV{HOME}/.harmonybrew/Cellar/node/26.13.1/include/node" CACHE PATH "Directory holding node_api.h")

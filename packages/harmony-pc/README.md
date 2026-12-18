@@ -16,8 +16,11 @@
 
 ```sh
 pnpm typecheck && pnpm test
+pnpm --filter @antumi/pty-ohos build
 node packages/harmony-pc/scripts/package.mjs
 ```
+
+`pnpm --filter @antumi/pty-ohos build` 编译终端组件 `pty.node` 并用 DevEco SDK 的 `binary-sign-tool` 自签名。HarmonyOS 要求可执行代码带签名，未签名的 `pty.node` 加载时会报 `Permission denied`。SDK 路径通过 `OHOS_SDK_NATIVE` 或 `DEVECO_SDK_HOME` 指定，macOS 上默认使用 DevEco Studio 自带的；`NODE_INCLUDE`、`JAVA_HOME` 也可覆盖。
 
 `package.mjs` 会构建桌面端渲染层、为 OHOS 打包后端，并把它们与启动脚本一起放进 HAP 的 `rawfile`。
 

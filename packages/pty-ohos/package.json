@@ -5,6 +5,7 @@
   "type": "module",
   "description": "A Node PTY binding for HarmonyOS: a node-pty-shaped shim over a C++ N-API addon.",
   "scripts": {
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {

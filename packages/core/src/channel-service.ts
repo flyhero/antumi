@@ -1529,7 +1529,7 @@ export class ChannelService {
       if (now - (this.posted.get(where) ?? 0) < channelPlatform(channel.platform).minGapMs) continue
       // A card is drawn again on the message it was posted as, known once that post went.
       let target = row.payload.target
-      if (row.op === 'update') {
+      if (row.op === 'update' && !target) {
         const card = row.payload.cardId ? this.store.card(row.payload.cardId) : null
         if (!card?.messageId) {
           this.store.outboxRetry(row.id, null)

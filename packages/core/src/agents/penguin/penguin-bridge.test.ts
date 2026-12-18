@@ -264,4 +264,30 @@ describe('PenguinHarness bridge (AMSP)', () => {
     await request('p', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] })
     expect(reply('p')?.error?.message).toMatch(/工作区/)
   })
+
+  it('declares image input and sends an image as an image_url item beside its text', async () => {
+    const bodies: { input: unknown }[] = []
+    const fetchImpl: PenguinFetch = async (url, init) => {
+      const route = url.replace('http://localhost:7364/api/amsp/v1', '')
+      if (route === '/agents/demo/coder/runs') {
+        bodies.push(JSON.parse(String(init?.body)))
+        return sse([envelope('session_meta', { session_id: 'session-1', workspace: '/work' }), event('task_begin'), event('task_end')])
+      }
+      if (route.includes('/approvals')) return json({ approvals: [] })
+      return json({}, 404)
+    }
+    const { reply, request } = makeBridge(fetchImpl)
+    await request('init', 'initialize', { protocolVersion: 1, clientCapabilities: {} })
+    expect((reply('init')?.result as { agentCapabilities: { promptCapabilities: { image: boolean } } }).agentCapabilities.promptCapabilities.image).toBe(true)
+    await request('new', 'session/new', { cwd: '/work', mcpServers: [] })
+    const sessionId = (reply('new')?.result as { sessionId: string }).sessionId
+    await request('p', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: '看这张' }, { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }] })
+    expect(bodies[0]?.input).toEqual([
+      { type: 'text', text: '看这张' },
+      { type: 'image_url', image_url: 'data:image/png;base64,iVBORw0KGgo=' }
+    ])
+    // An image alone is input too.
+    await request('p2', 'session/prompt', { sessionId, prompt: [{ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }] })
+    expect(bodies[1]?.input).toEqual([{ type: 'image_url', image_url: 'data:image/png;base64,iVBORw0KGgo=' }])
+  })
 })

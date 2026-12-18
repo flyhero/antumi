@@ -226,7 +226,7 @@ export class PenguinBridge {
       case 'initialize':
         return {
           protocolVersion: 1,
-          agentCapabilities: { loadSession: true, promptCapabilities: { image: false, embeddedContext: false } },
+          agentCapabilities: { loadSession: true, promptCapabilities: { image: true, embeddedContext: false } },
           authMethods: [],
           agentInfo: { name: 'antumi-penguin-bridge', version: this.options.version ?? '0' }
         }
@@ -279,8 +279,16 @@ export class PenguinBridge {
   private async prompt(params: z.infer<typeof Prompt>): Promise<{ stopReason: string }> {
     const session = this.session(params.sessionId)
     if (session.busy) throw new AcpError(-32603, 'PenguinHarness 仍在运行这个会话的上一轮')
-    const input = params.prompt.flatMap((block) => block.type === 'text' && block.text ? [block.text] : []).join('\n')
-    if (!input.trim()) throw new AcpError(-32602, 'Input is required')
+    // A run's input is a string for text alone, or items: text blocks joined into one text item,
+    // then one image_url item per ACP image block (a data: URL, within the API's inline cap).
+    const text = params.prompt.flatMap((block) => block.type === 'text' && block.text ? [block.text] : []).join('\n')
+    const images = params.prompt.flatMap((block) => block.type === 'image' && block.data && block.mimeType
+      ? [{ type: 'image_url' as const, image_url: `data:${block.mimeType};base64,${block.data}` }]
+      : [])
+    if (!text.trim() && images.length === 0) throw new AcpError(-32602, 'Input is required')
+    const input: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: string }> = images.length === 0
+      ? text
+      : [...(text.trim() ? [{ type: 'text' as const, text }] : []), ...images]
     session.busy = true
     session.cancelled = false
     session.error = null

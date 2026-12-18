@@ -24,6 +24,7 @@ Antumi 只提供一种权限模式：PenguinHarness 的审批模式是 Agent API
 - 事件流没有以 `[DONE]` 结束、或最后一个 `task_begin` 没有对应的 `task_end` 时，该轮报告错误而不是当作正常结束（结果未知，服务端可能出错）。
 - 停止时如果还没拿到 AMSP 的 `session_id`（首轮的 `session_meta` 未到），桥断开这次运行连接来中止运行。
 - 助手消息里的思维链（`partial_thinking`）作为思考块显示；上下文占用取最近一次请求的 `request.total`，窗口取 `session_meta.model_context_window`。
+- 图片输入：Antumi 的消息图片作为 run 的 `input` 里的 `image_url` data URL 传给模型（单张受 API 的 20 MB inline 上限）；模型是否看得见取决于该 Agent 的模型配置。
 
 ## 参考与验证
 
@@ -31,4 +32,4 @@ Antumi 只提供一种权限模式：PenguinHarness 的审批模式是 Agent API
 - [AMSP 协议](https://penguin.ooo/docs/amsp)
 - 本机安装里的协议文档：`dist/docs-bundle/guides/amsp.md`、`amsp-records.md`
 
-`packages/core/src/agents/penguin/penguin-bridge.test.ts` 用一个模拟的 AMSP 端点覆盖：一轮对话（session_meta、思维链、文本、工具调用与输出、用量）、继续会话（`session_id`）、审批（长轮询 → ACP 权限请求 → 写回 decision）、通过会话目录在另一个桥进程里 `session/load` 继续、没有 `[DONE]` 与未闭合任务的报错、首轮 `session_meta` 前取消时断开连接、工作区不一致时拒绝。`packages/protocol/src/node/command-launch.test.ts` 覆盖 Windows 上 `penguin.cmd` 垫片的解析。没有用真实 PenguinHarness 账号或网络。
+`packages/core/src/agents/penguin/penguin-bridge.test.ts` 用一个模拟的 AMSP 端点覆盖：一轮对话（session_meta、思维链、文本、工具调用与输出、用量）、继续会话（`session_id`）、审批（长轮询 → ACP 权限请求 → 写回 decision）、通过会话目录在另一个桥进程里 `session/load` 继续、没有 `[DONE]` 与未闭合任务的报错、首轮 `session_meta` 前取消时断开连接、工作区不一致时拒绝、图片输入（`image_url` data URL）。`packages/protocol/src/node/command-launch.test.ts` 覆盖 Windows 上 `penguin.cmd` 垫片的解析。没有用真实 PenguinHarness 账号或网络。

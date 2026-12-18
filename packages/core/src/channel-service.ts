@@ -40,7 +40,7 @@ import {
 } from '@antumi/protocol'
 import { midTurn } from './delegation-delivery-service'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
-import { buildFeishuReplyCard, channelMessages, channelNotice, redact, withoutMachinePaths, type FeishuReplyToolStep } from './channel-output'
+import { buildFeishuApprovalCard, buildFeishuReplyCard, channelMessages, channelNotice, redact, withoutMachinePaths, type FeishuReplyToolStep } from './channel-output'
 import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
@@ -128,7 +128,7 @@ export const forkChannelGateway: ChannelGatewayLauncher = (onMessage, onExit) =>
 }
 
 export type ChannelServiceOptions = {
-  conversations: Pick<ConversationService, 'create' | 'get' | 'continue' | 'send' | 'interrupt' | 'replyOf' | 'chatPage' | 'delete' | 'capacityAvailable' | 'stop' | 'unattendedStartMode' | 'markUnattended' | 'markHeld' | 'awaitsApproval' | 'turnOver'>
+  conversations: Pick<ConversationService, 'create' | 'get' | 'continue' | 'send' | 'interrupt' | 'replyOf' | 'chatPage' | 'delete' | 'capacityAvailable' | 'stop' | 'unattendedStartMode' | 'markUnattended' | 'markHeld' | 'awaitsApproval' | 'turnOver'> & Partial<Pick<ConversationService, 'respond'>>
   // The agent a channel speaks as; null once it is gone.
   profile: (id: string) => AgentProfile | null
   // The mode the user holds an agent to, as its agent has it (AgentProfileService.heldMode): what an
@@ -212,6 +212,8 @@ export class ChannelService {
   private readonly retooled = new Set<string>()
   // Questions whose asker was told their answer waits on the owner: once is enough.
   private readonly toldWaiting = new Set<string>()
+  // Pending Feishu/Lark approval cards keyed by callback token.
+  private readonly pendingApprovals = new Map<string, { channelId: string; conversationId: string; requestId: string; place: string; toolTitle: string; detail: string | null; resolved: boolean }>()
 
   constructor(private readonly store: ChannelStore, private readonly options: ChannelServiceOptions) {
     this.now = options.now ?? Date.now
@@ -648,18 +650,25 @@ export class ChannelService {
   // own approvals are said in its thread (its tool questions with nobody there were answered
   // already); so is any request of a member it delegated to, which only the owner may answer.
   requestsLeft(conversationId: string, requests: readonly OwnerRequest[]): void {
-    if (requests.some((request) => request.kind === 'approval')) this.ownerAsked(conversationId)
+    const approval = requests.find((request) => request.kind === 'approval')
+    if (approval) this.ownerAsked(conversationId, undefined, approval.requestId)
     let member: Conversation | null = null
     try { member = this.options.conversations.get(conversationId) } catch { return }
     const caller = member.agentCallId ? member.parentConversationId : this.options.handedOutBy?.(member)
     if (!caller) return
-    for (const request of requests) this.ownerAsked(caller, `${conversationId}:${request.requestId}`)
+    for (const request of requests) this.ownerAsked(caller, `${conversationId}:${request.requestId}`, request.kind === 'approval' ? request.requestId : undefined, conversationId)
+  }
+
+  private approvalOwners(channel: StoredChannel): readonly string[] {
+    if (channel.ownerUsers && channel.ownerUsers.length > 0) return channel.ownerUsers
+    if (channel.allowedUsers.length === 1) return channel.allowedUsers
+    return []
   }
 
   // waiting: a request a member it delegated to left for the owner, by a key of its own. Said
   // once a question too, while one runs; with none running, once for that request, to the thread
   // of the latest question, while its asker is let in.
-  ownerAsked(conversationId: string, waiting?: string): void {
+  ownerAsked(conversationId: string, waiting?: string, approvalRequestId?: string, approvalConversationId?: string): void {
     const answering = this.answering(conversationId)
     const running = answering?.open ? this.store.runningIn(conversationId) : null
     const request = running ?? (answering?.open && waiting ? this.store.latestIn(conversationId) : null)
@@ -669,6 +678,48 @@ export class ChannelService {
     if (!running && (this.refusedFor(answering.channel.id, request) || (request.wecom && !this.wecomAllowed(answering.channel, request.place, request.wecom)))) return
     this.toldWaiting.add(told)
     const reply = this.replyTo(request, thread)
+    const isFeishu = answering.channel.platform === 'feishu' || answering.channel.platform === 'lark'
+    const targetConvId = approvalConversationId ?? conversationId
+    const approvers = this.approvalOwners(answering.channel)
+    if (isFeishu && approvalRequestId && this.options.conversations.respond && approvers.length > 0) {
+      let toolTitle = '工具调用'
+      let detail: string | null = null
+      try {
+        const page = this.options.conversations.chatPage(targetConvId)
+        const item = page.items.find((each) => each.kind === 'approval' && each.requestId === approvalRequestId && each.resolution === null)
+        if (item?.kind === 'approval') {
+          const roots = projectsOf({ roots: answering.channel.projectPaths }).map(({ name, root }) => ({ name, root }))
+          toolTitle = redact(withoutMachinePaths(item.title || item.tool || '工具调用', this.home, roots), []).text
+          detail = item.detail ? redact(withoutMachinePaths(item.detail, this.home, roots), []).text : null
+        }
+      } catch { /* fall back to generic title */ }
+      const token = randomUUID().replace(/-/g, '')
+      this.pendingApprovals.set(token, {
+        channelId: answering.channel.id,
+        conversationId: targetConvId,
+        requestId: approvalRequestId,
+        place: reply.place,
+        toolTitle,
+        detail,
+        resolved: false
+      })
+      const card = buildFeishuApprovalCard({
+        toolTitle,
+        detail,
+        allowToken: `perm:allow:${token}`,
+        denyToken: `perm:deny:${token}`
+      })
+      this.enqueue(answering.channel, running ? request.id : null, 'card', {
+        place: reply.place,
+        thread: reply.thread,
+        target: null,
+        text: null,
+        emoji: null,
+        card,
+        cardId: null
+      })
+      return
+    }
     // On WeCom a message of its own, leaving the reply's stream open for the answer.
     this.enqueue(answering.channel, running ? request.id : null, 'post', { ...reply, target: null, text: channelNotice(answering.channel.platform, SAY.ownerWaits), emoji: null, wecom: reply.wecom ? { ...reply.wecom, phase: 'extra' } : undefined })
   }
@@ -959,9 +1010,59 @@ export class ChannelService {
     const reply = (toast: { kind: 'info' | 'success' | 'warning' | 'error'; text: string }) => this.link?.send({ type: 'actionReply', channelId: event.channelId, eventKey: event.eventKey, toast })
     if (!fresh) return reply({ kind: 'info', text: '已经处理过了。' })
     this.store.eventOutcome(event.channelId, event.eventKey, 'action')
+    if (event.token.startsWith('perm:')) {
+      reply(await this.handleApprovalClick(event))
+      return
+    }
     const cards = this.options.cards
     if (!cards) return reply({ kind: 'error', text: '请在 Antumi 里处理。' })
     reply(await cards.click(event).catch(() => ({ kind: 'error' as const, text: '没能处理，请在 Antumi 里查看。' })))
+  }
+
+  private async handleApprovalClick(event: ChannelAction): Promise<{ kind: 'info' | 'success' | 'warning' | 'error'; text: string }> {
+    const match = /^perm:(allow|deny):([a-zA-Z0-9]+)$/.exec(event.token)
+    if (!match) return { kind: 'error', text: '无效的审批操作。' }
+    const decision = match[1] as 'allow' | 'deny'
+    const token = match[2]!
+    const pending = this.pendingApprovals.get(token)
+    if (!pending || pending.resolved || pending.channelId !== event.channelId) {
+      return { kind: 'info', text: '该审批已处理或已过期。' }
+    }
+    const channel = this.store.channel(event.channelId)
+    if (!channel || !channel.enabled) return { kind: 'error', text: '通道当前不可用。' }
+    const approvers = this.approvalOwners(channel)
+    if (!approvers.includes(event.user)) {
+      return { kind: 'error', text: '仅限主人本人审批。' }
+    }
+    if (!this.options.conversations.respond) {
+      return { kind: 'error', text: '请在 Antumi 桌面端处理。' }
+    }
+    try {
+      await this.options.conversations.respond(pending.conversationId, pending.requestId, { decision })
+    } catch {
+      pending.resolved = true
+      this.pendingApprovals.delete(token)
+      return { kind: 'info', text: '该审批已在 Antumi 端处理或已失效。' }
+    }
+    pending.resolved = true
+    this.pendingApprovals.delete(token)
+    const updatedCard = buildFeishuApprovalCard({
+      toolTitle: pending.toolTitle,
+      detail: pending.detail,
+      allowToken: `perm:allow:${token}`,
+      denyToken: `perm:deny:${token}`,
+      resolved: decision
+    })
+    this.enqueue(channel, null, 'update', {
+      place: pending.place,
+      thread: null,
+      target: event.messageId,
+      text: null,
+      emoji: null,
+      card: updatedCard,
+      cardId: null
+    })
+    return { kind: 'success', text: decision === 'allow' ? '已允许，正在继续执行。' : '已拒绝本次操作。' }
   }
 
   private takesFollowUps(channel: StoredChannel): boolean {

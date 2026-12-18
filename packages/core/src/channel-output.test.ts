@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_CHANNEL_ANSWER_CHARS } from '@antumi/protocol'
-import { buildChannelStatsCard, buildFeishuReplyCard, channelMessages, formatChannelStatsFooter, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
+import { buildChannelStatsCard, buildFeishuApprovalCard, buildFeishuReplyCard, channelMessages, formatChannelStatsFooter, inPieces, redact, toDingtalk, toFeishu, toSlack, withoutMachinePaths } from './channel-output'
 
 describe('what is posted for an agent', () => {
   it('hides what looks like a secret, and the values it is told to', () => {
@@ -201,5 +201,25 @@ describe('what is posted for an agent', () => {
         ]
       }
     })
+  })
+
+  it('builds a Feishu approval card with allow/deny callbacks and resolved state', () => {
+    const pending = buildFeishuApprovalCard({
+      toolTitle: 'qa-jira-assistant / jira_qa_check_connection',
+      detail: 'check Jira connection',
+      allowToken: 'perm:allow:abc',
+      denyToken: 'perm:deny:abc'
+    }) as { schema: string; body: { elements: Array<Record<string, unknown>> } }
+    expect(pending.schema).toBe('2.0')
+    expect(pending.body.elements.some((el) => el.tag === 'column_set')).toBe(true)
+
+    const resolved = buildFeishuApprovalCard({
+      toolTitle: 'qa-jira-assistant / jira_qa_check_connection',
+      allowToken: 'perm:allow:abc',
+      denyToken: 'perm:deny:abc',
+      resolved: 'allow'
+    }) as { schema: string; body: { elements: Array<Record<string, unknown>> } }
+    expect(resolved.body.elements.some((el) => el.tag === 'column_set')).toBe(false)
+    expect(resolved.body.elements[0]).toEqual({ tag: 'markdown', content: '✅ **已允许执行**' })
   })
 })

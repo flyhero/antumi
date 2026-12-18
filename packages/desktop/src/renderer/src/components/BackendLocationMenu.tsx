@@ -1,8 +1,7 @@
 import { useRef, useState } from 'react'
 import type { BackendLocation } from '../../../shared/backend-location'
 import { serverLabel } from '../backend-location-labels'
-import { sameLocation, useBackendLocation } from '../backend-location-state'
-import { setBackendLocation } from '../desktop-bridge'
+import { sameLocation, switchBackendLocation, useBackendLocation } from '../backend-location-state'
 import { setSettingsOpen, useCore } from '../core-store'
 import { t } from '../i18n'
 import { PickerItem } from './ChatPicker'
@@ -40,8 +39,11 @@ export function BackendLocationMenu({ compact = false }: { compact?: boolean }) 
   const choose = async (location: BackendLocation) => {
     setAt(null)
     if (!await confirmSwitch(location, state)) return
-    // Main restarts the app once it has saved the choice; only a refusal comes back.
-    if (!await setBackendLocation(location)) useCore.setState({ error: t('BackendLocation.switchFailed') })
+    const outcome = await switchBackendLocation(location)
+    if (outcome === 'refused') useCore.setState({ error: t('BackendLocation.switchFailed') })
+    // A switch that did not land leaves the page where it was; the settings page says what went
+    // wrong, so go there rather than leaving the problem out of sight.
+    else if (outcome === 'failed') setSettingsOpen(true, 'backend-location')
   }
   return (
     <>

@@ -11,7 +11,15 @@ import {
   conversationFinished,
   USAGE_WINDOW_KINDS,
   connectRpc,
+  CoreEndpoint,
   coreUrl,
+  PLUGIN_BADGES_READ,
+  PLUGIN_CHAT_CARDS_READ,
+  PLUGIN_NOTIFICATIONS_READ,
+  PLUGIN_PAGE_EVENTS_READ,
+  PLUGIN_VIEWS_READ,
+  type PluginBadgesChange,
+  type PluginNotification,
   type AgentCliStatus,
   type AgentKind,
   type AgentProxyStatus,
@@ -61,6 +69,7 @@ import {
   type SquadPlanRef,
   type PullRequestLink,
   type PluginInfo,
+  CONFIG_TRANSFER_LEGACY_FILE_BYTES,
   type ConfigTransferBundle,
   type ConfigTransferCategory,
   type ConfigTransferImportRequest,
@@ -69,7 +78,12 @@ import {
   type ConfigTransferPreview
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
+import { forgetBadges, receiveBadges, receiveBadgesChange } from './plugin-badges'
+import { emitPluginPageEvents } from './plugin-page-event-bus'
+import { emitPluginViewChanged } from './plugin-view-events'
+import { withoutGonePluginPanels } from './plugin-view-surfaces'
 import { forgetPluginPageFiles } from './plugin-page-files'
+import { followPluginPalette, syncPluginLooks } from './plugin-looks'
 import { receiveChatDelta, receiveChatItems } from './chat-state'
 import { forgetDiffCommentDrafts } from './diff-comment-drafts'
 import { EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from './discussion-composer-drafts'
@@ -92,7 +106,7 @@ import { agentLabel, reasonText } from './labels'
 import { accountName } from './agent-accounts'
 import { askProjectTrust } from './project-trust'
 import { receiveTodos } from './conversation-todos'
-import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
+import { isPluginPanel, openUtilityPanel, pluginPanelKind, visibleUtilityPanelOrder, type PluginPanelKind, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
 import { closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-bridge'
 import type { PanelKind } from '../../shared/panel-window'
 import { exclusivePanels } from './side-panels'
@@ -130,6 +144,8 @@ export type CoreState = {
   connectionError: string | null
   rpc: RpcConnection | null
   quotaAlert: QuotaAlert | null
+  // The last system notification a plugin asked for, told once by notifications.ts.
+  pluginNotification: PluginNotification | null
   // New API provider quota alerts not yet seen in-app, one per provider and window, newest last
   // (agent quota stays visible in UsageBar). Core tells of each change once, so none may be dropped.
   providerQuotaAlerts: QuotaAlert[]
@@ -297,6 +313,8 @@ export type CoreState = {
   panelWindows: PanelKind[]
   // Top to bottom among the utility panels that are open; reopening one moves it to the end.
   utilityPanelOrder: UtilityPanelKind[]
+  // The plugin panel shown alone in the dock, if one is.
+  pluginPanelMaximized: PluginPanelKind | null
   activeTerminalId: string | null
   // Commands kept for the terminal panel, oldest first; empty from a core that keeps none.
   terminalCommands: TerminalCommand[]
@@ -326,6 +344,7 @@ export const useCore = create<CoreState>()(() => ({
   connectionError: null,
   rpc: null,
   quotaAlert: null,
+  pluginNotification: null,
   providerQuotaAlerts: [],
   workFailure: null,
   sourceRunStopped: null,
@@ -430,6 +449,7 @@ export const useCore = create<CoreState>()(() => ({
   browserMaximized: false,
   panelWindows: [],
   utilityPanelOrder: [],
+  pluginPanelMaximized: null,
   activeTerminalId: null,
   terminalCommands: [],
   bookmarks: [],
@@ -595,7 +615,7 @@ export function showSourceUpdates(target: SourceUpdateTarget): void {
     : { conversationInspectorOpen: true, conversationInspectorTab: 'source' })
 }
 
-type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'browserPanelOpen' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'browserMaximized' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized' | 'gitPanelOpen' | 'gitMaximized'>
+type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'pluginPanelMaximized' | 'browserPanelOpen' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'browserMaximized' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized' | 'gitPanelOpen' | 'gitMaximized'>
 
 // The browser, terminal and ports panels as the dock's order says, which is what decides: those in
 // it are open, and a maximized one stays so only while it is, and only if asked to.
@@ -603,6 +623,7 @@ function utilityPanels(s: CoreState, order: UtilityPanelKind[], keepMaximized: b
   const open = (panel: UtilityPanelKind) => order.includes(panel)
   return {
     utilityPanelOrder: order,
+    pluginPanelMaximized: keepMaximized && s.pluginPanelMaximized !== null && open(s.pluginPanelMaximized) ? s.pluginPanelMaximized : null,
     browserPanelOpen: open('browser'),
     terminalPanelOpen: open('terminal'),
     portsPanelOpen: open('ports'),
@@ -621,7 +642,9 @@ function openPanels(s: CoreState): UtilityPanelsOpen {
 }
 
 export function maximizedUtilityPanel(s: CoreState): UtilityPanelKind | undefined {
-  return s.browserPanelOpen && s.browserMaximized
+  return s.pluginPanelMaximized && s.utilityPanelOrder.includes(s.pluginPanelMaximized)
+    ? s.pluginPanelMaximized
+    : s.browserPanelOpen && s.browserMaximized
     ? 'browser'
     : s.terminalPanelOpen && s.terminalMaximized
       ? 'terminal'
@@ -637,7 +660,7 @@ export function maximizedUtilityPanel(s: CoreState): UtilityPanelKind | undefine
 // One panel brought up: below what is open, the top one going past two, and no other left
 // maximized over it. Nothing changes for one already up.
 export function shownUtilityPanel(s: CoreState, panel: UtilityPanelKind): Partial<UtilityPanelState> {
-  if (openPanels(s)[panel]) return {}
+  if (isPluginPanel(panel) ? s.utilityPanelOrder.includes(panel) : openPanels(s)[panel]) return {}
   return utilityPanels(s, openUtilityPanel(s.utilityPanelOrder, openPanels(s), panel), false)
 }
 
@@ -766,6 +789,16 @@ export async function toggleTerminalPanel(): Promise<void> {
   const open = !terminalPanelOpen
   useCore.setState((s) => (open ? shownUtilityPanel(s, 'terminal') : hiddenUtilityPanel(s, 'terminal')))
   if (open && terminals.length === 0) await openTerminal()
+}
+
+// A plugin's panel (a view with slot 'panel'): open or put away, as a built-in one is.
+export function togglePluginPanel(plugin: string, view: string): void {
+  const kind = pluginPanelKind(plugin, view)
+  useCore.setState((s) => (s.utilityPanelOrder.includes(kind) ? hiddenUtilityPanel(s, kind) : shownUtilityPanel(s, kind)))
+}
+
+export function setPluginPanelMaximized(kind: PluginPanelKind, maximized: boolean): void {
+  useCore.setState((s) => (maximized && s.utilityPanelOrder.includes(kind) ? { pluginPanelMaximized: kind } : s.pluginPanelMaximized === kind ? { pluginPanelMaximized: null } : {}))
 }
 
 export function togglePortsPanel(): void {
@@ -1165,9 +1198,15 @@ export function leavePluginPage(): void {
 // ships it, closes.
 export function receivePlugins(plugins: PluginInfo[]): void {
   forgetPluginPageFiles()
-  useCore.setState({ plugins })
+  // A plugin's panel goes with its view: disabled, removed, or no longer declared.
+  useCore.setState((s) => {
+    const order = withoutGonePluginPanels(s.utilityPanelOrder, plugins)
+    return order.length === s.utilityPanelOrder.length ? { plugins } : { plugins, ...utilityPanels(s, order, true) }
+  })
   const { pluginPage } = useCore.getState()
   if (pluginPage && !findPluginPage(plugins, pluginPage)) leavePluginPage()
+  // The themes and palettes they ship, which this window holds rather than core.
+  void syncPluginLooks(plugins, useCore.getState().rpc)
 }
 
 export function usePluginPagesSupported(): boolean {
@@ -1674,6 +1713,12 @@ export async function setAccountCheckin(agent: AgentKind, id: string, checkin: b
   await perform((rpc) => rpc.call('accounts.setCheckin', { agent, id, checkin }))
 }
 
+// Turns on or off the check-in of an agent whose accounts claim it with their own sign-in (TRAE's).
+export async function setAccountCheckinEnabled(agent: AgentKind, enabled: boolean): Promise<void> {
+  const accounts = await perform((rpc) => rpc.call('accounts.setCheckinEnabled', { agent, enabled }))
+  if (accounts) useCore.setState((s) => ({ accounts, ...withUsage(s.accountUsage, accounts) }))
+}
+
 // Today's check-in as core read it from the service; null when this core cannot read one.
 export async function accountCheckinStatus(agent: AgentKind, id: string): Promise<AccountCheckin | null> {
   return await perform((rpc) => rpc.call('accounts.checkinStatus', { agent, id }))
@@ -1686,6 +1731,11 @@ export async function claimAccountCheckin(agent: AgentKind, id: string): Promise
 
 export function useAccountCheckinStatusSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('account-checkin-status') ?? false)
+}
+
+// Whether core reads and claims the check-in of an account with its own sign-in (descriptor accountCheckin: TRAE's).
+export function useAccountOwnCheckinSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('account-own-checkin') ?? false)
 }
 
 // Whether core reads an account's credits with a token the user gives it (accounts.setCredits).
@@ -1993,12 +2043,33 @@ export function exportConfigTransfer(categories?: ConfigTransferCategory[]): Pro
   return perform((rpc) => rpc.call('config.export', categories ? { categories } : {}))
 }
 
+// Cores that predate the hello field cap WebSocket requests at 4 MiB.
+const LEGACY_CORE_FRAME_BYTES = 4 * 1024 * 1024
+
+function configTransferRequestFits(method: 'config.previewImport' | 'config.import', params: unknown, maxFrameBytes: number): boolean {
+  // Use the maximum request ID width to cover IDs allocated by the shared RPC client.
+  const frame = JSON.stringify({ jsonrpc: '2.0', id: Number.MAX_SAFE_INTEGER, method, params })
+  return new TextEncoder().encode(frame).byteLength <= maxFrameBytes
+}
+
 export function previewConfigTransfer(content: string, pathMappings?: ConfigTransferPathMapping[]): Promise<ConfigTransferPreview | null> {
-  return perform((rpc) => rpc.call('config.previewImport', pathMappings?.length ? { content, pathMappings } : { content }))
+  const params = pathMappings?.length ? { content, pathMappings } : { content }
+  return perform((rpc) => {
+    const oversizedLegacyFile = rpc.maxFrameBytes === undefined && new TextEncoder().encode(content).byteLength > CONFIG_TRANSFER_LEGACY_FILE_BYTES
+    if (oversizedLegacyFile || !configTransferRequestFits('config.previewImport', params, rpc.maxFrameBytes ?? LEGACY_CORE_FRAME_BYTES)) {
+      throw new Error(t('ConfigTransfer.tooLarge'))
+    }
+    return rpc.call('config.previewImport', params)
+  })
 }
 
 export function importConfigTransfer(params: ConfigTransferImportRequest): Promise<ConfigTransferImportResult | null> {
-  return perform((rpc) => rpc.call('config.import', params))
+  return perform((rpc) => {
+    if (!configTransferRequestFits('config.import', params, rpc.maxFrameBytes ?? LEGACY_CORE_FRAME_BYTES)) {
+      throw new Error(t('ConfigTransfer.tooLarge'))
+    }
+    return rpc.call('config.import', params)
+  })
 }
 
 export function useSessionImportSupported(): boolean {
@@ -2248,7 +2319,9 @@ export function updateTask(id: string, patch: Omit<RpcParams<'tasks.update'>, 'i
 }
 
 const RETRY_MS = 1000
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+let connectionSeq = 0
+let unsubscribeCoreReady: (() => void) | null = null
 
 export function startupDeadline<T>(request: Promise<T>, message = 'initial core data timed out', timeoutMs = 15_000): Promise<T> {
   let deadline: ReturnType<typeof setTimeout> | undefined
@@ -2367,30 +2440,128 @@ export function retryChatSettings(): void {
 }
 
 // One loop for the app's lifetime; survives core restarts (new port and token). The card of
-// waiting requests needs tasks, chats and active squad runs: it asks for nothing else, and starts
+// waiting requests needs tasks, chats, squads and active runs: it asks for nothing else, and starts
 // nothing (the browser host) that the main window already does.
 export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): void {
+  const mySeq = ++connectionSeq
+  unsubscribeCoreReady?.()
+  unsubscribeCoreReady = null
+
   const full = scope === 'app'
+  const withSquads = full || scope === 'requests'
   const withPetContext = scope === 'app' || scope === 'pet'
+
+  let readySeq = 0
+  let wakeTimer: (() => void) | null = null
+  let activeRpc: RpcConnection | null = null
+  let supersedeActiveRpc: (() => void) | null = null
+  let connectedEndpoint: { port: number; token: string } | null = null
+  let connectingEndpoint: { port: number; token: string } | null = null
+  let abortPendingConnect: (() => void) | null = null
+
+  const sameEndpoint = (a: { port: number; token: string } | null, b: { port: number; token: string } | null): boolean =>
+    a !== null && b !== null && a.port === b.port && a.token === b.token
+
+  const waitForRetry = (ms: number): Promise<boolean> => new Promise((resolve) => {
+    const done = (woken: boolean) => {
+      if (wakeTimer === wake) wakeTimer = null
+      clearTimeout(timer)
+      resolve(woken)
+    }
+    const wake = () => done(true)
+    const timer = setTimeout(() => done(false), ms)
+    wakeTimer = wake
+  })
+
+  const notifyReady = (raw: unknown) => {
+    if (mySeq !== connectionSeq) return
+    const parsed = CoreEndpoint.safeParse(raw)
+    if (!parsed.success || parsed.data.port < 1 || parsed.data.port > 65535 || parsed.data.token.length === 0) return
+    const incoming = { port: parsed.data.port, token: parsed.data.token }
+    // Ignore duplicate ready notifications for an already-connected or in-flight endpoint.
+    if (sameEndpoint(connectedEndpoint, incoming) || sameEndpoint(connectingEndpoint, incoming)) return
+    readySeq += 1
+    if (wakeTimer) {
+      wakeTimer()
+      return
+    }
+    // Abandon an in-flight connect attempt to a stale endpoint (for example, PID reuse on a closed
+    // port) as soon as main announces a newer core endpoint.
+    if (connectingEndpoint && !sameEndpoint(connectingEndpoint, incoming)) {
+      abortPendingConnect?.()
+      return
+    }
+    // While connected, confirm via resolveCoreEndpoint() that main switched to a different core
+    // before leaving the live connection (guards against delayed broadcasts or remote fallbacks).
+    if (connectedEndpoint && activeRpc && !sameEndpoint(connectedEndpoint, incoming)) {
+      const currentRpc = activeRpc
+      const currentEndpoint = connectedEndpoint
+      void resolveCoreEndpoint().then((latest) => {
+        if (mySeq !== connectionSeq || activeRpc !== currentRpc) return
+        if (latest && !sameEndpoint(currentEndpoint, latest)) {
+          supersedeActiveRpc?.()
+          currentRpc.close()
+        }
+      }, () => {})
+    }
+  }
+
+  unsubscribeCoreReady = typeof window !== 'undefined' ? window.antumi?.onCoreReady?.(notifyReady) ?? null : null
+
   void (async () => {
     let retryMs = RETRY_MS
     for (;;) {
+      if (mySeq !== connectionSeq) break
+      const readyBefore = readySeq
       const endpoint = await resolveCoreEndpoint()
-      if (!endpoint) {
-        useCore.setState({ connection: 'waiting-for-core', connectionError: null, rpc: null })
-        await sleep(RETRY_MS)
+      if (mySeq !== connectionSeq) break
+      // A newer core-ready event arrived while resolveCoreEndpoint() was in flight (whether it
+      // returned null or a stale endpoint): re-read immediately instead of connecting to old data.
+      if (readySeq !== readyBefore) {
+        retryMs = RETRY_MS
         continue
       }
+      if (!endpoint) {
+        useCore.setState({ connection: 'waiting-for-core', connectionError: null, rpc: null })
+        const woken = await waitForRetry(RETRY_MS)
+        if (mySeq !== connectionSeq) break
+        if (woken) retryMs = RETRY_MS
+        continue
+      }
+      const attemptReadySeq = readySeq
       let opened: RpcConnection | null = null
+      let aborted = false
+      connectingEndpoint = { port: endpoint.port, token: endpoint.token }
       try {
         useCore.setState({ connection: 'connecting' })
-        const rpc = await connectRpc(coreUrl(endpoint))
+        const connectAborted = new Promise<never>((_resolve, reject) => {
+          abortPendingConnect = () => {
+            aborted = true
+            reject(new Error('superseded by newer core endpoint'))
+          }
+        })
+        const attempt = connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ] : [])
+        void attempt.then((late) => { if (aborted || mySeq !== connectionSeq) late.close() }, () => {})
+        const rpc = await Promise.race([attempt, connectAborted])
+        connectingEndpoint = null
+        abortPendingConnect = null
+        activeRpc = rpc
+        connectedEndpoint = { port: endpoint.port, token: endpoint.token }
         opened = rpc
         let disconnected = false
         const closed = rpc.closed.then(() => {
           disconnected = true
           if (useCore.getState().rpc === rpc) useCore.setState({ rpc: null })
         })
+        const superseded = new Promise<void>((resolve) => {
+          supersedeActiveRpc = () => {
+            disconnected = true
+            if (useCore.getState().rpc === rpc) useCore.setState({ rpc: null })
+            resolve()
+          }
+        })
+        // The popup and the pet have no plugin list, only the palette the main window chose.
+        if (!full) followPluginPalette(rpc)
         let summariesLoaded = false
         let initialized = false
         const taskChanges = new Map<string, Task | null>()
@@ -2432,7 +2603,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           attentionSummaryLoading: true, attentionSummaryError: null, agentCli: {},
           ...(full ? { accounts: null, usage: null, accountUsage: [] } : {})
         })
-        if (full) rpc.on('squads.changed', ({ squad }) => {
+        if (withSquads) rpc.on('squads.changed', ({ squad }) => {
           squadChanges?.set(squad.id, squad)
           useCore.setState((state) => ({ squads: { ...state.squads, [squad.id]: squad } }))
         })
@@ -2489,6 +2660,21 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           })
         })
         if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', receiveQuotaAlert)
+        if (full && rpc.features.includes('plugin-host')) rpc.on('plugins.notification', (pluginNotification) => useCore.setState({ pluginNotification }))
+        if (full && rpc.features.includes('plugin-views')) rpc.on('plugins.viewChanged', emitPluginViewChanged)
+        if (full && rpc.features.includes('plugin-page-events')) rpc.on('plugins.pageEvents', emitPluginPageEvents)
+        if (full && rpc.features.includes('plugin-badges')) {
+          // What changes while the first listing is on its way is applied after it, not lost under it.
+          let listed = false
+          const early: PluginBadgesChange[] = []
+          rpc.on('plugins.badgesChanged', (change) => { if (listed) receiveBadgesChange(change); else early.push(change) })
+          void rpc.call('plugins.badges', {}).then(({ badges }) => {
+            // Not the store's rpc: that is set only once the lists below arrive, after this reply.
+            if (disconnected) return
+            receiveBadges(badges)
+            for (const change of early) receiveBadgesChange(change)
+          }).catch(() => {}).finally(() => { listed = true })
+        }
         if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
@@ -2652,7 +2838,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           })
         }
         if (supportsProfiles) void loadAgentProfiles(rpc)
-        if (full && rpc.features.includes('squads')) {
+        if (withSquads && rpc.features.includes('squads')) {
           const changes = squadChanges = new Map()
           void optionalStartupRead(rpc.call('squads.list', {})).then((squads) => {
             squadChanges = null
@@ -2742,19 +2928,36 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           }
         })
         initialized = true
-        await closed
+        // A core with no plugins has no themes or palettes of theirs to keep.
+        if (!rpc.features.includes('plugins')) void syncPluginLooks([], null)
+        await Promise.race([closed, superseded])
       } catch (error) {
         // A connection that failed while loading stays open otherwise, one more for every retry.
         opened?.close()
-        const failure = connectionFailure(error)
-        // Said once per reason, not every second.
-        if (failure !== useCore.getState().connectionError) console.warn('[antumi] cannot use core', error)
-        useCore.setState({ connectionError: failure })
+        if (!aborted) {
+          const failure = connectionFailure(error)
+          // Said once per reason, not every second.
+          if (failure !== useCore.getState().connectionError) console.warn('[antumi] cannot use core', error)
+          useCore.setState({ connectionError: failure })
+        }
+      } finally {
+        connectingEndpoint = null
+        abortPendingConnect = null
+        activeRpc = null
+        supersedeActiveRpc = null
+        connectedEndpoint = null
       }
+      if (mySeq !== connectionSeq) break
       // A sign-in belongs to the connection that started it; core has dropped it.
+      forgetBadges()
       useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null, environmentLoadFailed: false, chatSettings: null, chatSettingsStatus: 'loading', codingRules: [], conversationRuleSnapshots: {} })
-      await sleep(retryMs)
-      retryMs = Math.min(retryMs * 2, 15_000)
+      if (readySeq !== attemptReadySeq) {
+        retryMs = RETRY_MS
+        continue
+      }
+      const woken = await waitForRetry(retryMs)
+      if (mySeq !== connectionSeq) break
+      retryMs = woken ? RETRY_MS : Math.min(retryMs * 2, 15_000)
     }
   })()
 }

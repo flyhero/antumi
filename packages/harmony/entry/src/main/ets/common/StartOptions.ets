@@ -1,6 +1,6 @@
 import { Session } from '../session/session';
 import { ModeNote, StartModeChoice, StartModel, defaultModel, modeNote, resolveStartMode, startModes } from '../model/start';
-import { ModelProvider, agentTakesProviders, effortName } from '../model/usage';
+import { ModelProvider, agentTakesProviders, effortDetail, effortName } from '../model/usage';
 import { providerChoiceShown, servingProviders } from '../model/conversation-options';
 import { agentName } from '../model/conversation';
 import { modeDescription, modeName } from '../model/chat-text';
@@ -23,7 +23,7 @@ export class StartPick {
   loading: boolean = false;
   model: string | null = null;
   effort: string | null = null;
-  // Codex's speed tier picked here, null for its own default (a new conversation only).
+  // The agent's speed tier picked here, null for its own default (a new conversation only).
   serviceTier: string | null = null;
   // The mode the user picked here, null for none.
   mode: string | null = null;
@@ -31,6 +31,8 @@ export class StartPick {
   from: string | null = null;
   // The computer's default mode for a new conversation; null for none, and for a task.
   defaultMode: string | null = null;
+  nativeModes: boolean = false;
+  nativeDshPresets: boolean = false;
 
   shownModel(): StartModel | null {
     const models = this.models ?? [];
@@ -38,7 +40,8 @@ export class StartPick {
   }
 
   modes(): string[] {
-    return this.agent === null ? [] : startModes(this.agent, this.shownModel());
+    return this.agent === null ? [] : startModes(this.agent, this.shownModel(), this.nativeDshPresets)
+      .filter((mode: string) => this.nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess'));
   }
 
   modeChoice(): StartModeChoice {
@@ -181,7 +184,7 @@ export struct StartOptionSheet {
         out.push({ value: tier.value, label: tier.label, detail: tier.detail });
       }
     } else {
-      for (const effort of this.pick.efforts()) out.push({ value: effort, label: effortName(effort), detail: '' });
+      for (const effort of this.pick.efforts()) out.push({ value: effort, label: effortName(effort), detail: effortDetail(effort) ?? '' });
     }
     return out;
   }
@@ -304,7 +307,7 @@ export struct StartOptionsGroup {
   OptionRows() {
     ListRow({
       icon: $r('sys.symbol.checkmark_shield'), title: say('permission_mode'), subtitle: this.pick.note().text, subtitleTone: this.pick.note().tone,
-      subtitleLines: 3, value: modeName(this.pick.agent ?? '', this.pick.shownMode()), tone: this.pick.shownMode() === 'bypass' ? 'danger' : '', first: true,
+      subtitleLines: 3, value: modeName(this.pick.agent ?? '', this.pick.shownMode()), tone: this.pick.note().tone === 'danger' ? 'danger' : '', first: true,
       onTap: () => {
         this.picking = 'mode';
       }

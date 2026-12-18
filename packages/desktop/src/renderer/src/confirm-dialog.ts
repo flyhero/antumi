@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { create } from 'zustand'
 
 export type ConfirmRequest = {
@@ -11,6 +12,8 @@ export type ConfirmRequest = {
   danger?: boolean
   // Things more to do along with it, each ticked or not to begin with; askConfirmWithOptions reads them back.
   options?: readonly ConfirmOption[]
+  // Structured detail under the message, for what plain text cannot lay out (a plugin's access list).
+  content?: ReactNode
 }
 
 export type ConfirmOption = { label: string; checked: boolean }

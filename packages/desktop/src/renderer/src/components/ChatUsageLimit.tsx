@@ -1,9 +1,9 @@
-import { t, tr } from '../i18n'
+import { getLocale, t, tr } from '../i18n'
 import { useState } from 'react'
 import { quotaVerdict, type AgentKind, type ChatItem, type Conversation } from '@antumi/protocol'
 import { accountName, accountsOf } from '../agent-accounts'
 import { useInstalledAgents } from '../installed-agents'
-import { perform, setSchedulesOpen, useCore, useUsageLimitSupported } from '../core-store'
+import { perform, selectTask, setSchedulesOpen, useCore, useUsageLimitSupported } from '../core-store'
 import { scheduleTime, UNATTENDED_LABEL } from '../schedules'
 import { agentLabel } from '../labels'
 import { formatClock, useNow } from '../usage-format'
@@ -127,11 +127,35 @@ export function ChatUsageLimitCard({ conversation, item }: { conversation: Conve
   )
 }
 
+function UsageLimitNotice({ item, squadRunId }: { item: UsageLimitItem; squadRunId?: string | null }) {
+  const taskId = useCore((s) => squadRunId ? s.squadRuns[squadRunId]?.taskId : undefined)
+  const resetsAt = item.resetsAt === null ? null : new Date(item.resetsAt).toLocaleString(getLocale(), {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short'
+  })
+  const openTeam = () => {
+    if (!taskId) return
+    const state = useCore.getState()
+    if (state.section !== 'tasks' || state.selectedId !== taskId || state.view !== 'chat') selectTask(taskId, 'chat')
+    useCore.setState({ inspectorOpen: true, taskInspectorTab: 'squad' })
+  }
+  return (
+    <div className="chat-request chat-usage-limit" role="status">
+      <div className="chat-request-title">{item.rateLimited ? t('ChatUsageLimit.workbuddyRateLimited') : t('ChatUsageLimit.conversationQuotaExhausted')}</div>
+      {resetsAt && <p className="chat-request-detail muted">{t('ChatUsageLimit.limitResetsAt', { time: resetsAt })}</p>}
+      {item.message && <p className="chat-request-detail muted">{item.message}</p>}
+      {taskId && <div className="chat-request-actions">
+        <button type="button" className="link-button settings-link" onClick={openTeam}>{t('TaskChat.viewSquadInInspector')}</button>
+      </div>}
+    </div>
+  )
+}
+
 // In the conversation's flow: the card while the chat waits on the limit, then the line it leaves.
 export function ChatUsageLimitEntry({ conversationId, item }: { conversationId: string; item: UsageLimitItem }) {
   const conversation = useCore((s) => s.conversations[conversationId])
   const supported = useUsageLimitSupported()
   const now = useNow(30_000)
   const open = usageLimitOpen(item, now)
+  if (item.rateLimited || conversation?.squadRunId) return <UsageLimitNotice item={item} squadRunId={conversation?.squadRunId} />
   return conversation && supported && open ? <ChatUsageLimitCard conversation={conversation} item={item} /> : <ChatUsageLimitLine item={item} agent={conversation?.agent} />
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { AGENT_KINDS, agentDescriptor } from '@antumi/protocol'
+import { AGENT_KINDS, agentBypassMode, agentDescriptor } from '@antumi/protocol'
 import { adapterOf, checkAdapter } from '.'
 import type { ChatDriver } from '../chat-driver'
 
@@ -30,8 +30,8 @@ describe('agent registry', () => {
     expect(adapter.permissionModes.includes(descriptor.defaultStartMode)).toBe(true)
     // An inbox issue's conversation starts in it, as a new conversation would.
     expect(descriptor.startModes).toContain(descriptor.discussionMode)
-    expect(adapter.permissionModes.includes('bypass')).toBe(descriptor.capabilities.bypass)
-    expect(adapter.permissionModes.includes('auto')).toBe(descriptor.capabilities.autoMode)
+    expect(adapter.permissionModes.includes(agentBypassMode(kind))).toBe(descriptor.capabilities.bypass)
+    expect(adapter.permissionModes.includes('auto')).toBe(Boolean(descriptor.capabilities.autoMode || descriptor.runtimeAutoMode))
     if (adapter.fallbackMode) expect(adapter.permissionModes).toContain(adapter.fallbackMode)
     if (descriptor.backendModes) {
       for (const [backend, modes] of Object.entries(descriptor.backendModes)) {

@@ -36,13 +36,15 @@ CodeBuddy 把登录信息存在系统固定位置（macOS 是 `~/Library/Applica
 | 自动接受编辑 | `acceptEdits` | 改文件不再问，其他操作仍会问 |
 | 规划 | `plan` | 只读代码、写计划文件，批准后执行 |
 | 自动审查 | `auto` | CodeBuddy 的 AI 审查员直接放行或拦下，不再询问；无人值守运行用它 |
-| 全部放行 | `bypassPermissions` | 仅在 Antumi 允许全部放行时可选 |
+| `bypassPermissions` | `bypassPermissions` | 危险命令仍可能需要确认 |
+| `dontAsk` | `dontAsk` | 直接拒绝需要审批的操作，不弹出确认 |
+| `fullAccess` | `fullAccess` | 跳过所有权限检查，包括危险命令的确认 |
 
-CodeBuddy 另有 `dontAsk` 和 `fullAccess`，Antumi 不使用。命令只传 `--acp`，权限通过会话配置设置。
+`fullAccess` 由用户选择。仅规划、只读或受访问限制的会话不可用。命令只传 `--acp`，权限通过会话配置设置。
 
 计划审批是 `ExitPlanMode` 的权限请求，计划正文取自它写的计划文件（请求里的 `codebuddy.ai/planFilePath`）。CodeBuddy 批准后会自己回到进入规划前的模式，却不通知客户端；Antumi 在批准的同时把模式切到「每次询问」，计划卡只提供这一执行模式。仅规划阶段可以保存或退回计划，不能批准执行。
 
-它没有只读工作模式，团队设置和启动会提前检查队长、只读成员是否支持只读模式，CodeBuddy 可担任开发测试成员；群聊成员默认以全部放行运行（加成员时可改），靠讨论规则保持只读。参考项目的明确文件修改请求由 Antumi 拒绝，命令的副作用仍由 CodeBuddy 自己的权限规则控制；这些模式不是操作系统沙箱。CodeBuddy 的提问工具只提供给声明了 ACP elicitation 的客户端，Antumi 尚未声明，所以它不会在聊天里提问。
+它没有只读工作模式，团队设置和启动会提前检查只读成员是否支持只读模式，CodeBuddy 可担任开发测试成员；群聊成员默认以「bypassPermissions」运行（加成员时可改），靠讨论规则保持只读。参考项目的明确文件修改请求由 Antumi 拒绝，命令的副作用仍由 CodeBuddy 自己的权限规则控制；这些模式不是操作系统沙箱。CodeBuddy 的提问工具只提供给声明了 ACP elicitation 的客户端，Antumi 尚未声明，所以它不会在聊天里提问。
 
 会话绑定原工作目录，恢复使用 `session/load`，历史重放不会重复进入聊天。它不提供 ACP 分叉，分叉通过交接创建新会话。额外项目、参考项目和知识库目录通过 `--add-dir` 传入。
 
@@ -58,7 +60,11 @@ Agent 工作时可以插话：Antumi 用它 ACP 的 `session/steer` 把消息交
 
 发过的消息可以在原处「编辑」后重发：Antumi 用 ACP 扩展 `_codebuddy.ai/session/rollback` 把会话截到那条消息之前（以 `session/prompt` 回应里的 `userMessageId` 指定），再发出改过的消息。它的文件回滚依赖桌面版沙箱的备份，命令行下不可用，所以只回退对话，文件保持原样。
 
-暂不注入 Antumi 技能库、不使用 Antumi 托管的模型服务商，也不支持额度查询。CodeBuddy 自己的 `models.json` 自定义模型照常生效；它的用户技能（`~/.codebuddy/skills`，随 `CODEBUDDY_CONFIG_DIR` 移动）会显示在 Antumi 的技能库旁边。
+暂不注入 Antumi 技能库，也不支持额度查询。CodeBuddy 自己的 `models.json` 自定义模型照常生效；CodeBuddy 智能体本身不使用托管服务商。
+
+WorkBuddy 可以使用「设置 → 服务商」里的 OpenAI Chat 兼容服务商：Antumi 给这次启动写一份只含该服务商模型的 `models.json`，用 `WORKBUDDY_CONFIG_DIR` 指过去（CLI 读 `models.json` 时它先于 `CODEBUDDY_CONFIG_DIR`），密钥以 `${ANTUMI_MODEL_PROVIDER_KEY}` 引用、只经环境变量传入；内置模型关掉，因为没有登录它们都答不了。会话仍记在 `CODEBUDDY_CONFIG_DIR` 下（不隔离时是默认的 `~/.codebuddy`，隔离时是 Antumi 自己目录里的 `model-provider`），重启后能接着原会话。这个目录不能放进启动目录：启动目录随进程结束删除，CLI 再 `session/load` 时仍回成功，但之前的对话全没了。
+
+它的用户技能（`~/.codebuddy/skills`，随 `CODEBUDDY_CONFIG_DIR` 移动）会显示在 Antumi 的技能库旁边。
 
 ## 参考与验证
 

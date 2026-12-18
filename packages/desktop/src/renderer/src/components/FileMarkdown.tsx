@@ -12,7 +12,8 @@ import { findMarkdownAnchor, rehypeHeadingAnchors } from '../markdown-anchors'
 import { extractFrontmatter, type FrontmatterEntry } from '../markdown-frontmatter'
 import { showChatFile } from '../file-actions'
 import type { FileScope } from '../file-tabs'
-import type { MarkdownThemePack } from '../markdown-theme-packs'
+import type { MarkdownThemeChoice } from '../markdown-theme-packs'
+import { ChatBoxDiagram } from './ChatBoxDiagram'
 import { ChatDiagram } from './ChatDiagram'
 import { CopyButton } from './CopyButton'
 import { ImageViewer } from './ImageViewer'
@@ -170,10 +171,11 @@ function scrollToAnchor(surface: HTMLDivElement | null, fragment: string): void 
   target.scrollIntoView({ behavior, block: 'start' })
 }
 
-// Module-level components so parent rerenders do not remount ChatDiagram and reset its state.
+// Module-level components so parent rerenders do not remount diagram components and reset their state.
 const pre: Components['pre'] = ({ node, ...props }) => {
-  const { language, source, diagram } = codeBlockOf(node)
+  const { language, source, diagram, boxDiagram } = codeBlockOf(node)
   if (diagram) return <ChatDiagram source={source} code={<pre className="code__pre" {...props} />} />
+  if (boxDiagram) return <ChatBoxDiagram language={language} source={source} code={<pre className="code__pre" {...props} />} />
   return (
     <div className="chat-code">
       <div className="chat-code-header">
@@ -240,7 +242,7 @@ const components: Components = {
   }
 }
 
-export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemePack[]; reading?: ReadingPreferences }) {
+export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemeChoice[]; reading?: ReadingPreferences }) {
   useLocale((state) => state.locale)
   const surface = useRef<HTMLDivElement>(null)
   const { entries: frontmatter, body } = useMemo(() => extractFrontmatter(text), [text])

@@ -21,6 +21,7 @@ import { executorOptions, executorValue, pickedExecutor, useTaskProfiles } from 
 import { MarkdownEditor } from './MarkdownEditor'
 import { SourceLink } from './SourceLink'
 import { useOccludesBrowser } from '../browser-occlusion'
+import { taskGitCheck, useGitMissing, useNonGitProjects } from '../git-requirement'
 
 function PaperclipIcon() {
   return (
@@ -76,7 +77,12 @@ export function NewTaskDialog() {
   const [busy, setBusy] = useState(false)
   // State lags a render behind; the ref stops a double press from creating twice.
   const submitting = useRef(false)
-  const canSubmit = title.trim() !== '' && connected && !busy && uploading === 0
+  // Said before creating rather than refused after: a sole plain folder is worked in place, several must each be git.
+  const gitCheck = taskGitCheck(repos, useGitMissing(), useNonGitProjects(repos))
+  const gitNote = !gitCheck ? null
+    : gitCheck.blocks ? t(gitCheck.shortfall === 'git-missing' ? 'gitRequirement.gitNotFound' : 'labels.everyDirectoryMustBeAGitRepositoryWhen')
+      : t(gitCheck.shortfall === 'git-missing' ? 'gitRequirement.gitNotFoundWritesInPlace' : 'SquadLaunchDialog.thisProjectIsNotAGitRepositoryChanges')
+  const canSubmit = title.trim() !== '' && connected && !busy && uploading === 0 && !gitCheck?.blocks
 
   // Images go up as soon as they are added; the task only names them on creation.
   const addImages = async (files: File[]) => {
@@ -286,6 +292,7 @@ export function NewTaskDialog() {
             )}
           </span>
           {dependsOn.length > 0 && <span className="new-task-dependency-count">{tr('NewTaskDialog.dependencies_1266', { value1: dependsOn.length })}</span>}
+          {gitNote && <p className="task-launch-note">{gitNote}</p>}
         </div>
         {viewing !== null && images.length > 0 && (
           <ImageViewer

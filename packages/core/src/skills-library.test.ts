@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -63,6 +63,14 @@ describe('SkillsLibrary', () => {
     await reopened.load()
     expect(reopened.list()).toEqual([repo])
     await expect(library.install(url())).rejects.toMatchObject({ reason: 'skills-already-installed' })
+  })
+
+  it('sweeps copies a crash left behind, after loading and before the next install', async () => {
+    const repos = path.join(root, 'home', 'skills', 'repos')
+    mkdirSync(path.join(repos, '.tmp-0badc0de', 'skills'), { recursive: true })
+    await library.load()
+    await library.install(url())
+    expect(readdirSync(repos)).toEqual(['root-upstream'])
   })
 
   it('refuses what is not an https repository, or holds no skill', async () => {

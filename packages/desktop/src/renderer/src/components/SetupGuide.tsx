@@ -14,7 +14,7 @@ import { ChatPicker } from './ChatPicker'
 import { PetSpeech } from './PetSpeech'
 import { ResumableSessionList } from './ResumableSessions'
 import { usePetSkin } from './PetSprite'
-import { settingsSectionOf } from './SourceInboxView'
+import { settingsSectionOf } from '../source-settings-route'
 import { AgentIcon } from './icons'
 import './setup-guide.css'
 

@@ -126,10 +126,10 @@ describe('CLI install identity and release versions', () => {
     })
     expect(await resolveCliTarget('dsh', installed, npm)).toMatchObject({ channel: 'npm', version: '0.2.2-rc.5',
       command: { command: 'npm', args: ['install', '-g', '@deepseek-ai/dsh@latest'] }, latestUrl: 'https://registry.npmjs.org/@deepseek-ai/dsh/latest',
-      checkedVersion: '0.2.2-rc.5', rollback: { command: 'npm', args: ['install', '-g', '@deepseek-ai/dsh@0.2.2-rc.5'] } })
+      checkedVersion: '0.3.0-rc.2', rollback: { command: 'npm', args: ['install', '-g', '@deepseek-ai/dsh@0.3.0-rc.2'] } })
     // The checked release still shows on an installation nobody owns, with no command to go back by.
     const unowned = await resolveCliTarget('dsh', installed, { ...npm, canonical: async (file) => file })
-    expect(unowned).toMatchObject({ channel: 'unknown', command: null, latestUrl: null, checkedVersion: '0.2.2-rc.5' })
+    expect(unowned).toMatchObject({ channel: 'unknown', command: null, latestUrl: null, checkedVersion: '0.3.0-rc.2' })
     expect(unowned?.rollback).toBeUndefined()
   })
 

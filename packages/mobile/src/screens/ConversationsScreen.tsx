@@ -113,6 +113,7 @@ export function ConversationsScreen() {
   }, [archived])
   const dismissUndo = useCallback(() => setArchived(null), [])
   const [recentShown, setRecentShown] = useState(RECENT)
+  const [pinnedOpen, setPinnedOpen] = useState(true)
   const [runningOpen, setRunningOpen] = useState(false)
   // Managed members (delegated, squad, group chat) are listed only while they wait on the user.
   const visible = useMemo(() => Object.values(conversations).filter((conversation) =>
@@ -199,7 +200,10 @@ export function ConversationsScreen() {
         </View>
       ) : null}
       {sections.pinned.length > 0 ? (
-        <ListGroup title={t('pinned')}>{sections.pinned.map(row)}</ListGroup>
+        <ListGroup title={t('pinned')} count={sections.pinned.length}
+          disclosure={searching ? undefined : { expanded: pinnedOpen, onToggle: () => setPinnedOpen((open) => !open) }}>
+          {searching || pinnedOpen ? sections.pinned.map(row) : null}
+        </ListGroup>
       ) : null}
       {sections.running.length > 0 ? (
         <ListGroup title={t('stateWorking')} count={sections.running.length}>

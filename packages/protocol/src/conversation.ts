@@ -156,12 +156,26 @@ export const Conversation = z.object({
   // Older cores leave it out.
   codingRulesDisabled: z.boolean().optional(),
   // Optional per-conversation rule subset selected at creation time; null/omitted uses default auto-matching.
-  codingRuleIds: z.array(z.string().uuid()).max(100).nullable().optional()
+  codingRuleIds: z.array(z.string().uuid()).max(100).nullable().optional(),
+  // The plugin that opened it (a plugin's id); absent when the user or Antumi did, and from older cores.
+  plugin: z.string().max(120).optional()
 })
 export type Conversation= z.infer<typeof Conversation>
 
 export function hasReadOnlyFence(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction'>): boolean {
   return Boolean(conversation.workspaceReadOnly) && !conversation.readOnlyByInstruction
+}
+
+// A team's leader: its task's conversation, marked read-only by its brief alone. That brief no
+// longer holds it to reading (the user's instructions for the team do), so nothing a read-only
+// workspace withholds is withheld from it; the mark stays so every client keeps it team-managed.
+export function leadsSquad(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction' | 'taskId'>): boolean {
+  return Boolean(conversation.workspaceReadOnly && conversation.readOnlyByInstruction && conversation.taskId)
+}
+
+// Whether its workspace is read-only, for what it is given: tools that act, rules, the vault.
+export function workspaceReadOnlyFor(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction' | 'taskId'>): boolean {
+  return Boolean(conversation.workspaceReadOnly) && !leadsSquad(conversation)
 }
 
 // Whether its read-only role keeps its mode from being switched in it: fenced, or a team's leader (a
@@ -322,6 +336,33 @@ export function checkEditAdditionalProjects(
 ): AdditionalProjectsBlocker | null {
   if (conversation.taskId) return 'task-conversation'
   if (conversation.managedWorkspace) return 'managed-workspace'
+  return checkSwitchBranch(conversation)
+}
+
+export type MoveConversationProjectBlocker =
+  | 'task-conversation'
+  | 'discussion-member'
+  | 'squad-managed'
+  | 'channel-managed'
+  | 'profile-managed'
+  | 'conversation-archived'
+  | 'conversation-running'
+  | 'chat-busy'
+
+// A standalone conversation may move to another project while its agent is idle, whether it works
+// in a project or in a projectless Antumi folder; a task's chat, a delegated member, a group
+// chat's member and a saved agent's conversation have their project elsewhere. The core checks
+// worktree copies, which the conversation record cannot tell.
+export function checkMoveConversationProject(
+  conversation: Pick<Conversation, 'taskId' | 'discussionId' | 'squadRunId' | 'routineId' | 'parentConversationId' | 'helperOf' | 'channel' | 'profile' | 'managedWorkspace' | 'archivedAt' | 'sessionId' | 'chat' | 'starting' | 'preparing'>
+): MoveConversationProjectBlocker | null {
+  if (conversation.taskId) return 'task-conversation'
+  if (conversation.discussionId) return 'discussion-member'
+  if (conversation.squadRunId || conversation.routineId || conversation.parentConversationId || conversation.helperOf) return 'squad-managed'
+  if (conversation.channel) return 'channel-managed'
+  if (conversation.profile) return 'profile-managed'
+  if (conversation.archivedAt != null) return 'conversation-archived'
+  if (conversation.starting || conversation.preparing) return 'conversation-running'
   return checkSwitchBranch(conversation)
 }
 

@@ -256,7 +256,7 @@ describe('CodexAppServer questions asked in passing', () => {
   it('answers with a message of what was chosen, and puts a question aside with none', () => {
     const { driver, answer } = running()
     answer(asked('call_1', [commit]))
-    expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['可以，按这两条提交'] } })).toEqual({ text: '可以，按这两条提交', answers: { q1: ['可以，按这两条提交'] } })
+    expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['可以，按这两条提交'] } })).toEqual({ text: '可以按此提交吗？\n→ 可以，按这两条提交', answers: { q1: ['可以，按这两条提交'] } })
     expect(driver.replyByMessage('async:call_1', { decision: 'deny' })).toEqual({ text: null, answers: null })
     expect(driver.replyByMessage('7', { decision: 'allow' })).toBeUndefined()
     driver.apply({ dir: 'reply', at: 3, requestId: 'async:call_1', answers: { q1: ['可以，按这两条提交'] } })
@@ -264,12 +264,12 @@ describe('CodexAppServer questions asked in passing', () => {
     expect(driver.asking()).toEqual([])
   })
 
-  it('puts each answer under its question when there are several, and a reply for all once', () => {
+  it('puts each answer under its question even when the choices match', () => {
     const { driver, answer } = running()
     answer(asked('call_1', [commit, { title: '要推送吗？', options: ['推送', '先不推'] }]))
     expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['先不要提交'], q2: ['先不推'] } })?.text)
       .toBe('可以按此提交吗？\n→ 先不要提交\n\n要推送吗？\n→ 先不推')
-    expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['都先别动'], q2: ['都先别动'] } })?.text).toBe('都先别动')
+    expect(driver.replyByMessage('async:call_1', { decision: 'allow', answers: { q1: ['都先别动'], q2: ['都先别动'] } })?.text).toBe('可以按此提交吗？\n→ 都先别动\n\n要推送吗？\n→ 都先别动')
   })
 
   it('takes whatever the user says next as passing over what is still asked', () => {
@@ -425,6 +425,46 @@ describe('CodexAppServer commands', () => {
       expect(driver.failure()).toContain(serviceTiers.length ? 'Fast' : 'priority')
     }
     expect(handshake(new CodexAppServer('stage-1', OPTIONS)).open).not.toHaveProperty('params.serviceTier')
+  })
+
+  it('uses the provider tier list for an alias and can clear a previous Fast override', () => {
+    const providerModels = [{ id: 'alias', label: 'Alias', isDefault: true, description: null, efforts: ['low'],
+      serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }]
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, providerModels, preferred: { effort: 'low', serviceTier: 'priority' } })
+    const { open } = handshake(driver, 'thread-1', { model: 'alias', serviceTier: 'priority' })
+    expect(open).toMatchObject({ params: { serviceTier: 'priority' } })
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-models', result: { data: providerModels } } })
+    expect(driver.ready()).toBe(true)
+    expect(driver.send('first').wire).toMatchObject({ params: { serviceTier: 'priority', effort: 'low' } })
+    driver.apply({ dir: 'in', at, frame: { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed', items: [] } } } })
+    expect(driver.setOption('serviceTier', 'inherit')).toEqual([])
+    driver.apply({ dir: 'option', at, option: 'serviceTier', value: 'inherit' })
+    expect(driver.send('second').wire).toMatchObject({ params: { serviceTier: null, effort: 'low' } })
+  })
+
+  it('allows confirmed provider Standard without loaded tiers but still rejects a different tier', () => {
+    for (const confirmed of ['default', 'priority']) {
+      const driver = new CodexAppServer('stage-1', { ...OPTIONS, preferred: { serviceTier: 'default' },
+        providerModels: [{ id: 'alias', label: 'Alias', isDefault: true, description: null, efforts: [],
+          serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }] })
+      handshake(driver, 'thread-1', { model: 'alias', serviceTier: confirmed })
+      driver.apply({ dir: 'in', at, frame: { id: 'antumi-models', result: { data: [] } } })
+      expect(driver.ready()).toBe(confirmed === 'default')
+      if (confirmed === 'default') {
+        expect(driver.failure()).toBeNull()
+        expect(driver.send('go').wire).toMatchObject({ params: { serviceTier: 'default' } })
+      } else expect(driver.failure()).toContain('Standard')
+    }
+  })
+
+  it('rejects a provider Fast start if Codex echoed the tier but did not load its metadata', () => {
+    const driver = new CodexAppServer('stage-1', { ...OPTIONS, preferred: { serviceTier: 'priority' },
+      providerModels: [{ id: 'alias', label: 'Alias', isDefault: true, description: null, efforts: [],
+        serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }] })
+    handshake(driver, 'thread-1', { model: 'alias', serviceTier: 'priority' })
+    driver.apply({ dir: 'in', at, frame: { id: 'antumi-models', result: { data: [{ id: 'alias' }] } } })
+    expect(driver.ready()).toBe(false)
+    expect(driver.failure()).toContain('速度档')
   })
 
   it('switches the speed tier between turns to one the model lists, and shows what Codex reports', () => {

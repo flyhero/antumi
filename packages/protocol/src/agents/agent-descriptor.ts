@@ -9,7 +9,9 @@ export type AgentModeText = { label: string; description: string }
 // the agent's rules here rather than re-encoding them, and a new agent is one more descriptor.
 export type AgentDescriptor = {
   label: string
-  translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites'>> }
+  // Required in system.hello reads before sending this agent to a client with a closed enum.
+  clientRead?: string
+  translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites' | 'accountCheckin'>> }
   // The command the user runs themselves, to sign in or refresh its credentials.
   cli: string
   // How Antumi delivers start-up instructions to this agent. Unset means 'first-message'
@@ -44,6 +46,9 @@ export type AgentDescriptor = {
   discussionMode: ChatPermissionMode
   // Whether bypass can coexist with protected reference directories.
   bypassWithReferences?: false
+  bypassMode?: ChatPermissionMode
+  legacyPermissionModes?: Readonly<Partial<Record<ChatPermissionMode, ChatPermissionMode | null>>>
+  runtimeAutoMode?: true
   modelIdLabel?: (id: string) => string
   // What it works in as a squad's leader or read-only member: its folders stay read-only whatever
   // the mode, so not a planning mode, in which it would propose a plan rather than do the work.
@@ -76,6 +81,8 @@ export type AgentDescriptor = {
     skills: boolean
     // Takes the user's MCP servers at its start, beside Antumi's (Settings → MCP).
     userMcp: boolean
+    // False when the agent cannot take Antumi's own server either (delegation, to-dos, memory).
+    antumiMcp?: false
     // The wires it can reach a third-party model provider over, the one it prefers first; none, and
     // it only runs on its own account.
     modelProviders: readonly ProviderWire[]
@@ -113,6 +120,11 @@ export type AgentDescriptor = {
   // The editions of accountKeys whose accounts may also be signed in in the browser, as the service's own client does it; core renews
   // the sign-in. Older clients offer it only where accountCredits is set.
   accountBrowserSignIn?: { editions: readonly string[] }
+  // Claims the day's check-in with each account's own sign-in (TRAE's: there is no token to give), where that sign-in is at one
+  // of these sites (accountSites ids). enable: the switch, off by default, before which none of it is read; hint: what the switch
+  // that claims it every day says of it; deviceMissing: what this computer needs before it can claim one (AccountCheckin.blocked);
+  // signInUnsupported: what an account is told whose kind of sign-in has no check-in to read (AccountCheckin.unsupported).
+  accountCheckin?: { sites: readonly string[]; enable: { label: string; hint: string }; hint: string; deviceMissing: string; signInUnsupported?: string }
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.

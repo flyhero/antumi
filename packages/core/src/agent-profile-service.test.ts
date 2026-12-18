@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import { agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
+import { agentCallOpen, agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
 import { AgentProfileService, readyAgents, type ReadyAgent } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { AgentMemoryStore } from './agent-memory-store'
@@ -87,7 +87,7 @@ describe('reusable agent roles and delegated work', () => {
     await delivery.close(); await profiles.close(); projects.close(); conversations.close(); tasks.close()
     rmSync(root, { recursive: true, force: true })
   })
-  it('deletes an archived profile and its memory while preserving the chat snapshot and releasing the name', async () => {
+  it.each(['active', 'archived'])('deletes an %s profile and its memory while preserving the chat snapshot and releasing the name', async (status) => {
     const caller = profiles.save({ name: 'Lead', agent: 'claude', callableProfiles: [reviewer.id] })
     const chat = await chats.create('claude', [], false, { deferStart: true, profile: reviewer })
     const memories = new AgentMemoryStore(path.join(root, 'antumi.db'))
@@ -97,8 +97,7 @@ describe('reusable agent roles and delegated work', () => {
       memories.dismiss(reviewer.id, 'Old proposal')
       memories.saveNote({ conversationId: chat.id, providerSessionId: null, epoch: 0, builtAt: Date.now(), note: 'Old note' })
 
-      expect(() => profiles.delete(reviewer.id, () => [])).toThrow(expect.objectContaining({ reason: 'profile-delete-active' }))
-      profiles.archive(reviewer.id, true)
+      if (status === 'archived') profiles.archive(reviewer.id, true)
       expect(profiles.deleteCheck(reviewer.id, () => [])).toEqual([])
       expect(profiles.delete(reviewer.id, () => [])).toEqual([])
       expect(profiles.delete(reviewer.id, () => [])).toEqual([])
@@ -118,7 +117,6 @@ describe('reusable agent roles and delegated work', () => {
 
   it('rechecks named dependencies on delete and keeps an open delegation intact', async () => {
     const delegation = await profiles.dispatch(parentId, reviewer.id, 'Review the patch')
-    profiles.archive(reviewer.id, true)
     const routine = { kind: 'routine' as const, name: 'Daily review' }
     expect(profiles.deleteCheck(reviewer.id, () => [])).toContainEqual({ kind: 'delegation', name: 'Review the patch' })
     expect(profiles.delete(reviewer.id, () => [routine])).toContainEqual(routine)
@@ -373,7 +371,7 @@ describe('reusable agent roles and delegated work', () => {
   it('calls a ready agent without a profile, read-only unless asked, never from a profile caller', async () => {
     ready = [{ agent: 'claude', modelProvider: null }]
     expect(profiles.targets(parentId)).toEqual([
-      { profileId: reviewer.id, name: 'Reviewer', description: '', agent: 'claude', capability: 'readOnly', readOnly: true, quota: { state: 'unknown', window: null, stale: false } },
+      { profileId: reviewer.id, name: 'Reviewer', description: '', agent: 'claude', capability: 'readOnly', readOnly: true, quota: { state: 'unknown', window: null, stale: false }, model: null, modelProvider: null },
       { profileId: null, name: 'Claude Code', description: '', agent: 'claude', capability: null, readOnly: true, quota: { state: 'unknown', window: null, stale: false }, modelProvider: null }
     ])
     const call = await profiles.dispatch(parentId, { agent: 'claude' }, 'Look into the failure', 'direct-1')
@@ -391,15 +389,31 @@ describe('reusable agent roles and delegated work', () => {
     expect(profiles.targets(parentId).filter((target) => target.profileId === null)).toEqual([])
     await expect(profiles.dispatch(parentId, { agent: 'claude' }, 'Not allowed')).rejects.toMatchObject({ reason: 'agent-call-forbidden' })
   })
+
+  it('applies configured agent default models to direct delegations and preserves explicit model overrides', async () => {
+    ready = [{ agent: 'claude', modelProvider: null }]
+    chats.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    const call = await profiles.dispatch(parentId, { agent: 'claude' }, 'Inspect the logs', 'default-model-1')
+    await waitFor(() => store.call(call.id).state === 'running')
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+    await profiles.cancelForParent(parentId)
+
+    const overridden = await profiles.dispatch(parentId, { agent: 'claude', model: 'haiku' }, 'Quick check', 'default-model-2')
+    await waitFor(() => store.call(overridden.id).state === 'running')
+    const args = daemon.spawns.at(-1)?.args ?? []
+    expect(args).toEqual(expect.arrayContaining(['--model', 'haiku']))
+    expect(args).not.toContain('--effort')
+    await profiles.cancelForParent(parentId)
+  })
   it('passes a single delegation’s speed to its Codex conversation and rejects other targets', async () => {
     // The real catalog spawns Codex, which a CI runner does not have.
     const probe = vi.spyOn(codex, 'catalog').mockResolvedValue({ models: [
       { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', description: null, efforts: [], isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }
     ] })
     onTestFinished(() => probe.mockRestore())
-    ready = [{ agent: 'codex', modelProvider: null }, { agent: 'claude', modelProvider: null }]
+    ready = [{ agent: 'codex', modelProvider: null }, { agent: 'gemini', modelProvider: null }]
     const developer = profiles.save({ name: 'Sol', agent: 'codex', model: 'gpt-6.2-sol', capability: 'develop' })
-    await expect(profiles.dispatch(parentId, reviewer.id, 'Review', undefined, 'shared', undefined, undefined, undefined, 'priority'))
+    await expect(profiles.dispatch(parentId, { agent: 'gemini' }, 'Review', undefined, 'shared', undefined, undefined, undefined, 'priority'))
       .rejects.toMatchObject({ reason: 'invalid-params' })
     await expect(profiles.dispatch(parentId, { agent: 'codex', modelProvider: 'custom' }, 'Review', undefined, 'shared', undefined, undefined, undefined, 'priority'))
       .rejects.toMatchObject({ reason: 'invalid-params' })
@@ -466,6 +480,26 @@ describe('reusable agent roles and delegated work', () => {
     profiles.archive(caller.id, true)
     expect(() => profiles.draftTargets(caller.id)).toThrow(expect.objectContaining({ reason: 'profile-archived' }))
   })
+  it('checks a provider delegation speed against the selected model before queuing it', async () => {
+    const credentials = new CredentialStore(path.join(root, 'credentials.json'))
+    await credentials.load()
+    const providers = new ModelProviderStore(path.join(root, 'model-providers.json'), credentials)
+    await providers.load()
+    chats.setModelProviders(providers)
+    const provider = await providers.save({
+      id: null, name: 'Gateway', preset: 'custom', agents: ['codex'], apiKey: 'fixture',
+      anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },
+      models: ['alias', 'plain'].map((id) => ({ id, label: null, contextWindow: null, maxOutput: null, efforts: [], fast: id === 'alias' })),
+      defaultModel: 'alias', smallModel: 'plain'
+    })
+    ready = [{ agent: 'codex', modelProvider: provider.id }]
+    await chats.send(parentId, 'Delegate')
+    const dispatch = (model: string) => profiles.dispatch(parentId, { agent: 'codex', model, capability: 'develop' },
+      'Implement', undefined, 'shared', undefined, undefined, undefined, 'priority')
+    await expect(dispatch('plain')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    expect(await dispatch('alias')).toMatchObject({ serviceTier: 'priority', profile: { model: 'alias', modelProvider: provider.id } })
+  })
+
   it('honors a direct delegation provider instead of its default native quota', async () => {
     const credentials = new CredentialStore(path.join(root, 'credentials.json'))
     await credentials.load()
@@ -1186,6 +1220,34 @@ describe('reusable agent roles and delegated work', () => {
     await expect(profiles.dispatch(parentId, developer.id, 'Start a module', 'module', 'shared', ['other-module'])).rejects.toEqual(invalid)
     await profiles.cancelForParent(parentId)
   })
+  it('skips unrelated parents with only finished delegations when starting a writer', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const other = await chats.create('claude', [], false, { permissionMode: 'ask' })
+    await profiles.dispatch(other.id, developer.id, 'Previous edit')
+    await profiles.cancelForParent(other.id)
+    // Nothing left to advance or deliver there, so any lookup of it comes from the writer check.
+    expect(store.calls(other.id).every((call) => !agentCallOpen(call) && call.delivered)).toBe(true)
+
+    const get = vi.spyOn(chats, 'get')
+    onTestFinished(() => get.mockRestore())
+    const writer = await profiles.dispatch(parentId, developer.id, 'Next edit')
+    await waitFor(() => store.call(writer.id).state === 'running')
+    expect(get).not.toHaveBeenCalledWith(other.id)
+  })
+
+  it('walks only callers with an open call or an undelivered result', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const done = await chats.create('claude', [], false, { permissionMode: 'ask' })
+    await profiles.dispatch(done.id, developer.id, 'Finished edit')
+    await profiles.cancelForParent(done.id)
+    const call = await profiles.dispatch(parentId, developer.id, 'Open edit')
+    expect(store.pendingParents()).toEqual([parentId])
+    store.patchCall(call.id, { state: 'completed', delivered: false })
+    expect(store.pendingParents()).toEqual([parentId])
+    store.patchCall(call.id, { delivered: true })
+    expect(store.pendingParents()).toEqual([])
+  })
+
   it('serializes writers across conversations sharing a directory while readers run together', async () => {
     const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
     const other = await chats.create('claude', chats.get(parentId).projectPaths, false, { permissionMode: 'ask' })

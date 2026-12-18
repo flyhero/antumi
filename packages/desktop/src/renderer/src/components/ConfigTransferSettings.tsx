@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import {
-  CONFIG_TRANSFER_MAX_BYTES,
+  CONFIG_TRANSFER_LEGACY_FILE_BYTES,
   type ConfigTransferCategory,
   type ConfigTransferBundle,
   type ConfigTransferImportResult,
@@ -8,7 +8,7 @@ import {
   type ConfigTransferPreview,
   type ConfigTransferPreviewItem
 } from '@antumi/protocol'
-import { exportConfigTransfer, importConfigTransfer, previewConfigTransfer } from '../core-store'
+import { exportConfigTransfer, importConfigTransfer, previewConfigTransfer, useCore } from '../core-store'
 import { pickFolder } from '../desktop-bridge'
 import { t, tr } from '../i18n'
 import { SettingsGroup } from './SettingsControls'
@@ -60,6 +60,7 @@ export function ConfigTransferSettings() {
   const [result, setResult] = useState<ConfigTransferImportResult | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const fileId = useId()
+  const maxFrameBytes = useCore((state) => state.rpc?.maxFrameBytes ?? null)
 
   const toggleCategory = (category: ConfigTransferCategory) => {
     setCategories((current) => current.includes(category) ? current.filter((each) => each !== category) : [...current, category])
@@ -118,7 +119,7 @@ export function ConfigTransferSettings() {
     setPaths({})
     setReviewedPaths([])
     setText('')
-    if (file.size > CONFIG_TRANSFER_MAX_BYTES) { setMessage(t('ConfigTransfer.tooLarge')); return }
+    if (file.size > (maxFrameBytes ?? CONFIG_TRANSFER_LEGACY_FILE_BYTES)) { setMessage(t('ConfigTransfer.tooLarge')); return }
     setBusy('preview')
     const content = await file.text().catch(() => null)
     if (content === null) {

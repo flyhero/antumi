@@ -1,12 +1,12 @@
 import { useId, useMemo, type ReactNode, type Ref } from 'react'
 import { markdownThemeCss } from '../markdown-theme-css'
-import { markdownThemeStyle, resolveMarkdownTheme, type MarkdownThemePack } from '../markdown-theme-packs'
+import { markdownThemeStyle, resolveMarkdownTheme, type MarkdownThemeChoice } from '../markdown-theme-packs'
 import { readingStyle, useReadingStyle, type ReadingPreferences } from '../reading-style'
 
 // Keep the content as direct children for streaming carets and document selectors.
 export function MarkdownSurface({ theme, packs, className, children, reading, ref }: {
   theme: string
-  packs: readonly MarkdownThemePack[]
+  packs: readonly MarkdownThemeChoice[]
   className?: string
   children: ReactNode
   reading?: ReadingPreferences

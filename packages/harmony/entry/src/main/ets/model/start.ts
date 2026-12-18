@@ -38,23 +38,25 @@ const AGENTS: Record<string, AgentStart> = {
   zcode: { startModes: ['ask', 'acceptEdits', 'plan', 'readOnly'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
   kimi: { startModes: ['ask', 'plan', 'auto'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
   gemini: { startModes: ['ask', 'acceptEdits', 'plan'], defaultStartMode: 'ask', bypass: true, autoMode: false, setup: 'account' },
-  codebuddy: { startModes: ['ask', 'acceptEdits', 'plan', 'auto'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
+  codebuddy: { startModes: ['ask', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'fullAccess'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
   codearts: { startModes: ['ask', 'acceptEdits', 'plan', 'readOnly'], defaultStartMode: 'ask', bypass: true, autoMode: false, setup: 'account' },
   trae: { startModes: ['acceptEdits', 'plan', 'auto'], defaultStartMode: 'acceptEdits', bypass: true, autoMode: true, setup: 'account' },
   omp: { startModes: ['ask', 'acceptEdits', 'plan', 'readOnly'], defaultStartMode: 'ask', bypass: true, autoMode: false, setup: 'provider' },
   hermes: { startModes: ['ask', 'acceptEdits', 'auto'], defaultStartMode: 'ask', bypass: false, autoMode: true, setup: 'account' },
   mcode: { startModes: ['ask', 'auto'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
-  workbuddy: { startModes: ['ask', 'acceptEdits', 'plan', 'auto'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
+  workbuddy: { startModes: ['ask', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'fullAccess'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
   qoder: { startModes: ['ask', 'acceptEdits', 'auto'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
   qodercn: { startModes: ['ask', 'acceptEdits', 'auto'], defaultStartMode: 'ask', bypass: true, autoMode: true, setup: 'account' },
-  kiro: { startModes: ['ask', 'acceptEdits'], defaultStartMode: 'ask', bypass: false, autoMode: false, setup: 'account' }
+  kiro: { startModes: ['ask', 'acceptEdits'], defaultStartMode: 'ask', bypass: false, autoMode: false, setup: 'account' },
+  openclaw: { startModes: ['ask'], defaultStartMode: 'ask', bypass: false, autoMode: false, setup: 'account' }
 }
 
-export const AGENT_ORDER = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'dsh', 'antigravity', 'zcode', 'kimi', 'gemini', 'codebuddy', 'codearts', 'trae', 'omp', 'hermes', 'workbuddy', 'mcode', 'qoder', 'qodercn', 'kiro']
+export const AGENT_ORDER = ['claude', 'codex', 'cursor', 'opencode', 'pi', 'dsh', 'antigravity', 'zcode', 'kimi', 'gemini', 'codebuddy', 'codearts', 'trae', 'omp', 'hermes', 'workbuddy', 'mcode', 'qoder', 'qodercn', 'kiro', 'openclaw']
 
 // The modes an agent starts in with this model: its own, auto where the model takes it, then
 // bypass where the agent has one (protocol's startModes).
-export function startModes(agent: string, model: StartModel | null): string[] {
+export function startModes(agent: string, model: StartModel | null, nativeDshPresets = false): string[] {
+  if (agent === 'dsh' && nativeDshPresets) return ['workspace-write', 'read-only', 'plan', 'danger-full-access']
   const known = AGENTS[agent]
   if (known === undefined) return ['ask']
   const out = known.startModes.slice()
@@ -66,6 +68,7 @@ export function startModes(agent: string, model: StartModel | null): string[] {
 export function defaultStartMode(agent: string, offered: string[]): string {
   const known = AGENTS[agent]
   if (known === undefined) return offered.length > 0 ? offered[0] : 'ask'
+  if (agent === 'dsh' && offered.includes('workspace-write')) return 'workspace-write'
   return offered.indexOf(known.defaultStartMode) >= 0 ? known.defaultStartMode : known.startModes[0]
 }
 
@@ -164,7 +167,7 @@ export function resolveStartMode(agent: string, offered: string[], picked: strin
 // lets the agent do anything, else muted (the new page shows a muted one only in the mode's sheet).
 export function modeNoteTone(choice: StartModeChoice): string {
   if (choice.fallbackFrom !== null) return 'waiting'
-  return choice.mode === 'bypass' ? 'danger' : 'muted'
+  return choice.mode === 'bypass' || choice.mode === 'fullAccess' || choice.mode === 'danger-full-access' ? 'danger' : 'muted'
 }
 
 export interface ModeNote {

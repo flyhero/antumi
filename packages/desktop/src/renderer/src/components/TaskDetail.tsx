@@ -1,3 +1,4 @@
+import { PluginOriginPill } from './PluginOriginPill'
 import { SourceUpdatesPanel } from './SourceUpdatesPanel'
 import { SourceWritebackPanel } from './SourceWritebackPanel'
 import { localized, t, tr } from '../i18n'
@@ -20,6 +21,7 @@ import { DependencyPicker, TaskDependents } from './DependencyPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { TaskStarts } from './TaskStarts'
 import { TaskAutoRun } from './TaskAutoRun'
+import { PluginBadges } from './PluginBadges'
 
 // Drafts are local and saved on blur so a remote update never clobbers typing.
 function useDraft(value: string, save: (next: string) => void) {
@@ -105,6 +107,8 @@ function TaskDetailBody({ task }: { task: Task }) {
         <span className="muted mono">{shortTaskId(task.id)}</span>
         <TaskAlerts task={task} />
         <SourceLink source={task.source} />
+        {task.plugin && <PluginOriginPill pluginId={task.plugin} />}
+        <PluginBadges kind="task" id={task.id} />
         <SaveIndicator taskId={task.id} />
         <TaskToolbar task={task} view="detail" />
       </header>

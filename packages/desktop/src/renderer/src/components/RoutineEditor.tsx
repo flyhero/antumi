@@ -1,5 +1,5 @@
-import { useProviderCatalog } from '../agent-models'
-import { ProviderPicker } from './ProviderPicker'
+import { agentDefaultModelChoice, useProviderCatalog } from '../agent-models'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
 import { getLocale, localized, t, tr } from '../i18n'
@@ -15,8 +15,8 @@ import { scheduleTime, UNATTENDED_LABEL } from '../schedules'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentQuotaHint } from './AgentQuota'
 import { ChatAddMenu, ChatImageStrip, useComposerImages } from './ChatImages'
-import { effortLabel, modeLabel } from './ChatOptionsBar'
-import { ChatModelPicker, ChatPicker } from './ChatPicker'
+import { modeLabel } from './ChatOptionsBar'
+import { ChatPicker } from './ChatPicker'
 import { HandoffTargetPicker, handoffIsTeam, handoffValueOf, HANDOFF_START_OPTIONS, PROFILE, SQUAD } from './HandoffTargetPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { SettingsLink } from './SchedulePicker'
@@ -172,7 +172,9 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   const cronTimes = cronPreview?.times.length
     ? new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: cronPreview.timeZone })
     : null
-  const modelId = model ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
+  const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
+  const agentDefault = agent !== 'auto' ? agentDefaultModelChoice(agent, modelProvider, agentDefaultModels, catalog) : undefined
+  const modelId = model ?? agentDefault?.model ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
   const efforts = catalog?.models.find((each) => each.id === modelId)?.efforts ?? []
   // A saved effort outlives a catalog still on its way, or one that could not be read: the picker
   // offers nothing then, and dropping it would silently change the rule. Once the catalog answers,
@@ -302,19 +304,16 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
               {profile?.capability === 'develop' && (
                 <label className="routine-editor-reads"><input type="checkbox" checked={readOnly} disabled={busy} onChange={(event) => setReadOnly(event.target.checked)} />{t('RoutineEditor.readOnlyRun')}</label>
               )}
-              {!profileId && providersSupported && agent !== 'auto' && <ProviderPicker agent={agent} value={modelProvider} disabled={busy} onChange={(value) => { setModelProvider(value); setModel(null); setEffort(null) }} />}
-              {!profileId && agent !== 'auto' && optionsSupported && catalog && (
-                <ChatModelPicker
-                  models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
-                  model={modelId}
-                  effort={chosenEffort}
+              {!profileId && agent !== 'auto' && (optionsSupported || (providersSupported && agentDescriptor(agent).capabilities.modelProviders.length > 0)) && (
+                <AgentRoutePicker
+                  agent={agent}
+                  catalog={optionsSupported ? catalog : null}
+                  choice={{ model: model ?? undefined, effort: chosenEffort ?? undefined }}
+                  defaultSelection={agentDefault}
+                  modelProvider={modelProvider}
+                  onProvider={providersSupported ? (value) => { setModelProvider(value); setModel(null); setEffort(null) } : undefined}
                   disabled={busy}
-                  onModel={(value) => {
-                    setModel(value)
-                    const picked = catalog.models.find((each) => each.id === value)
-                    if (effort && !picked?.efforts.includes(effort)) setEffort(null)
-                  }}
-                  onEffort={setEffort}
+                  onChange={(choice) => { setModel(choice.model ?? null); setEffort(choice.effort ?? null) }}
                 />
               )}
               {profile ? !profile.modelProvider && <AgentQuotaHint agent={profile.agent} className="routine-editor-quota" />

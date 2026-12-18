@@ -20,6 +20,7 @@ import { createFileSearchPanel, runFileSearchShortcut } from '../file-search-pan
 import { FileImage } from './FileImage'
 import { askConfirm } from '../confirm-dialog'
 import { usePreferences } from '../preferences'
+import { useMarkdownThemePacks } from '../markdown-theme-choices'
 import { resolveMarkdownTheme } from '../markdown-theme-packs'
 
 const FileMarkdown = lazy(() => import('./FileMarkdown').then((module) => ({ default: module.FileMarkdown })))
@@ -93,7 +94,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
 }) {
   const key = fileScopeKey(scope)
   const markdownTheme = usePreferences((state) => state.markdownTheme)
-  const markdownThemePacks = usePreferences((state) => state.markdownThemePacks)
+  const markdownThemePacks = useMarkdownThemePacks()
   const markdownBase = resolveMarkdownTheme(markdownTheme, markdownThemePacks).base
   const host = useRef<HTMLDivElement>(null)
   const rendered = useRef<HTMLDivElement>(null)

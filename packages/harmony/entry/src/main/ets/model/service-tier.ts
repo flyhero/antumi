@@ -1,7 +1,7 @@
 import { recordsOf, textOf, textOrNull } from '../link/json'
 import type { JsonValue } from '../link/json'
 
-// A speed tier a model offers, as Codex names it (the protocol's ChatServiceTier).
+// A speed tier a model offers, as its agent names it (the protocol's ChatServiceTier).
 export interface ServiceTier {
   id: string
   name: string
@@ -15,7 +15,7 @@ export interface ServiceTierChoice {
 }
 
 // The agents that take a speed tier (their descriptor's capabilities.serviceTiers).
-const SERVICE_TIER_AGENTS: string[] = ['codex']
+const SERVICE_TIER_AGENTS: string[] = ['codex', 'claude']
 
 export function agentTakesServiceTiers(agent: string): boolean {
   return SERVICE_TIER_AGENTS.indexOf(agent) >= 0
@@ -53,7 +53,7 @@ export function keptStartTier(tiers: ServiceTier[] | null, tier: string | null):
   return tier !== null && offersServiceTier(tiers, tier) ? tier : null
 }
 
-// A tier's name for a chip or row: Codex's own where the model lists it, else its id.
+// A tier's name for a chip or row: the agent's own where the model lists it, else its id.
 export function serviceTierName(tiers: ServiceTier[] | null, tier: string): string {
   if (tier === 'default') return 'Standard'
   const found = (tiers ?? []).find((each: ServiceTier) => each.id === tier)

@@ -139,7 +139,7 @@ export function useChatCommandMenu({ text, caret = text.length, mentions = [], e
   // Before a message goes, the user's own command it names expands into the input instead.
   const expand = (value: string): string | null => {
     const typed = typedAntumiCommand(value, entries)
-    if (!typed) return null
+    if (!typed || typed.command.run) return null
     const expanded = expandPrompt(typed.command.prompt, typed.args)
     return expanded === value.trim() ? null : expanded
   }

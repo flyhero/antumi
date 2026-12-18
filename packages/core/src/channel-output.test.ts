@@ -203,23 +203,28 @@ describe('what is posted for an agent', () => {
     })
   })
 
-  it('builds a Feishu approval card with allow/deny callbacks and resolved state', () => {
+  it('builds a Feishu approval card with allow/deny callbacks, hides empty {}, and disables buttons on resolve', () => {
     const pending = buildFeishuApprovalCard({
       toolTitle: 'qa-jira-assistant / jira_qa_check_connection',
-      detail: 'check Jira connection',
+      detail: '{}',
+      approverLabel: 'Bruce宝子',
       allowToken: 'perm:allow:abc',
       denyToken: 'perm:deny:abc'
-    }) as { schema: string; body: { elements: Array<Record<string, unknown>> } }
+    }) as { schema: string; config: Record<string, unknown>; body: { elements: Array<Record<string, unknown>> } }
     expect(pending.schema).toBe('2.0')
-    expect(pending.body.elements.some((el) => el.tag === 'column_set')).toBe(true)
+    expect(pending.config.update_multi).toBe(true)
+    expect(pending.body.elements[0]).toEqual({ tag: 'markdown', content: '🔐 **需要 Bruce宝子 确认**' })
+    expect(pending.body.elements[1]).toEqual({ tag: 'markdown', content: '**操作**：`qa-jira-assistant / jira_qa_check_connection`' })
 
     const resolved = buildFeishuApprovalCard({
       toolTitle: 'qa-jira-assistant / jira_qa_check_connection',
+      approverLabel: 'Bruce宝子',
       allowToken: 'perm:allow:abc',
       denyToken: 'perm:deny:abc',
       resolved: 'allow'
     }) as { schema: string; body: { elements: Array<Record<string, unknown>> } }
-    expect(resolved.body.elements.some((el) => el.tag === 'column_set')).toBe(false)
     expect(resolved.body.elements[0]).toEqual({ tag: 'markdown', content: '✅ **已允许执行**' })
+    const colSet = resolved.body.elements.find((el) => el.tag === 'column_set') as { columns: Array<{ elements: Array<{ disabled?: boolean }> }> }
+    expect(colSet.columns.every((col) => col.elements[0]?.disabled === true)).toBe(true)
   })
 })

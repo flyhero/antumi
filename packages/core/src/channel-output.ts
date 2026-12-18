@@ -413,30 +413,31 @@ export type FeishuApprovalCardInput = {
   detail?: string | null
   allowToken: string
   denyToken: string
+  approverLabel?: string | null
   resolved?: 'allow' | 'deny' | null
 }
 
 /**
  * Build a Feishu/Lark Schema 2.0 interactive card for owner tool-permission approval.
- * When `resolved` is set, buttons are replaced with the final decision status.
+ * When `resolved` is set, buttons are disabled (grayed out) and the status header is updated.
  */
 export function buildFeishuApprovalCard(input: FeishuApprovalCardInput): Record<string, unknown> {
+  const label = input.approverLabel?.trim() || '宝子'
   const headerText = input.resolved === 'allow'
     ? '✅ **已允许执行**'
     : input.resolved === 'deny'
       ? '❌ **已拒绝执行**'
-      : '🔐 **需要主人确认**'
+      : `🔐 **需要 ${label} 确认**`
   const summaryLines = [`**操作**：\`${input.toolTitle.replace(/`/g, '')}\``]
-  if (input.detail?.trim()) {
-    const trimmed = input.detail.trim()
-    summaryLines.push(trimmed.length > 300 ? `${trimmed.slice(0, 300)}…` : trimmed)
+  const rawDetail = input.detail?.trim() ?? ''
+  if (rawDetail && rawDetail !== '{}' && rawDetail !== '[]') {
+    summaryLines.push(rawDetail.length > 300 ? `${rawDetail.slice(0, 300)}…` : rawDetail)
   }
+  const resolved = Boolean(input.resolved)
   const elements: Record<string, unknown>[] = [
     { tag: 'markdown', content: headerText },
-    { tag: 'markdown', content: summaryLines.join('\n') }
-  ]
-  if (!input.resolved) {
-    elements.push({
+    { tag: 'markdown', content: summaryLines.join('\n') },
+    {
       tag: 'column_set',
       flex_mode: 'none',
       horizontal_spacing: '8px',
@@ -446,8 +447,9 @@ export function buildFeishuApprovalCard(input: FeishuApprovalCardInput): Record<
           width: 'auto',
           elements: [{
             tag: 'button',
-            text: { tag: 'plain_text', content: '允许本次' },
-            type: 'primary',
+            text: { tag: 'plain_text', content: input.resolved === 'allow' ? '已允许' : '允许本次' },
+            type: resolved ? 'default' : 'primary',
+            disabled: resolved,
             behaviors: [{ type: 'callback', value: { t: input.allowToken } }]
           }]
         },
@@ -456,28 +458,27 @@ export function buildFeishuApprovalCard(input: FeishuApprovalCardInput): Record<
           width: 'auto',
           elements: [{
             tag: 'button',
-            text: { tag: 'plain_text', content: '拒绝' },
-            type: 'danger',
+            text: { tag: 'plain_text', content: input.resolved === 'deny' ? '已拒绝' : '拒绝' },
+            type: resolved ? 'default' : 'danger',
+            disabled: resolved,
             behaviors: [{ type: 'callback', value: { t: input.denyToken } }]
           }]
         }
       ]
-    })
-    elements.push({
+    },
+    {
       tag: 'markdown',
-      content: '仅限主人本人点击确认；也可在 Antumi 桌面端处理。',
+      content: !input.resolved
+        ? `仅限 ${label} 本人点击确认；也可在 Antumi 桌面端处理。`
+        : input.resolved === 'allow'
+          ? `${label} 已在飞书确认允许，正在继续执行。`
+          : `${label} 已在飞书拒绝本次操作。`,
       text_size: 'notation'
-    })
-  } else {
-    elements.push({
-      tag: 'markdown',
-      content: input.resolved === 'allow' ? '主人已在飞书确认允许，正在继续执行。' : '主人已在飞书拒绝本次操作。',
-      text_size: 'notation'
-    })
-  }
+    }
+  ]
   return {
     schema: '2.0',
-    config: { wide_screen_mode: true },
+    config: { wide_screen_mode: true, update_multi: true },
     body: {
       direction: 'vertical',
       vertical_spacing: '10px',

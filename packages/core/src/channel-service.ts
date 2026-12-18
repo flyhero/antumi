@@ -213,7 +213,9 @@ export class ChannelService {
   // Questions whose asker was told their answer waits on the owner: once is enough.
   private readonly toldWaiting = new Set<string>()
   // Pending Feishu/Lark approval cards keyed by callback token.
-  private readonly pendingApprovals = new Map<string, { channelId: string; conversationId: string; requestId: string; place: string; toolTitle: string; detail: string | null; resolved: boolean }>()
+  private readonly pendingApprovals = new Map<string, { channelId: string; conversationId: string; requestId: string; place: string; toolTitle: string; detail: string | null; approverLabel: string; resolved: boolean }>()
+  // Cached platform user display names keyed by user ID (e.g. Feishu open_id).
+  private readonly userNames = new Map<string, string>()
 
   constructor(private readonly store: ChannelStore, private readonly options: ChannelServiceOptions) {
     this.now = options.now ?? Date.now
@@ -694,6 +696,8 @@ export class ChannelService {
         }
       } catch { /* fall back to generic title */ }
       const token = randomUUID().replace(/-/g, '')
+      const askerName = this.userNames.get(request.asker)
+      const approverLabel = askerName ? `${askerName}宝子` : '宝子'
       this.pendingApprovals.set(token, {
         channelId: answering.channel.id,
         conversationId: targetConvId,
@@ -701,11 +705,13 @@ export class ChannelService {
         place: reply.place,
         toolTitle,
         detail,
+        approverLabel,
         resolved: false
       })
       const card = buildFeishuApprovalCard({
         toolTitle,
         detail,
+        approverLabel,
         allowToken: `perm:allow:${token}`,
         denyToken: `perm:deny:${token}`
       })
@@ -934,6 +940,7 @@ export class ChannelService {
     const fresh = this.store.claimEvent(channelId, eventKey, this.now())
     this.link?.send({ type: 'accepted', channelId, eventKey })
     if (!fresh) return
+    if (event.userName) this.userNames.set(event.user, event.userName)
     const outcome = (word: string) => this.store.eventOutcome(channelId, eventKey, word)
     if (!channel?.enabled) return outcome('dropped:off')
     if (event.ignorable || event.user === channel.botUserId) return outcome('dropped:ignorable')
@@ -1049,6 +1056,7 @@ export class ChannelService {
     const updatedCard = buildFeishuApprovalCard({
       toolTitle: pending.toolTitle,
       detail: pending.detail,
+      approverLabel: pending.approverLabel,
       allowToken: `perm:allow:${token}`,
       denyToken: `perm:deny:${token}`,
       resolved: decision
@@ -1138,7 +1146,8 @@ export class ChannelService {
     }
     if (!conversationId) {
       const title = `${queued.asker}：${queued.text || '（图片）'}`.replace(/\s+/g, ' ').slice(0, TITLE_CHARS)
-      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place }
+      const askerName = this.userNames.get(queued.asker)
+      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, ...(askerName ? { askerName } : {}), place: queued.place }
       const opening = { deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined }
       let created: Conversation
       // As the connection is set now: a thread begun before it was changed goes on as it began.

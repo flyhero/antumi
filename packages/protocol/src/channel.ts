@@ -183,7 +183,7 @@ export type ChannelToolCall = z.infer<typeof ChannelToolCall>
 // On a conversation opened for a platform's asker: where its answers go and whom they are for.
 // open: set by core when the conversation is opened, from its channel's open at that moment, and
 // never changed after. Absent, it is locked down and only core speaks in it.
-export const ConversationChannel = z.object({ channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), place: z.string(), open: z.boolean().optional() })
+export const ConversationChannel = z.object({ channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), askerName: z.string().max(120).optional(), place: z.string(), open: z.boolean().optional() })
 export type ConversationChannel = z.infer<typeof ConversationChannel>
 
 // Whether a conversation runs locked down for a platform's asker: no tools but core's, nothing of

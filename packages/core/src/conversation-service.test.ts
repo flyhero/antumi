@@ -237,13 +237,14 @@ describe('ConversationService', () => {
         const features = async () => (await rpc['system.hello']({ protocolVersion: PROTOCOL_VERSION }, connection)).features
         const request = { id: 'parent', profileId: 'member', instruction: 'Review' }
         const auto = () => rpc['agentCalls.dispatch']({ ...request, agentServiceTier: 'priority' }, connection)
-        expect(await features()).not.toContain('agent-delegation-fast')
-        await rpc['system.setChatSettings']({ allowAgentFast: true }, connection)
+        // The feature says what core can do; whether agents may is the setting, off until the user turns it on.
         expect(await features()).toContain('agent-delegation-fast')
+        expect(auto).toThrow('没有在设置里允许')
+        await rpc['system.setChatSettings']({ allowAgentFast: true }, connection)
         await expect(auto()).rejects.toThrow('reached dispatch')
         expect(dispatch.mock.calls[0]?.at(-1)).toBe('priority')
         await rpc['system.setChatSettings']({ allowAgentFast: false }, connection)
-        expect(auto).toThrow('已关闭')
+        expect(auto).toThrow('没有在设置里允许')
         await expect(rpc['agentCalls.dispatch']({ ...request, serviceTier: 'priority' }, connection)).rejects.toThrow('reached dispatch')
         expect(dispatch).toHaveBeenCalledTimes(2)
       })

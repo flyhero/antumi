@@ -198,7 +198,7 @@ describe('agent delegation MCP', () => {
       expect(result.filter((entry: { id?: string }) => entry.id)).toEqual([expect.objectContaining({ id: savedId })])
     })
   })
-  it('keeps speed tiers out of the agent tools and drops a serviceTier an agent still sends', async () => {
+  it('offers speed tiers only while the user allows agents to pick them', async () => {
     const id = '00000001-0000-4000-8000-000000000000'
     const profileId = '00000002-0000-4000-8000-000000000000'
     const tiers = [{ id: 'priority', name: 'Fast', description: 'Increased usage' }]
@@ -209,13 +209,18 @@ describe('agent delegation MCP', () => {
       ],
       'conversations.chatCatalog': { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', description: null, isDefault: true, efforts: ['low'], serviceTiers: tiers }] }
     }
-    const features = ['direct-agent-calls', 'delegation-service-tier']
+    // The setting as core holds it now: the tools ask on every list, core checks every dispatch.
+    let allowed = false
+    const features = ['direct-agent-calls', 'delegation-service-tier', 'agent-delegation-fast']
     const sent: { method: string; params: unknown }[] = []
     const frameSchema = z.object({ id: z.number(), method: z.string(), params: z.unknown() })
     const client = createRpcClient((text) => {
       const frame = frameSchema.parse(JSON.parse(text))
       sent.push(frame)
-      queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: responses[frame.method] ?? {} })))
+      const refused = frame.method === 'agentCalls.dispatch' && JSON.stringify(frame.params).includes('agentServiceTier') && !allowed
+      queueMicrotask(() => client.receive(JSON.stringify(refused
+        ? { jsonrpc: '2.0', id: frame.id, error: { code: -32602, message: '用户没有在设置里允许智能体为委派选择速度档' } }
+        : { jsonrpc: '2.0', id: frame.id, result: frame.method === 'system.chatSettings' ? { promptSuggestions: true, allowAgentFast: allowed } : responses[frame.method] ?? {} })))
     })
     const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}) }
     const tools = agentToolsOverCore(async (action) => action(rpc), id, features)
@@ -232,23 +237,29 @@ describe('agent delegation MCP', () => {
     await dispatch.run({ profileId, instruction: 'Review', ref: 'speed', serviceTier: 'priority', agentServiceTier: 'priority' })
     expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch').map((frame) => frame.params)).toEqual([{ id, profileId, instruction: 'Review', ref: 'speed' }])
 
-    features.push('agent-delegation-fast')
-    const enabled = agentToolsOverCore(async (action) => action(rpc), id, features)
+    // Allowed when the agent started: the tools take a tier, while core still allows it.
+    allowed = true
+    const enabled = agentToolsOverCore(async (action) => action(rpc), id, features, true)
     const allowedList = enabled.find((tool) => tool.spec.name === 'antumi_agent_list')!
     const allowedDispatch = enabled.find((tool) => tool.spec.name === 'antumi_agent_dispatch')!
     expect(JSON.stringify(allowedDispatch.spec)).toContain('serviceTier')
     expect(JSON.parse((await allowedList.run({})).content[0]!.text)).toMatchObject([
-      { id: profileId, serviceTiers: tiers }, { models: [{ serviceTiers: tiers }] }
+      { id: profileId, model: 'gpt-6.2-sol', serviceTiers: tiers }, { models: [{ serviceTiers: tiers }] }
     ])
     await allowedDispatch.run({ profileId, instruction: 'Review', ref: 'fast', serviceTier: 'priority' })
     expect(sent.at(-1)?.params).toEqual({ id, profileId, instruction: 'Review', ref: 'fast', agentServiceTier: 'priority' })
     await allowedDispatch.run({ agent: 'codex', instruction: 'Review', ref: 'plain' })
     expect(sent.at(-1)?.params).toEqual({ id, agent: 'codex', instruction: 'Review', ref: 'plain' })
-    features.pop()
+
+    // Turned off since: the same tools list no tiers, and core refuses one.
+    allowed = false
     expect((await allowedList.run({})).content[0]!.text).not.toContain('serviceTiers')
     const denied = await allowedDispatch.run({ profileId, instruction: 'Review', ref: 'revoked', serviceTier: 'priority' })
-    expect(denied.content[0]!.text).toContain('已关闭')
-    expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch')).toHaveLength(3)
+    expect(denied).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('没有在设置里允许') }] })
+
+    // A core without the setting offers no tier even if the flag came.
+    const older = agentToolsOverCore(async (action) => action(rpc), id, ['direct-agent-calls', 'delegation-service-tier'], true)
+    expect(JSON.stringify(older.map((tool) => tool.spec))).not.toMatch(/serviceTier|速度档/)
   })
   it('offers a member a scope only on a core that keeps members to it', async () => {
     const sent: { method: string; params: unknown }[] = []

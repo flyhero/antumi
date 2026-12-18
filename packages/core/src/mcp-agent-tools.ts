@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { AGENT_CALL_TOOLS, AgentCallScope, DelegationMode, CallerAnswerText, CallerQuestionOptions, CallerQuestionText, AgentCallWorkspace, ChatServiceTierId, DirectAgentCall, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, MemoryInput, MemoryScope, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
 import { memoryNoteText } from './mcp-memory-tools'
 import { mcpInputSchema } from './mcp-schema'
+import { allowsAgentFast } from './mcp-setting-gate'
 import { MAX_QUERY, pickSaved, shortDescription } from './agent-list-search'
 
 const dispatchArguments = z.object({ profileId: z.string().uuid().optional(), ...DirectAgentCall.partial().shape, instruction: z.string().trim().min(1).max(20000), ref: z.string().min(1).max(200) })
@@ -101,14 +102,16 @@ const reasonOf = (error: unknown) => error instanceof Error ? error.message : St
 // delegation-worktree, a member kept to some directories delegation-scope, a mode named for it
 // caller-permission-mode, a word passed on to a
 // member managed-steer, interrupting it agent-call-redirect, and leaving it a note agent-memory.
-export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) => Promise<T>) => Promise<T>, id: string, features: readonly string[] = []) {
+// fast: the user let agents pick a delegation's speed tier when this one started (allowAgentFast);
+// still asked on every list, and core refuses a tier on dispatch once it is off.
+export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) => Promise<T>) => Promise<T>, id: string, features: readonly string[] = [], fast = false) {
   const worktrees = features.includes('delegation-worktree')
   const scopes = worktrees && features.includes('delegation-scope')
   const steers = features.includes('managed-steer')
   const redirects = features.includes('agent-call-redirect')
   const answers = features.includes('agent-call-questions')
   const modes = scopes && features.includes('caller-permission-mode')
-  const speed = features.includes('agent-delegation-fast')
+  const speed = fast && features.includes('agent-delegation-fast')
   const dispatchSchema = modes ? argumentsFor.dispatchInMode : scopes ? argumentsFor.dispatchInScope : worktrees ? argumentsFor.dispatchInWorktree : argumentsFor.dispatch
   const serviceTier = ChatServiceTierId.optional()
   const dispatchWithSpeed = dispatchSchema.extend({ serviceTier })
@@ -155,8 +158,7 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
           // A search that found a saved agent is a lookup by name: it must not wait on any catalog.
           const lookup = Boolean(query?.trim()) && shown.length > 0
           // Catalogs only feed external agents and a saved agent's speed tiers, which a compact entry leaves out.
-          // Each tool call connects afresh. A cached schema must not outlive consent.
-          const tiers = speed && rpc.features.includes('agent-delegation-fast')
+          const tiers = speed && await allowsAgentFast(rpc)
           const catalogs = lookup ? new Map<DelegationTarget, ChatCatalog | null | undefined>() : await catalogsFor(rpc, compact || !tiers ? external : [...shown, ...external])
           const entries = compact
             ? shown.map((target) => ({ id: target.profileId, name: target.name, capability: target.capability, agent: target.agent, description: shortDescription(target.description) }))
@@ -172,11 +174,9 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
           if (parsed.workspace === 'worktree' && !worktrees) throw new Error('这个 core 不支持 worktree 委派，请不传 workspace')
           if (parsed.scope && !scopes) throw new Error('这个 core 不支持 scope，请不传 scope')
           if (parsed.permissionMode && !modes) throw new Error('这个 core 不支持指定成员的权限模式，请不传 permissionMode')
-          const tier = speed ? serviceTier.parse(raw.serviceTier) : undefined
-          result = await withCore((rpc) => {
-            if (tier && !rpc.features.includes('agent-delegation-fast')) throw new Error('已关闭智能体委派时指定速度档的权限，请不传 serviceTier')
-            return rpc.call('agentCalls.dispatch', { id, ...dispatchSchema.parse(raw), agentServiceTier: tier })
-          }).catch((error: unknown) => { throw new Error(untrusted(error) ?? (error instanceof Error ? error.message : String(error))) })
+          // Core checks the user's setting again before it takes the tier.
+          const agentServiceTier = speed ? serviceTier.parse(raw.serviceTier) : undefined
+          result = await withCore((rpc) => rpc.call('agentCalls.dispatch', { id, ...dispatchSchema.parse(raw), ...agentServiceTier ? { agentServiceTier } : {} })).catch((error: unknown) => { throw new Error(untrusted(error) ?? (error instanceof Error ? error.message : String(error))) })
         }
         else if (kind === 'status') result = await withCore((rpc) => rpc.call('agentCalls.list', { id, read: true }))
         else if (kind === 'cancel') result = await withCore((rpc) => rpc.call('agentCalls.cancel', { id, ...argumentsFor.cancel.parse(raw) }))

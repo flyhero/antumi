@@ -96,6 +96,7 @@ function requireBinding(path: string): PtyBinding {
   try {
     return createRequire(path)(path)
   } catch (error) {
-    throw new Error(`pty binding not found: ${path}`, { cause: error })
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(`pty binding not found: ${path}: ${reason}`, { cause: error })
   }
 }

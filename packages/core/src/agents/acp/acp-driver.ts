@@ -142,6 +142,8 @@ const SubagentSpawned = z.looseObject({ subagentSessionId: z.string() })
 const SubagentState = z.looseObject({ subagentSessionId: z.string(), state: z.string() })
 // calls: those already counted, as an agent may announce a call more than once.
 type Subagent = { card: string; text: string; said: string; calls: Set<string> }
+const CHILD_UPDATES = new Set(['agent_message_chunk', 'tool_call'])
+type ChildSession = NonNullable<ReturnType<NonNullable<AcpDialect['childSession']>>>
 const PermissionOutcome = z.looseObject({ outcome: z.looseObject({ outcome: z.string(), optionId: z.string().optional() }) })
 type FormApproval = NonNullable<ReturnType<NonNullable<AcpDialect['formApproval']>>>
 type Pending = { rawId: string | number; itemId: string; kind: 'permission' | 'permissionQuestion' | 'question' | 'formQuestion' | 'formApproval' | 'plan'; options?: z.infer<typeof Permission>['options']; planRunMode?: ChatPermissionMode; form?: FormApproval }
@@ -258,6 +260,8 @@ export class AcpDriver implements ChatDriver {
   private messages: StageMessage[] = []
   private execution: { text: string; images: ChatImage[]; ref: string; references?: ChatReference[] } | null = null
   private subagents = new Map<string, Subagent>()
+  private readonly children = new Map<string, Subagent>()
+  private readonly unboundTasks = new Map<string, string>()
   // Subagents running inside the session (AcpDialect.subagentOf), by their Task call, and the
   // titles of their calls, which their permission requests leave out.
   private readonly inlineSubagents = new Map<string, Subagent>()
@@ -722,6 +726,7 @@ export class AcpDriver implements ChatDriver {
     // Drop replayed turn history during session/load (before session setup completes) so logs and replays never duplicate messages or tools,
     // while keeping post-setup idle control chunks such as Gemini's [MODE_UPDATE].
     if (update && !this.setup && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'session_info_update'].includes(update.update.sessionUpdate)) return null
+    if (update && !CHILD_UPDATES.has(update.update.sessionUpdate) && this.dialect.childSession?.(update.update) !== undefined) return null
     if (update && update.sessionId !== this.session && this.subagents.has(update.sessionId) && !['agent_message_chunk', 'tool_call', 'subagent_spawned'].includes(update.update.sessionUpdate)) return null
     const kept = id === undefined ? this.kept.get(JSON.stringify(frame)) : undefined
     this.kept.delete(JSON.stringify(frame))
@@ -971,6 +976,11 @@ export class AcpDriver implements ChatDriver {
       if (this.session && update.data.sessionId !== this.session) {
         const subagent = this.subagents.get(update.data.sessionId)
         if (subagent && this.turn) this.subagentUpdate(subagent, update.data.update, at)
+        return
+      }
+      const child = this.dialect.childSession?.(update.data.update)
+      if (child !== undefined) {
+        if (child && this.setup && CHILD_UPDATES.has(update.data.update.sessionUpdate)) this.childUpdate(child, update.data.update, at)
         return
       }
       this.update(update.data.update, frame, at)
@@ -1622,6 +1632,12 @@ export class AcpDriver implements ChatDriver {
     const task = subagent ? z.looseObject({ description: z.string().optional() }).safeParse(update.rawInput).data : undefined
     const timing = subagent ? z.looseObject({ durationMs: z.number() }).safeParse(update.rawOutput).data : undefined
     const status = update.status === 'completed' ? 'done' : update.status === 'failed' ? 'failed' : old?.status ?? 'running'
+    if (subagent && this.dialect.childSession) {
+      const session = this.dialect.taskSessionId?.(update.rawOutput)
+      if (session && !this.children.has(session)) this.children.set(session, { card: id, text: '', said: '', calls: new Set() })
+      if (session || status !== 'running') this.unboundTasks.delete(id)
+      else if (task?.description && (!old?.input || old.input === '{}')) this.unboundTasks.set(id, task.description)
+    }
     const reported = update.rawOutput !== undefined ? this.dialect.toolOutput?.(update.rawOutput, { name }) : undefined
     const exitCode = reported ? reported.exitCode : z.looseObject({ exitCode: z.number().int().nullish() }).safeParse(update.rawOutput).data?.exitCode ?? null
     this.items.put({
@@ -1635,6 +1651,23 @@ export class AcpDriver implements ChatDriver {
       ...(images.length || output.images.length ? { images: [...images, ...output.images] } : old?.images ? { images: old.images } : {}),
       ...(name === 'commandExecution' && (status === 'done' || status === 'failed') ? { execution: { status: status === 'done' ? 'completed' as const : 'failed' as const, exitCode } } : old?.execution ? { execution: old.execution } : {})
     }, at)
+  }
+
+  private childUpdate(child: ChildSession, update: z.infer<typeof Update>, at: number): void {
+    if (child.depth === 1 && child.parentId !== this.session) return
+    let agent = this.children.get(child.id)
+    if (!agent) {
+      // Older OpenCode omits the session id on the call. Only an unambiguous brief identifies it.
+      const matches = child.depth === 1 ? [...this.unboundTasks].filter(([, title]) => title === child.title) : []
+      const card = child.depth > 1 ? this.children.get(child.parentId)?.card : matches.length === 1 ? matches[0]?.[0] : undefined
+      if (!card) return
+      this.unboundTasks.delete(card)
+      agent = { card, text: '', said: '', calls: new Set() }
+      this.children.set(child.id, agent)
+    }
+    if (child.depth > 1 && update.sessionUpdate === 'agent_message_chunk') return
+    this.subagentUpdate(agent, update, at)
+    if (update.sessionUpdate === 'agent_message_chunk') this.report(agent, at)
   }
 
   private spawned(update: z.infer<typeof Update>, parent: Subagent | null): void {
@@ -1892,6 +1925,7 @@ export class AcpDriver implements ChatDriver {
     this.cancelPending(at)
     for (const item of this.items.list()) if ((item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming) this.items.put({ ...item, streaming: false }, at)
     this.items.settleTools(state === 'failed' ? 'failed' : 'interrupted', at)
+    this.unboundTasks.clear()
     const id = `turn:${turn.ref}`
     this.items.put({ id, kind: 'turn', state, error, durationMs: at - turn.began, ...used }, at)
     if (requests) this.turnRequests.push({ turn: id, requests })

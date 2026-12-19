@@ -525,6 +525,19 @@ describe('ACP agents that run a little off the standard', () => {
     expect(items(driver, 'assistant')).toEqual([])
   })
 
+  it('leaves unmarked dialects alone and isolates child controls before interpreting their text', () => {
+    const frame = { method: 'session/update', params: { sessionId: 'session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hello' }, _meta: { 'opencode/child-session': {} } } } }
+    const driver = openedWith(plain)
+    prompt(driver)
+    receive(driver, frame)
+    expect(items(driver, 'assistant')[0]?.text).toBe('hello')
+    const scoped = openedWith({ ...plain, childSession: () => null, modeUpdate: () => 'plan' })
+    prompt(scoped)
+    receive(scoped, frame)
+    expect(items(scoped, 'assistant')).toEqual([])
+    expect(items(scoped, 'state')[0]?.permissionMode).toBe('ask')
+  })
+
   it('refuses, before it goes, a prompt longer than the line its transport reads', () => {
     const driver = openedWith({ ...plain, maxLineBytes: 1024 })
     expect(() => driver.send('x'.repeat(2048))).toThrow(expect.objectContaining({ reason: 'chat-prompt-too-large' }))

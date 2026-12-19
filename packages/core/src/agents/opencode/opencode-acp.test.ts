@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { antumiToolName, ChatItem, CONTEXT_COMPACTED } from '@antumi/protocol'
-import type { ChatStageOptions } from '../../chat-driver'
+import type { ChatRecord, ChatStageOptions } from '../../chat-driver'
 import { isOpenCodeGoalCommand, OpenCodeAcp } from './opencode-acp'
 import { parseChatRecord } from '../../chat-log'
 
@@ -47,6 +47,40 @@ function opened(options: ChatStageOptions = OPTIONS, initialized: unknown = INIT
   receive(driver, { id: 'opencode-session', result: { sessionId: 'ses_1', configOptions: config() } })
   return driver
 }
+
+// Match ChatHost's order: apply first, then persist only what logged() retained.
+function recording(version: string) {
+  const driver = new OpenCodeAcp('stage', OPTIONS)
+  const log: string[] = []
+  const apply = (record: ChatRecord) => {
+    driver.apply(record)
+    if (record.dir !== 'in') return log.push(JSON.stringify(record))
+    const frame = driver.logged(record.frame)
+    return frame === null ? null : log.push(JSON.stringify({ ...record, frame }))
+  }
+  for (const result of [{ ...INITIALIZED, agentInfo: { name: 'OpenCode', version } }, {}, { sessionId: 'ses_1', configOptions: config() }]) {
+    const [frame] = driver.due()
+    apply({ dir: 'out', at: 1, frame })
+    apply({ dir: 'in', at: 2, frame: { id: Request.parse(frame).id, result } })
+  }
+  const push = (update: unknown) => apply({ dir: 'in', at: 4, frame: { method: 'session/update', params: { sessionId: 'ses_1', update } } })
+  const replay = () => {
+    const rebuilt = new OpenCodeAcp('stage', OPTIONS)
+    for (const line of log) {
+      const record = parseChatRecord(line)
+      expect(record).not.toBeNull()
+      if (record) rebuilt.apply(record)
+    }
+    expect(rebuilt.items.list()).toEqual(driver.items.list())
+    expect(rebuilt.activity()).toBe(driver.activity())
+    return rebuilt
+  }
+  return { driver, apply, push, replay }
+}
+
+const child = (id: string, title: string, parentID = 'ses_1', depth = 1) => ({ 'opencode/child-session': { id, title, parentID, depth } })
+const words = (text: string, messageId?: string) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, messageId })
+const task = (toolCallId: string, description: string) => ({ sessionUpdate: 'tool_call', name: 'subagent', title: 'subagent', toolCallId, rawInput: { description, agent: 'explore', prompt: 'Inspect' } })
 
 describe('OpenCode over ACP', () => {
   it('opens a session with its login and extra folders, and reads its config', () => {
@@ -113,6 +147,60 @@ describe('OpenCode over ACP', () => {
     expect(tools.map((tool) => tool.name)).toEqual(['commandExecution', 'antumi.show_preview', 'todowrite'])
     expect(antumiToolName(tools[1]!.name)).toBe('show_preview')
     expect(items(driver, 'turn')[0]).toMatchObject({ state: 'completed', error: null })
+  })
+
+  it('keeps parallel 2.6.3 children and their descendants on the named Task across end_turn', () => {
+    const { driver, apply, push, replay } = recording('2.6.3')
+    apply({ dir: 'out', at: 3, frame: driver.send('research').logged, ref: 'first' })
+    for (const id of ['a', 'b']) {
+      push(task(id, 'Research'))
+      push({ sessionUpdate: 'tool_call_update', toolCallId: id, title: 'subagent', status: 'completed', rawOutput: { metadata: { sessionID: id }, status: 'running' } })
+    }
+    const a = child('a', 'renamed')
+    push({ ...words('draft', 'msg_child'), _meta: a })
+    push({ ...words('other'), _meta: child('b', 'Research') })
+    push({ ...words('orphan'), _meta: child('missing', 'Research') })
+    push({ ...words('foreign'), _meta: child('a', 'Research', 'other') })
+    push({ ...words('malformed'), _meta: { 'opencode/child-session': { id: 'a' } } })
+    push(words('parent', 'msg_main'))
+    apply({ dir: 'in', at: 5, frame: { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } } })
+    for (const _meta of [a, child('aa', '', 'a', 2), child('aaa', '', 'aa', 3)]) {
+      for (const status of ['pending', 'in_progress']) push({ sessionUpdate: 'tool_call', toolCallId: 'read', status, _meta })
+    }
+    push({ ...words('report'), _meta: a })
+    push({ ...words('nested'), _meta: child('aa', '', 'a', 2) })
+    expect(items(driver, 'tool')).toMatchObject([
+      { name: 'Task', title: 'Research', status: 'done', metrics: { tools: 3 }, output: 'report' },
+      { name: 'Task', title: 'Research', status: 'done', output: 'other' }
+    ])
+    expect(items(driver, 'assistant').map(item => item.text)).toEqual(['parent'])
+    expect(driver.rewindTarget('first')).toMatchObject({ reply: 'msg_main' })
+    const rebuilt = replay()
+    expect(rebuilt.takeMessages()).toEqual(driver.takeMessages())
+    expect(rebuilt.rewindTarget('first')).toEqual(driver.rewindTarget('first'))
+  })
+
+  it('binds 2.2.5 children only to a unique running brief, never from a discarded frame', () => {
+    const { driver, apply, push, replay } = recording('2.2.5')
+    apply({ dir: 'out', at: 3, frame: driver.send('check').logged })
+    push(task('a', 'Check'))
+    for (const sessionUpdate of ['agent_thought_chunk', 'tool_call_update', 'plan', 'available_commands_update', 'usage_update']) {
+      expect(push({ sessionUpdate, _meta: child('ignored', 'Check'), entries: [{ content: 'child', status: 'pending' }], used: 42, size: 100 })).toBeNull()
+    }
+    push({ ...words('mismatch'), _meta: child('wrong', 'check') })
+    push({ ...words('work'), _meta: child('one', 'Check') })
+    push({ ...words('extra'), _meta: child('two', 'Check') })
+    expect(items(driver, 'tool')[0]).toMatchObject({ output: 'work', status: 'running' })
+    push({ sessionUpdate: 'tool_call_update', toolCallId: 'a', title: 'subagent', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'final' } }] })
+    push(task('b', 'Same'))
+    push(task('c', 'Same'))
+    push({ ...words('ambiguous'), _meta: child('three', 'Same') })
+    expect(items(driver, 'tool')).toMatchObject([{ title: 'Check', output: 'final', status: 'done' }, { output: null }, { output: null }])
+    expect(items(driver, 'assistant')).toEqual([])
+    expect(items(driver, 'reasoning')).toEqual([])
+    expect(items(driver, 'todos')).toEqual([])
+    expect(items(driver, 'state')[0]?.context).toBeNull()
+    replay()
   })
 
   it('resumes a session by loading it, where OpenCode answers with its config alone', () => {

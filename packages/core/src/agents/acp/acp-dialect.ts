@@ -150,6 +150,9 @@ export interface AcpDialect {
   // The Task call an update belongs to, for an agent that runs its subagents inside the parent's
   // own session and marks their words and calls; null for the parent's own.
   subagentOf?(update: unknown): string | null
+  // Forwarded on the parent's session. A malformed child marker (null) still belongs off the parent.
+  childSession?(update: unknown): { id: string; parentId: string; depth: number; title: string } | null | undefined
+  taskSessionId?(rawOutput: unknown): string | undefined
   // Requests of its own: a question asked in passing, a plan to approve (accepted, it runs on in
   // the mode named), and requests Antumi just acknowledges.
   readonly requests?: { question?: string; plan?: { method: string; approvalTool?: string; runMode: ChatPermissionMode; runModeLabel: string; prompt: string }; acknowledged?: readonly string[] }

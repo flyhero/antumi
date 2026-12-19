@@ -6430,6 +6430,28 @@ describe('ConversationService', () => {
       expect(store.messages(chat.id).map(m => m.complete)).toEqual([false, true, true])
     })
 
+    it('keeps a queued message that was edited off the queue of its old stage', async () => {
+      service = serve()
+      const chat = await service.create('opencode', [])
+      const session = chat.sessionId!
+      await service.send(chat.id, 'first')
+      await service.send(chat.id, 'second', [], true)
+      chunk(session, 'msg_1', 'one')
+      daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      await settle()
+      chunk(session, 'msg_2', 'two')
+      daemon.emit(session, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
+      await settle()
+      const second = service.chatPage(chat.id).items.find(item => item.kind === 'user' && item.text === 'second')!
+      const outside = opencode.session.rewind!.outside!
+      vi.spyOn(outside, 'find').mockResolvedValue('msg_2')
+      vi.spyOn(outside, 'rewind').mockResolvedValue({ canRewind: true, files: [], insertions: 0, deletions: 0, error: null })
+      await service.rewind(chat.id, second.stageId, second.id, 'edited')
+      const queued = (items: ChatItem[]) => items.flatMap(item => item.kind === 'state' && item.stageId === second.stageId ? item.queue.map(entry => entry.text) : [])
+      expect(queued(service.chatPage(chat.id).items)).toEqual([])
+      expect(queued(serve().chatPage(chat.id).items)).toEqual([])
+    })
+
     it('keeps only the background text at the cut in the chat and search after a fork and rewind', async () => {
       const events: ConversationEvent[] = []
       service = serve(event => events.push(event))

@@ -186,7 +186,8 @@ function requestsChanged(before: readonly ChatModelRequest[], after: readonly Ch
 // the driver or the user asks for, and keeps the stage's log.
 export class ChatHost {
   private readonly lives = new Map<string, Live>()
-  private readonly history = new Map<string, { driver: ChatDriver; cutAt: number | null }>()
+  // An ended stage's replay, and the one up to its edit (cutAt) when it has one.
+  private readonly history = new Map<string, { driver: ChatDriver; cut?: { at: number; driver: ChatDriver } }>()
   private readonly messageIds = new Map<string, Set<string>>()
   // What a stage looked like when its start failed, by the rejection that said so.
   private readonly startFailures = new WeakMap<Error, ChatStartSnapshot>()
@@ -474,7 +475,11 @@ export class ChatHost {
 
   // A running stage's items, or an ended one's rebuilt from its log.
   items(stage: ChatStage): ChatItem[] {
-    const items = this.driverOf(stage, stage.cutAt).items.list()
+    const all = this.driverOf(stage).items.list()
+    const { cutAt } = stage
+    // The cut decides what was said; the state (queue, model, mode) stays as the stage last reported it.
+    const states = new Map(all.flatMap((item) => item.kind === 'state' ? [[item.id, item] as const] : []))
+    const items = cutAt == null ? all : this.driverOf(stage, cutAt).items.list().map((item) => states.get(item.id) ?? item)
     return stage.ended ? settledItems(items) : items
   }
 
@@ -501,18 +506,23 @@ export class ChatHost {
   private driverOf(stage: ChatStage, cutAt: number | null = null): ChatDriver {
     const live = [...this.lives.values()].find((each) => each.stageId === stage.stageId)
     if (live && cutAt === null) return live.driver
-    const cached = this.history.get(stage.stageId)
-    this.history.delete(stage.stageId)
-    if (cached?.cutAt === cutAt) {
-      this.history.set(stage.stageId, cached)
-      return cached.driver
+    const cached = live ? undefined : this.history.get(stage.stageId)
+    const cachedCut = cutAt === null ? undefined : cached?.cut?.at === cutAt ? cached.cut : undefined
+    if (cached && (cutAt === null || cachedCut)) {
+      this.remember(stage.stageId, cached.driver, cached.cut)
+      return cachedCut?.driver ?? cached.driver
     }
-    const driver = createDriver(stage)
-    for (const record of ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records) {
-      if (cutAt === null || record.at < cutAt) driver.apply(record)
+    const records = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).read().records
+    const replay = (end: number | null) => {
+      const driver = createDriver(stage)
+      for (const record of records) if (end === null || record.at < end) driver.apply(record)
+      return driver
     }
-    if (!live) this.remember(stage.stageId, driver, cutAt)
-    return driver
+    const cut = cutAt === null ? undefined : { at: cutAt, driver: replay(cutAt) }
+    if (live) return cut?.driver ?? live.driver
+    const driver = cached?.driver ?? replay(null)
+    this.remember(stage.stageId, driver, cut ?? cached?.cut)
+    return cut?.driver ?? driver
   }
 
   queueEditRecorded(stage: ChatStage, ref: string): boolean {
@@ -1282,15 +1292,16 @@ export class ChatHost {
     return tail || failure
   }
 
-  private remember(stageId: string, driver: ChatDriver, cutAt: number | null = null): void {
-    if (cutAt === null && !this.messageIds.has(stageId)) {
+  private remember(stageId: string, driver: ChatDriver, cut?: { at: number; driver: ChatDriver }): void {
+    if (!this.messageIds.has(stageId)) {
       this.messageIds.set(stageId, driver.items.messageIds())
       for (const oldest of this.messageIds.keys()) {
         if (this.messageIds.size <= MESSAGE_INDEX_CACHE) break
         this.messageIds.delete(oldest)
       }
     }
-    this.history.set(stageId, { driver, cutAt })
+    this.history.delete(stageId)
+    this.history.set(stageId, { driver, ...(cut ? { cut } : {}) })
     for (const oldest of this.history.keys()) {
       if (this.history.size <= HISTORY_CACHE) break
       this.history.delete(oldest)

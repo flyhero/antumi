@@ -250,9 +250,11 @@ describe('PenguinHarness bridge (AMSP)', () => {
   })
 
   it('refuses a run whose session_meta names another workspace than the session', async () => {
-    const fetchImpl: PenguinFetch = async (url) => {
+    const bodies: unknown[] = []
+    const fetchImpl: PenguinFetch = async (url, init) => {
       const route = url.replace('http://localhost:7364/api/amsp/v1', '')
       if (route === '/agents/demo/coder/runs') {
+        bodies.push(JSON.parse(String(init?.body)))
         return sse([envelope('session_meta', { session_id: 'session-1', workspace: '/elsewhere' }), event('task_begin'), event('task_end')])
       }
       if (route.includes('/approvals')) return json({ approvals: [] })
@@ -263,6 +265,46 @@ describe('PenguinHarness bridge (AMSP)', () => {
     const sessionId = (reply('new')?.result as { sessionId: string }).sessionId
     await request('p', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] })
     expect(reply('p')?.error?.message).toMatch(/工作区/)
+    // The refused Session is not continued: the next prompt starts a new one and checks again.
+    await request('p2', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'again' }] })
+    expect(bodies[1]).toEqual({ input: 'again' })
+    expect(reply('p2')?.error?.message).toMatch(/工作区/)
+  })
+
+  it('reports an abort the server made, and keeps a stop Antumi asked for as cancelled', async () => {
+    let cancelled = false
+    const fetchImpl: PenguinFetch = async (url) => {
+      const route = url.replace('http://localhost:7364/api/amsp/v1', '')
+      if (route === '/agents/demo/coder/runs') {
+        if (!cancelled) return sse([envelope('session_meta', { session_id: 'session-1' }), event('task_begin'), event('abort', { error_code: 'server_shutdown', error_message: 'Server is shutting down' }), event('task_end')])
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            const encoder = new TextEncoder()
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(envelope('session_meta', { session_id: 'session-1' }))}\n\n`))
+            aborted = () => {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(event('abort', { error_code: 'user_abort' }))}\n\ndata: [DONE]\n\n`))
+              controller.close()
+            }
+          }
+        }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      if (route === '/sessions/session-1/abort') { aborted(); return new Response(null, { status: 202 }) }
+      // A long poll: answered after a while, as the server does, not in a tight loop.
+      if (route.includes('/approvals')) { await tick(); return json({ approvals: [] }) }
+      return json({}, 404)
+    }
+    let aborted = () => {}
+    const { bridge, reply, request } = makeBridge(fetchImpl)
+    await request('new', 'session/new', { cwd: '/work', mcpServers: [] })
+    const sessionId = (reply('new')?.result as { sessionId: string }).sessionId
+    await request('p', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] })
+    expect(reply('p')?.error?.message).toMatch(/Server is shutting down/)
+    cancelled = true
+    const pending = request('p2', 'session/prompt', { sessionId, prompt: [{ type: 'text', text: 'long' }] })
+    await tick()
+    await bridge.receive({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } })
+    await pending
+    expect(reply('p2')?.result).toEqual({ stopReason: 'cancelled' })
   })
 
   it('declares image input and sends an image as an image_url item beside its text', async () => {

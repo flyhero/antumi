@@ -6,7 +6,7 @@ Antumi 通过 PenguinHarness 的本机 Agent API（AMSP）接入它里面的 Age
 
 - 本机装有并运行着 PenguinHarness（官网 <https://penguin.ooo>），`penguin` 命令在 PATH 上。
 - 目标 Agent 的 **API** 标签页已打开「Enable API access」；审批模式按它的设置来：`always-ask` 时每个工具调用都会等 Antumi 询问，`read-only` 只自动放行只读工具，`allow-all` 全部放行，`deny-all` 全部拒绝。
-- Agent API 的 **Workspace** 必须设为 Antumi 打开这个会话时的工作目录（项目或 worktree 的目录）。AMSP 的 run 请求不能指定工作区，工作区由 API 标签页决定、整个会话固定；两者不一致时桥会在启动时和首轮的 `session_meta` 上直接报错，而不是在别的目录里运行。
+- Agent API 的 **Workspace** 必须设为 Antumi 打开这个会话时的工作目录（项目或 worktree 的目录）。AMSP 的 run 请求不能指定工作区，工作区由 API 标签页决定、整个会话固定；两者不一致时桥会在启动时和首轮的 `session_meta` 上直接报错，而不是在别的目录里运行。所以它只适合在一个固定目录里聊天：任务看板和 worktree 开发委派各在自己的 worktree 里运行，工作区对不上就无法启动（上游需求见 [penguin-harness#2314](https://github.com/Prism-Shadow/penguin-harness/issues/2314)）。
 - API key 来自环境变量 `PENGUIN_AGENT_KEY`（Agent → API 标签页 → Keys → New key，只显示一次）。Agent 打开了「Allow keyless access」时可不设。
 - 可选：`PENGUIN_AGENT_API_ID` 指定用哪个 Agent（`<projectId>/<agentId>` 或只有 `<agentId>`；不设时取第一个已开启 API 访问的 Agent）；`PENGUIN_AGENT_API_URL` 覆盖 Base URL（默认取该 Agent 的 API 状态里的 `baseUrl`；本机地址必须用 `localhost`，`127.0.0.1` 会被 401 拒绝）。
 - 这个配置由 Antumi 的 core 进程继承：Windows 设为用户环境变量，macOS 用 `launchctl setenv PENGUIN_AGENT_KEY <key>`（从程序坞启动时读不到 `~/.zshrc`），然后重启 Antumi。

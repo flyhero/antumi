@@ -118,7 +118,7 @@ function canonicalFolder(folder: string): string {
   }
 }
 
-function sameFolder(a: string, b: string): boolean {
+export function sameFolder(a: string, b: string): boolean {
   const left = canonicalFolder(a)
   const right = canonicalFolder(b)
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
@@ -143,7 +143,7 @@ type Session = {
   done: boolean
   // A task_begin was not closed by a task_end: the server failed while driving that task.
   taskOpen: boolean
-  // The first session_meta was compared with cwd.
+  // A session_meta named a workspace that is cwd.
   workspaceChecked: boolean
   // The last streamed message of each kind, so its complete record is not shown twice.
   streamedText: boolean
@@ -263,12 +263,12 @@ export class PenguinBridge {
     return { sessionId: id }
   }
 
-  // Continues the AMSP Session this ACP Session became, from sessionsFile (or an id that is
-  // already an AMSP Session id). Unknown: session not found, and Antumi starts a handoff.
+  // Continues the AMSP Session this ACP Session became, from sessionsFile. Unknown: session not
+  // found, and Antumi starts a handoff.
   private load(params: z.infer<typeof Opening>): Record<string, never> {
     const id = params.sessionId
     if (!id) throw new AcpError(-32602, 'sessionId is required')
-    const amspId = this.known[id] ?? (id.startsWith('session-') ? id : null)
+    const amspId = this.known[id] ?? null
     if (!amspId) throw new AcpError(-32602, `Session not found: ${id}`)
     this.sessions.set(id, this.newSession(id, params.cwd, amspId))
     return {}
@@ -388,19 +388,18 @@ export class PenguinBridge {
     if (!envelope || envelope.origin?.length) return
     if (envelope.type === 'session_meta') {
       const meta = SessionMeta.safeParse(envelope.payload).data
-      if (meta) {
-        session.amspId = meta.session_id
-        this.remember(session)
-        const size = Number(meta.model_context_window)
-        if (Number.isFinite(size) && size > 0) session.contextWindow = size
-        if (!session.workspaceChecked) {
-          session.workspaceChecked = true
-          if (session.cwd && meta.workspace && !sameFolder(meta.workspace, session.cwd)) {
-            session.error = `PenguinHarness 的会话工作区是 ${meta.workspace}，与 Antumi 的目录 ${session.cwd} 不一致：Agent API 的工作区由 Agent 的「API」标签页决定，不能按会话指定。请把那里设为 Antumi 的工作目录后再试`
-            session.runAbort?.abort()
-          }
-        }
+      if (!meta) return
+      if (!session.workspaceChecked && session.cwd && meta.workspace && !sameFolder(meta.workspace, session.cwd)) {
+        // Not adopted: the next prompt must not continue a Session that works in another folder.
+        session.error = `PenguinHarness 的会话工作区是 ${meta.workspace}，与 Antumi 的目录 ${session.cwd} 不一致：Agent API 的工作区由 Agent 的「API」标签页决定，不能按会话指定。请把那里设为 Antumi 的工作目录后再试`
+        session.runAbort?.abort()
+        return
       }
+      session.workspaceChecked = true
+      session.amspId = meta.session_id
+      this.remember(session)
+      const size = Number(meta.model_context_window)
+      if (Number.isFinite(size) && size > 0) session.contextWindow = size
       return
     }
     if (envelope.type === 'model_msg') {
@@ -517,9 +516,12 @@ export class PenguinBridge {
         return
       }
       case 'abort': {
+        // Antumi's own stop ends the turn as cancelled; one the server made (max_turns, a stop in
+        // PenguinHarness itself) is shown with its reason.
+        if (session.cancelled || session.error) return
         const abort = Abort.safeParse(payload).data
-        session.cancelled = true
-        if (abort?.error_message && abort.error_code === 'max_turns') session.error = abort.error_message
+        const reason = abort?.error_message ?? abort?.error_code
+        session.error = `PenguinHarness 中止了这次运行${reason ? `：${reason}` : ''}`
         return
       }
       default: return

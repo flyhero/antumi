@@ -158,8 +158,8 @@ const UNSAFE_SHIM_PATH = /[%^&|<>":\r\n]/
 // Paths are absolute, as its installer laid them out; anything else on a line refuses the shim.
 const PENGUIN_HOME_LINE = /^if not defined PENGUIN_HOME set "PENGUIN_HOME=(?<home>[^"\r\n]+)"$/i
 const PENGUIN_RUN_LINE = /^"(?<executable>[^"\r\n]+\.exe)" "(?<script>[^"\r\n]+\.js)" %\*$/i
-const SHIM_ABSOLUTE_SAFE = /[%^&|<>"\r\n]/
-const absoluteShimPath = (spelled: string): boolean => path.win32.isAbsolute(spelled) && !SHIM_ABSOLUTE_SAFE.test(spelled)
+const UNSAFE_ABSOLUTE_SHIM_PATH = /[%^&|<>"\r\n]/
+const absoluteShimPath = (spelled: string): boolean => path.win32.isAbsolute(spelled) && !UNSAFE_ABSOLUTE_SHIM_PATH.test(spelled)
 
 function parsePenguinShim(canonical: string): WindowsShim | null {
   // Its rem lines are comments: drop them, then every remaining line must be one of its six.

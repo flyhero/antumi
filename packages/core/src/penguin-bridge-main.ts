@@ -1,11 +1,9 @@
 import { execFile } from 'node:child_process'
-import { realpathSync } from 'node:fs'
-import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { penguinCommand } from './agents/penguin/penguin-cli'
-import { PenguinBridge } from './agents/penguin/penguin-bridge'
+import { PenguinBridge, sameFolder } from './agents/penguin/penguin-bridge'
 
 // What an agent stage runs for PenguinHarness: the bridge between the ACP Antumi speaks on stdio
 // and the local server's Agent API (AMSP). The connection is found the way a person would: the
@@ -35,20 +33,6 @@ const ApiStatus = z.looseObject({
   serverEnabled: z.boolean().catch(true)
 })
 
-function canonicalDir(folder: string): string {
-  try {
-    return realpathSync.native(folder)
-  } catch {
-    return path.resolve(folder)
-  }
-}
-
-function sameDir(a: string, b: string): boolean {
-  const left = canonicalDir(a)
-  const right = canonicalDir(b)
-  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
-}
-
 type Connection = { baseUrl: string; agentId: string; apiKey: string | null }
 
 async function resolveConnection(): Promise<Connection> {
@@ -77,7 +61,7 @@ async function resolveConnection(): Promise<Connection> {
   if (status.api.workspace === null) {
     throw new Error(`该 Agent 的 Agent API 没有设置工作区（新会话会在临时目录里运行），当前 Antumi 的工作目录是 ${cwd}。请到该 Agent 的「API」标签页把 Workspace 设为这个目录后再试`)
   }
-  if (!sameDir(status.api.workspace, cwd)) {
+  if (!sameFolder(status.api.workspace, cwd)) {
     throw new Error(`该 Agent 的 Agent API 工作区是 ${status.api.workspace}，当前 Antumi 的工作目录是 ${cwd}，两者不一致：Agent 会在别的目录里工作。请到该 Agent 的「API」标签页把 Workspace 设为当前目录后再试`)
   }
   const apiKey = process.env.PENGUIN_AGENT_KEY?.trim() || null

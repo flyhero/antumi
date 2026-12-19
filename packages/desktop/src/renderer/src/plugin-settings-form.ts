@@ -1,4 +1,4 @@
-import { acceptsValue, translatedText, type PluginInfo, type PluginPage, type PluginSettingField, type PluginSettingsChange, type PluginSettingsState, type UiLocale } from '@antumi/protocol'
+import { acceptsValue, translatedText, type PluginInfo, type PluginPage, type PluginSettingField, type PluginSettingsChange, type PluginSettingsState } from '@antumi/protocol'
 import { t } from './i18n'
 import { pluginSettingsPage } from './plugin-pages'
 
@@ -16,9 +16,9 @@ export const hasPluginSettings = (parts: PluginSettingsParts): boolean => parts.
 export type SecretDraft = { edit: 'keep' | 'replace' | 'clear'; value: string }
 export type SettingsForm = { values: Record<string, string | boolean>; secrets: Record<string, SecretDraft> }
 
-export function localizedField(field: PluginSettingField, locale: UiLocale): PluginSettingField {
-  const own = translatedText(field, locale)
-  return { ...own, options: own.options?.map((option) => translatedText(option, locale)) }
+export function localizedField(field: PluginSettingField, language: string): PluginSettingField {
+  const own = translatedText(field, language)
+  return { ...own, options: own.options?.map((option) => translatedText(option, language)) }
 }
 
 export function initialForm(state: PluginSettingsState): SettingsForm {

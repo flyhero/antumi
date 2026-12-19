@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject, type TextareaHTMLAttributes } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { isolateHistory } from '@codemirror/commands'
@@ -78,7 +78,7 @@ export function useChatCommandMenu({ text, caret = text.length, mentions = [], e
     const matches = range === null ? [] : matchCommands(offeredCommands(entries, range), range.query)
     const agent = matches.flatMap((entry) => entry.source === 'agent' ? [entry] : [])
     return [...matches.filter((entry) => entry.source === 'antumi'), ...agent.filter((entry) => entry.kind !== 'skill'), ...agent.filter((entry) => entry.kind === 'skill')]
-  }, [entries, range?.leadingSlash, query, getLocale()])
+  }, [entries, range?.leadingSlash, query, getLanguage()])
   // Mid-text, a list still loading would take the Enter meant to send the message.
   const open = !suppressed && query !== null && text !== closedAt && (shown.length > 0 || (loading && range?.leadingSlash === true))
   const active = Math.min(highlight, shown.length - 1)

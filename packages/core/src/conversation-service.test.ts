@@ -373,6 +373,15 @@ describe('ConversationService', () => {
     expect(daemon.written(chat.sessionId!)).toContainEqual({ id: 'antumi-skill-roots', method: 'skills/extraRoots/set', params: { extraRoots: [path.join(bundle, '.agents', 'skills')] } })
   })
 
+  it('tells the chat which skills were left out of its start, and still gives the rest', async () => {
+    const bundle = path.join(root, 'bundle')
+    service.setSkillsProvider(async () => ({ dir: bundle, skipped: [{ repo: 'r', skill: 'huge', reason: 'skills-too-large' }] }))
+    const chat = await codexOpens(service.create('codex', []))
+    expect(daemon.written(chat.sessionId!)).toContainEqual(expect.objectContaining({ method: 'skills/extraRoots/set' }))
+    const notices = service.chatPage(chat.id).items.flatMap((item) => (item.kind === 'notice' ? [item.text] : []))
+    expect(notices).toContainEqual(expect.stringContaining('技能 huge 超过 32 MiB'))
+  })
+
   it('reads an environment’s commands once for a while, and none from an agent that would open a session to list them', async () => {
     const commands = [{ name: 'review', description: '', argumentHint: null, kind: 'skill' as const }]
     const probe = vi.spyOn(chatCatalog, 'probeChatCommands').mockResolvedValue(commands)

@@ -33,7 +33,7 @@ export type PluginPalette = {
   path: string
   id: string
   name: string
-  nameEn: string | null
+  translations: PluginPaletteFile['translations'] | null
   light: Readonly<Record<string, string>>
   dark: Readonly<Record<string, string>>
 }
@@ -55,7 +55,7 @@ export function readPluginPalette(raw: unknown, plugin: { id: string; name: stri
   if (unknown.length > 0) return { problem: 'unknown tokens', unknown }
   const missing = PALETTE_TOKENS.filter((token) => !(token in file.light) || !(token in file.dark))
   if (missing.length > 0) return { problem: 'missing tokens', missing }
-  return { palette: { selection: pluginPaletteSelection(plugin.id, file.id), plugin: plugin.id, pluginName: plugin.name, path, id: file.id, name: file.name, nameEn: file.translations?.en.name ?? null, light: file.light, dark: file.dark } }
+  return { palette: { selection: pluginPaletteSelection(plugin.id, file.id), plugin: plugin.id, pluginName: plugin.name, path, id: file.id, name: file.name, translations: file.translations ?? null, light: file.light, dark: file.dark } }
 }
 
 // The custom properties a palette sets, each as the pair light-dark() takes: set one by one on an

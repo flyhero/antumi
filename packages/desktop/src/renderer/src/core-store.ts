@@ -1,7 +1,7 @@
 import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
-import { getLocale, t } from './i18n'
+import { getLanguage, t } from './i18n'
 import { accountsSupported, activeAccount, agentDescriptor, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
@@ -1014,7 +1014,7 @@ export function useSplitPanes(): SplitPanes | null {
   const saved = usePreferences((p) => p.splitPanes)
   const current = useCore((s) => (s.section === 'conversations' ? s.selectedConversationId : null))
   const exists = useCore((s) => saved.every((id) => s.conversations[id]))
-  const panes = useMemo(() => splitPanesOf(saved), [saved, getLocale()])
+  const panes = useMemo(() => splitPanesOf(saved), [saved, getLanguage()])
   return exists ? shownPanes(panes, current) : null
 }
 
@@ -1529,7 +1529,7 @@ export function useActionableItems(): ActionableItem[] {
   const mode = useCore((s) => s.attentionSummaryMode)
   const schedules = useCore((s) => s.schedules)
   const squadRuns = useCore((state) => state.squadRuns)
-  return useMemo(() => actionableItems({ tasks, conversations, schedules, squadRuns }, mode === 'complete'), [tasks, conversations, schedules, squadRuns, mode, getLocale()])
+  return useMemo(() => actionableItems({ tasks, conversations, schedules, squadRuns }, mode === 'complete'), [tasks, conversations, schedules, squadRuns, mode, getLanguage()])
 }
 
 export function setOverviewView(view: OverviewPane): void {
@@ -1558,7 +1558,7 @@ export function useOverview(): Overview {
     return () => clearInterval(timer)
   }, [])
   return useMemo(() => overview({ tasks, conversations, unseen, routines, schedules, squadRuns, now,
-    includeTaskSummaries: mode === 'complete' }), [tasks, conversations, unseen, routines, schedules, squadRuns, now, mode, getLocale()])
+    includeTaskSummaries: mode === 'complete' }), [tasks, conversations, unseen, routines, schedules, squadRuns, now, mode, getLanguage()])
 }
 
 // Open a team member in its task, a group member in the group, and a delegated agent in its caller.

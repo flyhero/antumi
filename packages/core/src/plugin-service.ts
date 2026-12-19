@@ -1,5 +1,5 @@
 import { rcompare } from 'semver'
-import { type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type RecommendedPlugin } from '@antumi/protocol'
+import { type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type RecommendedPlugin } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { PluginCalls, type PluginPromptContextTarget } from './plugin-calls'
 import type { PluginContributor } from './plugin-contributor'
@@ -266,7 +266,7 @@ export class PluginService {
     return this.calls.pageFiles(id, page)
   }
 
-  pageCall(id: string, page: string, method: string, params: unknown, showTab?: (tabId: string) => void, locale?: UiLocale): Promise<{ result: unknown }> {
+  pageCall(id: string, page: string, method: string, params: unknown, showTab?: (tabId: string) => void, locale?: InterfaceLanguage): Promise<{ result: unknown }> {
     return this.calls.pageCall(id, page, method, params, showTab, locale)
   }
 
@@ -286,7 +286,7 @@ export class PluginService {
     return this.calls.askPromptContext(id, conversationId, text, signal)
   }
 
-  mention(id: string, request: PluginMentionRequest, locale?: UiLocale): Promise<PluginMentionAnswer> {
+  mention(id: string, request: PluginMentionRequest, locale?: InterfaceLanguage): Promise<PluginMentionAnswer> {
     return this.calls.mention(id, request, locale)
   }
 
@@ -298,11 +298,11 @@ export class PluginService {
     return this.calls.deliverSchedule(id, schedule)
   }
 
-  command(id: string, command: string, args: PluginCommandArgs | undefined, locale?: UiLocale): Promise<PluginCommandResult> {
+  command(id: string, command: string, args: PluginCommandArgs | undefined, locale?: InterfaceLanguage): Promise<PluginCommandResult> {
     return this.calls.command(id, command, args, locale)
   }
 
-  view(id: string, viewId: string, target: PluginViewTarget | undefined, locale?: UiLocale): Promise<{ view: PluginView }> {
+  view(id: string, viewId: string, target: PluginViewTarget | undefined, locale?: InterfaceLanguage): Promise<{ view: PluginView }> {
     return this.calls.view(id, viewId, target, locale)
   }
 

@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, getLocale, t, tr } from '../i18n'
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useOccludesBrowser } from '../browser-occlusion'
@@ -64,7 +64,7 @@ function expiryText(expiresAt: number | null, now: number): string {
     return t('UsageBar.expired')
   }
   const date = new Date(expiresAt)
-  const time = date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  const time = date.toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit', hour12: false })
   return t('UsageBar.expiresLeft', { value1: date.getMonth() + 1, value2: date.getDate(), time: time, value4: formatDuration(expiresAt - now) })
 }
 
@@ -168,7 +168,7 @@ export function ResetCreditList({ usage, credits, now, spending, onSpend, onChan
   )
 }
 
-const fullDate = (at: number) => new Date(at).toLocaleString(getLocale(), { hour12: false })
+const fullDate = (at: number) => new Date(at).toLocaleString(getLanguage(), { hour12: false })
 
 // What the service announced for everyone, from a community tracker: a word that it is not official,
 // and the credit the tracker asks for.
@@ -727,7 +727,7 @@ export function UsageBar() {
     <div className="statusbar-group" aria-label={t('UsageBar.agentUsageQuota')}>
       {loading && <span className="statusbar-hint">{t('UsageBar.loadingUsageQuota')}</span>}
       {signInHint && (
-        <span className="statusbar-hint">{tr('UsageBar.noSignInDetectedForUsageQuotaAppears', { value1: new Intl.ListFormat(getLocale(), { type: 'disjunction' }).format(signedOut.map((entry) => agentLabel(entry.agent))) })}</span>
+        <span className="statusbar-hint">{tr('UsageBar.noSignInDetectedForUsageQuotaAppears', { value1: new Intl.ListFormat(getLanguage(), { type: 'disjunction' }).format(signedOut.map((entry) => agentLabel(entry.agent))) })}</span>
       )}
       {shown.map((entry) => (
         <UsageSegment key={entry.agent} usage={entry} now={now} />

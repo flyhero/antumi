@@ -54,6 +54,7 @@ import { AttachmentStore } from './attachment-store'
 import { AttachmentUploads } from './attachment-uploads'
 import { watchBrowserHostFile } from './browser-host-file'
 import { BrowserService, WATCH_ALL } from './browser-service'
+import { WebhookNotices } from './webhook-notices'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
 import { startPlugins, type PluginSystem } from './plugin-system'
@@ -283,6 +284,7 @@ const conversations = new ConversationService(
         if (readsAgent(connection, conversation.agent)) connection.notify('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
       }
       mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
+      webhooks.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)
@@ -298,6 +300,7 @@ const conversations = new ConversationService(
       sourceInvestigations?.deleted(event.id)
       server?.broadcast('conversations.deleted', { id: event.id })
       mobile.conversationDeleted(event.id)
+      webhooks.conversationDeleted(event.id)
       smallModels.interruptConversation(event.id)
       pluginOrigins.forgetConversation(event.id)
       pluginSystem?.conversationDeleted(event.id)
@@ -463,6 +466,12 @@ const sourceConfig = new SourceConfigStore(paths.sourcesConfig)
 const credentials = new CredentialStore(paths.credentials)
 await sourceConfig.load()
 await credentials.load()
+const webhooks = new WebhookNotices(path.join(paths.home, 'webhooks.json'), credentials, {
+  changed: (list) => server?.broadcast('webhooks.changed', { webhooks: list }),
+  conversations: () => conversations.list(true, true, true),
+  turnReply: (conversationId, turn) => conversations.turnReply(conversationId, turn)
+})
+await webhooks.load().catch(() => console.warn('[antumi-core] cannot read webhook settings'))
 await migrateLegacyJira(paths.legacyJiraConfig, sourceConfig, credentials).catch((error: unknown) =>
   console.error('[antumi-core] migrating jira.json failed; it stays in place:', error)
 )
@@ -812,6 +821,7 @@ const discussionPresets = new DiscussionPresetService(
 function notifyWorkFailure(notice: WorkFailureNotice): void {
   server?.broadcast('conversations.workFailed', notice)
   mobile.pushWorkFailure(notice)
+  webhooks.workFailed(notice)
 }
 
 const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
@@ -1172,7 +1182,7 @@ conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(
 conversations.setSkillsProvider(async (agent, selected) => {
   if (!agentDescriptor(agent).capabilities.skills) return null
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
-  return bundle ? { dir: bundle.dir } : null
+  return bundle ? { dir: bundle.dir, skipped: bundle.skipped } : null
 })
 conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
@@ -1606,7 +1616,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc, webhooks)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1614,7 +1624,11 @@ void accounts.startInitialCheck().then(() => {
   accounts.observeUsage(usage.list(), Date.now())
   void automation.tick()
 }).catch((error: unknown) => console.error('[antumi-core] initial account verification failed', error))
-mobile.seed(conversations.list(true, true, true))
+{
+  const initial = conversations.list(true, true, true)
+  mobile.seed(initial)
+  webhooks.seed(initial)
+}
 await mobile.start(coreUrl({ port: server.port, token }))
 channels.start()
 wechat.start()
@@ -1700,6 +1714,7 @@ async function shutdown(): Promise<void> {
   sessionStream.clear()
   daemon.stop()
   mobile.stop()
+  await webhooks.stop()
   channels?.stop()
   wechat?.stop()
   await server?.close()

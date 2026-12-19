@@ -165,12 +165,12 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         {conversation.autoInvestigationId && conversation.source && !archived && <SourceTaskDraftLink key={id} id={id} source={conversation.source} />}
         {conversation.routineId && (
           <span className="muted conversation-origin">
-            {tr('ConversationView.fromRoutine', { value1: routine ? `「${routine.title}」` : '', value2: <button type="button" className="link-button" onClick={() => setRoutinesOpen(true, 'routines')}>{t('ConversationView.backToRoutine')}</button> })}
+            {tr('ConversationView.fromRoutine', { value1: routine ? t('labels.quoted', { text: routine.title }) : '', value2: <button type="button" className="link-button" onClick={() => setRoutinesOpen(true, 'routines')}>{t('ConversationView.backToRoutine')}</button> })}
             {routine && <> · <button type="button" className="link-button" onClick={() => setHandoffOpen(true)}>{t('ConversationHandoff.handoff')}</button></>}
           </span>
         )}
         {conversation.discussionId && (
-          <span className="muted conversation-origin" title={t('ConversationView.messagesSentHereGoOnlyToThisMember')}>{tr('ConversationView.memberOfGroupChat', { value1: discussion ? `「${discussion.title}」` : '', value2: <button type="button" className="link-button" onClick={() => conversation.discussionId && selectDiscussion(conversation.discussionId)}>{t('ConversationView.backToGroupChat')}</button> })}</span>
+          <span className="muted conversation-origin" title={t('ConversationView.messagesSentHereGoOnlyToThisMember')}>{tr('ConversationView.memberOfGroupChat', { value1: discussion ? t('labels.quoted', { text: discussion.title }) : '', value2: <button type="button" className="link-button" onClick={() => conversation.discussionId && selectDiscussion(conversation.discussionId)}>{t('ConversationView.backToGroupChat')}</button> })}</span>
         )}
       </div>
       <div className="toolbar">

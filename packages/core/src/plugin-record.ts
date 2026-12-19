@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
+import { InterfaceLanguage, PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
 import type { PluginProcess } from './plugin-process'
 import type { SourceProvider } from './source-provider'
 
@@ -14,8 +14,9 @@ export type Installed = z.infer<typeof Installed> & { dev?: true }
 // keeps it as it was and never touches the directory it names.
 export const DevStored = z.object({ dev: z.literal(true), manifest: PluginManifest, enabled: z.boolean(), origin: z.object({ kind: z.literal('local'), path: z.string().min(1).max(4096) }) })
   .transform((record): Installed => ({ ...record, versions: [], update: undefined }))
-// locale: the interface language a client last used (see PluginRegistry.rememberLocale).
-export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), locale: UiLocale.optional() })
+// language: the interface language a client last used (see PluginRegistry.rememberLocale); locale:
+// its Chinese or English, all a core before language reads.
+export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), locale: UiLocale.optional(), language: InterfaceLanguage.optional() })
 export type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
 // icon: the logo the manifest's icon file names, read with it.

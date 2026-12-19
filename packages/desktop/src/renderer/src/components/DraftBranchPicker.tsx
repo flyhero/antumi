@@ -119,6 +119,9 @@ export function switchNote(options: ProjectBranches, picked: string | null): { t
   if (!picked) return null
   const project = projectName(options.path)
   if (options.changes > 0) return { text: t('DraftBranchPicker.hasUncommittedChangesAndCannotSwitchCommitOr', { project: project, value2: options.changes }), blocked: true }
-  const shared = options.sharedWith.length > 0 ? t('DraftBranchPicker.conversationsAlsoUseThisDirectory', { value1: options.sharedWith.map((title) => `「${title}」`).join('、') }) : ''
-  return { text: t('DraftBranchPicker.sendingSwitchesFromTo', { project: project, value2: options.branch ?? t('DraftBranchPicker.currentCommit'), value3: shortRef(picked), shared: shared }), blocked: false }
+  const shared = options.sharedWith.length > 0 ? t('DraftBranchPicker.conversationsAlsoUseThisDirectory', { value1: options.sharedWith.map((title) => t('labels.quoted', { text: title })).join(t('labels.listSeparator')) }) : ''
+  const text = options.branch
+    ? t('DraftBranchPicker.sendingSwitchesFromTo', { project: project, value2: options.branch, value3: shortRef(picked), shared: shared })
+    : t('DraftBranchPicker.sendingSwitchesFromCurrentCommitTo', { project: project, value3: shortRef(picked), shared: shared })
+  return { text, blocked: false }
 }

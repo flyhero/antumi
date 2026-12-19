@@ -146,7 +146,7 @@ export function ChatWorking({ phase, tokens, streamedTokens, background, since, 
   const out = [
     subagents > 0 ? t('ChatWorking.subAgents', { value1: subagents }) : null,
     commands > 0 ? t('ChatWorking.commands', { value1: commands }) : null
-  ].filter((part): part is string => part !== null).join('、')
+  ].filter((part): part is string => part !== null).join(t('labels.listSeparator'))
   const waiting = phase === 'waiting' && out !== ''
   const only = background.length === 1 ? background[0] : undefined
   // The nearest time limit, once it is close enough to warn of.

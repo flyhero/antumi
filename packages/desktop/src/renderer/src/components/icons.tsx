@@ -1501,6 +1501,26 @@ export function ShieldCheckIcon() {
   )
 }
 
+// The permission modes' shields, one outline with a different mark inside: the strictness reads
+// from the mark, not from a colour.
+const SHIELD = "M21 11.9914c0-.568 0-1.0918 0-1.5747 0-3.19763 0-4.79642-.3775-5.33429-.3775-.53787-1.8808-1.05245-4.8874-2.08162l-.5728-.19607C13.595 2.26824 12.8114 2 12 2s-1.595.26824-3.16228.80472l-.57281.19607C5.25832 4.02996 3.75503 4.54454 3.37752 5.08241 3 5.62028 3 7.21907 3 10.4167v1.5747c0 5.638 4.23896 8.3741 6.89856 9.5359C10.62 21.8424 10.9807 22 12 22s1.38-.1576 2.1014-.4727C16.761 20.3655 21 17.6294 21 11.9914Z"
+
+export function ShieldIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /></svg>
+}
+
+export function ShieldPlusIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /><path d="M12 9.2v5.6M9.2 12h5.6" /></svg>
+}
+
+export function ShieldEllipsisIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" strokeWidth="2.2" /></svg>
+}
+
+export function ShieldOffIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /><path d="m5 4.5 14 15" /></svg>
+}
+
 // Solar Linear Bolt: a speed tier.
 export function SpeedIcon() {
   return (

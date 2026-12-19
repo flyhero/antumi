@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useState } from 'react'
 import { quotaVerdict, type AgentKind, type ChatItem, type Conversation } from '@antumi/protocol'
 import { accountName, accountsOf } from '../agent-accounts'
@@ -92,7 +92,9 @@ export function ChatUsageLimitCard({ conversation, item }: { conversation: Conve
     : retrying
     ? t('ChatUsageLimit.retrying')
     : takenOver
-      ? t('ChatUsageLimit.willResumeAsScheduledUnattendedInMode', { value1: takenOver.notBefore !== null ? t('ChatUsageLimit.at', { value1: scheduleTime(takenOver.notBefore, now) }) : t('ChatUsageLimit.whenQuotaResets'), value2: UNATTENDED_LABEL[mode] })
+      ? takenOver.notBefore !== null
+        ? t('ChatUsageLimit.willResumeAtUnattendedInMode', { time: scheduleTime(takenOver.notBefore, now), value2: UNATTENDED_LABEL[mode] })
+        : t('ChatUsageLimit.willResumeWhenQuotaResetsUnattendedInMode', { value2: UNATTENDED_LABEL[mode] })
     : item.autoContinue && item.continueAt !== null
       ? t('ChatUsageLimit.willAutoResumeAt', { value1: formatClock(item.continueAt, now) })
       : item.resetsAt !== null
@@ -129,7 +131,7 @@ export function ChatUsageLimitCard({ conversation, item }: { conversation: Conve
 
 function UsageLimitNotice({ item, squadRunId }: { item: UsageLimitItem; squadRunId?: string | null }) {
   const taskId = useCore((s) => squadRunId ? s.squadRuns[squadRunId]?.taskId : undefined)
-  const resetsAt = item.resetsAt === null ? null : new Date(item.resetsAt).toLocaleString(getLocale(), {
+  const resetsAt = item.resetsAt === null ? null : new Date(item.resetsAt).toLocaleString(getLanguage(), {
     year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short'
   })
   const openTeam = () => {

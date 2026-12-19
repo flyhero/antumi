@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { UiLocale } from './localization'
+import { InterfaceLanguage, UiLocale } from './localization'
 import { PluginId, PluginPageId, PluginPageMethod } from './plugin'
 import { MAX_PLUGIN_EVENT_BATCH, PluginEvent } from './plugin-events'
 
@@ -48,8 +48,9 @@ export const PluginPageFrameMessage = z.intersection(Token, z.discriminatedUnion
 export type PluginPageFrameMessage = z.infer<typeof PluginPageFrameMessage>
 
 export const PluginPageHostMessage = z.intersection(Token, z.discriminatedUnion('kind', [
-  // The answer to ready.
-  z.object({ kind: z.literal('init'), theme: PluginPageTheme, state: z.unknown(), locale: UiLocale }),
+  // The answer to ready. locale and language as in PluginCallContext: an older SDK checks locale
+  // is zh-CN or en and ignores language.
+  z.object({ kind: z.literal('init'), theme: PluginPageTheme, state: z.unknown(), locale: UiLocale, language: InterfaceLanguage.optional() }),
   z.object({ kind: z.literal('theme'), theme: PluginPageTheme }),
   // Whether the page is on screen. A page the user left may stay loaded but hidden for a while;
   // it is told, and the SDK reports it through document.visibilityState.

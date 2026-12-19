@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { comparePetVersions, RpcError, type PetMetadata } from '@antumi/protocol'
 import type { PetMode } from '../../../shared/desktop-pet'
 import { canShowDesktopPet, resetDesktopPetPosition } from '../desktop-bridge'
-import { getLocale, t, useLocale } from '../i18n'
+import { contentText, t, useLocale } from '../i18n'
 import {
   BUILTIN_PET,
   cancelPet,
@@ -34,7 +34,7 @@ type PetCenterTab = 'official' | 'mine' | 'community'
 export function petName(id: string): string {
   const state = usePetLibraryStore.getState().state
   const entry = id === 'clay' ? BUILTIN_PET.manifest : state.catalog.find((p) => p.id === id) ?? state.installed.find((p) => p.id === id)
-  return entry?.name[getLocale() === 'zh-CN' ? 'zh' : 'en'] ?? id
+  return (entry && contentText(entry.name)) ?? id
 }
 
 function builtinEntry(): PetMetadata {
@@ -54,7 +54,8 @@ export function nextPreviewAfterRemove(preview: PetPreviewTarget | null, removed
 }
 
 export function PetStylePicker({ labelId }: { labelId: string }) {
-  const selected = usePreferences((s) => s.petStyle), locale = useLocale((s) => s.locale)
+  const selected = usePreferences((s) => s.petStyle)
+  useLocale((s) => s.language)
   const { state, ready, supported, ecosystemSupported } = usePetLibrary()
   const plugins = useCore((s) => s.plugins)
   const [tab, setTab] = useState<PetCenterTab>('official')
@@ -159,7 +160,7 @@ export function PetStylePicker({ labelId }: { labelId: string }) {
         >
           <InstalledPetThumb entry={installedRecord ?? entry} catalog={catalog} size={88} />
           <span className="pet-style-name">
-            <span className="pet-card-title-text">{entry.name[locale === 'zh-CN' ? 'zh' : 'en']}</span>
+            <span className="pet-card-title-text">{contentText(entry.name)}</span>
             <span className="pet-style-check" aria-hidden="true">{active ? '✓' : ''}</span>
           </span>
           <div className="pet-badge-row">
@@ -168,7 +169,7 @@ export function PetStylePicker({ labelId }: { labelId: string }) {
             {active && <span className="pet-badge pet-badge-active">{t('Pet.inUse')}</span>}
             {update && <span className="pet-badge pet-badge-update">{t('Pet.updateAvailable')}</span>}
           </div>
-          <span className="pet-style-description pet-card-clamp">{entry.description[locale === 'zh-CN' ? 'zh' : 'en']}</span>
+          <span className="pet-style-description pet-card-clamp">{contentText(entry.description)}</span>
           <span className="pet-style-status">
             {isBuiltin
               ? t('Pet.builtin')
@@ -330,7 +331,7 @@ export function PetStylePicker({ labelId }: { labelId: string }) {
 }
 
 export function PetSettings() {
-  useLocale((s) => s.locale)
+  useLocale((s) => s.language)
   const mode = usePreferences((s) => s.petMode)
   const size = usePreferences((s) => s.petSize)
   const opacity = usePreferences((s) => s.petOpacity)

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { PluginInfo, RecommendedPlugin } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
-import { getLocale, t } from '../i18n'
+import { contentText, t } from '../i18n'
 import { CloseIcon } from './icons'
 import { PluginRepositoryLink } from './PluginRepositoryLink'
 
@@ -38,7 +38,7 @@ export function PluginRecommendedDialog({ entries, plugins, busy, onInstall, onC
         return <div className="settings-row" key={entry.id}>
           <div className="settings-row-text">
             <span className="settings-row-label">{entry.name}</span>
-            <p className="settings-row-description">{getLocale() === 'en' ? entry.descriptionEn : entry.description}</p>
+            <p className="settings-row-description">{contentText({ zh: entry.description, en: entry.descriptionEn })}</p>
             <p className="settings-row-description">GitHub · <PluginRepositoryLink repository={entry.repository} /></p>
           </div>
           <div className="settings-row-control"><button className="button" aria-label={installed ? `${entry.name} · ${t('PluginSettings.installed')}` : t('PluginSettings.installNamedPlugin', { name: entry.name })} disabled={busy || plugins === null || Boolean(installed)} onClick={() => onInstall(entry)}>{installed ? t('PluginSettings.installed') : t('PluginSettings.installPlugin')}</button></div>

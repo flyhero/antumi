@@ -1485,7 +1485,7 @@ button.task-tag:hover {
 .routines-page > * { width: 100%; max-width: var(--page-wide); margin-inline: auto; }
 /* Something about when routines can run that wants acting on, apart from what the page is for. */
 .routines-notice { margin-block: 0 16px; padding: 8px 12px; border-left: 3px solid var(--warning); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warning) 8%, transparent); font-size: 12px; line-height: 1.6; }
-.inbox-page > .restore-bar { margin-bottom: 12px; }
+.inbox-page > .restore-bar { margin: 0 auto 12px; }
 
 .detail {
   flex: 1;
@@ -5897,7 +5897,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .provider-model-listed { max-height: 260px; margin: 0; padding: 0; overflow-y: auto; list-style: none; font-size: 12px; line-height: 1.8; }
 .provider-model-listed label { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
 .provider-link { color: var(--accent); text-decoration: none; }
-.chat-draft-agent-provider { color: var(--text-muted); font-size: 12px; }
 .provider-link:hover { text-decoration: underline; }
 .provider-check[data-ok='true'] > span:first-child { color: var(--status-done); }
 .provider-check[data-ok='false'] > span:first-child { color: var(--danger); }
@@ -6457,6 +6456,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* Automatic runs by where they stand: one list a group, the page scrolling as a whole. What waits
    on the user leads and carries its count as a badge; the rest count quietly. */
 .inbox-view-switch { flex-shrink: 0; align-self: flex-start; margin-bottom: 12px; }
+/* Many types (a tracker's bugs, tasks, stories…) wrap rather than widen the list. */
+.inbox-type-filter { align-self: flex-start; flex-wrap: wrap; max-width: 100%; }
+.inbox-type-filter button { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; font-size: 12px; }
+.inbox-type-filter .count { font-variant-numeric: tabular-nums; }
 .inbox-automation { flex: 1; min-height: 0; overflow-y: auto; gap: 24px; padding-bottom: 12px; }
 .inbox-automation-group { display: flex; flex-direction: column; gap: 8px; }
 .inbox-automation-group .count { color: var(--text-3); font-size: 12px; }
@@ -9492,6 +9495,40 @@ div.inspector-empty > p { margin: 0 0 8px; }
   .agent-model-picker-row > .tool-button[aria-busy='true'] svg { animation: none; color: var(--status-running); }
 }
 .chat-picker[data-tone='plan'] { color: var(--status-running); }
+/* Where the agent runs, at the composer's start: names several things, so it may take more room. */
+.chat-picker[data-kind='route']:not([data-size]) { max-width: min(360px, 60cqi); }
+.chat-picker[data-kind='route'] .chat-picker-lead-icon svg { opacity: 1; }
+/* The agent's name follows its icon while the chat is wide enough; a narrow one keeps the icon. */
+@container chat-view (max-width: 640px) {
+  .chat-picker-agent-name { display: none; }
+}
+.tool-button[data-kind='route'] .agent-mark { width: 15px; height: 15px; }
+/* A faster tier than Standard: a tinted bolt after the model, nothing while it is off. Switching it
+   on lets a light run across the model's name and the bolt jump, once. */
+.chat-picker-quota-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--level-color); }
+.model-route-agent-dot { position: absolute; top: 3px; right: 3px; }
+.chat-picker-trail { display: inline-flex; flex-shrink: 0; align-items: center; margin-left: 2px; color: var(--warning); }
+.chat-picker .chat-picker-trail svg { width: 13px; height: 13px; opacity: 1; }
+.chat-picker[data-flash] .chat-picker-trail svg { animation: chat-picker-fast-bolt 0.7s ease-out 1; }
+/* The speed with one faster tier: a bolt, lit while it is on; switching it on makes it jump once. */
+.chat-speed-toggle { width: 24px; height: 24px; color: var(--text-3); }
+.chat-speed-toggle svg { width: 14px; height: 14px; }
+.chat-speed-toggle[aria-pressed='true'] { color: var(--warning); }
+.chat-speed-toggle[data-flash] svg { animation: chat-picker-fast-bolt 0.7s ease-out 1; }
+@media (prefers-reduced-motion: reduce) { .chat-speed-toggle[data-flash] svg { animation: none; } }
+.chat-picker[data-kind='route'][data-flash] .chat-picker-value {
+  background: linear-gradient(90deg, var(--text-muted) 30%, var(--warning) 50%, var(--text-muted) 70%);
+  background-size: 300% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: chat-picker-fast-light 1.2s ease-in-out 1 both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-picker[data-flash] .chat-picker-trail svg { animation: none; }
+  .chat-picker[data-kind='route'][data-flash] .chat-picker-value { animation: none; background: none; color: inherit; }
+}
+/* The model button's own menu: the list and, below it, only the speed. */
+.menu:has(> .model-route-models) { display: flex; padding: 0; overflow: hidden; max-height: 420px; width: 340px; }
 .chat-picker[data-tone='bypass'] { color: var(--danger); }
 .chat-picker[data-tone='warning'] { color: var(--warning); }
 /* A speed tier above the default costs more usage, so the chip stays in --warning while it is on;
@@ -9558,6 +9595,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
   padding: 4px 4px 6px;
   border-bottom: 1px solid var(--border);
 }
+/* The model list's search: a glass and a bare field, no box of its own. */
+.chat-picker-header.model-search { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.model-search > svg { flex-shrink: 0; width: 15px; height: 15px; color: var(--text-muted); }
+.model-search-input { flex: 1; min-width: 0; padding: 2px 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.model-search-input::placeholder { color: var(--text-3); }
 .chat-picker-header .menu-search {
   margin: 4px 0 0;
   padding: 5px 8px;
@@ -9609,14 +9651,14 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .model-route-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
 /* The agents, by their marks, above where they run. */
 .model-route-agents { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-.model-route-agent { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+.model-route-agent { position: relative; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
 .model-route-agent :is(svg, .agent-mark, .agent-avatar) { width: 18px; height: 18px; }
 .model-route-agent:hover:not(:disabled) { background: var(--surface-muted); }
 .model-route-agent[aria-checked='true'] { border-color: var(--border-2); background: var(--surface); box-shadow: var(--shadow); }
 .model-route-agent:disabled { cursor: default; opacity: 0.35; }
 .model-route-agent-name { margin-left: 6px; color: var(--text-muted); font-size: 13px; }
 .model-route-empty { flex: 1; min-height: 240px; padding: 12px; }
-.model-route-providers { display: flex; flex: 0 0 176px; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--surface-muted); }
+.model-route-providers { display: flex; flex: 0 0 176px; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
 .model-route-rail { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px; }
 .model-route-sub { margin-left: 14px; padding-left: 4px; border-left: 1px solid var(--border-2); }
 .model-route-providers > .menu-separator { flex-shrink: 0; margin: 0; }
@@ -9883,13 +9925,23 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-plan-view-status > .chat-translate + .chat-plan-view-actions { margin-left: 0; }
 .chat-plan .chat-request-title > .chat-translate { margin-left: auto; font-weight: 400; }
 
-/* A new conversation before its first message: the agent in the middle, the projects above the
-   input they go with. The single/group switch keeps one place atop both pages, whatever is under
-   it, and a scrollbar on the taller one does not nudge it; the rest centres in what is left, and
-   scrolls from its top when taller (auto margins). */
+/* A new conversation or group chat before its first message. Both pages lay out alike, so switching
+   between them moves nothing: the single/group switch keeps one place on top, and the composer sits
+   a little below the middle, a quarter of the room left under it (the tail), none on a short window.
+   What the page says sits just above the composer and scrolls from its top when taller. */
+.chat-draft-view > .chat-draft { flex: 3 1 0; }
+.chat-draft-tail { flex: 1 1 0; min-height: 0; }
+@media (max-height: 560px) { .chat-draft-tail { display: none; } }
 .chat-draft { justify-content: flex-start; scrollbar-gutter: stable; }
 .chat-draft > .chat-draft-mode { align-self: center; margin: 24px 0; }
-.chat-draft > .chat-draft-start { margin-block: auto; }
+.chat-draft > .chat-draft-start { margin-top: auto; }
+/* Same room for what the page says on both pages, so the composer lands on one line: a single
+   conversation's short welcome centres in it, a group chat's form fills it from the top. The dock and
+   its card get one least height for the same reason. */
+.chat-draft > .chat-draft-start { min-height: min(300px, 36vh); justify-content: center; }
+.chat-draft > .chat-draft-start.discussion-draft-start { justify-content: flex-start; }
+.chat-draft-view .chat-dock { min-height: 168px; }
+.chat-draft-view .chat-input-card { min-height: 88px; }
 
 .chat-draft-start {
   display: flex;
@@ -9916,40 +9968,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft-source-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; margin: 0; color: var(--text); font-size: calc(var(--chat-font-size) * 1.5); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .chat-draft-source-remove { position: absolute; top: 0; right: 0; color: var(--text-3); }
 .chat-draft-start[data-investigation] > .chat-draft-title { margin-bottom: -8px; color: var(--text-muted); font-size: var(--chat-font-size); font-weight: 500; }
-.chat-draft-agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-
-.chat-draft-agent {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  width: 140px;
-  padding: 16px 12px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.chat-draft-agent:hover:not(:disabled) { background: var(--surface-muted); }
-.chat-draft-agent[aria-checked='true'] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-.chat-draft-agent:disabled { cursor: default; opacity: 0.7; }
-/* On the card's top edge, so the recommended card is no taller than the rest. Opaque: it covers the border. */
-.chat-draft-agent .agent-recommended {
-  position: absolute;
-  top: -9px;
-  right: 10px;
-  border: 1px solid color-mix(in srgb, var(--status-done) 45%, transparent);
-  background: color-mix(in srgb, var(--status-done) 12%, var(--surface));
-  line-height: 16px;
-}
-.chat-draft-agent .agent-mark { width: 28px; height: 28px; }
 .chat-draft-hint { margin: 0; max-width: 520px; font-size: 12px; }
 /* One easy-to-miss thing the conversation can do, quieter than the hint above it. */
 .chat-draft-tip { display: inline-flex; align-items: flex-start; gap: 6px; margin: 0; max-width: 520px; padding: 4px 12px; border-radius: var(--radius); background: var(--fill); color: var(--text-muted); font-size: 12px; line-height: 1.5; }
@@ -12100,11 +12118,10 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .discussion-draft-start > .chat-draft-hint { align-self: center; text-align: center; }
 .discussion-draft-start p { margin: 0; }
 .discussion-draft-judging { display: inline-block; margin-left: 6px; color: var(--text-3); white-space: nowrap; }
-.discussion-draft-readonly { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--fill-2); color: var(--text-muted); font-size: 12px; }
+.discussion-draft-readonly { display: inline-flex; margin-right: 6px; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--fill-2); color: var(--text-muted); font-size: 12px; }
 .button.discussion-draft-start { display: inline-flex; align-items: center; gap: 6px; }
 .button.discussion-draft-start svg { width: 14px; height: 14px; }
 .chat-draft-mode { flex-shrink: 0; }
-.chat-draft-invite { font-size: 13px; }
 .discussion-draft-field { display: flex; flex-direction: column; gap: 8px; }
 .discussion-draft-field > span { font-weight: 600; font-size: 12px; color: var(--text-muted); }
 .discussion-draft-topic,

@@ -6,9 +6,10 @@ import { z } from 'zod'
 import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, skillRepositoryUrl, SkillActivation, SkillRepo, SkillRepoId, type AgentKind, type RecommendedSkillRepo, type SkillEntry, type SkillRef, type SkillUpdateCheck } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { writeGit } from './git-repository'
+import { GitBlobReader } from './git-blob-reader'
 import { git, gitBytesOrNull, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
-import { buildBundle, MAX_BUNDLE_BYTES, moveDir, removeBundlesOf, reposDir, safeSkillSegments, type SkillBundle, type SkillMaterializer } from './skill-bundle'
+import { buildBundle, MAX_SKILL_BYTES, moveDir, removeBundlesOf, reposDir, safeSkillSegments, type SkillBundle, type SkillMaterializer } from './skill-bundle'
 import { decodeSkillText, normalizeSkillMarkdown, readPluginManifest, scanSkills, type SkillSource } from './skill-manifest'
 import { RECOMMENDED_SKILL_REPOS } from './skills-recommended'
 import { skillUpdateChanges } from './skill-update'
@@ -20,7 +21,7 @@ const rollbackRef = (commit: string) => `refs/antumi/rollback/${commit}`
 const README_LIMIT = 16 * 1024
 const MAX_METADATA_BYTES = 16 * 1024 * 1024
 // A UTF-16 manifest can use twice the bytes it occupies in the bundle.
-const MAX_SKILL_MARKDOWN_BYTES = MAX_BUNDLE_BYTES + 4
+const MAX_SKILL_MARKDOWN_BYTES = MAX_SKILL_BYTES + 4
 const skillAgents = () => AGENT_KINDS.filter((agent) => agentDescriptor(agent).capabilities.skills)
 
 type CommitBlob = { sha: string; size: number; executable: boolean }
@@ -284,11 +285,12 @@ export class SkillsLibrary {
 
   // Bundles are materialized directly from the pinned commit so host smudge/encryption filters or
   // modified working-tree checkouts cannot diverge from the commit scanSkills verified.
-  private commitMaterializer(): SkillMaterializer {
+  private commitMaterializer(): { materialize: SkillMaterializer; close: () => void } {
     const trees = new Map<string, Promise<CommitTree>>()
-    return async (repo, skill, targets, budget) => {
+    const readers = new Map<string, GitBlobReader>()
+    const materialize: SkillMaterializer = async (repo, skill, target, budget) => {
       if (!safeSkillSegments(skill.dir) || !safeSkillSegments(skill.name)) throw new Rejection('skills-invalid-dir', '技能目录无效')
-      if (repo.pluginId !== undefined) return this.materializeFromDisk(repo, skill, targets, budget)
+      if (repo.pluginId !== undefined) return this.materializeFromDisk(repo, skill, target, budget)
       const dir = this.repoDir(repo.id)
       const key = `${repo.id}@${repo.commit}`
       let pending = trees.get(key)
@@ -306,26 +308,34 @@ export class SkillsLibrary {
         files.push([rel, blob])
       }
       if (!files.some(([rel]) => rel === 'SKILL.md')) throw new Rejection('skills-corrupt', '技能缺少已提交的 SKILL.md')
-      for (const target of targets) await mkdir(target, { recursive: true })
+      // Sized from the tree before a byte is read, so a skill far too large costs nothing.
+      if (files.reduce((sum, [, blob]) => sum + blob.size, 0) > budget.left + MAX_SKILL_MARKDOWN_BYTES) throw new Rejection('skills-too-large', '技能文件过大')
+      await mkdir(target, { recursive: true })
       for (const [rel, blob] of files) {
-        const maxInput = rel === 'SKILL.md' ? MAX_SKILL_MARKDOWN_BYTES : Math.floor(budget.left / targets.length)
+        const maxInput = rel === 'SKILL.md' ? MAX_SKILL_MARKDOWN_BYTES : budget.left
         if (blob.size > maxInput) throw new Rejection('skills-too-large', '技能文件过大')
-        const raw = await readBlob(dir, blob)
+        const reader = readers.get(repo.id) ?? new GitBlobReader(dir)
+        readers.set(repo.id, reader)
+        // A reader that failed stays failed: the next skill of this repository starts another.
+        const raw = await reader.read(blob.sha, blob.size).catch(() => {
+          reader.close()
+          readers.delete(repo.id)
+          throw new Rejection('skills-corrupt', '无法读取技能提交内容')
+        })
         const out = rel === 'SKILL.md' ? Buffer.from(normalizeSkillMarkdown(raw), 'utf8') : raw
-        if (out.byteLength * targets.length > budget.left) throw new Rejection('skills-too-large', '技能文件过大')
-        for (const target of targets) {
-          budget.left -= out.byteLength
-          const dest = path.join(target, ...rel.split('/'))
-          await mkdir(path.dirname(dest), { recursive: true })
-          // On case-insensitive filesystems two Git paths can resolve to the same file.
-          await writeFile(dest, out, { flag: 'wx', mode: blob.executable ? 0o755 : 0o666 })
-        }
+        if (out.byteLength > budget.left) throw new Rejection('skills-too-large', '技能文件过大')
+        budget.left -= out.byteLength
+        const dest = path.join(target, ...rel.split('/'))
+        await mkdir(path.dirname(dest), { recursive: true })
+        // On case-insensitive filesystems two Git paths can resolve to the same file.
+        await writeFile(dest, out, { flag: 'wx', mode: blob.executable ? 0o755 : 0o666 })
       }
     }
+    return { materialize, close: () => { for (const reader of readers.values()) reader.close() } }
   }
 
   // A plugin's skills are plain files the contributor copied into the library, not a commit.
-  private async materializeFromDisk(repo: SkillRepo, skill: SkillEntry, targets: readonly string[], budget: { left: number }): Promise<void> {
+  private async materializeFromDisk(repo: SkillRepo, skill: SkillEntry, target: string, budget: { left: number }): Promise<void> {
     const base = path.join(this.repoDir(repo.id), skill.dir)
     const files: string[] = []
     const walk = async (relative: string): Promise<void> => {
@@ -338,22 +348,20 @@ export class SkillsLibrary {
     }
     await walk('').catch((error: unknown) => { throw error instanceof Rejection ? error : new Rejection('skills-corrupt', '无法读取插件技能') })
     if (!files.includes('SKILL.md')) throw new Rejection('skills-corrupt', '技能缺少 SKILL.md')
-    for (const target of targets) await mkdir(target, { recursive: true })
+    await mkdir(target, { recursive: true })
     for (const rel of files) {
       if (!safeSkillSegments(rel)) throw new Rejection('skills-invalid-dir', `技能文件路径无效：${rel}`)
       const file = path.join(base, ...rel.split('/'))
       const info = await lstat(file)
-      const maxInput = rel === 'SKILL.md' ? MAX_SKILL_MARKDOWN_BYTES : Math.floor(budget.left / targets.length)
+      const maxInput = rel === 'SKILL.md' ? MAX_SKILL_MARKDOWN_BYTES : budget.left
       if (info.size > maxInput) throw new Rejection('skills-too-large', '技能文件过大')
       const raw = await readFile(file)
       const out = rel === 'SKILL.md' ? Buffer.from(normalizeSkillMarkdown(raw), 'utf8') : raw
-      if (out.byteLength * targets.length > budget.left) throw new Rejection('skills-too-large', '技能文件过大')
-      for (const target of targets) {
-        budget.left -= out.byteLength
-        const dest = path.join(target, ...rel.split('/'))
-        await mkdir(path.dirname(dest), { recursive: true })
-        await writeFile(dest, out, { flag: 'wx', mode: info.mode & 0o111 ? 0o755 : 0o666 })
-      }
+      if (out.byteLength > budget.left) throw new Rejection('skills-too-large', '技能文件过大')
+      budget.left -= out.byteLength
+      const dest = path.join(target, ...rel.split('/'))
+      await mkdir(path.dirname(dest), { recursive: true })
+      await writeFile(dest, out, { flag: 'wx', mode: info.mode & 0o111 ? 0o755 : 0o666 })
     }
   }
 
@@ -489,7 +497,12 @@ export class SkillsLibrary {
   bundleFor(refs: readonly SkillRef[]): Promise<SkillBundle | null> {
     return this.serially(async () => {
       await mkdir(path.join(this.root, 'bundles'), { recursive: true, mode: 0o700 })
-      return buildBundle(this.root, this.repos, refs, this.commitMaterializer())
+      const { materialize, close } = this.commitMaterializer()
+      try {
+        return await buildBundle(this.root, this.repos, refs, materialize)
+      } finally {
+        close()
+      }
     })
   }
 
@@ -507,7 +520,12 @@ export class SkillsLibrary {
       const refs = selected.filter((ref) => counts.get(ref.skill) === 1)
       if (refs.length !== selected.length) console.error('[antumi-core] skipped conflicting skill names for', agent)
       await mkdir(path.join(this.root, 'bundles'), { recursive: true, mode: 0o700 })
-      return buildBundle(this.root, this.repos, refs, this.commitMaterializer())
+      const { materialize, close } = this.commitMaterializer()
+      try {
+        return await buildBundle(this.root, this.repos, refs, materialize)
+      } finally {
+        close()
+      }
     })
   }
 }

@@ -243,7 +243,7 @@ const components: Components = {
 }
 
 export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemeChoice[]; reading?: ReadingPreferences }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const surface = useRef<HTMLDivElement>(null)
   const { entries: frontmatter, body } = useMemo(() => extractFrontmatter(text), [text])
   return <>

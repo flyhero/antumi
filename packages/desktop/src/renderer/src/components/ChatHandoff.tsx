@@ -151,6 +151,7 @@ export function HandoffModePicker({ conversationId, handoff }: { conversationId:
       placeholder={t('ChatHandoff.permissionMode')}
       options={modeOptions(target.agent, target.modes)}
       tone={modeTone(target.mode)}
+      align="end"
       onChange={(value) => {
         const picked = ChatPermissionMode.safeParse(value)
         if (picked.success) chooseHandoffMode(conversationId, picked.data)
@@ -189,6 +190,7 @@ export function HandoffModelPicker({ conversationId, agent }: { conversationId: 
       models={unlisted ? [{ value: unlisted, label: unlisted, description: t('AgentModelPicker.unlisted'), efforts: effort ? [{ value: effort, label: effortLabel(effort) }] : [] }, ...listed] : listed}
       model={shown}
       effort={effort ?? null}
+      align="start"
       onModel={(model) => {
         const efforts = catalog?.models.find((each) => each.id === model)?.efforts ?? []
         chooseHandoffModel(conversationId, { model, ...(pending?.effort && efforts.includes(pending.effort) ? { effort: pending.effort } : {}) })

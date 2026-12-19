@@ -1,7 +1,7 @@
 import { SourceUpdatesPanel, SourceCommentBadge } from './SourceUpdatesPanel'
 import { PullRequestChip } from './PullRequestChip'
 import { livePullRequests, usePullRequests } from '../pull-requests'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { checkMoveConversationProject, conversationProject, ConversationSort, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
 import { openBeside, perform, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
@@ -99,7 +99,7 @@ function FamilyFold({ place }: { place: RowPlace }) {
 
 // The list's age, short, with the moment itself on hover.
 function Age({ at, now }: { at: number; now: number }) {
-  return <span className="conversation-age" title={new Date(at).toLocaleString(getLocale())}>{shortTimeAgo(at, now)}</span>
+  return <span className="conversation-age" title={new Date(at).toLocaleString(getLanguage())}>{shortTimeAgo(at, now)}</span>
 }
 
 const SEARCH_DELAY_MS = 200
@@ -145,7 +145,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 export function metaProjects(paths: readonly string[], underProject: boolean): string | null {
   if (!underProject) return projectNames(paths)
   const others = paths.slice(1)
-  return others.length > 0 ? `+${others.map(projectName).join('、')}` : null
+  return others.length > 0 ? `+${others.map(projectName).join(t('labels.listSeparator'))}` : null
 }
 
 // A saved agent's name stays beside the topic, including when a source mark leads the row.
@@ -283,7 +283,7 @@ export function ProjectContextMenu({ path, at, conversations, onRename, onClose 
       <MenuSubmenu
         label={t('ProjectColor.label')}
         icon={swatch(activeColor)}
-        value={chosen ? t(`ProjectColor.${chosen}`) : t('ProjectColor.default')}
+        value={chosen ? t(`ProjectColor.color.${chosen}`) : t('ProjectColor.default')}
         open={colorOpen}
         onOpen={() => setColorOpen(true)}
         onClose={() => setColorOpen(false)}
@@ -300,7 +300,7 @@ export function ProjectContextMenu({ path, at, conversations, onRename, onClose 
         {PROJECT_COLORS.map((color) => (
           <MenuRadioItem
             key={color}
-            label={t(`ProjectColor.${color}`)}
+            label={t(`ProjectColor.color.${color}`)}
             icon={swatch(color)}
             checked={chosen === color}
             onSelect={() => {

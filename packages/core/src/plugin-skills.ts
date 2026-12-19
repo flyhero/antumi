@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { PluginSkipped, SkillEntry } from '@antumi/protocol'
 import type { ActivePlugin, PluginContributor } from './plugin-contributor'
 import { packageFolder } from './plugin-folder'
-import { MAX_BUNDLE_BYTES, safeSkillSegments } from './skill-bundle'
+import { MAX_SKILL_BYTES, safeSkillSegments } from './skill-bundle'
 import { decodeSkillText, skillEntry } from './skill-manifest'
 import type { SkillsLibrary } from './skills-library'
 
@@ -19,7 +19,7 @@ async function copyTree(from: string, to: string, budget: { files: number; bytes
     if (!entry.isFile()) throw new Error(`技能里有不支持的文件：${next}`)
     const source = path.join(from, ...next.split('/'))
     budget.bytes += (await lstat(source)).size
-    if (++budget.files > MAX_FILES || budget.bytes > MAX_BUNDLE_BYTES) throw new Error('技能文件过大')
+    if (++budget.files > MAX_FILES || budget.bytes > MAX_SKILL_BYTES) throw new Error('技能文件过大')
     await copyFile(source, path.join(to, ...next.split('/')))
   }
 }

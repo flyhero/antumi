@@ -7,6 +7,7 @@ import { reasonText } from '../labels'
 import { projectName } from '../project-names'
 import { ClockIcon } from './icons'
 import './chat-delegation.css'
+import { joinSemicolons } from '../text-punctuation'
 
 function formatWaitingDir(dir: string, projects: readonly string[]): string {
   for (const project of projects) {
@@ -21,14 +22,14 @@ function formatWaitingDir(dir: string, projects: readonly string[]): string {
 
 export function waitingWritersText(writers: readonly DelegationWriter[], projects: readonly string[]): { short: string; full: string } {
   if (!writers.length) return { short: '', full: '' }
-  const short = writers.map((writer) => t('DelegationDelivery.writerEditing', {
+  const short = joinSemicolons(writers.map((writer) => t('DelegationDelivery.writerEditing', {
     name: writer.name,
     dirs: writer.roots.map((dir) => formatWaitingDir(dir, projects)).join(' · ')
-  })).join('；')
-  const full = writers.map((writer) => t('DelegationDelivery.writerEditing', {
+  })))
+  const full = joinSemicolons(writers.map((writer) => t('DelegationDelivery.writerEditing', {
     name: writer.name,
     dirs: writer.roots.join(' · ')
-  })).join('；')
+  })))
   return { short, full }
 }
 

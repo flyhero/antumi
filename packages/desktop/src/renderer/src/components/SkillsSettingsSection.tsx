@@ -1,4 +1,4 @@
-import { t, tr } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, agentDescriptor, knowledgeBaseSkillRefs, skillRepositoryUrl, type RecommendedSkillRepo, type SkillRepo, type SkillSearchResult } from '@antumi/protocol'
 import { useEffect } from 'react'
@@ -11,8 +11,7 @@ import { SkillRepoSettings } from './SkillRepoSettings'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { LocalSkillsList } from './LocalSkillsList'
 import { BoltIcon } from './icons'
-import { CopyButton } from './CopyButton'
-import { GIT_INSTALL_HINT } from '../environment-text'
+import { GitInstallHint } from './GitInstallHint'
 import { useGitMissing } from '../git-requirement'
 
 // Available installation routes, after the installed library.
@@ -67,7 +66,7 @@ function SearchRow({ result, installed, canManage, blocked, onManage }: { result
       <div className="settings-project">
         <span className="settings-project-name">{result.source}</span>
         <span className="settings-project-path mono" title={result.url}>{result.url}</span>
-        {result.installs > 0 && <span className="muted">{t('SkillsSettingsSection.installsCount', { value1: result.installs.toLocaleString() })}</span>}
+        {result.installs > 0 && <span className="muted">{t('SkillsSettingsSection.installsCount', { value1: result.installs.toLocaleString(getLanguage()) })}</span>}
         {installed
           ? <><span className="muted">{t('InstalledAgentsSettings.installed')}</span>{canManage && <button type="button" className="button" onClick={() => onManage(installed.id)}>{t('SkillsSettingsSection.configure')}</button>}</>
           : <button type="button" className="button" disabled={busy || blocked} onClick={() => void install()}>{busy ? t('SkillsSettingsSection.installing') : t('SettingsPage.install')}</button>}
@@ -225,8 +224,7 @@ export function SkillsSettingsSection() {
         {gitMissing && (
           <p className="environment-fix">
             <span>{t('SkillsSettingsSection.needsGit')}</span>
-            <code>{GIT_INSTALL_HINT()}</code>
-            <CopyButton text={GIT_INSTALL_HINT()} label={t('InstalledAgentsSettings.copyCommand')} />
+            <GitInstallHint />
           </p>
         )}
         {active === 'recommended' && (
@@ -255,7 +253,11 @@ export function SkillsSettingsSection() {
       </SettingsGroup>
       </div>
       <details className="settings-disclosure"><summary>{t('SkillsSettingsSection.activationHelp')}</summary>
-        <p className="settings-note">{tr('SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore', { value1: [takers.length > 0 && t('SkillsSettingsSection.supported', { value1: takers.join('、') }), others.length > 0 && t('SkillsSettingsSection.notSupportedYet', { value1: others.join('、') })].filter(Boolean).join('；') })}</p>
+        <p className="settings-note">
+          {t('SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore')}
+          {takers.length > 0 && <><br />{t('SkillsSettingsSection.supported', { value1: takers.join(t('labels.listSeparator')) })}</>}
+          {others.length > 0 && <><br />{t('SkillsSettingsSection.notSupportedYet', { value1: others.join(t('labels.listSeparator')) })}</>}
+        </p>
       </details>
       {managed && current && <SkillActivationDialog key={current.id} repo={current} repos={repos} fallback={fallback} onClose={() => setManaging(null)} onManage={setManaging} />}
     </div>

@@ -154,7 +154,7 @@ export function SourceUpdatesPanel({ target, inspector = false }: { target: Sour
         {comment.truncated && <p className="muted">{t('SourceUpdates.truncated')}</p>}
       </article>)}
       {page?.deliveries.map((delivery) => <div className="source-update-delivery" key={delivery.id} role="status">
-        <span>{t('SourceUpdates.batch', { count: delivery.commentIds.length })} · {t(`SourceUpdates.${delivery.state}`)}</span>
+        <span>{t('SourceUpdates.batch', { count: delivery.commentIds.length })} · {t(`SourceUpdates.delivery.${delivery.state}`)}</span>
         {delivery.error && <span className="muted">{delivery.error}</span>}
         {(delivery.state === 'failed' || delivery.state === 'prepared') && <button type="button" className="button ghost" disabled={busy} onClick={() => void send(delivery.requestId)}>{t('SourceUpdates.retry')}</button>}
       </div>)}

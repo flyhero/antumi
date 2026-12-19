@@ -508,7 +508,7 @@ function WorkbuddyPluginsPanel() {
                 <button type="button" className={plugin.installed ? 'button ghost' : 'button'} disabled={busy !== null} onClick={() => plugin.installed ? void change(plugin) : setConfirming(plugin.id)}>{plugin.installed ? t('WorkbuddyPlugins.uninstall') : t('WorkbuddyPlugins.install')}</button>
                 </div>
                 {confirming === plugin.id && !plugin.installed && <div className="account-remove-confirm">
-                  <p>{t('WorkbuddyPlugins.confirm', { value1: plugin.name, value2: plugin.author ?? t('WorkbuddyPlugins.unknownAuthor') })}</p>
+                  <p>{plugin.author ? t('WorkbuddyPlugins.confirm', { value1: plugin.name, value2: plugin.author }) : t('WorkbuddyPlugins.confirmUnknownAuthor', { value1: plugin.name })}</p>
                   <button type="button" className="button" disabled={busy !== null} onClick={() => void change(plugin)}>{t('WorkbuddyPlugins.install')}</button>
                   <button type="button" className="button ghost" disabled={busy !== null} onClick={() => setConfirming(null)}>{t('ChatCommandSettings.cancel')}</button>
                 </div>}

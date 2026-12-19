@@ -72,7 +72,7 @@ Jira 的站点、JQL、凭据及已导入任务继续保留。升级不会自动
 
 manifest 的可选字段 `access` 写明插件会碰什么。没有它的带代码插件在界面上显示「未提供访问清单」，只带数据的包没有什么可写，显示「不含代码」。它分两部分，区别在 Antumi 管不管得住：
 
-- **Antumi 里的数据（`antumi`）**：插件向 Antumi 要的数据范围，每项可带一句理由 `why`（最多 200 字符）和英文翻译。这一部分由 Antumi 逐次强制执行：插件的后台通过[宿主](#调用上下文和宿主)向 Antumi 要数据时，每个方法都对应一个范围，清单里没有它就被拒绝（`access-denied`），没有商量；订阅事件也一样，缺了范围的事件不会发给插件。**没有 `access` 的插件什么都得不到**，连自己的键值存储也不行。
+- **Antumi 里的数据（`antumi`）**：插件向 Antumi 要的数据范围，每项可带一句理由 `why`（最多 200 字符）和它的[翻译](#翻译)。这一部分由 Antumi 逐次强制执行：插件的后台通过[宿主](#调用上下文和宿主)向 Antumi 要数据时，每个方法都对应一个范围，清单里没有它就被拒绝（`access-denied`），没有商量；订阅事件也一样，缺了范围的事件不会发给插件。**没有 `access` 的插件什么都得不到**，连自己的键值存储也不行。
 - **本机和外部（`network`、`files`、`processes`、`networkFromSettings`）**：插件自己的说法。带代码的插件是普通 Node 进程，文件和网络访问拦不住，Antumi 不做限制，扫描只核对代码里的主机、子进程和文件模块有没有写进这里。安装界面里这部分单独成段，标题写明「插件自述，Antumi 不做限制」。
 
 ```json
@@ -389,7 +389,7 @@ const topics = await host.call('list', { channel: 'hot' })
 |---|---|
 | `call(method, params)` | 调用自己插件的后台，60 秒超时，失败时带着后台给的消息 |
 | `theme`、`onTheme` | 应用当前的配色和字体，以 CSS 变量给出（`--bg`、`--surface`、`--text`、`--accent`、`--font`、`--chat-font-size` 等）；SDK 已经把它们设到页面的根元素上，样式里直接用 |
-| `locale` | 界面语言，`zh-CN` 或 `en` |
+| `locale` | 界面语言，BCP 47 标签（`zh-CN`、`en`、`pt-BR`…）；按它挑文字用 `pickText`，见[翻译](#翻译) |
 | `state`、`setState` | 页面想留到下次的少量数据（JSON） |
 | `open(url)` | 在内置浏览器打开 http/https 链接 |
 | `leave()` | 回到会话；设置页里是关闭设置对话框 |
@@ -524,7 +524,7 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 | `default` | 默认值：字符串，`boolean` 用 `true`/`false`。`secret` 不能有默认值，也就是插件包不能自带密钥 |
 | `options` | `select` 必须有、其他类型不能有：`[{ "value", "label" }]`，1 到 100 项 |
 | `placeholder`、`hint`、`mono` | 占位文字（最多 200 字符）、说明（最多 1000 字符）、是否用等宽字体 |
-| `translations` | `{ "en": { "label", "hint", "placeholder" } }`，英文界面用 |
+| `translations` | 按语言给的 `label`、`hint`、`placeholder`，如 `{ "en": { … }, "pt-BR": { … } }`，见[翻译](#翻译) |
 
 一个插件最多 32 个设置项。文本最多 4096 字符，`textarea` 最多 32000 字符。
 
@@ -580,7 +580,7 @@ runPlugin({
 | `signal` | 这次调用的取消信号，网络请求都要传下去。事件、定时、命令的处理函数最多 55 秒（页面方法 30 秒），超时或 Antumi 取消时触发 |
 | `host` | 回头调用 Antumi 的入口，见下 |
 | `settings`、`secrets` | 见上一节 |
-| `locale` | 用户界面语言，`zh-CN` 或 `en` |
+| `locale` | 用户的界面语言，BCP 47 标签（`zh-CN`、`en`、`pt-BR`…）；按它挑文字用 `pickText`，见[翻译](#翻译) |
 | `dataDir` | 插件自己的文件目录，见[插件数据](#插件数据)；在不提供它的旧版 Antumi 上，读这个字段会抛出错误 |
 
 `host.call(方法名, 参数)` 向宿主发一个请求，返回结果；`host.storage` 是插件自己键值存储的简写。方法、参数和结果的类型都由协议里的同一张表给出，SDK 按方法名推断，写错参数 TypeScript 就报错。方法的完整列表见[宿主方法](#宿主方法)。
@@ -771,7 +771,7 @@ runPlugin({
 
 ### 命令和菜单
 
-命令是用户主动叫起的一件事。在 `contributes.commands` 声明（最多 16 个），在 `commands` 里实现；`id` 小写字母开头，可含字母、数字、`.`、`-`，最多 64 字符，`title` 最多 64 字符，可带 `translations.en.title`。
+命令是用户主动叫起的一件事。在 `contributes.commands` 声明（最多 16 个），在 `commands` 里实现；`id` 小写字母开头，可含字母、数字、`.`、`-`，最多 64 字符，`title` 最多 64 字符，可带[翻译](#翻译)。
 
 命令出现在三个地方：
 
@@ -971,7 +971,7 @@ runPlugin({
 
 声明的规则：
 
-- `id` 以小写字母开头，只含小写字母、数字和连字符，最多 32 字符；`title` 最多 64 字符，可带 `translations.en.title`；一个插件最多 8 个视图。
+- `id` 以小写字母开头，只含小写字母、数字和连字符，最多 32 字符；`title` 最多 64 字符，可带[翻译](#翻译)；一个插件最多 8 个视图。
 - 自绘视图必须有 `entry`，声明式视图不能有。有视图的包必须有 `entry`。
 - 后台的 `views` 必须和声明一一对应：声明式视图给函数，自绘视图给方法表，多一个或少一个，插件启动时就报错。
 - 函数收到的参数是调用上下文（见[调用上下文和宿主](#调用上下文和宿主)）加上 `target`：面板是 `{ kind: 'task' | 'conversation', id }`，概览卡片是 `undefined`。面板要读它跟随的对象，所以要有对应的读范围：任务需要 `tasks:read`，会话需要 `conversations:read`；没有时 Antumi 不会叫起后台，面板里显示缺哪个范围。插件看不到的会话（比如聊天平台的会话）同样如此。
@@ -1123,7 +1123,7 @@ runPlugin({
 })
 ```
 
-- 声明：`mentions` 最多 4 个来源，`id` 以小写字母开头、只含小写字母、数字和连字符、最多 32 字符，`label` 最多 64 字符，可带 `translations.en.label`。有 `mentions` 的包必须有 `entry`；`runPlugin` 的 `mentions` 必须和声明一一对应，每个来源都要有 `search` 和 `resolve`。
+- 声明：`mentions` 最多 4 个来源，`id` 以小写字母开头、只含小写字母、数字和连字符、最多 32 字符，`label` 最多 64 字符，可带[翻译](#翻译)。有 `mentions` 的包必须有 `entry`；`runPlugin` 的 `mentions` 必须和声明一一对应，每个来源都要有 `search` 和 `resolve`。
 - `search(query, context)` 返回最多 20 项 `{ id, title, subtitle? }`：`id` 1 到 200 字符，`title` 1 到 120，`subtitle` 最多 240。输入框里每次输入停一下才搜，较新的词会取代较旧的，插件同时最多处理 2 个请求。
 - `resolve(item, context)` 返回 `{ title, text, url? }`：`title` 最多 120 字符，`text` 最多 8000 字符，`url` 必须是 http 或 https 地址。
 - 每次调用最多 5 秒。超时或出错时，菜单里写明原因，不会发出任何东西。
@@ -1306,7 +1306,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 }
 ```
 
-- `id` 以小写字母开头，只含小写字母、数字和连字符，最多 32 字符，在这个插件里不能重复；`name` 最多 64 字符，可带 `translations.en.name`。
+- `id` 以小写字母开头，只含小写字母、数字和连字符，最多 32 字符，在这个插件里不能重复；`name` 最多 64 字符，可带[翻译](#翻译)。
 - 颜色项**只能**是内置配色都有的这些，缺一个、多一个都不接受，这套配色不启用，「设置 → 外观」里写明缺了或多了哪几项（包本身仍可安装）：`--palette-bg`、`--palette-surface`、`--palette-border`、`--palette-border-2`、`--surface-muted`、`--fill`、`--fill-2`、`--text`、`--text-muted`、`--text-3`、`--accent`、`--accent-text`、`--accent-bg`、`--focus`、`--info`、`--danger`、`--warning`、`--mark-mono`、`--status-pending`、`--status-abandoned`、`--status-running`、`--status-done`。圆角、字体、代码颜色、项目颜色等仍由 Antumi 决定。
 - 值必须是纯颜色，最多 80 字符：十六进制（`#rgb`、`#rgba`、`#rrggbb`、`#rrggbbaa`），`rgb()`、`rgba()`、`hsl()`、`hsla()`、`oklch()`、`oklab()`、`lab()`、`lch()`（里面只能是数字，可带 `%`、`deg`、`turn`、`rad`、`grad`，或 `none`），或者由这些组成的 `color-mix(in 颜色空间, 颜色 比例, 颜色 比例)`（比例不超过 100%，混合里最多再嵌套一层）。`url(...)`、`var(...)`、`calc` 之类的函数、`;`、`{`、`}`、引号、反斜杠、注释和任何会加载东西的写法一律拒绝，安装时就拒绝整个包，并说明是哪个值。
 - 配色以一个个自定义属性设在界面根上，不会拼成样式表，所以值里夹不进别的东西。
@@ -1367,7 +1367,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `version` | 是 | 语义化版本，最多 80 字符；与插件项目的 `package.json` 保持一致 |
 | `name` | 否 | 市场和设置里显示的名称，最多 64 字符；没有时显示 ID |
 | `description` | 否 | 说明，最多 500 字符 |
-| `translations` | 否 | `{ "en": { "name", "description" } }`，英文界面用 |
+| `translations` | 否 | 按语言给的 `name`、`description`，如 `{ "en": { … }, "pt-BR": { … } }`，见[翻译](#翻译) |
 | `icon` | 否 | 插件市场、市场详情、「设置 → 插件」里名字前的图标，带任务来源的插件在来源出现的地方（来源设置、收件箱、会话）也用它。三种写法：<br>**线条**，规则和[页面的 `icon`](#插件页面) 相同：一条 SVG 路径，用界面的文字颜色画，最多 2048 字符，只接受路径指令和数字，不接受 SVG 标记或图片地址；在 `0 0 20 20` 坐标中描边，1.6px、圆角端点。<br>**实心**：加 `"fill": true`，在 `0 0 24 24` 坐标中填充，和常见品牌图标库（如 Simple Icons）的画法一致，平台的单色 logo 可以直接放进来。<br>**原版 logo**（SDK 0.14.0 起）：`{ "file": "icon.svg" }`，指向包里的一个 `.svg` 或 `.png`（扩展名小写），路径规则同其他包内文件，最多 16 KiB，只能用在插件顶层的 `icon`，页面不行；`file` 单独写，不能和 `path`、`fill` 同用。它按文件原本的颜色显示、不随界面重新着色，所以请直接用平台官方的原版 logo，不要自己改色。安装、检查和加载时 Antumi 读这个文件：PNG 要以 PNG 签名开头；SVG 要是 UTF-8 文本（可带 BOM，不含 NUL），在可选的 `<?xml …?>` 声明、注释和空白之后第一个元素是 `<svg`，并且整个文件里（包括 `<title>`、`<desc>`，不分大小写）不能有：`<script`（带前缀的如 `<svg:script` 也算）、`foreignObject`、`<image`、任何 `on…=` 事件属性、不是指向文件内 `#id` 的 `href` / `xlink:href` 或 `url(…)`、DOCTYPE 或 `<!ENTITY`、CSS 的 `@import`、反斜杠。不合规则时整个包无效、装不上，错误里写明原因；插件市场的扫描用同一套规则。旧版 Antumi 不认识这种写法，会因此拒绝整个 manifest，所以用它的插件要把 `engines.antumi` 设为支持它的版本。logo 的商标归各自的所有者。<br>不写时显示通用的插件图标；上架后市场索引会抄下它（原版 logo 抄成文件内容的 data URL），旧版 Antumi 在市场里读不懂的图标只是不显示 |
 | `engines.antumi` | 是 | 已验证的 Antumi 版本范围（semver 范围，含预发布）；不满足时拒绝安装 |
 | `contributes` | 是 | 见下表，至少要有一项贡献 |
@@ -1396,6 +1396,36 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 有来源、页面、设置、事件、定时、命令、视图、引用来源或补充上下文的包必须有 `entry`，入口里的代码依赖预先打包；只有 `settings` 和 `menus` 不算贡献，它们要配合来源、页面、事件、定时、命令、视图、引用来源、补充上下文或数据贡献。包的限制：整个包最大 32 MiB，最多 2048 个文件及目录；安装时不执行脚本、不安装依赖；不接受符号链接、原生二进制或越界路径；只接受这些文件类型：`.js .mjs .cjs .json .md .txt .map .html .css .svg .png .jpg .jpeg .webp .gif .py .sh .ts .yaml .yml .toml .csv .xml`，以及名为 `LICENSE` 或 `NOTICE` 的文件。
 
 core 使用 `process.execPath` 和 argv 启动入口，不经过 shell。环境只包含 manifest 白名单、`PATH` 和宿主固定的 `ELECTRON_RUN_AS_NODE=1`；禁止声明 `NODE_*`、`ELECTRON_*`、动态链接器变量及 `ANTUMI_HOME`。环境凭据在启用时读取并缓存；修改运行环境后重启 core 或重新启用插件。
+
+### 翻译
+
+插件声明的文字（名称和说明、页面、设置项、命令、视图、`@` 引用来源、补充上下文、访问清单的理由、配色名，以及来源的设置和登录提示）按惯例用中文写，这是原文。翻译可以不写；写的话放在同一处的 `translations` 里，按语言分开，每种语言都可选，字段和长度上限与原文相同：
+
+```json
+{
+  "name": "评审通知",
+  "description": "任务进入评审后通知。",
+  "translations": {
+    "en": { "name": "Review notify", "description": "Notify when a task enters review." },
+    "pt-BR": { "name": "Aviso de revisão" }
+  }
+}
+```
+
+- 键是规范写法的 BCP 47 标签：`en`、`pt-BR`、`ja`、`zh-TW`，不是 `pt_BR` 或 `pt-br`，写错的整个 manifest 无效。一处最多 16 种语言。
+- 请总是给 `en`：界面是其他语言而插件没有这种语言时，显示的就是英文；更早的 Antumi 在不少地方也要求它，见下。Antumi 提供哪些界面语言见 [docs/I18N.md](I18N.md)。
+- 每个字段单独找：先找界面语言本身（`pt-BR`），再找它的基础语言（`pt`），再找 `en`，都没有就用原文。上例在葡语界面显示「Aviso de revisão」，说明用英文。中文界面只找自己的语言，然后就是原文，不会显示英文。
+- 插件市场的索引只抄 `en` 的说明（`descriptionEn`），市场里的说明因此只有中英两种。
+
+插件自己的代码给出的文字（页面、视图、通知、命令的提示）由插件自己挑。SDK 给处理函数和页面的 `locale` 是界面语言的 BCP 47 标签（`zh-CN`、`en`、`pt-BR`…）；不要写 `locale === 'en' ? 英文 : 中文`，那样葡语用户看到的是中文。用 SDK 的 `pickText`，查找顺序和上面相同，`en` 是最后的回退，所以必须给：
+
+```ts
+import { pickText } from '@antumi/plugin-sdk'        // 页面里从 '@antumi/plugin-sdk/page' 导入
+
+const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincronizado' }, locale)
+```
+
+和旧版本：更早的 Antumi 只认 `en`，而且在命令、视图、`@` 引用来源、补充上下文、访问清单理由、配色和插件名称说明上，写了 `translations` 就必须有 `en`，缺了整个 manifest 无效；省略 `en` 的插件要把 `engines.antumi` 设为支持它的版本。更早的 Antumi 只给插件 `zh-CN` 或 `en`，`locale` 就是这两个之一。用更早的 SDK 打包的插件在任何界面语言下照常工作，只是收到的仍是 `zh-CN` 或 `en`（中文界面是中文，其他都是英文）；用新 SDK 重新打包，插件代码就能显示其他语言。
 
 ## 协议 v1
 

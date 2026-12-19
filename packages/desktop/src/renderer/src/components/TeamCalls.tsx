@@ -10,7 +10,7 @@ import './agent-calls.css'
 import './chat-delegation.css'
 
 const STATE = {
-  completed: 'AgentProfiles.completed', queued: 'TeamCalls.queued', starting: 'TeamCalls.starting', running: 'TeamCalls.running', awaiting: 'TeamCalls.awaiting',
+  completed: 'AgentProfiles.callState.completed', queued: 'TeamCalls.queued', starting: 'TeamCalls.starting', running: 'TeamCalls.running', awaiting: 'TeamCalls.awaiting',
   paused: 'TeamCalls.paused', review: 'TeamCalls.review', failed: 'TeamCalls.failed', cancelled: 'TeamCalls.cancelled'
 } as const
 

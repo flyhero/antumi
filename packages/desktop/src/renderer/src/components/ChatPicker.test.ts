@@ -211,9 +211,11 @@ describe('ChatModelMenu', () => {
       onEffort: () => {}
     }))
 
-    expect(html).toContain('<div class="chat-picker-header">')
+    // A glass and a bare field, the list's heading left out.
+    expect(html).toContain('<div class="chat-picker-header model-search"><svg')
     expect(html).toContain('data-menu-search=""')
-    expect(html).toContain('placeholder="搜索模型"')
+    expect(html).toContain('placeholder="搜索模型…"')
+    expect(html).not.toContain('<div class="chat-picker-heading">模型</div>')
     expect(html).toContain('</div><div class="chat-picker-scroll" data-menu-scroll="">')
     expect(html).toContain('Claude Opus')
     expect(html).toContain('Claude Sonnet')
@@ -254,7 +256,7 @@ describe('ChatModelMenu', () => {
       onEffort: () => {}
     }))
 
-    expect(html).toContain('placeholder="Search models"')
+    expect(html).toContain('placeholder="Search models…"')
     expect(html).toContain('aria-label="Search models"')
   })
 })

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -390,13 +390,27 @@ describe('SkillsLibrary', () => {
     expect(await library.readme(repo.id)).toBeNull()
   })
 
-  it('rejects bundles over the shared size limit without leaving a partial cache', async () => {
+  it('leaves out a skill over the size limit and still gives the rest', async () => {
     const asset = path.join(upstream, 'skills', 'notes', 'asset.bin')
     writeFileSync(asset, '')
-    truncateSync(asset, 16 * 1024 * 1024 + 1)
-    commit('oversized bundle')
+    truncateSync(asset, 32 * 1024 * 1024 + 1)
+    skill('canvas')
+    commit('oversized skill')
     const repo = await library.install(url())
-    await expect(library.bundleFor([{ repo: repo.id, skill: 'notes' }])).rejects.toMatchObject({ reason: 'skills-too-large' })
+    const bundle = await library.bundleFor([{ repo: repo.id, skill: 'notes' }, { repo: repo.id, skill: 'canvas' }])
+    expect(bundle).toMatchObject({ skills: [{ repo: repo.id, skill: 'canvas' }], skipped: [{ repo: repo.id, skill: 'notes', reason: 'skills-too-large' }] })
+    expect(existsSync(path.join(bundle!.dir, 'skills', 'notes'))).toBe(false)
+  })
+
+  it('takes a skill between half and all of the size limit, written once', async () => {
+    const asset = path.join(upstream, 'skills', 'notes', 'asset.bin')
+    writeFileSync(asset, '')
+    truncateSync(asset, 20 * 1024 * 1024)
+    commit('large skill')
+    const repo = await library.install(url())
+    const bundle = await library.bundleFor([{ repo: repo.id, skill: 'notes' }])
+    expect(bundle).toMatchObject({ skills: [{ repo: repo.id, skill: 'notes' }], skipped: [] })
+    expect(statSync(path.join(bundle!.dir, '.agents', 'skills', 'notes', 'asset.bin')).nlink).toBe(2)
   })
 
   it('ignores symlinked SKILL.md blobs in git commits consistently with bundle copying', async () => {

@@ -70,7 +70,7 @@ function leavesTask(event: KeyboardEvent): boolean {
 
 export function App() {
   usePanelShortcuts()
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   // projectName reads them outside React, as t reads the language.
   usePreferences((state) => state.projectNames)
   usePortPolling()

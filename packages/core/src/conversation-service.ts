@@ -18,6 +18,7 @@ import { catalogOf, probeChatCatalog, probeChatCommands } from './chat-catalog'
 import { ChatHost, type ChatStage } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { ChatStartReports, type ChatStartSnapshot } from './chat-start-report'
+import { skippedSkillsNotice, type SkippedSkill } from './skill-bundle'
 import packageJson from '../package.json' with { type: 'json' }
 import { chatDeliveryStatus, chatSendAttempt } from './chat-delivery-status'
 import type { Transcript } from './agent-transcripts'
@@ -69,6 +70,8 @@ export type ConversationEvent =
   | { type: 'planApproved'; taskId: string; plan: { markdown: string; agent: AgentKind; stageId: string; requestId: string } }
   // A running chat agent reported its account's limits.
   | { type: 'usage'; agent: AgentKind; account: string; report: UsageReport }
+
+type GivenSkills = { dir: string; skipped?: readonly SkippedSkill[] }
 
 // waits: nobody watches, yet nothing is answered for the user: its agent is held to a mode that
 // asks, which is as far as they let it go, so what it asks waits for them.
@@ -512,14 +515,15 @@ export class ConversationService {
 
   // The skills bundle an agent's start gets, from the library, or null for none; asked at each
   // start. A bundle that cannot be built keeps no agent from starting: it is noted and left out.
-  private skillsFor: ((agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<{ dir: string } | null>) | null = null
+  // skipped: chosen skills left out of the bundle, which the chat is told of.
+  private skillsFor: ((agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<GivenSkills | null>) | null = null
   // The user's MCP servers an agent's start gets beside Antumi's; asked at each start, like skills.
   // readOnly: for a group chat member, which gets only the servers' read-only tools.
   private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]) | null = null
   setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
     this.userMcpFor = provider
   }
-  setSkillsProvider(provider: (agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<{ dir: string } | null>): void {
+  setSkillsProvider(provider: (agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<GivenSkills | null>): void {
     this.skillsFor = provider
   }
 
@@ -2362,10 +2366,18 @@ export class ConversationService {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'agent-memory-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     })
     const knowledgeBase = locked ? undefined : await this.stageKnowledgeBase(current, stage)
-    const skills = locked ? null : await this.skillsFor?.(agent, current.profile?.skills).catch((error: unknown) => {
-      this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'skills-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
+    let skillsNotice: string | null = null
+    const given = locked ? null : await this.skillsFor?.(agent, current.profile?.skills).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'skills-unavailable', error: message }) }])
+      skillsNotice = `技能库里的技能这次没能交给 ${agentDescriptor(agent).label}：${message}`
       return null
     }) ?? null
+    if (given?.skipped?.length) {
+      this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'skills-skipped', skipped: given.skipped }) }])
+      skillsNotice = skippedSkillsNotice(given.skipped, agentDescriptor(agent).label)
+    }
+    const skills = given ? { dir: given.dir } : null
     let userMcp: AgentMcpServer[] = []
     try {
       userMcp = locked ? [] : this.userMcpFor?.(agent, Boolean(current.discussionId || workspaceReadOnlyFor(current) || stage.planOnly), current.profile?.mcpServers) ?? []
@@ -2537,6 +2549,7 @@ export class ConversationService {
       if (retiredMode) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'warning',
         text: '旧的「自动」权限已停用。当前使用 workspace-write，请在权限菜单确认或重新选择。' })
       if (recoveryFailure && recovery) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', text: recovery.notice })
+      if (skillsNotice) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'warning', id: `skills:${stage.id}`, text: skillsNotice })
       this.store.markLaunchPending(stage.id, null)
       if (handoff && !handoff.deferred) {
         const message = handoffMessage(handoff.path, handoff.note)
@@ -3309,7 +3322,8 @@ export class ConversationService {
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
     const account = provider ? null : await this.accounts?.launch(agent, choice.account)
     const backend = (await adapter.resolveBackend?.()) ?? null
-    const skills = await this.skillsFor?.(agent, choice.profile?.skills).catch(() => null)
+    const given = await this.skillsFor?.(agent, choice.profile?.skills).catch(() => null)
+    const skills = given ? { dir: given.dir } : null
     const userMcp = this.userMcpFor?.(agent, choice.profile?.capability === 'readOnly', choice.profile?.mcpServers) ?? []
     const launch: AgentLaunch = {
       providerSessionId: null, resume: false, handoffPath: null, extraProjects: projects.slice(1),

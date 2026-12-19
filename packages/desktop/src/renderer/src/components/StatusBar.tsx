@@ -28,6 +28,7 @@ import { SponsorDialog } from './SponsorDialog'
 import type { SshStartupProgress } from '../../../shared/backend-location'
 import { watchSshStartup } from '../desktop-bridge'
 import { SshConnectionStatus } from './SshConnectionStatus'
+import { joinClauses } from '../text-punctuation'
 
 type ConnectionIssue = Exclude<ConnectionState, 'connected'>
 
@@ -323,9 +324,9 @@ function PluginPanelButtons({ side }: { side?: TooltipSide }) {
   const supported = useCore((s) => s.rpc?.features.includes(PLUGIN_VIEWS_FEATURE) ?? false)
   const plugins = useCore((s) => s.plugins)
   const order = useCore((s) => s.utilityPanelOrder)
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   if (!supported) return null
-  return <>{pluginViewEntries(plugins, 'panel', locale).map((entry) => {
+  return <>{pluginViewEntries(plugins, 'panel', language).map((entry) => {
     const open = order.includes(pluginPanelKind(entry.plugin, entry.view.id))
     const owner = pluginOwnerName(plugins, entry.plugin)
     return <button
@@ -371,12 +372,13 @@ function AwakeButton() {
   if (!supported || !status) return null
   const reasons = [
     status.workingAgents > 0 && t('StatusBar.agentsWorking', { value1: status.workingAgents }),
-    (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns })
-  ].filter(Boolean).join('，')
+    (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns ?? 0 })
+  ].filter(Boolean)
+  const reasonsText = joinClauses(reasons.filter((reason) => typeof reason === 'string'))
   // Lit while there is work the computer should stay up for, even with keeping awake off; the dot
   // says whether it actually is.
   const busy = status.active || status.workingAgents + (status.scheduledRuns ?? 0) > 0
-  const detail = status.problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasons ? ` · ${reasons}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
+  const detail = status.problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasonsText ? ` · ${reasonsText}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
   return (
     <span className="menu-anchor statusbar-awake-anchor">
       <button

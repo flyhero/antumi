@@ -8,7 +8,7 @@ import { ChatPermissionMode, COMMON_PERMISSION_MODES } from './chat'
 import { handedOutMode } from './delegation-policy'
 import { agentBypassMode, defaultStartMode, restorePermissionMode, leastAskingMode } from './unattended-permission'
 
-export const SQUAD_TOOL_NAMES = { roster: 'antumi_squad_roster', dispatch: 'antumi_squad_dispatch', finish: 'antumi_squad_finish' } as const
+export const SQUAD_TOOL_NAMES = { roster: 'antumi_squad_roster', dispatch: 'antumi_squad_dispatch', steer: 'antumi_squad_steer', finish: 'antumi_squad_finish' } as const
 
 export const SquadMember = z.object({
   profileId: z.string().uuid().nullable().optional(),

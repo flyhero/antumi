@@ -1,10 +1,11 @@
-import { getLocale, t } from './i18n'
+import { getLanguage, t } from './i18n'
 import { useMemo } from 'react'
 import type { AgentKind, Conversation, SquadRun, Task } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { agentLabel } from './labels'
 import { delegationNeedsInput } from './conversation-state'
 import { doingText, memberProgress } from './squad-progress'
+import { labelValue } from './text-punctuation'
 
 // Who is at work on something right now, said one way on the board, in a task's header and in
 // the inspector: waiting on the user outranks working, as it is what the user can act on.
@@ -51,12 +52,12 @@ export function taskActivity(task: Task, conversations: Readonly<Record<string, 
   return {
     state: asking.length ? 'awaiting' : 'running',
     workers: shown.map(({ member }) => ({ agent: member.agent, name: member.name })),
-    detail: first ? `${first.member.name}：${first.detail}` : null
+    detail: first ? labelValue(first.member.name, first.detail ?? '') : null
   }
 }
 
 export function useTaskActivity(task: Task | undefined): WorkActivity | null {
   const conversations = useCore((state) => state.conversations)
   const runs = useCore((state) => state.squadRuns)
-  return useMemo(() => (task ? taskActivity(task, conversations, runs) : null), [task, conversations, runs, getLocale()])
+  return useMemo(() => (task ? taskActivity(task, conversations, runs) : null), [task, conversations, runs, getLanguage()])
 }

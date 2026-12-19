@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState } from 'react'
 import { AgentKind, AutoInvestigationConfig, ChatPermissionMode, DEFAULT_INVESTIGATION_PROMPT, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, agentSupportsReadOnly, checkHubProfile, checkHubSquad, hubLeader, type Squad, type AgentProfile, type AutoInvestigationInfo, type AutoInvestigationRun } from '@antumi/protocol'
-import { t, getLocale } from '../i18n'
+import { getLanguage, getLocale, t } from '../i18n'
 import { perform, selectConversation, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
 import { useOccludesBrowser } from '../browser-occlusion'
@@ -38,7 +38,7 @@ export function autoInvestigationReason(reason: string | null, message: string |
 }
 // A run waiting on a reply on its issue says so, not that it needs the user.
 export const autoInvestigationStatus = (status: AutoInvestigationRun['status'], reason: string | null = null) =>
-  status === 'waiting-user' && reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.awaitingReply') : t(`AutoInvestigation.${status}`)
+  status === 'waiting-user' && reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.awaitingReply') : t(`AutoInvestigation.status.${status}`)
 
 export function AutoInvestigationSummary({ info }: { info: AutoInvestigationInfo }) {
   const { config, summary } = info
@@ -47,7 +47,7 @@ export function AutoInvestigationSummary({ info }: { info: AutoInvestigationInfo
   return <div className="auto-investigation-summary" role="status">
     <span>{t('AutoInvestigation.today', { count: summary.today, limit: config.dailyLimit, queued: summary.queued })}</span>
     {!summary.baselineReady && <span>{t('AutoInvestigation.baseline')}</span>}
-    {reason && <span>{reason}{summary.reason === 'daily-limit' ? ` · ${new Date(summary.resetsAt).toLocaleString(getLocale())}` : ''}</span>}
+    {reason && <span>{reason}{summary.reason === 'daily-limit' ? ` · ${new Date(summary.resetsAt).toLocaleString(getLanguage())}` : ''}</span>}
     {summary.possiblyTruncated && <span>{t('AutoInvestigation.truncated')}</span>}
   </div>
 }
@@ -103,7 +103,7 @@ export function AutoInvestigationHistory({ provider, instance, onClose }: { prov
       {error && <p role="alert">{error}<SupportActions error={error} /> <button type="button" className="link-button" onClick={() => void load()}>{t('AutoInvestigation.retry')}</button></p>}
       {items.length === 0 && !busy && !error && <p className="muted">{t('AutoInvestigation.empty')}</p>}
       {items.map((item) => <article key={item.id} className="auto-investigation-record">
-        <div><a href={item.url} target="_blank" rel="noreferrer">{item.key}</a><span className="muted">{autoInvestigationStatus(item.status, item.reason)}</span><time className="muted">{new Date(item.createdAt).toLocaleString(getLocale())}</time></div>
+        <div><a href={item.url} target="_blank" rel="noreferrer">{item.key}</a><span className="muted">{autoInvestigationStatus(item.status, item.reason)}</span><time className="muted">{new Date(item.createdAt).toLocaleString(getLanguage())}</time></div>
         <strong>{item.title}</strong>
         {item.fix && <SourceFixStatus info={item.fix} runId={item.id} onContinued={replace} />}
         {item.reason === SOURCE_RUN_STOPPED && item.status === 'waiting-user' ? <AnalysisStop run={item} onContinued={replace} />
@@ -300,7 +300,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
     hub && (hubMode ? modeLabel(draft.agent, hubMode) : t('AutoInvestigation.readsAnalysis'))
   ].filter(Boolean).join(' · ') : draft.agent && coordinator ? [
     agentLabel(draft.agent),
-    coordinator.capabilities.modelProviders.length > 0 && (draft.modelProvider ? providerName ?? t('ProviderPicker.unavailable') : t('ProviderPicker.ownAccount', { value1: agentLabel(draft.agent) })),
+    coordinator.capabilities.modelProviders.length > 0 && (draft.modelProvider ? providerName ?? t('ProviderPicker.unavailable') : t('ProviderPicker.ownAccount')),
     model.model?.label ?? draft.model,
     model.effort && effortLabel(model.effort),
     mode ? modeLabel(draft.agent, mode) : configuredPermissions && t('AutoInvestigation.readsAnalysis')

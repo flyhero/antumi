@@ -9,8 +9,8 @@ import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { providerChoiceKey } from '../draft-choices'
 import { setLocale, t } from '../i18n'
 import { usePreferences } from '../preferences'
-import { AccountPicker } from './AccountPicker'
 import { ChatPicker } from './ChatPicker'
+import { ModelRoutePicker } from './ModelRoutePicker'
 import { ConversationDraft, initialDraftPicks, resolveDraftModel, resolveDraftPermissionMode } from './ConversationDraft'
 
 const captured = vi.hoisted(() => ({ elements: [] as unknown[], chooseMode: null as string | null, chooseAccount: null as string | null }))
@@ -52,10 +52,10 @@ vi.mock('zustand', async (load) => {
 
 function capture(element: unknown) {
   captured.elements.push(element)
-  if (captured.chooseAccount && isValidElement<{ onChange: (value: string) => void }>(element) && element.type === AccountPicker) {
+  if (captured.chooseAccount && isValidElement<{ onAccount: (value: string) => void }>(element) && element.type === ModelRoutePicker) {
     const account = captured.chooseAccount
     captured.chooseAccount = null
-    element.props.onChange(account)
+    element.props.onAccount(account)
   }
   if (!captured.chooseMode || !isValidElement<{ label: string; onChange: (value: string) => void }>(element) ||
     element.type !== ChatPicker || element.props.label !== t('ChatHandoff.permissionMode')) return
@@ -453,19 +453,26 @@ it('opens an agent-specific draft without agent selection or group chat controls
   const rpc = useCore.getState().rpc
   if (!rpc) throw new Error('missing test connection')
   useCore.setState({ rpc: { ...rpc, features: [...rpc.features, 'discussions'] }, conversationDraftIssue: null, draftProfileId: profile.id, agentProfiles: { [profile.id]: profile } })
+  captured.elements.length = 0
   const html = renderToStaticMarkup(createElement(ConversationDraft))
   expect(html).toContain('代码审查</h2>')
   expect(html).toContain('检查代码并提出建议')
   expect(html).toContain('agent-avatar')
   expect(html).not.toContain('role="radiogroup"')
-  expect(html).not.toContain('chat-draft-invite')
-  expect(html).not.toContain('chat-draft-agent"')
+  // The route names the profile's agent, which is not the user's to switch here.
+  const route = captured.elements.find((each) => isValidElement(each) && each.type === ModelRoutePicker)
+  if (!isValidElement<{ agents: readonly { value: string }[]; onAgent?: unknown }>(route)) throw new Error('missing route picker')
+  expect(route.props.agents.map((each) => each.value)).toEqual(['codex'])
+  expect(route.props.onAgent).toBeUndefined()
 
   useCore.setState({ draftProfileId: null })
+  captured.elements.length = 0
   const ordinary = renderToStaticMarkup(createElement(ConversationDraft))
-  expect(ordinary).toContain('aria-label="agent"')
+  expect(ordinary).toContain(`aria-label="${t('ModelRoutePicker.agentLabel')}：`)
+  const switchable = captured.elements.find((each) => isValidElement(each) && each.type === ModelRoutePicker)
+  if (!isValidElement<{ onAgent?: unknown }>(switchable)) throw new Error('missing route picker')
+  expect(switchable.props.onAgent).toBeTypeOf('function')
   expect(ordinary).toContain('chat-draft-mode')
-  expect(ordinary).toContain('chat-draft-invite')
 })
 
 it.each(['archived', 'channels', 'agent-changed', 'deleted'] as const)('degrades a reused draft when its profile is %s', (change) => {
@@ -484,7 +491,7 @@ it.each(['archived', 'channels', 'agent-changed', 'deleted'] as const)('degrades
   const html = renderToStaticMarkup(createElement(ConversationDraft))
   expect(html).not.toContain('代码审查</h2>')
   expect(html).not.toContain('class="agent-avatar"')
-  expect(html).toContain('role="radiogroup"')
+  expect(html).toContain(`aria-label="${t('ModelRoutePicker.agentLabel')}：Codex`)
   expect(html).toContain('aria-label="权限模式：规划"')
 })
 

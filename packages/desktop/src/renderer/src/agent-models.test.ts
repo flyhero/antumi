@@ -106,15 +106,13 @@ vi.hoisted(() => {
 // The composer's pickers as props only: what a mounted ChatOptionsBar offers is what it hands them.
 vi.mock('./components/ChatPicker', async (importOriginal) => ({
   ...await importOriginal<typeof import('./components/ChatPicker')>(),
-  ChatModelPicker: vi.fn(() => null),
   ChatPicker: () => null
 }))
-vi.mock('./components/ProviderPicker', () => ({ ProviderPicker: () => null }))
-vi.mock('./components/AccountPicker', () => ({ AccountPicker: () => null }))
+vi.mock('./components/ModelRoutePicker', () => ({ ModelRoutePicker: vi.fn(() => null) }))
 
 import { useCore } from './core-store'
 import { useProviderCatalogState, type AgentCatalogState } from './agent-models'
-import { ChatModelPicker } from './components/ChatPicker'
+import { ModelRoutePicker } from './components/ModelRoutePicker'
 import { ChatOptionsBar } from './components/ChatOptionsBar'
 
 type PendingRequest = {
@@ -391,7 +389,7 @@ describe('a conversation left open on a model provider (#544)', () => {
     models: [{ id: 'gw-model', label: 'gw-model', description: null, efforts: [], isDefault: true }, { id: 'gw-old', label: 'gw-old', description: null, efforts: [], isDefault: false }],
     effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, queue: [], steerable: false, commands: []
   }
-  const offered = () => vi.mocked(ChatModelPicker).mock.lastCall?.[0].models.map((each) => each.value)
+  const offered = () => vi.mocked(ModelRoutePicker).mock.lastCall?.[0].models.map((each) => each.value)
   const catalogAsks = (requests: PendingRequest[]) => requests.filter((each) => JSON.stringify(each.params) === JSON.stringify({ agent: 'codex', modelProvider: 'gw' }))
 
   function mount(sessionId: string | null = 'running') {
@@ -402,7 +400,7 @@ describe('a conversation left open on a model provider (#544)', () => {
   }
 
   it.each(['running', null])('offers the models saved in settings since, without reopening the chat (session %s)', async (sessionId) => {
-    vi.mocked(ChatModelPicker).mockClear()
+    vi.mocked(ModelRoutePicker).mockClear()
     const { rpc, requests } = makeRpc(['provider-models-current'])
     useCore.setState({ rpc, modelProviders: [provider(1, 'gw-model', 'gw-old')] })
     mount(sessionId)
@@ -419,7 +417,7 @@ describe('a conversation left open on a model provider (#544)', () => {
   })
 
   it('keeps to the stage\'s list on an older core, whose next start would not take the new ones', async () => {
-    vi.mocked(ChatModelPicker).mockClear()
+    vi.mocked(ModelRoutePicker).mockClear()
     const { rpc, requests } = makeRpc([])
     useCore.setState({ rpc, modelProviders: [provider(2, 'gw-model', 'gw-new')] })
     mount()

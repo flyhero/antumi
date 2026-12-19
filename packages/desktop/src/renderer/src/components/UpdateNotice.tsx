@@ -2,7 +2,7 @@ import { SupportActions } from './ContactAuthor'
 import { useState } from 'react'
 import { create } from 'zustand'
 import type { UpdateState } from '../../../shared/app-update'
-import { t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { canStopForInstall, checkForUpdate, installUpdate, setUpdateAutomatic, setUpdatePrerelease, skipUpdate, useUpdate } from '../update-state'
 import { closeTerminal, selectConversation, showTerminal, useCore } from '../core-store'
 import { agentLabel } from '../labels'
@@ -153,7 +153,7 @@ export function UpdateSettings() {
   const state = useUpdate((s) => s.state)
   if (!state) return <button type="button" className="button" onClick={openReleaseNotes}>{t('Updates.currentRelease')}</button>
   const skipped = state.latest !== null && state.latest.version === state.skipped
-  const checked = state.checkedAt === null ? null : new Date(state.checkedAt).toLocaleString()
+  const checked = state.checkedAt === null ? null : new Date(state.checkedAt).toLocaleString(getLanguage())
   return (
     <>
       <div className="update-actions"><button type="button" className="button" onClick={openReleaseNotes}>{t('Updates.currentRelease')}</button></div>

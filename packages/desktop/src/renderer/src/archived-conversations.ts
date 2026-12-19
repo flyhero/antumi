@@ -1,5 +1,5 @@
 import { conversationProject, type Conversation } from '@antumi/protocol'
-import { getLocale } from './i18n'
+import { getLanguage } from './i18n'
 import { isListedConversation } from './search-palette'
 
 // `project` is the project the sidebar lists it under (a worktree's repository), null for those with none; they go last.
@@ -17,5 +17,5 @@ export function archivedByProject(conversations: readonly Conversation[], name: 
     group.conversations.push(conversation)
     groups.set(key, group)
   }
-  return [...groups.values()].sort((a, b) => a.project === null ? 1 : b.project === null ? -1 : name(a.project).localeCompare(name(b.project), getLocale()))
+  return [...groups.values()].sort((a, b) => a.project === null ? 1 : b.project === null ? -1 : name(a.project).localeCompare(name(b.project), getLanguage()))
 }

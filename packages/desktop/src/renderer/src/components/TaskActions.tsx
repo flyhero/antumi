@@ -58,10 +58,11 @@ import { useOpenTodoCount, useTodosShown } from '../conversation-todos'
 import { askConfirm } from '../confirm-dialog'
 import { Spinner } from './Spinner'
 import { useSourceUpdateSummary } from '../source-updates'
+import { labelValue } from '../text-punctuation'
 
 function blockerText(blocker: string, waitingOn: readonly Task[]): string {
   if (blocker === 'blocked' && waitingOn.length > 0) {
-    return t('TaskActions.waitingFor', { value1: waitingOn.map((dependency) => `「${dependency.title}」${dependency.status === 'review' ? t('TaskActions.acceptReview') : t('ChatSubagents.done')}`).join('、') })
+    return t('TaskActions.waitingFor', { value1: waitingOn.map((dependency) => t('TaskActions.waitingForTask', { title: dependency.title, until: dependency.status === 'review' ? 'review' : 'done' })).join(t('labels.listSeparator')) })
   }
   return reasonText(blocker, blocker)
 }
@@ -140,7 +141,7 @@ function LaunchButton({
       </button>
       {explaining && reason && (
         <Popover label={t('TaskActions.cannotYet_1957', { label: label })} onClose={close}>
-          <p className="menu-note">{tr('TaskActions.cannotYet', { label: label, reason: reason })}</p>
+          <p className="menu-note">{t('TaskActions.cannotYet', { label: label, reason: reason })}</p>
         </Popover>
       )}
     </span>
@@ -225,7 +226,7 @@ export function cardAction(task: Task, dependencies: readonly Task[], turn: Chat
 
 // Deleting stops a live agent, so it asks first. Worktrees stay on disk either way.
 async function deleteTask(task: Task): Promise<void> {
-  if (await askConfirm({ message: t('TaskActions.deleteTaskExistingWorktreesAreKept', { value1: task.title, value2: task.status === 'running' ? t('TaskActions.theRunningAgentWillBeStopped') : '' }), confirm: t('ChatCommandSettings.delete'), danger: true })) {
+  if (await askConfirm({ message: t(task.status === 'running' ? 'TaskActions.deleteRunningTaskExistingWorktreesAreKept' : 'TaskActions.deleteTaskExistingWorktreesAreKept', { value1: task.title }), confirm: t('ChatCommandSettings.delete'), danger: true })) {
     await perform((rpc) => rpc.call('tasks.delete', { id: task.id }))
   }
 }
@@ -302,7 +303,7 @@ function RedoButton({ task, labelled }: { task: Task; labelled: boolean }) {
           <div className="note-form">
             <p className="note-form-title">{t('TaskActions.redoFromScratch')}</p>
             {inPlace ? (
-              <p className="menu-note">{tr('TaskActions.agentStopsThisAttemptSChangesIncludingUncommitted', { value1: kept.length > 0 ? kept.join('、') : '…-try' })}</p>
+              <p className="menu-note">{tr('TaskActions.agentStopsThisAttemptSChangesIncludingUncommitted', { value1: kept.length > 0 ? kept.join(t('labels.listSeparator')) : '…-try' })}</p>
             ) : (
               <p className="menu-note">{t('TaskActions.createATaskInheritingTheTitleDetailsProjects')}</p>
             )}
@@ -470,7 +471,7 @@ function StartSplitButton({ task, dependencies, launch }: { task: Task; dependen
           reason={starting ? t('SettingsPage.starting') : blocker && blockerText(blocker, unfinished(dependencies))}
           launch={() => startNow(task, launch)}
           labelled
-          tooltip={described?.description ? `${modeLabel(agent, launch.mode)}：${described.description}` : undefined}
+          tooltip={described?.description ? labelValue(modeLabel(agent, launch.mode), described.description) : undefined}
         />
         <span className="menu-anchor">
           <button

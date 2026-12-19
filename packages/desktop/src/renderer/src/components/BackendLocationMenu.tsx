@@ -9,6 +9,7 @@ import { ContextMenu, type MenuPoint } from './ContextMenu'
 import { backendLocationOptions, confirmSwitch, locationOfOption } from './BackendLocationSettings'
 import { ChevronDownIcon, CloudIcon, LaptopIcon } from './icons'
 import './backend-location-menu.css'
+import { labelValue } from '../text-punctuation'
 
 // The runtime location at the top of the main menu: the places the user already kept, one click
 // away, instead of a trip through Settings every time. Choosing one goes through the same
@@ -54,8 +55,8 @@ export function BackendLocationMenu({ compact = false }: { compact?: boolean }) 
         data-compact={compact || undefined}
         aria-haspopup="menu"
         aria-expanded={at !== null}
-        aria-label={`${t('BackendLocation.choose')}：${label}`}
-        title={`${t('BackendLocation.choose')}：${label}`}
+        aria-label={labelValue(t('BackendLocation.choose'), label)}
+        title={labelValue(t('BackendLocation.choose'), label)}
         onClick={() => (at ? setAt(null) : open())}
       >
         {state.chosen.kind === 'local' ? <LaptopIcon /> : <CloudIcon />}

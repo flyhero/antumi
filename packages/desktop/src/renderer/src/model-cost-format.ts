@@ -66,7 +66,7 @@ export function smallModelExplanation(cost: SmallModelCost): string {
     ...(cost.callsEstimated ? [t('modelCostFormat.modelCallCountsAreConservativeEstimatesAssumeOne')] : []),
     ...(!cost.completed ? [t('modelCostFormat.failedOrInterruptedRequestsCountReportedCostsOnly')] : []),
     t('modelCostFormat.assumesAWarmCacheExcludesFutureCostsOf'),
-    ...(dates.length ? [t('modelCostFormat.pricesUpdated', { value1: dates.join('、') })] : []),
+    ...(dates.length ? [t('modelCostFormat.pricesUpdated', { value1: dates.join(t('labels.listSeparator')) })] : []),
     ...(cost.costUsd === null ? [t('modelCostFormat.verifiablePricesOrFullBillingDetailsAreMissing')] : [])
   ].join('\n')
 }

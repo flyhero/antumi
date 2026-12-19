@@ -399,7 +399,7 @@ export function ChatPlanView({ conversationId, plans, selected, onSelect, note =
         {plan.detail && <PlanMarkdownActions markdown={plan.detail} filename={planMarkdownFilename(plan.detail, version, plans.length)} />}
       </div>
       {conversationId && plan.detail && comments > 0 && (
-        <p className="chat-plan-view-hint">{tr('ChatPlan.comments', { comments: comments, value2: plan.resolution === null ? t('ChatPlan.chooseContinuePlanningBelowToSendThemTo') : t('ChatPlan.inTheComposerSendThemSoAgentCan') })}</p>
+        <p className="chat-plan-view-hint">{t(plan.resolution === null ? 'ChatPlan.commentsToContinuePlanning' : 'ChatPlan.commentsInComposer', { comments: comments })}</p>
       )}
       {plan.detail
         ? <div className="chat-plan-body" ref={body}><ChatMarkdown text={translated.shown} /></div>

@@ -1,5 +1,5 @@
 import type { PluginEventName, PluginInfo, PluginSchedule } from '@antumi/protocol'
-import { getLocale, t, type MessageKey } from './i18n'
+import { type MessageKey, t, translation } from './i18n'
 
 const EVENT_TEXT = {
   'task.created': 'PluginEvents.taskCreated',
@@ -40,7 +40,7 @@ export function promptContextText(declaration: NonNullable<PluginInfo['promptCon
     keywords.length > 0 ? t('PluginPromptContext.keywords', { keywords: keywords.length > MAX_SHOWN_KEYWORDS ? `${shown}${t('PluginPromptContext.more')}` : shown }) : null,
     pattern !== undefined ? t('PluginPromptContext.pattern', { pattern: pattern.length > MAX_SHOWN_PATTERN ? `${pattern.slice(0, MAX_SHOWN_PATTERN)}…` : pattern }) : null
   ].filter((part) => part !== null).join(t('PluginPromptContext.or'))
-  const label = (getLocale() === 'en' ? declaration.translations?.en.label : undefined) ?? declaration.label
+  const label = translation(declaration.translations)?.label ?? declaration.label
   return t('PluginPromptContext.when', { condition: conditions, label })
 }
 
@@ -55,11 +55,11 @@ export function pluginRunsLines(plugin: Pick<PluginInfo, 'events' | 'schedules' 
   return [
     ...(features.events ? [...(plugin.events ?? []).map(eventText), ...(plugin.schedules ?? []).map(scheduleText)] : []),
     ...(features.promptContext && plugin.promptContext ? [promptContextText(plugin.promptContext)] : []),
-    ...(mentions.length > 0 ? [t('PluginMention.sources', { labels: mentions.map((source) => (getLocale() === 'en' ? source.translations?.en.label : undefined) ?? source.label).join(t('PluginEvents.separator')) })] : [])
+    ...(mentions.length > 0 ? [t('PluginMention.sources', { labels: mentions.map((source) => translation(source.translations)?.label ?? source.label).join(t('labels.listSeparator')) })] : [])
   ]
 }
 
 export function pluginRunsWhen(plugin: Pick<PluginInfo, 'events' | 'schedules' | 'promptContext' | 'mentions'>): string | null {
   const lines = pluginRunsLines(plugin)
-  return lines.length > 0 ? lines.join(t('PluginEvents.separator')) : null
+  return lines.length > 0 ? lines.join(t('labels.listSeparator')) : null
 }

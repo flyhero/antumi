@@ -3,7 +3,7 @@ import { SourceCommentOptions, SourceCommentPage, SourceCommentState } from './s
 import { MAX_WRITEBACK_COMMENT, SourceCommentResult, SourceStatusResult, SourceTransitions, SourceUser } from './source-writeback'
 import { MAX_ATTACHMENT_BYTES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourceProblem } from './source'
-import { TextTranslations } from './localization'
+import { TextTranslations, translationsOf } from './localization'
 import { WritebackRuleHints, WritebackType } from './source-writeback-rules'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from './plugin-browser'
 import { PluginAccess, PluginAccessAdded } from './plugin-access'
@@ -75,7 +75,7 @@ export type PluginPage = z.infer<typeof PluginPage>
 const distinct = (values: string[]) => new Set(values).size === values.length
 // A directory or file inside the package, as packagePath reads it.
 const PackagePath = z.string().min(1).max(240)
-export const PluginTextTranslations = z.object({ en: z.object({ name: z.string().min(1).max(64).optional(), description: z.string().max(500).optional() }) })
+export const PluginTextTranslations = translationsOf(z.object({ name: z.string().min(1).max(64).optional(), description: z.string().max(500).optional() }))
 export type PluginTextTranslations = z.infer<typeof PluginTextTranslations>
 // Contributions that run no plugin code: Antumi takes them in as its own records, owned by the plugin.
 export const PluginSkill = z.object({ path: PackagePath })

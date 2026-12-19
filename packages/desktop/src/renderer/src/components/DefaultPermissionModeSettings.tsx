@@ -1,7 +1,7 @@
 import { COMMON_PERMISSION_MODES, ChatSettings, resolveDefaultPermissionMode, startModes, type ChatModel } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { setChatSettings, useCore } from '../core-store'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { globalPermissionModeDescription, globalPermissionModeLabel, modeLabel, modeTone } from './ChatOptionsBar'
@@ -42,7 +42,7 @@ export function DefaultPermissionModeSettings() {
     })
     : []
   const fallbackSummary = fallbacks.length
-    ? t('SettingsPage.defaultPermissionFallbackSummary', { value1: new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(fallbacks) })
+    ? t('SettingsPage.defaultPermissionFallbackSummary', { value1: new Intl.ListFormat(getLanguage(), { type: 'conjunction' }).format(fallbacks) })
     : ''
   const bypassNotice = current === 'bypass' ? t('SettingsPage.defaultPermissionBypassNotice') : ''
   return (

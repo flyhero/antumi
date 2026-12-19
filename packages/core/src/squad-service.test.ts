@@ -14,6 +14,8 @@ import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { gemini } from './agents/gemini/gemini-adapter'
+import { antigravity } from './agents/antigravity/antigravity-adapter'
+import { stopTurn } from './turn-stop'
 import { STEER_TIMING } from './chat-host'
 import { ProjectConfigStore } from './project-config'
 import { ProjectRegistry } from './project-registry'
@@ -680,6 +682,102 @@ describe('squad execution', () => {
     expect(planning).not.toHaveBeenCalled()
     expect(service.get(taskId)).toEqual(previous)
     expect(squads.runs(taskId)).toEqual([])
+  })
+
+  it.each(['interrupt', 'stop'] as const)('can %s a leader still signing in, before its run is saved', async (action) => {
+    await squads.update(squad.id, withAgent(squad.leaderId, 'antigravity'))
+    vi.spyOn(chats, 'validateStartOptions').mockResolvedValue(undefined)
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const before = service.get(taskId)
+    const starting = squads.start(taskId).catch((error: unknown) => error)
+    await waitFor(() => Boolean(chatsStore.byTask(taskId)?.sessionId))
+    const leader = chatsStore.byTask(taskId)!.id
+    const sessionId = chats.get(leader).sessionId!
+    const written = (method: string) => vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    await written('initialize')
+    daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+    await written('authenticate')
+    const draft = squads.roster(leader)!
+    expect(draft).toMatchObject({ state: 'running', leaderConversationId: leader })
+    expect(squads.runs(taskId)).toEqual([])
+
+    // What the composer's stop and the conversation's stop each do (conversations.interrupt / conversations.stop).
+    if (action === 'interrupt') await stopTurn({ conversations: chats, squads }, leader)
+    else {
+      await expect(squads.control(draft.id, 'stop')).resolves.toMatchObject({ id: draft.id, state: 'paused' })
+      await chats.stop(leader)
+    }
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.killed).toEqual([{ sessionId, force: false }])
+    expect(daemon.written(sessionId)).not.toContainEqual(expect.objectContaining({ method: 'session/prompt' }))
+    expect(squads.runs(taskId)).toEqual([])
+    expect(squads.roster(leader)).toBeNull()
+    expect(service.isLaunching(taskId)).toBe(false)
+    expect(service.get(taskId)).toMatchObject({ status: 'pending', squadId: before.squadId, agent: before.agent })
+    expect(chats.get(leader)).toMatchObject({ sessionId: null, starting: false })
+    await expect(service.cancel(taskId, undefined)).resolves.toMatchObject({ status: 'abandoned' })
+  })
+
+  it('cancels a task whose leader is still signing in, in one go', async () => {
+    await squads.update(squad.id, withAgent(squad.leaderId, 'antigravity'))
+    vi.spyOn(chats, 'validateStartOptions').mockResolvedValue(undefined)
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const starting = squads.start(taskId).catch((error: unknown) => error)
+    await waitFor(() => Boolean(chatsStore.byTask(taskId)?.sessionId))
+    const leader = chatsStore.byTask(taskId)!.id
+    const sessionId = chats.get(leader).sessionId!
+    const written = (method: string) => vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    await written('initialize')
+    daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+    await written('authenticate')
+    expect(service.isLaunching(taskId)).toBe(true)
+
+    await expect(service.cancel(taskId, undefined)).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.killed).toEqual([{ sessionId, force: false }])
+    expect(daemon.written(sessionId)).not.toContainEqual(expect.objectContaining({ method: 'session/prompt' }))
+    expect(squads.runs(taskId)).toEqual([])
+    expect(squads.roster(leader)).toBeNull()
+    expect(service.isLaunching(taskId)).toBe(false)
+    expect(chats.get(leader)).toMatchObject({ sessionId: null, starting: false })
+  })
+
+  it('cancels a task whose leader is stopped before its agent has spawned', async () => {
+    let entered = false
+    let release = () => {}
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    chats.setGitGuard(async () => { if (chatsStore.byTask(taskId)?.workspaceReadOnly && !entered) { entered = true; await hold } })
+    const starting = squads.start(taskId).catch((error: unknown) => error)
+    await waitFor(() => entered)
+    const cancelling = service.cancel(taskId, undefined)
+    await waitFor(() => squads.roster(chatsStore.byTask(taskId)!.id)?.state === 'paused')
+    release()
+    await expect(cancelling).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.spawns).toHaveLength(0)
+    expect(squads.runs(taskId)).toEqual([])
+  })
+
+  it('calls off a leader stopped before its agent has spawned', async () => {
+    let entered = false
+    let release = () => {}
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    chats.setGitGuard(async () => { if (chatsStore.byTask(taskId)?.workspaceReadOnly && !entered) { entered = true; await hold } })
+    const starting = squads.start(taskId).catch((error: unknown) => error)
+    await waitFor(() => entered)
+    const leader = chatsStore.byTask(taskId)!.id
+    const stopping = stopTurn({ conversations: chats, squads }, leader)
+    await waitFor(() => squads.roster(leader)?.state === 'paused')
+    release()
+    await stopping
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.spawns).toHaveLength(0)
+    expect(squads.runs(taskId)).toEqual([])
+    expect(service.get(taskId)).toMatchObject({ status: 'pending' })
+    expect(chats.get(leader)).toMatchObject({ sessionId: null, starting: false })
+    await expect(start()).resolves.toMatchObject({ state: 'running' })
   })
 
   it('validates the leader and read-only members against the run\'s mode when starting', async () => {

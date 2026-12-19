@@ -10,6 +10,7 @@ import { AgentProfile, heldMode, type AgentPermissions, type Task, type Terminal
 import { UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { AgentRunStore } from './agent-run-store'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
+import { antigravity } from './agents/antigravity/antigravity-adapter'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -440,6 +441,31 @@ describe('TaskService', () => {
     const task = service.create({ title: 'A' })
     expect(service.get(task.id.slice(0, 8)).id).toBe(task.id)
     expect(() => service.get('ffffffff')).toThrow(/no task/)
+  })
+
+  it('cancels a task whose agent is still signing in, in one go', async () => {
+    const repo = initRepo('cancel-starting')
+    const task = service.update({ id: service.create({ title: 'Signing in' }).id, details: 'x', repos: [repo], agent: 'antigravity' })
+    vi.spyOn(conversations, 'validateStartOptions').mockResolvedValue(undefined)
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const starting = service.start(task.id, false, undefined, { permissionMode: 'ask' }).catch((error: unknown) => error)
+    await vi.waitFor(() => expect(conversationsStore.byTask(task.id)?.sessionId).toBeTruthy())
+    const chat = conversationsStore.byTask(task.id)!.id
+    const sessionId = conversations.get(chat).sessionId!
+    const written = (method: string) => vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    await written('initialize')
+    daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+    await written('authenticate')
+    expect(service.isLaunching(task.id)).toBe(true)
+
+    await expect(service.cancel(task.id, undefined)).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.killed).toEqual([{ sessionId, force: false }])
+    expect(daemon.written(sessionId)).not.toContainEqual(expect.objectContaining({ method: 'session/prompt' }))
+    expect(service.isLaunching(task.id)).toBe(false)
+    expect(service.get(task.id).status).toBe('abandoned')
+    expect(conversations.get(chat)).toMatchObject({ sessionId: null, starting: false })
   })
 
   it('starts a single repo inside its own worktree and waits for review once handed in', async () => {

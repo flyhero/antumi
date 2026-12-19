@@ -10,7 +10,7 @@ import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief } from './squad-pr
 import { SquadStore } from './squad-store'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; deferSubmit?: (taskId: string) => boolean; workFailed?: (notice: WorkFailureNotice) => void }
-type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steer' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
+type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'cancelStart' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steer' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : error instanceof Error ? error.message : String(error)
 const refOf = (work: SquadWork) => `squad:${work.id}`
 const openingRef = (runId: string) => `squad-opening:${runId}`
@@ -39,7 +39,8 @@ type SquadRunPolicy = {
 export class SquadService {
   private readonly wakeTimers = new Map<string, NodeJS.Timeout>()
   private readonly chains = new Map<string, Promise<unknown>>()
-  private readonly starting = new Set<string>()
+  // A start of the task's squad under way, by task, settled when it ends (see callOff).
+  private readonly starting = new Map<string, Promise<void>>()
   private readonly pendingRuns = new Map<string, SquadRun>()
   private tickScheduled = false
   private closed = false
@@ -153,7 +154,7 @@ export class SquadService {
   async start(taskId: string, allowBypass = false, options: TaskLaunchOptions & { source?: { squad: Squad; automatic: boolean } } = {}, squadId?: string, plan?: SquadPlanRef, planFirst = false): Promise<Task> {
     if (planFirst && !plan) return this.plan(taskId, allowBypass, options, squadId)
     if (this.starting.has(taskId) || this.tasks.isLaunching(taskId)) throw new Rejection('run-in-progress')
-    this.starting.add(taskId)
+    const ended = this.begin(taskId)
     let created: SquadRun | undefined
     let draftRun: SquadRun | undefined
     let previous: Pick<Task, 'status' | 'squadId' | 'agent' | 'plan' | 'launch'> | undefined
@@ -205,7 +206,8 @@ export class SquadService {
       const leaderReady = (conversationId: string, handoffPath: string | null, worktrees: string[]) => {
         if (created) return
         const openingPending = { setup: worktrees.length > 0, worktrees, handoffPath, automaticSource: options.source?.automatic }
-        created = this.store.saveRun({ ...draft, leaderConversationId: conversationId, openingPending })
+        const state = this.pendingRuns.get(taskId)?.state ?? draft.state
+        created = this.store.saveRun({ ...draft, state, leaderConversationId: conversationId, openingPending })
         if (this.pendingRuns.get(taskId)?.id === draft.id) this.pendingRuns.delete(taskId)
         this.announce(created)
       }
@@ -221,7 +223,7 @@ export class SquadService {
         onAdoptedSetup: (conversationId, worktrees) => leaderReady(conversationId, null, worktrees),
         onLeaderReady: leaderReady,
         onSetupDone: () => this.openingSetupDone(draft.id),
-        shouldSendInitial: () => !created || this.store.run(draft.id).state === 'running',
+        shouldSendInitial: () => created ? this.store.run(draft.id).state === 'running' : this.pendingRuns.get(taskId)?.state !== 'paused',
         onInitialSent: () => this.announce(this.store.patchRun(draft.id, { openingPending: null }))
       })
       if (created) {
@@ -240,7 +242,7 @@ export class SquadService {
       throw error
     } finally {
       if (draftRun && this.pendingRuns.get(taskId)?.id === draftRun.id) this.pendingRuns.delete(taskId)
-      this.starting.delete(taskId)
+      ended()
     }
   }
 
@@ -249,7 +251,7 @@ export class SquadService {
   private async plan(taskId: string, allowBypass: boolean, options: TaskLaunchOptions, squadId?: string): Promise<Task> {
     if (this.starting.has(taskId) || this.tasks.isLaunching(taskId)) throw new Rejection('run-in-progress')
     if (this.busy(taskId)) throw new Rejection('squad-busy')
-    this.starting.add(taskId)
+    const ended = this.begin(taskId)
     try {
       const task = this.tasks.get(taskId)
       if (task.status !== 'pending') throw new Rejection('not-pending')
@@ -279,7 +281,7 @@ export class SquadService {
         if (!started) this.tasks.restoreSquadAssignment(taskId, { status, squadId: previousSquad, agent, plan, launch }, written)
         throw error
       }
-    } finally { this.starting.delete(taskId) }
+    } finally { ended() }
   }
 
   roster(conversationId: string): SquadRun | null {
@@ -486,6 +488,11 @@ export class SquadService {
   }
 
   async control(id: string, action: 'stop' | 'resume'): Promise<SquadRun> {
+    const draft = [...this.pendingRuns.values()].find((pending) => pending.id === id)
+    if (draft) {
+      if (action === 'resume') throw new Rejection('run-in-progress')
+      return this.stopDraft(draft)
+    }
     const run = this.store.run(id)
     if (action === 'stop') await this.stopRun(id, false)
     else if (run.state === 'paused' && run.delivery && !run.openingPending && this.tasks.get(run.taskId).status === 'running') {
@@ -498,6 +505,38 @@ export class SquadService {
       })
     } else await this.resume(run.taskId)
     return this.store.run(id)
+  }
+
+  // A run whose leader is still starting is not saved yet (see start). Stopping it calls that start
+  // off, which then leaves the task as any failed start does, to be started again or cancelled.
+  private async stopDraft(draft: SquadRun): Promise<SquadRun> {
+    const stopped: SquadRun = { ...draft, state: 'paused' }
+    this.pendingRuns.set(draft.taskId, stopped)
+    this.tasks.abortSetup(draft.taskId, draft.id)
+    const leader = this.tasks.get(draft.taskId).conversationId
+    if (leader) await this.chats.cancelStart(leader)
+    return stopped
+  }
+
+  // Calls off a start of the task's squad still on its way, as the task is cancelled, and waits for
+  // it to end. A leader yet to spawn is refused there by the task's own check (TaskService.cancel).
+  async callOff(taskId: string): Promise<void> {
+    const ending = this.starting.get(taskId)
+    if (!ending) return
+    const draft = this.pendingRuns.get(taskId)
+    if (draft) await this.stopDraft(draft)
+    else {
+      this.tasks.abortSetup(taskId)
+      const leader = this.tasks.get(taskId).conversationId
+      if (leader) await this.chats.cancelStart(leader)
+    }
+    await ending
+  }
+
+  private begin(taskId: string): () => void {
+    let end = () => {}
+    this.starting.set(taskId, new Promise<void>((resolve) => { end = resolve }))
+    return () => { this.starting.delete(taskId); end() }
   }
 
   private openingSetupDone(id: string): void {
@@ -560,7 +599,7 @@ export class SquadService {
         return result
       })
     }
-    this.starting.add(taskId)
+    const ended = this.begin(taskId)
     const shouldSendInitial = () => this.store.run(run.id).state === 'running'
     try {
       // Release the run's queue before setup so Stop can abort it.
@@ -582,7 +621,7 @@ export class SquadService {
       if (shouldSendInitial()) this.announce(this.store.patchRun(run.id, { state: 'paused' }))
       throw error
     } finally {
-      this.starting.delete(taskId)
+      ended()
       this.tasks.setSquadWaiting(taskId, this.awaiting(taskId))
       this.tick()
     }

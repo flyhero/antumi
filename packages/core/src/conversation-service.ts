@@ -140,6 +140,8 @@ export type TaskChatLaunch = TaskLaunchOptions & {
   // handoff opens; otherwise it is sent once the agent is up.
   opening?: { text: string; imageIds: readonly string[] }
   deferOpening?: boolean
+  // Run before the launch begins and again just before the agent spawns; throwing refuses it.
+  beforeStart?: () => void
 }
 
 // What a stage's start takes beyond the agent: see TaskChatLaunch; moved says the agent works
@@ -1387,7 +1389,8 @@ export class ConversationService {
       deferOpening: launch.deferOpening,
       references: launch.references,
       profile: launch.profile,
-      images
+      images,
+      beforeStart: launch.beforeStart
     }).catch((error: unknown) => {
       const current = this.store.get(id)
       if (current && previousOptions && writtenOptions) {
@@ -4427,6 +4430,19 @@ export class ConversationService {
     if (this.store.pendingLaunch(id)) throw new Rejection('chat-stop-timeout', '尚未确认智能体已停止，请重试')
     if (current.sessionId) await this.importHooks?.after(id)
     return this.get(id)
+  }
+
+  // Calls off a start still coming up, once it has ended: an agent already spawned stops as stop
+  // stops it, one yet to spawn is refused where it would. A chat not starting is left alone.
+  async cancelStart(id: string): Promise<void> {
+    const pending = this.launching.get(id)
+    if (!pending) return
+    if (pending.opening) {
+      await this.stop(id)
+      return
+    }
+    pending.cancel ??= new Rejection('chat-start-cancelled', '智能体启动已取消')
+    await pending.finished
   }
 
   private stopAgent(sessionId: string, grace?: CancelGrace, cancel?: () => Promise<void>): Promise<void> {

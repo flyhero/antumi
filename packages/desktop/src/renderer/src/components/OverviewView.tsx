@@ -1,5 +1,5 @@
 import { SupportActions } from './ContactAuthor'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RpcError, type ChatDecision } from '@antumi/protocol'
 import { quickApproval, type ActionableItem } from '../attention'
@@ -17,7 +17,7 @@ import {
   pruneTodoSelection, selectableTodoTargets, selectedConversationCount, todoKey,
   type TodoCheckOutcome, type TodoEntry, type TodoGrouping, type TodoLine, type TodoOwnerFilter, type TodoProjectGroup
 } from '../overview-todos'
-import { agentLabel, agoText, chatDayAndTime, timeOfDay } from '../labels'
+import { agentLabel, agoText, chatDayAndTime, dayWithWeekday, timeOfDay } from '../labels'
 import { laterByDay, waitBreakdown, type OverviewRow } from '../overview'
 import { markRoutineAllSeen, runRoutineNow } from '../routines'
 import { rescheduleRun, runScheduleNow, scheduleTime } from '../schedules'
@@ -32,6 +32,7 @@ import { canResume, resumableSessions } from '../resumable-sessions'
 import { useExternalSessionsWhen } from '../external-sessions'
 import { usePreferences } from '../preferences'
 import { useProviderProbes } from '../provider-probes'
+import { labelValue } from '../text-punctuation'
 
 const KIND_ICON = { task: BoardIcon, conversation: ChatIcon, squad: SquadIcon, routine: RefreshIcon, schedule: ClockIcon }
 const KIND_LABEL = localized(() => ({ task: t('GitInspector.task'), conversation: t('BrowserPanel.conversation'), squad: t('NewTaskDialog.developmentSquad'), routine: t('OverviewView.routines'), schedule: t('OverviewView.schedules') }))
@@ -129,7 +130,7 @@ function useRowActivity(row: OverviewRow): WorkActivity | null {
   const conversations = useCore((s) => s.conversations)
   const runs = useCore((s) => s.squadRuns)
   return useMemo(() => task ? taskActivity(task, conversations, runs)
-    : conversation ? conversationActivity(conversation, conversation.agent) : null, [task, conversation, conversations, runs, getLocale()])
+    : conversation ? conversationActivity(conversation, conversation.agent) : null, [task, conversation, conversations, runs, getLanguage()])
 }
 
 // A squad shows its members' agents, one of each; anything else the agent it runs on, or what it is.
@@ -310,7 +311,7 @@ function TodoLineView({ entry, line, batch, showSource = false }: { entry: TodoE
       : picked ? t('OverviewView.deselectTodoItem', { value1: line.item.text }) : t('OverviewView.selectTodoItem', { value1: line.item.text })
     : showSource
       ? done ? t('OverviewView.markIncompleteFromSource', { value1: line.item.text, value2: entry.title }) : t('OverviewView.completeTodoItemFromSource', { value1: line.item.text, value2: entry.title })
-      : `${done ? t('OverviewView.markIncomplete') : t('ChatSubagents.done')}：${line.item.text}`
+      : labelValue(done ? t('OverviewView.markIncomplete') : t('ChatSubagents.done'), line.item.text)
   const agentAction = !batch.active && line.item.owner === 'agent' && !done && (
     <span className="overview-actions overview-secondary">
       <button type="button" className="button ghost" aria-label={t('OverviewView.assignToAgent_1297', { value1: line.item.text })} data-tooltip={t('OverviewView.openConversationAndPutThisInTheComposer')}
@@ -461,7 +462,6 @@ function ResumablePanel() {
   )
 }
 
-const WEEKDAY = localized(() => [t('ActivityHeatmap.sun'), t('ActivityHeatmap.mon'), t('routines.tue'), t('ActivityHeatmap.wed'), t('routines.thu'), t('ActivityHeatmap.fri'), t('routines.sat')])
 const PANES = localized(() => ([{ value: 'now', label: t('OverviewView.now') }, { value: 'stats', label: t('OverviewView.statistics') }] as const))
 const TODO_GROUPINGS = localized(() => ([
   { value: 'conversation' as const, label: t('OverviewView.groupByConversation') },
@@ -522,7 +522,7 @@ export function OverviewView() {
     const conversation = row.conversationId ? conversations[row.conversationId] : undefined
     const activity = task ? taskActivity(task, conversations, runs) : conversation ? conversationActivity(conversation, conversation.agent) : null
     return activity?.workers ?? []
-  }), [data.running, tasks, conversations, runs, getLocale()])
+  }), [data.running, tasks, conversations, runs, getLanguage()])
   // What is left to do across conversations: not waiting on anyone, so apart from 等我.
   const todos = overviewTodos(allTodos, conversations, tasks, now, withArchived, kept)
   const filteredTodoEntries = filterOverviewTodos(todos.entries, todoOwner)
@@ -771,7 +771,7 @@ export function OverviewView() {
             const visible = overviewTodos(allTodos, conversations, tasks, now, false, kept)
             setSelectedTodos((current) => pruneTodoSelection(current, selectableTodoTargets(filterOverviewTodos(visible.entries, todoOwner))))
           }
-        }}>{tr('OverviewView.itemsInArchivedConversations', { value1: withArchived ? t('OverviewView.hide') : t('OverviewView.include'), value2: todos.archived })}</button>}
+        }}>{t(withArchived ? 'OverviewView.hideArchivedItems' : 'OverviewView.includeArchivedItems', { count: todos.archived })}</button>}
     </Panel>
   )
   const unread = shows('unread') && <Panel title={t('OverviewView.unread')} count={data.counts.unread}><Rows rows={data.unread} section="unread" /></Panel>
@@ -793,7 +793,7 @@ export function OverviewView() {
       <header className="worktrees-header">
         <div className="worktrees-heading">
           <h2>{t('OverviewEntry.overview_1276')}</h2>
-          <p className="muted">{tr('OverviewView.todayDate', { value1: today.getMonth() + 1, value2: today.getDate(), value3: WEEKDAY[today.getDay()] })}</p>
+          <p className="muted">{dayWithWeekday(today)}</p>
         </div>
         {statsSupported && <>
           <Segmented labelId="overview-pane" value={pane} options={PANES} onChange={(next) => {

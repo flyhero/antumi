@@ -3,6 +3,7 @@ import { t } from '../i18n'
 import { BoltIcon, BrainIcon, LockIcon } from './icons'
 import { Segmented, Toggle } from './SettingsControls'
 import { ChatModelMenu, ChatPicker, PickerItem, PickerShell, type ModelDefaultChoice, type ModelOption, type PickerOption, type PickerSize } from './ChatPicker'
+import { labelValue } from '../text-punctuation'
 
 // A model together with the speed tiers it runs at; none listed, no speed row for it.
 export type RouteModel = ModelOption & { tiers?: readonly PickerOption[] }
@@ -130,7 +131,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
               role="menuitemradio"
               aria-checked={each.value === agent}
               aria-label={each.label}
-              title={each.description ? `${each.label}：${each.description}` : each.label}
+              title={each.description ? labelValue(each.label, each.description) : each.label}
               className="model-route-agent"
               disabled={each.disabled}
               onClick={() => { if (each.value !== agent) onAgent?.(each.value) }}
@@ -203,7 +204,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
     return (
       <PickerShell
         label={t('ModelRoutePicker.label')}
-        spoken={`${t('ModelRoutePicker.label')}：${[current?.label, providerName, modelSpoken, effortName].filter(Boolean).join(' · ')}`}
+        spoken={labelValue(t('ModelRoutePicker.label'), [current?.label, providerName, modelSpoken, effortName].filter(Boolean).join(' · '))}
         lead={current?.icon}
         tone={tone}
         disabled={disabled}
@@ -229,7 +230,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
       {agentShown && (
         <PickerShell
           label={t('ModelRoutePicker.agentLabel')}
-          spoken={`${t('ModelRoutePicker.agentLabel')}：${[current?.label ?? placeholder, providerName].filter(Boolean).join(' · ')}`}
+          spoken={labelValue(t('ModelRoutePicker.agentLabel'), [current?.label ?? placeholder, providerName].filter(Boolean).join(' · '))}
           lead={current?.icon}
           tone={tone}
           disabled={disabled}
@@ -246,7 +247,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
       {!unpicked && (
         <PickerShell
           label={t('AgentModelPicker.model')}
-          spoken={`${t('AgentModelPicker.model')}：${modelName}`}
+          spoken={labelValue(t('AgentModelPicker.model'), modelName)}
           disabled={disabled}
           title={title}
           align={align}
@@ -344,7 +345,7 @@ function SpeedControl({ tiers, tier, disabled, title, align, placement, onTier }
     )
   }
   const standard = tiers.find((each) => each.value === 'default')?.label ?? t('ModelRoutePicker.standard')
-  const state = `${t('AgentProfiles.speed')}：${on ? single.label : standard}`
+  const state = labelValue(t('AgentProfiles.speed'), on ? single.label : standard)
   return (
     <button
       ref={button}

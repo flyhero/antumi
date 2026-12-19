@@ -67,7 +67,7 @@ export function PetPermissionBubble({
   onOpenTarget(target: ActionableTarget): void
   onDismiss(entry: PopupEntry): void
 }) {
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   const conversations = useCore((s) => s.conversations)
   const agentProfiles = useCore((s) => s.agentProfiles)
   const tasks = useCore((s) => s.tasks)
@@ -81,24 +81,24 @@ export function PetPermissionBubble({
 
   const pending = useMemo(
     () => items.filter((item): item is RequestItem => (item.kind === 'approval' || item.kind === 'question') && item.resolution === null),
-    [items, locale]
+    [items, language]
   )
   const tools = useMemo(
     () => new Map(items.flatMap((item) => (item.kind === 'tool' ? [[item.id, item] as const] : []))),
-    [items, locale]
+    [items, language]
   )
   const state = useMemo(
     () => items.findLast((item): item is StateItem => item.kind === 'state') ?? null,
-    [items, locale]
+    [items, language]
   )
   const roots = useMemo(
     () => (conversation ? (conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath]) : []),
-    [conversation, locale]
+    [conversation, language]
   )
-  const shorten = useMemo(() => pathShortener(roots), [roots, locale])
+  const shorten = useMemo(() => pathShortener(roots), [roots, language])
   const surface = useMemo(
     () => (entry ? buildSurface(entry, conversation, tasks, onOpenTarget) : null),
-    [entry, conversation, tasks, onOpenTarget, locale]
+    [entry, conversation, tasks, onOpenTarget, language]
   )
 
   useEffect(() => (error ? scheduleErrorToastDismiss(dismissError).cancel : undefined), [error])

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { PluginInfo, PluginSettingField, PluginSettingsState } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { perform } from '../core-store'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { pluginName } from '../plugin-name'
 import { errorField, initialForm, localizedField, settingsChange, settingsDirty, settingsErrors, type PluginSettingsParts, type SettingsForm } from '../plugin-settings-form'
 import { CloseIcon } from './icons'
@@ -73,7 +73,7 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
 
   const control = (field: PluginSettingField) => {
     if (field.type !== 'secret') return <PluginFieldRow key={field.key} field={field} value={form?.values[field.key]} error={errors[field.key]} disabled={saving} idPrefix={ids} onChange={(value) => setValue(field.key, value)} />
-    const own = localizedField(field, getLocale())
+    const own = localizedField(field, getLanguage())
     const id = `${ids}-${field.key}`
     const error = errors[field.key]
     const described = `${id}-hint`

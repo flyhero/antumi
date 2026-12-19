@@ -22,7 +22,7 @@ describe('running a plugin command through a real plugin process', () => {
     await pluginFixture(from, { id, source: null, behavior: { features: ['command'], ...behavior }, extra: { access: ACCESS, contributes } })
     return backend.plugins.install({ kind: 'local', path: from })
   }
-  const log = async (id: string) => (await readFile(path.join(root, 'plugins', id, '1.0.0', 'calls.log'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line) as { method: string; params: { id: string; args?: unknown; context: { locale: string; dataDir: string; settings: unknown } } })
+  const log = async (id: string) => (await readFile(path.join(root, 'plugins', id, '1.0.0', 'calls.log'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map((line) => JSON.parse(line) as { method: string; params: { id: string; args?: unknown; context: { locale: string; language?: string; dataDir: string; settings: unknown } } })
 
   it('runs a declared command with its args, the call context and the host', async () => {
     const info = await install('acme.cmd', { commandResult: { notice: 'done', open: 'https://example.com/x' }, hostCalls: [{ method: 'storage.set', params: { key: 'ran', value: 1 } }] })
@@ -54,6 +54,17 @@ describe('running a plugin command through a real plugin process', () => {
     await backend.plugins.deliverSchedule(info.id, 'tock')
     const locales = (await log(info.id)).map((call) => call.params.context.locale)
     expect(locales).toEqual([seen, seen, seen])
+  })
+
+  it('gives a plugin any interface language a client runs in beside its Chinese or English, which older SDKs and cores read', async () => {
+    const info = await install('acme.cmd', { features: ['command', 'schedule'] })
+    await backend.plugins.command(info.id, 'open-it', undefined, 'pt-BR')
+    await backend.close()
+    const saved = JSON.parse(await readFile(path.join(root, 'plugins', 'active.json'), 'utf8'))
+    expect(saved).toMatchObject({ locale: 'en', language: 'pt-BR' })
+    backend = await backendService(root)
+    await backend.plugins.deliverSchedule(info.id, 'tick')
+    expect((await log(info.id)).map((call) => [call.params.context.locale, call.params.context.language])).toEqual([['en', 'pt-BR'], ['en', 'pt-BR']])
   })
 
   it('returns what the handler answers', async () => {

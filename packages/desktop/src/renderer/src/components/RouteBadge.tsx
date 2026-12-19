@@ -14,7 +14,7 @@ export function routeText(conversation: Pick<Conversation, 'agent' | 'route'>): 
   const title = route.reason === 'served' ? t('RouteBadge.onProvider', { value1: name })
     : route.reason === 'agent-unsupported' ? t('RouteBadge.ownAccount', { value1: agentLabel(conversation.agent), value2: name })
     : t('RouteBadge.unavailable', { value1: name })
-  return { name, short: route.reason === 'agent-unsupported' ? t('RouteBadge.ownAccountShort', { value1: agentLabel(conversation.agent) }) : name, title }
+  return { name, short: route.reason === 'agent-unsupported' ? t('RouteBadge.ownAccountShort') : name, title }
 }
 
 export function RouteBadge({ conversation, locked = false, tooltipSide }: {

@@ -12,6 +12,7 @@ describe('naming tool calls as the computer does', () => {
     expect(toolLabel('fileChange')).toBe(strings.toolNames.modifyFiles)
     expect(toolLabel(`mcp__antumi__${MANAGEMENT_TOOLS.profileList}`)).toBe(strings.antumiTools.profileList)
     expect(toolLabel(`mcp__antumi__${AGENT_CALL_TOOLS.dispatch}`)).toBe(strings.antumiTools.agentDispatch)
+    expect(toolLabel(`mcp__antumi__${SQUAD_TOOL_NAMES.steer}`)).toBe(strings.antumiTools.squadSteer)
     expect(toolLabel(`mcp__antumi__${SQUAD_TOOL_NAMES.roster}`)).toBe(strings.antumiTools.squadRoster)
     expect(toolLabel(`mcp__antumi__${PULL_REQUEST_TOOLS.create}`)).toBe(strings.antumiTools.pullRequestCreate)
     expect(toolLabel('mcp__antumi__browser_navigate')).toBe(strings.browserTools.navigate)

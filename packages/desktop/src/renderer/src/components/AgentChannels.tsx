@@ -21,6 +21,7 @@ import { InfoTip } from './InfoTip'
 import { Toggle } from './SettingsControls'
 import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
 import './agent-channels.css'
+import { parenthesized } from '../text-punctuation'
 
 // The whole chat, loaded when a question's conversation is opened: the agent page does without it.
 const ChannelConversationDialog = lazy(() => import('./ChannelConversationDialog').then((module) => ({ default: module.ChannelConversationDialog })))
@@ -332,7 +333,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       <Option checked={draft.allowDirect} onChange={(allowDirect) => setDraft({ ...draft, allowDirect })} label={t('AgentChannels.allowDirect')} />
       {followUpsSupported && <Option checked={draft.followUps} onChange={(followUps) => setDraft({ ...draft, followUps })} label={t('AgentChannels.followUps')} info={t('AgentChannels.followUpsHint')} />}
       {followUpsSupported && draft.followUps && descriptor.followUpScopes && <div className="agent-channel-needs">
-        <p className="squad-block-hint muted">{t('AgentChannels.followUpsScope', { scope: descriptor.followUpScopes.join('、') })}</p>
+        <p className="squad-block-hint muted">{t('AgentChannels.followUpsScope', { scope: descriptor.followUpScopes.join(t('labels.listSeparator')) })}</p>
         <CopyButton text={JSON.stringify({ scopes: { tenant: descriptor.followUpScopes, user: [] } }, null, 2)} label={t('AgentChannels.copyScopes')}>{t('AgentChannels.copyScopes')}</CopyButton>
       </div>}
     </div>
@@ -483,7 +484,7 @@ export function ChannelRequests({ channel }: { channel: Channel }) {
         <button type="button" className="agent-channel-request" aria-expanded={opened === request.id} onClick={() => setOpened(opened === request.id ? null : request.id)}>
           <span className="agent-channel-request-heading"><span className="agent-channel-request-text">{request.text || t('AgentChannels.imagesOnly')}</span><span className="agent-channel-request-toggle">{t(opened === request.id ? 'AgentChannels.collapseDetail' : 'AgentChannels.viewDetail')}</span></span>
           <span className="agent-channel-request-meta">
-            <span data-state={request.state}>{t(`AgentChannels.request.${request.state}`)}{request.refusal ? `（${refusalText(request.refusal)}）` : ''}</span>
+            <span data-state={request.state}>{t(`AgentChannels.request.${request.state}`)}{request.refusal ? parenthesized(refusalText(request.refusal)) : ''}</span>
             <span>{request.asker}{request.direct ? ` · ${t('AgentChannels.direct')}` : ` · ${request.place}`}</span>
             <span>{timeAgo(request.createdAt, now)}</span>
             {request.images > 0 && <span>{t('AgentChannels.images', { count: request.images })}</span>}

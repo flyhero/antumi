@@ -1,5 +1,5 @@
 import { SupportActions } from './ContactAuthor'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { openTerminal, selectConversation, selectTask, setWorktreesOpen, showError, useCore } from '../core-store'
 import { timeAgo } from '../conversation-state'
@@ -13,6 +13,7 @@ import { Spinner } from './Spinner'
 import { projectName } from './ProjectPicker'
 import type { WorktreeBranchResult } from '@antumi/protocol'
 import { askConfirm, askConfirmWithOption } from '../confirm-dialog'
+import { joinSemicolons } from '../text-punctuation'
 
 const GROUP_TEXT: Record<WorktreeGroupId, { title: string; note: string }> = localized(() => ({
   cleanable: { title: t('WorktreeManager.cleanable'), note: t('WorktreeManager.taskCompletedOrCancelledWithNoUncommittedChanges') },
@@ -39,7 +40,7 @@ export async function cleanWithConfirm(paths: readonly string[], subject: string
   const progress = await cleanOneByOne(paths, (path) => cleanWorktrees([path], choice.option), onProgress)
   if (progress.failed.size > 0) {
     const reasons = [...new Set([...progress.failed.values()].map((reason) => reasonText(reason, reason)))]
-    showError(t('WorktreeManager.worktreesWereNotCleaned', { value1: progress.failed.size, value2: reasons.join('；') }))
+    showError(t('WorktreeManager.worktreesWereNotCleaned', { value1: progress.failed.size, value2: joinSemicolons(reasons) }))
   }
   return progress
 }
@@ -133,7 +134,7 @@ export function WorktreeManager() {
   const list = useWorktrees((s) => s.list)
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
-  const live = useMemo(() => (list ? worktreeRows(list, tasks, conversations) : []), [list, tasks, conversations, getLocale()])
+  const live = useMemo(() => (list ? worktreeRows(list, tasks, conversations) : []), [list, tasks, conversations, getLanguage()])
   // While a clean runs the page holds the rows it started from, so each one cleaned can fold away
   // in place even as the list reloads without it.
   const [cleaning, setCleaning] = useState<{ rows: readonly WorktreeRow[]; progress: CleanProgress } | null>(null)
@@ -185,7 +186,7 @@ export function WorktreeManager() {
       <header className="worktrees-header">
         <div className="worktrees-heading">
           <h2>Worktree</h2>
-          <p className="muted">{tr('WorktreeManager.totalUsedCleanable', { value1: summary.count, value2: formatBytes(summary.bytes), value3: summary.counting ? t('WorktreeManager.stillCalculating') : '', value4: summary.cleanable })}</p>
+          <p className="muted">{tr('WorktreeManager.totalUsedCleanable', { value1: summary.count, value2: formatBytes(summary.bytes), counting: summary.counting ? 'yes' : 'no', value4: summary.cleanable })}</p>
           <p className="muted">{tr('WorktreeManager.cleanupDeletesOnlyWorktreeDirectories', { CLEAN_NOTE: CLEAN_NOTE() })}</p>
         </div>
         {freed !== null && <span className="worktrees-freed" role="status"><CheckIcon />{t('WorktreeManager.freed', { size: formatBytes(freed) })}</span>}

@@ -1,4 +1,4 @@
-import type { PluginInfo, PluginViewDeclaration, PluginViewTarget, UiLocale } from '@antumi/protocol'
+import { translationFor, type PluginInfo, type PluginViewDeclaration, type PluginViewTarget } from '@antumi/protocol'
 import { pluginPanelKind, parsePluginPanelKind, isPluginPanel, type UtilityPanelKind } from './utility-panel-order'
 
 export const PLUGIN_VIEWS_FEATURE = 'plugin-views'
@@ -7,8 +7,8 @@ export const PLUGIN_CARDS_FEATURE = 'plugin-chat-cards'
 
 export type PluginViewEntry = { plugin: string; version: string; view: PluginViewDeclaration; title: string }
 
-export function viewTitle(view: PluginViewDeclaration, locale: UiLocale): string {
-  return (locale === 'en' ? view.translations?.en.title : undefined) ?? view.title
+export function viewTitle(view: PluginViewDeclaration, language: string): string {
+  return translationFor(view.translations, language)?.title ?? view.title
 }
 
 // What a panel's switch shows when there is no room for its title: the title's first character,
@@ -20,15 +20,15 @@ export function viewMark(title: string): string {
 
 // The views of one slot that enabled plugins offer now, in the plugin list's order. A plugin core
 // could not start (a problem) offers none: its panel would only ever say so.
-export function pluginViewEntries(plugins: readonly PluginInfo[] | null, slot: PluginViewDeclaration['slot'], locale: UiLocale): PluginViewEntry[] {
+export function pluginViewEntries(plugins: readonly PluginInfo[] | null, slot: PluginViewDeclaration['slot'], language: string): PluginViewEntry[] {
   return (plugins ?? []).flatMap((plugin) => plugin.enabled && !plugin.problem
-    ? (plugin.views ?? []).filter((view) => view.slot === slot).map((view) => ({ plugin: plugin.id, version: plugin.version, view, title: viewTitle(view, locale) }))
+    ? (plugin.views ?? []).filter((view) => view.slot === slot).map((view) => ({ plugin: plugin.id, version: plugin.version, view, title: viewTitle(view, language) }))
     : [])
 }
 
-export function findPanelEntry(plugins: readonly PluginInfo[] | null, kind: UtilityPanelKind, locale: UiLocale): PluginViewEntry | null {
+export function findPanelEntry(plugins: readonly PluginInfo[] | null, kind: UtilityPanelKind, language: string): PluginViewEntry | null {
   const ref = parsePluginPanelKind(kind)
-  return ref ? pluginViewEntries(plugins, 'panel', locale).find((entry) => entry.plugin === ref.plugin && entry.view.id === ref.view) ?? null : null
+  return ref ? pluginViewEntries(plugins, 'panel', language).find((entry) => entry.plugin === ref.plugin && entry.view.id === ref.view) ?? null : null
 }
 
 // The dock after the plugin list changed: a plugin's panel whose view is gone (disabled, removed,

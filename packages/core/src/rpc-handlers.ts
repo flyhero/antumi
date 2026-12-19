@@ -1,3 +1,4 @@
+import type { WebhookNotices } from './webhook-notices'
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import type { AgentProxyService } from './agent-proxy'
@@ -179,7 +180,8 @@ export function createRpcHandlers(
   codingRules?: CodingRuleService,
   configTransfer?: ConfigTransferService,
   // The running plugin system's origins, badges, page events and prompt context.
-  pluginParts?: PluginRpcParts
+  pluginParts?: PluginRpcParts,
+  webhooks?: WebhookNotices
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -235,6 +237,10 @@ export function createRpcHandlers(
     if (!writeback) throw new Rejection('source-writeback-unavailable')
     return writeback
   }
+  const webhookService = (): WebhookNotices => {
+    if (!webhooks) throw new Rejection('webhook-unavailable')
+    return webhooks
+  }
   const mobileService = (): MobileService => {
     if (!mobile) throw new Rejection('mobile-unavailable')
     return mobile
@@ -243,7 +249,7 @@ export function createRpcHandlers(
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'agent-delegation-fast', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'source-squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && pluginFeatureReady(feature, plugins, pluginParts) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'agent-delegation-fast', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'source-squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && pluginFeatureReady(feature, plugins, pluginParts) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'webhook-notices' || Boolean(webhooks)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const presetService = (): DiscussionPresetService => {
     if (!discussionPresets) throw new Rejection('discussion-presets-unavailable')
     return discussionPresets
@@ -793,6 +799,7 @@ export function createRpcHandlers(
     'squads.retry': ({ id, workId }) => squadService().retry(id, workId),
     'squads.roster': ({ id }) => squadService().roster(id),
     'squads.dispatch': ({ id, memberId, instruction, capability, retryOf }) => squadService().dispatch(id, memberId, instruction, capability, retryOf),
+    'squads.steer': async ({ id, workId, text }) => { await squadService().steer(id, workId, text); return OK },
     'squads.finish': async ({ id, summary }) => { await squadService().finish(id, summary); return OK },
     'git.openProject': async ({ path }) => {
       const project = await git.openProject(path)
@@ -889,6 +896,11 @@ export function createRpcHandlers(
     'wechatRemote.setNotification': ({ kind, enabled }) => wechatService().setNotification(kind, enabled),
     'wechatRemote.setEnabled': ({ enabled }) => wechatService().setEnabled(enabled),
     'wechatRemote.remove': () => wechatService().remove(),
+    'webhooks.list': () => webhookService().list(),
+    'webhooks.save': async (input) => { await webhookService().save(input); return OK },
+    'webhooks.delete': async ({ id }) => { await webhookService().delete(id); return OK },
+    'webhooks.resume': async ({ id }) => { await webhookService().resume(id); return OK },
+    'webhooks.test': ({ id }) => webhookService().test(id),
     'mobile.status': () => mobileService().status(),
     'mobile.setEnabled': ({ enabled }) => mobileService().setEnabled(enabled),
     'mobile.setPort': ({ port }) => mobileService().setPort(port),

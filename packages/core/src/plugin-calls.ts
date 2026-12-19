@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginStyleFiles, type PluginView, type PluginViewTarget, type UiLocale } from '@antumi/protocol'
+import { resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import { PluginCallSlots } from './plugin-call-slots'
@@ -120,7 +120,7 @@ export class PluginCalls {
     }
   }
 
-  async pageCall(id: string, page: string, method: string, params: unknown, showTab?: (tabId: string) => void, locale?: UiLocale): Promise<{ result: unknown }> {
+  async pageCall(id: string, page: string, method: string, params: unknown, showTab?: (tabId: string) => void, locale?: InterfaceLanguage): Promise<{ result: unknown }> {
     let counted = false
     try {
       const { runtime, record } = this.page(id, page)
@@ -152,15 +152,17 @@ export class PluginCalls {
   }
 
   // What every call of a plugin's backend carries (PluginCallContext); none without the stores.
-  private async callContext(manifest: PluginManifest, locale?: UiLocale): Promise<PluginCallContext | undefined> {
+  private async callContext(manifest: PluginManifest, locale?: InterfaceLanguage): Promise<PluginCallContext | undefined> {
     if (!this.data || !this.settings) return undefined
     this.registry.rememberLocale(locale)
     const fields = manifest.contributes.settings ?? []
+    // A client's, else the last one seen, else the system's where core runs.
+    const language = locale ?? this.registry.locale ?? resolveUiLocale('system', [Intl.DateTimeFormat().resolvedOptions().locale])
     return {
       settings: this.settings.values(manifest.id, fields),
       secrets: fields.some((field) => field.type === 'secret') ? this.settings.secrets(manifest.id) : {},
-      // A client's, else the last one seen, else the system's where core runs.
-      locale: locale ?? this.registry.locale ?? resolveUiLocale('system', [Intl.DateTimeFormat().resolvedOptions().locale]),
+      locale: resolveUiLocale('system', [language]),
+      language,
       dataDir: await this.data.filesDirectory(manifest.id)
     }
   }
@@ -205,7 +207,7 @@ export class PluginCalls {
   // An `@` source searched, or the item picked from it: one the plugin declares, about a
   // conversation it can read when one is named. Two run per plugin; the rest wait, a newer search
   // of a source replacing one of it still waiting. Waiting included, it ends within MENTION_CALL_MS.
-  async mention(id: string, request: PluginMentionRequest, locale?: UiLocale): Promise<PluginMentionAnswer> {
+  async mention(id: string, request: PluginMentionRequest, locale?: InterfaceLanguage): Promise<PluginMentionAnswer> {
     let release: (() => void) | undefined
     try {
       const record = this.registry.record(id)
@@ -247,7 +249,7 @@ export class PluginCalls {
 
   // A command the user ran: one of those the plugin declares, with what they acted on, at most
   // two at a time per plugin. Its refusals reach the user as its message.
-  async command(id: string, command: string, args: PluginCommandArgs | undefined, locale?: UiLocale): Promise<PluginCommandResult> {
+  async command(id: string, command: string, args: PluginCommandArgs | undefined, locale?: InterfaceLanguage): Promise<PluginCommandResult> {
     let counted = false
     try {
       const record = this.registry.record(id)
@@ -282,7 +284,7 @@ export class PluginCalls {
   // A declarative view's content now: one the plugin declares, about a target it can read (a panel's
   // task or conversation; an overview card has none). At most two calls run per plugin; a request
   // the same as one running joins it.
-  async view(id: string, viewId: string, target: PluginViewTarget | undefined, locale?: UiLocale): Promise<{ view: PluginView }> {
+  async view(id: string, viewId: string, target: PluginViewTarget | undefined, locale?: InterfaceLanguage): Promise<{ view: PluginView }> {
     try {
       const record = this.registry.record(id)
       if (!record.enabled) throw new Error('插件已停用')
@@ -322,7 +324,7 @@ export class PluginCalls {
 
   // No client is involved, so the context's locale is the last one a client used (callContext). The call is
   // bounded by the process's own limit for backend calls.
-  private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<T>, locale?: UiLocale): Promise<T> {
+  private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<T>, locale?: InterfaceLanguage): Promise<T> {
     if (this.registry.closing) throw new Error('插件服务正在关闭')
     const record = this.registry.record(id)
     if (!record.enabled) throw new Error('插件已停用')

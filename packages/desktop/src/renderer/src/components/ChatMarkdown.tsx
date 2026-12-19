@@ -262,7 +262,7 @@ function sameChatMarkdownProps(prev: ChatMarkdownProps, next: ChatMarkdownProps)
 // A reply still streaming is left uncoloured: it would be highlighted again at every delta.
 // runnable: its shell blocks may be run in the conversation's terminal (see ChatRunScope).
 export const ChatMarkdown = memo(function ChatMarkdown({ text, highlight = true, runnable = false, visualization }: ChatMarkdownProps) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const theme = usePreferences((state) => state.markdownTheme)
   const packs = useMarkdownThemePacks()
   const windowsPaths = useCore((state) => state.rpc?.home?.windows) ?? (globalThis.window?.antumi?.platform === 'win32')

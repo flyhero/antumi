@@ -27,11 +27,20 @@ describe('a plugin\'s @ sources', () => {
     const reader = pluginMentionTabs([plugin('a.reader', { access: { antumi: [{ scope: 'conversations:read' }], network: [], files: [], processes: [] } })], 'zh-CN')[0]
     const other = pluginMentionTabs([plugin('a.other')], 'zh-CN')[0]
     if (!reader || !other) throw new Error('no tab')
-    expect(pluginMentionSearch(reader, 'PRO', 'c1', 'en')).toEqual({ id: 'a.reader', source: 'issues', action: 'search', query: 'PRO', locale: 'en', conversationId: 'c1' })
+    expect(pluginMentionSearch(reader, 'PRO', 'c1', 'en')).toEqual({ id: 'a.reader', source: 'issues', action: 'search', query: 'PRO', locale: 'en', language: 'en', conversationId: 'c1' })
     expect(pluginMentionSearch(other, 'PRO', 'c1', 'en')).not.toHaveProperty('conversationId')
     expect(pluginMentionSearch(reader, 'PRO', undefined, 'en')).not.toHaveProperty('conversationId')
-    expect(pluginMentionResolve(reader, { id: 'PROJ-1', title: 'T' }, 'c1', 'zh-CN')).toEqual({ id: 'a.reader', source: 'issues', action: 'resolve', item: 'PROJ-1', locale: 'zh-CN', conversationId: 'c1' })
+    expect(pluginMentionResolve(reader, { id: 'PROJ-1', title: 'T' }, 'c1', 'zh-CN')).toEqual({ id: 'a.reader', source: 'issues', action: 'resolve', item: 'PROJ-1', locale: 'zh-CN', language: 'zh-CN', conversationId: 'c1' })
     expect(pluginMentionResolve(other, { id: 'PROJ-1', title: 'T' }, 'c1', 'zh-CN')).not.toHaveProperty('conversationId')
+  })
+
+  it('label a source in a third interface language and tell core both the language and its Chinese or English', () => {
+    const translated = plugin('acme.track', { mentions: [{ id: 'issues', label: '工单', translations: { en: { label: 'Issues' }, 'pt-BR': { label: 'Chamados' } } }] })
+    expect(pluginMentionTabs([translated], 'pt-BR')[0]?.label).toBe('Chamados')
+    expect(pluginMentionTabs([plugin('acme.track')], 'pt-BR')[0]?.label).toBe('Issues')
+    const tab = pluginMentionTabs([translated], 'pt-BR')[0]
+    if (!tab) throw new Error('no tab')
+    expect(pluginMentionSearch(tab, 'PRO', null, 'pt-BR')).toMatchObject({ locale: 'en', language: 'pt-BR' })
   })
 
   it('give the pasted text an origin with the item and its link when there is one', () => {

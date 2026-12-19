@@ -1,5 +1,5 @@
 import { pluginAccessScopeText, type PluginAccess, type PluginAccessAdded, PluginAccessGrant, PluginAccessScope, PluginContribution, PluginContributionKind, PluginSkipped } from '@antumi/protocol'
-import { getLocale, t, type MessageKey } from './i18n'
+import { getLocale, type MessageKey, t, translation } from './i18n'
 
 export function scopeText(scope: PluginAccessScope): string {
   return pluginAccessScopeText(scope, getLocale())
@@ -11,7 +11,7 @@ export type AccessLine = { id: string; text: string; why?: string }
 export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[] }
 
 function reason(grant: PluginAccessGrant): string | undefined {
-  return (getLocale() === 'en' ? grant.translations?.en.why : undefined) ?? grant.why
+  return translation(grant.translations)?.why ?? grant.why
 }
 
 export function accessView(access: PluginAccess | PluginAccessAdded): AccessView {
@@ -45,7 +45,7 @@ export function accessSummary(access: PluginAccess | undefined): string {
     access.files.length > 0 ? t('PluginAccess.fileCount', { count: access.files.length }) : '',
     access.processes.length > 0 ? t('PluginAccess.processCount', { count: access.processes.length }) : ''
   ].filter(Boolean)
-  return `${antumi} · ${parts.length === 0 ? t('PluginAccess.declaredNone') : t('PluginAccess.declaredSome', { parts: parts.join(t('PluginAccess.listSeparator')) })}`
+  return `${antumi} · ${parts.length === 0 ? t('PluginAccess.declaredNone') : t('PluginAccess.declaredSome', { parts: parts.join(t('labels.listSeparator')) })}`
 }
 
 const KIND_TEXT = {

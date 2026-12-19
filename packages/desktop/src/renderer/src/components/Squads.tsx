@@ -170,7 +170,7 @@ function SquadCard({ squad }: { squad: Squad }) {
           {leader && shownOthers.length > 0 && <span className="squad-org-stem" aria-hidden="true" />}
           <span className="squad-org-row">
             {shownOthers.map((member) => <OrgSeat key={member.id} member={member} />)}
-            {others.length > shownOthers.length && <span className="squad-org-seat" title={others.slice(shownOthers.length).map((member) => member.name).join('、')}><span className="squad-org-face squad-org-more">+{others.length - shownOthers.length}</span></span>}
+            {others.length > shownOthers.length && <span className="squad-org-seat" title={others.slice(shownOthers.length).map((member) => member.name).join(t('labels.listSeparator'))}><span className="squad-org-face squad-org-more">+{others.length - shownOthers.length}</span></span>}
           </span>
         </span>
         <span className="squad-card-foot"><span>{rosterText(squad)}</span></span>

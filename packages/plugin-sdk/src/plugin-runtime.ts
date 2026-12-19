@@ -7,7 +7,6 @@ import type { PluginEvent, PluginEventName, PluginEventOf } from '../../protocol
 import type { PluginCommandArgs, PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 import type { PluginView, PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import type { PluginMentionItem, PluginMentionResolved } from '../../protocol/src/plugin-mentions.js'
-import type { UiLocale } from '../../protocol/src/localization.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
 import { SourceError, sourceProblem } from './source-error.js'
 import type { LoginSession, SourcePlugin } from './source-plugin.js'
@@ -20,7 +19,9 @@ export type PluginCallFields = {
   host: PluginHostClient
   settings: PluginCallContext['settings']
   secrets: PluginCallContext['secrets']
-  locale: UiLocale
+  // The interface language, a BCP 47 tag (zh-CN, en, pt-BR): choose text for it with pickText. An
+  // Antumi before it sends only zh-CN or en.
+  locale: string
   // Reading it throws under an Antumi too old to give one.
   readonly dataDir: string
 }
@@ -181,7 +182,7 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
       host = hostChannel({ supported: hostSupported, signal, send })
       const base: PluginCallFields = {
         signal, host: host.client,
-        settings: context?.settings ?? {}, secrets: context?.secrets ?? {}, locale: context?.locale ?? 'zh-CN',
+        settings: context?.settings ?? {}, secrets: context?.secrets ?? {}, locale: context?.language ?? context?.locale ?? 'zh-CN',
         get dataDir() {
           if (!context) throw new SourceError('request-failed', '当前 Antumi 不提供插件数据目录，请升级 Antumi')
           return context.dataDir

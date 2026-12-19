@@ -24,6 +24,7 @@ import { CopyButton } from './CopyButton'
 import { ChatFind, useChatFindState } from './ChatFind'
 import { DiscussionAttachments } from './DiscussionAttachments'
 import { askConfirm } from '../confirm-dialog'
+import { parenthesized } from '../text-punctuation'
 
 const ACTIONS: Array<{ action: DiscussionAction; label: string; hint: string }> = localized(() => ([
   { action: 'pause', label: t('DiscussionView.pause'), hint: t('DiscussionView.pauseAfterThisRoundFinishes') },
@@ -185,7 +186,7 @@ const UserPost = memo(function UserPost({ text, names = EMPTY_NAMES, markdown = 
   images?: readonly ChatImage[]
   files?: readonly DiscussionTextFile[]
 }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   return (
     <div className="discussion-msg" data-mine="">
       <span className="discussion-face discussion-face-me" aria-hidden="true">{t('DiscussionView.me')}</span>
@@ -229,7 +230,7 @@ const Post = memo(function Post({ post, discussion, memberNames, topicText, topi
   topicRounds: number
   question?: DiscussionPost
 }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   if (post.kind === 'notice') return <p className="discussion-system">{post.text}</p>
   if (post.kind === 'user') {
     return (
@@ -333,7 +334,7 @@ function FinalDraft({ post, discussion, member, topicText }: { post: DiscussionP
 
 // A review's steps, from the first draft to the final one, with where it stands now.
 const ReviewProgress = memo(function ReviewProgress({ discussion, posts }: { discussion: Discussion; posts: readonly DiscussionPost[] }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const steps = reviewSteps(discussion, posts)
   const label = (step: ReviewStep) => step.stage === 'final' ? (step.version > 0 ? STAGE_LABEL.final(step.version) : t('DiscussionView.stageFinalTodo')) : STAGE_LABEL[step.stage](step.version)
   return (
@@ -352,7 +353,7 @@ const ReviewProgress = memo(function ReviewProgress({ discussion, posts }: { dis
 
 // Research's three steps with how far each got.
 const ResearchProgress = memo(function ResearchProgress({ discussion, posts }: { discussion: Discussion; posts: readonly DiscussionPost[] }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   return (
     <ol className="discussion-steps" aria-label={t('DiscussionView.researchProgress')}>
       {researchSteps(discussion, posts).map((step) => (
@@ -369,7 +370,7 @@ const ResearchProgress = memo(function ResearchProgress({ discussion, posts }: {
 // Research's posts by step: the split, the findings side by side as they were written each on
 // their own, then the report.
 const ResearchRounds = memo(function ResearchRounds({ discussion, posts }: { discussion: Discussion; posts: readonly DiscussionPost[] }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const sideBySide = usePreferences((p) => p.discussionSideBySide)
   const memberNames = useMemo(() => discussion.members.map((member) => member.name), [discussion.members])
   const rounds = new Map<number, DiscussionPost[]>()
@@ -403,7 +404,7 @@ const ResearchRounds = memo(function ResearchRounds({ discussion, posts }: { dis
 // A review's posts by round, each opened by what the round is; reviews of one draft side by side,
 // as they were written each on their own.
 const ReviewRounds = memo(function ReviewRounds({ discussion, posts }: { discussion: Discussion; posts: readonly DiscussionPost[] }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const sideBySide = usePreferences((p) => p.discussionSideBySide)
   const memberNames = useMemo(() => discussion.members.map((member) => member.name), [discussion.members])
   const rounds = new Map<number, DiscussionPost[]>()
@@ -456,7 +457,7 @@ function askedOf(posts: readonly DiscussionPost[], reply: DiscussionPost): Discu
 // after another, or side by side to compare them; the summary is announced by who gives it. A new
 // topic the user moved the group on to opens its first round, and its rounds count from there.
 const Rounds = memo(function Rounds({ discussion, posts }: { discussion: Discussion; posts: readonly DiscussionPost[] }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const sideBySide = usePreferences((p) => p.discussionSideBySide)
   const memberNames = useMemo(() => discussion.members.map((member) => member.name), [discussion.members])
   const rounds = new Map<number, DiscussionPost[]>()
@@ -506,7 +507,7 @@ const Rounds = memo(function Rounds({ discussion, posts }: { discussion: Discuss
 
 // A free chat's posts as they came, with no rounds to group them by.
 const FreeChat = memo(function FreeChat({ discussion, posts }: { discussion: Discussion; posts: readonly DiscussionPost[] }) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const memberNames = useMemo(() => discussion.members.map((member) => member.name), [discussion.members])
   return (
     <>
@@ -572,7 +573,7 @@ function DiscussionViewBody({ id }: { id: string }) {
           {renaming
             ? <TitleEditor title={discussion.title} label={t('DiscussionView.groupChatTitle')} onSave={(title) => void renameDiscussion(id, title)} onDone={() => setRenaming(false)} />
             : <button type="button" className="terminal-view-title conversation-title" title={t('ConversationView.clickToRename', { value1: discussion.title })} onClick={() => setRenaming(true)}>{discussion.title}</button>}
-          <span className="muted">（{discussion.members.length}）</span>
+          <span className="muted">{parenthesized(String(discussion.members.length))}</span>
           {(steps || free) && <span className="discussion-format">{free ? t('discussionFormats.free') : research ? t('discussionFormats.research') : t('discussionFormats.review')}</span>}
           <span className="muted">{discussionProgress(discussion)}</span>
           {!projectsEditable && discussion.projectPaths.length > 0 && <span className="muted" title={discussion.projectPaths.join('\n')}>{projectNames(discussion.projectPaths)}</span>}
@@ -649,7 +650,7 @@ function DiscussionViewBody({ id }: { id: string }) {
           </div>
           <div className="chat-dock">
             {!archived && <DiscussionRequests discussion={discussion} />}
-            {archived && <ArchivedBar what={t('DiscussionView.groupChat_910')} onRestore={() => archiveDiscussion(id, false)} />}
+            {archived && <ArchivedBar kind="groupChat" onRestore={() => archiveDiscussion(id, false)} />}
             <DiscussionComposer ref={composer} id={id} discussion={discussion} archived={archived} busy={busy} onBeforeSend={onBeforeSend} />
           </div>
         </div>

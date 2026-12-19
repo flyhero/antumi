@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { PetCatalogEntry, PetCommunityEntry, PetMetadata, PetPose } from '@antumi/protocol'
 import type { CodexAnimationState } from '../codex-pet-animation'
-import { t, useLocale } from '../i18n'
+import { contentText, t, useLocale } from '../i18n'
 import { BUILTIN_PET, useCommunityPreview, usePetResource } from '../pet-library'
 import { useReducedMotion } from '../reduced-motion'
 import { CodexPetSprite } from './CodexPetSprite'
@@ -79,7 +79,7 @@ export function PetDetailModal({
   onCancelDownload: (id: string) => void
   onRemove?: (id: string) => void
 }) {
-  const locale = useLocale((s) => s.locale)
+  useLocale((s) => s.language)
   const reduced = useReducedMotion()
   const [codexState, setCodexState] = useState<CodexAnimationState | 'gaze'>('idle')
   const [nativeIndex, setNativeIndex] = useState(0)
@@ -126,10 +126,10 @@ export function PetDetailModal({
 
   const displayName = target.kind === 'community'
     ? target.entry.displayName
-    : target.entry.name[locale === 'zh-CN' ? 'zh' : 'en']
+    : contentText(target.entry.name)
   const description = target.kind === 'community'
     ? (target.entry.description ?? '')
-    : target.entry.description[locale === 'zh-CN' ? 'zh' : 'en']
+    : contentText(target.entry.description)
   const format: 'antumi' | 'codex' = target.kind === 'community'
     ? 'codex'
     : (target.entry.format ?? 'antumi')

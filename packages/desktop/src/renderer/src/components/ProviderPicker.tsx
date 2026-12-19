@@ -10,7 +10,7 @@ import { ChatPicker, type PickerOption, type PickerSize } from './ChatPicker'
 export function providerOptions(agent: AgentKind, providers: readonly ModelProvider[], value: string | null): PickerOption[] {
   const missing = Boolean(value && !providers.some((provider) => provider.id === value))
   return [
-    { value: '', label: t('ProviderPicker.ownAccount', { value1: agentLabel(agent) }), description: t('ProviderPicker.ownAccountDescription', { value1: agentLabel(agent) }) },
+    { value: '', label: t('ProviderPicker.ownAccount'), description: t('ProviderPicker.ownAccountDescription', { value1: agentLabel(agent) }) },
     ...(missing && value ? [{ value, label: t('ProviderPicker.unavailable'), description: t('ProviderPicker.unavailableHint'), disabled: true }] : []),
     ...providers.map((provider) => ({
       value: provider.id,
@@ -40,7 +40,7 @@ export function ProviderPicker({ agent, value, onChange, disabled = false, hideW
     <ChatPicker
       label={t('ProviderPicker.provider')}
       value={picked ?? ''}
-      placeholder={t('ProviderPicker.ownAccount', { value1: agentLabel(agent) })}
+      placeholder={t('ProviderPicker.ownAccount')}
       disabled={disabled}
       tone={missing ? 'warning' : undefined}
       title={disabled ? t('ProviderPicker.inherited') : missing ? t('ProviderPicker.unavailableHint') : undefined}

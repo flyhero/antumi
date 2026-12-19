@@ -1,4 +1,4 @@
-import { getLocale } from './i18n'
+import { getLanguage } from './i18n'
 import { checkMove, shortTaskId, type AgentKind, type Task, type TaskStatus } from '@antumi/protocol'
 import type { Preferences } from './preferences'
 
@@ -20,7 +20,7 @@ export const DONE_SHOWN = 10
 const COMPARE: Record<TaskSort, (a: Task, b: Task) => number> = {
   recent: (a, b) => b.updatedAt - a.updatedAt,
   created: (a, b) => b.createdAt - a.createdAt,
-  title: (a, b) => a.title.localeCompare(b.title, getLocale())
+  title: (a, b) => a.title.localeCompare(b.title, getLanguage())
 }
 
 // Dragging changes status only. A cell in a different project is never a drop target.

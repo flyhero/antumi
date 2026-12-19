@@ -1,15 +1,15 @@
 import { create } from 'zustand'
-import type { PluginCommand, PluginCommandArgs, PluginCommandResult, PluginCommandTarget, PluginInfo } from '@antumi/protocol'
+import { translationFor, type PluginCommand, type PluginCommandArgs, type PluginCommandResult, type PluginCommandTarget, type PluginInfo } from '@antumi/protocol'
 import { showError, useCore } from './core-store'
-import { getLocale, t } from './i18n'
+import { getLanguage, getLocale, t } from './i18n'
 import { openWebPage } from './browser-state'
 import { pluginOwnerName } from './plugin-owner-name'
 
 export const PLUGIN_COMMANDS_FEATURE = 'plugin-commands'
 export const commandKey = (pluginId: string, command: string): string => `${pluginId}/${command}`
 
-export function commandTitle(command: PluginCommand, locale = getLocale()): string {
-  return (locale === 'en' ? command.translations?.en.title : undefined) ?? command.title
+export function commandTitle(command: PluginCommand, language = getLanguage()): string {
+  return translationFor(command.translations, language)?.title ?? command.title
 }
 
 // What a result asks of the app: a line to say, a page to open. A command that answers with
@@ -44,7 +44,7 @@ export async function runPluginCommand(ref: CommandRef, args?: PluginCommandArgs
     // plugin said.
     const rpc = useCore.getState().rpc
     if (!rpc) { showError(t('coreStore.notConnectedToAntumiCore')); return null }
-    const result = await rpc.call('plugins.command', { id: ref.pluginId, command: ref.command, ...(args ? { args } : {}), locale: getLocale() }).catch((error: unknown) => {
+    const result = await rpc.call('plugins.command', { id: ref.pluginId, command: ref.command, ...(args ? { args } : {}), locale: getLocale(), language: getLanguage() }).catch((error: unknown) => {
       showError(t('PluginCommands.failed', { plugin, title: ref.title, message: error instanceof Error ? error.message : String(error) }))
       return null
     })

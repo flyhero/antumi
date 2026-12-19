@@ -569,7 +569,7 @@ function MissingAgentCard({ kind, installation }: { kind: AgentKind; installatio
             {opening ? t('InstalledAgentsSettings.openingTerminal') : running ? t('InstalledAgentsSettings.viewInstallationProgress') : failed ? t('InstalledAgentsSettings.retryInstallation') : t('InstalledAgentsSettings.installInTerminal')}
           </button>
           {terminal?.exited && <button type="button" className="button ghost" onClick={() => showTerminal(terminal.id)}>{t('InstalledAgentsSettings.viewInstallationOutput')}</button>}
-          {terminal?.exited && <span className="settings-row-description">{failed ? t('InstalledAgentsSettings.installationFailedExitCodeReviewOutputAndRetry', { value1: terminal.exitCode ?? t('InstalledAgentsSettings.unknown') }) : t('InstalledAgentsSettings.installationCommandFinishedIfCliIsStillMissing')}</span>}
+          {terminal?.exited && <span className="settings-row-description">{failed ? terminal.exitCode === null || terminal.exitCode === undefined ? t('InstalledAgentsSettings.installationFailedUnknownExitCode') : t('InstalledAgentsSettings.installationFailedExitCodeReviewOutputAndRetry', { value1: terminal.exitCode }) : t('InstalledAgentsSettings.installationCommandFinishedIfCliIsStillMissing')}</span>}
         </div>
       )}
       {(installation || hasBackends) && (

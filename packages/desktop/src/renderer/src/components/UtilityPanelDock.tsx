@@ -23,8 +23,8 @@ import { GitPanel } from './GitPanel'
 // A panel's name for a label: a plugin's is its view's title.
 function usePanelName(): (panel: UtilityPanelKind) => string {
   const plugins = useCore((s) => s.plugins)
-  const locale = useLocale((s) => s.locale)
-  return (panel) => utilityPanelName(panel, () => findPanelEntry(plugins, panel, locale)?.title ?? null)
+  const language = useLocale((s) => s.language)
+  return (panel) => utilityPanelName(panel, () => findPanelEntry(plugins, panel, language)?.title ?? null)
 }
 
 function StackedPanelSeparator({ ratio, upperPanel, lowerPanel, onRatioChange }: {

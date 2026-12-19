@@ -65,7 +65,7 @@ export function PluginMarketDetail({ row, busy, installing, status, onInstall }:
       {row.code !== null && <span className="plugin-tag">{row.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode')}</span>}
       {row.status.kind === 'scanned' && <span className="plugin-card-scan">{t('PluginMarket.updatedOn', { date: row.status.at })}</span>}
     </div>
-    {row.kinds.length > 0 && <p className="plugin-market-detail-meta">{t('PluginMarket.contributes', { kinds: row.kinds.join(t('PluginAccess.listSeparator')) })}</p>}
+    {row.kinds.length > 0 && <p className="plugin-market-detail-meta">{t('PluginMarket.contributes', { kinds: row.kinds.join(t('labels.listSeparator')) })}</p>}
     <section className="plugin-market-detail-access">
       <h4>{t('PluginMarket.accessHeading')}</h4>
       {view && isPinnedPluginEntry(entry) ? <div>

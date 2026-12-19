@@ -1,11 +1,12 @@
 import { z } from 'zod'
+import { translationsOf } from './localization'
 import { PluginSettingKey, PluginSettingValue } from './plugin-settings'
 
 // What a plugin's backend does when the user asks (contributes.commands), and where menus offer it
 // (contributes.menus, by command id).
 export const PluginCommandId = z.string().regex(/^[a-z][a-zA-Z0-9.-]{0,63}$/)
 const Title = z.string().min(1).max(64)
-export const PluginCommand = z.object({ id: PluginCommandId, title: Title, translations: z.object({ en: z.object({ title: Title.optional() }) }).optional() })
+export const PluginCommand = z.object({ id: PluginCommandId, title: Title, translations: translationsOf(z.object({ title: Title.optional() })).optional() })
 export type PluginCommand = z.infer<typeof PluginCommand>
 export const PLUGIN_MENU_PLACES = ['task', 'conversation', 'message', 'file'] as const
 const MenuItems = z.array(PluginCommandId).max(16).refine((ids) => new Set(ids).size === ids.length)

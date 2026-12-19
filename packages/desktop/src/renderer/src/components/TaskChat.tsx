@@ -1,7 +1,7 @@
 import { taskPlanActions } from './task-plan-actions'
 import { useSourceUpdateSummary } from '../source-updates'
 import { useAgentCallsSupported } from '../agent-calls'
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useHelperSupported } from '../helper-conversations'
 import { useEffect, useMemo, useState } from 'react'
 import { checkChatResume, shortTaskId, type AgentKind, type Squad, type Task } from '@antumi/protocol'
@@ -134,7 +134,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
   const squad = useCore((s) => (task?.squadId ? s.squads[task.squadId] ?? null : null))
   const surface = useMemo(
     () => (task ? taskSurface(task, tasks, conversation?.planOnly ?? false, bypassable, handoffNow ? (agent?: AgentKind) => openHandoff(agent) : null, squad) : null),
-    [task, tasks, conversation?.planOnly, bypassable, handoffNow, openHandoff, squad, getLocale()]
+    [task, tasks, conversation?.planOnly, bypassable, handoffNow, openHandoff, squad, getLanguage()]
   )
   if (!task || !surface) {
     return null

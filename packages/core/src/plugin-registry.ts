@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import type { PluginIconImage, PluginManifest, UiLocale } from '@antumi/protocol'
+import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginManifest } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
@@ -60,7 +60,7 @@ export class PluginRegistry {
   private readonly icons = new Map<string, PluginIconImage>()
   // Saved records this version cannot read (a newer Antumi's, say), written back as they were.
   private unreadRecords: unknown[] = []
-  private lastLocale?: UiLocale
+  private lastLanguage?: InterfaceLanguage
   private pending: Promise<unknown> = Promise.resolve()
   private isClosing = false
 
@@ -68,7 +68,7 @@ export class PluginRegistry {
 
   get plugins(): readonly Installed[] { return this.registry.plugins }
   get unread(): readonly unknown[] { return this.unreadRecords }
-  get locale(): UiLocale | undefined { return this.lastLocale }
+  get locale(): InterfaceLanguage | undefined { return this.lastLanguage }
   get closing(): boolean { return this.isClosing }
 
   find(id: string): Installed | undefined {
@@ -99,7 +99,9 @@ export class PluginRegistry {
 
   private save(registry: Registry): Promise<void> {
     const stored = registry.plugins.map((record) => record.dev ? { dev: true, manifest: record.manifest, enabled: record.enabled, origin: record.origin } : record)
-    return writePrivateJson(this.pointer, { ...registry, ...(this.lastLocale ? { locale: this.lastLocale } : {}), plugins: [...stored, ...this.unreadRecords] })
+    // locale, which an older core reads, is the language's Chinese or English.
+    const language = this.lastLanguage ? { locale: resolveUiLocale('system', [this.lastLanguage]), language: this.lastLanguage } : {}
+    return writePrivateJson(this.pointer, { ...registry, ...language, plugins: [...stored, ...this.unreadRecords] })
   }
 
   async load(): Promise<void> {
@@ -116,7 +118,7 @@ export class PluginRegistry {
         else this.unreadRecords.push(record)
       }
       if (this.unreadRecords.length > 0) console.error(`[plugins] ${this.unreadRecords.length} saved plugin record(s) could not be read and are left as they are`)
-      this.lastLocale = saved.locale
+      this.lastLanguage = saved.language ?? saved.locale
       this.registry = { ...saved, plugins }
     }
     const marked = new Set<string>()
@@ -177,9 +179,9 @@ export class PluginRegistry {
 
   // Core has no interface language of its own: events and schedules involve no client, so the
   // language is the one a client last sent, kept in the registry file to survive a restart.
-  rememberLocale(locale: UiLocale | undefined): void {
-    if (!locale || locale === this.lastLocale) return
-    this.lastLocale = locale
+  rememberLocale(locale: InterfaceLanguage | undefined): void {
+    if (!locale || locale === this.lastLanguage) return
+    this.lastLanguage = locale
     void this.save(this.registry).catch((error: unknown) => console.error(`[plugins] could not record the interface language: ${message(error)}`))
   }
 

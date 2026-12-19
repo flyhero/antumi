@@ -6,7 +6,7 @@ import {
   type MobileAccess, type MobileBridge, type MobileDevice, type MobilePairing, type MobileRelay, type MobileRelaySetup, type MobileStatus
 } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
-import { openGuide, perform, useCore } from '../core-store'
+import { openGuide, perform, setSettingsOpen, useCore } from '../core-store'
 import { t } from '../i18n'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
 import { agoText } from '../labels'
@@ -21,7 +21,7 @@ export function useMobileSupported(): boolean {
   return useCore((s) => s.rpc?.features.some((feature) => feature === 'mobile' || feature === 'wechat-remote') ?? false)
 }
 
-function useMobileStatus(supported: boolean): [MobileStatus | null, (status: MobileStatus) => void] {
+export function useMobileStatus(supported: boolean): [MobileStatus | null, (status: MobileStatus) => void] {
   const rpc = useCore((s) => s.rpc)
   const [status, setStatus] = useState<MobileStatus | null>(null)
   useEffect(() => {
@@ -114,7 +114,8 @@ export function MobileSettings() {
   )
 }
 
-function AntumiMobileSettings({ status, onStatus }: { status: MobileStatus; onStatus: (status: MobileStatus | null) => void }) {
+export function AntumiMobileSettings({ status, onStatus }: { status: MobileStatus; onStatus: (status: MobileStatus | null) => void }) {
+  const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
   return (
     <>
       <SettingsGroup title={t('MobileSettings.app')} icon={<PhoneIcon />}>
@@ -126,7 +127,7 @@ function AntumiMobileSettings({ status, onStatus }: { status: MobileStatus; onSt
         {status.enabled && (
           <SettingsRow
             label={t('MobileSettings.state')}
-            description={status.addresses.length > 0 ? t('MobileSettings.addresses', { addresses: status.addresses.join('、') }) : t('MobileSettings.noAddresses')}
+            description={status.addresses.length > 0 ? t('MobileSettings.addresses', { addresses: status.addresses.join(t('labels.listSeparator')) }) : t('MobileSettings.noAddresses')}
             control={() => <span className={status.state === 'failed' ? 'mobile-state-failed' : 'muted'} role="status">{stateText(status)}</span>}
           />
         )}
@@ -164,7 +165,10 @@ function AntumiMobileSettings({ status, onStatus }: { status: MobileStatus; onSt
         </SettingsGroup>
       )}
       <SettingsGroup title={t('MobileSettings.push')} icon={<BellIcon />}>
-        <PushRow status={status} onStatus={onStatus} />
+        {webhooks
+          ? <SettingsRow label={t('MobileSettings.pushUrl')} control={() =>
+            <button className="button" type="button" onClick={() => setSettingsOpen(true, 'webhooks')}>{t('Webhook.open')}</button>} />
+          : <PushRow status={status} onStatus={onStatus} />}
       </SettingsGroup>
       <SettingsGroup title={t('MobileSettings.download')} icon={<DownloadIcon />}>
         <SettingsRow
@@ -217,7 +221,7 @@ function WifiRow({ status }: { status: MobileStatus }) {
     <SettingsRow
       label={t('MobileSettings.wifi')}
       description={t('MobileSettings.wifiDescription')}
-      control={() => <span className="muted">{local.length > 0 ? local.join('、') : t('MobileSettings.wifiNone')}</span>}
+      control={() => <span className="muted">{local.length > 0 ? local.join(t('labels.listSeparator')) : t('MobileSettings.wifiNone')}</span>}
     />
   )
 }
@@ -611,7 +615,7 @@ function platformName(platform: MobileDevice['platform']): string {
   return platform === 'android' ? 'Android' : platform === 'ios' ? 'iOS' : platform === 'web' ? t('MobileSettings.web') : t('MobileSettings.otherPlatform')
 }
 
-function PushRow({ status, onStatus }: { status: MobileStatus; onStatus: (status: MobileStatus | null) => void }) {
+export function PushRow({ status, onStatus }: { status: MobileStatus; onStatus: (status: MobileStatus | null) => void }) {
   const [draft, setDraft] = useState(status.pushUrl ?? '')
   useEffect(() => setDraft(status.pushUrl ?? ''), [status.pushUrl])
   const trimmed = draft.trim()

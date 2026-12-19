@@ -93,7 +93,7 @@ describe('plugin data through the plugin service', () => {
     const info = await install()
     expect(info.hasData).toBe(false)
     const { result } = await backend.plugins.pageCall(info.id, 'demo', 'echo', null, undefined, 'en')
-    expect(result).toEqual({ settings: {}, secrets: {}, locale: 'en', dataDir: path.join(root, 'plugin-data', info.id, 'files') })
+    expect(result).toEqual({ settings: {}, secrets: {}, locale: 'en', language: 'en', dataDir: path.join(root, 'plugin-data', info.id, 'files') })
     await backend.data.set(info.id, 'kept', true)
     expect(backend.plugins.list()[0]?.hasData).toBe(true)
     await install('1.1.0')

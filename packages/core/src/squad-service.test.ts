@@ -1095,6 +1095,71 @@ describe('squad execution', () => {
     expect(service.get(taskId).status).toBe('running')
   })
 
+  it.each([
+    { member: 2, capability: 'readOnly' },
+    { member: 3, capability: 'develop' }
+  ] as const)('keeps the leader reachable while member $member waits for $capability work', async ({ member, capability }) => {
+    await start()
+    await dispatch(id(2))
+    await dispatch(id(member), capability)
+    await releaseLeader()
+    const first = workSession(current().works[0]!)
+    await service.resumeChat(taskId)
+    await squads.reconcile()
+    await Promise.all([squads.reconcile(), chats.send(leaderId(), 'Any progress?', [], false, false, 'progress', undefined, true)])
+    const session = chats.get(leaderId()).sessionId!
+    expect(JSON.stringify(userFrames(session))).toContain('Any progress?')
+    expect(workSession(current().works[0]!)).toBe(first)
+    expect(current().works[1]?.state).toBe('queued')
+
+    complete(session, 'Still working')
+    complete(first)
+    await waitFor(() => current().works[0]?.delivered === true)
+    await releaseLeader()
+    await squads.reconcile()
+    expect(current().works[1]?.state).toBe('running')
+    expect(userFrames(workSession(current().works[1]!))).toHaveLength(1)
+  })
+
+  it('keeps the leader available for consecutive messages while queued work is blocked', async () => {
+    await start()
+    const first = await dispatch(id(2))
+    const second = await dispatch(id(2))
+    const findWork = (workId: string) => current().works.find((work) => work.id === workId)!
+    await releaseLeader()
+    expect(findWork(first.id).state).toBe('running')
+    expect(findWork(second.id).state).toBe('queued')
+
+    await service.resumeChat(taskId)
+    const spawnsWithLeader = daemon.spawns.length
+    await chats.send(leaderId(), 'Please keep the API stable')
+    const leaderSession = chats.get(leaderId()).sessionId!
+    complete(leaderSession, 'noted')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+    await squads.reconcile()
+    expect(chats.get(leaderId()).sessionId).toBe(leaderSession)
+    expect(daemon.killed.some((entry) => entry.sessionId === leaderSession)).toBe(false)
+
+    await chats.send(leaderId(), 'One more change')
+    expect(chats.get(leaderId()).chat?.turn).toBe('running')
+    expect(userFrames(leaderSession)).toHaveLength(2)
+    complete(leaderSession, 'done')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+    await squads.reconcile()
+    expect(findWork(first.id).state).toBe('running')
+    expect(findWork(second.id)).toMatchObject({ state: 'queued', conversationId: null })
+    expect(daemon.spawns).toHaveLength(spawnsWithLeader)
+
+    complete(workSession(findWork(first.id)), 'first done')
+    await waitFor(() => findWork(first.id).delivered === true)
+    const spawnsBeforeSecond = daemon.spawns.length
+    await releaseLeader()
+    await squads.reconcile()
+    expect(findWork(second.id).state).toBe('running')
+    expect(daemon.spawns).toHaveLength(spawnsBeforeSecond + 1)
+    expect(userFrames(workSession(findWork(second.id)))).toHaveLength(1)
+  })
+
   it('serializes developers, runs analysis in parallel and reports each result once', async () => {
     await start()
     const first = await dispatch(id(2)); const second = await dispatch(id(3)); const review = await dispatch(id(4), 'readOnly')
@@ -1115,6 +1180,25 @@ describe('squad execution', () => {
     expect(chats.get(runningFirst.conversationId!).sessionId).toBeNull()
     await squads.reconcile()
     expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('成员工作结果'))).toHaveLength(1)
+  })
+
+  it('lets only the leader steer its running work without dispatching another turn', async () => {
+    await start()
+    const work = await dispatch(id(2))
+    const steer = (workId = work.id) => squads.steer(leaderId(), workId, 'Keep the API')
+    await expect(steer()).rejects.toMatchObject({ reason: 'chat-no-steer' })
+    await releaseLeader()
+    const running = current().works[0]!
+    const member = running.conversationId!
+    await expect(squads.steer(member, work.id, 'wrong caller')).rejects.toMatchObject({ reason: 'squad-not-leader' })
+    await expect(steer(id(99))).rejects.toMatchObject({ reason: 'squad-managed' })
+    await steer()
+    expect(chats.chatPage(member).items.filter((item) => item.kind === 'user' && item.steer)).toMatchObject([{ text: '队长补充：Keep the API' }])
+    complete(workSession(running))
+    await waitFor(() => current().works[0]?.state === 'completed')
+    await expect(steer()).rejects.toMatchObject({ reason: 'squad-managed' })
+    expect(chats.chatPage(member).items.filter((item) => item.kind === 'turn')).toHaveLength(1)
+    expect(current().works).toHaveLength(1)
   })
 
   it('takes the user\'s message into a member\'s running turn, and nothing else from them', async () => {

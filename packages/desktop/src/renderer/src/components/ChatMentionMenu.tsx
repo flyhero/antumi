@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject, type HTMLAttributes } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { agentDescriptor, forChannels, canDelegate, takesWork, PluginMentionResolved, PluginMentionResults } from '@antumi/protocol'
@@ -143,7 +143,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   // of its items attaches its text as pasted text, which a core without pasted text cannot keep.
   const pluginsList = useCore((s) => s.plugins)
   const pluginsOn = Boolean(rpc?.features.includes('plugin-mentions') && rpc.features.includes('pasted-text'))
-  const pluginTabs = useMemo(() => pluginsOn ? pluginMentionTabs(pluginsList, getLocale()) : [], [pluginsOn, pluginsList, getLocale()])
+  const pluginTabs = useMemo(() => pluginsOn ? pluginMentionTabs(pluginsList, getLanguage()) : [], [pluginsOn, pluginsList, getLanguage()])
   const supported = (fileMentions || references || delegates || teamsSupported || pluginTabs.length > 0) && agent !== null
   const draftProfileId = draft?.profileId
   const draftMode = draft?.permissionMode
@@ -172,7 +172,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   )
   const baseProfileSections = useMemo(
     () => partitionMentionAgents(callable, direct, agentGroups, { ungrouped: t('AgentGroups.ungrouped'), engine: t('AgentProfiles.engine') }),
-    [callable, direct, agentGroups, getLocale()]
+    [callable, direct, agentGroups, getLanguage()]
   )
   const groupedProfiles = baseProfileSections.some((section) => section.label !== null)
   const searchableGroupNames = useMemo(
@@ -276,7 +276,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
         .filter((entry) => matchesMentionAgent(entry.item.name, mentionGroupName(section), query))
         .map((entry) => toEntry(entry, section.label))
     }))
-  }, [baseProfileSections, query, targets, display, now, getLocale()])
+  }, [baseProfileSections, query, targets, display, now, getLanguage()])
 
   const entries = useMemo(() => {
     if (query === null) return { profiles: [], files: [], projects: [], conversations: [], squads: [] }
@@ -302,7 +302,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
       name: entry.squad.name, disabled: entry.reason !== null, detail: entry.reason ?? [entry.squad.description, entry.squad.members.map((member) => [member.name, delegationQuotaText(entry.quotas.find((quota) => quota.memberId === member.id)?.quota ?? { state: 'unknown', window: null, stale: false }, display, now)].filter(Boolean).join(' ')).join(' · ')].filter(Boolean).join(' · '), opens: null, icon: <SquadIcon />
     })) : []
     return { profiles: profileRows, files: fileRows, projects: projectRows, conversations: conversationRows, squads: squadRows }
-  }, [profileSections, teams, teamsSupported, query, files, projects, cwd, rootsKey, roots.length, display, now, conversations, conversationId, references, dark, getLocale()])
+  }, [profileSections, teams, teamsSupported, query, files, projects, cwd, rootsKey, roots.length, display, now, conversations, conversationId, references, dark, getLanguage()])
   const targetsLoading = asking && targetResult?.key !== targetKey
   const [pluginResult, setPluginResult] = useState<{ key: string; items: readonly PluginMentionItem[]; error: string | null } | null>(null)
   const pluginKeyOf = (tab: PluginMentionTab) => query === null ? null : `${tab.group}\0${conversationId ?? ''}\0${query}`
@@ -331,7 +331,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     let current = true
     // A newer word supersedes an older one: its answer is dropped, and core drops one not yet started.
     const timer = setTimeout(() => {
-      rpc.call('plugins.mention', pluginMentionSearch(activePlugin, query, conversationId, getLocale())).then((answer) => {
+      rpc.call('plugins.mention', pluginMentionSearch(activePlugin, query, conversationId, getLanguage())).then((answer) => {
         if (!current) return
         const results = PluginMentionResults.safeParse(answer)
         setPluginResult({ key: searchKey, items: results.success ? results.data.items : [], error: results.success ? null : t('PluginMention.badAnswer') })
@@ -407,7 +407,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     setResolving(key)
     setResolveError(null)
     try {
-      const resolved = PluginMentionResolved.safeParse(await rpc.call('plugins.mention', pluginMentionResolve(picked.tab, picked.item, conversationId, getLocale())))
+      const resolved = PluginMentionResolved.safeParse(await rpc.call('plugins.mention', pluginMentionResolve(picked.tab, picked.item, conversationId, getLanguage())))
       if (!resolved.success) throw new Error(t('PluginMention.badAnswer'))
       const target = await attachPluginText(conversationId ?? null, resolved.data.text, pluginMentionOrigin(picked.tab, picked.item, resolved.data))
       if (!target) throw new Error(t('PluginMention.notKept'))

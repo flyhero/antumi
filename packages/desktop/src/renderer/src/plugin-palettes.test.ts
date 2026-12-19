@@ -36,7 +36,7 @@ const owner = { id: 'acme.look', name: 'Look' }
 describe('reading a plugin palette', () => {
   it('takes a palette that gives every token for light and dark', () => {
     const read = readPluginPalette(file(), owner, 'looks/sea.json')
-    expect(read).toMatchObject({ palette: { selection: 'plugin:acme.look:sea', plugin: 'acme.look', pluginName: 'Look', path: 'looks/sea.json', id: 'sea', name: 'Sea', nameEn: 'Sea EN' } })
+    expect(read).toMatchObject({ palette: { selection: 'plugin:acme.look:sea', plugin: 'acme.look', pluginName: 'Look', path: 'looks/sea.json', id: 'sea', name: 'Sea', translations: { en: { name: 'Sea EN' } } } })
   })
 
   it('refuses one that leaves tokens out, naming them', () => {

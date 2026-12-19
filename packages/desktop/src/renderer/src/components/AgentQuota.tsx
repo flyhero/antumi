@@ -22,6 +22,7 @@ import { usePreferences, type Preferences } from '../preferences'
 import { adviceText, alternativeAgent, recommendationText } from '../quota-advice-text'
 import { formatClock, resetText, useNow, windowLabel } from '../usage-format'
 import { askConfirm } from '../confirm-dialog'
+import { parenthesized } from '../text-punctuation'
 
 // What quotaVerdict matches a model-specific window against: everything the catalog says of it,
 // since the default model names the real one only in its description.
@@ -136,14 +137,14 @@ export async function confirmQuota(agent: AgentKind, model?: string | null, acco
   const display = usePreferences.getState().usageDisplay
   const suggestion =
     other && otherVerdict && (otherVerdict.state === 'ok' || otherVerdict.state === 'tight')
-      ? t('AgentQuota.stillHasQuotaYouCanSwitchToIt', { value1: agentLabel(other), value2: otherVerdict.window ? `（${quotaText(otherVerdict, display, now)}）` : '' })
+      ? t('AgentQuota.stillHasQuotaYouCanSwitchToIt', { value1: agentLabel(other), value2: otherVerdict.window ? parenthesized(quotaText(otherVerdict, display, now) ?? '') : '' })
       : ''
   // Waiting for the reset is a choice too, where core can start things later.
   const later = useCore.getState().rpc?.features.includes('schedules')
     ? t('AgentQuota.youCanAlsoCancelAndUseTheClock')
     : ''
   return askConfirm({
-    message: t('AgentQuota.hasUsedItsQuotaStartWithAnyway', { value1: agentLabel(agent), value2: spaced(windowLabel(verdict.window)), value3: reset ? `，${reset}` : '', suggestion: suggestion, later: later, value6: agentLabel(agent) }),
+    message: t('AgentQuota.hasUsedItsQuotaStartWithAnyway', { value1: agentLabel(agent), value2: spaced(windowLabel(verdict.window)), value3: reset ? `${t('labels.clauseSeparator')}${reset}` : '', suggestion: suggestion, later: later, value6: agentLabel(agent) }),
     confirm: t('ConfirmDialog.startAnyway')
   })
 }

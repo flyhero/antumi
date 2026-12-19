@@ -120,7 +120,7 @@ export function SquadLaunchDialog({ task, onSingle }: { task: Task; onSingle(): 
         <fieldset className="squad-launch-ways" disabled={starting}>
           <label>
             <input type="radio" name="squad-launch-way" disabled={!leaderCanPlan} checked={leaderCanPlan && planFirst} onChange={() => setPlanFirst(true)} />
-            <span>{leaderCanPlan ? tr('SquadLaunchDialog.recommended', { value1: planTitle, value2: planDetail }) : <>{planTitle}{planDetail}</>}</span>
+            <span>{leaderCanPlan ? tr('SquadLaunchDialog.recommended', { strong: (children) => <b>{children}</b>, detail: planDetail }) : <>{planTitle}{planDetail}</>}</span>
           </label>
           <label><input type="radio" name="squad-launch-way" checked={!leaderCanPlan || !planFirst} onChange={() => setPlanFirst(false)} /><span><b>{t('SquadLaunchDialog.startDirectly')}</b><span className="muted">{t('SquadLaunchDialog.theLeaderBreaksDownTaskDetailsAndAssigns')}</span></span></label>
         </fieldset>

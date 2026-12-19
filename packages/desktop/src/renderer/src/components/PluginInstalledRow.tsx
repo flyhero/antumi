@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { PetMetadata, PluginContribution, PluginInfo } from '@antumi/protocol'
 import { setSettingsOpen as openSettings, useCore, usePluginPagesSupported, type perform } from '../core-store'
-import { getLocale, t } from '../i18n'
+import { contentText, t } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { flagReason, installedStatus, statusText } from '../plugin-market-view'
 import { pluginRunsLines } from '../plugin-events-view'
@@ -26,7 +26,7 @@ function contributionName(plugin: PluginInfo, pets: readonly PetMetadata[], look
     if (item.kind === 'palette') return looks.palettes.find((palette) => palette.plugin === plugin.id && palette.path === item.name)?.name
     if (item.kind !== 'pet') return undefined
     const pet = pets.find((each) => each.plugin?.id === plugin.id && each.plugin.path === item.name)
-    return pet ? pet.name[getLocale() === 'en' ? 'en' : 'zh'] : undefined
+    return pet ? contentText(pet.name) : undefined
   }
 }
 

@@ -3,6 +3,7 @@ import { t } from './i18n'
 import { showError, useCore } from './core-store'
 import { reasonText } from './labels'
 import { cleanWorktrees } from './worktree-store'
+import { joinSemicolons } from './text-punctuation'
 
 // Whether core cleans an archived conversation's worktree and lays it out again when it is taken out.
 export function archivedWorktreesSupported(): boolean {
@@ -43,7 +44,7 @@ export async function cleanAway(paths: readonly string[]): Promise<boolean> {
   const failed = results.filter((result) => !result.removed)
   if (failed.length > 0) {
     const reasons = [...new Set(failed.map((result) => reasonText(result.reason ?? 'worktree-failed', result.reason ?? '')))]
-    showError(t('WorktreeManager.worktreesWereNotCleaned', { value1: failed.length, value2: reasons.join('；') }))
+    showError(t('WorktreeManager.worktreesWereNotCleaned', { value1: failed.length, value2: joinSemicolons(reasons) }))
   }
   return failed.length === 0
 }

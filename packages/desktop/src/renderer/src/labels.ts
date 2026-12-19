@@ -1,5 +1,6 @@
-import { getLocale, localized, t } from './i18n'
+import { getLanguage, getLocale, localized, t } from './i18n'
 import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, agentDescriptor, type AgentKind, type ChannelProfileBlocker, type MemoryOrigin, type PullRequestBlocker, type PullRequestEligibility, type PullRequestFailure, type PullRequestHostKind, type PullRequestProblem, type SourceFailure, type SourceProblem, type TaskStatus } from '@antumi/protocol'
+import { labelValue, parenthesized } from './text-punctuation'
 
 export const STATUS_LABEL: Record<TaskStatus, string> = localized(() => ({
   pending: t('labels.pending'),
@@ -47,7 +48,7 @@ const SOURCE_FAILURES_WITH_DETAIL: readonly SourceFailure[] = ['invalid-settings
 
 export function sourceProblemText(problem: SourceProblem): string {
   const text = SOURCE_FAILURE_TEXT[problem.code]
-  return SOURCE_FAILURES_WITH_DETAIL.includes(problem.code) ? `${text}（${problem.message}）` : text
+  return SOURCE_FAILURES_WITH_DETAIL.includes(problem.code) ? `${text}${parenthesized(problem.message)}` : text
 }
 
 const PULL_REQUEST_FAILURE_TEXT: Record<PullRequestFailure, string> = localized(() => ({
@@ -77,7 +78,7 @@ const CNB_FAILURE_TEXT: Record<PullRequestFailure, string> = localized(() => ({
 // The host's own words say what it refused; what the network did stands on its own.
 export function pullRequestProblemText(problem: PullRequestProblem, host?: PullRequestHostKind): string {
   const text = (host === 'cnb' ? CNB_FAILURE_TEXT : host === 'gitlab' ? GITLAB_FAILURE_TEXT : PULL_REQUEST_FAILURE_TEXT)[problem.code]
-  return problem.code === 'forbidden' || problem.code === 'request-failed' ? `${text}（${problem.message}）` : text
+  return problem.code === 'forbidden' || problem.code === 'request-failed' ? `${text}${parenthesized(problem.message)}` : text
 }
 
 const PULL_REQUEST_BLOCKER_TEXT: Record<Exclude<PullRequestBlocker, 'base-missing'>, string> = localized(() => ({
@@ -106,6 +107,13 @@ export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility,
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
+  'webhook-limit': t('Webhook.limit'),
+  'webhook-storage': t('Webhook.storage'),
+  'webhook-url': t('Webhook.invalid'),
+  'webhook-secret': t('Webhook.invalidSecret'),
+  'webhook-paused': t('Webhook.paused'),
+  'webhook-missing': t('Webhook.missing'),
+  'webhook-unavailable': t('Webhook.missing'),
   'markdown-url-invalid': t('AgentMarkdown.urlInvalid'),
   'markdown-url-not-file': t('AgentMarkdown.urlNotFile'),
   'markdown-url-too-large': t('AgentMarkdown.tooLarge'),
@@ -116,9 +124,9 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'chat-catalog-empty': t('labels.chatCatalogEmpty'),
   'dsh-catalog-empty': t('labels.dshCatalogEmpty'),
   'dsh-catalog-no-api-key': t('labels.dshCatalogNoApiKey'),
-  'dsh-cli-missing': t('Readiness.missing'),
+  'dsh-cli-missing': t('Readiness.state.missing'),
   'dsh-standalone-cli-required': t('environmentText.standaloneCliRequired'),
-  'dsh-version-probe-failed': t('Readiness.probe-failed'),
+  'dsh-version-probe-failed': t('Readiness.state.probe-failed'),
   'dsh-pnpm-store-mismatch': t('labels.dshPnpmStoreMismatch'),
   'dsh-runtime-install-failed': t('labels.dshRuntimeInstallFailed'),
   'dsh-runtime-missing': t('labels.dshRuntimeMissing'),
@@ -434,12 +442,12 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
 
 export function reasonText(reason: string, fallback: string): string {
   const summary = REASON_WITH_DETAIL[reason]
-  if (summary) return fallback && fallback !== reason ? `${summary}：${fallback}` : summary
+  if (summary) return fallback && fallback !== reason ? labelValue(summary, fallback) : summary
   return REASON_TEXT[reason] ?? fallback
 }
 
 function clock(date: Date): string {
-  return date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  return date.toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
 export function timeOfDay(ms: number): string {
@@ -449,19 +457,26 @@ export function timeOfDay(ms: number): string {
 // "9月25日 09:28": this app's timestamps are recent enough that the year is noise.
 export function dayAndTime(ms: number): string {
   const date = new Date(ms)
-  if (getLocale() === 'en') return `${date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} ${clock(date)}`
-  return t('labels.dateAndTime', { value1: date.getMonth() + 1, value2: date.getDate(), value3: clock(date) })
+  return `${date.toLocaleDateString(getLanguage(), { month: 'short', day: 'numeric' })} ${clock(date)}`
+}
+
+// "12月19日 周六", "Sat, Dec 19": a day with its weekday, set apart by a space where the language
+// would run them together (Chinese writes 12月19日周六).
+export function dayWithWeekday(date: Date): string {
+  const parts = new Intl.DateTimeFormat(getLanguage(), { month: 'short', day: 'numeric', weekday: 'short' }).formatToParts(date)
+  return parts.map((part, index) => {
+    const before = parts[index - 1]
+    const touching = before !== undefined && (part.type === 'weekday' || before.type === 'weekday') && /[\p{L}\p{N}]$/u.test(before.value) && /^[\p{L}\p{N}]/u.test(part.value)
+    return touching ? ` ${part.value}` : part.value
+  }).join('')
 }
 
 // A day and time in a chat, with the year once it is not this one: a conversation can go on for
 // longer than the rest of the app's timestamps.
 export function chatDayAndTime(ms: number, now = Date.now()): string {
-  const year = new Date(ms).getFullYear()
-  if (getLocale() === 'en' && year !== new Date(now).getFullYear()) {
-    const date = new Date(ms)
-    return `${date.toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' })} ${clock(date)}`
-  }
-  return year === new Date(now).getFullYear() ? dayAndTime(ms) : t('labels._2502', { year: year, value2: dayAndTime(ms) })
+  const date = new Date(ms)
+  if (date.getFullYear() === new Date(now).getFullYear()) return dayAndTime(ms)
+  return `${date.toLocaleDateString(getLanguage(), { year: 'numeric', month: 'short', day: 'numeric' })} ${clock(date)}`
 }
 
 // A chat message's time: the time alone today, and the day too before that, so a conversation

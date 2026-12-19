@@ -71,7 +71,7 @@ async function fullToolList(previewDirectory: string) {
     tasks: taskCallToolsOverCore(withCore, conversationId, CORE_FEATURES),
     teams: teamToolsOverCore(withCore, conversationId, CORE_FEATURES),
     askCaller: askCallerToolOverCore(withCore, conversationId),
-    squad: squadToolsOverCore(withCore, conversationId, squadRun),
+    squad: squadToolsOverCore(withCore, conversationId, squadRun, CORE_FEATURES),
     management: await managementToolsOverCore(withCore, conversationId),
     stepProgress: stepProgressTools(),
     todo: todoToolsOverCore(withCore, conversationId),
@@ -168,7 +168,7 @@ describe('mcpInputSchema', () => {
       ...await managementToolsOverCore(withCore, conversationId),
       ...sourceToolsOverCore(withCore, conversationId, { tasks: true, audience: 'issue' }),
       ...sourceToolsOverCore(withCore, conversationId, { tasks: false, audience: 'chat' }),
-      ...squadToolsOverCore(withCore, conversationId, squadRun),
+      ...squadToolsOverCore(withCore, conversationId, squadRun, CORE_FEATURES),
       ...pullRequestToolsOverCore(withCore, conversationId),
       ...workToolsOverCore(withCore, conversationId)
     ]

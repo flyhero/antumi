@@ -10,7 +10,7 @@ import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief } from './squad-pr
 import { SquadStore } from './squad-store'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; deferSubmit?: (taskId: string) => boolean; workFailed?: (notice: WorkFailureNotice) => void }
-type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
+type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steer' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : error instanceof Error ? error.message : String(error)
 const refOf = (work: SquadWork) => `squad:${work.id}`
 const openingRef = (runId: string) => `squad-opening:${runId}`
@@ -320,6 +320,15 @@ export class SquadService {
     if (!run || run.leaderConversationId !== conversationId || run.state !== 'running' || this.tasks.get(run.taskId).status !== 'running') throw new Rejection('squad-not-leader')
     return run
   }
+  async steer(conversationId: string, workId: string, text: string): Promise<void> {
+    const run = this.forLeader(conversationId)
+    const work = run.works.find((each) => each.id === workId)
+    if (!work || !squadWorkOpen(work)) throw new Rejection('squad-managed', '当前团队没有这项工作或工作已结束，消息没有发送')
+    if (work.state === 'queued' || work.state === 'starting' || !work.conversationId) throw new Rejection('chat-no-steer', '成员还在排队或启动，消息没有发送')
+    // Marked as the leader's, so the member does not take it for the user's own word.
+    await this.chats.steer(work.conversationId, `队长补充：${text}`)
+  }
+
   async dispatch(conversationId: string, memberId: string, instruction: string, capability: SquadWork['capability'], retryOf?: string): Promise<SquadWork> {
     const current = this.forLeader(conversationId)
     return this.serially(current.id, async () => {
@@ -784,11 +793,17 @@ export class SquadService {
       }
       return
     }
-    if (leader?.sessionId) await this.chats.stop(leader.id)
-    for (const work of this.store.run(id).works.filter((each) => each.state === 'queued')) {
+    let releaseLeader = leader?.sessionId ? leader.id : null
+    for (const work of run.works.filter((each) => each.state === 'queued')) {
       run = this.store.run(id)
       if (run.works.some((each) => squadWorkActive(each) && (each.memberId === work.memberId || (work.capability === 'develop' && each.capability === 'develop')))) continue
       const member = run.squad.members.find((each) => each.id === work.memberId)!
+      // Keep the leader reachable until a member can actually take its slot.
+      if (releaseLeader) {
+        if (!this.chats.capacityAvailable(member.agent, releaseLeader)) continue
+        await this.chats.stop(releaseLeader)
+        releaseLeader = null
+      }
       if (!this.chats.capacityAvailable(member.agent)) continue
       const conversationId = randomUUID()
       this.announce(this.store.patchWork(id, work.id, { conversationId, state: 'starting' }))

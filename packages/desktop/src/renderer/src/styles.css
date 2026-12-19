@@ -6456,6 +6456,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* Automatic runs by where they stand: one list a group, the page scrolling as a whole. What waits
    on the user leads and carries its count as a badge; the rest count quietly. */
 .inbox-view-switch { flex-shrink: 0; align-self: flex-start; margin-bottom: 12px; }
+/* Many types (a tracker's bugs, tasks, stories…) wrap rather than widen the list. */
+.inbox-type-filter { align-self: flex-start; flex-wrap: wrap; max-width: 100%; }
+.inbox-type-filter button { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; font-size: 12px; }
+.inbox-type-filter .count { font-variant-numeric: tabular-nums; }
 .inbox-automation { flex: 1; min-height: 0; overflow-y: auto; gap: 24px; padding-bottom: 12px; }
 .inbox-automation-group { display: flex; flex-direction: column; gap: 8px; }
 .inbox-automation-group .count { color: var(--text-3); font-size: 12px; }
@@ -9931,6 +9935,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft { justify-content: flex-start; scrollbar-gutter: stable; }
 .chat-draft > .chat-draft-mode { align-self: center; margin: 24px 0; }
 .chat-draft > .chat-draft-start { margin-top: auto; }
+/* Same room for what the page says on both pages, so the composer lands on one line: a single
+   conversation's short welcome centres in it, a group chat's form fills it from the top. The dock and
+   its card get one least height for the same reason. */
+.chat-draft > .chat-draft-start { min-height: min(300px, 36vh); justify-content: center; }
+.chat-draft > .chat-draft-start.discussion-draft-start { justify-content: flex-start; }
+.chat-draft-view .chat-dock { min-height: 168px; }
+.chat-draft-view .chat-input-card { min-height: 88px; }
 
 .chat-draft-start {
   display: flex;

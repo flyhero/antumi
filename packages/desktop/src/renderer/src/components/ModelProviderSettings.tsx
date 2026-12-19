@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { CcSwitchImportSettings } from './CcSwitchImportSettings'
 import { keepProbe, probeProvider, useProviderProbes } from '../provider-probes'
-import { getLocale, t } from '../i18n'
+import { contentText, getLocale, t } from '../i18n'
 import { useLayoutEffect, useId, useRef, useState, type FormEvent } from 'react'
 import {
   AGENT_KINDS, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_PRESET_IDS, agentDescriptor, newApiQuotaText, newApiUsageUrl, providerUrlProblem, providerWireFor, sameModels,
@@ -61,8 +61,8 @@ const CLIPROXYAPI_URL = 'http://127.0.0.1:8317'
 // The most models a provider holds (ModelProvider.models).
 const MODEL_LIMIT = 100
 
-const presetName = (id: ModelProviderPresetId) => (getLocale() === 'en' ? MODEL_PROVIDER_PRESETS[id].translations.en.name : MODEL_PROVIDER_PRESETS[id].name)
-const presetNotes = (id: ModelProviderPresetId) => MODEL_PROVIDER_PRESETS[id].notes.map((note) => (getLocale() === 'en' ? note.en : note.zh))
+const presetName = (id: ModelProviderPresetId) => contentText({ zh: MODEL_PROVIDER_PRESETS[id].name, en: MODEL_PROVIDER_PRESETS[id].translations.en.name })
+const presetNotes = (id: ModelProviderPresetId) => MODEL_PROVIDER_PRESETS[id].notes.map((note) => contentText(note))
 
 export function draftOfPreset(preset: ModelProviderPreset): Draft {
   const blank = { id: null, template: null, apiKey: '', hasKey: false, quotaThreshold: null, anthropicUrl: '', anthropicAuth: 'auth_token' as const, chatUrl: '', responsesUrl: '', geminiUrl: '', geminiAuth: 'api_key' as const, geminiProxy: 'follow' as const, headers: '', smallJobs: 'provider' as const }
@@ -251,12 +251,12 @@ function UnservableHint({ servable, custom, canGemini }: { servable: readonly Ag
   if (unservable.length === 0) return null
   return (
     <>
-      {needs.length > 0 && <span className="chat-command-hint">{t('ModelProviderSettings.agentsNeed', { value1: needs.map((agent) => t('ModelProviderSettings.agentAddress', { value1: agentLabel(agent), value2: wiresOf(agent).map((wire) => t(ADDRESS_LABELS[wire])).join(t('ModelProviderSettings.or')) })).join(t('ModelProviderSettings.listSeparator')) })}</span>}
+      {needs.length > 0 && <span className="chat-command-hint">{t('ModelProviderSettings.agentsNeed', { value1: needs.map((agent) => t('ModelProviderSettings.agentAddress', { value1: agentLabel(agent), value2: wiresOf(agent).map((wire) => t(ADDRESS_LABELS[wire])).join(t('ModelProviderSettings.or')) })).join(t('labels.listSeparator')) })}</span>}
       {/* Counted, not listed: those that can never take it are most agents, named only on asking. */}
       {never.length > 0 && (
         <details className="provider-agents-other">
           <summary>{t('ModelProviderSettings.agentsOther', { count: never.length })}<ChevronDownIcon /></summary>
-          <span className="chat-command-hint">{t('ModelProviderSettings.agentsUnservable', { value1: never.map(agentLabel).join('、') })}</span>
+          <span className="chat-command-hint">{t('ModelProviderSettings.agentsUnservable', { value1: never.map(agentLabel).join(t('labels.listSeparator')) })}</span>
         </details>
       )}
     </>
@@ -530,7 +530,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
         )}
         {unknownAntigravityModels.length > 0 && (
           <span className="chat-command-hint warning">
-            {t('ModelProviderSettings.antigravityModelHint', { value1: unknownAntigravityModels.slice(0, 4).join('、') + (unknownAntigravityModels.length > 4 ? '…' : '') })}
+            {t('ModelProviderSettings.antigravityModelHint', { value1: unknownAntigravityModels.slice(0, 4).join(t('labels.listSeparator')) + (unknownAntigravityModels.length > 4 ? '…' : '') })}
           </span>
         )}
         <div className="provider-model-pickers">
@@ -603,7 +603,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
                   <InfoTip text={t('ModelProviderSettings.headersHint')} />
                 </div>
                 <textarea id={`${keyId}-headers`} className="input mono mcp-args" rows={3} value={draft.headers} onChange={(event) => set({ headers: event.target.value })} spellCheck={false} placeholder="User-Agent: my-client/1.0" aria-invalid={badHeaders.length > 0} />
-                {badHeaders.length > 0 && <span className="chat-command-hint"><span className="warning">{t('ModelProviderSettings.headersInvalid', { value1: badHeaders.map((each) => each.line).join('、') })}</span></span>}
+                {badHeaders.length > 0 && <span className="chat-command-hint"><span className="warning">{t('ModelProviderSettings.headersInvalid', { count: badHeaders.length, value1: badHeaders.map((each) => each.line).join(t('labels.listSeparator')) })}</span></span>}
               </div>
             </>
           )}
@@ -662,7 +662,7 @@ export function providerStatus(provider: Pick<ModelProvider, 'hasKey'>, probe: M
 
 // Two agents by name; more read as a count, every one named in the title and the expanded part.
 function agentsShort(agents: readonly AgentKind[]): string {
-  return agents.length <= 2 ? agents.map(agentLabel).join(t('ModelProviderSettings.listSeparator')) : t('ModelProviderSettings.agentCount', { count: agents.length })
+  return agents.length <= 2 ? agents.map(agentLabel).join(t('labels.listSeparator')) : t('ModelProviderSettings.agentCount', { count: agents.length })
 }
 
 function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProbe, onRefreshQuota, onEdit }: {
@@ -679,7 +679,7 @@ function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProb
   // A failed test opens its row, so what the provider answered is in view without asking.
   const open = expanded ?? failed
   const toggle = () => setExpanded(!open)
-  const agents = provider.agents.map(agentLabel).join(t('ModelProviderSettings.listSeparator'))
+  const agents = provider.agents.map(agentLabel).join(t('labels.listSeparator'))
   const remove = async () => {
     setBusy(true)
     try { await perform((rpc) => rpc.call('modelProviders.remove', { id: provider.id })) } finally { setBusy(false) }
@@ -801,7 +801,7 @@ export function ModelProviderSettings() {
                   <span className="settings-row-label" title={presetName(preset)}>{presetName(preset)}</span>
                   <VerifiedBadge preset={preset} />
                 </span>
-                <span className="settings-row-description agent-install-card-description">{MODEL_PROVIDER_PRESETS[preset].agents.map(agentLabel).join(t('ModelProviderSettings.listSeparator'))}</span>
+                <span className="settings-row-description agent-install-card-description">{MODEL_PROVIDER_PRESETS[preset].agents.map(agentLabel).join(t('labels.listSeparator'))}</span>
               </button>
             ))}
             {PROVIDER_TEMPLATES.map((template) => (

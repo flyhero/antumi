@@ -1,6 +1,7 @@
 import type { ContextMenuParams, MenuItemConstructorOptions } from 'electron'
+import type { NativeLabel } from '../native-text'
 
-export type BrowserContextMenuLabels = (en: string, zh: string) => string
+export type BrowserContextMenuLabels = (key: NativeLabel) => string
 
 export type BrowserContextMenuActions = {
   openLink(url: string): void
@@ -23,31 +24,31 @@ export function browserContextMenuTemplate(
 
   if (params.linkURL) {
     if (/^https?:\/\//i.test(params.linkURL)) {
-      items.push({ label: label('Open Link in New Tab', '在新标签页中打开链接'), click: () => actions.openLink(params.linkURL) })
+      items.push({ label: label('Native.openLinkInNewTab'), click: () => actions.openLink(params.linkURL) })
     }
-    items.push({ label: label('Copy Link Address', '复制链接地址'), click: () => actions.copyText(params.linkURL) })
+    items.push({ label: label('Native.copyLinkAddress'), click: () => actions.copyText(params.linkURL) })
     separator()
   }
 
   if (params.isEditable) {
-    items.push({ label: label('Undo', '撤销'), enabled: params.editFlags.canUndo, click: () => actions.edit('undo') })
-    items.push({ label: label('Redo', '重做'), enabled: params.editFlags.canRedo, click: () => actions.edit('redo') })
+    items.push({ label: label('Native.undo'), enabled: params.editFlags.canUndo, click: () => actions.edit('undo') })
+    items.push({ label: label('Native.redo'), enabled: params.editFlags.canRedo, click: () => actions.edit('redo') })
     separator()
-    items.push({ label: label('Cut', '剪切'), enabled: params.editFlags.canCut, click: () => actions.edit('cut') })
-    items.push({ label: label('Copy', '复制'), enabled: params.editFlags.canCopy, click: () => actions.edit('copy') })
-    items.push({ label: label('Paste', '粘贴'), enabled: params.editFlags.canPaste, click: () => actions.edit('paste') })
-    items.push({ label: label('Select All', '全选'), enabled: params.editFlags.canSelectAll, click: () => actions.edit('selectAll') })
+    items.push({ label: label('Native.cut'), enabled: params.editFlags.canCut, click: () => actions.edit('cut') })
+    items.push({ label: label('Native.copy'), enabled: params.editFlags.canCopy, click: () => actions.edit('copy') })
+    items.push({ label: label('Native.paste'), enabled: params.editFlags.canPaste, click: () => actions.edit('paste') })
+    items.push({ label: label('Native.selectAll'), enabled: params.editFlags.canSelectAll, click: () => actions.edit('selectAll') })
     separator()
   } else if (params.selectionText.trim()) {
-    items.push({ label: label('Copy', '复制'), click: () => actions.edit('copy') })
+    items.push({ label: label('Native.copy'), click: () => actions.edit('copy') })
     separator()
   }
 
-  items.push({ label: label('Back', '后退'), enabled: can.back, click: () => actions.navigate('back') })
-  items.push({ label: label('Forward', '前进'), enabled: can.forward, click: () => actions.navigate('forward') })
-  items.push({ label: label('Reload', '重新加载'), click: () => actions.navigate('reload') })
+  items.push({ label: label('Native.back'), enabled: can.back, click: () => actions.navigate('back') })
+  items.push({ label: label('Native.forward'), enabled: can.forward, click: () => actions.navigate('forward') })
+  items.push({ label: label('Native.reload'), click: () => actions.navigate('reload') })
   if (/^https?:\/\//i.test(params.pageURL)) {
-    items.push({ label: label('Copy Page Address', '复制页面地址'), click: () => actions.copyText(params.pageURL) })
+    items.push({ label: label('Native.copyPageAddress'), click: () => actions.copyText(params.pageURL) })
   }
 
   return items

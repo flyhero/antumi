@@ -3,6 +3,7 @@ import type { ChatModel } from '@antumi/protocol'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
 import { CheckIcon, ChevronDownIcon, PencilIcon, RefreshIcon, SearchIcon, TrashIcon } from './icons'
+import { labelValue } from '../text-punctuation'
 
 // `icon`: a mark before the label, in the menu and on the button, as an agent's. `section`: the
 // heading it is listed under, as an agent's group; options of one section come together. `leading`,
@@ -247,7 +248,7 @@ export function ChatPicker({ id, label, value, placeholder, options, onChange, d
   const icon = buttonIcon ?? picked?.icon
   const shown = iconOnly ? picked?.icon : buttonIcon ? <span className="chat-picker-button-icon-value"><span aria-hidden="true">{buttonIcon}</span><span>{current}</span></span> : icon ? <><span className="chat-picker-icon" aria-hidden="true">{icon}</span>{current}</> : current
   return (
-    <PickerShell id={id} label={label} spoken={`${label}：${current}`} tone={tone} disabled={disabled} title={title} align={align} placement={placement} size={size} iconOnly={iconOnly} lead={lead} value={shown}>
+    <PickerShell id={id} label={label} spoken={labelValue(label, current)} tone={tone} disabled={disabled} title={title} align={align} placement={placement} size={size} iconOnly={iconOnly} lead={lead} value={shown}>
       {(close) => (
         <>
           {!search && <div className="chat-picker-heading">{label}</div>}

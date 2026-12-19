@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { translationsOf } from './localization'
 import { McpServerName } from './mcp'
 
 // What a plugin may ask of Antumi's own data. Core enforces these; nothing outside the list is
@@ -16,7 +17,7 @@ const HttpsOrigin = z.string().max(300).refine((value) => {
   } catch { return false }
 })
 
-export const PluginAccessGrant = z.object({ scope: PluginAccessScope, why: Why.optional(), translations: z.object({ en: z.object({ why: Why.optional() }) }).optional() })
+export const PluginAccessGrant = z.object({ scope: PluginAccessScope, why: Why.optional(), translations: translationsOf(z.object({ why: Why.optional() })).optional() })
 export type PluginAccessGrant = z.infer<typeof PluginAccessGrant>
 export const PluginFileAccess = z.object({ path: z.string().min(1).max(500), mode: z.enum(['read', 'write']) })
 export type PluginFileAccess = z.infer<typeof PluginFileAccess>

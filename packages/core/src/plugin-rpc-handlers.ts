@@ -63,17 +63,17 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.uninstall': async ({ id, deleteData }) => { await pluginService().uninstall(id, deleteData); return OK },
     'plugins.pageFiles': ({ id, page }) => pluginService().pageFiles(id, page),
     'plugins.styleFiles': ({ id }) => pluginService().styleFiles(id),
-    'plugins.pageCall': ({ id, page, method, params, locale }, connection) => pluginService().pageCall(id, page, method, params, (tabId) => connection.notify('browser.showTab', { tabId }), locale),
+    'plugins.pageCall': ({ id, page, method, params, locale, language }, connection) => pluginService().pageCall(id, page, method, params, (tabId) => connection.notify('browser.showTab', { tabId }), language ?? locale),
     'plugins.subscribe': ({ id, page, events }, connection) => {
       if (!pageEvents) throw new Rejection('plugins-unavailable')
       return pageEvents.subscribe(connection, id, page, events)
     },
     'plugins.unsubscribe': ({ id, page }, connection) => { pageEvents?.unsubscribe(connection, id, page); return OK },
     'plugins.settings': ({ id }) => pluginService().settings(id),
-    'plugins.command': ({ id, command, args, locale }) => pluginService().command(id, command, args, locale),
+    'plugins.command': ({ id, command, args, locale, language }) => pluginService().command(id, command, args, language ?? locale),
     'plugins.saveSettings': ({ id, values }) => pluginService().saveSettings(id, values),
-    'plugins.view': ({ id, view, target, locale }) => pluginService().view(id, view, target, locale),
-    'plugins.mention': ({ id, locale, ...request }) => pluginService().mention(id, request, locale),
+    'plugins.view': ({ id, view, target, locale, language }) => pluginService().view(id, view, target, language ?? locale),
+    'plugins.mention': ({ id, locale, language, ...request }) => pluginService().mention(id, request, language ?? locale),
     'plugins.badges': () => {
       if (!badges) throw new Rejection('plugins-unavailable')
       return { badges: badges.list() }

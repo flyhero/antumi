@@ -230,6 +230,7 @@ export class TaskService {
   ) {
     const chats = this.requireChats()
     const target = { id: task.id, title: task.title, agent }
+    launch = { ...launch, beforeStart: this.refuseCalledOff(task.id, launch.beforeStart) }
     if (!initial) return { conversation: await chats.startForTask(target, launch), handoff: undefined }
     if (!chats.prepareInvestigationHandoff) throw new Rejection('chat-unavailable')
     this.checkSourceInitial(this.get(task.id), initial, unattended)
@@ -760,17 +761,23 @@ export class TaskService {
   // A start still on its way is called off for a cancel and waited for: its agent, spawned or not,
   // does not come up, and the start ends as a failed one does, for the cancel to go on from.
   private async callOffStart(id: string): Promise<void> {
-    await this.squads?.callOff(id)
+    // Called off first: a squad's start waited on below may not have reached its chat yet, and only
+    // this refuses its agent there.
     const launch = this.launches.get(id)
+    launch?.abort.abort()
+    await this.squads?.callOff(id)
     if (!launch) return
-    launch.abort.abort()
     this.abortSetup(id)
     const chat = this.get(id).conversationId
     if (chat) await this.chats?.cancelStart?.(chat)
     await launch.ended
   }
-  private refuseCalledOff(id: string): () => void {
-    return () => { if (this.launches.get(id)?.abort.signal.aborted) throw new Rejection('chat-start-cancelled', '智能体启动已取消') }
+  // Every chat a launch starts goes through this, so a cancel refuses whichever start it caught.
+  private refuseCalledOff(id: string, then?: () => void): () => void {
+    return () => {
+      if (this.launches.get(id)?.abort.signal.aborted) throw new Rejection('chat-start-cancelled', '智能体启动已取消')
+      then?.()
+    }
   }
 
   // A cancelled task comes back where its work stands: under review with a worktree, else pending.
@@ -869,7 +876,7 @@ export class TaskService {
         const workspace = await prepareRefineWorkspace(task, dependencies, await this.taskRoot(task))
         const { conversation, handoff } = await this.startTaskChat(task, agent, {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'new',
-          readable: images.readable, allowBypass: bypassable || allowBypass, ...launch, permissionMode, profile: as, beforeStart: this.refuseCalledOff(task.id)
+          readable: images.readable, allowBypass: bypassable || allowBypass, ...launch, permissionMode, profile: as
         }, initial)
         await this.sendInitial(task, conversation.id, chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt), imageIds, handoff)
         return this.changed(this.get(task.id))
@@ -891,7 +898,6 @@ export class TaskService {
       const setupWorktrees = workspace.entries.filter((entry) => entry.created && entry.topLevel).map((entry) => entry.dir)
       const setupAbort = new AbortController()
       const setupEntry = { key: hooks?.setupKey ?? null, controller: setupAbort }
-      const calledOff = this.refuseCalledOff(task.id)
       const canLaunch = () => !setupAbort.signal.aborted && hooks?.shouldSendInitial?.() !== false && !this.launches.get(task.id)?.abort.signal.aborted
       const shouldDeliver = () => canLaunch() && this.get(task.id).status === 'running'
       let failures: string[] = []
@@ -923,7 +929,7 @@ export class TaskService {
         allowBypass: waits ? false : going === 'bypass' || bypassable || allowBypass, ...launch,
         permissionMode: chatMode, workspaceReadOnly: Boolean(coordinator), readOnlyByInstruction: Boolean(coordinator), profile: as,
         // A squad stopped, or a task cancelled, while its agent is still on the way spawns none.
-        beforeStart: () => { calledOff(); if (!canLaunch()) throw new Rejection('chat-start-cancelled', '智能体启动已取消') },
+        beforeStart: () => { if (!canLaunch()) throw new Rejection('chat-start-cancelled', '智能体启动已取消') },
         // A leader going on from its planning reads its brief first, in a handoff if it moved.
         deferOpening: Boolean(coordinator && (resume || initial)),
         ...(coordinator && resume ? { opening: { text: leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator), imageIds } } : {})
@@ -1048,7 +1054,7 @@ export class TaskService {
         const workspace = await prepareRefineWorkspace(task, dependencies, await this.taskRoot(task), { refresh: false })
         await chats.startForTask({ id: task.id, title: task.title, agent }, {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'resume',
-          readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice
+          readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice, beforeStart: this.refuseCalledOff(task.id)
         })
         return kept()
       }
@@ -1056,7 +1062,8 @@ export class TaskService {
       const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, await this.taskRoot(task), Date.now(), this.workspaceStarts(task.id))
       this.store.update(task.id, { repos: workspace.repos })
       const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
-        cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false, session: 'resume', readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice
+        cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false, session: 'resume', readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice,
+        beforeStart: this.refuseCalledOff(task.id)
       })
       // A worktree the user removed comes back without what setup put there; a failure shows in its tab.
       await this.setUp(conversation.id, workspace, setups)

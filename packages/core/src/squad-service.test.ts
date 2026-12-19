@@ -780,6 +780,20 @@ describe('squad execution', () => {
     await expect(start()).resolves.toMatchObject({ state: 'running' })
   })
 
+  it('cancels a task whose leader is still on its way to planning, before its chat starts', async () => {
+    let entered = false
+    let release = () => {}
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    service.setGitGuard(async () => { if (!entered) { entered = true; await hold } })
+    const starting = squads.start(taskId, false, {}, squad.id, undefined, true).catch((error: unknown) => error)
+    await waitFor(() => entered)
+    const cancelling = service.cancel(taskId, undefined)
+    release()
+    await expect(cancelling).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.spawns).toHaveLength(0)
+  })
+
   it('validates the leader and read-only members against the run\'s mode when starting', async () => {
     const validated: Array<{ agent: string; permissionMode?: string }> = []
     const original = chats.validateStartOptions.bind(chats)

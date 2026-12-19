@@ -6,9 +6,6 @@ export function toolLabel(tool: EnvironmentTool): string {
   return isAgentKind(tool) ? agentLabel(tool) : 'Git'
 }
 
-// The platform picks the package manager.
-export const GIT_INSTALL_HINT = () => window.antumi?.platform === 'darwin' ? 'xcode-select --install' : t('environmentText.installGitWithYourSystemPackageManager')
-
 // Every agent Antumi runs, as a sentence names them: "A、B 或 C".
 export function agentNames(): string {
   const labels = AGENT_KINDS.map(agentLabel)

@@ -6,6 +6,7 @@ import { createRpcClient, type RpcConnection, type SourceDescriptor } from '@ant
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { SettingsPage } from './SettingsPage'
+import { SkillsSettingsSection } from './SkillsSettingsSection'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -65,4 +66,32 @@ it('shows delegation Fast consent only on a supporting core and warns about quot
   useCore.setState({ chatSettings: { ...chatSettings, allowAgentFast: false } })
   expect(render()).toContain('允许智能体在委派时使用 Fast')
   expect(render()).toContain('Fast 可能消耗更多额度')
+})
+
+describe('Git installation hints', () => {
+  const git = { tool: 'git', status: 'missing', version: null, path: null, signedIn: null } as const
+  const environment = { checkedAt: 1, searchPath: [], checks: [git] }
+
+  for (const [name, page] of [['updates', SettingsPage], ['skills', SkillsSettingsSection]] as const) {
+    it(`offers only known backend commands in ${name}`, () => {
+      const markup = () => renderToStaticMarkup(createElement(page))
+      useCore.setState({ settingsSection: 'about', environment })
+      expect(markup()).toContain('用系统的包管理器安装 git')
+      expect(markup()).not.toContain('复制命令')
+      setLocale('en')
+      for (const [manager, sudo, command] of [
+        ['apt-get', true, 'sudo apt-get install git'],
+        ['apk', false, 'apk add git'],
+        ['winget', false, 'winget install --id Git.Git -e'],
+        ['xcode-select', false, 'xcode-select --install']
+      ] as const) {
+        useCore.setState({ environment: { ...environment, checks: [{ ...git, gitInstaller: { manager, sudo } }] } })
+        expect(markup()).toContain(`<code>${command}</code>`)
+        expect(markup()).toContain('Copy command')
+      }
+      useCore.setState({ environment: { ...environment, checks: [{ ...git, gitInstaller: { manager: 'unknown', sudo: false } }] } })
+      expect(markup()).toContain('Install git with your system package manager')
+      expect(markup()).not.toContain('Copy command')
+    })
+  }
 })

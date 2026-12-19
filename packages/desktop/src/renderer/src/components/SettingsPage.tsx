@@ -68,8 +68,8 @@ import { ArchivedConversationSettings } from './ArchivedConversationSettings'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { AgentAccountSettings } from './AgentAccountSettings'
 import { AgentProxySettings } from './AgentProxySettings'
-import { CopyButton } from './CopyButton'
-import { checkStatusText, GIT_INSTALL_HINT } from '../environment-text'
+import { GitInstallHint } from './GitInstallHint'
+import { checkStatusText } from '../environment-text'
 import { settingsSectionOf, sourceSearchTerms, SOURCES_SECTION } from '../source-settings-route'
 import { matches, matchesTerms, matchesTitle, searchPanel, sectionPanels } from '../settings-search'
 import { SourceSettingsList } from './SourceSettingsList'
@@ -765,8 +765,7 @@ function GitRow() {
           <span className="environment-pill" data-level={missing ? 'danger' : 'ok'}>{checkStatusText(git)}</span>
           {missing && (
             <span className="environment-fix">
-              <code>{GIT_INSTALL_HINT()}</code>
-              <CopyButton text={GIT_INSTALL_HINT()} label={t('InstalledAgentsSettings.copyCommand')} />
+              <GitInstallHint />
             </span>
           )}
         </span>

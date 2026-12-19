@@ -11,8 +11,7 @@ import { SkillRepoSettings } from './SkillRepoSettings'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { LocalSkillsList } from './LocalSkillsList'
 import { BoltIcon } from './icons'
-import { CopyButton } from './CopyButton'
-import { GIT_INSTALL_HINT } from '../environment-text'
+import { GitInstallHint } from './GitInstallHint'
 import { useGitMissing } from '../git-requirement'
 
 // Available installation routes, after the installed library.
@@ -225,8 +224,7 @@ export function SkillsSettingsSection() {
         {gitMissing && (
           <p className="environment-fix">
             <span>{t('SkillsSettingsSection.needsGit')}</span>
-            <code>{GIT_INSTALL_HINT()}</code>
-            <CopyButton text={GIT_INSTALL_HINT()} label={t('InstalledAgentsSettings.copyCommand')} />
+            <GitInstallHint />
           </p>
         )}
         {active === 'recommended' && (

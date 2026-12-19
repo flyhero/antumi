@@ -5,7 +5,7 @@ import { OPENCODE_AUTO_AGENT, OPENCODE_BYPASS_AGENT, OPENCODE_READ_ONLY_AGENT } 
 
 const MCP_PREFIX = `${RESERVED_MCP_SERVER_NAME}_`
 const ChildUpdate = z.object({ _meta: z.object({ 'opencode/child-session': z.unknown() }).optional() })
-const ChildSession = z.object({ id: z.string(), parentID: z.string(), depth: z.number().int().positive(), title: z.string() })
+const ChildSession = z.object({ id: z.string(), parentID: z.string(), depth: z.number().int().positive(), title: z.string().default('') })
 const TaskOutput = z.object({ metadata: z.object({ sessionID: z.string() }) })
 
 // What it calls one of Antumi's tools: <server>_<tool>, so antumi_agent_list is antumi_antumi_agent_list.

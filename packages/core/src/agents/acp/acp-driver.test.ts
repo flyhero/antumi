@@ -538,6 +538,20 @@ describe('ACP agents that run a little off the standard', () => {
     expect(items(scoped, 'state')[0]?.permissionMode).toBe('ask')
   })
 
+  it('does not fail a new turn when an earlier tool reports a late runtime error', () => {
+    const driver = openedWith({ ...plain, backgroundUpdates: true, toolRuntimeError: () => ({ summary: 'failed', detail: 'old failure' }) })
+    prompt(driver)
+    update(driver, { sessionUpdate: 'tool_call', toolCallId: 'old', status: 'completed' })
+    receive(driver, { id: 'plain-prompt-1', result: { stopReason: 'end_turn' } })
+    prompt(driver)
+    update(driver, { sessionUpdate: 'tool_call_update', toolCallId: 'old', status: 'failed' })
+    receive(driver, { id: 'plain-prompt-2', result: { stopReason: 'end_turn' } })
+    expect(items(driver, 'tool')).toMatchObject([{ status: 'failed' }])
+    expect(items(driver, 'turn')[1]).toMatchObject({ state: 'completed', error: null })
+    expect(items(driver, 'notice')).toEqual([])
+    expect(driver.takeTurnRequests()).toHaveLength(1)
+  })
+
   it('accepts background questions only on an opted-in session and waits for the answer', () => {
     const dialect = { ...plain, requests: { question: 'ask' } }
     const request = { id: 2, method: 'ask', params: { sessionId: 'session', toolCallId: 'q', questions: [{ id: 'one', prompt: 'Which?' }] } }

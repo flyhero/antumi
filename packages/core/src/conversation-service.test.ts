@@ -6396,8 +6396,8 @@ describe('ConversationService', () => {
         return result
       })
     })
-    const chunk = (sessionId: string, messageId: string, text: string) => daemon.emit(sessionId, {
-      method: 'session/update', params: { sessionId: 'ses', update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } } }
+    const chunk = (sessionId: string, messageId: string, text: string, sessionUpdate = 'agent_message_chunk') => daemon.emit(sessionId, {
+      method: 'session/update', params: { sessionId: 'ses', update: { sessionUpdate, messageId, content: { type: 'text', text } } }
     })
 
     it('updates a long reply across flushes and a restart without moving it or completing pending users', async () => {
@@ -6430,20 +6430,34 @@ describe('ConversationService', () => {
       expect(store.messages(chat.id).map(m => m.complete)).toEqual([false, true, true])
     })
 
-    it('copies only background replies before a fork and removes those after a rewind from search', async () => {
+    it('keeps only the background text at the cut in the chat and search after a fork and rewind', async () => {
+      const events: ConversationEvent[] = []
+      service = serve(event => events.push(event))
       const chat = await service.create('opencode', [])
       const session = chat.sessionId!
       await service.send(chat.id, 'first')
       daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      chunk(session, 'm:reasoning:0', 'thinking', 'agent_thought_chunk')
+      chunk(session, 'empty', ' ')
       chunk(session, 'msg_1', 'kept result')
+      const kept = store.messages(chat.id)[1]!
       await settle()
       await service.send(chat.id, 'second')
+      await settle()
+      chunk(session, 'msg_1', ' late suffix')
+      chunk(session, 'empty', 'late only')
+      chunk(session, 'm', 'first body')
+      chunk(session, 'm', ' after send')
+      expect(store.messages(chat.id).at(-1)).toMatchObject({ text: 'first body after send', complete: true })
       daemon.emit(session, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
       chunk(session, 'msg_3', 'discarded result')
       const second = service.chatPage(chat.id).items.find(item => item.kind === 'user' && item.text === 'second')!
       const fork = await service.fork(chat.id, second.stageId, second.id)
-      expect(store.messages(fork.id).map(m => m.text)).toContain('kept result')
-      expect(service.chatPage(fork.id).items.filter(item => item.kind === 'assistant').map(item => item.text)).toEqual(['kept result'])
+      const replies = (items: ChatItem[]) => items.filter(item => item.kind === 'assistant').map(item => item.text)
+      expect(store.messages(fork.id).filter(m => m.role === 'assistant').map(m => m.text)).toEqual(['kept result'])
+      expect(replies(service.chatPage(fork.id).items)).toEqual(['kept result'])
+      expect(service.search('late suffix').map(hit => hit.conversationId)).toEqual([chat.id])
+      expect(service.search('late only').map(hit => hit.conversationId)).toEqual([chat.id])
       expect(service.search('discarded result').map(hit => hit.conversationId)).toEqual([chat.id])
       const outside = opencode.session.rewind!.outside!
       const find = vi.spyOn(outside, 'find').mockResolvedValue('msg_2')
@@ -6451,6 +6465,14 @@ describe('ConversationService', () => {
       await service.rewind(chat.id, second.stageId, second.id, 'edited')
       expect(find).toHaveBeenCalledWith(expect.anything(), { text: 'second', after: 'msg_1', reply: 'msg_3' })
       expect(store.messages(chat.id).map(m => m.text)).toEqual(['first', 'kept result', 'edited'])
+      expect(store.messages(chat.id)[1]).toEqual({ ...kept, complete: true })
+      const replaced = events.find(event => event.type === 'importedItems' && event.replaceStage === second.stageId)
+      expect(replaced?.type === 'importedItems' && replies(replaced.items)).toEqual(['kept result'])
+      expect(replies(service.chatPage(chat.id).items)).toEqual(['kept result'])
+      expect(replies(serve().chatPage(chat.id).items)).toEqual(['kept result'])
+      expect(service.search('late suffix')).toEqual([])
+      expect(service.search('late only')).toEqual([])
+      expect(service.search('first body')).toEqual([])
       expect(service.search('discarded result')).toEqual([])
       expect(service.search('kept result').map(hit => hit.conversationId).sort()).toEqual([chat.id, fork.id].sort())
     })

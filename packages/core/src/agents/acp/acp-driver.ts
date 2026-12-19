@@ -144,6 +144,9 @@ const SubagentState = z.looseObject({ subagentSessionId: z.string(), state: z.st
 type Subagent = { card: string; text: string; said: string; calls: Set<string> }
 const CHILD_UPDATES = new Set(['agent_message_chunk', 'tool_call'])
 type ChildSession = NonNullable<ReturnType<NonNullable<AcpDialect['childSession']>>>
+type ChildFrame = { child: ChildSession; update: z.infer<typeof Update>; at: number; order: number }
+const MAX_PENDING_CHILDREN = 32
+const MAX_CHILD_FRAMES = 128
 const PermissionOutcome = z.looseObject({ outcome: z.looseObject({ outcome: z.string(), optionId: z.string().optional() }) })
 type FormApproval = NonNullable<ReturnType<NonNullable<AcpDialect['formApproval']>>>
 type Pending = { rawId: string | number; itemId: string; kind: 'permission' | 'permissionQuestion' | 'question' | 'formQuestion' | 'formApproval' | 'plan'; options?: z.infer<typeof Permission>['options']; planRunMode?: ChatPermissionMode; form?: FormApproval }
@@ -262,11 +265,14 @@ export class AcpDriver implements ChatDriver {
   private backgroundSerial = 0
   private readonly backgroundParts = new Map<string, string>()
   private readonly replyTurns = new Map<string, number | null>()
+  private readonly toolTurns = new Map<string, number | null>()
   private readonly snapshots = new Map<string, StageMessage>()
   private execution: { text: string; images: ChatImage[]; ref: string; references?: ChatReference[] } | null = null
   private subagents = new Map<string, Subagent>()
   private readonly children = new Map<string, Subagent>()
   private readonly unboundTasks = new Map<string, string>()
+  private readonly pendingChildren = new Map<string, ChildFrame[]>()
+  private childOrder = 0
   // Subagents running inside the session (AcpDialect.subagentOf), by their Task call, and the
   // titles of their calls, which their permission requests leave out.
   private readonly inlineSubagents = new Map<string, Subagent>()
@@ -385,6 +391,7 @@ export class AcpDriver implements ChatDriver {
     else if (record.dir === 'requests') this.items.attachRequests(record.turn, record.requests, record.at)
     else if (record.dir === 'exit') {
       this.exited = true
+      this.pendingChildren.clear()
       this.closeBackground()
       this.antumi.cancelAll(record.at)
       this.cancelPending(record.at)
@@ -966,18 +973,19 @@ export class AcpDriver implements ChatDriver {
 
   // A thought's id names its message and the part (msg_…:reasoning:0). A late chunk must
   // neither move the rewind boundary back nor count as an answer to a newer prompt.
-  private replied(messageId: string): boolean {
+  private replied(messageId: string): 'current' | 'late' | 'ignore' {
     const id = messageId.split(':', 1)[0] ?? messageId
     if (this.dialect.backgroundUpdates) {
       const owner = this.replyTurns.get(id)
       const turn = this.turn ? this.turns : null
-      if (owner !== undefined) return owner === turn && id === this.lastReply
+      if (owner === turn && id === this.lastReply) return 'current'
+      if (owner !== undefined) return owner === null ? 'late' : 'ignore'
       this.replyTurns.set(id, turn)
     }
     this.lastReply = id
     // A message taken into the running turn may land while the reply it interrupts is still going.
     for (const placement of this.placements.values()) if (placement.reply === null && placement.after !== id) placement.reply = id
-    return true
+    return 'current'
   }
 
   private receive(frame: Frame, at: number): void {
@@ -1526,26 +1534,23 @@ export class AcpDriver implements ChatDriver {
       return
     }
     if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') {
+      const reply = update.messageId ? this.replied(update.messageId) : 'current'
+      if (reply === 'ignore') return
       const text = Content.safeParse(update.content).data?.text ?? ''
       const kind = update.sessionUpdate === 'agent_message_chunk' ? 'assistant' : 'reasoning'
-      const key = `${kind}:${update.messageId ?? ''}`
-      if (update.messageId && !this.replied(update.messageId)) {
-        const id = this.backgroundParts.get(key)
-        if (id) {
-          this.items.append(id, text)
-          this.snapshot(id, true)
-        }
-        return
-      }
-      if (!this.turn) {
-        if (this.background?.key !== key) {
-          this.closeBackground()
-          const id = `${kind === 'assistant' ? BACKGROUND_ASSISTANT_PREFIX : 'background:reasoning:'}${++this.backgroundSerial}`
-          this.background = { key, id }
+      if (!this.turn || reply === 'late') {
+        const key = `${kind}:${update.messageId ?? ''}`
+        const part = this.background?.key === key ? this.background.id : this.backgroundParts.get(key)
+        const id = part ?? `${kind === 'assistant' ? BACKGROUND_ASSISTANT_PREFIX : 'background:reasoning:'}${++this.backgroundSerial}`
+        if (!part) {
+          if (reply === 'current') {
+            this.closeBackground()
+            this.background = { key, id }
+          }
           if (update.messageId) this.backgroundParts.set(key, id)
           this.items.put({ id, kind, text, streaming: false }, at)
-        } else this.items.append(this.background.id, text)
-        this.snapshot(this.background.id, false)
+        } else this.items.append(id, text)
+        this.snapshot(id, id !== this.background?.id)
         return
       }
       const previous = this.turn.block ? this.items.get(this.turn.block) : undefined
@@ -1613,9 +1618,11 @@ export class AcpDriver implements ChatDriver {
     const id = `tool:${update.toolCallId}`
     const previous = this.items.get(id)
     const old = previous?.kind === 'tool' ? previous : null
-    const background = old?.background || (!this.turn && this.dialect.backgroundUpdates)
-    if (!this.turn && (update.sessionUpdate === 'tool_call' || !old)) this.closeBackground()
-    if (this.turn && !background) {
+    if (this.dialect.backgroundUpdates && !this.toolTurns.has(id)) this.toolTurns.set(id, this.turn ? this.turns : null)
+    const owner = this.toolTurns.get(id)
+    const background = old?.background || owner === null
+    if (!this.turn && owner === null && (update.sessionUpdate === 'tool_call' || !old)) this.closeBackground()
+    if (this.turn && (owner === undefined || owner === this.turns)) {
       const block = this.turn.block ? this.items.get(this.turn.block) : null
       if (block?.kind === 'assistant' || block?.kind === 'reasoning') this.items.put({ ...block, streaming: false }, at)
       this.turn.block = null
@@ -1694,12 +1701,6 @@ export class AcpDriver implements ChatDriver {
     const task = subagent ? z.looseObject({ description: z.string().optional() }).safeParse(update.rawInput).data : undefined
     const timing = subagent ? z.looseObject({ durationMs: z.number() }).safeParse(update.rawOutput).data : undefined
     const status = update.status === 'completed' ? 'done' : update.status === 'failed' ? 'failed' : old?.status ?? 'running'
-    if (subagent && this.dialect.childSession) {
-      const session = this.dialect.taskSessionId?.(update.rawOutput)
-      if (session && !this.children.has(session)) this.children.set(session, { card: id, text: '', said: '', calls: new Set() })
-      if (session || status !== 'running') this.unboundTasks.delete(id)
-      else if (task?.description && (!old?.input || old.input === '{}')) this.unboundTasks.set(id, task.description)
-    }
     const reported = update.rawOutput !== undefined ? this.dialect.toolOutput?.(update.rawOutput, { name }) : undefined
     const exitCode = reported ? reported.exitCode : z.looseObject({ exitCode: z.number().int().nullish() }).safeParse(update.rawOutput).data?.exitCode ?? null
     this.items.put({
@@ -1714,19 +1715,60 @@ export class AcpDriver implements ChatDriver {
       ...(images.length || output.images.length ? { images: [...images, ...output.images] } : old?.images ? { images: old.images } : {}),
       ...(name === 'commandExecution' && (status === 'done' || status === 'failed') ? { execution: { status: status === 'done' ? 'completed' as const : 'failed' as const, exitCode } } : old?.execution ? { execution: old.execution } : {})
     }, at)
+    if (subagent && this.dialect.childSession) {
+      const session = this.dialect.taskSessionId?.(update.rawOutput)
+      if (session || status !== 'running') this.unboundTasks.delete(id)
+      else if (task?.description && (!old?.input || old.input === '{}')) this.unboundTasks.set(id, task.description)
+      if (session && !this.children.has(session)) this.bindChild(session, id)
+      for (const frames of this.pendingChildren.values()) {
+        const child = frames.at(-1)!.child
+        const card = this.childCard(child)
+        if (card) this.bindChild(child.id, card)
+      }
+    }
+  }
+
+  private childCard(child: ChildSession): string | undefined {
+    if (child.depth > 1) return this.children.get(child.parentId)?.card
+    // Older OpenCode omits the session id on the call. Only an unambiguous brief identifies it.
+    const matches = [...this.unboundTasks].filter(([, title]) => title === child.title)
+    return matches.length === 1 ? matches[0]?.[0] : undefined
+  }
+
+  private bindChild(id: string, card: string): Subagent {
+    this.unboundTasks.delete(card)
+    const sessions = new Set([id])
+    const ready: ChildFrame[] = []
+    // Resolve descendants first, then replay the whole family's frames in arrival order.
+    for (const session of sessions) {
+      this.children.set(session, { card, text: '', said: '', calls: new Set() })
+      ready.push(...this.pendingChildren.get(session) ?? [])
+      this.pendingChildren.delete(session)
+      for (const frames of this.pendingChildren.values()) {
+        const child = frames[0]!.child
+        if (child.depth > 1 && child.parentId === session) sessions.add(child.id)
+      }
+    }
+    for (const frame of ready.sort((a, b) => a.order - b.order)) this.childUpdate(frame.child, frame.update, frame.at)
+    return this.children.get(id)!
   }
 
   private childUpdate(child: ChildSession, update: z.infer<typeof Update>, at: number): void {
     if (child.depth === 1 && child.parentId !== this.session) return
     let agent = this.children.get(child.id)
     if (!agent) {
-      // Older OpenCode omits the session id on the call. Only an unambiguous brief identifies it.
-      const matches = child.depth === 1 ? [...this.unboundTasks].filter(([, title]) => title === child.title) : []
-      const card = child.depth > 1 ? this.children.get(child.parentId)?.card : matches.length === 1 ? matches[0]?.[0] : undefined
-      if (!card) return
-      this.unboundTasks.delete(card)
-      agent = { card, text: '', said: '', calls: new Set() }
-      this.children.set(child.id, agent)
+      const card = this.childCard(child)
+      if (!card) {
+        const frames = this.pendingChildren.get(child.id)
+        if (!frames && this.pendingChildren.size >= MAX_PENDING_CHILDREN) return
+        const pending = frames ?? []
+        if (pending.length >= MAX_CHILD_FRAMES) return
+        const saved = update.sessionUpdate === 'tool_call' ? { sessionUpdate: 'tool_call', toolCallId: update.toolCallId } : update
+        pending.push({ child, update: saved, at, order: this.childOrder++ })
+        this.pendingChildren.set(child.id, pending)
+        return
+      }
+      agent = this.bindChild(child.id, card)
     }
     if (child.depth > 1 && update.sessionUpdate === 'agent_message_chunk') return
     this.subagentUpdate(agent, update, at)
@@ -1988,6 +2030,12 @@ export class AcpDriver implements ChatDriver {
     if (state !== 'completed') this.execution = null
     this.cancelPending(at)
     for (const item of this.items.list()) if ((item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming) this.items.put({ ...item, streaming: false }, at)
+    if (state === 'completed' && this.dialect.backgroundUpdates) {
+      for (const call of turn.activeTools) {
+        const tool = this.items.get(`tool:${call}`)
+        if (tool?.kind === 'tool' && tool.status === 'running') this.items.put({ ...tool, background: true }, at)
+      }
+    }
     this.items.settleTools(state === 'failed' ? 'failed' : 'interrupted', at, this.dialect.backgroundUpdates)
     this.unboundTasks.clear()
     const id = `turn:${turn.ref}`

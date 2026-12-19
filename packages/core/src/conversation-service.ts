@@ -157,13 +157,18 @@ type GitPreparation = <T>(dirs: readonly string[], run: () => Promise<T>, option
 type ForkPoint = { providerSessionId: string | null; at: string | null; latest: boolean; routeKey: string | null; account: string | null; isolatedHistory: boolean; newConversation?: boolean }
 // Where a chat is cut for a fork (cutPoint): the stages through the cut one, what of it is kept,
 // and the agent whose session the fork goes on from.
-type ForkCut = { stages: ConversationStage[]; index: number; cutStage: ConversationStage; kept: ChatItem[]; fork: ForkPoint; agent: AgentKind }
+type ForkCut = { stages: ConversationStage[]; index: number; cutStage: ConversationStage; kept: ChatItem[]; cutAt: number; fork: ForkPoint; agent: AgentKind }
 
-function messageKeys(item: ChatItem): string[] {
-  if (item.kind === 'assistant' && item.id.startsWith(BACKGROUND_ASSISTANT_PREFIX)) return [item.id]
-  if (item.kind !== 'user' || !item.id.startsWith('u:')) return []
-  const ref = item.id.slice(2)
-  return [`chat:${ref}:user`, `chat:${ref}:assistant`]
+function messageItems(items: ChatItem[]) {
+  const messages = new Map<string, ChatItem>()
+  for (const item of items) {
+    if (item.kind === 'assistant' && item.id.startsWith(BACKGROUND_ASSISTANT_PREFIX)) messages.set(item.id, item)
+    if (item.kind !== 'user' || !item.id.startsWith('u:')) continue
+    const ref = item.id.slice(2)
+    messages.set(`chat:${ref}:user`, item)
+    messages.set(`chat:${ref}:assistant`, item)
+  }
+  return messages
 }
 
 // How a fork's first stage takes the source's session over on the route it runs on: whole (the
@@ -1821,14 +1826,24 @@ export class ConversationService {
       stages.slice(index + 1).every((stage) => stage.providerSessionId !== providerSessionId || !said(this.chats.items(this.chatStage(source, stage))))
     const historyStage = sessionStage ?? (cutStage.agent === agent ? cutStage : undefined)
     const fork: ForkPoint = { providerSessionId, at: earlier?.kind === 'turn' ? earlier.providerRef ?? null : null, latest, routeKey: sessionStage?.route?.key ?? null, account: sessionStage?.account ?? null, isolatedHistory: Boolean(historyStage?.isolatedHistory) }
-    return { stages, index, cutStage, items, kept, before, fork, agent, earlier }
+    // Exclusive in milliseconds: before a user message, through a completed turn.
+    const cutAt = Math.min(before ? before.at : turn!.at + 1, cutStage.rewoundAt ?? Infinity)
+    return { stages, index, cutStage, items, kept, cutAt, before, fork, agent, earlier }
   }
 
   // The messages a fork at a cut point copies: those of the turns it keeps, for handoffs and search.
   private forkMessages(source: Conversation, point: ForkCut): ConversationMessage[] {
-    const { stages, index, cutStage, kept } = point
-    const keys = new Map(stages.slice(0, index + 1).map((stage) => [stage.id, new Set((stage.id === cutStage.id ? kept : this.chats.items(this.chatStage(source, stage))).flatMap(messageKeys))]))
-    return this.store.messages(source.id).filter((message) => keys.get(message.stageId)?.has(message.eventKey))
+    const { stages, index, cutStage, kept, cutAt } = point
+    const retained = new Map(stages.slice(0, index).map(stage => [stage.id, messageItems(this.chats.items(this.chatStage(source, stage)))]))
+    // A background item may have grown since the cut, even though its id was already there.
+    const atCut = kept.some(item => item.id.startsWith(BACKGROUND_ASSISTANT_PREFIX))
+      ? this.chats.items({ ...this.chatStage(source, cutStage), ended: true, cutAt }) : kept
+    retained.set(cutStage.id, messageItems(atCut))
+    return this.store.messages(source.id).flatMap(message => {
+      const item = retained.get(message.stageId)?.get(message.eventKey)
+      if (!item) return []
+      return [item.kind === 'assistant' ? { ...message, text: item.text.trim() } : message]
+    })
   }
 
   // Whether a fork at the point starts its agent on the copied chat as a handoff, sent the moment
@@ -1845,7 +1860,7 @@ export class ConversationService {
     if (isHelper(source)) throw new Rejection('invalid-params', '小助手不能 fork')
     if (source.squadRunId || source.parentConversationId) throw new Rejection('squad-managed')
     const point = this.cutPoint(source, stageId, itemId)
-    const { stages, index, cutStage, kept, before, fork, agent } = point
+    const { stages, index, cutStage, cutAt, fork, agent } = point
     if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     const messages = this.forkMessages(source, point)
     // A fork of a Claude session must run in the folder the session ran in: the same projects, or
@@ -1869,10 +1884,9 @@ export class ConversationService {
       this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null, stage.workspacePath ?? null, stage.isolatedHistory)
       this.codingRules?.copySnapshot({ conversationId: sourceId, stageId: stage.id }, { conversationId: id, stageId: copyId })
       const { records } = ChatLog.of(this.sessionsRoot, sourceId, stage.id).read()
-      const last = stage.id === cutStage.id ? kept.at(-1) : undefined
-      const cutAt = stage.id === cutStage.id ? (before ? before.at : last?.at ?? 0) : Infinity
       // What an edit took back stays behind.
-      const copied = records.filter((record) => (before && stage.id === cutStage.id ? record.at < cutAt : record.at <= cutAt) && (stage.rewoundAt == null || record.at < stage.rewoundAt))
+      const end = stage.id === cutStage.id ? cutAt : stage.rewoundAt ?? Infinity
+      const copied = records.filter(record => record.at < end)
       const endedAt = copied.at(-1)?.at ?? this.store.stage(copyId)!.startedAt
       ChatLog.of(this.sessionsRoot, id, copyId).append([...copied, { dir: 'exit', at: endedAt, code: null, stderr: '' }])
       for (const message of messages) {
@@ -1946,7 +1960,7 @@ export class ConversationService {
   // handoffs and search lose those turns, and the agent goes on in a new stage from the turn before.
   async rewind(id: string, stageId: string, itemId: string, text: string, imageIds: readonly string[] = [], references?: ChatReference[], restoreFiles = false): Promise<{ files: FileRewind | null }> {
     const point = this.rewindPoint(id, stageId, itemId)
-    const { reason, checkpoint, cutStage, before, items, fork, agent, inPlace, outside } = point
+    const { reason, checkpoint, cutStage, before, fork, agent, inPlace, outside } = point
     if (reason !== null) throw new Rejection('rewind-unsupported', reason)
     // Taken back from outside, the edit goes as any message does, images and all.
     if (inPlace && !outside && imageIds.length) throw new Rejection('chat-images-unsupported', '在原处编辑的消息不能带图片')
@@ -1959,10 +1973,21 @@ export class ConversationService {
     }
     if (this.get(id).sessionId) throw new Rejection('conversation-running')
     const takeBack = () => {
-      const taken = items.slice(items.indexOf(before)).flatMap(messageKeys)
+      const stage = this.chatStage(point.conversation, cutStage)
+      const original = messageItems(this.chats.items(stage))
+      const kept = this.chats.items({ ...stage, ended: true, cutAt: before.at })
+      const retained = messageItems(kept)
+      const taken: string[] = []
+      for (const key of original.keys()) {
+        const item = retained.get(key)
+        if (!item) { taken.push(key); continue }
+        if (item.kind === 'assistant') this.store.saveBackgroundReply({
+          conversationId: id, stageId: cutStage.id, agent: cutStage.agent, eventKey: key, text: item.text.trim(), complete: true
+        })
+      }
       this.store.deleteMessages(cutStage.id, taken)
       this.store.rewindStage(cutStage.id, before.at)
-      this.emit({ type: 'importedItems', conversationId: id, items: this.chats.items(this.chatStage(this.get(id), this.store.stage(cutStage.id)!)), replaceStage: cutStage.id })
+      this.emit({ type: 'importedItems', conversationId: id, items: kept, replaceStage: cutStage.id })
     }
     if (outside && inPlace) {
       // Nothing changes until the agent's session has been taken back: a failure leaves the chat as

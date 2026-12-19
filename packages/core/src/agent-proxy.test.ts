@@ -125,6 +125,13 @@ async function listen(server: Server): Promise<number> {
   if (!address || typeof address === 'string') throw new Error('missing port')
   return address.port
 }
+// A fixed port such as 1 can time out instead of refusing the connection.
+async function closedLoopbackPort(): Promise<number> {
+  const server = createServer()
+  const port = await listen(server)
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return port
+}
 async function proxyFixture(redirectHost?: string) {
   const sockets = new Set<Socket>()
   const target = createServer((request, response) => {
@@ -162,7 +169,7 @@ it('tests real authenticated HTTP CONNECT proxies and maps failures without leak
     expect(await value.test({ settings: httpOnly })).toMatchObject({ ok: true, targetUrl: 'http://cp.cloudflare.com/generate_204' })
     fixture.reject()
     expect(await value.test({ targetUrl: 'http://upstream.invalid/' })).toMatchObject({ ok: false, statusCode: 407, errorCode: 'auth-required' })
-    const closed = createServer(); const closedPort = await listen(closed); await new Promise<void>((resolve) => closed.close(() => resolve()))
+    const closedPort = await closedLoopbackPort()
     const refused = await value.test({ settings: { mode: 'manual', manual: { ...settings().manual, url: 'http://user:secret@127.0.0.1:' + closedPort } }, targetUrl: 'http://upstream.invalid/' })
     expect(refused).toMatchObject({ ok: false, errorCode: 'connection-refused' })
     expect(JSON.stringify(refused)).not.toContain('secret')
@@ -188,7 +195,8 @@ it('routes scoped requests through proxy, bypasses loopback and noProxy, and ign
   } finally { setGlobalDispatcher(previous); await poison.close(); await fixture.close() }
 })
 it.each(['socks5', 'socks5h', 'socks'])('accepts undici 7 SOCKS scheme %s without treating it as HTTP', async (scheme) => {
-  const value = service(AgentProxySettings.parse({ mode: 'manual', manual: { url: scheme + '://127.0.0.1:1' }, agents: { codex: 'useProxy' } }))
+  const closedPort = await closedLoopbackPort()
+  const value = service(AgentProxySettings.parse({ mode: 'manual', manual: { url: scheme + '://127.0.0.1:' + closedPort }, agents: { codex: 'useProxy' } }))
   const result = await value.test({ targetUrl: 'http://upstream.invalid/' })
   expect(result.errorCode).toBe('connection-refused')
   expect(result.message).not.toContain('Invalid URL')

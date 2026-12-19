@@ -80,7 +80,7 @@ describe('Git installation hints', () => {
       expect(markup()).not.toContain('复制命令')
       setLocale('en')
       for (const [manager, sudo, command] of [
-        ['apt-get', true, 'sudo apt-get install git'],
+        ['apt-get', true, 'sudo apt-get update &amp;&amp; sudo apt-get install git'],
         ['apk', false, 'apk add git'],
         ['winget', false, 'winget install --id Git.Git -e'],
         ['xcode-select', false, 'xcode-select --install']

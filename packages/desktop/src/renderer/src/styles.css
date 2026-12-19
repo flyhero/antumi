@@ -1485,7 +1485,7 @@ button.task-tag:hover {
 .routines-page > * { width: 100%; max-width: var(--page-wide); margin-inline: auto; }
 /* Something about when routines can run that wants acting on, apart from what the page is for. */
 .routines-notice { margin-block: 0 16px; padding: 8px 12px; border-left: 3px solid var(--warning); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--warning) 8%, transparent); font-size: 12px; line-height: 1.6; }
-.inbox-page > .restore-bar { margin-bottom: 12px; }
+.inbox-page > .restore-bar { margin: 0 auto 12px; }
 
 .detail {
   flex: 1;

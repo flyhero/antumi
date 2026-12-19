@@ -250,8 +250,7 @@ export const ConversationMessage = z.object({
 export type ConversationMessage = z.infer<typeof ConversationMessage>
 
 // A conversation whose messages contain a search query, with the text around the latest match.
-// message is where that match is: the turn the user's message `u:<ref>` in the stage opened, in
-// the user's words or the agent's reply. Older cores send none.
+// ref names the turn opened by `u:<ref>`, or a background reply's own item id.
 export const ConversationSearchMessage = z.object({ stageId: z.string(), ref: z.string(), role: z.enum(['user', 'assistant']) })
 export type ConversationSearchMessage = z.infer<typeof ConversationSearchMessage>
 export const ConversationSearchHit = z.object({ conversationId: z.string().uuid(), snippet: z.string(), message: ConversationSearchMessage.optional() })

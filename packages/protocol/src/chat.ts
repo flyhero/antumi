@@ -16,6 +16,9 @@ import { PluginViewShown } from './plugin-views'
 export const ChatTurnActivity = z.enum(['idle', 'running', 'awaiting'])
 export type ChatTurnActivity = z.infer<typeof ChatTurnActivity>
 
+// A reply without a prompt has no turn ref. Its chat item id also keys its search record.
+export const BACKGROUND_ASSISTANT_PREFIX = 'background:assistant:'
+
 // Antumi's names for how freely an agent may act; each agent maps them onto its own settings and
 // offers the ones it has. Cursor maps ask to Agent, plan to Plan and readOnly to native Ask;
 // these names do not imply an OS sandbox. Others: ask: confirm each call · acceptEdits: file edits go through (Codex:

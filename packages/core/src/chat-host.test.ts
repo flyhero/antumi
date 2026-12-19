@@ -97,6 +97,42 @@ describe('ChatHost', () => {
     expect(texts({ ...STAGE, ended: true })).toMatchObject([{ kind: 'reasoning', text: 'thinking', streaming: false }, { kind: 'assistant', text: 'partial', streaming: false }])
   })
 
+  it('sends a queued prompt immediately after a background approval and closes unfinished tools on exit', async () => {
+    const stage = { ...STAGE, agent: 'opencode' as const }
+    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    const { sessionId } = await daemon.request('spawnPipe', { command: 'opencode', args: [], cwd: stage.options.cwd, env: {} })
+    daemon.deliver = event => {
+      if (event.event === 'data') host.handleData(event.sessionId, event.offset, event.data)
+      if (event.event === 'exit') host.handleExit(event.sessionId, event.exitCode)
+    }
+    await host.open(stage, sessionId, 0, false)
+    daemon.emit(sessionId, { id: 'opencode-init', result: { protocolVersion: 1 } })
+    daemon.emit(sessionId, { id: 'opencode-session', result: { sessionId: 'ses' } })
+    await host.send(stage.conversationId, 'start')
+    daemon.emit(sessionId, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+    const toolCall = { toolCallId: 'shell', name: 'shell', kind: 'execute', title: 'ls' }
+    daemon.emit(sessionId, { method: 'session/update', params: { sessionId: 'ses', update: { sessionUpdate: 'tool_call', ...toolCall } } })
+    const ask = { method: 'session/request_permission', params: { sessionId: 'ses', toolCall, options: [{ optionId: 'once', kind: 'allow_once', name: 'allow' }] } }
+    daemon.emit(sessionId, { ...ask, id: 7 })
+    expect(host.activity(stage.conversationId)).toBe('awaiting')
+    await host.send(stage.conversationId, 'queued', [], true)
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ id: 'opencode-prompt-1' })
+    await host.respond(stage.conversationId, host.request(stage.conversationId)!.requestId, { decision: 'allow' })
+    expect(daemon.written(sessionId).slice(-2)).toMatchObject([
+      { id: 7, result: { outcome: { outcome: 'selected', optionId: 'once' } } },
+      { id: 'opencode-prompt-2', params: { prompt: [{ text: 'queued' }] } }
+    ])
+    daemon.emit(sessionId, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
+    daemon.emit(sessionId, { ...ask, id: 8 })
+    const tool = (host: ChatHost, stage: ChatStage) => host.items(stage).find(item => item.kind === 'tool')
+    expect(tool(host, stage)).toMatchObject({ background: true, status: 'running' })
+    const restored = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    expect(tool(restored, { ...stage, ended: true })).toMatchObject({ status: 'interrupted' })
+    daemon.exit(sessionId, 0)
+    expect(tool(host, stage)).toMatchObject({ status: 'interrupted' })
+    expect(host.items(stage).filter(item => item.kind === 'approval')).toMatchObject([{ resolution: 'allowed' }, { resolution: 'cancelled' }])
+  })
+
   it('initializes the agent, then carries a message and its reply', async () => {
     const recorded = recordingSink()
     const { host, sessionId } = await started(recorded.sink)

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { AgentKind, AgentProfile, ChatContextUse, ChatServiceTierId, Conversation, ConversationChannel, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@antumi/protocol'
+import { AgentKind, AgentProfile, BACKGROUND_ASSISTANT_PREFIX, ChatContextUse, ChatServiceTierId, Conversation, ConversationChannel, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@antumi/protocol'
 import { isSqliteBusy } from './sqlite-busy'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
@@ -602,6 +602,8 @@ export class ConversationStore {
   }
 
   endStage(id: string, exitCode: number | null): void {
+    // A lost process can leave no exit record to close its last background reply.
+    this.db.prepare('UPDATE conversation_messages SET complete = 1 WHERE stage_id = ? AND event_key GLOB ? AND complete = 0').run(id, `${BACKGROUND_ASSISTANT_PREFIX}*`)
     this.db.prepare(`UPDATE conversation_stages SET ended_at = ?, exit_code = ?,
       received_sequence = (SELECT COALESCE(MAX(sequence), 0) FROM conversation_messages WHERE conversation_id = conversation_stages.conversation_id)
       WHERE id = ? AND ended_at IS NULL`).run(this.now(), exitCode, id)
@@ -663,6 +665,19 @@ export class ConversationStore {
     if (result.changes === 0) return null
     const row = this.db.prepare(`${MESSAGE_SELECT} WHERE sequence = ?`).get(Number(result.lastInsertRowid))
     return row ? message(row) : null
+  }
+
+  // Only a new reply should move the conversation in the sidebar.
+  saveBackgroundReply(value: Omit<ConversationMessage, 'sequence' | 'createdAt' | 'role'>): boolean {
+    const existing = this.db.prepare('SELECT text = ? AND complete = ? AS unchanged FROM conversation_messages WHERE stage_id = ? AND event_key = ?')
+      .get(value.text, Number(value.complete), value.stageId, value.eventKey)
+    if (existing?.unchanged) return false
+    this.db.prepare(`INSERT INTO conversation_messages
+      (conversation_id, stage_id, role, agent, text, event_key, complete, created_at)
+      VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?)
+      ON CONFLICT(stage_id, event_key) DO UPDATE SET text = excluded.text, complete = excluded.complete`)
+      .run(value.conversationId, value.stageId, value.agent, value.text, value.eventKey, Number(value.complete), this.now())
+    return !existing
   }
 
   completePendingUsers(stageId: string): void {

@@ -23,6 +23,7 @@ export const opencodeDialect: AcpDialect = {
   modes: { ask: 'build', acceptEdits: OPENCODE_AUTO_AGENT, plan: 'plan', readOnly: OPENCODE_READ_ONLY_AGENT, bypass: OPENCODE_BYPASS_AGENT },
   authMethod: 'opencode-login',
   ownMcpOnCommand: true,
+  backgroundUpdates: true,
   childSession(update) {
     const marker = ChildUpdate.safeParse(update).data?._meta?.['opencode/child-session']
     if (marker === undefined) return undefined

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { addedPatch, CHAT_PERMISSION_MODES, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatModelRequest, type ChatReference, type ChatQueued, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { addedPatch, BACKGROUND_ASSISTANT_PREFIX, CHAT_PERMISSION_MODES, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatModelRequest, type ChatReference, type ChatQueued, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { ChatItems, clip } from '../../chat-items'
 import { StageState } from '../../chat-stage-state'
 import { ChatQueue } from '../../chat-queue'
@@ -258,6 +258,11 @@ export class AcpDriver implements ChatDriver {
   private lastTurnState: ChatTurnState | null = null
   private turnRequests: Array<{ turn: string; requests: ChatModelRequest[] }> = []
   private messages: StageMessage[] = []
+  private background: { key: string; id: string } | null = null
+  private backgroundSerial = 0
+  private readonly backgroundParts = new Map<string, string>()
+  private readonly replyTurns = new Map<string, number | null>()
+  private readonly snapshots = new Map<string, StageMessage>()
   private execution: { text: string; images: ChatImage[]; ref: string; references?: ChatReference[] } | null = null
   private subagents = new Map<string, Subagent>()
   private readonly children = new Map<string, Subagent>()
@@ -380,11 +385,13 @@ export class AcpDriver implements ChatDriver {
     else if (record.dir === 'requests') this.items.attachRequests(record.turn, record.requests, record.at)
     else if (record.dir === 'exit') {
       this.exited = true
+      this.closeBackground()
       this.antumi.cancelAll(record.at)
       this.cancelPending(record.at)
       for (const id of [...this.steering.keys()]) this.steered(id, `${this.name} 进程已退出`, record.at)
       for (const requestId of [...this.plans.keys()]) this.resolvePlan(requestId, 'cancelled', null, record.at)
       this.finish(this.stopping || this.turn?.interrupted ? 'interrupted' : 'failed', this.startError ?? (record.stderr.trim() || `${this.name} 进程已退出`), record.at, this.turnMetering(null))
+      if (this.dialect.backgroundUpdates) this.items.settleTools('interrupted', record.at)
     }
     this.state.set({ queued: this.queue.first, queue: this.queue.view, steerable: this.canSteer() })
     this.state.publish(record.at)
@@ -491,15 +498,20 @@ export class AcpDriver implements ChatDriver {
     this.assertWireSize(wire)
     return { wire, logged: rpc(id, method, params([{ type: 'text', text }])) }
   }
-  queuedToSend() { return this.ready() && !this.turn && !this.changing() ? this.execution ?? this.queue.next() : null }
+  queuedToSend() { return this.ready() && !this.turn && !this.pending.size && !this.changing() ? this.execution ?? this.queue.next() : null }
   takeTurnRequests(): Array<{ turn: string; requests: ChatModelRequest[] }> { const taken = this.turnRequests; this.turnRequests = []; return taken }
-  takeMessages(): StageMessage[] { const taken = this.messages; this.messages = []; return taken }
+  takeMessages(): StageMessage[] {
+    const taken = this.messages
+    this.messages = []
+    this.snapshots.clear()
+    return taken
+  }
 
   supportsImageInput(): boolean { return this.images }
 
   send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', `${this.name} 尚未就绪`)
-    if (this.turn) throw new Rejection('chat-busy', `${this.name} 正在处理上一条消息`)
+    if (this.turn || this.pending.size) throw new Rejection('chat-busy', `${this.name} 正在处理上一条消息`)
     if (this.changing()) throw new Rejection('chat-option-changing', `请等待 ${this.name} 确认配置变更`)
     if (images.length && !this.images) throw new Rejection('chat-images-unsupported', `此 ${this.name} CLI 不支持图片输入`)
     const base = { sessionId: this.session, prompt: [{ type: 'text', text }] }
@@ -725,7 +737,7 @@ export class AcpDriver implements ChatDriver {
     const update = parsed.data.method === 'session/update' ? z.looseObject({ sessionId: z.string(), update: Update }).safeParse(parsed.data.params).data : undefined
     // Drop replayed turn history during session/load (before session setup completes) so logs and replays never duplicate messages or tools,
     // while keeping post-setup idle control chunks such as Gemini's [MODE_UPDATE].
-    if (update && !this.setup && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'session_info_update'].includes(update.update.sessionUpdate)) return null
+    if (update && !this.setup && ['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'session_info_update', 'plan'].includes(update.update.sessionUpdate)) return null
     if (update && !CHILD_UPDATES.has(update.update.sessionUpdate) && this.dialect.childSession?.(update.update) !== undefined) return null
     if (update && update.sessionId !== this.session && this.subagents.has(update.sessionId) && !['agent_message_chunk', 'tool_call', 'subagent_spawned'].includes(update.update.sessionUpdate)) return null
     const kept = id === undefined ? this.kept.get(JSON.stringify(frame)) : undefined
@@ -836,6 +848,7 @@ export class AcpDriver implements ChatDriver {
       else if (frame.method === 'session/prompt' && frame.id !== undefined) {
         const prompt = Prompt.safeParse(frame.params)
         if (!prompt.success) return
+        this.closeBackground()
         const sentText = prompt.data.prompt.map((part) => part.text ?? '').join('')
         const mode = ref ? null : this.commandMode(sentText)
         if (mode) {
@@ -951,12 +964,20 @@ export class AcpDriver implements ChatDriver {
     if (!this.placements.has(ref)) this.placements.set(ref, { text, after: this.lastReply, reply: null })
   }
 
-  // A thought's id names its message and the part (msg_…:reasoning:0).
-  private replied(messageId: string): void {
+  // A thought's id names its message and the part (msg_…:reasoning:0). A late chunk must
+  // neither move the rewind boundary back nor count as an answer to a newer prompt.
+  private replied(messageId: string): boolean {
     const id = messageId.split(':', 1)[0] ?? messageId
+    if (this.dialect.backgroundUpdates) {
+      const owner = this.replyTurns.get(id)
+      const turn = this.turn ? this.turns : null
+      if (owner !== undefined) return owner === turn && id === this.lastReply
+      this.replyTurns.set(id, turn)
+    }
     this.lastReply = id
     // A message taken into the running turn may land while the reply it interrupts is still going.
     for (const placement of this.placements.values()) if (placement.reply === null && placement.after !== id) placement.reply = id
+    return true
   }
 
   private receive(frame: Frame, at: number): void {
@@ -1494,7 +1515,7 @@ export class AcpDriver implements ChatDriver {
       return
     }
     // session/load can replay the entire provider history before its response.
-    if (!this.turn) return
+    if (!this.turn && !(this.setup && this.dialect.backgroundUpdates)) return
     const parent = this.dialect.subagentOf?.(update)
     if (parent) {
       const subagent = this.inlineSubagents.get(parent) ?? { card: `tool:${parent}`, text: '', said: '', calls: new Set<string>() }
@@ -1505,9 +1526,28 @@ export class AcpDriver implements ChatDriver {
       return
     }
     if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk') {
-      if (update.messageId) this.replied(update.messageId)
       const text = Content.safeParse(update.content).data?.text ?? ''
       const kind = update.sessionUpdate === 'agent_message_chunk' ? 'assistant' : 'reasoning'
+      const key = `${kind}:${update.messageId ?? ''}`
+      if (update.messageId && !this.replied(update.messageId)) {
+        const id = this.backgroundParts.get(key)
+        if (id) {
+          this.items.append(id, text)
+          this.snapshot(id, true)
+        }
+        return
+      }
+      if (!this.turn) {
+        if (this.background?.key !== key) {
+          this.closeBackground()
+          const id = `${kind === 'assistant' ? BACKGROUND_ASSISTANT_PREFIX : 'background:reasoning:'}${++this.backgroundSerial}`
+          this.background = { key, id }
+          if (update.messageId) this.backgroundParts.set(key, id)
+          this.items.put({ id, kind, text, streaming: false }, at)
+        } else this.items.append(this.background.id, text)
+        this.snapshot(this.background.id, false)
+        return
+      }
       const previous = this.turn.block ? this.items.get(this.turn.block) : undefined
       if (!previous || previous.kind !== kind) {
         if (previous?.kind === 'assistant' || previous?.kind === 'reasoning') this.items.put({ ...previous, streaming: false }, at)
@@ -1534,7 +1574,27 @@ export class AcpDriver implements ChatDriver {
     else if (update.sessionUpdate === 'subagent_state_update') {
       const subagent = this.subagents.get(SubagentState.safeParse(update).data?.subagentSessionId ?? '')
       if (subagent) this.report(subagent, at)
-    } else if (update.sessionUpdate === 'plan') this.state.setTodos((update.entries ?? []).map((entry) => ({ content: entry.content, status: entry.status === 'completed' ? 'completed' : entry.status === 'in_progress' ? 'in_progress' : 'pending', activeForm: null })), this.turn.ref, at)
+    } else if (update.sessionUpdate === 'plan') this.state.setTodos((update.entries ?? []).map((entry) => ({ content: entry.content, status: entry.status === 'completed' ? 'completed' : entry.status === 'in_progress' ? 'in_progress' : 'pending', activeForm: null })), this.turn?.ref ?? null, at)
+  }
+
+  // Flush only the latest text of each reply, in the order it first changed in this batch.
+  private snapshot(id: string, complete: boolean): void {
+    const item = this.items.get(id)
+    if (item?.kind !== 'assistant') return
+    const previous = this.snapshots.get(id)
+    if (previous) {
+      previous.text = item.text
+      previous.complete = complete
+      return
+    }
+    const message: StageMessage = { role: 'assistant', eventKey: id, text: item.text, complete }
+    this.snapshots.set(id, message)
+    this.messages.push(message)
+  }
+
+  private closeBackground(): void {
+    if (this.background) this.snapshot(this.background.id, true)
+    this.background = null
   }
 
   private compacted(compaction: Compaction, at: number): void {
@@ -1550,7 +1610,15 @@ export class AcpDriver implements ChatDriver {
 
   private tool(update: z.infer<typeof Update>, frame: Frame | null, at: number): void {
     if (!update.toolCallId) return
-    if (this.turn) {
+    const id = `tool:${update.toolCallId}`
+    const previous = this.items.get(id)
+    const old = previous?.kind === 'tool' ? previous : null
+    const background = old?.background || (!this.turn && this.dialect.backgroundUpdates)
+    if (!this.turn && (update.sessionUpdate === 'tool_call' || !old)) this.closeBackground()
+    if (this.turn && !background) {
+      const block = this.turn.block ? this.items.get(this.turn.block) : null
+      if (block?.kind === 'assistant' || block?.kind === 'reasoning') this.items.put({ ...block, streaming: false }, at)
+      this.turn.block = null
       const settled = update.status === 'completed' || update.status === 'failed'
       const wasActive = this.turn.activeTools.has(update.toolCallId)
       const alreadySettled = this.turn.settledTools.has(update.toolCallId)
@@ -1586,17 +1654,11 @@ export class AcpDriver implements ChatDriver {
         this.turn.runtimeErrorRetryTools?.clear()
       }
     }
-    const block = this.turn?.block ? this.items.get(this.turn.block) : null
-    if (block?.kind === 'assistant' || block?.kind === 'reasoning') this.items.put({ ...block, streaming: false }, at)
-    if (this.turn) this.turn.block = null
     const todos = this.todos?.tool(update)
     if (todos) {
       this.state.setTodos(todos, this.turn?.ref ?? null, at)
       return
     }
-    const id = `tool:${update.toolCallId}`
-    const previous = this.items.get(id)
-    const old = previous?.kind === 'tool' ? previous : null
     const locations = update.locations?.map((location) => ({ ...location, path: this.dialect.normalizePath?.(location.path) ?? location.path }))
     const content = (z.array(z.looseObject({ type: z.string(), content: z.unknown().optional(), path: z.string().optional(), oldText: z.string().nullish(), newText: z.string().optional() })).safeParse(update.content).data ?? []).map((entry) => entry.type === 'diff' && entry.path && this.dialect.normalizePath ? { ...entry, path: this.dialect.normalizePath(entry.path) } : entry)
     const blocks = content.flatMap((entry) => entry.type === 'content' ? [entry.content] : [])
@@ -1642,6 +1704,7 @@ export class AcpDriver implements ChatDriver {
     const exitCode = reported ? reported.exitCode : z.looseObject({ exitCode: z.number().int().nullish() }).safeParse(update.rawOutput).data?.exitCode ?? null
     this.items.put({
       id, kind: 'tool', name, title: title ?? raw?.command ?? raw?.path ?? task?.description ?? update.title ?? old?.title ?? name,
+      ...(background ? { background: true } : {}),
       ...(description ? { description } : {}),
       input: input === undefined || (subagent && old?.input && old.input !== '{}') ? old?.input ?? null : shownInput(name, input), status,
       // A result the dialect reads replaces whatever the call showed before, as the approval's words.
@@ -1712,7 +1775,8 @@ export class AcpDriver implements ChatDriver {
       return
     }
     const scope = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
-    if (!this.turn || (scope && scope !== this.session && !this.subagents.has(scope))) {
+    const background = !this.turn && this.setup && this.dialect.backgroundUpdates && scope === this.session
+    if ((!this.turn && !background) || (scope && scope !== this.session && !this.subagents.has(scope))) {
       this.owed.set(id, result(frame.id, frame.method === FORM ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } })); return
     }
     if (!scope || scope === this.session) {
@@ -1924,7 +1988,7 @@ export class AcpDriver implements ChatDriver {
     if (state !== 'completed') this.execution = null
     this.cancelPending(at)
     for (const item of this.items.list()) if ((item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming) this.items.put({ ...item, streaming: false }, at)
-    this.items.settleTools(state === 'failed' ? 'failed' : 'interrupted', at)
+    this.items.settleTools(state === 'failed' ? 'failed' : 'interrupted', at, this.dialect.backgroundUpdates)
     this.unboundTasks.clear()
     const id = `turn:${turn.ref}`
     this.items.put({ id, kind: 'turn', state, error, durationMs: at - turn.began, ...used }, at)

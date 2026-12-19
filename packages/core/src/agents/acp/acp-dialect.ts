@@ -35,6 +35,8 @@ export interface AcpDialect {
   readonly inlineSkillHint?: string
   // Prefer resume when advertised, avoiding the full replay of session/load.
   readonly preferResume?: boolean
+  // The agent can resume speaking on its own after it has answered session/prompt.
+  readonly backgroundUpdates?: boolean
   // Extra _meta sent on session/load and session/resume (e.g. Kiro V3's strict existing-session check).
   readonly loadMeta?: Record<string, unknown>
   // On session/load, the model catalog arrives in a follow-up config_option_update rather than the

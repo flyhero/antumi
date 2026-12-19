@@ -9,7 +9,7 @@ import { ConversationService, type ConversationEvent } from './conversation-serv
 import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
 import { READ_ONLY_PLAN_DENIAL } from './unattended-answer'
-import { AgentCall, providerEndpoint } from '@antumi/protocol'
+import { AgentCall, BACKGROUND_ASSISTANT_PREFIX, providerEndpoint } from '@antumi/protocol'
 import { ChatSettingsStore } from './chat-settings'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
@@ -6377,6 +6377,82 @@ describe('ConversationService', () => {
         expect(store.pendingLaunch(chat.id)).toBeNull()
         expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id, stageId: stage.id }), 'credentials')
       })
+    })
+  })
+
+  describe('OpenCode background replies', () => {
+    beforeEach(() => {
+      vi.spyOn(opencode.launch!, 'prepare').mockResolvedValue({})
+      vi.spyOn(opencode.launch!, 'ready').mockResolvedValue()
+      const request = daemon.request
+      const configOptions = [{ id: 'mode', name: 'Mode', category: 'mode', currentValue: 'build', options: [{ value: 'build', name: 'Build' }] }]
+      vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+        const result = await request(method, params)
+        const write = method === 'write' ? daemon.writes.at(-1) : undefined
+        if (!write?.frame || typeof write.frame !== 'object' || !('id' in write.frame)) return result
+        const id = write.frame.id
+        if (id === 'opencode-init') daemon.emit(write.sessionId, { id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } })
+        if (id === 'opencode-session') daemon.emit(write.sessionId, { id, result: { sessionId: 'ses', configOptions } })
+        return result
+      })
+    })
+    const chunk = (sessionId: string, messageId: string, text: string) => daemon.emit(sessionId, {
+      method: 'session/update', params: { sessionId: 'ses', update: { sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text } } }
+    })
+
+    it('updates a long reply across flushes and a restart without moving it or completing pending users', async () => {
+      const events: ConversationEvent[] = []
+      service = serve(event => events.push(event))
+      const chat = await service.create('opencode', [])
+      const session = chat.sessionId!
+      await service.send(chat.id, 'research')
+      daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      events.length = 0
+      const part = '研究报告'.repeat(350)
+      chunk(session, 'msg_1', part)
+      const first = store.messages(chat.id)[1]!
+      expect(first).toMatchObject({ text: part, role: 'assistant', complete: false })
+      expect(first.eventKey.startsWith(BACKGROUND_ASSISTANT_PREFIX)).toBe(true)
+      chunk(session, 'msg_1', part)
+      chunk(session, 'msg_1', part)
+      expect(events.filter(event => event.type === 'changed')).toHaveLength(1)
+      expect(events.filter(event => event.type === 'chatDelta')).toHaveLength(2)
+      service = serve(event => events.push(event))
+      await service.reconcile((await daemon.request('list', {})).sessions)
+      chunk(session, 'msg_1', part + '末尾关键词')
+      const text = part.repeat(4) + '末尾关键词'
+      expect(store.messages(chat.id)).toMatchObject([{ role: 'user', complete: false }, { ...first, text }])
+      expect(service.chatPage(chat.id).items.find(item => item.id === first.eventKey)).toMatchObject({ text, streaming: false })
+      expect(service.search('末尾关键词')[0]?.message).toEqual({ stageId: first.stageId, ref: first.eventKey, role: 'assistant' })
+      chunk(session, 'msg_2', 'second')
+      expect(store.messages(chat.id)).toMatchObject([{ complete: false }, { ...first, text, complete: true }, { text: 'second', complete: false }])
+      daemon.exit(session, 0)
+      expect(store.messages(chat.id).map(m => m.complete)).toEqual([false, true, true])
+    })
+
+    it('copies only background replies before a fork and removes those after a rewind from search', async () => {
+      const chat = await service.create('opencode', [])
+      const session = chat.sessionId!
+      await service.send(chat.id, 'first')
+      daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      chunk(session, 'msg_1', 'kept result')
+      await settle()
+      await service.send(chat.id, 'second')
+      daemon.emit(session, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
+      chunk(session, 'msg_3', 'discarded result')
+      const second = service.chatPage(chat.id).items.find(item => item.kind === 'user' && item.text === 'second')!
+      const fork = await service.fork(chat.id, second.stageId, second.id)
+      expect(store.messages(fork.id).map(m => m.text)).toContain('kept result')
+      expect(service.chatPage(fork.id).items.filter(item => item.kind === 'assistant').map(item => item.text)).toEqual(['kept result'])
+      expect(service.search('discarded result').map(hit => hit.conversationId)).toEqual([chat.id])
+      const outside = opencode.session.rewind!.outside!
+      const find = vi.spyOn(outside, 'find').mockResolvedValue('msg_2')
+      vi.spyOn(outside, 'rewind').mockResolvedValue({ canRewind: true, files: [], insertions: 0, deletions: 0, error: null })
+      await service.rewind(chat.id, second.stageId, second.id, 'edited')
+      expect(find).toHaveBeenCalledWith(expect.anything(), { text: 'second', after: 'msg_1', reply: 'msg_3' })
+      expect(store.messages(chat.id).map(m => m.text)).toEqual(['first', 'kept result', 'edited'])
+      expect(service.search('discarded result')).toEqual([])
+      expect(service.search('kept result').map(hit => hit.conversationId).sort()).toEqual([chat.id, fork.id].sort())
     })
   })
 

@@ -538,6 +538,39 @@ describe('ACP agents that run a little off the standard', () => {
     expect(items(scoped, 'state')[0]?.permissionMode).toBe('ask')
   })
 
+  it('accepts background questions only on an opted-in session and waits for the answer', () => {
+    const dialect = { ...plain, requests: { question: 'ask' } }
+    const request = { id: 2, method: 'ask', params: { sessionId: 'session', toolCallId: 'q', questions: [{ id: 'one', prompt: 'Which?' }] } }
+    const standard = openedWith(dialect)
+    receive(standard, request)
+    update(standard, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'idle' } })
+    expect(items(standard, 'assistant')).toEqual([])
+    expect(due(standard)).toMatchObject([{ result: { outcome: { outcome: 'cancelled' } } }])
+    const driver = openedWith({ ...dialect, backgroundUpdates: true })
+    receive(driver, { ...request, id: 1, params: { ...request.params, sessionId: 'other' } })
+    expect(due(driver)).toMatchObject([{ id: 1, result: { outcome: { outcome: 'cancelled' } } }])
+    receive(driver, request)
+    driver.apply({ dir: 'queue', at: 3, ref: 'later', text: 'queued' })
+    expect(driver.activity()).toBe('awaiting')
+    expect(() => driver.send('overtake')).toThrow(expect.objectContaining({ reason: 'chat-busy' }))
+    expect(driver.queuedToSend()).toBeNull()
+    const [question] = items(driver, 'question')
+    for (const frame of driver.respond(question!.requestId, { decision: 'allow', answers: { one: ['a'] } })) driver.apply({ dir: 'out', at: 4, frame })
+    expect(driver.queuedToSend()).toMatchObject({ ref: 'later' })
+    expect(items(driver, 'question')).toMatchObject([{ resolution: 'answered', answers: { one: ['a'] } }])
+  })
+
+  it('applies read-only and reference protections to background permission requests', () => {
+    for (const options of [{ ...OPTIONS, readOnly: true }, { ...OPTIONS, references: ['/refs'] }]) {
+      const driver = openedWith({ ...plain, backgroundUpdates: true, readOnlyMode: 'ask' }, options)
+      update(driver, { sessionUpdate: 'tool_call', toolCallId: 'file', kind: 'edit', rawInput: { path: '/refs/docs.md' } })
+      receive(driver, { id: 1, method: 'session/request_permission', params: { sessionId: 'session', toolCall: { toolCallId: 'file' }, options: [{ optionId: 'no', name: 'Reject', kind: 'reject_once' }] } })
+      expect(due(driver)).toMatchObject([{ result: { outcome: { outcome: 'selected', optionId: 'no' } } }])
+      expect(items(driver, 'approval')).toMatchObject([{ resolution: 'denied', detail: expect.stringContaining('/refs/docs.md') }])
+      expect(driver.activity()).toBe('idle')
+    }
+  })
+
   it('refuses, before it goes, a prompt longer than the line its transport reads', () => {
     const driver = openedWith({ ...plain, maxLineBytes: 1024 })
     expect(() => driver.send('x'.repeat(2048))).toThrow(expect.objectContaining({ reason: 'chat-prompt-too-large' }))

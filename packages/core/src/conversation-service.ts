@@ -9,7 +9,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { accountsSupported, isAgentKind, isAuthoritativeCatalog, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, workspaceReadOnlyFor, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, checkMoveConversationProject, conversationProject, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
-import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, BACKGROUND_ASSISTANT_PREFIX, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
@@ -158,6 +158,13 @@ type ForkPoint = { providerSessionId: string | null; at: string | null; latest: 
 // Where a chat is cut for a fork (cutPoint): the stages through the cut one, what of it is kept,
 // and the agent whose session the fork goes on from.
 type ForkCut = { stages: ConversationStage[]; index: number; cutStage: ConversationStage; kept: ChatItem[]; fork: ForkPoint; agent: AgentKind }
+
+function messageKeys(item: ChatItem): string[] {
+  if (item.kind === 'assistant' && item.id.startsWith(BACKGROUND_ASSISTANT_PREFIX)) return [item.id]
+  if (item.kind !== 'user' || !item.id.startsWith('u:')) return []
+  const ref = item.id.slice(2)
+  return [`chat:${ref}:user`, `chat:${ref}:assistant`]
+}
 
 // How a fork's first stage takes the source's session over on the route it runs on: whole (the
 // point is the session's latest turn, for an agent that forks only whole), at the point, or not at
@@ -1808,8 +1815,8 @@ export class ConversationService {
     // The agent whose session is forked goes on; one that has never spoken here is the source's.
     const agent = sessionStage?.agent ?? source.agent
     const providerSessionId = sessionStage?.workspacePath && sessionStage.workspacePath !== source.workspacePath ? null : sessionStage?.providerSessionId ?? null
-    // Nothing the user said after the point, here or in a later stage of the same session.
-    const said = (each: readonly ChatItem[]) => each.some((item) => item.kind === 'user')
+    // A whole-session fork would also bring along any background reply after the cut.
+    const said = (each: readonly ChatItem[]) => each.some((item) => item.kind === 'user' || item.id.startsWith(BACKGROUND_ASSISTANT_PREFIX))
     const latest = !before && turn !== undefined && providerSessionId !== null && !said(items.slice(kept.length)) &&
       stages.slice(index + 1).every((stage) => stage.providerSessionId !== providerSessionId || !said(this.chats.items(this.chatStage(source, stage))))
     const historyStage = sessionStage ?? (cutStage.agent === agent ? cutStage : undefined)
@@ -1820,12 +1827,8 @@ export class ConversationService {
   // The messages a fork at a cut point copies: those of the turns it keeps, for handoffs and search.
   private forkMessages(source: Conversation, point: ForkCut): ConversationMessage[] {
     const { stages, index, cutStage, kept } = point
-    const refs = new Map(stages.slice(0, index + 1).map((stage) => [stage.id, new Set((stage.id === cutStage.id ? kept : this.chats.items(this.chatStage(source, stage)))
-      .flatMap((item) => (item.kind === 'user' && item.id.startsWith('u:') ? [item.id.slice(2)] : [])))]))
-    return this.store.messages(source.id).filter((message) => {
-      const ref = /^chat:(.+):(user|assistant)$/.exec(message.eventKey)?.[1]
-      return ref !== undefined && Boolean(refs.get(message.stageId)?.has(ref))
-    })
+    const keys = new Map(stages.slice(0, index + 1).map((stage) => [stage.id, new Set((stage.id === cutStage.id ? kept : this.chats.items(this.chatStage(source, stage))).flatMap(messageKeys))]))
+    return this.store.messages(source.id).filter((message) => keys.get(message.stageId)?.has(message.eventKey))
   }
 
   // Whether a fork at the point starts its agent on the copied chat as a handoff, sent the moment
@@ -1956,7 +1959,7 @@ export class ConversationService {
     }
     if (this.get(id).sessionId) throw new Rejection('conversation-running')
     const takeBack = () => {
-      const taken = items.slice(items.indexOf(before)).flatMap((item) => (item.kind === 'user' && item.id.startsWith('u:') ? [`chat:${item.id.slice(2)}:user`, `chat:${item.id.slice(2)}:assistant`] : []))
+      const taken = items.slice(items.indexOf(before)).flatMap(messageKeys)
       this.store.deleteMessages(cutStage.id, taken)
       this.store.rewindStage(cutStage.id, before.at)
       this.emit({ type: 'importedItems', conversationId: id, items: this.chats.items(this.chatStage(this.get(id), this.store.stage(cutStage.id)!)), replaceStage: cutStage.id })
@@ -4526,11 +4529,15 @@ export class ConversationService {
     const said = message.role === 'user' ? this.userPart(conversation.id, message.text) : message.text
     const text = said.trim()
     if (!text) return
-    const saved = this.store.addMessage({
+    const value = {
       conversationId: conversation.id, stageId: stage.id, role: message.role, agent: stage.agent,
       text, eventKey: message.eventKey, complete: message.complete
-    })
-    if (!saved) return
+    }
+    if (message.eventKey.startsWith(BACKGROUND_ASSISTANT_PREFIX)) {
+      if (this.store.saveBackgroundReply(value)) this.changed(this.store.touch(conversation.id))
+      return
+    }
+    if (!this.store.addMessage(value)) return
     if (message.role === 'assistant' && message.complete) this.store.completePendingUsers(stage.id)
     if (message.role === 'user' && !conversation.titleLocked && conversation.title === '新会话') {
       // The user's own words name it, not Antumi's note of a branch switch before them.

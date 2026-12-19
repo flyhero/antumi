@@ -841,6 +841,8 @@ export class ChatHost {
     this.flush(live)
     await Promise.all(sent)
     await this.waitForOptions(live, frames)
+    // An approval between prompts may be the last frame before a queued message can go out.
+    this.pump(live)
   }
 
   // A plan waiting after its turn (as Codex's does) has no turn to end: it is put aside instead.
@@ -1465,6 +1467,7 @@ export class ChatHost {
 // close them): text it was still streaming is all it will say, and nothing can answer its requests now.
 function settledItems(items: ChatItem[]): ChatItem[] {
   return items.map((item) => {
+    if (item.kind === 'tool' && item.status === 'running') return { ...item, status: 'interrupted' as const }
     if ((item.kind === 'reasoning' || item.kind === 'assistant') && item.streaming) return { ...item, streaming: false }
     if (item.kind === 'approval' && item.resolution === null) return { ...item, resolution: 'cancelled' as const }
     if (item.kind === 'question' && item.resolution === null) return { ...item, resolution: 'cancelled' as const }

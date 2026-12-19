@@ -10,7 +10,7 @@ import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { ConversationChat } from './ConversationChat'
 import { dismissConversationFailure, resetDismissedPetFailures } from '../pet-dismissed-failures'
-import { readOnlySurface } from './chat-surface'
+import { conversationSurface, readOnlySurface } from './chat-surface'
 import { ManagedComposer } from './ManagedComposer'
 
 vi.hoisted(() => {
@@ -41,6 +41,17 @@ beforeEach(() => {
   useInitialMessages.setState({}, true)
   useChatDeliveries.setState({}, true)
   resetDismissedPetFailures()
+})
+
+it('offers copy without a turn time or fork on a background reply', () => {
+  const reply: ChatItem = { kind: 'assistant', id: 'background:assistant:1', stageId: 'first', at: 2, revision: 1, text: '后台结果', streaming: false }
+  useChat.setState({ [conversation.id]: { items: [reply], before: null } }, true)
+  const surface = conversationSurface(conversation, null, () => {})
+  const html = renderToStaticMarkup(createElement(ConversationChat, { conversation, surface }))
+  expect(html).toContain('后台结果')
+  expect(html).toContain('class="copy-button"')
+  expect(html).not.toContain('fork-button')
+  expect(html).not.toContain('chat-message-time')
 })
 
 describe('a conversation locked down for a chat platform', () => {

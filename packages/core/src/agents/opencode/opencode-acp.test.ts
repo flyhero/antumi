@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { antumiToolName, ChatItem, CONTEXT_COMPACTED } from '@antumi/protocol'
+import { antumiToolName, BACKGROUND_ASSISTANT_PREFIX, ChatItem, CONTEXT_COMPACTED } from '@antumi/protocol'
 import type { ChatRecord, ChatStageOptions } from '../../chat-driver'
 import { isOpenCodeGoalCommand, OpenCodeAcp } from './opencode-acp'
 import { parseChatRecord } from '../../chat-log'
@@ -203,6 +203,91 @@ describe('OpenCode over ACP', () => {
     replay()
   })
 
+  it('takes repeated background replies without opening turns or billing another request', () => {
+    const { driver, apply, push, replay } = recording('2.6.3')
+    apply({ dir: 'out', at: 3, frame: driver.send('research').logged, ref: 'start' })
+    push(words('started', 'msg_1'))
+    apply({ dir: 'in', at: 5, frame: { id: 'opencode-prompt-1', result: { stopReason: 'end_turn', usage: { inputTokens: 8, outputTokens: 1 } } } })
+    const first = driver.takeMessages()
+    const requests = driver.takeTurnRequests()
+    for (const part of [0, 1]) push({ ...words('thinking', `msg_2:reasoning:${part}`), sessionUpdate: 'agent_thought_chunk' })
+    push(words('first', 'msg_2'))
+    push(words(' report', 'msg_2'))
+    const id = items(driver, 'assistant')[1]!.id
+    expect(id.startsWith(BACKGROUND_ASSISTANT_PREFIX)).toBe(true)
+    expect(items(driver, 'reasoning')).toMatchObject([{ streaming: false }, { streaming: false }])
+    expect(driver.takeMessages()).toEqual([{ role: 'assistant', eventKey: id, text: 'first report', complete: false }])
+    driver.items.drain()
+    push(words('!', 'msg_2'))
+    expect(driver.items.drain()).toEqual({ items: [], deltas: [{ itemId: id, append: '!' }] })
+    push({ sessionUpdate: 'plan', entries: [{ content: 'check', status: 'in_progress' }] })
+    push(words('second', 'msg_3'))
+    push(words(' reply', 'msg_3'))
+    const second = items(driver, 'assistant')[2]!.id
+    expect(driver.takeMessages()).toEqual([
+      { role: 'assistant', eventKey: id, text: 'first report!', complete: true },
+      { role: 'assistant', eventKey: second, text: 'second reply', complete: false }
+    ])
+    expect(driver.takeMessages()).toEqual([])
+    expect(driver.activity()).toBe('idle')
+    expect(driver.activeTurnRef()).toBeNull()
+    expect(driver.takeTurnRequests()).toEqual([])
+    expect(items(driver, 'state')[0]?.todos).toMatchObject([{ content: 'check', status: 'in_progress' }])
+    expect(items(driver, 'user')).toHaveLength(1)
+    expect(items(driver, 'turn')).toMatchObject([{ state: 'completed', usage: { input: 8, output: 1 } }])
+    apply({ dir: 'exit', at: 9, code: 0, stderr: '' })
+    expect(driver.takeMessages()).toEqual([{ role: 'assistant', eventKey: second, text: 'second reply', complete: true }])
+    const rebuilt = replay()
+    expect(rebuilt.takeTurnRequests()).toEqual(requests)
+    expect(rebuilt.takeMessages()).toEqual([...first,
+      { role: 'assistant', eventKey: id, text: 'first report!', complete: true },
+      { role: 'assistant', eventKey: second, text: 'second reply', complete: true }
+    ])
+  })
+
+  it('keeps a background shell and late chunks out of the next prompt and its rewind bounds', () => {
+    const { driver, apply, push, replay } = recording('2.6.3')
+    apply({ dir: 'out', at: 3, frame: driver.send('go').logged, ref: 'one' })
+    apply({ dir: 'in', at: 4, frame: { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } } })
+    push(words('before'))
+    push(words(' shell'))
+    push({ sessionUpdate: 'tool_call', toolCallId: 'run', name: 'shell', kind: 'execute', rawInput: { command: 'pnpm test' } })
+    push(words('after'))
+    push(words('alpha', 'msg_1'))
+    push(words('beta', 'msg_2'))
+    expect(driver.takeMessages().map(m => [m.text, m.complete])).toEqual([['go', false], ['before shell', true], ['after', true], ['alpha', true], ['beta', false]])
+    push({ ...words('child', 'msg_child'), _meta: child('orphan', 'unknown') })
+    apply({ dir: 'out', at: 6, frame: driver.send('next').logged, ref: 'two' })
+    expect(driver.takeMessages().map(m => [m.text, m.complete])).toEqual([['beta', true], ['next', false]])
+    push(words('!', 'msg_1'))
+    expect(driver.rewindTarget('two')).toEqual({ text: 'next', after: 'msg_2', reply: null })
+    push(words('new', 'msg_3'))
+    push({ sessionUpdate: 'tool_call_update', toolCallId: 'run', status: 'in_progress' })
+    push(words('!', 'msg_2'))
+    push(words(' answer', 'msg_3'))
+    apply({ dir: 'in', at: 7, frame: { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } } })
+    expect(items(driver, 'tool')).toMatchObject([{ name: 'commandExecution', background: true, status: 'running' }])
+    push({ sessionUpdate: 'tool_call_update', toolCallId: 'run', status: 'completed', rawOutput: { exitCode: 0 } })
+    expect(items(driver, 'tool')).toMatchObject([{ status: 'done', background: true, execution: { exitCode: 0 } }])
+    expect(items(driver, 'assistant').map(m => m.text)).toEqual(['before shell', 'after', 'alpha!', 'beta!', 'new answer'])
+    expect(driver.takeMessages().map(m => [m.text, m.complete])).toEqual([['alpha!', true], ['beta!', true], ['new answer', true]])
+    expect(driver.rewindTarget('one')).toEqual({ text: 'go', after: null, reply: 'msg_1' })
+    expect(driver.rewindTarget('two')).toEqual({ text: 'next', after: 'msg_2', reply: 'msg_3' })
+    expect(replay().rewindTarget('two')).toEqual(driver.rewindTarget('two'))
+  })
+
+  it('shows a real background reply after a silent /goal notice only once', () => {
+    const { driver, apply, push, replay } = recording('2.6.3')
+    push({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal', description: 'keep working' }] })
+    apply({ dir: 'out', at: 3, frame: driver.send('/goal ship').logged, ref: 'goal' })
+    apply({ dir: 'in', at: 4, frame: { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } } })
+    push(words('done', 'msg_goal'))
+    push(words('!', 'msg_goal'))
+    expect(items(driver, 'notice')).toMatchObject([{ id: 'opencode-goal:goal' }])
+    expect(items(driver, 'assistant')).toMatchObject([{ text: 'done!', streaming: false }])
+    expect(replay().takeMessages()).toEqual(driver.takeMessages())
+  })
+
   it('resumes a session by loading it, where OpenCode answers with its config alone', () => {
     const driver = new OpenCodeAcp('stage', { ...OPTIONS, resume: 'ses_1' })
     due(driver)
@@ -210,7 +295,20 @@ describe('OpenCode over ACP', () => {
     due(driver)
     receive(driver, { id: 'opencode-auth', result: {} })
     expect(due(driver)).toEqual([expect.objectContaining({ method: 'session/load', params: expect.objectContaining({ sessionId: 'ses_1' }) })])
+    for (const content of [words('old', 'm'), { ...words('child'), _meta: child('old', 'check') }, task('past', 'check'),
+      { sessionUpdate: 'agent_thought_chunk' }, { sessionUpdate: 'tool_call_update', toolCallId: 'past' },
+      { sessionUpdate: 'plan', entries: [{ content: 'old', status: 'completed' }] }]) {
+      const frame = { method: 'session/update', params: { sessionId: 'ses_1', update: content } }
+      receive(driver, frame)
+      expect(driver.logged(frame)).toBeNull()
+    }
     receive(driver, { id: 'opencode-session', result: { configOptions: config() } })
+    receive(driver, { method: 'session/update', params: { sessionId: 'foreign', update: words('foreign') } })
+    expect(driver.items.list().map(item => item.kind)).toEqual(['state'])
+    expect(items(driver, 'state')[0]?.todos).toEqual([])
+    expect(driver.takeMessages()).toEqual([])
+    update(driver, words('live', 'm'))
+    expect(items(driver, 'assistant')).toMatchObject([{ text: 'live' }])
     expect(driver.ready()).toBe(true)
     expect(driver.providerSessionId()).toBe('ses_1')
   })

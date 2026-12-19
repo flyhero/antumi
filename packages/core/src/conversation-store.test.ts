@@ -43,6 +43,19 @@ describe('ConversationStore while another writer holds the database', () => {
 
   const settled = () => vi.advanceTimersByTime(1_000)
 
+  it('does not write an unchanged background replay and finishes only its own stage on a lost exit', () => {
+    const chat = store.create('opencode', root, [])
+    const stage = store.startStage(chat.id, 'opencode', null, 0)
+    const reply = { conversationId: chat.id, stageId: stage.id, agent: stage.agent, eventKey: 'background:assistant:1', text: 'reply', complete: false }
+    expect(store.saveBackgroundReply(reply)).toBe(true)
+    locked(() => expect(store.saveBackgroundReply(reply)).toBe(false))
+    const normal = { ...reply, role: 'assistant' as const, eventKey: 'chat:ref:assistant' }
+    store.addMessage(normal)
+    expect(store.addMessage({ ...normal, text: 'duplicate' })).toBeNull()
+    store.endStage(stage.id, null)
+    expect(store.messages(chat.id)).toMatchObject([{ ...reply, complete: true }, normal])
+  })
+
   it('retries chat options saved during a lock instead of throwing', () => {
     const id = store.create('claude', root, []).id
     locked(() => {

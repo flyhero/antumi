@@ -8780,6 +8780,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 .chat-changes:hover { background: var(--fill-2); }
 
+/* In the header the chips give way to the buttons at the end: the step under way narrows to an
+   ellipsis, so those keep the input's right edge however long the text runs. */
+.chat-dock-header .chat-todos-anchor,
+.chat-dock-header .chat-changes { min-width: 0; }
+.chat-dock-header .chat-changes > span { flex-shrink: 0; }
+.chat-dock-header .chat-changes > .muted { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
 /* Where the conversation works: quiet like the composer's pickers, ahead of the activity chips. */
 .chat-projects {
   display: inline-flex;

@@ -118,13 +118,13 @@ export function deliverChatMessage(id: string, ref: string, send: (message: Chat
 }
 
 // Local bubbles and core's records share an id, so confirmation replaces rather than appends.
-export function withChatDeliveries(items: readonly ChatItem[], messages: readonly ChatDelivery[], deferred?: ReadonlySet<ChatDelivery>): readonly ChatItem[] {
+export function withChatDeliveries(items: readonly ChatItem[], messages: readonly ChatDelivery[], deferred?: ReadonlySet<string>): readonly ChatItem[] {
   if (!messages.length) return items
   const pending = new Set(messages.map((message) => `u:${message.ref}`))
   const recorded = new Map(items.filter((item) => item.kind === 'user' && pending.has(item.id)).map((item) => [item.id, item]))
   const result = items.filter((item) => item.kind !== 'user' || !recorded.has(item.id) || recorded.get(item.id) === item)
   for (const message of messages) {
-    if (deferred?.has(message) && message.phase !== 'sending') continue
+    if (deferred?.has(message.ref) && message.phase !== 'sending') continue
     if (recorded.has(`u:${message.ref}`) || waitsInQueue(message)) continue
     const item: ChatItem = {
       kind: 'user', id: `u:${message.ref}`, stageId: message.stageId, revision: 0, at: message.at,

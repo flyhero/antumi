@@ -18,6 +18,17 @@ function fakeRpc(features: string[] = [], page: object = { items: [], before: nu
   return { calls, params, features, call: client.call }
 }
 
+// A client whose core answers a watch only when told to.
+function gatedRpc(page: object) {
+  const gate = Promise.withResolvers<void>()
+  const client = createRpcClient((frame) => {
+    const request = z.object({ id: z.number(), method: z.string() }).parse(JSON.parse(frame))
+    const result = request.method === 'conversations.watchChat' ? page : { ok: true }
+    void gate.promise.then(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result })))
+  })
+  return { features: [], call: client.call, answer: () => gate.resolve() }
+}
+
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('holding a chat', () => {
@@ -38,6 +49,20 @@ describe('holding a chat', () => {
     const release = holdChat(fakeRpc(), 'reopened')
     await settled()
     expect(useFailedChatWatches.getState().has('reopened')).toBe(false)
+    release()
+  })
+
+  it('ignores a late page from an earlier visit after reopening the same chat', async () => {
+    const earlier = gatedRpc({ items: [], before: 'stale' })
+    holdChat(earlier, 'late')()
+    const current = gatedRpc({ items: [], before: null })
+    const release = holdChat(current, 'late')
+    earlier.answer()
+    await settled()
+    expect(useChat.getState().late).toBeUndefined()
+    current.answer()
+    await settled()
+    expect(useChat.getState().late?.before).toBeNull()
     release()
   })
 

@@ -936,9 +936,10 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   }, [rpc, id, conversation.sessionId, conversation.workspacePath])
 
   const actualItems = page?.items ?? NO_ITEMS
-  // Until history arrives, an old failure would look like the current turn. New sends and
-  // updates have fresh objects, so they still appear immediately.
-  const deliveriesOnOpen = useMemo(() => new Set(useChatDeliveries.getState()[id]), [id])
+  // Until history arrives, a send left from before (a failure above all) would look like the current
+  // turn; sends made since still show at once. A reconnect reloads the page, so it takes them again.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const deliveriesOnOpen = useMemo(() => new Set(useChatDeliveries.getState()[id]?.map((message) => message.ref)), [id, rpc])
   const watchFailed = useFailedChatWatches((ids) => ids.has(id))
   const deferred = page || !rpc || watchFailed ? undefined : deliveriesOnOpen
   const items = useMemo(() => withChatDeliveries(actualItems, deliveries, deferred), [actualItems, deliveries, deferred])

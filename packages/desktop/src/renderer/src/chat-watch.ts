@@ -20,9 +20,10 @@ export function holdChat(rpc: Pick<RpcConnection, 'call' | 'features'>, id: stri
   // The page arrives for whoever holds the chat by then, which may be a later holder.
   if (held.count === 1) {
     rpc.call('conversations.watchChat', watchChatParams(rpc, id)).then(
-      (result) => holders.has(id) && setChatPage(id, result),
+      // A reply to an earlier visit, arriving after the chat was let go and held again, is not this one's.
+      (result) => holders.get(id) === held && setChatPage(id, result),
       () => {
-        // A failed request must not hide local retry actions or affect a later visit.
+        // A failed request must not hide local retry actions.
         if (holders.get(id) === held) useFailedChatWatches.setState((ids) => new Set(ids).add(id), true)
       }
     )

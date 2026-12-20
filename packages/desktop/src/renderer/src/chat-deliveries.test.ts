@@ -18,9 +18,11 @@ describe('chat delivery', () => {
     const sent = { ...message, ref: 'sent', phase: 'sent' as const, error: null }
     const sending = { ...message, ref: 'sending', phase: 'sending' as const, error: null }
     const previous = [failed, sent, sending]
-    const deferred = new Set(previous)
+    const deferred = new Set(previous.map((delivery) => delivery.ref))
     const recent = { ...failed, ref: 'recent' }
     expect(withChatDeliveries([], [failed, sent], deferred)).toEqual([])
+    // A late send result changes an old failure; it is still one from before.
+    expect(withChatDeliveries([], [{ ...failed, error: 'not sent' }], deferred)).toEqual([])
     expect(withChatDeliveries([], [...previous, recent], deferred).map((item) => item.id)).toEqual(['u:sending', 'u:recent'])
     expect(withChatDeliveries([], previous).map((item) => item.id)).toEqual([confirmed.id, 'u:sent', 'u:sending'])
   })

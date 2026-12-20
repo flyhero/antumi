@@ -5,6 +5,7 @@ import { isOpenHarmony } from '@antumi/protocol/node'
 // before Node runs the CLI, this fills in the process identity when the lookup cannot find it.
 const USER_INFO_POLYFILL = [
   "import os from 'node:os'",
+  "import { syncBuiltinESMExports } from 'node:module'",
   'const read = os.userInfo',
   'os.userInfo = (...args) => {',
   '  try { return read(...args) }',
@@ -13,11 +14,14 @@ const USER_INFO_POLYFILL = [
   "    return { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0, username: process.env.USER || process.env.LOGNAME || 'antumi', homedir: os.homedir(), shell: null }",
   '  }',
   '}',
+  'syncBuiltinESMExports()',
   ''
 ].join('\n')
 
 export const OPENHARMONY_USER_INFO_NODE_OPTIONS = `--import=data:text/javascript;base64,${Buffer.from(USER_INFO_POLYFILL).toString('base64')}`
 
+// The CLI receives env on top of the daemon's environment; core's NODE_OPTIONS stands in for it
+// because core and daemon normally start from the same shell environment.
 export function withOpenHarmonyUserInfoEnv(
   env: Record<string, string>,
   platform: string = process.platform,

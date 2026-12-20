@@ -1,6 +1,6 @@
 import type { AgentKind } from '@antumi/protocol'
 import type { AgentAccountStore } from '../../agent-accounts'
-import type { UsageReading } from '../../usage-source'
+import { UsageFetchError, type UsageReading } from '../../usage-source'
 import { requireCodebuddy } from '../codebuddy/codebuddy-cli'
 import { setWorkbuddyAccountOfSite, setWorkbuddyPlugins } from './workbuddy-adapter'
 import { AccountCheckins } from '../../account-checkins'
@@ -13,7 +13,7 @@ import { codebuddyPluginCli, WorkbuddyPlugins } from './workbuddy-plugins'
 const AGENT: AgentKind = 'workbuddy'
 const CHECKIN_AFTER_MS = 30_000
 
-type Accounts = Pick<AgentAccountStore, 'homes' | 'list' | 'creditsAuth' | 'renewCredits' | 'claimsCheckin'>
+type Accounts = Pick<AgentAccountStore, 'homes' | 'list' | 'creditsAuth' | 'renewCredits' | 'claimsCheckin' | 'accessRefused'>
 
 export function workbuddyServices(deps: {
   pluginStore: string
@@ -35,11 +35,21 @@ export function workbuddyServices(deps: {
   return {
     agent: AGENT,
     plugins,
-    // A browser sign-in due for renewal is renewed before its balance is read, so the read does not meet an expired token.
+    // A browser sign-in due for renewal is renewed before its balance is read, so the read does not meet an expired token. One the
+    // service refuses anyway is renewed then and read again; if it cannot be, the account says its sign-in has ended.
     async usage(home?: string): Promise<UsageReading> {
       const account = accountAt(home)
       if (account) await deps.accounts().renewCredits(AGENT, account.id)
-      return read(home)
+      const token = account ? deps.accounts().creditsAuth(AGENT, account.id)?.token : undefined
+      try {
+        return await read(home)
+      } catch (error) {
+        // 401 is the token refused; a 403 may be the account barred from the read, which a new token would not change.
+        if (!account || !token || !(error instanceof UsageFetchError && error.details?.httpStatus === 401)) throw error
+        await deps.accounts().accessRefused(AGENT, account.id, token)
+        if (deps.accounts().creditsAuth(AGENT, account.id)?.token === token) throw error
+        return read(home)
+      }
     },
     // An account's check-in was turned on, or it was given a new token: its round runs now rather than when next due.
     checkinWanted(): void {

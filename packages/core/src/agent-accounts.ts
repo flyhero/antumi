@@ -185,6 +185,9 @@ export class AgentAccountStore {
   private readonly renewalErrors = new Map<string, string>()
   // Browser sign-ins the service said are gone: signed out until signed in again, and not asked to renew again.
   private readonly ended = new Set<string>()
+  // Sign-ins renewed because the service refused their access token: one whose new token is refused too is not renewed again on every
+  // read, until it is signed in again.
+  private readonly refusedRenewals = new Set<string>()
   // The day's check-in each account last read successfully, by its token and the service's day: not carried into another
   // account's slot, another token, or another day.
   private readonly checkins = new Map<string, { creditsUpdatedAt: number; day: string; at: number; read: AccountCheckin }>()
@@ -607,6 +610,7 @@ export class AgentAccountStore {
         if (this.browserSignIns.get(key(agent, id)) !== mine) return
         if (!session.uid) throw new Error(`${agentDescriptor(agent).label} 没有给出账号 ID，登录没有保存`)
         await this.keepSession(agent, id, session)
+        this.refusedRenewals.delete(key(agent, id))
         // An agent whose own account holds no login (WorkBuddy's) cannot run on it: the first account signed in becomes the one it
         // runs as, rather than leaving it on one that cannot start. One the user chose, or a later one, is left as it is.
         if (support(agent).own === false && this.activeOf(agent) === DEFAULT_ACCOUNT) await this.setActive(agent, id)
@@ -621,12 +625,14 @@ export class AgentAccountStore {
   // Spends the refresh token of a browser sign-in that is due for it, once however many ask at the same time, and keeps what it gave.
   // A failure leaves the session as it was, and is said by renewalError; a token the user gave is never renewed. Any agent's sign-in,
   // whether or not it reads credits.
-  async renewCredits(agent: AgentKind, id: string, now = Date.now()): Promise<void> {
+  // refusedAccess: the service refused the access token, so it is renewed whether due or not, and a refused renewal ends it however
+  // long the token was minted to live.
+  async renewCredits(agent: AgentKind, id: string, now = Date.now(), refusedAccess = false): Promise<void> {
     const flow = this.deps.browserSignIn?.[agent]
     const edition = this.find(agent, id)?.edition
     const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
     const session = payload?.source === 'browser' ? sessionOf(payload) : null
-    if (!flow || !edition || !session || this.ended.has(key(agent, id)) || !renewalDue(session, now)) return
+    if (!flow || !edition || !session || this.ended.has(key(agent, id)) || !(refusedAccess || renewalDue(session, now))) return
     const running = this.renewals.get(key(agent, id))
     if (running) return running
     const work = (async () => {
@@ -637,7 +643,7 @@ export class AgentAccountStore {
         const message = error instanceof Error ? error.message : String(error)
         // The service refusing the refresh token is the sign-in being gone: the account is signed out until it is signed in again, so
         // nothing runs on a login that cannot work and auto-switching moves off it. Any other failure leaves it as it is.
-        if ((error as { refused?: boolean } | null)?.refused === true && !this.sessionStillGood(session, now)) {
+        if ((error as { refused?: boolean } | null)?.refused === true && (refusedAccess || !this.sessionStillGood(session, now))) {
           this.ended.add(key(agent, id))
           this.renewalErrors.delete(key(agent, id))
           this.signedIn.set(key(agent, id), false)
@@ -650,6 +656,15 @@ export class AgentAccountStore {
     })()
     this.renewals.set(key(agent, id), work)
     return work
+  }
+
+  // The service refused an account's access token before it ran out, as it does one signed in at a site it no longer takes: the
+  // sign-in is renewed now, and ends if that is refused too. Only the token the account still holds; a token given by hand is left.
+  async accessRefused(agent: AgentKind, id: string, token: string): Promise<void> {
+    const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
+    if (payload?.source !== 'browser' || payload.token !== token || this.refusedRenewals.has(key(agent, id))) return
+    this.refusedRenewals.add(key(agent, id))
+    await this.renewCredits(agent, id, Date.now(), true)
   }
 
   // A refused refresh does not end a login whose access token still works: it can be used until it runs out.
@@ -754,6 +769,7 @@ export class AgentAccountStore {
       this.browserSignIns.delete(key(agent, id))
       this.renewalErrors.delete(key(agent, id))
       this.ended.delete(key(agent, id))
+      this.refusedRenewals.delete(key(agent, id))
       this.checkins.delete(key(agent, id))
       // A login taken away leaves a key-less account signed out; one with a key goes on running on it.
       if (!this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))) {
@@ -1080,6 +1096,7 @@ export class AgentAccountStore {
         this.browserSignIns.delete(key(agent, id))
         this.renewalErrors.delete(key(agent, id))
         this.ended.delete(key(agent, id))
+        this.refusedRenewals.delete(key(agent, id))
         this.checkins.delete(key(agent, id))
       }
       else await agentCliAccess.use(agent, async () => {

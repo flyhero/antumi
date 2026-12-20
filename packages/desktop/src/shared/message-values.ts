@@ -7622,4 +7622,41 @@ export interface MessageValues {
   "Webhook.invalid": NoValues
   "Webhook.invalidSecret": NoValues
   "Webhook.missing": NoValues
+  "WebhookTrigger.tab": NoValues
+  "WebhookTrigger.add": NoValues
+  "WebhookTrigger.editTitle": NoValues
+  "WebhookTrigger.edit": NoValues
+  "WebhookTrigger.delete": NoValues
+  "WebhookTrigger.confirm": { name: unknown }
+  "WebhookTrigger.save": NoValues
+  "WebhookTrigger.cancel": NoValues
+  "WebhookTrigger.test": NoValues
+  "WebhookTrigger.testing": NoValues
+  "WebhookTrigger.description": NoValues
+  "WebhookTrigger.limit": NoValues
+  "WebhookTrigger.name": NoValues
+  "WebhookTrigger.enabled": NoValues
+  "WebhookTrigger.off": NoValues
+  "WebhookTrigger.never": NoValues
+  "WebhookTrigger.url": NoValues
+  "WebhookTrigger.urlOff": NoValues
+  "WebhookTrigger.secret": NoValues
+  "WebhookTrigger.stored": NoValues
+  "WebhookTrigger.clear": NoValues
+  "WebhookTrigger.action": NoValues
+  "WebhookTrigger.action.task": NoValues
+  "WebhookTrigger.action.conversation": NoValues
+  "WebhookTrigger.title": NoValues
+  "WebhookTrigger.details": NoValues
+  "WebhookTrigger.conversation": NoValues
+  "WebhookTrigger.text": NoValues
+  "WebhookTrigger.template": NoValues
+  "WebhookTrigger.noConversations": NoValues
+  "WebhookTrigger.result.triggered": NoValues
+  "WebhookTrigger.result.duplicate": NoValues
+  "WebhookTrigger.result.rejected": NoValues
+  "WebhookTrigger.result.error": NoValues
+  "WebhookTrigger.storage": NoValues
+  "WebhookTrigger.invalidConversation": NoValues
+  "WebhookTrigger.missing": NoValues
 }

@@ -55,6 +55,7 @@ import { AttachmentUploads } from './attachment-uploads'
 import { watchBrowserHostFile } from './browser-host-file'
 import { BrowserService, WATCH_ALL } from './browser-service'
 import { WebhookNotices } from './webhook-notices'
+import { WebhookTriggers } from './webhook-triggers'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
 import { startPlugins, type PluginSystem } from './plugin-system'
@@ -472,6 +473,19 @@ const webhooks = new WebhookNotices(path.join(paths.home, 'webhooks.json'), cred
   turnReply: (conversationId, turn) => conversations.turnReply(conversationId, turn)
 })
 await webhooks.load().catch(() => console.warn('[antumi-core] cannot read webhook settings'))
+const webhookTriggers = new WebhookTriggers(path.join(paths.home, 'webhook-triggers.json'), credentials, {
+  changed: (list) => server?.broadcast('webhookTriggers.changed', { triggers: list }),
+  createTask: (fields) => service.createTask(fields),
+  deliverTo: async (id, text) => {
+    await conversations.continue(id)
+    await conversations.send(id, text)
+  },
+  conversationTarget: (id) => {
+    const conversation = conversations.list().find((each) => each.id === id)
+    return !!conversation && conversation.archivedAt == null && !conversation.taskId
+  }
+})
+await webhookTriggers.load().catch(() => console.warn('[antumi-core] cannot read webhook trigger settings'))
 await migrateLegacyJira(paths.legacyJiraConfig, sourceConfig, credentials).catch((error: unknown) =>
   console.error('[antumi-core] migrating jira.json failed; it stays in place:', error)
 )
@@ -1617,7 +1631,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc, webhooks)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc, webhooks, webhookTriggers)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1716,6 +1730,7 @@ async function shutdown(): Promise<void> {
   daemon.stop()
   mobile.stop()
   await webhooks.stop()
+  await webhookTriggers.stop()
   channels?.stop()
   wechat?.stop()
   await server?.close()

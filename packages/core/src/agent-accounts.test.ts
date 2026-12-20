@@ -22,8 +22,9 @@ const NOW = 1_790_000_000_000
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 const usage = (account: string, usedPercent: number): AgentUsage => ({
@@ -386,7 +387,7 @@ describe('AgentAccountStore', () => {
     })
 
     it('ends a login whose access token was refused during a scheduled renewal', async () => {
-      const pending = Promise.withResolvers<Session>()
+      const pending = deferred<Session>()
       const renew = vi.fn(() => pending.promise)
       const { accounts, cn } = await make({ renew, complete: async () => session(1, { expires: Date.now() + 30_000 }) })
       await accounts.beginBrowserSignIn('workbuddy', cn)
@@ -402,7 +403,7 @@ describe('AgentAccountStore', () => {
     })
 
     it('lets concurrent 401 responses wait for the same renewed token', async () => {
-      const pending = Promise.withResolvers<Session>()
+      const pending = deferred<Session>()
       const renew = vi.fn(() => pending.promise)
       const { accounts, cn } = await make({ renew })
       await accounts.beginBrowserSignIn('workbuddy', cn)
@@ -417,7 +418,7 @@ describe('AgentAccountStore', () => {
     })
 
     it('discards a renewal that succeeds after the user clears the browser login', async () => {
-      const pending = Promise.withResolvers<Session>()
+      const pending = deferred<Session>()
       const { accounts } = await make({ renew: () => pending.promise })
       const id = (await accounts.add('workbuddy', null, undefined, undefined, 'china')).account.id
       await accounts.beginBrowserSignIn('workbuddy', id)
@@ -432,7 +433,7 @@ describe('AgentAccountStore', () => {
     })
 
     it('discards an old renewal refusal after a new browser login', async () => {
-      const pending = Promise.withResolvers<Session>()
+      const pending = deferred<Session>()
       const complete = vi.fn(async () => session(1)).mockResolvedValueOnce(session(1)).mockResolvedValueOnce(session(2))
       const { accounts, cn } = await make({ renew: () => pending.promise, complete })
       await accounts.beginBrowserSignIn('workbuddy', cn)

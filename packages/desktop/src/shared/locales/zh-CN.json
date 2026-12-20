@@ -7270,11 +7270,12 @@
   },
   "StaleDaemon": {
     "notice": "后台还在从「{bundle}」运行，系统会把文件夹和「其他 App 数据」的请求记在那一份上。",
+    "noticeVersion": "后台还在运行旧版本 {version}，当前应用是 {current}。",
     "noticeUnknown": "后台还在从另一份 Antumi 运行，系统会把文件夹和「其他 App 数据」的请求记在那一份上。",
     "idle": "没有 Agent 和终端在跑时，它会换成当前这份。",
     "busy": "现在还有 Agent 或终端在跑，结束后会自动换。也可以马上停掉它们并替换，正在进行的工作会被中断。",
     "replaceNow": "立即替换",
-    "confirmStop": "将停止这些会话并换成当前这份后台：\n{list}",
+    "confirmStop": "将停止这些会话并换成当前这份后台：",
     "confirmAction": "停止并替换",
     "replaceFailed": "没能换成当前这份后台。请稍后再试，或退出 Antumi 后再打开。"
   },

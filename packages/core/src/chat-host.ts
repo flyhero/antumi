@@ -5,6 +5,7 @@ import { agentDescriptor, ANTUMI_REQUEST_PREFIX, BACKGROUND_ASSISTANT_PREFIX, is
 import type { AttachmentStore } from './attachment-store'
 import { NO_FILES_TO_REWIND, QUESTION_REPLY_PREFIX, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
+import { ChatStageSnapshot, summarize, type StageSummary } from './chat-stage-snapshot'
 import { stderrExcerpt, type ChatStartSnapshot } from './chat-start-report'
 import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-status'
 import { clip, turnReply } from './chat-items'
@@ -189,6 +190,8 @@ export class ChatHost {
   // An ended stage's replay, and the one up to its edit (cutAt) when it has one.
   private readonly history = new Map<string, { driver: ChatDriver; cut?: { at: number; driver: ChatDriver } }>()
   private readonly messageIds = new Map<string, Set<string>>()
+  // Ended stages read from their snapshots, which need no driver.
+  private readonly summaries = new Map<string, StageSummary>()
   // What a stage looked like when its start failed, by the rejection that said so.
   private readonly startFailures = new WeakMap<Error, ChatStartSnapshot>()
 
@@ -300,6 +303,7 @@ export class ChatHost {
 
   invalidateHistory(stageId: string): void {
     this.history.delete(stageId)
+    this.summaries.delete(stageId)
     this.messageIds.delete(stageId)
   }
 
@@ -434,6 +438,12 @@ export class ChatHost {
     return live !== undefined && this.isIdle(live)
   }
 
+  // Idle but for held messages, which the next stage takes over (restoreQueue): stopping it loses nothing.
+  restartable(conversationId: string): boolean {
+    const live = this.liveOf(conversationId)
+    return live !== undefined && this.settled(live) && this.queued(live).every((entry) => entry.held)
+  }
+
   // Whether the agent's turn is over and nothing waits on the user, though a command or subagent it
   // left running in the background may go on. An agent that does not name its turn keeps nothing
   // running between turns, so for it this is idle.
@@ -470,11 +480,20 @@ export class ChatHost {
   }
 
   private isIdle(live: Live): boolean {
-    return live.attached && live.driver.ready() && live.driver.activity() === 'idle' && this.queued(live).length === 0
+    return this.settled(live) && this.queued(live).length === 0
   }
 
-  // A running stage's items, or an ended one's rebuilt from its log.
+  private settled(live: Live): boolean {
+    return live.attached && live.driver.ready() && live.driver.activity() === 'idle'
+  }
+
+  // A running stage's items, or an ended one's rebuilt from its log, or from its snapshot when
+  // nothing has replayed it yet. A cut stage needs the two-replay state merge below.
   items(stage: ChatStage): ChatItem[] {
+    if (stage.ended && stage.cutAt == null) {
+      const summary = this.summaryOf(stage)
+      if (summary) return settledItems(summary.items)
+    }
     const all = this.driverOf(stage).items.list()
     const { cutAt } = stage
     // The cut decides what was said; the state (queue, model, mode) stays as the stage last reported it.
@@ -487,10 +506,40 @@ export class ChatHost {
   // protocol still knows about an open turn, including one it started without a user message.
   endedWithUnfinishedTurn(stage: ChatStage): boolean {
     if (!stage.ended) return false
-    const driver = this.driverOf(stage)
-    if (driver.activeTurnRef?.() != null) return true
-    const turn = driver.items.list().findLast((item) => item.kind === 'turn')
-    return turn !== undefined && turn.state !== 'completed'
+    return (this.summaryOf(stage) ?? summarize(this.driverOf(stage))).unfinishedTurn
+  }
+
+  // An ended stage as its snapshot keeps it, while no replay of it is in memory. A stage without a
+  // valid snapshot (one from before snapshots, or another build's) is replayed once and written.
+  private summaryOf(stage: ChatStage): StageSummary | null {
+    if (!stage.ended || this.history.has(stage.stageId) || [...this.lives.values()].some((each) => each.stageId === stage.stageId)) return null
+    const kept = this.summaries.get(stage.stageId)
+    if (kept) {
+      this.keepSummary(stage.stageId, kept)
+      return kept
+    }
+    const snapshot = ChatStageSnapshot.of(this.sessionsRoot, stage.conversationId, stage.stageId)
+    if (!snapshot) return null
+    const log = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).file
+    const read = snapshot.read(log)
+    if (read) {
+      this.keepSummary(stage.stageId, read)
+      this.indexMessages(stage.stageId, read.messageIds)
+      return read
+    }
+    const summary = summarize(this.driverOf(stage))
+    // A log that could not be read replays to nothing; kept, that would outlast the error.
+    if (summary.items.length) snapshot.write(log, summary)
+    return summary
+  }
+
+  private keepSummary(stageId: string, summary: StageSummary): void {
+    this.summaries.delete(stageId)
+    this.summaries.set(stageId, summary)
+    for (const oldest of this.summaries.keys()) {
+      if (this.summaries.size <= HISTORY_CACHE) break
+      this.summaries.delete(oldest)
+    }
   }
 
   submitted(stage: ChatStage, ref: string): boolean {
@@ -1249,6 +1298,8 @@ export class ChatHost {
     live.started?.reject(this.startFailure(live, live.driver.failure() ?? 'exited'))
     live.started = null
     this.flush(live)
+    // The stage is all in its log now: keep what a restart would otherwise replay it for.
+    ChatStageSnapshot.of(this.sessionsRoot, live.conversationId, live.stageId)?.write(live.log.file, summarize(live.driver))
     this.lives.delete(live.sessionId)
     this.clearSilence(live)
     this.remember(live.stageId, live.driver)
@@ -1293,18 +1344,20 @@ export class ChatHost {
   }
 
   private remember(stageId: string, driver: ChatDriver, cut?: { at: number; driver: ChatDriver }): void {
-    if (!this.messageIds.has(stageId)) {
-      this.messageIds.set(stageId, driver.items.messageIds())
-      for (const oldest of this.messageIds.keys()) {
-        if (this.messageIds.size <= MESSAGE_INDEX_CACHE) break
-        this.messageIds.delete(oldest)
-      }
-    }
+    if (!this.messageIds.has(stageId)) this.indexMessages(stageId, driver.items.messageIds())
     this.history.delete(stageId)
     this.history.set(stageId, { driver, ...(cut ? { cut } : {}) })
     for (const oldest of this.history.keys()) {
       if (this.history.size <= HISTORY_CACHE) break
       this.history.delete(oldest)
+    }
+  }
+
+  private indexMessages(stageId: string, ids: Set<string>): void {
+    this.messageIds.set(stageId, ids)
+    for (const oldest of this.messageIds.keys()) {
+      if (this.messageIds.size <= MESSAGE_INDEX_CACHE) break
+      this.messageIds.delete(oldest)
     }
   }
 

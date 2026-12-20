@@ -7270,11 +7270,12 @@
   },
   "StaleDaemon": {
     "notice": "O back-end ainda está em execução a partir de {bundle}, então macOS atribui solicitações de pasta e de dados de outros aplicativos a essa cópia.",
+    "noticeVersion": "O back-end ainda executa a versão {version}, enquanto este aplicativo é a {current}.",
     "noticeUnknown": "O back-end ainda está sendo executado a partir de outra cópia Antumi, então macOS atribui solicitações de pasta e dados de outros aplicativos a essa cópia.",
     "idle": "Ela é substituída por esta cópia quando nenhum agente ou terminal está em execução.",
     "busy": "Agents ou os terminais ainda estão funcionando; ele é substituído depois que terminam. Você também pode interrompê-los e substituí-los agora, o que interrompe esse trabalho.",
     "replaceNow": "Substitua agora",
-    "confirmStop": "Essas sessões serão interrompidas para que o back-end atual possa assumir o controle:\n{list}",
+    "confirmStop": "Essas sessões serão interrompidas para que o back-end atual possa assumir o controle:",
     "confirmAction": "Pare e substitua",
     "replaceFailed": "O back-end atual não pôde assumir o controle. Tente novamente em alguns instantes ou saia de Antumi e abra-o novamente."
   },

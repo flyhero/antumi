@@ -1253,6 +1253,30 @@ describe('ConversationService', () => {
     })
   })
 
+  it('backfills a stage snapshot on first read and skips replay afterwards', () => {
+    vi.stubGlobal('__ANTUMI_BUILD_ID__', 'build-1')
+    const id = randomUUID()
+    store.create('claude', root, [root], id)
+    const stage = store.startStage(id, 'claude', null, 0)
+    ChatLog.of(path.join(root, 'sessions'), id, stage.id).append([
+      { dir: 'item', at: 1, item: { id: 'a1', stageId: stage.id, revision: 0, at: 1, kind: 'assistant', text: 'first', streaming: false } }
+    ])
+    store.endStage(stage.id, 0)
+
+    const first = service.chatPage(id)
+    expect(first.items.some((item) => item.kind === 'assistant' && item.text === 'first')).toBe(true)
+
+    // A restarted core opens it from the snapshot the first read left.
+    service = serve()
+    const reads = vi.spyOn(ChatLog.prototype, 'read')
+    try {
+      expect(service.chatPage(id).items).toEqual(first.items)
+      expect(reads).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('checks new refs without rebuilding old instructions or replaying evicted stages again', async () => {
     const id = randomUUID()
     store.create('claude', root, [root], id)

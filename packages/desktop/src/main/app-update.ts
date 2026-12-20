@@ -369,6 +369,9 @@ export class AppUpdater {
     await rm(file, { force: true })
     const response = await this.options.fetch(asset.browser_download_url, { headers: { 'user-agent': `Antumi/${this.options.current}` } })
     if (!response.ok || !response.body) throw new Error('download-failed')
+    // A release read from the Atom feed has no asset size; its download response still carries one.
+    const length = Number(response.headers.get('content-length'))
+    const total = asset.size > 0 ? asset.size : Number.isFinite(length) && length > 0 ? length : 0
     const hash = createHash('sha256')
     const out = createWriteStream(file)
     let received = 0
@@ -381,7 +384,7 @@ export class AppUpdater {
         hash.update(value)
         received += value.byteLength
         if (!out.write(value)) await new Promise((resolve) => out.once('drain', resolve))
-        const progress = asset.size > 0 ? Math.min(1, received / asset.size) : 0
+        const progress = total > 0 ? Math.min(1, received / total) : 0
         if (progress - shown >= 0.01) {
           shown = progress
           this.set({ progress })

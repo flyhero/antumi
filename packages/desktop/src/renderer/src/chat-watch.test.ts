@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createRpcClient } from '@antumi/protocol'
 import { olderChatParams, useChat } from './chat-state'
-import { holdChat } from './chat-watch'
+import { holdChat, useFailedChatWatches } from './chat-watch'
 
 // A client whose core answers a watch with an empty page, and remembers what it was asked.
 function fakeRpc(features: string[] = [], page: object = { items: [], before: null }) {
@@ -18,9 +18,54 @@ function fakeRpc(features: string[] = [], page: object = { items: [], before: nu
   return { calls, params, features, call: client.call }
 }
 
+// A client whose core answers a watch only when told to.
+function gatedRpc(page: object) {
+  const gate = Promise.withResolvers<void>()
+  const client = createRpcClient((frame) => {
+    const request = z.object({ id: z.number(), method: z.string() }).parse(JSON.parse(frame))
+    const result = request.method === 'conversations.watchChat' ? page : { ok: true }
+    void gate.promise.then(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result })))
+  })
+  return { features: [], call: client.call, answer: () => gate.resolve() }
+}
+
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('holding a chat', () => {
+  it('lets holders fall back to local messages on failure until the last one leaves', async () => {
+    const rpc = { features: [], call: async () => { throw new Error('unavailable') } }
+    const first = holdChat(rpc, 'failed')
+    const second = holdChat(rpc, 'failed')
+    await settled()
+    first()
+    expect(useFailedChatWatches.getState().has('failed')).toBe(true)
+    second()
+    expect(useFailedChatWatches.getState().has('failed')).toBe(false)
+  })
+
+  it('ignores a late watch failure after reopening the same chat', async () => {
+    const previous = holdChat({ features: [], call: async () => { throw new Error('unavailable') } }, 'reopened')
+    previous()
+    const release = holdChat(fakeRpc(), 'reopened')
+    await settled()
+    expect(useFailedChatWatches.getState().has('reopened')).toBe(false)
+    release()
+  })
+
+  it('ignores a late page from an earlier visit after reopening the same chat', async () => {
+    const earlier = gatedRpc({ items: [], before: 'stale' })
+    holdChat(earlier, 'late')()
+    const current = gatedRpc({ items: [], before: null })
+    const release = holdChat(current, 'late')
+    earlier.answer()
+    await settled()
+    expect(useChat.getState().late).toBeUndefined()
+    current.answer()
+    await settled()
+    expect(useChat.getState().late?.before).toBeNull()
+    release()
+  })
+
   it('watches it once for every holder, and lets go only when the last one does', async () => {
     const rpc = fakeRpc()
     const first = holdChat(rpc, 'c1')

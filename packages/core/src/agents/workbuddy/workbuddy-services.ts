@@ -47,7 +47,8 @@ export function workbuddyServices(deps: {
         // 401 is the token refused; a 403 may be the account barred from the read, which a new token would not change.
         if (!account || !token || !(error instanceof UsageFetchError && error.details?.httpStatus === 401)) throw error
         await deps.accounts().accessRefused(AGENT, account.id, token)
-        if (deps.accounts().creditsAuth(AGENT, account.id)?.token === token) throw error
+        const newToken = deps.accounts().creditsAuth(AGENT, account.id)?.token
+        if (!newToken || newToken === token) throw error
         return read(home)
       }
     },

@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { codebuddyInstallation, detectCodebuddy } from './codebuddy-cli'
+import { codebuddyCatalog, codebuddyInstallation, detectCodebuddy } from './codebuddy-cli'
 import { codebuddy } from './codebuddy-adapter'
 import { codebuddyAuthDir } from './codebuddy-account'
 import { writeTestNodeCommand } from '../../test-node-command'
@@ -54,4 +54,47 @@ describe('CodeBuddy Code CLI', () => {
     expect(codebuddy.command({ ...base, nativeMemory: 'off', account: { id: 'a', env: { CODEBUDDY_CONFIG_DIR: '/acct' } } }).env)
       .toEqual({ CODEBUDDY_CONFIG_DIR: '/acct', CODEBUDDY_DISABLE_AUTO_MEMORY: '1', CODEBUDDY_MEMORY_EXTRACTION_DISABLED: '1' })
   })
+})
+
+// A stand-in for the CLI, on PATH: it writes what it was started with to a file, and lists models only for a login or a key.
+describe('CodeBuddy’s model list is asked with the account it runs as', () => {
+  it('starts the probe with the account’s own variables, isolated or not, so an account signed in in the browser lists its models', async () => {
+    const bin = path.join(root, 'bin')
+    mkdirSync(bin)
+    const seen = path.join(root, 'env.json')
+    writeTestNodeCommand(bin, 'codebuddy', `
+const fs = require('fs')
+const env = process.env
+fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ token: env.CODEBUDDY_AUTH_TOKEN ?? null, key: env.CODEBUDDY_API_KEY ?? null, site: env.CODEBUDDY_INTERNET_ENVIRONMENT ?? null, config: env.CODEBUDDY_CONFIG_DIR ?? null }))
+const signedIn = Boolean(env.CODEBUDDY_AUTH_TOKEN || env.CODEBUDDY_API_KEY)
+let buffer = ''
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  for (;;) {
+    const at = buffer.indexOf('\\n')
+    if (at < 0) return
+    const line = buffer.slice(0, at)
+    buffer = buffer.slice(at + 1)
+    if (!line.trim()) continue
+    const message = JSON.parse(line)
+    if (message.method === 'initialize') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } }) + '\\n')
+    if (message.method === 'session/new') process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { sessionId: 's', models: signedIn ? { currentModelId: 'glm', availableModels: [{ modelId: 'glm', name: 'GLM' }] } : { availableModels: [] } } }) + '\\n')
+  }
+})
+setTimeout(() => process.exit(0), 8000)
+`)
+    vi.stubEnv('PATH', bin + path.delimiter + (process.env.PATH ?? ''))
+    const env = { CODEBUDDY_AUTH_TOKEN: 'tok', CODEBUDDY_API_KEY: '', CODEBUDDY_INTERNET_ENVIRONMENT: 'internal', CODEBUDDY_CONFIG_DIR: path.join(root, 'home') }
+    const shared = await codebuddyCatalog(root, { id: 'acct', env })
+    expect(shared?.models.map((model) => model.id)).toEqual(['glm'])
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ token: 'tok', key: '', site: 'internal', config: path.join(root, 'home') })
+    const sessions = path.join(root, 'sessions')
+    mkdirSync(sessions)
+    const isolated = await codebuddyCatalog(sessions, { id: 'acct', env }, true)
+    expect(isolated?.models.map((model) => model.id)).toEqual(['glm'])
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toMatchObject({ token: 'tok', config: path.join(root, 'agent-homes', 'codebuddy', 'acct') })
+    // The user's own terminal sign-in has no account: nothing is added, and this stand-in, signed out, lists none.
+    await expect(codebuddyCatalog(root)).rejects.toMatchObject({ reason: 'chat-catalog-failed' })
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toMatchObject({ token: null, key: '' })
+  }, 60_000)
 })

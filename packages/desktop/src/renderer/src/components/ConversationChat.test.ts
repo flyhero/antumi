@@ -121,6 +121,22 @@ describe('outgoing messages', () => {
   const ref = '22222222-2222-4222-8222-222222222222'
   const outgoing = { ref, text: '立即发送的内容', images: [], stageId: 'pending', at: 2 }
 
+  it('shows the skeleton instead of an old failure until the first page arrives', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: [], close() {}, closed: Promise.resolve() }
+    useCore.setState({ rpc })
+    useChat.setState({}, true)
+    useChatDeliveries.setState({ [conversation.id]: [{ ...outgoing, phase: 'failed', error: '网络断开' }] })
+    const loading = render()
+    expect(loading).toContain('chat-skeleton')
+    expect(loading).not.toContain(outgoing.text)
+    expect(loading).not.toContain('发送失败')
+    useChat.setState({ [conversation.id]: { items: [], before: null } })
+    const loaded = render()
+    expect(loaded).not.toContain('chat-skeleton')
+    expect(loaded).toContain(outgoing.text)
+    expect(loaded).toContain('重试')
+  })
+
   it('shows the local bubble with sending status before any server message', () => {
     keepChatDelivery(conversation.id, outgoing)
     const html = render()

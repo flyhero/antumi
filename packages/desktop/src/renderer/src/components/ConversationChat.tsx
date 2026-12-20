@@ -14,7 +14,7 @@ import { chatBlocks, chatPageCursor, olderChatParams, disclosuresOfTools, finalR
 import { DelegationRequests } from './AgentRequests'
 import { TaskCallCard, TaskReviews } from './TaskCalls'
 import { useTaskCalls } from '../task-calls'
-import { holdChat } from '../chat-watch'
+import { holdChat, useFailedChatWatches } from '../chat-watch'
 import { ChatDisclosureScope, ChatFindExpansion, setOpened, useDisclosure } from '../chat-disclosure'
 import { isCompaction, noticeSummary, readableNotice } from '../chat-notices'
 import { parseQuotes, withoutQuoteMarkers } from '../chat-quotes'
@@ -922,7 +922,12 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   }, [rpc, id, conversation.sessionId, conversation.workspacePath])
 
   const actualItems = page?.items ?? NO_ITEMS
-  const items = useMemo(() => withChatDeliveries(actualItems, deliveries), [actualItems, deliveries])
+  // Until history arrives, an old failure would look like the current turn. New sends and
+  // updates have fresh objects, so they still appear immediately.
+  const deliveriesOnOpen = useMemo(() => new Set(useChatDeliveries.getState()[id]), [id])
+  const watchFailed = useFailedChatWatches((ids) => ids.has(id))
+  const deferred = page || !rpc || watchFailed ? undefined : deliveriesOnOpen
+  const items = useMemo(() => withChatDeliveries(actualItems, deliveries, deferred), [actualItems, deliveries, deferred])
   const retryNotices = useMemo(() => {
     const local = new Set(deliveries.map((delivery) => `u:${delivery.ref}`))
     const users = new Set(actualItems.filter((item) => item.kind === 'user' && !local.has(item.id) && !isAgentCallDelivery(item)).map(itemKey))
@@ -1315,7 +1320,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
         }}
       >
         {page?.before && <button type="button" className="link-button chat-older" onClick={() => void loadOlder()}>{t('ConversationChat.loadEarlierMessages')}</button>}
-        {!page && !initialMessage && deliveries.length === 0 && !conversation.preparing && <ChatSkeleton />}
+        {!page && !initialMessage && items.length === 0 && !conversation.preparing && <ChatSkeleton />}
         {blocks.map((block, index) => {
           const next = blocks[index + 1]
           const message = userItem(block)

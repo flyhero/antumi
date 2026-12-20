@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { create } from 'zustand'
 import type { ChatItem, RpcConnection } from '@antumi/protocol'
 import { dropChat, setChatPage, useChat, watchChatParams } from './chat-state'
 import { useCore } from './core-store'
@@ -9,28 +10,35 @@ const NO_ITEMS: readonly ChatItem[] = []
 // group chat member's, a delegation's) may show the same one at once. The first watches it and
 // fetches its latest page; the last to let go drops it, so none pulls it from under another, and a
 // second holder leaves the earlier pages the chat view loaded alone.
-const holders = new Map<string, number>()
+const holders = new Map<string, { count: number }>()
+export const useFailedChatWatches = create<ReadonlySet<string>>()(() => new Set())
 
 export function holdChat(rpc: Pick<RpcConnection, 'call' | 'features'>, id: string): () => void {
-  const held = holders.get(id) ?? 0
-  holders.set(id, held + 1)
+  const held = holders.get(id) ?? { count: 0 }
+  holders.set(id, held)
+  held.count++
   // The page arrives for whoever holds the chat by then, which may be a later holder.
-  if (held === 0) {
+  if (held.count === 1) {
     rpc.call('conversations.watchChat', watchChatParams(rpc, id)).then(
       (result) => holders.has(id) && setChatPage(id, result),
-      () => {}
+      () => {
+        // A failed request must not hide local retry actions or affect a later visit.
+        if (holders.get(id) === held) useFailedChatWatches.setState((ids) => new Set(ids).add(id), true)
+      }
     )
   }
   let released = false
   return () => {
     if (released) return
     released = true
-    const left = (holders.get(id) ?? 1) - 1
-    if (left > 0) {
-      holders.set(id, left)
-      return
-    }
+    held.count--
+    if (held.count > 0) return
     holders.delete(id)
+    if (useFailedChatWatches.getState().has(id)) {
+      const failed = new Set(useFailedChatWatches.getState())
+      failed.delete(id)
+      useFailedChatWatches.setState(failed, true)
+    }
     dropChat(id)
     void rpc.call('conversations.unwatchChat', { id }).catch(() => {})
   }

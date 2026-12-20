@@ -5622,6 +5622,7 @@
     "startPlanning": "开始规划"
   },
   "SquadWorkPanel": {
+    "resultHeld": "等待你回答，结果尚未交给队长",
     "developing": "开发中",
     "awaitingReview": "待验收",
     "paused": "已暂停",

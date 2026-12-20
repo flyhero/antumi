@@ -5163,6 +5163,7 @@ export interface MessageValues {
   "SquadLaunchDialog.thisProjectIsNotAGitRepositoryChanges": NoValues
   "SquadLaunchDialog.createADevelopmentSquadFirst": NoValues
   "SquadLaunchDialog.startPlanning": NoValues
+  "SquadWorkPanel.resultHeld": NoValues
   "SquadWorkPanel.developing": NoValues
   "SquadWorkPanel.awaitingReview": NoValues
   "SquadWorkPanel.paused": NoValues

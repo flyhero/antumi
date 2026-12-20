@@ -1,7 +1,7 @@
 import type { AutoInvestigationRun } from '@antumi/protocol'
 import { quotaAlertText } from '@antumi/protocol'
 import { getLocale, t } from './i18n'
-import { attentionCount, noticesBetween, unseenConversations, type Notice } from './attention'
+import { attentionCount, newSquadQuestions, noticesBetween, unseenConversations, type Notice } from './attention'
 import { openConversationTarget, openUsageCard, setSettingsOpen, selectTask, setInboxOpen, setInboxTab, setInspectorOpen, setRoutinesOpen, setTaskInspectorTab, useCore } from './core-store'
 import { pluginNotice } from './plugin-notification'
 import { prNoticesBetween } from './pr-notices'
@@ -232,7 +232,8 @@ function startRequestPopup(): void {
   }
   tellUnseen(useCore.getState())
   useCore.subscribe((next, prev) => {
-    if (next.conversations !== prev.conversations && popupOn() && !document.hasFocus() && newlyWaiting(prev.conversations, next.conversations)) {
+    if ((next.conversations !== prev.conversations || next.squadRuns !== prev.squadRuns) && popupOn() && !document.hasFocus()
+      && (newlyWaiting(prev.conversations, next.conversations) || newSquadQuestions(prev, next).length > 0)) {
       if (!desktopPetHandlesPermissions()) wantRequestPopup(true)
     }
     if (next.conversations !== prev.conversations || next.unseen !== prev.unseen || next.tasks !== prev.tasks || next.squadRuns !== prev.squadRuns) tellUnseen(next)

@@ -25,9 +25,9 @@ WorkBuddy 桌面应用的安装包里带着一份 CodeBuddy 命令行（`@genie/
 设置 → 账号 里添加 WorkBuddy 账号，或在账号上点「在浏览器里登录」。做法照 WorkBuddy 自己的插件接口（设备码）：
 
 1. Antumi 向 WorkBuddy 要一个登录状态（`POST /v2/plugin/auth/state`），拿到登录页地址，界面上给出「打开登录页」和「复制登录链接」。
-2. 用户在浏览器里登录（国内版 copilot.tencent.com，国际版 workbuddy.ai），Antumi 同时每秒问一次令牌（`GET /v2/plugin/auth/token`）和账号（`/v2/plugin/login/account`），最多等 5 分钟。
+2. 用户在浏览器里登录（国内版 www.workbuddy.cn，国际版 www.workbuddy.ai；登录、续期、账号、余额和签到都发到这个站，和 WorkBuddy 应用一致），Antumi 同时每秒问一次令牌（`GET /v2/plugin/auth/token`）和账号（`/v2/plugin/login/account`），最多等 5 分钟。
 3. 拿到的访问令牌、刷新令牌、过期时间、用户 ID、域和企业 ID 一起存进这个账号的凭据（和 API Key 一样不进账号文件、不回传给界面），删除账号时一起删。
-4. 续期（`POST /v2/plugin/auth/token/refresh`）：令牌用到剩 10 天、或签发满一天就换一次，启动对话前、读余额前和每 30 分钟的后台检查都会做；每个刷新令牌只用一次，换到的新令牌马上存下，同时有几处要用时只发一次请求。续期失败就继续用手上的令牌，原因显示在账号上。WorkBuddy 拒绝刷新令牌、访问令牌也已过期时，账号变成未登录并提示重新登录，自动换号也不再选它。
+4. 续期（`POST /v2/plugin/auth/token/refresh`）：令牌用到剩 10 天、或签发满一天就换一次，启动对话前、读余额前和每 30 分钟的后台检查都会做；每个刷新令牌只用一次，换到的新令牌马上存下，同时有几处要用时只发一次请求。续期失败就继续用手上的令牌，原因显示在账号上。WorkBuddy 拒绝刷新令牌、访问令牌也已过期时，账号变成未登录并提示重新登录，自动换号也不再选它。读余额时访问令牌还没到期就被拒（401）的，马上续期一次，用新令牌再读。同一次登录只成功强制续期一次，临时故障可在 30 秒后重试；刷新令牌也被拒时，同样变成未登录。0.23.3 及以前国内版账号是在 copilot.tencent.com（CodeBuddy 的站）登录的，这样拿到的令牌对话和读余额都会被拒，升级后第一次读余额就会显示「登录已失效」，在浏览器里重新登录一次即可。
 
 **对话也走这个登录。** 账号启动命令行时，Antumi 把访问令牌作为 `CODEBUDDY_AUTH_TOKEN` 交给它，不给 Key，并通过 `CODEBUDDY_CUSTOM_HEADERS` 带上 `X-IDE-Type: WorkBuddy`、`X-IDE-Name`、`X-IDE-Version`、`X-Domain`、`X-User-Id`（和企业账号的 `X-Enterprise-Id`、`X-Tenant-Id`），这样请求按这个 WorkBuddy 账号计费。
 
@@ -41,7 +41,7 @@ WorkBuddy 桌面应用的安装包里带着一份 CodeBuddy 命令行（`@genie/
 
 ## 余额、自动换号和每日签到
 
-余额和签到走 WorkBuddy 登录后的私有接口（`/billing/meter/get-user-resource-summary` 读余额，`/v2/billing/meter/daily-checkin` 签到；国内版发到 copilot.tencent.com，国际版发到 workbuddy.ai），只有浏览器登录或手填了令牌的账号才有，只有 API Key 的账号读不到余额。
+余额和签到走 WorkBuddy 登录后的私有接口（`/billing/meter/get-user-resource-summary` 读余额，`/v2/billing/meter/daily-checkin` 签到；国内版发到 www.workbuddy.cn，国际版发到 www.workbuddy.ai），只有浏览器登录或手填了令牌的账号才有，只有 API Key 的账号读不到余额。
 
 - **余额。** 设置 → 账号会显示这个账号全部积分的余额，包括 0：套餐自己的积分，加上套餐奖励、加购的积分包和平台奖励这些额外积分。余额汇总没把每种额外积分都算上时，Antumi 再读付费和免费两个积分包列表（`get-user-resource-paid-packages`、`get-user-resource-free-packages`，按 WorkBuddy 应用 5.11.3 的积分包代号分国内版和国际版），把汇总里没有的额外积分加上。汇总没有 `ResourceId`，每个积分包代号一行、合计它名下所有包，所以按代号和积分分组（`CreditGroups` 的 `Kind`：套餐赠送、购买、平台奖励）去重：汇总里带了数的代号不再从列表加；分组总量超出它名下各代号行的合计时，这个分组下的代号也都不再加，正好等于时只排除那几行的代号。过了到期时间的不算；按切片发放的（`CapacityType` 4）只算当天那片，没有切片就不算；每个包的剩余不超过它的总量。两个列表有一个读不到（包括回答里没有 `Accounts`，空列表是 `"Accounts": []`；以及读满 10 页 2000 个仍没读完），就只用汇总里的数。
 - **已用百分比。** 积分总量大于 0 时还会显示「本月已用 N%」，按全部积分算，只给剩余量、不给总量的积分包也算在内，所以套餐积分用完但还有额外积分时不会到 100%。还剩积分时最多显示 99.9%，不会因四舍五入算成用完。额度换号和例程挑选会参考这个百分比；只给剩余量的积分包剩余为 0 时算作用完。回答里认不出积分包时，失败信息会列出字段名（不含值）。接口不给重置时间。

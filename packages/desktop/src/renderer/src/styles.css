@@ -4118,6 +4118,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .update-blockers .link-button { margin: 0; white-space: nowrap; }
 .update-blocker-closed { color: var(--text-muted); }
 .update-blocker-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.confirm-dialog .update-blocker-label { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
 .update-progress { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-muted); }
 .update-progress progress { width: 100%; height: 4px; accent-color: var(--accent); }
 .update-settings-status { display: inline-flex; align-items: center; gap: 8px; }
@@ -8780,12 +8781,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 .chat-changes:hover { background: var(--fill-2); }
 
-/* In the header the chips give way to the buttons at the end: the step under way narrows to an
-   ellipsis, so those keep the input's right edge however long the text runs. */
-.chat-dock-header .chat-todos-anchor,
-.chat-dock-header .chat-changes { min-width: 0; }
-.chat-dock-header .chat-changes > span { flex-shrink: 0; }
-.chat-dock-header .chat-changes > .muted { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* In the header the step chip gives way to the buttons at the end: the step under way narrows to an
+   ellipsis, so those keep the input's right edge however long the text runs. The anchor is a flex
+   container so its button can shrink: an inline-flex button would keep its full text width. */
+.chat-dock-header .chat-todos-anchor { display: flex; min-width: 0; }
+.chat-dock-header .chat-todos-anchor .chat-changes { min-width: 0; }
+.chat-dock-header .chat-todos-anchor .chat-changes > span { flex-shrink: 0; }
+.chat-dock-header .chat-todos-anchor .chat-changes > .muted { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Where the conversation works: quiet like the composer's pickers, ahead of the activity chips. */
 .chat-projects {

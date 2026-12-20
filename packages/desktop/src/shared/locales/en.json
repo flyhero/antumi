@@ -7270,11 +7270,12 @@
   },
   "StaleDaemon": {
     "notice": "The backend is still running from {bundle}, so macOS attributes folder and other-app data requests to that copy.",
+    "noticeVersion": "The backend is still running version {version}, while this app is {current}.",
     "noticeUnknown": "The backend is still running from another Antumi copy, so macOS attributes folder and other-app data requests to that copy.",
     "idle": "It is replaced by this copy once no agent or terminal is running.",
     "busy": "Agents or terminals are still running; it is replaced after they finish. You can also stop them and replace it now, which interrupts that work.",
     "replaceNow": "Replace now",
-    "confirmStop": "These sessions will stop so the current backend can take over:\n{list}",
+    "confirmStop": "These sessions will stop so the current backend can take over:",
     "confirmAction": "Stop and replace",
     "replaceFailed": "The current backend could not take over. Try again in a moment, or quit Antumi and open it again."
   },

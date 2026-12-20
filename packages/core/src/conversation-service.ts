@@ -1611,14 +1611,14 @@ export class ConversationService {
 
   // Stops an agent left idle on another account than its agent's active one, so the next start
   // resumes its session there: how a usage limit's resume moves to the account switched to. One
-  // at work, or waiting on the user, is left as it is.
+  // at work, or waiting on the user, is left as it is; messages a failed turn held move to the next stage.
   async leaveSpentAccount(id: string): Promise<void> {
     const current = this.get(id)
     const stage = this.store.latestStage(id, current.agent)
     if (!this.accounts || !stage?.account || stage.route || stage.account === this.accounts.activeOf(current.agent)) return
     // One the user chose its account for stays on it.
     if (this.keptAccount(id, current.agent)) return
-    if (!current.sessionId || this.launching.has(id) || !this.chats.idle(id)) return
+    if (!current.sessionId || this.launching.has(id) || !this.chats.restartable(id)) return
     await this.stop(id)
   }
 

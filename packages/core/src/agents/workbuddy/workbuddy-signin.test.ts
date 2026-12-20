@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { renewalDue, sessionEnded, SignInError, SignInGone, type Session } from '../browser-sign-in'
-import { beginSignIn, completeSignIn, renewSession, clientHeaders, type SignInSite } from './workbuddy-signin'
+import { beginSignIn, completeSignIn, renewSession, clientHeaders, SIGN_IN_SITES, type SignInSite } from './workbuddy-signin'
 
 // WorkBuddy's plugin sign-in as its own client does it (device code: ask for a state, the user signs in in the browser, the client
 // asks for the token by that state). Served here by a local stand-in: no account, no network to Tencent. None of this has been
@@ -164,6 +164,18 @@ describe('when a sign-in has ended', () => {
     const down = await serve(() => ({ status: 503, body: { code: 0, msg: 'busy' } }))
     const failed = (await renewSession(down, base, 0).then(() => null, (caught: unknown) => caught)) as SignInError
     expect(failed.refused).toBe(false)
+    // A refresh token the service revoked (one minted by a sign-in it no longer honours) is gone too, whatever the status.
+    const revoked = await serve(() => ({ status: 400, body: { code: 12153, msg: 'refresh token revoked' } }))
+    expect(((await renewSession(revoked, base, 0).then(() => null, (caught: unknown) => caught)) as SignInError).refused).toBe(true)
+  })
+})
+
+describe('WorkBuddy’s sites', () => {
+  // The China app signs in, renews and reads its account at www.workbuddy.cn (its product config's endpoint); a token signed in at
+  // copilot.tencent.com, CodeBuddy's site, is refused by WorkBuddy's model gateway.
+  it('signs China accounts in at www.workbuddy.cn and international ones at www.workbuddy.ai', () => {
+    expect(SIGN_IN_SITES.china?.endpoint).toBe('https://www.workbuddy.cn')
+    expect(SIGN_IN_SITES.international?.endpoint).toBe('https://www.workbuddy.ai')
   })
 })
 

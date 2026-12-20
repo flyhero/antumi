@@ -51,7 +51,7 @@ export class SignInError extends Error {
   }
   // The service saying the sign-in is gone, rather than being out of reach.
   get refused(): boolean {
-    return this.status === 401 || /invalid_grant|invalid_token/i.test(this.message)
+    return this.status === 401 || /invalid_grant|invalid_token|revoked/i.test(this.message)
   }
 }
 

@@ -22,8 +22,9 @@ const NOW = 1_790_000_000_000
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
 
 const usage = (account: string, usedPercent: number): AgentUsage => ({
@@ -248,7 +249,7 @@ describe('AgentAccountStore', () => {
       expect(browserSignIn.begin).toHaveBeenCalledWith('china')
       await done(accounts, cn)
       expect(accounts.browserSignInState('workbuddy', cn)).toEqual({ state: 'done', error: null })
-      expect(accounts.creditsAuth('workbuddy', cn)).toEqual({ origin: 'https://copilot.tencent.com', token: 'acc-1', userId: 'u-9', client: SITE_HEADERS })
+      expect(accounts.creditsAuth('workbuddy', cn)).toEqual({ origin: 'https://www.workbuddy.cn', token: 'acc-1', userId: 'u-9', client: SITE_HEADERS })
       expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ credits: true, creditsFrom: 'browser' })
       expect(readFileSync(path.join(root, 'agent-accounts.json'), 'utf8')).not.toContain('acc-1')
       expect([...kept.values()].some((record) => record.payload.refresh === 'ref-1')).toBe(true)
@@ -333,6 +334,119 @@ describe('AgentAccountStore', () => {
       await accounts.renewCredits('workbuddy', id, Date.now() + 1000)
       expect(renew).toHaveBeenCalledTimes(1)
       expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: true })
+    })
+
+    // A sign-in made at a site the service no longer takes (China accounts signed in at copilot.tencent.com before #610): its access
+    // token has days to run, but the service refuses it, and its refresh token with it.
+    it('ends a sign-in whose access token the service refuses once its renewal is refused too, though the token has not run out', async () => {
+      const gone = Object.assign(new Error('WorkBuddy：refresh token revoked（401）'), { refused: true })
+      const renew = vi.fn(async (_edition: string, _session: Session, _now: number): Promise<Session> => { throw gone })
+      const { accounts } = await make({ renew })
+      const id = (await accounts.add('workbuddy', null, undefined, undefined, 'china')).account.id
+      await accounts.beginBrowserSignIn('workbuddy', id)
+      await done(accounts, id)
+      // Not due, and a refusal of a token it no longer holds says nothing of this one: left alone.
+      await accounts.renewCredits('workbuddy', id, Date.now())
+      await accounts.accessRefused('workbuddy', id, 'acc-old')
+      expect(renew).not.toHaveBeenCalled()
+      await accounts.accessRefused('workbuddy', id, 'acc-1')
+      expect(renew).toHaveBeenCalledTimes(1)
+      expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: false, loginNote: 'ended' })
+      await expect(accounts.launch('workbuddy', id)).rejects.toMatchObject({ reason: 'account-key-missing', message: expect.stringContaining('失效') })
+      await accounts.accessRefused('workbuddy', id, 'acc-1')
+      expect(renew).toHaveBeenCalledTimes(1)
+    })
+
+    it('renews a sign-in whose access token the service refuses, and keeps it signed in on the new one', async () => {
+      const { accounts, browserSignIn, cn } = await make()
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+      await accounts.accessRefused('workbuddy', cn, 'acc-1')
+      expect(browserSignIn.renew).toHaveBeenCalledTimes(1)
+      expect(accounts.creditsAuth('workbuddy', cn)).toMatchObject({ token: 'acc-2' })
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: true })
+      // The token that renewal gave refused as well: the refusal is not the sign-in's, so it is not renewed on every read.
+      await accounts.accessRefused('workbuddy', cn, 'acc-2')
+      expect(browserSignIn.renew).toHaveBeenCalledTimes(1)
+    })
+
+    it('backs off a transient forced renewal failure and tries again on a later 401', async () => {
+      const renew = vi.fn(async (): Promise<Session> => session(2)).mockRejectedValueOnce(new Error('busy (503)'))
+      const { accounts, cn } = await make({ renew })
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+
+      await accounts.accessRefused('workbuddy', cn, 'acc-1')
+      await accounts.accessRefused('workbuddy', cn, 'acc-1')
+      expect(renew).toHaveBeenCalledTimes(1)
+      expect(accounts.creditsAuth('workbuddy', cn)?.token).toBe('acc-1')
+
+      await accounts.accessRefused('workbuddy', cn, 'acc-1', Date.now() + 30_000)
+      expect(renew).toHaveBeenCalledTimes(2)
+      expect(accounts.creditsAuth('workbuddy', cn)?.token).toBe('acc-2')
+    })
+
+    it('ends a login whose access token was refused during a scheduled renewal', async () => {
+      const pending = deferred<Session>()
+      const renew = vi.fn(() => pending.promise)
+      const { accounts, cn } = await make({ renew, complete: async () => session(1, { expires: Date.now() + 30_000 }) })
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+
+      const scheduled = accounts.renewCredits('workbuddy', cn)
+      expect(renew).toHaveBeenCalledTimes(1)
+      const refused = accounts.accessRefused('workbuddy', cn, 'acc-1')
+      pending.reject(Object.assign(new Error('refresh token revoked'), { refused: true }))
+      await Promise.all([scheduled, refused])
+      expect(renew).toHaveBeenCalledTimes(1)
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: false, loginNote: 'ended' })
+    })
+
+    it('lets concurrent 401 responses wait for the same renewed token', async () => {
+      const pending = deferred<Session>()
+      const renew = vi.fn(() => pending.promise)
+      const { accounts, cn } = await make({ renew })
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+
+      const first = accounts.accessRefused('workbuddy', cn, 'acc-1')
+      const second = accounts.accessRefused('workbuddy', cn, 'acc-1').then(() => accounts.creditsAuth('workbuddy', cn)?.token)
+      pending.resolve(session(2))
+      await first
+      expect(await second).toBe('acc-2')
+      expect(renew).toHaveBeenCalledTimes(1)
+    })
+
+    it('discards a renewal that succeeds after the user clears the browser login', async () => {
+      const pending = deferred<Session>()
+      const { accounts } = await make({ renew: () => pending.promise })
+      const id = (await accounts.add('workbuddy', null, undefined, undefined, 'china')).account.id
+      await accounts.beginBrowserSignIn('workbuddy', id)
+      await done(accounts, id)
+
+      const refused = accounts.accessRefused('workbuddy', id, 'acc-1')
+      await accounts.clearCredits('workbuddy', id)
+      pending.resolve(session(2))
+      await refused
+      expect(accounts.creditsAuth('workbuddy', id)).toBeNull()
+      expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: false })
+    })
+
+    it('discards an old renewal refusal after a new browser login', async () => {
+      const pending = deferred<Session>()
+      const complete = vi.fn(async () => session(1)).mockResolvedValueOnce(session(1)).mockResolvedValueOnce(session(2))
+      const { accounts, cn } = await make({ renew: () => pending.promise, complete })
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+
+      const refused = accounts.accessRefused('workbuddy', cn, 'acc-1')
+      await accounts.beginBrowserSignIn('workbuddy', cn)
+      await done(accounts, cn)
+      pending.reject(Object.assign(new Error('refresh token revoked'), { refused: true }))
+      await refused
+      expect(accounts.creditsAuth('workbuddy', cn)?.token).toBe('acc-2')
+      expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ signedIn: true })
+      expect(accounts.renewalError('workbuddy', cn)).toBeNull()
     })
 
     it('says a renewal that failed for another reason on the account, and keeps it signed in', async () => {
@@ -603,7 +717,7 @@ describe('AgentAccountStore', () => {
     expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ credits: false, checkin: false })
     // The token and the user's id, kept as one credential of their own.
     await accounts.setCredits('workbuddy', cn, { token: 'tok-cn', userId: 'user-7' })
-    expect(accounts.creditsAuth('workbuddy', cn)).toEqual({ origin: 'https://copilot.tencent.com', token: 'tok-cn', userId: 'user-7' })
+    expect(accounts.creditsAuth('workbuddy', cn)).toEqual({ origin: 'https://www.workbuddy.cn', token: 'tok-cn', userId: 'user-7' })
     expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ credits: true })
     const firstStamp = accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt
     expect(firstStamp).toBeTypeOf('number')

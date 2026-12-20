@@ -6645,11 +6645,12 @@ export interface MessageValues {
   "BackendLocation.problemStartSsh": { host: unknown }
   "BackendLocation.problemStartSshFix": { log: unknown }
   "StaleDaemon.notice": { bundle: unknown }
+  "StaleDaemon.noticeVersion": { version: unknown; current: unknown }
   "StaleDaemon.noticeUnknown": NoValues
   "StaleDaemon.idle": NoValues
   "StaleDaemon.busy": NoValues
   "StaleDaemon.replaceNow": NoValues
-  "StaleDaemon.confirmStop": { list: unknown }
+  "StaleDaemon.confirmStop": NoValues
   "StaleDaemon.confirmAction": NoValues
   "StaleDaemon.replaceFailed": NoValues
   "Updates.title": NoValues

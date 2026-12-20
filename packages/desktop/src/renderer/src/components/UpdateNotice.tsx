@@ -5,7 +5,7 @@ import type { UpdateState } from '../../../shared/app-update'
 import { getLanguage, t } from '../i18n'
 import { canStopForInstall, checkForUpdate, installUpdate, setUpdateAutomatic, setUpdatePrerelease, skipUpdate, useUpdate } from '../update-state'
 import { closeTerminal, selectConversation, showTerminal, useCore } from '../core-store'
-import { agentLabel } from '../labels'
+import { describeBlocker } from '../blocker-label'
 import { SettingsRow, Toggle } from './SettingsControls'
 import { openReleaseNotes } from '../release-notes-state'
 
@@ -32,20 +32,6 @@ export function updateErrorText(error: string): string {
 const isMac = () => window.antumi?.platform === 'darwin'
 
 type Blocker = UpdateState['blockers'][number]
-type Named = Pick<ReturnType<typeof useCore.getState>, 'terminals' | 'conversations' | 'tasks'>
-
-// A blocking session as the app shows it: its terminal, task or conversation.
-function describeBlocker({ sessionId, agent }: Blocker, { terminals, conversations, tasks }: Named) {
-  const terminal = terminals.find((each) => each.sessionId === sessionId)
-  const conversation = Object.values(conversations).find((each) => each.sessionId === sessionId)
-  const task = conversation?.taskId ? tasks[conversation.taskId] : null
-  const label = terminal ? t('AppUpdate.blockerTerminal', { title: terminal.title })
-    : task ? t('AppUpdate.blockerTask', { title: task.title })
-    : conversation ? t('AppUpdate.blockerConversation', { title: conversation.title })
-    : [agent ? t('AppUpdate.blockerAgent', { agent: agentLabel(agent) }) : t('AppUpdate.blockerUnknown'), sessionId].join(' · ')
-  return { sessionId, label, terminal, conversation }
-}
-
 // Stops only the sessions shown: one that starts meanwhile blocks the install again, and is listed
 // for the next click. The list itself, with what stopping risks, is what the user agrees to.
 function stopAndInstall(blockers: readonly Blocker[]): void {

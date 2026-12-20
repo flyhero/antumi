@@ -614,6 +614,52 @@ describe('ScheduleService', () => {
       expect(statusOf(item)?.status).toBe('continued')
     })
 
+    // Claude exits 143 when stopped, Codex 0; a stop core made is logged as one either way, so the held message moves.
+    it.each([143, 0])('moves to another account when a limit interrupts a turn with a queued message held (stopped agent exits %i)', async (termExitCode) => {
+      daemon.termExitCode = termExitCode
+      let active = 'default'
+      conversations.setAccounts({
+        exists: () => true,
+        activeOf: () => active,
+        launch: async () => ({ id: active, env: active === 'default' ? null : { CLAUDE_CONFIG_DIR: `/accounts/${active}` } })
+      })
+      limits = new UsageLimitResumes(schedules, conversations, { list: () => usage }, (_conversationId, items) => emitted.push(...items), () => clock,
+        (_agent, spent) => (spent === active ? (active = 'work') : active))
+      const resetsAt = clock + HOUR
+      const answer = daemon.reply
+      let paused: string | null = null
+      daemon.reply = (sessionId, text) => {
+        if (paused === null) { paused = sessionId; return }
+        answer(sessionId, text)
+      }
+      const conversation = await conversations.create('claude', [])
+      const queueOfCurrentStage = () => {
+        const stageId = conversations.stages(conversation.id).at(-1)?.id
+        const state = conversations.chatPage(conversation.id).items.find((each) => each.kind === 'state' && each.stageId === stageId)
+        return state?.kind === 'state' ? state.queue : null
+      }
+      await conversations.send(conversation.id, 'refactor the payments module')
+      await settle()
+      expect(paused).not.toBeNull()
+      await conversations.send(conversation.id, 'queued while the turn runs', [], true)
+      expect(queueOfCurrentStage()).toEqual([expect.objectContaining({ text: 'queued while the turn runs', held: false })])
+      const session = conversations.stages(conversation.id).at(-1)?.providerSessionId
+
+      daemon.emit(paused!, { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: resetsAt / 1000 } })
+      daemon.emit(paused!, { type: 'result', subtype: 'success', is_error: true, result: "You've hit your session limit", duration_ms: 20 })
+      await settle()
+      const item = conversations.chatPage(conversation.id).items.find((each) => each.kind === 'usageLimit')
+      if (!item) throw new Error('no usage limit item')
+      expect(schedules.list()[0]).toMatchObject({ target: { kind: 'resume', switchedTo: 'work' }, notBefore: null })
+      expect(conversations.stages(conversation.id).at(-1)).toMatchObject({ account: 'work', providerSessionId: session })
+      expect(daemon.spawns.at(-1)?.env).toMatchObject({ CLAUDE_CONFIG_DIR: '/accounts/work' })
+      expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--resume', session]))
+      expect(queueOfCurrentStage()).toEqual([expect.objectContaining({ text: 'queued while the turn runs', held: true })])
+      await due()
+      expect(continues(conversation.id)).toHaveLength(1)
+      expect(statusOf(item)?.status).toBe('continued')
+    })
+
     it.each(['rate limit', 'team member'])('keeps the %s out of ordinary quota resumes and automatic account switching', async (kind) => {
       conversations.setAccounts({ exists: () => true, activeOf: () => 'default', launch: async () => ({ id: 'default', env: null }) })
       const conversation = await conversations.create('claude', [])

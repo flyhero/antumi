@@ -14,6 +14,7 @@ beforeEach(() => {
   vi.stubEnv('HOME', root)
   vi.stubEnv('USERPROFILE', root)
   vi.stubEnv('CODEBUDDY_API_KEY', '')
+  vi.stubEnv('CODEBUDDY_AUTH_TOKEN', undefined)
 })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) })
 
@@ -93,6 +94,10 @@ setTimeout(() => process.exit(0), 8000)
     const isolated = await codebuddyCatalog(sessions, { id: 'acct', env }, true)
     expect(isolated?.models.map((model) => model.id)).toEqual(['glm'])
     expect(JSON.parse(readFileSync(seen, 'utf8'))).toMatchObject({ token: 'tok', config: path.join(root, 'agent-homes', 'codebuddy', 'acct') })
+    const keyEnv = { CODEBUDDY_API_KEY: 'test-key', CODEBUDDY_INTERNET_ENVIRONMENT: 'public', CODEBUDDY_CONFIG_DIR: path.join(root, 'keyed-home') }
+    const keyed = await codebuddyCatalog(root, { id: 'keyed', env: keyEnv })
+    expect(keyed?.models.map((model) => model.id)).toEqual(['glm'])
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ token: null, key: 'test-key', site: 'public', config: path.join(root, 'keyed-home') })
     // The user's own terminal sign-in has no account: nothing is added, and this stand-in, signed out, lists none.
     await expect(codebuddyCatalog(root)).rejects.toMatchObject({ reason: 'chat-catalog-failed' })
     expect(JSON.parse(readFileSync(seen, 'utf8'))).toMatchObject({ token: null, key: '' })

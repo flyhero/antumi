@@ -1477,6 +1477,7 @@
     "completed": "{why}concluído{took}",
     "interrupted": "{why}interrompido{took}{value3}",
     "failed": "{why}falhou{took}{value3}",
+    "errorDetails": "Detalhes do erro",
     "restarting": "Reiniciando…",
     "dismissExitNotice": "Liberar",
     "ttfb": "TTFB {value}",
@@ -5622,6 +5623,7 @@
     "startPlanning": "Comece a planejar"
   },
   "SquadWorkPanel": {
+    "resultHeld": "Aguardando sua resposta; os resultados ainda não foram enviados ao líder",
     "developing": "Em desenvolvimento",
     "awaitingReview": "Aguardando revisão",
     "paused": "Pausado",

@@ -77,6 +77,7 @@ import { StopBackground } from '../background-work'
 import { activityOf } from '../chat-activity'
 import { ChatActivityStep } from './ChatActivityStep'
 import { StartReportButton } from './StartReportButton'
+import { ProblemDetail } from './ProblemDetail'
 import { PluginChatCard } from './PluginChatCard'
 import { colon } from '../text-punctuation'
 
@@ -106,13 +107,15 @@ function tokensText(item: Extract<ChatItem, { kind: 'turn' }>): string {
 
 // How a turn ended, how long it ran and what it cost: the one place the turn's totals read.
 // `terse` leaves out "completed" where nothing else names the turn: only an ending that went wrong is worded.
-function turnText(item: Extract<ChatItem, { kind: 'turn' }>, terse = false): string {
+function turnSummary(item: TurnItem, terse = false): { text: string; detail?: string } {
   const took = (item.durationMs !== null ? ` · ${workedFor(item.durationMs)}` : '') + tokensText(item)
   // What opened a turn of the agent's own; an older core, or an agent that does not say, leaves it unnamed.
   const why = !item.resumed ? '' : item.resumedBy === 'command' ? t('ConversationChat.resumedAfterBackgroundCommand') : item.resumedBy === 'subagent' ? t('ConversationChat.resumedAfterSubAgentReturned') : t('ConversationChat.autoResumed')
-  if (item.state === 'completed') return terse && !why ? took.replace(/^ · /, '') : t('ConversationChat.completed', { why: why, took: took })
-  if (item.state === 'interrupted') return t('ConversationChat.interrupted', { why: why, took: took, value3: item.error ? `${colon()}${readableNotice(item.error)}` : '' })
-  return t('ConversationChat.failed', { why: why, took: took, value3: item.error ? `${colon()}${readableNotice(item.error)}` : '' })
+  if (item.state === 'completed') return { text: terse && !why ? took.replace(/^ · /, '') : t('ConversationChat.completed', { why, took }) }
+  const error = item.error ? readableNotice(item.error) : ''
+  const { more } = noticeSummary(error.trimStart())
+  const text = t(item.state === 'interrupted' ? 'ConversationChat.interrupted' : 'ConversationChat.failed', { why, took, value3: error && !more ? `${colon()}${error}` : '' })
+  return { text, detail: more ? error : undefined }
 }
 
 function MessageTime({ at }: { at: number }) {
@@ -520,7 +523,7 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
   const replyAgent = byStage.get(item.stageId)?.agent ?? current.agent
   const visualization = agentDescriptor(replyAgent).inlineVisualizations === 'codex' ? { conversationId, stageId: item.stageId } : undefined
   const foldedTurns = useContext(FoldedTurns)
-  const endingText = ending ? (compact && ending.state === 'completed' ? helperDuration(ending) : turnText(ending, !compact)) : ''
+  const endingText = ending ? (compact && ending.state === 'completed' ? helperDuration(ending) : turnSummary(ending, !compact).text) : ''
   // A stored reply can still end in Cursor's or Antigravity's raw execution error. Say what happened instead.
   const failure = item.streaming ? null : (
     cursorProviderError(item.text, getLocale())
@@ -574,8 +577,17 @@ function Item({ conversationId, item, completedAt, blockKey }: { conversationId:
       return isPlanApproval(item) ? <ChatPlanLine item={item} /> : <ChatRequestLine item={item} tool={item.toolItemId ? tools.get(item.toolItemId) : undefined} />
     case 'question':
       return <ChatRequestLine item={item} />
-    case 'turn':
-      return <div className="chat-turn" data-state={item.state}><span>{compact && item.state === 'completed' ? helperDuration(item) : turnText(item)}</span>{!compact && <TurnPerformance turn={item} agent={byStage.get(item.stageId)?.agent ?? current.agent} />}{compact && <HelperTurnCost turn={item} />}</div>
+    case 'turn': {
+      const summary = turnSummary(item)
+      return (
+        <div className="chat-turn" data-state={item.state}>
+          <span>{compact && item.state === 'completed' ? helperDuration(item) : summary.text}</span>
+          {summary.detail && <ProblemDetail summary={summary.text} detail={summary.detail} label={t('ConversationChat.errorDetails')} />}
+          {!compact && <TurnPerformance turn={item} agent={byStage.get(item.stageId)?.agent ?? current.agent} />}
+          {compact && <HelperTurnCost turn={item} />}
+        </div>
+      )
+    }
     case 'notice':
       return <ChatNotice conversationId={conversationId} item={item} />
     case 'todos':
@@ -692,6 +704,7 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
   const shown = showAll ? files : files.slice(0, 3)
   const inProject = (path: string) => surface.changes !== null && surface.inProject(path)
   const reviewable = files.some((file) => inProject(file.path))
+  const summary = turnSummary(turn, true)
   return (
     <div className="chat-turn-result">
       <div className="chat-changes-rollup">
@@ -745,7 +758,8 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
       <div className="chat-message-actions chat-turn-actions">
         {reply && <CopyButton text={translated.shown} label={translated.shown !== reply.text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />}
         {reply && <MessageTime at={turn.at} />}
-        {turnText(turn, true) && <span className="chat-turn-summary-static" data-state={turn.state}>{turnText(turn, true)}</span>}
+        {summary.text && <span className="chat-turn-summary-static" data-state={turn.state}>{summary.text}</span>}
+        {summary.detail && <ProblemDetail summary={summary.text} detail={summary.detail} label={t('ConversationChat.errorDetails')} />}
         <TurnPerformance turn={turn} agent={byStage.get(turn.stageId)?.agent ?? current.agent} collapsible />
         {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
         <ForkButton item={turn} />

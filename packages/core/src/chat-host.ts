@@ -434,6 +434,12 @@ export class ChatHost {
     return live !== undefined && this.isIdle(live)
   }
 
+  // Idle but for held messages, which the next stage takes over (restoreQueue): stopping it loses nothing.
+  restartable(conversationId: string): boolean {
+    const live = this.liveOf(conversationId)
+    return live !== undefined && this.settled(live) && this.queued(live).every((entry) => entry.held)
+  }
+
   // Whether the agent's turn is over and nothing waits on the user, though a command or subagent it
   // left running in the background may go on. An agent that does not name its turn keeps nothing
   // running between turns, so for it this is idle.
@@ -470,7 +476,11 @@ export class ChatHost {
   }
 
   private isIdle(live: Live): boolean {
-    return live.attached && live.driver.ready() && live.driver.activity() === 'idle' && this.queued(live).length === 0
+    return this.settled(live) && this.queued(live).length === 0
+  }
+
+  private settled(live: Live): boolean {
+    return live.attached && live.driver.ready() && live.driver.activity() === 'idle'
   }
 
   // A running stage's items, or an ended one's rebuilt from its log.

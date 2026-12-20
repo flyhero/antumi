@@ -1477,6 +1477,7 @@
     "completed": "{why}完成{took}",
     "interrupted": "{why}已中断{took}{value3}",
     "failed": "{why}失败{took}{value3}",
+    "errorDetails": "详细错误",
     "restarting": "正在启动…",
     "dismissExitNotice": "忽略",
     "ttfb": "首字耗时 {value}",
@@ -5622,6 +5623,7 @@
     "startPlanning": "开始规划"
   },
   "SquadWorkPanel": {
+    "resultHeld": "等待你回答，结果尚未交给队长",
     "developing": "开发中",
     "awaitingReview": "待验收",
     "paused": "已暂停",

@@ -7687,7 +7687,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .copy-button.copy-button-text svg { width: 12px; height: 12px; }
 
 /* A message's own actions, showing when the pointer is over it. */
-.chat-message-actions { display: flex; align-items: center; gap: 2px; height: 22px; margin-top: 2px; opacity: 0; transition: opacity 0.12s; }
+.chat-message-actions { display: flex; align-items: center; gap: 2px; min-height: 22px; margin-top: 2px; opacity: 0; transition: opacity 0.12s; }
 .chat-assistant:hover > .chat-message-actions,
 .chat-entry:hover > .chat-message-actions,
 .chat-message-actions:focus-within { opacity: 1; }
@@ -8233,11 +8233,14 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-changes-more svg { width: 14px; height: 14px; transition: transform 0.12s; }
 .chat-changes-more[aria-expanded='true'] svg { transform: rotate(180deg); }
 .chat-turn-actions { align-items: center; opacity: 1; }
+.chat-turn-actions:has(> .problem-detail-link) { flex-wrap: wrap; }
+.chat-turn-actions > .problem-detail-link, .chat-turn > .problem-detail-link { font-size: var(--chat-font-small, 12px); white-space: nowrap; }
 .chat-turn-summary-static {
   margin-left: 4px;
   color: var(--text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .chat-turn-summary-static:is([data-state='failed'], [data-state='interrupted']) { color: var(--danger); }
 .chat-fold-body {
@@ -8421,7 +8424,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 .chat-ask-typed { color: var(--text-muted); font-size: 11px; }
 
-.chat-turn { font-size: 12px; color: var(--text-muted); }
+.chat-turn { font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 /* On the reply's line of actions, after its time: the turn's outcome and how long it took. */
 /* The line stays in view once it carries the turn's outcome, as the change card's line does. */
 .chat-message-actions:has(.chat-turn-inline) { opacity: 1; }

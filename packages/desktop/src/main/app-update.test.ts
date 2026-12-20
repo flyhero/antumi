@@ -73,7 +73,7 @@ describe('AppUpdater', () => {
 
   // apiStatus: what the API answers instead of the releases; feed and sums: the site's Atom feed
   // and a release's SHA256SUMS, absent when not given.
-  function updater(releases: Release[], installer: Uint8Array, change: { blocked?: string | null; refuse?: number; busy?: UpdateState['blockers']; apiStatus?: number; feed?: string; sums?: string; onDownload?: () => Promise<void>; onInstall?: () => Promise<void> } = {}) {
+  function updater(releases: Release[], installer: Uint8Array, change: { blocked?: string | null; refuse?: number; busy?: UpdateState['blockers']; apiStatus?: number; feed?: string; sums?: string; onDownload?: () => Promise<void>; onInstall?: () => Promise<void>; downloadHeaders?: Record<string, string> } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'antumi-update-test-'))
     dirs.push(dir)
     const states: UpdateState[] = []
@@ -94,7 +94,7 @@ describe('AppUpdater', () => {
         if (url.endsWith('/SHA256SUMS')) return change.sums === undefined ? new Response('', { status: 404 }) : new Response(change.sums)
         downloads++
         await change.onDownload?.()
-        return new Response(installer)
+        return new Response(installer, { headers: change.downloadHeaders ?? { 'content-length': String(installer.byteLength) } })
       },
       installBlocked: async () => change.blocked ?? null,
       install: async (file, version) => {
@@ -191,6 +191,26 @@ describe('AppUpdater', () => {
     })
     await instance.install()
     expect(installed).toHaveLength(1)
+  })
+
+  it('reports progress for a feed download whose asset size is unknown', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4])
+    const sums = `${createHash('sha256').update(bytes).digest('hex')}  Antumi-0.19.5-arm64.dmg\n`
+    const { instance, states, installed } = updater([], bytes, { apiStatus: 403, feed: feed('v0.19.5'), sums })
+    await instance.check()
+    expect(states.some((state) => state.status === 'downloading' && state.progress === 1)).toBe(true)
+    expect(instance.current()).toMatchObject({ status: 'ready', canInstall: true, error: null })
+    await instance.install()
+    expect(installed).toHaveLength(1)
+  })
+
+  it('still finishes a feed download that carries no length', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4])
+    const sums = `${createHash('sha256').update(bytes).digest('hex')}  Antumi-0.19.5-arm64.dmg\n`
+    const { instance, states } = updater([], bytes, { apiStatus: 403, feed: feed('v0.19.5'), sums, downloadHeaders: {} })
+    await instance.check()
+    expect(states.filter((state) => state.status === 'downloading').every((state) => !state.progress)).toBe(true)
+    expect(instance.current()).toMatchObject({ status: 'ready', canInstall: true, error: null })
   })
 
   it('refuses a feed download its checksum does not match', async () => {

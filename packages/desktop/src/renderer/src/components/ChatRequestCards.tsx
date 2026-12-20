@@ -320,7 +320,7 @@ function OptionLabel({ label }: { label: string }) {
 // A question waiting in the dock, one at a time behind a tab per question: each option a row with
 // its number, which becomes a check when picked, and a last row to type an answer of one's own.
 // Picking one of a single choice moves on; the number keys pick, Enter goes on from what is typed.
-export function ChatQuestionCard({ conversationId, item, escapeToSkip = true, autoFocus = true }: { conversationId: string; item: QuestionItem; escapeToSkip?: boolean; autoFocus?: boolean }) {
+export function ChatQuestionCard({ conversationId, item, resultHeld, escapeToSkip = true, autoFocus = true }: { conversationId: string; item: QuestionItem; resultHeld?: boolean; escapeToSkip?: boolean; autoFocus?: boolean }) {
   const { busy, respond } = useResponder(conversationId, item.requestId)
   const { questions } = item
   const [index, setIndex] = useState(0)
@@ -459,7 +459,7 @@ export function ChatQuestionCard({ conversationId, item, escapeToSkip = true, au
           </>}
         </div>
         <span className="chat-dock-spacer" />
-        {item.async && <span className="chat-ask-async muted">{t('ChatRequestCards.agentHasNotPausedYourAnswerWillBe')}</span>}
+        {item.async && <span className="chat-ask-async muted">{resultHeld ? t('SquadWorkPanel.resultHeld') : t('ChatRequestCards.agentHasNotPausedYourAnswerWillBe')}</span>}
         {questions.length > 1 && !free && <span className="chat-ask-count muted">{index + 1}/{questions.length}</span>}
       </div>
       {mode === 'note' && (

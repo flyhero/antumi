@@ -155,6 +155,18 @@ it('offers only one-time approval for the helper, without suggesting a permissio
   expect(html).not.toContain('换个权限模式')
 })
 
+it('explains a held team result instead of saying the agent has not paused', () => {
+  const item: Extract<ChatItem, { kind: 'question' }> = {
+    id: 'q:1', stageId: 'stage', revision: 1, at: 0, kind: 'question', requestId: 'question', async: true,
+    questions: [{ id: 'q', header: '', question: 'Publish?', options: [], multiSelect: false }],
+    answers: null, resolution: null
+  }
+  const render = (resultHeld: boolean) => renderToStaticMarkup(createElement(ChatQuestionCard, { conversationId: 'member', item, resultHeld }))
+  expect(render(false)).toContain('Agent 没停下来等')
+  expect(render(true)).toContain('等待你回答，结果尚未交给队长')
+  expect(render(true)).not.toContain('Agent 没停下来等')
+})
+
 it('keeps skipping available without advertising Escape in a popup that uses it to collapse', () => {
   const item: Extract<ChatItem, { kind: 'question' }> = {
     id: 'q:1', stageId: 'stage', revision: 1, at: 0, kind: 'question', requestId: 'question',

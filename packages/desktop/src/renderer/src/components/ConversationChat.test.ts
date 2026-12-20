@@ -254,6 +254,34 @@ describe('investigation prompt reference', () => {
   })
 })
 
+describe('long turn errors', () => {
+  const reply: ChatItem = { kind: 'assistant', id: 'a:error', stageId: 'first', revision: 0, at: 3, text: '已尝试修改。', streaming: false }
+  const edit: ChatItem = {
+    kind: 'tool', id: 't:error', stageId: 'first', revision: 0, at: 2, name: 'Edit', title: 'src/a.ts',
+    input: null, status: 'done', output: 'ok', diffs: [{ path: '/repo/src/a.ts', change: 'update', patch: '@@ -1 +1 @@\n-old\n+new' }]
+  }
+  const summary = 'ZCode Built-in skipped (not-due)'
+  const finalLine = 'ZCode Built-in unchanged (release-url-unchanged)'
+
+  it.each([
+    { name: 'a standalone outcome', preceding: [], marker: 'class="chat-turn"', variant: 'full' as const, separator: ' ' },
+    { name: 'a file changes card', preceding: [edit, reply], marker: 'chat-turn-summary-static', variant: 'full' as const, separator: '\n' },
+    { name: 'a compact reply', preceding: [reply], marker: 'class="chat-turn"', variant: 'compact' as const, separator: '\n' }
+  ])('offers error details beside $name without adding the log to the conversation', ({ preceding, marker, variant, separator }) => {
+    const turn: ChatItem = {
+      kind: 'turn', id: 'turn:error', stageId: 'first', revision: 0, at: 4, state: 'failed', durationMs: 20_000,
+      error: `${`${summary}${separator}`.repeat(40)}${finalLine}`
+    }
+    useChat.setState({ [conversation.id]: { items: [message('u:error', '修改文件'), ...preceding, turn], before: null } }, true)
+    const html = renderToStaticMarkup(createElement(ConversationChat, { conversation, variant }))
+    expect(html).toContain(marker)
+    expect(html).toContain('失败 · 20 秒</span><button type="button" class="link-button problem-detail-link" aria-haspopup="dialog">详细错误</button>')
+    expect(html).not.toContain(summary)
+    expect(html).not.toContain(finalLine)
+    expect(html).not.toContain('problem-detail-dialog')
+  })
+})
+
 describe('turn performance metrics (TTFB & TPS)', () => {
   it('renders TTFB and TPS inline for a single-request reply, its request list only for a narrow chat', () => {
     const items: ChatItem[] = [
@@ -292,7 +320,10 @@ describe('turn performance metrics (TTFB & TPS)', () => {
     expect(html).toContain('data-collapsible="true"')
 
     useChat.setState({ [conversation.id]: { items: [...done.slice(0, 2), turn('failed')], before: null } }, true)
-    expect(render()).toContain('失败')
+    const failed = render()
+    expect(failed).toContain('失败')
+    expect(failed).toContain('出错了')
+    expect(failed).not.toContain('problem-detail-link')
   })
 
   it('renders multi-request trigger in turn changes rollup and omits metrics in compact helper variant', () => {

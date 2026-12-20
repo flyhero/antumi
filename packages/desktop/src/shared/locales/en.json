@@ -5622,7 +5622,7 @@
     "startPlanning": "Start planning"
   },
   "SquadWorkPanel": {
-    "resultHeld": "Reply to let the member send results to the leader",
+    "resultHeld": "Waiting for your answer; results not yet sent to the leader",
     "developing": "Developing",
     "awaitingReview": "Awaiting review",
     "paused": "Paused",

@@ -5622,6 +5622,7 @@
     "startPlanning": "Comece a planejar"
   },
   "SquadWorkPanel": {
+    "resultHeld": "Aguardando sua resposta; os resultados ainda não foram enviados ao líder",
     "developing": "Em desenvolvimento",
     "awaitingReview": "Aguardando revisão",
     "paused": "Pausado",

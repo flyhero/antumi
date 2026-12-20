@@ -250,7 +250,7 @@ describe('popupQueue', () => {
       works: [
         { id: uuid(30), memberId: uuid(3), conversationId: devId, instruction: '实现登录接口', capability: 'develop', state: 'awaiting', result: null, error: null, delivered: false, createdAt: 0, updatedAt: 0 },
         { id: uuid(31), memberId: uuid(4), conversationId: reviewId, instruction: '审查权限边界', capability: 'readOnly', state: 'awaiting', result: null, error: null, delivered: false, createdAt: 0, updatedAt: 0 },
-        { id: uuid(32), memberId: uuid(4), conversationId: asyncId, instruction: '补充提问', capability: 'readOnly', state: 'running', result: null, error: null, delivered: false, createdAt: 0, updatedAt: 0 }
+        { id: uuid(32), memberId: uuid(4), conversationId: asyncId, instruction: '补充提问', capability: 'readOnly', state: 'awaiting', result: null, error: null, delivered: false, createdAt: 0, updatedAt: 0 }
       ]
     })
     const leaderReq = request('r-leader', { title: '审查任务计划' })
@@ -260,7 +260,7 @@ describe('popupQueue', () => {
     const leader = awaiting(leaderId, leaderReq, { taskId: squadTask.id, updatedAt: 5 })
     const dev = awaiting(devId, devReq, { squadRunId: runId, title: '你是团队成员「后端开发」。职责：开发', updatedAt: 10, agent: 'codex' })
     const reviewer = awaiting(reviewId, reviewReq, { squadRunId: runId, title: '你是团队成员「代码审查」。职责：审查', updatedAt: 15 })
-    const asyncMember = conversation(asyncId, { squadRunId: runId, chat: { turn: 'idle', request: asyncReq }, updatedAt: 20 })
+    const asyncMember = conversation(asyncId, { squadRunId: runId, chat: { turn: 'running', request: asyncReq }, updatedAt: 20 })
 
     const snapshot = {
       tasks: byId([squadTask]),
@@ -268,7 +268,7 @@ describe('popupQueue', () => {
       squadRuns: byId([squadRun])
     }
 
-    // A passing question on work that is still running stays out.
+    // A question asked in passing while the member's turn runs stays out.
     const queue = popupQueue(snapshot, new Set())
     expect(queue).toEqual([
       { conversationId: leaderId, title: '重构认证模块 · 队长', target: { kind: 'task', id: squadTask.id }, request: leaderReq },

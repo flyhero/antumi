@@ -227,6 +227,7 @@ export class AcpDriver implements ChatDriver {
   private session: string | null = null
   private exited = false
   private startError: string | null = null
+  private startPermanent = false
   // The session to resume is not there to load: Cursor keeps one only once a turn has got somewhere.
   private lost = false
   private config: AcpConfig[] = []
@@ -417,8 +418,8 @@ export class AcpDriver implements ChatDriver {
     if (!this.sessionSent) {
       // A fork takes the session over whole: core asks for one only where that is the fork point.
       const forking = Boolean(this.options.resume && this.options.fork)
-      if (forking && !this.forks) { this.startError = `此 ${this.name} CLI 不支持分叉会话，请升级`; return frames }
-      if (this.options.resume && !forking && !this.load) { this.startError = `此 ${this.name} CLI 不支持恢复会话，请升级`; return frames }
+      if (forking && !this.forks) { this.failStart(`此 ${this.name} CLI 不支持分叉会话，请升级`, true); return frames }
+      if (this.options.resume && !forking && !this.load) { this.failStart(`此 ${this.name} CLI 不支持恢复会话，请升级`, true); return frames }
       const mcp = this.options.mcp
       const userMcp = this.options.userMcp ?? []
       const own = this.catalogOnly || !this.dialect.ownMcpServers ? [] : this.dialect.ownMcpServers(this.options.cwd).filter((server) => server.name !== RESERVED_MCP_SERVER_NAME && !userMcp.some((picked) => picked.name === server.name))
@@ -465,6 +466,11 @@ export class AcpDriver implements ChatDriver {
     return this.catalogOnly && (this.dialect.models ? this.modelsRead : this.ready() && this.probeModels.length === 0)
   }
   failure(): string | null { return this.startError ?? (this.exited && !this.session ? `${this.name} 进程已退出` : null) }
+  permanentFailure(): boolean { return this.startPermanent && this.startError !== null }
+  private failStart(message: string, permanent = false): void {
+    this.startError = message
+    if (permanent) this.startPermanent = true
+  }
   explainFailure(stderr: string): string | null { return this.dialect.signIn?.signedOut?.test(stderr) ? this.signedOut() : null }
   private signedOut(): string { return `${this.name} 未登录，请先${this.dialect.signIn?.hint ?? '在终端里登录'}后重试` }
   sessionLost(): boolean { return this.lost }
@@ -1103,7 +1109,8 @@ export class AcpDriver implements ChatDriver {
         }
         this.lost = RESTORING.has(request.method) && (/not found|not resumable|unknown sessionid/i.test(errorText) || Boolean(this.dialect.isSessionLostError?.(errorText)))
         // ACP's auth_required on opening a session: signed out, which a retry alone will not change.
-        this.startError = !this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method) ? this.signedOut() :`${request.method}: ${errorText}`
+        if (!this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method)) this.failStart(this.signedOut(), true)
+        else this.failStart(`${request.method}: ${errorText}`)
       }
       else if (String(frame.id).startsWith(this.id('context-window-'))) this.items.notice('warning', `${this.name} 没有采用更大的上下文窗口：${frame.error.message}`, at)
       else this.items.notice('error', frame.error.message, at)
@@ -1111,7 +1118,7 @@ export class AcpDriver implements ChatDriver {
     }
     if (request.method === 'initialize') {
       const init = Initialized.safeParse(frame.result)
-      if (!init.success) { this.startError = `${this.name} ACP 协议版本不兼容，请升级 CLI`; return }
+      if (!init.success) { this.failStart(`${this.name} ACP 协议版本不兼容，请升级 CLI`, true); return }
       const extensionError = this.dialect.initializeError?.(frame.result)
       if (extensionError) { this.startError = extensionError; return }
       this.initialized = true
@@ -1130,7 +1137,7 @@ export class AcpDriver implements ChatDriver {
       const auth = init.data.authMethods ?? []
       const wanted = this.dialect.authMethod
       this.auth = wanted !== undefined && auth.some((method) => method.id === wanted)
-      if (wanted && auth.length && !this.auth) this.startError = `${this.name} 没有提供 ${wanted} 认证方式，请在终端登录后重试`
+      if (wanted && auth.length && !this.auth) this.failStart(`${this.name} 没有提供 ${wanted} 认证方式，请在终端登录后重试`, true)
     } else if (request.method === 'authenticate') this.authenticated = true
     else if (OPENING.has(request.method)) {
       const opened = Opened.safeParse(frame.result ?? {})
@@ -1288,7 +1295,7 @@ export class AcpDriver implements ChatDriver {
         return
       } catch (error) {
         // On a provider, any other model would be the agent's own account's.
-        if (option === 'permissionMode' || (option === 'model' && this.options.providerModels)) this.startError = error instanceof Error ? error.message : `${this.name} 不支持所选${option === 'model' ? '模型' : '模式'}`
+        if (option === 'permissionMode' || (option === 'model' && this.options.providerModels)) this.failStart(error instanceof Error ? error.message : `${this.name} 不支持所选${option === 'model' ? '模型' : '模式'}`, true)
         else this.items.notice('warning', `${this.name} 未采用保存的 ${option}: ${value}`, at)
       }
     }

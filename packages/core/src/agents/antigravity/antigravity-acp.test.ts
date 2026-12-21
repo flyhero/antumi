@@ -1174,8 +1174,10 @@ describe('agy cold-start retry policy', () => {
     expect(delays?.(baseLaunch, new Rejection('chat-start-timeout', 'the agent did not start in time'))).toBeUndefined()
     expect(delays?.(baseLaunch, new Rejection('chat-session-lost', 'conversation not found'))).toBeUndefined()
     expect(delays?.(baseLaunch, new Rejection('chat-start-cancelled', '智能体启动已取消'))).toBeUndefined()
-    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity 未登录，请先在终端里登录后重试'))).toBeUndefined()
-    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity ACP 协议版本不兼容，请升级 CLI'))).toBeUndefined()
-    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', '此 Antigravity CLI 不支持恢复会话，请升级'))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity 未登录，请先在终端里登录后重试', undefined, undefined, true))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity ACP 协议版本不兼容，请升级 CLI', undefined, undefined, true))).toBeUndefined()
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', '此 Antigravity CLI 不支持恢复会话，请升级', undefined, undefined, true))).toBeUndefined()
+    // The same Chinese text without the driver's mark is still retried: retry follows the mark, not the words.
+    expect(delays?.(baseLaunch, new Rejection('chat-start-failed', 'Antigravity 未登录，请先在终端里登录后重试'))).toEqual([500, 1000, 2000])
   })
 })

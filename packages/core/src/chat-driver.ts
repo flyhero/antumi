@@ -160,6 +160,8 @@ export interface ChatDriver {
   catalogComplete?(): boolean
   // Why the stage cannot start, once it is clear that it will not.
   failure(): string | null
+  // The start failure will not change on a retry: signed out, an incompatible CLI, an unsupported choice.
+  permanentFailure?(): boolean
   // It could not start because the provider session it was to resume is gone.
   sessionLost?(): boolean
   // What went wrong in words the user can act on, read off the agent's error output where this

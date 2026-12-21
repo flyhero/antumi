@@ -1311,7 +1311,8 @@ export class ChatHost {
   // chat-session-lost: the start can be tried again as a new session (ConversationService.start).
   private startFailure(live: Live, failure: string, exited = true): Rejection {
     const lost = live.driver.sessionLost?.() ?? false
-    return this.withSnapshot(live, new Rejection(lost ? 'chat-session-lost' : 'chat-start-failed', lost ? failure : this.failureText(live, failure, exited)))
+    const permanent = !lost && live.driver.permanentFailure?.() === true
+    return this.withSnapshot(live, new Rejection(lost ? 'chat-session-lost' : 'chat-start-failed', lost ? failure : this.failureText(live, failure, exited), undefined, undefined, permanent))
   }
 
   private withSnapshot(live: Live, rejection: Rejection): Rejection {

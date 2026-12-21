@@ -67,7 +67,7 @@ import { KnowledgeFolder, KnowledgeVault } from './knowledge'
 import { CommitSha, LocalSkillFolder, RecommendedSkillRepo, SkillActivation, SkillRepo, SkillRepoId, SkillSearchResult, SkillUpdateCheck } from './skills'
 import { MAX_TODO_BATCH_ITEMS, TodoBatchFailure, TodoBatchTarget, TodoList, TodoOwner, TodoText, TodoTitle } from './todos'
 import { McpImportCandidate, McpImportItem, McpProbe, McpServer, McpServerInput, McpServerName } from './mcp'
-import { ExternalQuotaProgram, ModelProvider, ModelProviderId, ModelProviderInput, ModelProviderModels, ModelProviderModelsQuery, ModelProviderProbe } from './model-provider'
+import { ExternalQuotaProgram, ExternalQuotaReader, ModelProvider, ModelProviderId, ModelProviderInput, ModelProviderModels, ModelProviderModelsQuery, ModelProviderProbe } from './model-provider'
 import { AccountCheckin, AccountCheckinClaim, AccountCredits, AccountKey, AgentAccount, AgentAccountId, AgentAccounts, BrowserSignInState } from './agent-account'
 import { ExternalSession, ExternalSessionRef } from './session-import'
 import { ProjectStarIdentity, ProjectStarResult, ProjectStarStatus } from './project-star'
@@ -315,7 +315,8 @@ export const CORE_FEATURES = ['provider-selection-v2', 'deferred-workspace', 'ch
 // new-api-quota: model providers take newApiThreshold and report newApiQuota.
 // new-api-quota-refresh: refresh a monitored custom provider's New API quota on demand (modelProviders.refreshQuota).
 // external-quota-reader: custom model providers may name a locally authorized quota program, read on
-//   schedule and on refresh, through modelProviders.authorizeQuotaReader / revokeQuotaReader.
+//   schedule and on refresh, through modelProviders.authorizeQuotaReader / revokeQuotaReader /
+//   saveQuotaReader.
 // worktree-root: new worktrees go under the folder ChatSettings.worktreeRoot picks, checked when set;
 //   worktrees laid out before stay where they are and are still listed and cleaned.
 // worktree-branch-clean: worktrees.clean takes deleteBranch, and each result may carry the branch's outcome.
@@ -705,6 +706,9 @@ export const rpcMethods = {
   // revokes that trust. Never available to phones; saving and importing never authorize one.
   'modelProviders.authorizeQuotaReader': { params: ExternalQuotaProgram.extend({ id: ModelProviderId }), result: ModelProvider },
   'modelProviders.revokeQuotaReader': { params: z.object({ id: ModelProviderId }), result: ModelProvider },
+  // Updates only the reader of an existing provider instance; never changes its key, endpoints,
+  // models, headers or revision. An explicit local action only.
+  'modelProviders.saveQuotaReader': { params: z.object({ id: ModelProviderId, quotaReader: ExternalQuotaReader.nullable() }), result: ModelProvider },
   // Settings carried between two homes: what is exported, what an import would change, and the
   // import itself. Credentials never travel; they are kept where they are or filled in again.
   'config.export': { params: z.object({ categories: z.array(ConfigTransferCategory).min(1).max(6).optional() }), result: ConfigTransferBundle },

@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER } from '@antumi/protocol/node'
 import {
   AgentProfileFields,
   ConfigTransferBundle,
@@ -21,6 +20,8 @@ import { CredentialStore } from './credential-store'
 import { DiscussionPresetStore } from './discussion-preset-store'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
+import { PlanUsageService } from './plan-usage/plan-usage-service'
+import { externalPlanUsageReader } from './plan-usage/external-quota'
 import { SquadStore } from './squad-store'
 import { TaskStore } from './task-store'
 
@@ -34,7 +35,7 @@ const models = [model]
 
 let harnesses: Array<{ dir: string; close: () => void }> = []
 
-function harness(version = 'test') {
+function harness(version = 'test', providersChanged?: () => void) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-config-portable-'))
   let clock = 1_000
   const now = () => clock++
@@ -50,7 +51,7 @@ function harness(version = 'test') {
   const credentials = new CredentialStore(path.join(dir, 'credentials.json'))
   let providerSeq = 0
   const providerPrefix = randomUUID().slice(0, 8)
-  const providers = new ModelProviderStore(path.join(dir, 'model-providers.json'), credentials, () => {}, (kind) => `${kind}-${providerPrefix}-${++providerSeq}`)
+  const providers = new ModelProviderStore(path.join(dir, 'model-providers.json'), credentials, () => providersChanged?.(), (kind) => `${kind}-${providerPrefix}-${++providerSeq}`)
   const mcp = new McpServerStore(path.join(dir, 'mcp-servers.json'), credentials)
   const profiles = {
     list: () => profileStore.list(),
@@ -335,7 +336,6 @@ describe('portable config transfer', () => {
   })
 
   it('keeps local quota reader programs, arguments and trust out of exports and import-safe on merge', async () => {
-    vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
     const secret = 'synthetic-reader-secret-654'
     const quotaReader = { enabled: true, command: '/usr/bin/synthetic-quota', args: ['--profile', 'a b', `--token=${secret}`] }
     const providerInput = {
@@ -416,6 +416,134 @@ describe('portable config transfer', () => {
     await target.service.import({ token: changedPreview.token })
     expect(target.providers.get(local.id)).toMatchObject({ quotaReader: changedReader, quotaReaderAuthorized: false })
     expect(target.providers.get(local.id)?.planUsage).toBeUndefined()
+  })
+
+  it('keeps local reader trust only for the same provider and drops cache, trust and in-flight results when import changes its endpoints or preset', async () => {
+    let planUsage: PlanUsageService | undefined
+    const h = harness('test', () => planUsage?.sync())
+    const statePath = path.join(h.dir, 'reader-state.json')
+    const logPath = path.join(h.dir, 'reader-runs.log')
+    const scriptPath = path.join(h.dir, 'synthetic-reader.mjs')
+    writeFileSync(scriptPath, `
+      import { appendFileSync, readFileSync } from 'node:fs'
+      const [statePath, logPath] = process.argv.slice(-2)
+      appendFileSync(logPath, 'run\\n')
+      const state = JSON.parse(readFileSync(statePath, 'utf8'))
+      if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs))
+      process.stdout.write(JSON.stringify(state.output))
+    `)
+    const output = { plan: 'Imported Plan', windows: [{ kind: 'session', usedPercent: 10, windowMinutes: 300, resetsAt: null }] }
+    writeFileSync(statePath, JSON.stringify({ output }))
+    const runs = () => existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).length : 0
+    const reader = { enabled: true, command: process.execPath, args: [scriptPath, statePath, logPath] }
+    try {
+      const local = await h.providers.save({
+        id: null, name: 'Local Relay', preset: 'custom', apiKey: null, agents: ['opencode'],
+        anthropic: null, openai: { chatUrl: 'https://a.example.com/v1', responsesUrl: null }, gemini: null,
+        models, defaultModel: 'model-one', smallModel: 'model-one', quotaReader: reader
+      }, { allowMissingKey: true })
+      await h.providers.authorizeQuotaReader(local.id, reader.command, reader.args)
+      planUsage = new PlanUsageService({}, () => h.providers.planUsageTargets(), (id, identity, usage) => h.providers.setPlanUsage(id, identity, usage), () => Date.now(), externalPlanUsageReader)
+      planUsage.start()
+      await vi.waitFor(() => expect(planUsage?.get(local.id)).toMatchObject({ status: 'ok', plan: 'Imported Plan' }))
+      expect(runs()).toBe(1)
+
+      // Importing without a reader while the provider is unchanged keeps the local program,
+      // authorization and cached reading without running it again.
+      const exported = h.service.export(['modelProviders'])
+      expect(exported.modelProviders[0]?.quotaReader).toBeUndefined()
+      const entry = exported.modelProviders[0]
+      if (!entry) throw new Error('expected an exported provider')
+      const samePreview = h.service.preview(JSON.stringify(exported))
+      expect(samePreview.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'credential-preserved', message: expect.stringContaining('配置和授权') })
+      ]))
+      const sameResult = await h.service.import({ token: samePreview.token })
+      expect(sameResult.failed).toEqual([])
+      expect(sameResult.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'credential-preserved', message: expect.stringContaining('配置和授权') })
+      ]))
+      expect(h.providers.get(local.id)).toMatchObject({ quotaReader: reader, quotaReaderAuthorized: true, planUsage: { status: 'ok', plan: 'Imported Plan' } })
+      expect(runs()).toBe(1)
+
+      // An old delayed read is in flight when an import changes only the OpenAI address of this
+      // keyless provider. The import invalidates trust and cache, starts no read, and the late
+      // result is discarded.
+      await h.providers.revokeQuotaReader(local.id)
+      writeFileSync(statePath, JSON.stringify({ delayMs: 250, output: { ...output, plan: 'Late Plan' } }))
+      await h.providers.authorizeQuotaReader(local.id, reader.command, reader.args)
+      await vi.waitFor(() => expect(runs()).toBe(2))
+      expect(planUsage?.get(local.id)).toBeUndefined()
+      const changedOpenAi = { ...entry, anthropic: null, openai: { chatUrl: 'https://b.example.com/v1', responsesUrl: null }, gemini: null }
+      const changedPreview = h.service.preview(JSON.stringify({ ...exported, modelProviders: [changedOpenAi] }))
+      expect(changedPreview.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('重新授权') })
+      ]))
+      expect(changedPreview.items.find((item) => item.category === 'modelProviders')?.notes).not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'credential-preserved', message: expect.stringContaining('外部额度读取程序') })
+      ]))
+      const changedResult = await h.service.import({ token: changedPreview.token })
+      expect(changedResult.failed).toEqual([])
+      expect(changedResult.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('重新授权') })
+      ]))
+      expect(h.providers.get(local.id)).toMatchObject({ quotaReader: reader, quotaReaderAuthorized: false })
+      expect(h.providers.get(local.id)?.planUsage).toBeUndefined()
+      expect(planUsage?.get(local.id)).toBeUndefined()
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      expect(runs()).toBe(2)
+      expect(planUsage?.get(local.id)).toBeUndefined()
+
+      // Changing only the Gemini address of a keyless provider does the same: old readings go,
+      // authorization is dropped, and no read starts until this computer authorizes it again.
+      writeFileSync(statePath, JSON.stringify({ output }))
+      await h.providers.authorizeQuotaReader(local.id, reader.command, reader.args)
+      await vi.waitFor(() => expect(planUsage?.get(local.id)).toMatchObject({ status: 'ok', plan: 'Imported Plan' }))
+      expect(runs()).toBe(3)
+      const changedGemini = { ...entry, anthropic: null, openai: null, gemini: { baseUrl: 'https://gemini.example.com' }, agents: ['antigravity'] }
+      const geminiPreview = h.service.preview(JSON.stringify({ ...exported, modelProviders: [changedGemini] }))
+      const geminiResult = await h.service.import({ token: geminiPreview.token })
+      expect(geminiResult.failed).toEqual([])
+      expect(h.providers.get(local.id)).toMatchObject({ quotaReader: reader, quotaReaderAuthorized: false, gemini: { baseUrl: 'https://gemini.example.com' } })
+      expect(h.providers.get(local.id)?.planUsage).toBeUndefined()
+      expect(planUsage?.get(local.id)).toBeUndefined()
+      expect(runs()).toBe(3)
+
+      // An explicit reader in the file still requires a fresh local confirmation and never runs on
+      // import, even for the same program and arguments.
+      await h.providers.authorizeQuotaReader(local.id, reader.command, reader.args)
+      await vi.waitFor(() => expect(planUsage?.get(local.id)).toMatchObject({ status: 'ok' }))
+      expect(runs()).toBe(4)
+      const current = h.service.export(['modelProviders'])
+      const currentEntry = current.modelProviders[0]
+      if (!currentEntry) throw new Error('expected the current provider')
+      const explicitPreview = h.service.preview(JSON.stringify({ ...current, modelProviders: [{ ...currentEntry, quotaReader: reader }] }))
+      expect(explicitPreview.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('确认') })
+      ]))
+      const explicitResult = await h.service.import({ token: explicitPreview.token })
+      expect(explicitResult.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('确认') })
+      ]))
+      expect(h.providers.get(local.id)).toMatchObject({ quotaReader: reader, quotaReaderAuthorized: false })
+      expect(planUsage?.get(local.id)).toBeUndefined()
+      expect(runs()).toBe(4)
+
+      // Switching to a preset clears the local reader and its trust without running it.
+      const switched = { ...currentEntry, preset: 'minimax-cn' as const, agents: ['claude' as const] }
+      const presetPreview = h.service.preview(JSON.stringify({ ...current, modelProviders: [switched] }))
+      expect(presetPreview.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'detail', message: expect.stringContaining('清除') })
+      ]))
+      const presetResult = await h.service.import({ token: presetPreview.token })
+      expect(presetResult.failed).toEqual([])
+      expect(h.providers.get(local.id)?.quotaReader).toBeUndefined()
+      expect(h.providers.get(local.id)?.quotaReaderAuthorized).toBeUndefined()
+      expect(planUsage?.get(local.id)).toBeUndefined()
+      expect(runs()).toBe(4)
+    } finally {
+      await planUsage?.stop()
+    }
   })
 
   it('asks for an upgrade when a newer app wrote a value this one does not know', () => {

@@ -6592,7 +6592,7 @@
     "intro": "Por padrão, use a configuração local do agente, incluindo Claude Code ou Codex configurado com CC Switch, sem inserir a chave novamente. A seleção de um provedor adicionado aqui substitui a conexão dessa conversa sem alterar a configuração do agente.",
     "add": "Adicionar provedor",
     "quotaReader": "Leitor externo de cota",
-    "quotaReaderHint": "Um programa que só roda no próprio backend desktop deste computador e imprime janelas do plano, horários de redefinição ou saldo no JSON combinado. Ele é iniciado diretamente com sua lista de argumentos, nunca por um shell, com limite de 10 segundos e 256 KB de saída; a chave de API do provedor e configurações de proxy com credenciais nunca são passadas. Só é executado depois que você o autorizar neste computador; backends WSL, SSH e outros não locais não o leem nem executam.",
+    "quotaReaderHint": "Um programa que roda neste computador e imprime janelas do plano, horários de redefinição ou saldo no JSON combinado. Ele é iniciado diretamente com sua lista de argumentos, nunca por um shell, com limite de 10 segundos e 256 KB de saída; a chave de API do provedor e configurações de proxy com credenciais nunca são passadas. Só é executado depois que você o autorizar neste computador.",
     "quotaReaderEnable": "Ler cota externa",
     "quotaReaderCommand": "Caminho ou nome do programa",
     "quotaReaderArgs": "Argumentos",
@@ -6604,10 +6604,14 @@
     "quotaReaderAuthorized": "Autorizado neste computador. A leitura é periódica; atualize manualmente pela barra de status ou por Uso e cota.",
     "quotaReaderRevoke": "Revogar autorização",
     "quotaReaderReauthorizeAfterSave": "O programa ou os argumentos mudaram; salve e autorize novamente neste computador antes que ele seja executado.",
-    "quotaReaderDisabledHint": "Desativado: o programa não será executado; salvar remove as leituras anteriores e reativá-lo exige uma nova autorização.",
+    "quotaReaderDisabledHint": "Desativado: o programa não será executado; salvar o leitor remove as leituras anteriores e reativá-lo exige uma nova autorização.",
     "quotaReaderSummaryAuthorized": "Leitor externo de cota: {value1} (autorizado)",
     "quotaReaderSummaryUnauthorized": "Leitor externo de cota: {value1} (não autorizado, não será executado)",
-    "quotaReaderSummaryDisabled": "O leitor externo de cota está desativado."
+    "quotaReaderSummaryDisabled": "O leitor externo de cota está desativado.",
+    "quotaReaderSave": "Salvar leitor",
+    "quotaReaderSaveFirstHint": "O leitor tem alterações não salvas. Use Salvar leitor primeiro; o formulário inteiro pode ser salvo depois que o leitor for salvo.",
+    "quotaReaderSaved": "Leitor externo de cota salvo.",
+    "quotaReaderSavedOnlyReader": "Leitor externo de cota salvo; as outras alterações não foram salvas e ainda precisam ser salvas pelo formulário inteiro."
   },
   "CcSwitchImport": {
     "notFound": "Os dados do CC Switch não foram encontrados. Insira o diretório que contém cc-switch.db ou o legado config.json.",

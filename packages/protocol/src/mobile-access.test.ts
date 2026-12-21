@@ -95,7 +95,7 @@ describe('the phone allowlist', () => {
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.changed')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.deleted')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(true)
-    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch', 'modelProviders.refreshQuota', 'modelProviders.authorizeQuotaReader', 'modelProviders.revokeQuotaReader', 'todos.checkMany'] as const) {
+    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch', 'modelProviders.refreshQuota', 'modelProviders.authorizeQuotaReader', 'modelProviders.revokeQuotaReader', 'modelProviders.saveQuotaReader', 'todos.checkMany'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
     expect(CORE_FEATURES).toContain('todo-batch-check')

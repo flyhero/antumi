@@ -6033,6 +6033,10 @@ export interface MessageValues {
   "ModelProviderSettings.quotaReaderSummaryAuthorized": { value1: unknown }
   "ModelProviderSettings.quotaReaderSummaryUnauthorized": { value1: unknown }
   "ModelProviderSettings.quotaReaderSummaryDisabled": NoValues
+  "ModelProviderSettings.quotaReaderSave": NoValues
+  "ModelProviderSettings.quotaReaderSaveFirstHint": NoValues
+  "ModelProviderSettings.quotaReaderSaved": NoValues
+  "ModelProviderSettings.quotaReaderSavedOnlyReader": NoValues
   "CcSwitchImport.notFound": NoValues
   "CcSwitchImport.readFailed": NoValues
   "CcSwitchImport.expired": NoValues

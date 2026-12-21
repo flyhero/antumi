@@ -9,8 +9,6 @@ import {
   daemonBuildState,
   daemonToStart,
   installBlockers as installBlockersAt,
-  LOCAL_DESKTOP_ENV,
-  LOCAL_DESKTOP_MARKER,
   probeCore,
   readCoreEndpoint,
   runningCore,
@@ -86,10 +84,7 @@ async function launch(names: ('daemon' | 'core')[]): Promise<ChildProcess | null
     // The Electron binary doubles as the Node that runs them; each strips or scopes the flag
     // before anything of the user's inherits it.
     ELECTRON_RUN_AS_NODE: '1',
-    ANTUMI_MCP_JS: join(backend, 'mcp.mjs'),
-    // Only a backend the desktop launches on this computer carries the local launch marker;
-    // WSL and SSH launches pass their own explicit environment without it.
-    [LOCAL_DESKTOP_ENV]: LOCAL_DESKTOP_MARKER
+    ANTUMI_MCP_JS: join(backend, 'mcp.mjs')
   }
   let spawnedCore: ChildProcess | null = null
   for (const name of names) {

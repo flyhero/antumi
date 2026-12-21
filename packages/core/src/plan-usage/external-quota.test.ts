@@ -2,9 +2,9 @@ import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModelProvider } from '@antumi/protocol'
-import { cleanEnv, LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER } from '@antumi/protocol/node'
+import { cleanEnv } from '@antumi/protocol/node'
 import { UsageFetchError } from '../usage-source'
 import {
   EXTERNAL_QUOTA_OUTPUT_LIMIT, EXTERNAL_QUOTA_TIMEOUT_MS, externalPlanUsageReader, parseExternalQuotaOutput,
@@ -33,7 +33,6 @@ function provider(changes: Partial<ModelProvider> = {}): ModelProvider {
   }
 }
 
-beforeEach(() => { vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER) })
 afterEach(() => {
   vi.unstubAllEnvs()
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -113,25 +112,6 @@ describe('running an external quota program', () => {
     expect(Object.keys(env).some((key) => key.toUpperCase() === 'PATH')).toBe(true)
     // The shared cleanEnv used by other child processes is unchanged.
     expect(cleanEnv({ HTTP_PROXY: 'http://user:proxy-secret-never-pass@127.0.0.1:7890' }).HTTP_PROXY).toBe('http://user:proxy-secret-never-pass@127.0.0.1:7890')
-  })
-
-  it('refuses to run or resolve an authorized external reader outside a local desktop launch', async () => {
-    const marker = path.join(tempDir(), 'ran')
-    const file = script(`require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran'); process.stdout.write(JSON.stringify({ windows: [{ kind: 'session', usedPercent: 1, windowMinutes: 300 }] }))`)
-    const configured = provider({ quotaReader: { enabled: true, command: process.execPath, args: [file] } })
-    for (const env of [
-      { [LOCAL_DESKTOP_ENV]: '' },
-      { [LOCAL_DESKTOP_ENV]: LOCAL_DESKTOP_MARKER, WSL_DISTRO_NAME: 'Ubuntu' },
-      { [LOCAL_DESKTOP_ENV]: LOCAL_DESKTOP_MARKER, SSH_CONNECTION: '127.0.0.1 1 127.0.0.1 2' }
-    ]) {
-      for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
-      expect(externalPlanUsageReader(configured)).toBeNull()
-      await expect(readExternalQuota(configured, '')).rejects.toMatchObject({ code: 'request-failed', message: '外部额度读取程序未启用或未授权' })
-      vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
-      vi.stubEnv('WSL_DISTRO_NAME', '')
-      vi.stubEnv('SSH_CONNECTION', '')
-    }
-    expect(existsSync(marker)).toBe(false)
   })
 
   it('stops a program that exceeds its time limit', async () => {

@@ -412,16 +412,29 @@ export class ConfigTransferService {
       try {
         const previous = match.target
         const sameAddress = previous !== null && addressesOf(previous) === addressesOf(provider)
+        const sameProvider = previous !== null && previous.preset === provider.preset && sameAddress
         const saved = await this.deps.providers.save(providerInput(provider, previous?.id ?? null, sameAddress ? previous : null), { allowMissingKey: true, id: provider.sourceId, fromImport: true })
         providerTargets.set(provider.sourceId, saved.id)
         if (match.action === 'conflict') kept('modelProviders', provider.sourceId, provider.name, match)
         result.imported.push({ category: 'modelProviders', sourceId: provider.sourceId, targetId: saved.id, action: previous ? 'updated' : 'created' })
-        if (saved.quotaReader && (provider.quotaReader !== undefined || saved.quotaReaderAuthorized !== true)) {
-          note('needs-completion', provider.quotaReader !== undefined
-            ? '外部额度读取程序不会自动执行，请在本机确认后授权。'
-            : '外部额度读取程序沿用这台电脑上的配置，但还没有在本机授权。')
-        } else if (saved.quotaReader && previous?.quotaReader) {
-          note('credential-preserved', '外部额度读取程序沿用这台电脑上已保存的配置和授权。')
+        if (saved.quotaReader) {
+          if (provider.quotaReader !== undefined) {
+            note(provider.preset === 'custom' ? 'needs-completion' : 'detail', provider.preset === 'custom'
+              ? '外部额度读取程序不会自动执行，请在本机确认后授权。'
+              : '预设服务商不使用外部额度读取程序，文件里的读取程序没有导入。')
+          } else if (saved.quotaReaderAuthorized === true) {
+            note('credential-preserved', '外部额度读取程序沿用这台电脑上已保存的配置和授权。')
+          } else if (previous?.quotaReader && !sameProvider) {
+            note('needs-completion', '服务商地址或预设已变更，外部额度读取程序沿用已保存的配置，需要在本机重新授权。')
+          } else if (previous?.quotaReader) {
+            note('needs-completion', '外部额度读取程序沿用这台电脑上的配置，但还没有在本机授权。')
+          } else {
+            note('needs-completion', '外部额度读取程序需要在本机确认后授权。')
+          }
+        } else if (provider.preset !== 'custom' && provider.quotaReader !== undefined) {
+          note('detail', '预设服务商不使用外部额度读取程序，文件里的读取程序没有导入。')
+        } else if (previous?.quotaReader && provider.preset !== 'custom') {
+          note('detail', '切换预设后，本机的外部额度读取程序已清除。')
         }
         if (!saved.hasKey) note('credential-missing', '服务商需要在这台电脑上重新填写 API Key。')
         else if (previous && !sameAddress) note('credential-missing', '服务商的地址变了，需要重新填写 API Key。')
@@ -751,10 +764,19 @@ export class ConfigTransferService {
       if (!provider) return notes
       const target = match.targetId ? this.deps.providers.list().find((entry) => entry.id === match.targetId) ?? null : null
       const sameAddress = target !== null && addressesOf(target) === addressesOf(provider)
+      const sameProvider = target !== null && target.preset === provider.preset && sameAddress
       const missing = missingHeaderCount(provider.headers, sameAddress ? target?.headers : undefined)
       if (missing) notes.push({ code: 'credential-missing', message: `有 ${missing} 项请求头只带名称，值要在这台电脑上填写。` })
-      if (provider.quotaReader) notes.push({ code: 'needs-completion', message: '外部额度读取程序不会自动执行，导入后需要在这台电脑上确认授权。' })
-      else if (target?.quotaReader) notes.push({ code: 'credential-preserved', message: '外部额度读取程序沿用这台电脑上已保存的配置。' })
+      if (provider.preset !== 'custom') {
+        if (provider.quotaReader) notes.push({ code: 'detail', message: '预设服务商不使用外部额度读取程序，文件里的读取程序不会导入。' })
+        else if (target?.quotaReader) notes.push({ code: 'detail', message: '切换预设后，本机的外部额度读取程序会清除，需要重新配置。' })
+      } else if (provider.quotaReader) {
+        notes.push({ code: 'needs-completion', message: '外部额度读取程序不会自动执行，导入后需要在这台电脑上确认授权。' })
+      } else if (target?.quotaReader) {
+        if (!sameProvider) notes.push({ code: 'needs-completion', message: '服务商地址已变更，外部额度读取程序沿用已保存的配置，但需要在本机重新授权。' })
+        else if (target.quotaReaderAuthorized === true) notes.push({ code: 'credential-preserved', message: '外部额度读取程序沿用这台电脑上已保存的配置和授权。' })
+        else notes.push({ code: 'needs-completion', message: '外部额度读取程序沿用这台电脑上已保存的配置，但还没有在本机授权。' })
+      }
       if (target?.hasKey && sameAddress) notes.push({ code: 'credential-preserved', message: '沿用这台电脑上已保存的 API Key。' })
       else if (target && !sameAddress) notes.push({ code: 'credential-missing', message: '服务商的地址变了，导入后要在这台电脑上重新填写 API Key。' })
       else notes.push({ code: 'credential-missing', message: 'API Key 不会随配置文件过来，导入后要在这台电脑上填写。' })

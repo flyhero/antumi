@@ -9,8 +9,6 @@ vi.mock('@antumi/protocol/node', () => ({
   antumiPaths: () => ({ home: 'fixture' }),
   backendToStart: vi.fn(),
   daemonToStart: vi.fn(),
-  LOCAL_DESKTOP_ENV: 'ANTUMI_DESKTOP_LOCAL',
-  LOCAL_DESKTOP_MARKER: '1',
   probeCore: vi.fn(),
   readCoreEndpoint: vi.fn(async () => null),
   runningCore: vi.fn(),
@@ -48,9 +46,6 @@ it('restores the daemon after an install fails to stop the core', async () => {
     expect(vi.mocked(spawn).mock.calls.map(([, args]) => args?.[0])).toEqual([
       expect.stringMatching(/daemon\.mjs$/), expect.stringMatching(/core\.mjs$/), expect.stringMatching(/daemon\.mjs$/)
     ])
-    // The core this app starts on its own machine carries the local desktop launch marker.
-    const coreEnv = vi.mocked(spawn).mock.calls.find(([, args]) => String(args?.[0]).endsWith('core.mjs'))?.[2]?.env
-    expect(coreEnv).toMatchObject({ ANTUMI_DESKTOP_LOCAL: '1' })
   })
 })
 

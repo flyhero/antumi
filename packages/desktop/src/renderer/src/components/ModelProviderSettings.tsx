@@ -7,7 +7,7 @@ import {
   AGENT_KINDS, MODEL_PROVIDER_PRESETS, MODEL_PROVIDER_PRESET_IDS, agentDescriptor, newApiQuotaText, newApiUsageUrl, providerUrlProblem, providerWireFor, sameModels,
   type AgentKind, type GeminiAuth, type GeminiProxy, type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ProviderSmallJobs, type ModelProviderPreset, type ModelProviderPresetId, type ModelProviderProbe, type ProviderModel, type ProviderWire
 } from '@antumi/protocol'
-import { authorizeProviderQuotaReader, perform, refreshModelProviderQuota, revokeProviderQuotaReader, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
+import { authorizeProviderQuotaReader, perform, refreshModelProviderQuota, revokeProviderQuotaReader, saveProviderQuotaReader, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { formatTokens, pickedIds } from '../provider-model-limits'
 import { blankRow, modelsOfRows, rowOf, rowProblems, withListedRows, withPastedRows, type ModelRow, type RowProblem } from '../provider-model-rows'
@@ -308,10 +308,20 @@ const ROWS_FOLDED_AFTER = 10
 const ROWS_SHOWN_FOLDED = 8
 
 // choosing: the plan is the form's default rather than one the user picked, so the picker starts open.
+export type QuotaReaderValue = { enabled: boolean; command: string; args: string[] }
+
+const readerOf = (draft: Pick<Draft, 'quotaReaderEnabled' | 'quotaReaderCommand' | 'quotaReaderArgs'>): QuotaReaderValue | null => {
+  const command = draft.quotaReaderCommand.trim()
+  return command ? { enabled: draft.quotaReaderEnabled, command, args: parseQuotaReaderArgs(draft.quotaReaderArgs) } : null
+}
+
 export function ProviderForm({ initial, choosing = false, onDone }: { initial: Draft; choosing?: boolean; onDone: (saved: ModelProvider | null, retest?: boolean) => void }) {
   const [draft, setDraft] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [quotaTrustBusy, setQuotaTrustBusy] = useState(false)
+  const [savedReader, setSavedReader] = useState<QuotaReaderValue | null>(() => readerOf(initial))
+  const [readerSaving, setReaderSaving] = useState(false)
+  const [readerNotice, setReaderNotice] = useState<string | null>(null)
   const [listing, setListing] = useState<Listing | 'running' | null>(null)
   const canList = useCore((s) => s.rpc?.features.includes('model-provider-models') ?? false)
   const canExtras = useCore((s) => s.rpc?.features.includes('model-provider-headers') ?? false)
@@ -359,16 +369,19 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const hasEndpoint = Boolean(endpoints.anthropic || endpoints.openai || endpoints.gemini)
   const moved = draft.id !== null && addressesOf(draft, canGemini) !== addressesOf(initial, canGemini)
   const { headers: typedHeaders, bad: badHeaders } = parseProviderHeaders(draft.headers)
-  const keylessReaderUpdate = draft.id !== null && !draft.hasKey && draft.preset === 'custom' && canExternalQuota
-  const keyReady = Boolean(draft.apiKey.trim() || keylessReaderUpdate || (draft.hasKey && !moved))
+  const keyReady = Boolean(draft.apiKey.trim() || (draft.hasKey && !moved))
   const validThreshold = draft.quotaThreshold === null || (draft.quotaThreshold.trim() !== '' && Number.isFinite(Number(draft.quotaThreshold)) && Number(draft.quotaThreshold) >= 0)
   const quotaReaderPresent = draft.quotaReaderCommand.trim() !== ''
   const quotaReaderIssue = quotaReaderProblems(draft.quotaReaderCommand, draft.quotaReaderArgs)
   const validQuotaReader = !(canExternalQuota && draft.preset === 'custom')
     || ((!draft.quotaReaderEnabled || quotaReaderPresent) && (!quotaReaderPresent || (!quotaReaderIssue.command && !quotaReaderIssue.args)))
-  const quotaReaderAccepted = quotaReaderPresent && draft.quotaReaderCommand.trim() === initial.quotaReaderCommand.trim()
-    && parseQuotaReaderArgs(draft.quotaReaderArgs).join('\u0000') === parseQuotaReaderArgs(initial.quotaReaderArgs).join('\u0000')
-  const ready = validThreshold && validQuotaReader && draft.name.trim() && keyReady && ids.includes(draft.defaultModel) && ids.includes(draft.smallModel)
+  const draftReader = readerOf(draft)
+  const quotaReaderDirty = JSON.stringify(draftReader) !== JSON.stringify(savedReader)
+  const quotaReaderAccepted = draftReader !== null && savedReader !== null && !quotaReaderDirty
+  // An existing provider's reader is saved only by the reader action (core refuses reader changes
+  // on a regular save from an ordinary connection); the whole form submits once it is saved.
+  const readerNeedsSave = draft.id !== null && canExternalQuota && draft.preset === 'custom' && quotaReaderDirty
+  const ready = validThreshold && validQuotaReader && !readerNeedsSave && draft.name.trim() && keyReady && ids.includes(draft.defaultModel) && ids.includes(draft.smallModel)
     && draft.agents.some((agent) => servable.includes(agent)) && badUrls.length === 0 && hasEndpoint && problems.size === 0 && ids.length <= MODEL_LIMIT && !(canExtras && badHeaders.length)
   const canFetch = canList && hasEndpoint && badUrls.length === 0 && keyReady && listing !== 'running'
   const keyNotes = [...(presetId ? presetNotes(presetId) : []), ...(draft.template === 'cliproxyapi' ? [t('ModelProviderSettings.cliProxyNote')] : [])]
@@ -407,14 +420,39 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
     setListing(null)
   }
   const trustQuotaReader = async (authorize: boolean) => {
-    if (!draft.id || quotaTrustBusy) return
+    if (!draft.id || quotaTrustBusy || !savedReader) return
     setQuotaTrustBusy(true)
-    const command = initial.quotaReaderCommand.trim()
     const updated = authorize
-      ? await authorizeProviderQuotaReader(draft.id, command, parseQuotaReaderArgs(initial.quotaReaderArgs))
+      ? await authorizeProviderQuotaReader(draft.id, savedReader.command, savedReader.args)
       : await revokeProviderQuotaReader(draft.id)
     setQuotaTrustBusy(false)
-    if (updated) set({ quotaReaderAuthorized: updated.quotaReaderAuthorized === true })
+    if (updated) {
+      setSavedReader(readerOf({ quotaReaderEnabled: updated.quotaReader?.enabled ?? false, quotaReaderCommand: updated.quotaReader?.command ?? '', quotaReaderArgs: formatQuotaReaderArgs(updated.quotaReader?.args ?? []) }))
+      set({ quotaReaderAuthorized: updated.quotaReaderAuthorized === true })
+      setReaderNotice(null)
+    }
+  }
+  const saveQuotaReaderOnly = async () => {
+    if (!draft.id || readerSaving || saving || !validQuotaReader || !quotaReaderDirty) return
+    setReaderSaving(true)
+    const updated = await saveProviderQuotaReader(draft.id, draftReader)
+    setReaderSaving(false)
+    if (!updated) return
+    const nextReader = updated.quotaReader ?? null
+    setSavedReader(nextReader
+      ? readerOf({ quotaReaderEnabled: nextReader.enabled, quotaReaderCommand: nextReader.command, quotaReaderArgs: formatQuotaReaderArgs(nextReader.args) })
+      : null)
+    set({
+      quotaReaderEnabled: nextReader?.enabled ?? false,
+      quotaReaderCommand: nextReader?.command ?? '',
+      quotaReaderArgs: formatQuotaReaderArgs(nextReader?.args ?? []),
+      quotaReaderAuthorized: updated.quotaReaderAuthorized === true
+    })
+    const { quotaReader: _draftQuotaReader, ...draftFields } = inputOf(draft, canExtras, canImages, canGemini, canQuota, canExternalQuota)
+    const { quotaReader: _initialQuotaReader, ...initialFields } = inputOf(initial, canExtras, canImages, canGemini, canQuota, canExternalQuota)
+    setReaderNotice(JSON.stringify(draftFields) === JSON.stringify(initialFields)
+      ? t('ModelProviderSettings.quotaReaderSaved')
+      : t('ModelProviderSettings.quotaReaderSavedOnlyReader'))
   }
   const save = async (event?: FormEvent) => {
     event?.preventDefault()
@@ -619,7 +657,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
               {!validQuotaReader && <span className="chat-command-hint warning">{t('ModelProviderSettings.quotaReaderInvalid')}</span>}
               {quotaReaderPresent && (
                 <div className="provider-quota-reader-trust">
-                  {draft.id === null || initial.quotaReaderCommand.trim() === '' ? <span className="chat-command-hint">{t('ModelProviderSettings.quotaReaderSaveFirst')}</span>
+                  {draft.id === null || savedReader === null ? <span className="chat-command-hint">{t('ModelProviderSettings.quotaReaderSaveFirst')}</span>
                     : !quotaReaderAccepted ? <span className="chat-command-hint warning">{t('ModelProviderSettings.quotaReaderReauthorizeAfterSave')}</span>
                     : draft.quotaReaderAuthorized ? (
                       <>
@@ -637,6 +675,15 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
             </>
           )}
           {!draft.quotaReaderEnabled && quotaReaderPresent && <span className="chat-command-hint">{t('ModelProviderSettings.quotaReaderDisabledHint')}</span>}
+          {draft.id !== null && (
+            <div className="provider-quota-reader-save">
+              <button type="button" className="button" disabled={readerSaving || saving || !validQuotaReader || !quotaReaderDirty} onClick={() => void saveQuotaReaderOnly()}>
+                {readerSaving ? t('McpSettingsSection.saving') : t('ModelProviderSettings.quotaReaderSave')}
+              </button>
+              {readerNeedsSave && <span className="chat-command-hint">{t('ModelProviderSettings.quotaReaderSaveFirstHint')}</span>}
+              {readerNotice && <span className="chat-command-hint" role="status">{readerNotice}</span>}
+            </div>
+          )}
         </section>
       )}
       {advancedParts.length > 0 && (

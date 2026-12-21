@@ -6592,7 +6592,7 @@
     "intro": "By default, use the agent’s local configuration, including Claude Code or Codex set up with CC Switch, without entering the key again. Selecting a provider added here overrides the connection for that conversation without changing the agent’s configuration.",
     "add": "Add provider",
     "quotaReader": "External quota reader",
-    "quotaReaderHint": "A program that runs only on this computer's own desktop backend and prints plan windows, reset times or a balance as the agreed JSON. It is started directly with its argument list, never through a shell, with a 10-second limit and a 256 KB output limit; the provider's API key and proxy settings carrying credentials are never passed. It runs only after you authorize it on this computer; WSL, SSH and other non-local backends neither read nor run it.",
+    "quotaReaderHint": "A program that runs on this computer and prints plan windows, reset times or a balance as the agreed JSON. It is started directly with its argument list, never through a shell, with a 10-second limit and a 256 KB output limit; the provider's API key and proxy settings carrying credentials are never passed. It runs only after you authorize it on this computer.",
     "quotaReaderEnable": "Read external quota",
     "quotaReaderCommand": "Program path or name",
     "quotaReaderArgs": "Arguments",
@@ -6604,10 +6604,14 @@
     "quotaReaderAuthorized": "Authorized on this computer. It is read on a schedule; refresh by hand from the status bar or Usage quota.",
     "quotaReaderRevoke": "Revoke authorization",
     "quotaReaderReauthorizeAfterSave": "The program or arguments changed; save and authorize it again on this computer before it runs.",
-    "quotaReaderDisabledHint": "Disabled: the program will not run; saving removes earlier readings, and enabling it again requires a new authorization.",
+    "quotaReaderDisabledHint": "Disabled: the program will not run; saving the reader removes earlier readings, and enabling it again requires a new authorization.",
     "quotaReaderSummaryAuthorized": "External quota reader: {value1} (authorized)",
     "quotaReaderSummaryUnauthorized": "External quota reader: {value1} (not authorized, will not run)",
-    "quotaReaderSummaryDisabled": "External quota reader is disabled."
+    "quotaReaderSummaryDisabled": "External quota reader is disabled.",
+    "quotaReaderSave": "Save reader",
+    "quotaReaderSaveFirstHint": "The reader has unsaved changes. Use Save reader first; the whole form can be saved once the reader is saved.",
+    "quotaReaderSaved": "External quota reader saved.",
+    "quotaReaderSavedOnlyReader": "External quota reader saved; other changes were not saved and still need the whole form to be saved."
   },
   "CcSwitchImport": {
     "notFound": "CC Switch data was not found. Enter the directory containing cc-switch.db or the legacy config.json.",

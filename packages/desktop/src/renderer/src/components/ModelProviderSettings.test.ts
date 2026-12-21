@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { createRpcClient, MODEL_PROVIDER_PRESETS, type ModelProvider, type ModelProviderProbe, type RpcConnection } from '@antumi/protocol'
-import { authorizeProviderQuotaReader, refreshModelProviderQuota, revokeProviderQuotaReader, useCore } from '../core-store'
+import { authorizeProviderQuotaReader, refreshModelProviderQuota, revokeProviderQuotaReader, saveProviderQuotaReader, useCore } from '../core-store'
 import { useProviderProbes } from '../provider-probes'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
@@ -487,15 +487,19 @@ describe('ModelProviderSettings external quota reader', () => {
     const keyless = withReader({ hasKey: false })
     const initial = draftOf(keyless)
     const html = form(initial)
-    expect(html).toMatch(/<button type="submit" class="button primary">保存并测试<\/button>/)
+    // Saving the whole form still needs a model key; the reader has its own save action.
+    expect(html).toMatch(/<button type="submit" class="button primary" disabled="">保存并测试<\/button>/)
+    expect(html).toContain('保存读取器')
     expect(inputOf(initial, true, true, true, true, true)).toMatchObject({ id: keyless.id, apiKey: null, quotaReader: reader })
     const disabled = { ...initial, quotaReaderEnabled: false }
     expect(inputOf(disabled, true, true, true, true, true).quotaReader).toEqual({ ...reader, enabled: false })
     expect(form(disabled)).toContain('已停用，不会运行读取程序')
-    expect(form(disabled)).toMatch(/<button type="submit" class="button primary">保存并测试<\/button>/)
+    expect(form(disabled)).toMatch(/<button type="submit" class="button primary" disabled="">保存并测试<\/button>/)
+    expect(form(disabled)).toContain('保存读取器')
     const cleared = { ...initial, quotaReaderCommand: '', quotaReaderEnabled: false }
     expect(inputOf(cleared, true, true, true, true, true).quotaReader).toBeNull()
-    expect(form(cleared)).toMatch(/<button type="submit" class="button primary">保存并测试<\/button>/)
+    expect(form(cleared)).toMatch(/<button type="submit" class="button primary" disabled="">保存并测试<\/button>/)
+    expect(form(cleared)).toContain('保存读取器')
     // A new provider still needs its model Key.
     const fresh = { ...draftOfPreset('custom'), name: 'Fresh', quotaReaderEnabled: true, quotaReaderCommand: '/usr/bin/q' }
     fresh.rows[0]!.id = 'm'
@@ -530,15 +534,21 @@ describe('ModelProviderSettings external quota reader', () => {
       sent.push({ method: frame.method, params: frame.params })
       client.receive(JSON.stringify({
         jsonrpc: '2.0', id: frame.id,
-        result: frame.method === 'modelProviders.authorizeQuotaReader' ? authorized : { ...authorized, quotaReaderAuthorized: false }
+        result: frame.method === 'modelProviders.authorizeQuotaReader'
+          ? authorized
+          : frame.method === 'modelProviders.saveQuotaReader'
+            ? { ...authorized, quotaReaderAuthorized: false, revision: authorized.revision }
+            : { ...authorized, quotaReaderAuthorized: false }
       }))
     })
     useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc }, true)
     expect((await authorizeProviderQuotaReader('custom-1', '/usr/bin/quota-reader', ['--profile', 'a b']))?.quotaReaderAuthorized).toBe(true)
     expect((await revokeProviderQuotaReader('custom-1'))?.quotaReaderAuthorized).toBe(false)
+    expect((await saveProviderQuotaReader('custom-1', { ...reader, enabled: false }))?.quotaReaderAuthorized).toBe(false)
     expect(sent).toEqual([
       { method: 'modelProviders.authorizeQuotaReader', params: { id: 'custom-1', command: '/usr/bin/quota-reader', args: ['--profile', 'a b'] } },
-      { method: 'modelProviders.revokeQuotaReader', params: { id: 'custom-1' } }
+      { method: 'modelProviders.revokeQuotaReader', params: { id: 'custom-1' } },
+      { method: 'modelProviders.saveQuotaReader', params: { id: 'custom-1', quotaReader: { ...reader, enabled: false } } }
     ])
   })
 })

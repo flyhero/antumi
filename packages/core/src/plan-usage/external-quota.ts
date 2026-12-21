@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { ExternalQuotaOutput, type ModelProvider, type ProviderPlanUsage, type UsageWindow } from '@antumi/protocol'
-import { cleanEnv, localDesktopLaunch } from '@antumi/protocol/node'
+import { cleanEnv } from '@antumi/protocol/node'
 import { UsageFetchError } from '../usage-source'
 import type { PlanUsageReader } from './plan-usage-reader'
 
@@ -161,7 +161,7 @@ export function parseExternalQuotaOutput(raw: unknown): Pick<ProviderPlanUsage, 
 
 export const readExternalQuota: PlanUsageReader = async (provider) => {
   const reader = provider.quotaReader
-  if (!localDesktopLaunch() || provider.preset !== 'custom' || !reader || !reader.enabled || provider.quotaReaderAuthorized !== true) {
+  if (provider.preset !== 'custom' || !reader || !reader.enabled || provider.quotaReaderAuthorized !== true) {
     throw new UsageFetchError('request-failed', '外部额度读取程序未启用或未授权')
   }
   const result = await runExternalQuotaProgram(reader.command, reader.args)
@@ -175,10 +175,10 @@ export const readExternalQuota: PlanUsageReader = async (provider) => {
   return parseExternalQuotaOutput(raw)
 }
 
-// The reader for a custom provider that has an enabled, authorized external program on this
-// computer's own desktop backend; no model key is needed.
+// The reader for a custom provider that has an enabled, authorized external program; no model key
+// is needed.
 export function externalPlanUsageReader(provider: ModelProvider): PlanUsageReader | null {
-  return localDesktopLaunch() && provider.preset === 'custom' && provider.quotaReader?.enabled === true && provider.quotaReaderAuthorized === true
+  return provider.preset === 'custom' && provider.quotaReader?.enabled === true && provider.quotaReaderAuthorized === true
     ? readExternalQuota
     : null
 }

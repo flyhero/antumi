@@ -5,7 +5,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MODEL_PROVIDER_PRESETS, ModelProviderInput, connectRpc, type ProviderPlanUsage } from '@antumi/protocol'
-import { LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER } from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -44,7 +43,6 @@ describe('ModelProviderStore', () => {
     credentials = new CredentialStore(path.join(dir, 'credentials.json'))
     await credentials.load()
     seq = 0
-    vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
     store = new ModelProviderStore(file, credentials, () => {}, (kind) => `${kind}-${++seq}`)
     await store.load()
   })
@@ -183,43 +181,120 @@ describe('ModelProviderStore', () => {
     }
   })
 
-  it('treats local reader authorization as invalid on a backend that is not the local desktop', async () => {
-    const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'a b'] }
-    const saved = await store.save(custom({ quotaReader }))
-    await store.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args)
-    expect(store.get(saved.id)?.quotaReaderAuthorized).toBe(true)
-
-    vi.stubEnv(LOCAL_DESKTOP_ENV, '')
-    const remote = new ModelProviderStore(file, credentials)
-    await remote.load()
-    expect(remote.get(saved.id)?.quotaReaderAuthorized).toBe(false)
-    expect(remote.planUsageTargets().find((entry) => entry.provider.id === saved.id)?.provider.quotaReaderAuthorized).toBe(false)
-    await expect(remote.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args))
-      .rejects.toMatchObject({ reason: 'model-provider-local-only' })
-    await expect(remote.revokeQuotaReader(saved.id)).rejects.toMatchObject({ reason: 'model-provider-local-only' })
-    // Saving does not grant trust on this backend either.
-    expect((await remote.save(custom({ id: saved.id, apiKey: null, name: 'Remote' }))).quotaReaderAuthorized).toBe(false)
-  })
-
-  it('lets an existing keyless provider save reader changes without a model key while keeping key checks', async () => {
+  it('changes only the reader of keyless providers without a model key and keeps regular save validation', async () => {
     const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'a b'] }
     const keyless = await store.save(custom({ name: 'Keyless', apiKey: null }), { allowMissingKey: true })
     expect(keyless.hasKey).toBe(false)
-    // A normal save (not allowMissingKey) updates the reader on the existing keyless instance.
-    const configured = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: null, quotaReader }))
-    expect(configured).toMatchObject({ hasKey: false, quotaReader, quotaReaderAuthorized: false })
+    // A regular save on a keyless provider, even one attaching quotaReader: null as the form does,
+    // keeps the old key validation.
+    for (const body of [
+      custom({ id: keyless.id, name: 'Renamed', apiKey: null }),
+      custom({ id: keyless.id, name: 'Renamed', apiKey: null, quotaReader: null }),
+      custom({ id: keyless.id, name: 'Renamed', apiKey: null, quotaReader })
+    ]) {
+      await expect(store.save(body)).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+    }
+    await expect(store.save(custom({ apiKey: null, quotaReader: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+    expect(store.get(keyless.id)).toMatchObject({ name: 'Keyless', revision: 1, hasKey: false })
+    expect(store.get(keyless.id)?.quotaReader).toBeUndefined()
+
+    // The reader-only call sets, authorizes, changes, disables and clears the program without a key
+    // and leaves the address, models, headers, keyRef and revision alone.
+    const configured = await store.saveQuotaReader(keyless.id, quotaReader)
+    expect(configured).toMatchObject({
+      hasKey: false, quotaReader, quotaReaderAuthorized: false, revision: 1,
+      anthropic: keyless.anthropic, models: keyless.models, headers: keyless.headers
+    })
     await store.authorizeQuotaReader(keyless.id, quotaReader.command, quotaReader.args)
-    const changed = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: null, quotaReader: { ...quotaReader, args: ['--profile', 'b'] } }))
-    expect(changed).toMatchObject({ hasKey: false, quotaReader: { ...quotaReader, args: ['--profile', 'b'] }, quotaReaderAuthorized: false })
-    const disabled = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: null, quotaReader: { ...quotaReader, args: ['--profile', 'b'], enabled: false } }))
-    expect(disabled).toMatchObject({ hasKey: false, quotaReaderAuthorized: false })
-    const cleared = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: null, quotaReader: null }))
+    expect(store.get(keyless.id)?.quotaReaderAuthorized).toBe(true)
+    const changedReader = { ...quotaReader, args: ['--profile', 'b'] }
+    const changed = await store.saveQuotaReader(keyless.id, changedReader)
+    expect(changed).toMatchObject({ hasKey: false, quotaReader: changedReader, quotaReaderAuthorized: false, revision: 1 })
+    expect(store.get(keyless.id)).toMatchObject({ anthropic: keyless.anthropic, models: keyless.models, headers: keyless.headers, revision: 1 })
+    await store.authorizeQuotaReader(keyless.id, changedReader.command, changedReader.args)
+    const disabled = await store.saveQuotaReader(keyless.id, { ...changedReader, enabled: false })
+    expect(disabled).toMatchObject({ hasKey: false, quotaReaderAuthorized: false, revision: 1 })
+    await expect(store.authorizeQuotaReader(keyless.id, changedReader.command, changedReader.args))
+      .rejects.toMatchObject({ reason: 'model-provider-quota-reader-disabled' })
+    const cleared = await store.saveQuotaReader(keyless.id, null)
     expect(cleared.hasKey).toBe(false)
     expect(cleared.quotaReader).toBeUndefined()
-    // A save without the reader field on a keyless provider, or a new keyless provider, keeps the
-    // original key validation.
-    await expect(store.save(custom({ id: keyless.id, name: 'Renamed', apiKey: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
-    await expect(store.save(custom({ apiKey: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+    expect(cleared.revision).toBe(1)
+    expect(store.get(keyless.id)).toMatchObject({ anthropic: keyless.anthropic, models: keyless.models, headers: keyless.headers, revision: 1 })
+    // A normal save with a new key still works and only then moves the revision.
+    const keyed = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: 'sk-new-key-654' }))
+    expect(keyed).toMatchObject({ hasKey: true, revision: 2 })
+
+    // The same holds when keyRef still names a credential that has gone missing.
+    const lost = await store.save(custom({ name: 'Lost Key', quotaReader }))
+    const ref = credentials.instances('model-provider').find((entry) => entry.startsWith(`${lost.id}.`))
+    if (!ref) throw new Error('expected a saved model provider credential')
+    await credentials.delete('model-provider', ref)
+    expect(store.get(lost.id)?.hasKey).toBe(false)
+    await expect(store.save(custom({ id: lost.id, name: 'Lost Key', apiKey: null, quotaReader: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+    const replaced = { ...quotaReader, args: ['--profile', 'lost'] }
+    const lostUpdated = await store.saveQuotaReader(lost.id, replaced)
+    expect(lostUpdated).toMatchObject({ hasKey: false, quotaReader: replaced, quotaReaderAuthorized: false, revision: lost.revision })
+    await store.authorizeQuotaReader(lost.id, replaced.command, replaced.args)
+    expect(store.get(lost.id)?.quotaReaderAuthorized).toBe(true)
+    await store.revokeQuotaReader(lost.id)
+    expect(store.get(lost.id)?.quotaReaderAuthorized).toBe(false)
+    await store.authorizeQuotaReader(lost.id, replaced.command, replaced.args)
+    expect((await store.saveQuotaReader(lost.id, { ...replaced, enabled: false })).quotaReaderAuthorized).toBe(false)
+    expect((await store.saveQuotaReader(lost.id, null)).quotaReader).toBeUndefined()
+    expect(store.get(lost.id)).toMatchObject({ hasKey: false, revision: lost.revision })
+  })
+
+  it('drops read authorization and cached plans when a provider endpoint changes', async () => {
+    const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'a b'] }
+    const saved = await store.save(custom({ quotaReader }))
+    await store.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args)
+    const target = store.planUsageTargets().find((entry) => entry.provider.id === saved.id)
+    if (!target) throw new Error('expected a plan target')
+    const reading: ProviderPlanUsage = { status: 'ok', windows: [], plan: 'External', error: null, updatedAt: 1 }
+    store.setPlanUsage(saved.id, target.identity, reading)
+    expect(store.get(saved.id)?.planUsage).toEqual(reading)
+    for (const endpoints of [
+      { anthropic: { baseUrl: 'http://127.0.0.1:4001', auth: 'auth_token' as const, env: {} } },
+      { openai: { chatUrl: 'http://127.0.0.1:4002/v1', responsesUrl: null }, gemini: null },
+      { openai: null, gemini: { baseUrl: 'http://127.0.0.1:4003' } }
+    ]) {
+      await store.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args)
+      expect(store.get(saved.id)?.quotaReaderAuthorized).toBe(true)
+      const moved = await store.save(custom({ id: saved.id, apiKey: 'sk-new-key-654', ...endpoints }))
+      expect(moved.quotaReader).toEqual(quotaReader)
+      expect(moved.quotaReaderAuthorized).toBe(false)
+      expect(moved.planUsage).toBeUndefined()
+      const movedTarget = store.planUsageTargets().find((entry) => entry.provider.id === saved.id)
+      expect(movedTarget?.identity).not.toBe(target.identity)
+      store.setPlanUsage(saved.id, target.identity, reading)
+      expect(store.get(saved.id)?.planUsage).toBeUndefined()
+    }
+  })
+
+  it('keeps loading and saving existing providers when only a stored reader is invalid', async () => {
+    const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'a b'] }
+    const broken = await store.save(custom({ name: 'Broken Reader', quotaReader }))
+    const other = await store.save(custom({ name: 'Healthy Reader', quotaReader }))
+    const raw = JSON.parse(await readFile(file, 'utf8')) as { providers: Array<{ id: string; quotaReader?: unknown }> }
+    const entry = raw.providers.find((provider) => provider.id === broken.id)
+    if (!entry) throw new Error('expected the saved provider')
+    entry.quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: [''] }
+    await writeFile(file, JSON.stringify(raw))
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const reloaded = new ModelProviderStore(file, credentials, () => {}, (kind) => `${kind}-${++seq}`)
+      await reloaded.load()
+      expect(log).not.toHaveBeenCalled()
+      expect(reloaded.get(broken.id)).toMatchObject({ name: 'Broken Reader', hasKey: true })
+      expect(reloaded.get(broken.id)?.quotaReader).toBeUndefined()
+      expect(reloaded.get(other.id)?.quotaReader).toEqual(quotaReader)
+      const replacement = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'fixed'] }
+      expect((await reloaded.saveQuotaReader(broken.id, replacement)).quotaReader).toEqual(replacement)
+      expect((await reloaded.save(custom({ id: broken.id, name: 'Renamed Broken', apiKey: null }))).name).toBe('Renamed Broken')
+    } finally {
+      log.mockRestore()
+    }
   })
 
   it('keeps DeepSeek selectable on phones without sending its balance or refresh errors', async () => {

@@ -139,6 +139,8 @@ describe('external quota reader contract', () => {
       wallet: { balance: '$12.34', hasCredits: true, unlimited: false, toppedUp: '$10.00', granted: '$2.34' }
     })
     expect(ExternalQuotaOutput.parse({ windows: [{ ...session, resetsAt: EXTERNAL_QUOTA_RESETS_AT_MIN }] }).windows[0]?.resetsAt).toBe(EXTERNAL_QUOTA_RESETS_AT_MIN)
+    expect(EXTERNAL_QUOTA_RESETS_AT_MIN).toBe(946_684_800_000)
+    expect(EXTERNAL_QUOTA_RESETS_AT_MAX).toBe(253_402_300_799_999)
     expect(ExternalQuotaOutput.parse({ windows: [{ ...session, resetsAt: EXTERNAL_QUOTA_RESETS_AT_MAX }] }).windows[0]?.resetsAt).toBe(EXTERNAL_QUOTA_RESETS_AT_MAX)
     expect(ExternalQuotaOutput.parse({ windows: [{ kind: 'daily', usedPercent: 100, windowMinutes: 1440 }] }).windows)
       .toEqual([{ kind: 'daily', model: null, usedPercent: 100, windowMinutes: 1440, resetsAt: null }])
@@ -194,6 +196,10 @@ describe('external quota reader contract', () => {
     expect(params).toEqual({ id: 'custom-1', command: '/usr/bin/q', args: ['--a', 'b c'] })
     expect(rpcSchemas['modelProviders.authorizeQuotaReader'].params.safeParse({ id: '../bad', command: 'q' }).success).toBe(false)
     expect(rpcSchemas['modelProviders.revokeQuotaReader'].params.parse({ id: 'custom-1' })).toEqual({ id: 'custom-1' })
+    expect(rpcSchemas['modelProviders.saveQuotaReader'].params.parse({ id: 'custom-1', quotaReader: { enabled: false, command: '/usr/bin/q', args: ['--a'] } }))
+      .toEqual({ id: 'custom-1', quotaReader: { enabled: false, command: '/usr/bin/q', args: ['--a'] } })
+    expect(rpcSchemas['modelProviders.saveQuotaReader'].params.parse({ id: 'custom-1', quotaReader: null })).toEqual({ id: 'custom-1', quotaReader: null })
+    expect(rpcSchemas['modelProviders.saveQuotaReader'].params.safeParse({ id: 'custom-1', quotaReader: { command: 'q', args: [''] } }).success).toBe(false)
     const parsed = rpcSchemas['modelProviders.authorizeQuotaReader'].result.parse(provider({
       quotaReader: { enabled: true, command: '/usr/bin/q', args: ['--a'] }, quotaReaderAuthorized: true
     }))

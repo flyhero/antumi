@@ -54,6 +54,7 @@ import {
   type SkillRepo,
   type McpServer,
   type ModelProvider,
+  type ExternalQuotaReader,
   type Conversation,
   type ConversationConfiguration,
   type ComputerAwakeStatus,
@@ -2297,13 +2298,18 @@ export async function refreshModelProviderQuota(id: string): Promise<void> {
 }
 
 // A local action only: trusts the exact external quota reader saved for a custom provider, or
-// withdraws that trust. Core refuses it from phones; saving or importing never grants it.
+// withdraws that trust. Core refuses it from phones and channel tools; saving or importing never
+// grants it.
 export async function authorizeProviderQuotaReader(id: string, command: string, args: string[]): Promise<ModelProvider | null> {
   return perform((rpc) => rpc.call('modelProviders.authorizeQuotaReader', { id, command, args }))
 }
 
 export async function revokeProviderQuotaReader(id: string): Promise<ModelProvider | null> {
   return perform((rpc) => rpc.call('modelProviders.revokeQuotaReader', { id }))
+}
+
+export async function saveProviderQuotaReader(id: string, quotaReader: ExternalQuotaReader | null): Promise<ModelProvider | null> {
+  return perform((rpc) => rpc.call('modelProviders.saveQuotaReader', { id, quotaReader }))
 }
 
 // Runs an RPC action and turns a rejection into a visible, localized message.

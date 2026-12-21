@@ -4,7 +4,7 @@ import {
   NewApiThreshold, ExternalQuotaReader as ExternalQuotaReaderSchema, type NewApiQuota, AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
   type ExternalQuotaReader, type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ModelProviderModelsQuery, type ModelProviderProbe, type ProviderPlanUsage
 } from '@antumi/protocol'
-import { readJsonIfExists, writePrivateJson, localDesktopLaunch } from '@antumi/protocol/node'
+import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import type { CredentialStore } from './credential-store'
 import { fetchProviderModels } from './model-provider-models'
 import { probeModelProvider } from './model-provider-probe'
@@ -34,9 +34,11 @@ const Saved = z.object({
   // Absent in files written before them: none, and small jobs on the provider.
   headers: ProviderHeaders.optional(),
   smallJobs: ProviderSmallJobs.optional(),
-  quotaReader: ExternalQuotaReaderSchema.optional(),
-  // Fingerprint of the enabled program and its arguments authorized on this computer; never set
-  // by a save.
+  // A reader value this release cannot read is dropped alone; it never makes the whole provider
+  // file unreadable.
+  quotaReader: ExternalQuotaReaderSchema.optional().catch(undefined),
+  // Fingerprint of the enabled program, its arguments and the provider's own address/preset
+  // authorized on this computer; never set by a save.
   quotaReaderApproval: z.string().optional(),
   newApiThreshold: NewApiThreshold.optional(),
   keyRef: z.string().nullable(),
@@ -233,12 +235,8 @@ export class ModelProviderStore {
       const previous = input.id === null ? null : this.require(input.id)
       const endpoints = endpointsOf(input)
       checkEndpoints(endpoints)
-      const keyedPrevious = previous !== null && previous.keyRef !== null
-      // Editing the external quota reader on an existing keyless custom provider needs no model key;
-      // everything else keeps the original key rules.
-      const keylessReaderUpdate = previous !== null && previous.keyRef === null && previous.preset === 'custom' && input.preset === 'custom' && input.quotaReader !== undefined
-      if (input.apiKey === null && previous && !options.allowMissingKey && !keylessReaderUpdate) this.keptKey(previous.id, endpoints)
-      const keyKept = input.apiKey === null && keyedPrevious && addresses(this.shown(previous)) === addresses(endpoints)
+      if (input.apiKey === null && previous && !options.allowMissingKey) this.keptKey(previous.id, endpoints)
+      const keyKept = input.apiKey === null && previous !== null && this.keyOf(previous) !== null && addresses(this.shown(previous)) === addresses(endpoints)
       const ids = input.models.map((model) => model.id)
       if (new Set(ids).size !== ids.length) throw new Rejection('model-provider-model-missing', '模型列表里有重复的名字')
       for (const model of [input.defaultModel, input.smallModel]) {
@@ -248,7 +246,7 @@ export class ModelProviderStore {
       for (const agent of agents) {
         if (!providerWireFor(endpoints, agent)) throw new Rejection('model-provider-agent-unsupported', `${agentDescriptor(agent).label} 用不了这个服务商的接口`)
       }
-      if (input.apiKey === null && !keyKept && !keylessReaderUpdate && !options.allowMissingKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
+      if (input.apiKey === null && !keyKept && !options.allowMissingKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
       const now = Date.now()
       const id = previous?.id ?? (options.id ? ModelProviderId.parse(options.id) : this.newId(input.preset))
       const revision = (previous?.revision ?? 0) + 1
@@ -263,19 +261,30 @@ export class ModelProviderStore {
         ? normalizeQuotaReader(input.quotaReader === undefined ? previous?.quotaReader : input.quotaReader)
         : null
       const readerKey = quotaReaderKey(quotaReader)
-      const previousKey = previous ? quotaReaderKey(normalizeQuotaReader(previous.quotaReader)) : null
-      // Trust survives an edit that leaves the enabled program and its arguments alone. An import
-      // that carries a reader never keeps or gains trust; one that leaves the field out keeps the
-      // local reader (and an existing trust for that same program) as this computer had it.
+      const previousReader = previous ? normalizeQuotaReader(previous.quotaReader) : null
+      const previousKey = quotaReaderKey(previousReader)
+      const savedEndpoints: Pick<Saved, 'preset' | 'anthropic' | 'openai' | 'gemini'> = {
+        preset: input.preset,
+        anthropic: input.preset === 'custom' ? endpoints.anthropic : null,
+        openai: input.preset === 'custom' ? endpoints.openai : null,
+        gemini: input.preset === 'custom' ? endpoints.gemini ?? null : null
+      }
+      // Trust survives an edit that leaves the enabled program, its arguments and the provider's
+      // own preset and addresses alone. An import that carries a reader never keeps or gains
+      // trust; one that leaves the field out keeps the local reader (and an existing trust for
+      // that same program and provider) as this computer had it.
       const readerFromImport = options.fromImport === true && input.quotaReader !== undefined
+      const previousApprovalKey = previous && previousReader ? quotaReaderApprovalKey(previous, previousReader) : null
       const quotaReaderApproval = !readerFromImport && readerKey !== null && previousKey === readerKey
-        ? previous?.quotaReaderApproval
+        && previous !== null && previousApprovalKey !== null && previous.quotaReaderApproval === previousApprovalKey
+        && providerScope(previous) === providerScope(savedEndpoints)
+        ? previous.quotaReaderApproval
         : undefined
       const saved: Saved = {
         id, name: input.name, preset: input.preset,
-        anthropic: input.preset === 'custom' ? endpoints.anthropic : null,
-        openai: input.preset === 'custom' ? endpoints.openai : null,
-        gemini: input.preset === 'custom' ? endpoints.gemini ?? null : null,
+        anthropic: savedEndpoints.anthropic,
+        openai: savedEndpoints.openai,
+        gemini: savedEndpoints.gemini,
         models: follows ? null : input.models,
         defaultModel: follows && input.defaultModel === preset.defaultModel ? null : input.defaultModel,
         smallModel: follows && input.smallModel === preset.smallModel ? null : input.smallModel,
@@ -296,16 +305,35 @@ export class ModelProviderStore {
     })
   }
 
+  // Changes only an existing custom provider's external quota reader. The address, models,
+  // headers, key and revision stay exactly as they were.
+  saveQuotaReader(id: string, reader: ExternalQuotaReader | null): Promise<ModelProvider> {
+    return this.serially(async () => {
+      const saved = this.require(id)
+      if (saved.preset !== 'custom') throw new Rejection('model-provider-quota-reader-unsupported', '只有自定义服务商可以配置外部额度读取程序')
+      const quotaReader = normalizeQuotaReader(reader)
+      const readerKey = quotaReaderKey(quotaReader)
+      const previousKey = quotaReaderKey(normalizeQuotaReader(saved.quotaReader))
+      if (readerKey === previousKey) return this.shown(saved)
+      const next: Saved = { ...saved }
+      if (quotaReader) next.quotaReader = quotaReader
+      else delete next.quotaReader
+      delete next.quotaReaderApproval
+      next.updatedAt = Date.now()
+      await this.write(this.providers.map((each) => (each.id === id ? next : each)))
+      return this.shown(next)
+    })
+  }
+
   // Trusts the exact external quota program saved for a custom provider to run on this computer.
   // Only an explicit local action calls this; saving and importing never do.
   authorizeQuotaReader(id: string, command: string, args: readonly string[]): Promise<ModelProvider> {
     return this.serially(async () => {
-      if (!localDesktopLaunch()) throw new Rejection('model-provider-local-only', '外部额度读取程序只能在这台电脑上授权')
       const saved = this.require(id)
       const reader = saved.preset === 'custom' ? normalizeQuotaReader(saved.quotaReader) : null
       if (!reader) throw new Rejection('model-provider-quota-reader-missing', '这个服务商还没有配置外部额度读取程序')
       if (!reader.enabled) throw new Rejection('model-provider-quota-reader-disabled', '外部额度读取程序未启用')
-      const key = quotaReaderKey(reader)
+      const key = quotaReaderApprovalKey(saved, reader)
       if (key === null || reader.command !== command || !sameArgs(reader.args, args)) {
         throw new Rejection('model-provider-quota-reader-changed', '读取程序已改动，请确认后重新授权')
       }
@@ -318,7 +346,6 @@ export class ModelProviderStore {
 
   revokeQuotaReader(id: string): Promise<ModelProvider> {
     return this.serially(async () => {
-      if (!localDesktopLaunch()) throw new Rejection('model-provider-local-only', '外部额度读取程序只能在这台电脑上授权')
       const saved = this.require(id)
       if (saved.quotaReaderApproval === undefined) return this.shown(saved)
       const next: Saved = { ...saved }
@@ -354,7 +381,7 @@ export class ModelProviderStore {
     const preset = saved.preset === 'custom' ? null : MODEL_PROVIDER_PRESETS[saved.preset]
     const threshold = monitoredThreshold(saved)
     const quotaReader = saved.preset === 'custom' ? normalizeQuotaReader(savedReader) : null
-    const authorized = localDesktopLaunch() && quotaReader !== null && quotaReaderApproval === quotaReaderKey(quotaReader)
+    const authorized = quotaReader !== null && quotaReaderApproval === quotaReaderApprovalKey(saved, quotaReader)
     const models = saved.models ?? (preset ? [...preset.models] : [])
     const ids = models.map((model) => model.id)
     // A model chosen from the preset's list that a release retired gives way to the preset's own.
@@ -435,12 +462,20 @@ function endpointsOf(input: Pick<ModelProviderInput, 'preset' | 'anthropic' | 'o
     : { anthropic: MODEL_PROVIDER_PRESETS[input.preset].anthropic, openai: MODEL_PROVIDER_PRESETS[input.preset].openai, gemini: null }
 }
 
-// What a plan reading depends on: a reading taken under another is dropped. The external quota
-// program, whether it is enabled and whether it is authorized all count.
+// What a plan reading depends on: a reading taken under another is dropped. Every endpoint address
+// (Anthropic, OpenAI chat/responses and Gemini), the external quota program, whether it is enabled
+// and whether it is authorized all count.
 function planIdentity(saved: Saved): string {
   const quotaReader = saved.preset === 'custom' ? normalizeQuotaReader(saved.quotaReader) : null
-  const authorized = localDesktopLaunch() && quotaReader !== null && saved.quotaReaderApproval === quotaReaderKey(quotaReader)
-  return JSON.stringify([saved.preset, saved.keyRef, saved.anthropic?.baseUrl ?? null, saved.headers ?? {}, quotaReader, authorized])
+  const authorized = quotaReader !== null && saved.quotaReaderApproval === quotaReaderApprovalKey(saved, quotaReader)
+  return JSON.stringify([providerScope(saved), saved.keyRef, saved.headers ?? {}, quotaReader, authorized])
+}
+
+type ProviderScopeFields = Pick<Saved, 'preset' | 'anthropic' | 'openai'> & { gemini?: Saved['gemini'] }
+
+// The provider a quota reader belongs to: its preset and every endpoint address.
+function providerScope(provider: ProviderScopeFields): string {
+  return JSON.stringify([provider.preset, provider.anthropic ?? null, provider.openai ?? null, provider.gemini ?? null])
 }
 
 function normalizeQuotaReader(reader: ExternalQuotaReader | null | undefined): ExternalQuotaReader | null {
@@ -452,6 +487,11 @@ function normalizeQuotaReader(reader: ExternalQuotaReader | null | undefined): E
 
 function quotaReaderKey(reader: ExternalQuotaReader | null): string | null {
   return reader ? JSON.stringify([reader.enabled, reader.command, reader.args]) : null
+}
+
+function quotaReaderApprovalKey(provider: ProviderScopeFields, reader: ExternalQuotaReader | null): string | null {
+  const key = quotaReaderKey(reader)
+  return key === null ? null : JSON.stringify([key, providerScope(provider)])
 }
 
 function sameArgs(left: readonly string[], right: readonly string[]): boolean {

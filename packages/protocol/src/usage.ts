@@ -138,7 +138,7 @@ export type ProviderPlanUsage = z.infer<typeof ProviderPlanUsage>
 // A valid Unix-millisecond reset range (2000-01-01 through the end of year 9999). A seconds
 // timestamp such as 1800000000 falls below it instead of being shown as "resetting soon".
 export const EXTERNAL_QUOTA_RESETS_AT_MIN = Date.UTC(2000, 0, 1)
-export const EXTERNAL_QUOTA_RESETS_AT_MAX = 8_640_000_000_000_000
+export const EXTERNAL_QUOTA_RESETS_AT_MAX = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
 
 // What a custom provider's external quota reader prints as JSON on stdout: plan windows and/or a
 // wallet. Times are Unix milliseconds and window lengths minutes, as in UsageWindow.

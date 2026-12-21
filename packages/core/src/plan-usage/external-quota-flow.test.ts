@@ -3,7 +3,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { connectRpc, PROTOCOL_VERSION, rpcSchemas, type ModelProviderInput } from '@antumi/protocol'
-import { LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER } from '@antumi/protocol/node'
 import { AttachmentStore } from '../attachment-store'
 import { ConversationService } from '../conversation-service'
 import { ConversationStore } from '../conversation-store'
@@ -42,7 +41,7 @@ function local(extra: Partial<Connection>): Connection {
 }
 
 describe('external quota over RPC', () => {
-  it('authorizes locally, reads on schedule and manual refresh, keeps stale values and ignores late replies', async () => {
+  it('authorizes explicitly, reads on schedule and manual refresh, keeps stale values and ignores late replies', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-external-flow-'))
     tempDirs.push(dir)
     const statePath = path.join(dir, 'state.json')
@@ -72,7 +71,6 @@ describe('external quota over RPC', () => {
     }
     writeFileSync(statePath, JSON.stringify({ output: reading }))
     vi.stubEnv('ANTUMI_TEST_SECRET', 'must-not-reach-the-reader')
-    vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
 
     const credentials = new CredentialStore(path.join(dir, 'credentials.json'))
     await credentials.load()
@@ -109,14 +107,16 @@ describe('external quota over RPC', () => {
     planUsage.start()
     const client = await connectRpc(`ws://127.0.0.1:${server.port}/?token=quota-flow`)
     try {
+      expect(client.features).toContain('external-quota-reader')
       const quotaReader = { enabled: true, command: process.execPath, args: [readerScript, '--profile', 'a b', statePath, logPath] }
       const saved = await client.call('modelProviders.save', custom({ quotaReader }))
       expect(saved).toMatchObject({ quotaReader, quotaReaderAuthorized: false })
       expect(saved.planUsage).toBeUndefined()
       expect(existsSync(logPath)).toBe(false)
 
-      // Desktop's explicit local authorization is bound to the exact saved program and arguments.
-      const authorized = await client.call('modelProviders.authorizeQuotaReader', { id: saved.id, command: quotaReader.command, args: quotaReader.args })
+      // Authorization is bound to the exact saved program and arguments.
+      const authorizeParams = { id: saved.id, command: quotaReader.command, args: quotaReader.args }
+      const authorized = await client.call('modelProviders.authorizeQuotaReader', authorizeParams)
       expect(authorized.quotaReaderAuthorized).toBe(true)
       await vi.waitFor(() => expect(providers.get(saved.id)?.planUsage).toMatchObject({
         status: 'ok', plan: 'Synthetic Plan', updatedAt: clock.now,
@@ -141,6 +141,7 @@ describe('external quota over RPC', () => {
         wallet: { balance: '7.25 USD' }
       }))
       const lastSuccessAt = clock.now
+      expect(runs()).toHaveLength(2)
 
       // A failed run keeps the last good numbers, marks them stale with their real time, and echoes no stderr.
       writeFileSync(statePath, JSON.stringify({ exit: 1, stderr: 'sk-secret-stderr-never-echoed' }))
@@ -170,79 +171,78 @@ describe('external quota over RPC', () => {
       expect(runs()).toHaveLength(runsAfterRevoke)
       expect(providers.get(saved.id)?.planUsage).toBeUndefined()
 
-      // A provider without a model key is read too once its reader is authorized locally.
-      const keyless = await providers.save(custom({
-        name: 'Keyless Relay', apiKey: null,
-        quotaReader: { enabled: true, command: process.execPath, args: [readerScript, '--profile', 'keyless', statePath, logPath] }
-      }), { allowMissingKey: true })
-      expect(keyless.hasKey).toBe(false)
-      await client.call('modelProviders.authorizeQuotaReader', { id: keyless.id, command: process.execPath, args: keyless.quotaReader?.args ?? [] })
-      await vi.waitFor(() => expect(providers.get(keyless.id)?.planUsage).toMatchObject({ status: 'ok', plan: 'Synthetic Plan' }))
-
-      // Changing the program while a read is in flight drops trust and ignores the late result.
+      // Changing the program while a read is in flight drops trust and the late result without
+      // touching the provider's other fields or revision.
       writeFileSync(statePath, JSON.stringify({ delayMs: 300, output: reading }))
+      const before = providers.get(saved.id)
       const delayedArgs = [readerScript, '--profile', 'delayed', statePath, logPath]
-      await client.call('modelProviders.save', custom({ id: saved.id, apiKey: null, quotaReader: { enabled: true, command: process.execPath, args: delayedArgs } }))
+      const savedDelayed = await client.call('modelProviders.saveQuotaReader', { id: saved.id, quotaReader: { enabled: true, command: process.execPath, args: delayedArgs } })
+      expect(savedDelayed).toMatchObject({ revision: before?.revision, models: before?.models, anthropic: before?.anthropic, headers: before?.headers })
       await client.call('modelProviders.authorizeQuotaReader', { id: saved.id, command: process.execPath, args: delayedArgs })
-      await vi.waitFor(() => expect(runs()).toHaveLength(runsAfterRevoke + 2))
+      await vi.waitFor(() => expect(runs()).toHaveLength(runsAfterRevoke + 1))
       const changedArgs = [readerScript, '--profile', 'changed', statePath, logPath]
-      const changed = await client.call('modelProviders.save', custom({ id: saved.id, apiKey: null, quotaReader: { enabled: true, command: process.execPath, args: changedArgs } }))
+      const changed = await client.call('modelProviders.saveQuotaReader', { id: saved.id, quotaReader: { enabled: true, command: process.execPath, args: changedArgs } })
       expect(changed.quotaReaderAuthorized).toBe(false)
+      expect(changed.revision).toBe(before?.revision)
       expect(providers.get(saved.id)?.planUsage).toBeUndefined()
       await new Promise((resolve) => setTimeout(resolve, 500))
       expect(providers.get(saved.id)?.planUsage).toBeUndefined()
 
-      // An existing keyless provider is readable and can be configured, changed, disabled, cleared,
-      // authorized and revoked from normal save/authorize RPCs without filling in a model key.
-      const keylessRpc = await providers.save(custom({ name: 'Imported Keyless', apiKey: null }), { allowMissingKey: true })
-      const keylessReader = { enabled: true, command: process.execPath, args: [readerScript, '--profile', 'rpc-keyless', statePath, logPath] }
-      const keylessSaved = await client.call('modelProviders.save', custom({ id: keylessRpc.id, name: 'Imported Keyless', apiKey: null, quotaReader: keylessReader }))
+      // A keyless provider (keyRef null) manages its reader without a model key, while its regular
+      // saves, including one attaching quotaReader: null, keep the old key validation.
+      const keyless = await providers.save(custom({ name: 'Keyless Relay', apiKey: null }), { allowMissingKey: true })
+      expect(keyless.hasKey).toBe(false)
+      const keylessReader = { enabled: true, command: process.execPath, args: [readerScript, '--profile', 'keyless', statePath, logPath] }
+      writeFileSync(statePath, JSON.stringify({ output: reading }))
+      const keylessSaved = await client.call('modelProviders.saveQuotaReader', { id: keyless.id, quotaReader: keylessReader })
       expect(keylessSaved).toMatchObject({ hasKey: false, quotaReader: keylessReader, quotaReaderAuthorized: false })
-      await client.call('modelProviders.authorizeQuotaReader', { id: keylessRpc.id, command: keylessReader.command, args: keylessReader.args })
-      expect(providers.get(keylessRpc.id)?.quotaReaderAuthorized).toBe(true)
-      expect((await client.call('modelProviders.revokeQuotaReader', { id: keylessRpc.id })).quotaReaderAuthorized).toBe(false)
-      await client.call('modelProviders.authorizeQuotaReader', { id: keylessRpc.id, command: keylessReader.command, args: keylessReader.args })
-      const keylessChanged = { ...keylessReader, args: [readerScript, '--profile', 'rpc-keyless-2', statePath, logPath] }
-      expect((await client.call('modelProviders.save', custom({ id: keylessRpc.id, name: 'Imported Keyless', apiKey: null, quotaReader: keylessChanged }))).quotaReaderAuthorized).toBe(false)
-      const keylessDisabled = await client.call('modelProviders.save', custom({ id: keylessRpc.id, name: 'Imported Keyless', apiKey: null, quotaReader: { ...keylessChanged, enabled: false } }))
+      await client.call('modelProviders.authorizeQuotaReader', { id: keyless.id, command: keylessReader.command, args: keylessReader.args })
+      await vi.waitFor(() => expect(providers.get(keyless.id)?.planUsage).toMatchObject({ status: 'ok', plan: 'Synthetic Plan' }))
+      expect((await client.call('modelProviders.revokeQuotaReader', { id: keyless.id })).quotaReaderAuthorized).toBe(false)
+      await client.call('modelProviders.authorizeQuotaReader', { id: keyless.id, command: keylessReader.command, args: keylessReader.args })
+      const keylessChanged = { ...keylessReader, args: [readerScript, '--profile', 'keyless-2', statePath, logPath] }
+      expect((await client.call('modelProviders.saveQuotaReader', { id: keyless.id, quotaReader: keylessChanged })).quotaReaderAuthorized).toBe(false)
+      const keylessDisabled = await client.call('modelProviders.saveQuotaReader', { id: keyless.id, quotaReader: { ...keylessChanged, enabled: false } })
       expect(keylessDisabled).toMatchObject({ hasKey: false, quotaReaderAuthorized: false })
-      const keylessCleared = await client.call('modelProviders.save', custom({ id: keylessRpc.id, name: 'Imported Keyless', apiKey: null, quotaReader: null }))
+      const keylessCleared = await client.call('modelProviders.saveQuotaReader', { id: keyless.id, quotaReader: null })
       expect(keylessCleared.hasKey).toBe(false)
       expect(keylessCleared.quotaReader).toBeUndefined()
-      await expect(client.call('modelProviders.save', custom({ name: 'New Keyless', apiKey: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+      for (const input of [
+        custom({ id: keyless.id, name: 'Renamed', apiKey: null }),
+        custom({ id: keyless.id, name: 'Renamed', apiKey: null, quotaReader: null }),
+        custom({ id: keyless.id, name: 'Renamed', apiKey: null, quotaReader: keylessReader })
+      ]) {
+        await expect(client.call('modelProviders.save', input)).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+      }
+      await expect(client.call('modelProviders.save', custom({ apiKey: null, quotaReader: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
 
-      // Phones and channel tools cannot grant or revoke local trust even if they reach the handler.
-      const params = { id: saved.id, command: quotaReader.command, args: quotaReader.args }
-      for (const connection of [
+      // The second keyless shape: keyRef remains but its credential is gone.
+      const lost = await providers.save(custom({ name: 'Lost Key' }))
+      const ref = credentials.instances('model-provider').find((entry) => entry.startsWith(`${lost.id}.`))
+      if (!ref) throw new Error('expected a model provider credential')
+      await credentials.delete('model-provider', ref)
+      expect(providers.get(lost.id)?.hasKey).toBe(false)
+      const lostReader = { enabled: true, command: process.execPath, args: [readerScript, '--profile', 'lost', statePath, logPath] }
+      expect((await client.call('modelProviders.saveQuotaReader', { id: lost.id, quotaReader: lostReader })).quotaReader).toEqual(lostReader)
+      await client.call('modelProviders.authorizeQuotaReader', { id: lost.id, command: lostReader.command, args: lostReader.args })
+      await vi.waitFor(() => expect(providers.get(lost.id)?.planUsage).toMatchObject({ status: 'ok' }))
+      expect((await client.call('modelProviders.revokeQuotaReader', { id: lost.id })).quotaReaderAuthorized).toBe(false)
+      await client.call('modelProviders.authorizeQuotaReader', { id: lost.id, command: lostReader.command, args: lostReader.args })
+      expect((await client.call('modelProviders.saveQuotaReader', { id: lost.id, quotaReader: { ...lostReader, enabled: false } })).quotaReaderAuthorized).toBe(false)
+      expect((await client.call('modelProviders.saveQuotaReader', { id: lost.id, quotaReader: null })).quotaReader).toBeUndefined()
+      await expect(client.call('modelProviders.save', custom({ id: lost.id, name: 'Lost Key', apiKey: null, quotaReader: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+
+      // Phones and channel tools cannot grant, revoke or change local trust even if they reach the handler.
+      const phoneAndChannel = [
         local({ mobile: { deviceId: 'phone-1', access: 'operate' } }),
         local({ channelTools: { conversationId: 'conversation-1' } })
-      ]) {
-        expect(() => handlers['modelProviders.authorizeQuotaReader'](params, connection)).toThrow(expect.objectContaining({ reason: 'model-provider-local-only' }))
+      ]
+      for (const connection of phoneAndChannel) {
+        expect(() => handlers['modelProviders.authorizeQuotaReader'](authorizeParams, connection)).toThrow(expect.objectContaining({ reason: 'model-provider-local-only' }))
         expect(() => handlers['modelProviders.revokeQuotaReader']({ id: saved.id }, connection)).toThrow(expect.objectContaining({ reason: 'model-provider-local-only' }))
+        expect(() => handlers['modelProviders.saveQuotaReader']({ id: saved.id, quotaReader }, connection)).toThrow(expect.objectContaining({ reason: 'model-provider-local-only' }))
       }
-
-      // Restarting the same authorized configuration on a backend without the local launch marker
-      // neither advertises the feature nor authorizes or runs the reader.
-      await client.call('modelProviders.authorizeQuotaReader', { id: saved.id, command: process.execPath, args: changedArgs })
-      await vi.waitFor(() => expect(runs().some((run) => run.args.includes('changed'))).toBe(true))
-      await new Promise((resolve) => setTimeout(resolve, 350))
-      const runsBeforeRemote = runs().length
-      vi.stubEnv(LOCAL_DESKTOP_ENV, '')
-      const hello = await handlers['system.hello'](rpcSchemas['system.hello'].params.parse({ protocolVersion: PROTOCOL_VERSION }), local({}))
-      expect(hello.features).not.toContain('external-quota-reader')
-      expect(() => handlers['modelProviders.authorizeQuotaReader'](params, local({}))).toThrow(expect.objectContaining({ reason: 'model-provider-local-only' }))
-      const remoteProviders = new ModelProviderStore(path.join(dir, 'model-providers.json'), credentials)
-      await remoteProviders.load()
-      expect(remoteProviders.get(saved.id)?.quotaReaderAuthorized).toBe(false)
-      const remotePlan = new PlanUsageService(PLAN_USAGE_READERS, () => remoteProviders.planUsageTargets(), (id, identity, value) => remoteProviders.setPlanUsage(id, identity, value), () => clock.now, externalPlanUsageReader)
-      remotePlan.start()
-      await new Promise((resolve) => setTimeout(resolve, 150))
-      expect(runs()).toHaveLength(runsBeforeRemote)
-      expect(remotePlan.get(saved.id)).toBeUndefined()
-      await remotePlan.stop()
-      vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
-      const localHello = await handlers['system.hello'](rpcSchemas['system.hello'].params.parse({ protocolVersion: PROTOCOL_VERSION }), local({}))
-      expect(localHello.features).toContain('external-quota-reader')
+      expect((await handlers['system.hello'](rpcSchemas['system.hello'].params.parse({ protocolVersion: PROTOCOL_VERSION }), local({}))).features).toContain('external-quota-reader')
     } finally {
       client.close()
       await client.closed
@@ -251,5 +251,5 @@ describe('external quota over RPC', () => {
       tasks.close()
       conversationsStore.close()
     }
-  }, 20_000)
+  }, 30_000)
 })

@@ -6592,7 +6592,7 @@
     "intro": "默认沿用 Agent 的本机配置（含 CC Switch 已配置的 Claude Code / Codex），无需重复填写 Key。选择这里添加的服务商后，该会话优先使用所选服务商，不修改 Agent 的原有配置。",
     "add": "添加服务商",
     "quotaReader": "外部额度读取",
-    "quotaReaderHint": "一个只在本机桌面端运行的程序，按统一 JSON 输出套餐窗口、重置时间或余额。程序按参数列表直接启动，不经过 shell，最多运行 10 秒、读取 256 KB 输出；不会传入服务商的 API Key 和带凭据的代理设置。需要在本机明确授权后才会运行；WSL、SSH 等非本机后端不会读取或执行。",
+    "quotaReaderHint": "一个在本机运行的程序，按统一 JSON 输出套餐窗口、重置时间或余额。程序按参数列表直接启动，不经过 shell，最多运行 10 秒、读取 256 KB 输出；不会传入服务商的 API Key 和带凭据的代理设置。需要在本机明确授权后才会运行。",
     "quotaReaderEnable": "读取外部额度",
     "quotaReaderCommand": "程序路径或名称",
     "quotaReaderArgs": "参数",
@@ -6604,10 +6604,14 @@
     "quotaReaderAuthorized": "已在本机授权，会定时读取；可在底栏或「用量额度」手动刷新。",
     "quotaReaderRevoke": "撤销授权",
     "quotaReaderReauthorizeAfterSave": "程序或参数已改动，保存后需要在本机重新授权才会运行。",
-    "quotaReaderDisabledHint": "已停用，不会运行读取程序；保存后会移除之前读到的额度，重新启用时需重新授权。",
+    "quotaReaderDisabledHint": "已停用，不会运行读取程序；保存读取器后会移除之前读到的额度，重新启用时需重新授权。",
     "quotaReaderSummaryAuthorized": "外部额度读取程序：{value1}（已授权）",
     "quotaReaderSummaryUnauthorized": "外部额度读取程序：{value1}（未授权，不会运行）",
-    "quotaReaderSummaryDisabled": "外部额度读取程序已停用。"
+    "quotaReaderSummaryDisabled": "外部额度读取程序已停用。",
+    "quotaReaderSave": "保存读取器",
+    "quotaReaderSaveFirstHint": "读取程序有未保存的修改，请先点击「保存读取器」；保存读取器后才能保存整份表单。",
+    "quotaReaderSaved": "外部额度读取程序已保存。",
+    "quotaReaderSavedOnlyReader": "外部额度读取程序已保存；其他修改尚未保存，整份表单仍需另行保存。"
   },
   "CcSwitchImport": {
     "notFound": "未找到 CC Switch 数据。请填写包含 cc-switch.db 或旧版 config.json 的数据目录。",

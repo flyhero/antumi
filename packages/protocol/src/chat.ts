@@ -138,6 +138,8 @@ export const ChatSettings = z.object({
   // Whether core asks limitreset.net, hourly, about the resets agents' services announce for
   // everyone (AgentUsage.globalResets). Older cores omit it.
   resetAnnouncements: z.boolean().optional(),
+  // Claim the desktop login reward once per service day, only by request.
+  raccoonLoginPoints: z.boolean().optional(),
   // The agents the user turned off on the desktop, mirrored so that core delegates to none of them.
   // Older cores omit it.
   disabledAgents: z.array(AgentKind).optional(),

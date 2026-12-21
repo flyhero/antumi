@@ -127,6 +127,7 @@ import { ModelProviderStore, modelProvidersFor } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
+import { RaccoonLoginPoints } from './agents/raccoon/raccoon-points'
 import { startSignInCheckins } from './account-checkins'
 import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
@@ -346,6 +347,12 @@ const conversations = new ConversationService(
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
+      // A turn the service refused the account's sign-in on: renewed, or the account says it is signed out, rather than only the error.
+      for (const item of event.items) {
+        if (item.kind !== 'turn' || item.state !== 'failed' || !item.error) continue
+        const stage = conversationsStore.stage(item.stageId)
+        if (stage?.account && adapterOf(stage.agent).accounts?.loginRefused?.(item.error)) void accounts.chatRefused(stage.agent, stage.account).catch((error: unknown) => console.error('[antumi-core] renewing a refused sign-in failed', error))
+      }
       pluginSystem?.chatItems(event.conversationId, event.items)
       if (ended) { profiles.tick(); squadCalls?.tick(); taskCalls?.tick() }
       // A calling conversation switched to another mode takes its team along.
@@ -691,6 +698,13 @@ for (const kind of AGENT_KINDS) {
 const workbuddy = workbuddyServices({ pluginStore: paths.workbuddyPlugins, accounts: () => accounts, balanceChanged: (id) => void usage.readAccount(workbuddy.agent, id) })
 usageSources[workbuddy.agent] = workbuddy.usage
 
+// Not for an agent the user turned off.
+const raccoonLoginPointsOn = (settings: ChatSettings) => settings.raccoonLoginPoints === true && !settings.disabledAgents?.includes('raccoon')
+const loginPoints = new RaccoonLoginPoints(
+  (agent) => environment.current()?.checks.find((entry) => entry.tool === agent)?.version ?? null,
+  (agent, id) => void usage.readAccount(agent, id)
+)
+
 const quotaAlerts = new QuotaAlerts((alert) => {
   server?.connections.forEach((connection) => {
     if (alert.target.kind === 'provider' || connection.usageKinds.has(alert.window)) connection.notify('quota.alert', alert)
@@ -702,6 +716,7 @@ const usage = new UsageService(usageSources, (entry) => {
   server?.connections.forEach((connection) => {
     if (usageReadable(connection.usageKinds, entry)) connection.notify('usage.changed', { usage: entry })
   })
+  loginPoints.observed(entry)
   quotaAlerts.agent(entry, Date.now())
   accounts.notePlan(entry.agent, usageAccount(entry), entry.plan)
   accounts.observeUsage(usage.list(), Date.now())
@@ -1025,6 +1040,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   void autoArchive.sweep()
   void worktreeAutoClean.sweep()
   announcements.settingsChanged()
+  loginPoints.setEnabled(raccoonLoginPointsOn(settings))
   server?.broadcast('system.chatSettingsChanged', { settings })
   const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
   const nextProjectColors = settings.projectColors ?? {}
@@ -1648,6 +1664,7 @@ pullRequests.current?.start()
 analytics.start()
 automation.start()
 announcements.start()
+loginPoints.setEnabled(raccoonLoginPointsOn(chatSettings.current()), 30_000)
 routines.start()
 schedules.start()
 autoArchive.start()
@@ -1687,6 +1704,7 @@ async function shutdown(): Promise<void> {
   }
   shuttingDown = true
   announcements.stop()
+  loginPoints.setEnabled(false)
   automation.stop()
   await schedules.stop()
   await automation.close()

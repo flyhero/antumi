@@ -2180,6 +2180,8 @@
     "quotaKeyRejected": "Key 无效或已过期，请在服务商里更新；已有读数可能已过时。",
     "quotaDisplay": "显示方式",
     "quotaAgents": "Agent 额度与状态栏显示",
+    "raccoonLoginPoints": "自动领取小浣熊每日登录积分",
+    "raccoonLoginPointsHint": "使用小浣熊桌面版的登录，每天按北京时间领取一次。需要验证码的「今日积分」仍需手动领取。",
     "quotaAgentsHint": "查看当前额度，选择哪些 Agent 和服务商显示在状态栏。",
     "quotaBarHidden": "状态栏额度已隐藏，以下选择会保留。",
     "quotaEmptyHint": "登录支持额度查询的外部智能体后，这里会显示实际用量。",

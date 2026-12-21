@@ -75,6 +75,14 @@ describe('status bar usage visibility', () => {
     expect(render()).toBe('')
   })
 
+  it('shows a zero balance for Raccoon without a subscription or quota windows', () => {
+    useCore.setState({ usage: { raccoon: { ...reading('raccoon'), windows: [], wallet: { balance: '0', hasCredits: false, unlimited: false } } } })
+    const html = render()
+    expect(html).toContain('小浣熊')
+    expect(html).toContain('>0<')
+    expect(html).not.toContain('usage-meter')
+  })
+
   it('keeps a failed read with nothing read yet, so its warning still shows', () => {
     useCore.setState({ usage: { claude: { ...reading('claude', 'error'), error: 'auth-expired' } } })
     expect(render()).toContain('usage-stale')

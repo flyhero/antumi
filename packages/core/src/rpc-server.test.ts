@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import { PROTOCOL_VERSION, connectRpc, coreUrl, isRpcMethod, rpcSchemas } from '@antumi/protocol'
+import { z } from 'zod'
+import { PROTOCOL_VERSION, RPC_ERROR, connectRpc, coreUrl, isRpcMethod, rpcSchemas } from '@antumi/protocol'
 import { until } from './fake-connection'
 import { Rejection } from './rejection'
 import { startRpcServer, type Connection, type RpcHandlers, type RpcServer } from './rpc-server'
@@ -160,6 +161,31 @@ describe('startRpcServer refusals', () => {
     } finally {
       client.close()
       await server.close()
+    }
+  })
+})
+
+describe('startRpcServer schema errors', () => {
+  it('reports bad params as such, and a handler\'s own schema error as internal', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const server = await startRpcServer({
+      port: 0,
+      token: 'test-token',
+      handlers: stubHandlers({
+        'system.hello': () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: [] }),
+        'plugins.update': () => { z.object({ agent: z.enum(['claude']) }).parse({}); throw new Error('unreachable') }
+      })
+    })
+    const client = await connectRpc(coreUrl({ port: server.port, token: 'test-token' }))
+    try {
+      await expect(client.call('plugins.update', { id: 'Not An Id' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams, reason: 'invalid-params' })
+      // Data core holds that no longer reads (#634) is not the client's mistake: no schema dump goes back.
+      await expect(client.call('plugins.update', { id: 'demo.source' })).rejects.toMatchObject({ code: RPC_ERROR.internal, message: 'internal error' })
+      expect(logged).toHaveBeenCalledWith('[antumi-core] plugins.update failed', expect.anything())
+    } finally {
+      client.close()
+      await server.close()
+      logged.mockRestore()
     }
   })
 })

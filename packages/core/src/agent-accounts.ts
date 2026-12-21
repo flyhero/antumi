@@ -684,6 +684,14 @@ export class AgentAccountStore {
     return this.renewCredits(agent, id, now, token)
   }
 
+  // A chat of the account was refused: its sign-in is renewed, or the account is signed out if the service refuses the renewal too.
+  // The token asked about is the one now held, which may be newer than the refused process's: renewal happens at most once per
+  // sign-in either way.
+  async chatRefused(agent: AgentKind, id: string): Promise<void> {
+    const token = this.creditsAuth(agent, id)?.token
+    if (token) await this.accessRefused(agent, id, token)
+  }
+
   private sessionStillGood(session: Session, now: number): boolean {
     return session.expires > 0 && now < session.expires
   }

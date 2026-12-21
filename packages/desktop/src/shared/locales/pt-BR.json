@@ -2180,6 +2180,8 @@
     "quotaKeyRejected": "A chave é inválida ou expirou. Atualize-o em Provedores de modelo; as leituras existentes podem estar desatualizadas.",
     "quotaDisplay": "Mostrar",
     "quotaAgents": "Agent visibilidade de cota e barra de status",
+    "raccoonLoginPoints": "Resgatar automaticamente os pontos diários de login do SenseTime Raccoon",
+    "raccoonLoginPointsHint": "Usa seu login no aplicativo Raccoon para computador uma vez por dia, no horário de Pequim. Os pontos diários que exigem CAPTCHA precisam ser resgatados manualmente.",
     "quotaAgentsHint": "Visualize as leituras atuais e escolha quais agentes e provedores aparecem na barra de status.",
     "quotaBarHidden": "A cota está oculta na barra de status. Suas seleções são preservadas.",
     "quotaEmptyHint": "Faça login em um agente externo que ofereça suporte a leituras de cota para ver seu uso aqui.",

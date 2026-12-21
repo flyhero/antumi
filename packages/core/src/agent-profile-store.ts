@@ -5,17 +5,31 @@ import { Rejection } from './rejection'
 
 export class AgentProfileStore {
   private readonly db: DatabaseSync
+  private readonly unreadable = new Set<string>()
   constructor(file: string, private readonly now: () => number = Date.now) {
     this.db = new DatabaseSync(file)
     this.db.exec('PRAGMA journal_mode = WAL')
   }
   close(): void { this.db.close() }
   list(): AgentProfile[] {
-    return this.db.prepare('SELECT data FROM agent_profiles ORDER BY rowid DESC').all().map((row) => AgentProfile.parse(JSON.parse(String(row.data))))
+    return this.db.prepare('SELECT id, data FROM agent_profiles ORDER BY rowid DESC').all().flatMap((row) => this.read(row) ?? [])
   }
   find(id: string): AgentProfile | null {
-    const row = this.db.prepare('SELECT data FROM agent_profiles WHERE id = ?').get(id)
-    return row ? AgentProfile.parse(JSON.parse(String(row.data))) : null
+    const row = this.db.prepare('SELECT id, data FROM agent_profiles WHERE id = ?').get(id)
+    return row ? this.read(row) : null
+  }
+  // A row core did not write (#634: one written straight into the database) is passed over, so it
+  // cannot take every conversation's start down with it. Logged once per row.
+  private read(row: Record<string, unknown>): AgentProfile | null {
+    let parsed: ReturnType<typeof AgentProfile.safeParse> | null = null
+    try { parsed = AgentProfile.safeParse(JSON.parse(String(row.data))) } catch { parsed = null }
+    if (parsed?.success) return parsed.data
+    const id = String(row.id)
+    if (!this.unreadable.has(id)) {
+      this.unreadable.add(id)
+      console.warn(`[antumi-core] agent profile ${id} is unreadable and was skipped`)
+    }
+    return null
   }
   get(id: string): AgentProfile {
     const profile = this.find(id)

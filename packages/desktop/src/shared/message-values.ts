@@ -2063,6 +2063,8 @@ export interface MessageValues {
   "SettingsPage.quotaKeyRejected": NoValues
   "SettingsPage.quotaDisplay": NoValues
   "SettingsPage.quotaAgents": NoValues
+  "SettingsPage.raccoonLoginPoints": NoValues
+  "SettingsPage.raccoonLoginPointsHint": NoValues
   "SettingsPage.quotaAgentsHint": NoValues
   "SettingsPage.quotaBarHidden": NoValues
   "SettingsPage.quotaEmptyHint": NoValues

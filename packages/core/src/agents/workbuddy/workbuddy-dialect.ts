@@ -36,9 +36,16 @@ export function workbuddyUsageLimit(message: string): Omit<UsageLimitHit, 'messa
   return OUT_OF_CREDITS.test(message) ? { resetsAt: null } : null
 }
 
+// The turn's error for a sign-in the service refused. The CLI's own words ("Authentication required: 401 … Please use /login …") send
+// the user to a command that is not theirs, and name the token variable Antumi sets; Antumi says where to sign in instead.
+const LOGIN_REFUSED = 'WorkBuddy 的账号登录被服务拒绝（401）：请在设置 → 账号里重新登录这个账号；用 API Key 的账号请检查 Key。'
+// Only a 401 that says authentication is required: a 403, a proxy's error or a provider's own words are not a sign-in ended.
+export const workbuddyLoginRefused = (message: string): boolean => message === LOGIN_REFUSED || (/\b401\b/.test(message) && /authentication required/i.test(message))
+
 // A failed prompt's words, with the service's code for the error where its data names one (the CLI's business codes are 1000 and up).
 export function workbuddyPromptError(detail: string | null, error: { message: string; data?: unknown }): string {
   const said = detail && detail !== error.message ? `${error.message}：${detail}` : error.message
+  if (workbuddyLoginRefused(said)) return LOGIN_REFUSED
   const code = Number(PromptErrorData.safeParse(error.data).data?.code)
   return Number.isSafeInteger(code) && code >= 1000 && !said.includes(`错误码 ${code}`) ? `${said}（错误码 ${code}）` : said
 }

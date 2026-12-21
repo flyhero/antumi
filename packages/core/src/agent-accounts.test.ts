@@ -357,6 +357,18 @@ describe('AgentAccountStore', () => {
       expect(renew).toHaveBeenCalledTimes(1)
     })
 
+    it('ends a sign-in when a chat of it is refused and the renewal is refused too', async () => {
+      const gone = Object.assign(new Error('WorkBuddy：refresh token revoked（401）'), { refused: true })
+      const renew = vi.fn(async (_edition: string, _session: Session, _now: number): Promise<Session> => { throw gone })
+      const { accounts } = await make({ renew })
+      const id = (await accounts.add('workbuddy', null, undefined, undefined, 'china')).account.id
+      await accounts.beginBrowserSignIn('workbuddy', id)
+      await done(accounts, id)
+      await accounts.chatRefused('workbuddy', id)
+      expect(renew).toHaveBeenCalledTimes(1)
+      expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: false, loginNote: 'ended' })
+    })
+
     it('renews a sign-in whose access token the service refuses, and keeps it signed in on the new one', async () => {
       const { accounts, browserSignIn, cn } = await make()
       await accounts.beginBrowserSignIn('workbuddy', cn)

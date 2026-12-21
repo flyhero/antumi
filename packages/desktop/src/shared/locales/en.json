@@ -2180,6 +2180,8 @@
     "quotaKeyRejected": "The key is invalid or expired. Update it under Model providers; existing readings may be outdated.",
     "quotaDisplay": "Display",
     "quotaAgents": "Agent quota and status bar visibility",
+    "raccoonLoginPoints": "Automatically claim daily login points for SenseTime Raccoon",
+    "raccoonLoginPointsHint": "Uses your Raccoon desktop sign-in once a day, Beijing time. Claim rewards that require a CAPTCHA manually in Raccoon.",
     "quotaAgentsHint": "View current readings and choose which agents and providers appear in the status bar.",
     "quotaBarHidden": "Quota is hidden from the status bar. Your selections are preserved.",
     "quotaEmptyHint": "Sign in to an external agent that supports quota readings to see its usage here.",

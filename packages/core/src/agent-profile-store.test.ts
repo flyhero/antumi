@@ -1,0 +1,42 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentProfileStore } from './agent-profile-store'
+import { TaskStore } from './task-store'
+
+describe('AgentProfileStore unreadable rows', () => {
+  let root: string
+  let db: string
+  let tasks: TaskStore
+  let store: AgentProfileStore
+  beforeEach(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'antumi-profile-store-'))
+    db = path.join(root, 'antumi.db')
+    tasks = new TaskStore(db)
+    store = new AgentProfileStore(db)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    store.close(); tasks.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  // #634: a row written straight into the database, with only what an agent thought a profile was.
+  it('passes over a row that does not read as a profile, and logs it once', () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const saved = store.save({ name: 'Reviewer', agent: 'codex' })
+    const bad = '2eef2d95-484d-46d4-8d49-6b01871da0b0'
+    const raw = new DatabaseSync(db)
+    raw.prepare('INSERT INTO agent_profiles(id, data) VALUES (?, ?)').run(bad, JSON.stringify({ name: 'Helper', description: '', instructions: 'help' }))
+    raw.prepare('INSERT INTO agent_profiles(id, data) VALUES (?, ?)').run('not-json', '{')
+    raw.close()
+
+    expect(store.list().map((profile) => profile.id)).toEqual([saved.id])
+    expect(store.find(bad)).toBeNull()
+    expect(store.find(saved.id)?.name).toBe('Reviewer')
+    expect(() => store.get(bad)).toThrow('智能体不存在')
+    expect(warned).toHaveBeenCalledTimes(2)
+  })
+})

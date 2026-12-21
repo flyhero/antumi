@@ -39,10 +39,11 @@ export async function requireCodebuddy(): Promise<string> {
   return command
 }
 
+// Asked as the account the agent runs as (its login or key, its site, its folder): the CLI lists no models for one it is not signed in as.
 export async function codebuddyCatalog(cwd: string, account?: { id: string; env?: Record<string, string> }, isolatedHistory = false): Promise<ChatCatalog | null> {
   const env = isolatedHistory
     ? { ...account?.env, ...await prepareCodebuddyHistory(cwd, 'codebuddy', account?.env?.CODEBUDDY_CONFIG_DIR ?? codebuddyHome(), account?.id ?? 'default') }
-    : undefined
+    : account?.env
   return probeChatCatalog(new AcpDriver(codebuddyDialect, 'catalog', { cwd, extraDirs: [], resume: null }), { command: await requireCodebuddy(), args: ['--acp'], ...(env ? { env } : {}) }, cwd, undefined, 'codebuddy')
 }
 

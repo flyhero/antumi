@@ -54,6 +54,7 @@ import { AttachmentStore } from './attachment-store'
 import { AttachmentUploads } from './attachment-uploads'
 import { watchBrowserHostFile } from './browser-host-file'
 import { BrowserService, WATCH_ALL } from './browser-service'
+import { WebhookNotices } from './webhook-notices'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
 import { startPlugins, type PluginSystem } from './plugin-system'
@@ -118,13 +119,15 @@ import { WorktreeAutoClean } from './worktree-auto-clean'
 import { ConversationAutoArchive } from './conversation-auto-archive'
 import { ResetAnnouncements } from './reset-announcements'
 import { SkillsLibrary } from './skills-library'
+import { productHelpSkill } from './product-help-skill'
 import { PluginPets } from './plugin-pets'
 import { PluginSkills } from './plugin-skills'
 import { McpServerStore } from './mcp-servers'
-import { ModelProviderStore } from './model-providers'
+import { ModelProviderStore, modelProvidersFor } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
+import { RaccoonLoginPoints } from './agents/raccoon/raccoon-points'
 import { startSignInCheckins } from './account-checkins'
 import { knowledgeBaseSkills } from './skills-recommended'
 import { WireLog } from './wire-log'
@@ -283,6 +286,7 @@ const conversations = new ConversationService(
         if (readsAgent(connection, conversation.agent)) connection.notify('conversations.changed', { conversation, ...(ordinaryTask === undefined ? {} : { ordinaryTask }) })
       }
       mobile.conversationChanged(conversation, () => Boolean(task?.squadId))
+      webhooks.conversationChanged(conversation, () => Boolean(task?.squadId))
       // A task's conversation says whether its agent waits on the user.
       service.chatChanged(event.conversation)
       schedules.conversationChanged(event.conversation)
@@ -298,6 +302,7 @@ const conversations = new ConversationService(
       sourceInvestigations?.deleted(event.id)
       server?.broadcast('conversations.deleted', { id: event.id })
       mobile.conversationDeleted(event.id)
+      webhooks.conversationDeleted(event.id)
       smallModels.interruptConversation(event.id)
       pluginOrigins.forgetConversation(event.id)
       pluginSystem?.conversationDeleted(event.id)
@@ -342,6 +347,12 @@ const conversations = new ConversationService(
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
+      // A turn the service refused the account's sign-in on: renewed, or the account says it is signed out, rather than only the error.
+      for (const item of event.items) {
+        if (item.kind !== 'turn' || item.state !== 'failed' || !item.error) continue
+        const stage = conversationsStore.stage(item.stageId)
+        if (stage?.account && adapterOf(stage.agent).accounts?.loginRefused?.(item.error)) void accounts.chatRefused(stage.agent, stage.account).catch((error: unknown) => console.error('[antumi-core] renewing a refused sign-in failed', error))
+      }
       pluginSystem?.chatItems(event.conversationId, event.items)
       if (ended) { profiles.tick(); squadCalls?.tick(); taskCalls?.tick() }
       // A calling conversation switched to another mode takes its team along.
@@ -463,6 +474,12 @@ const sourceConfig = new SourceConfigStore(paths.sourcesConfig)
 const credentials = new CredentialStore(paths.credentials)
 await sourceConfig.load()
 await credentials.load()
+const webhooks = new WebhookNotices(path.join(paths.home, 'webhooks.json'), credentials, {
+  changed: (list) => server?.broadcast('webhooks.changed', { webhooks: list }),
+  conversations: () => conversations.list(true, true, true),
+  turnReply: (conversationId, turn) => conversations.turnReply(conversationId, turn)
+})
+await webhooks.load().catch(() => console.warn('[antumi-core] cannot read webhook settings'))
 await migrateLegacyJira(paths.legacyJiraConfig, sourceConfig, credentials).catch((error: unknown) =>
   console.error('[antumi-core] migrating jira.json failed; it stays in place:', error)
 )
@@ -681,6 +698,13 @@ for (const kind of AGENT_KINDS) {
 const workbuddy = workbuddyServices({ pluginStore: paths.workbuddyPlugins, accounts: () => accounts, balanceChanged: (id) => void usage.readAccount(workbuddy.agent, id) })
 usageSources[workbuddy.agent] = workbuddy.usage
 
+// Not for an agent the user turned off.
+const raccoonLoginPointsOn = (settings: ChatSettings) => settings.raccoonLoginPoints === true && !settings.disabledAgents?.includes('raccoon')
+const loginPoints = new RaccoonLoginPoints(
+  (agent) => environment.current()?.checks.find((entry) => entry.tool === agent)?.version ?? null,
+  (agent, id) => void usage.readAccount(agent, id)
+)
+
 const quotaAlerts = new QuotaAlerts((alert) => {
   server?.connections.forEach((connection) => {
     if (alert.target.kind === 'provider' || connection.usageKinds.has(alert.window)) connection.notify('quota.alert', alert)
@@ -692,6 +716,7 @@ const usage = new UsageService(usageSources, (entry) => {
   server?.connections.forEach((connection) => {
     if (usageReadable(connection.usageKinds, entry)) connection.notify('usage.changed', { usage: entry })
   })
+  loginPoints.observed(entry)
   quotaAlerts.agent(entry, Date.now())
   accounts.notePlan(entry.agent, usageAccount(entry), entry.plan)
   accounts.observeUsage(usage.list(), Date.now())
@@ -812,6 +837,7 @@ const discussionPresets = new DiscussionPresetService(
 function notifyWorkFailure(notice: WorkFailureNotice): void {
   server?.broadcast('conversations.workFailed', notice)
   mobile.pushWorkFailure(notice)
+  webhooks.workFailed(notice)
 }
 
 const squads = new SquadService(new SquadStore(paths.database), service, conversations, {
@@ -999,7 +1025,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
     for (const agent of AGENT_KINDS) conversations.invalidateCli(agent)
   }
   chooseBackends(settings)
-  conversations.setPromptSuggestions(settings.promptSuggestions)
+  conversations.setPromptSuggestions(settings.promptSuggestionsByAgent ?? {})
   conversations.setTitleNaming(settings.titleNaming ?? 'off')
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
@@ -1014,6 +1040,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   void autoArchive.sweep()
   void worktreeAutoClean.sweep()
   announcements.settingsChanged()
+  loginPoints.setEnabled(raccoonLoginPointsOn(settings))
   server?.broadcast('system.chatSettingsChanged', { settings })
   const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
   const nextProjectColors = settings.projectColors ?? {}
@@ -1058,6 +1085,7 @@ const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
 service.setWorktreeSetup(worktreeSetup)
 conversations.setWorktreeSetup(worktreeSetup)
+squads.setWorkspaces({ root: worktreeRoots, setup: worktreeSetup })
 profiles.setWorkspaces({ root: worktreeRoots, setup: worktreeSetup })
 squadCalls = new SquadCallService(new SquadCallStore(paths.database), service, squads, conversations, profiles, {
   changed: (call) => { server?.broadcast('squadCalls.changed', { call }); conversations.refreshDelegation(call.parentId); delegationDelivery?.tick() },
@@ -1112,9 +1140,9 @@ conversations.setCodingRules(codingRules)
 // Delegated members' conversations are listed too: their worktrees are theirs while the call is open.
 const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broadcast('worktrees.changed', {}), {
   list: () => conversations.list(false, false, true),
-  callWorktrees: () => profiles.worktreeCalls(),
-  confirmCallClosed: (callId) => profiles.confirmCallClosed(callId),
-  worktreeRemoved: (callId) => profiles.worktreeRemoved(callId),
+  callWorktrees: () => [...profiles.worktreeCalls(), ...squads.worktreeCalls()],
+  confirmCallClosed: async (callId) => { if (!squads.confirmWorktreeClosed(callId)) await profiles.confirmCallClosed(callId) },
+  worktreeRemoved: async (callId) => { if (!squads.worktreeRemoved(callId)) await profiles.worktreeRemoved(callId) },
   all: () => conversations.listAll(),
   // An archived conversation lays its cleaned worktree out again on its branch when taken out.
   archivedWorktrees: (repo, branch) => conversationsStore.archivedCleanedWorktrees().some((entry) =>
@@ -1146,7 +1174,10 @@ const worktreeAutoClean = new WorktreeAutoClean(
   (paths) => worktrees.clean(paths)
 )
 // Before the daemon connects: a chat stage it still runs is taken back with these settings.
-const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), { legacySkills: () => knowledgeBaseSkills(chatSettings.current().knowledgeBase ?? null) })
+const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), {
+  legacySkills: () => knowledgeBaseSkills(chatSettings.current().knowledgeBase ?? null),
+  builtIn: () => productHelpSkill(chatSettings.current().productHelpEnabled)
+})
 await skills.load()
 plugins.addContributor(new PluginSkills(skills))
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
@@ -1156,7 +1187,7 @@ plugins.addContributor(new PluginMcpServers(mcpServers))
 // is read at once.
 const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.planUsageTargets(), (id, identity, reading) => modelProviders.setPlanUsage(id, identity, reading))
 const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => {
-  server?.broadcast('modelProviders.changed', { providers })
+  server?.connections.forEach((connection) => connection.notify('modelProviders.changed', { providers: modelProvidersFor(connection, providers) }))
   planUsage.sync()
 }, undefined, (id) => conversations.providerCredentialsChanged(id))
 await modelProviders.load()
@@ -1172,9 +1203,9 @@ conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(
 conversations.setSkillsProvider(async (agent, selected) => {
   if (!agentDescriptor(agent).capabilities.skills) return null
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
-  return bundle ? { dir: bundle.dir } : null
+  return bundle ? { dir: bundle.dir, skipped: bundle.skipped } : null
 })
-conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
+conversations.setPromptSuggestions(initialChatSettings.promptSuggestionsByAgent)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
@@ -1427,7 +1458,7 @@ async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: Inv
 
 sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   candidates: () => sourceInvestigations?.fixCandidates() ?? [],
-  allowed: (run) => sourceInvestigations?.fixAllowed(run) ?? false,
+  allowed: sourceInvestigations.fixAllowed.bind(sourceInvestigations),
   taskReport: (task) => writeback.view({ kind: 'task', id: task.id }).report,
   task: (id) => { try { return service.get(id) } catch { return null } },
   conversation: (task) => { try { return task.conversationId ? conversations.get(task.conversationId) : null } catch { return null } },
@@ -1606,7 +1637,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc, webhooks)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1614,7 +1645,11 @@ void accounts.startInitialCheck().then(() => {
   accounts.observeUsage(usage.list(), Date.now())
   void automation.tick()
 }).catch((error: unknown) => console.error('[antumi-core] initial account verification failed', error))
-mobile.seed(conversations.list(true, true, true))
+{
+  const initial = conversations.list(true, true, true)
+  mobile.seed(initial)
+  webhooks.seed(initial)
+}
 await mobile.start(coreUrl({ port: server.port, token }))
 channels.start()
 wechat.start()
@@ -1629,6 +1664,7 @@ pullRequests.current?.start()
 analytics.start()
 automation.start()
 announcements.start()
+loginPoints.setEnabled(raccoonLoginPointsOn(chatSettings.current()), 30_000)
 routines.start()
 schedules.start()
 autoArchive.start()
@@ -1668,6 +1704,7 @@ async function shutdown(): Promise<void> {
   }
   shuttingDown = true
   announcements.stop()
+  loginPoints.setEnabled(false)
   automation.stop()
   await schedules.stop()
   await automation.close()
@@ -1700,6 +1737,7 @@ async function shutdown(): Promise<void> {
   sessionStream.clear()
   daemon.stop()
   mobile.stop()
+  await webhooks.stop()
   channels?.stop()
   wechat?.stop()
   await server?.close()

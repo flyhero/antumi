@@ -16,6 +16,9 @@ import { PluginViewShown } from './plugin-views'
 export const ChatTurnActivity = z.enum(['idle', 'running', 'awaiting'])
 export type ChatTurnActivity = z.infer<typeof ChatTurnActivity>
 
+// A reply without a prompt has no turn ref. Its chat item id also keys its search record.
+export const BACKGROUND_ASSISTANT_PREFIX = 'background:assistant:'
+
 // Antumi's names for how freely an agent may act; each agent maps them onto its own settings and
 // offers the ones it has. Cursor maps ask to Agent, plan to Plan and readOnly to native Ask;
 // these names do not imply an OS sandbox. Others: ask: confirm each call · acceptEdits: file edits go through (Codex:
@@ -62,7 +65,8 @@ export const AgentConcurrency = z.record(z.string(), z.unknown())
 // computer with agents added later never makes its chat defaults unreadable.
 export const DisabledAgents = z.array(z.string()).transform((agents) => agents.filter(isAgentKind))
 
-// promptSuggestions: after each turn the agent predicts the user's next message (Claude Code only).
+// promptSuggestionsByAgent: after each turn the agent predicts the user's next message (Claude Code and
+// Codex); promptSuggestions mirrors Claude Code's, for clients released before it was per agent.
 // unattendedMode: see UnattendedMode; always bypass from a core that no longer keeps runs careful,
 // and left out by older cores.
 export const CLAUDE_AUTO_COMPACT_MIN = 100_000
@@ -71,6 +75,8 @@ export const CLAUDE_AUTO_COMPACT_MAX = 10_000_000
 export const ChatSettings = z.object({
   agentProxy: AgentProxySettings.optional(),
   promptSuggestions: z.boolean(),
+  // Whether Antumi's built-in help skill is given to agents from their next start.
+  productHelpEnabled: z.boolean().optional(),
   // Automatic titles after the first successful round, or after each round. Older cores omit it.
   titleNaming: TitleNaming.optional(),
   // Desktop's lightweight model choices, mirrored for background title requests without a window.
@@ -107,6 +113,7 @@ export const ChatSettings = z.object({
   // The original Codex setting, mirrored for clients released before per-agent settings.
   isolatedHistory: z.boolean().optional(),
   isolatedHistoryByAgent: z.record(z.string(), z.boolean()).optional(),
+  promptSuggestionsByAgent: z.record(z.string(), z.boolean()).optional(),
   // Whether agents note down what is left for the user as the conversation's to-dos (TODO_TOOLS),
   // from their next start, and clients show them. Older cores omit it.
   userTodos: z.boolean().optional(),
@@ -131,6 +138,8 @@ export const ChatSettings = z.object({
   // Whether core asks limitreset.net, hourly, about the resets agents' services announce for
   // everyone (AgentUsage.globalResets). Older cores omit it.
   resetAnnouncements: z.boolean().optional(),
+  // Claim the desktop login reward once per service day, only by request.
+  raccoonLoginPoints: z.boolean().optional(),
   // The agents the user turned off on the desktop, mirrored so that core delegates to none of them.
   // Older cores omit it.
   disabledAgents: z.array(AgentKind).optional(),

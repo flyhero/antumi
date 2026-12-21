@@ -1,8 +1,9 @@
 import { AGENT_KINDS, compareConversations, conversationAsking, conversationOrigin, conversationProject, conversationWaiting, nestByOrigin, taskOrigin, type AgentKind, type Conversation, type ConversationSort as SortBy, type Discussion, type ItemOrigin, type LineageNode, type Task } from '@antumi/protocol'
-import { getLocale, t } from './i18n'
+import { getLanguage, getLocale, t } from './i18n'
 import { agentLabel } from './labels'
 import { conversationState, delegationNeedsInput } from './conversation-state'
 import { primaryProjectName, projectName } from './components/ProjectPicker'
+import type { TeamStatus } from './work-activity'
 import type { Preferences } from './preferences'
 
 type GroupBy = Preferences['conversationGroup']
@@ -15,7 +16,7 @@ export type ConversationKinds = Preferences['conversationKinds']
 export type ListItem =
   | { kind: 'conversation'; id: string; conversation: Conversation }
   | { kind: 'discussion'; id: string; discussion: Discussion }
-  | { kind: 'task'; id: string; task: Task; conversation: Conversation }
+  | { kind: 'task'; id: string; task: Task; conversation: Conversation; team?: TeamStatus }
 
 export function conversationItem(conversation: Conversation): ListItem {
   return { kind: 'conversation', id: conversation.id, conversation }
@@ -25,8 +26,8 @@ export function discussionItem(discussion: Discussion): ListItem {
   return { kind: 'discussion', id: discussion.id, discussion }
 }
 
-export function taskItem(task: Task, conversation: Conversation): ListItem {
-  return { kind: 'task', id: task.id, task, conversation }
+export function taskItem(task: Task, conversation: Conversation, team?: TeamStatus): ListItem {
+  return { kind: 'task', id: task.id, task, conversation, team }
 }
 
 // The chat a row's activity, unread mark and search hits come from; a group chat has none of its own.
@@ -70,6 +71,7 @@ export function itemShown(item: ListItem, kinds: ConversationKinds): boolean {
 // Waiting on the user: an approval, a question asked in passing, or a delegated agent's approval.
 export function itemWaiting(item: ListItem): boolean {
   if (item.kind === 'discussion') return item.discussion.members.some((member) => member.status === 'awaiting')
+  if (item.kind === 'task' && item.team) return item.team.glyph === 'awaiting'
   const conversation = item.conversation
   return conversationWaiting(conversation) || conversationAsking(conversation) || delegationNeedsInput(conversation)
 }
@@ -89,7 +91,10 @@ export function groupActivity(items: readonly ListItem[], unseen: Readonly<Recor
     const conversation = item.conversation
     const state = conversationState(conversation)
     if (itemWaiting(item)) counts.awaiting++
-    else if (state.failed) counts.failed++
+    else if (item.kind === 'task' && item.team) {
+      if (item.team.glyph === 'running') counts.running++
+      else if (item.team.glyph === 'failed') counts.failed++
+    } else if (state.failed) counts.failed++
     else if (state.running) counts.running++
     if (unseen[conversation.id]) counts.unseen++
   }
@@ -178,7 +183,7 @@ export function arrangeItems(items: readonly ListItem[], by: GroupBy, sort: Sort
     groups.set(key, group)
   }
   for (const group of groups.values()) group.families = itemFamilies(group.items, { nest: by === 'project' && !flat, sort })
-  return [...top, ...[...groups.values()].sort((a, b) => a.rank - b.rank || (a.label ?? '').localeCompare(b.label ?? '', getLocale()))]
+  return [...top, ...[...groups.values()].sort((a, b) => a.rank - b.rank || (a.label ?? '').localeCompare(b.label ?? '', getLanguage()))]
 }
 
 // A group shows its first few rows, and a few more each time it is asked; the open one stays in

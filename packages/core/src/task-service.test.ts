@@ -10,6 +10,8 @@ import { AgentProfile, heldMode, type AgentPermissions, type Task, type Terminal
 import { UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { AgentRunStore } from './agent-run-store'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
+import { antigravity } from './agents/antigravity/antigravity-adapter'
+import { codex } from './agents/codex/codex-adapter'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -440,6 +442,31 @@ describe('TaskService', () => {
     const task = service.create({ title: 'A' })
     expect(service.get(task.id.slice(0, 8)).id).toBe(task.id)
     expect(() => service.get('ffffffff')).toThrow(/no task/)
+  })
+
+  it('cancels a task whose agent is still signing in, in one go', async () => {
+    const repo = initRepo('cancel-starting')
+    const task = service.update({ id: service.create({ title: 'Signing in' }).id, details: 'x', repos: [repo], agent: 'antigravity' })
+    vi.spyOn(conversations, 'validateStartOptions').mockResolvedValue(undefined)
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const starting = service.start(task.id, false, undefined, { permissionMode: 'ask' }).catch((error: unknown) => error)
+    await vi.waitFor(() => expect(conversationsStore.byTask(task.id)?.sessionId).toBeTruthy())
+    const chat = conversationsStore.byTask(task.id)!.id
+    const sessionId = conversations.get(chat).sessionId!
+    const written = (method: string) => vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    await written('initialize')
+    daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+    await written('authenticate')
+    expect(service.isLaunching(task.id)).toBe(true)
+
+    await expect(service.cancel(task.id, undefined)).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.killed).toEqual([{ sessionId, force: false }])
+    expect(daemon.written(sessionId)).not.toContainEqual(expect.objectContaining({ method: 'session/prompt' }))
+    expect(service.isLaunching(task.id)).toBe(false)
+    expect(service.get(task.id).status).toBe('abandoned')
+    expect(conversations.get(chat)).toMatchObject({ sessionId: null, starting: false })
   })
 
   it('starts a single repo inside its own worktree and waits for review once handed in', async () => {
@@ -1269,6 +1296,31 @@ describe('TaskService', () => {
     const handed = await handing
     expect(conversations.get(handed.conversationId ?? '')).toMatchObject({ agent: 'codex', modelProvider: null, route: null })
     expect(Object.values(daemon.spawns.at(-1)?.env ?? {})).not.toContain('sk-task-key')
+  })
+
+  it('hands a task to another agent at the speed tier and on the account picked', async () => {
+    const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+    codex.catalog = vi.fn().mockResolvedValue({ models: [{ id: 'gpt-6.2-sol', label: 'Sol', description: null, efforts: [], isDefault: true, serviceTiers: tiers }] })
+    const launch = vi.fn(async () => null)
+    conversations.setAccounts({ launch, activeOf: () => 'default', exists: (agent, id) => agent === 'codex' && id === 'work' })
+    try {
+      const running = await service.start(readyTask('Hand on', [initRepo('app')]).id)
+      await settle()
+      await expect(service.handoff(running.id, 'codex', '', undefined, { serviceTier: 'ultra' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.handoff(running.id, 'codex', '', undefined, { account: 'nobody' })).rejects.toMatchObject({ reason: 'account-unknown' })
+      const handing = service.handoff(running.id, 'codex', '', undefined, { serviceTier: 'priority', account: 'work' })
+      const codexSession = `pipe-${daemon.spawns.length + 1}`
+      const asked = (method: string) => daemon.written(codexSession).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
+      while (!asked('initialize')) await settle()
+      daemon.emit(codexSession, { id: 'antumi-init', result: {} })
+      while (!asked('thread/start')) await settle()
+      daemon.emit(codexSession, { id: 'antumi-thread', result: { thread: { id: 'thread-1' }, model: 'gpt-6.2-sol', serviceTier: 'priority' } })
+      daemon.emit(codexSession, { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers: tiers }] } })
+      const handed = await handing
+      expect(daemon.written(codexSession).find((frame) => JSON.stringify(frame).includes('thread/start'))).toMatchObject({ params: { serviceTier: 'priority' } })
+      expect(conversations.get(handed.conversationId ?? '')).toMatchObject({ agent: 'codex', chatOptions: { serviceTier: 'priority', account: 'work' } })
+      expect(launch).toHaveBeenLastCalledWith('codex', 'work')
+    } finally { delete codex.catalog }
   })
 
   describe('a task given to a saved agent', () => {

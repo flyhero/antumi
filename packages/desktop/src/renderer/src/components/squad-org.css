@@ -30,6 +30,10 @@
 .squad-chart { gap: 0; padding: 8px 0 4px; }
 .squad-chart .squad-org-row { grid-auto-columns: minmax(0, 120px); justify-content: center; }
 .squad-chart .squad-org-row > .squad-org-slot { padding-inline: 4px; }
+/* A large team wraps: one bar under the leader, the seats in rows below it with no drop of their own. */
+.squad-chart .squad-org-row[data-wrap] { display: flex; flex-wrap: wrap; justify-content: center; row-gap: 12px; padding-top: 16px; border-top: 1px solid var(--org-line); }
+.squad-chart .squad-org-row[data-wrap] > .squad-org-slot { flex: 0 0 120px; padding-top: 0; }
+.squad-chart .squad-org-row[data-wrap] > *::before, .squad-chart .squad-org-row[data-wrap] > *::after { display: none; }
 .squad-chart-seat, .squad-chart-add { width: 100%; max-width: 112px; padding: 10px 8px 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); font: inherit; transition: border-color 120ms, background-color 120ms; }
 button.squad-chart-seat, .squad-chart-add { cursor: pointer; }
 .squad-chart-seat[data-lead] { max-width: 136px; }

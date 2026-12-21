@@ -19,6 +19,16 @@ rmSync(out, { recursive: true, force: true })
 mkdirSync(out, { recursive: true })
 mkdirSync(path.join(out, 'plugins/dsh'), { recursive: true })
 cpSync(path.join(repo, 'packages/dsh-runtime/dist/runtime.tgz'), path.join(out, 'plugins/dsh/runtime.tgz'))
+const help = path.join(out, 'builtin-skills/antumi-help')
+mkdirSync(path.join(help, 'references'), { recursive: true })
+cpSync(path.join(repo, 'packages/core/src/builtin-skills/antumi-help/SKILL.md'), path.join(help, 'SKILL.md'))
+for (const guide of ['GETTING-STARTED.md', 'GETTING-STARTED.en.md']) {
+  cpSync(path.join(repo, 'docs', guide), path.join(help, 'references', guide))
+}
+
+// Tells core which build it is (build-id.ts): a chat stage's cached items hold only for the build
+// that replayed them.
+const buildId = `${JSON.parse(readFileSync(path.join(repo, 'packages/core/package.json'), 'utf8')).version}+${Date.now()}`
 
 // Some bundled CJS dependencies call require() at runtime; give the ESM output one.
 const banner = `import { createRequire as __antumiRequire } from 'node:module';\nconst require = __antumiRequire(import.meta.url);\n`
@@ -40,6 +50,7 @@ for (const [name, entry] of [...BACKEND_ENTRIES, ...forLinuxBackend]) {
     target: 'node22',
     external: ['node-pty'],
     banner: { js: banner },
+    define: { __ANTUMI_BUILD_ID__: JSON.stringify(buildId) },
     logLevel: 'warning'
   })
 }

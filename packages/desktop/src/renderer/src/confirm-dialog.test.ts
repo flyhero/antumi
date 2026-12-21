@@ -32,6 +32,16 @@ describe('ask confirm', () => {
     expect(useConfirmDialog.getState().asking).toBeNull()
   })
 
+  it('focuses the action by default only for non-destructive questions', async () => {
+    for (const danger of [false, true]) {
+      const result = askConfirm({ message: 'Continue?', confirm: 'OK', danger })
+      const asking = useConfirmDialog.getState().asking
+      expect(asking?.focusConfirm).toBe(!danger)
+      asking?.answer(false)
+      await result
+    }
+  })
+
   it('reads back each option, as the user left it or as it began', async () => {
     const several = askConfirmWithOptions({ message: 'A?', confirm: 'OK', options: [{ label: 'x', checked: true }, { label: 'y', checked: false }] })
     useConfirmDialog.getState().asking?.answer(true, [false])

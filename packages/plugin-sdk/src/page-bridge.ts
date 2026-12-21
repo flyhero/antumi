@@ -1,5 +1,6 @@
 import type { PluginPageFrameMessage, PluginPageHostMessage } from '../../protocol/src/plugin-page.js'
 import type { PluginEventName, PluginEventOf } from '../../protocol/src/plugin-events.js'
+export { pickText } from '../../protocol/src/translation-chain.js'
 
 export type PageTheme = { scheme: 'light' | 'dark'; variables: Record<string, string> }
 // What live events do for this page: idle while it listens to none, pending until the app answers, active with what it will
@@ -13,7 +14,9 @@ const MAX_EVENT_NAMES = 14
 export type PageHost = {
   call<T = unknown>(method: string, params?: unknown): Promise<T>
   readonly theme: PageTheme
-  readonly locale: 'zh-CN' | 'en'
+  // The interface language, a BCP 47 tag (zh-CN, en, pt-BR): choose text for it with pickText. An
+  // Antumi before it sends only zh-CN or en.
+  readonly locale: string
   readonly state: unknown
   setState(value: unknown): void
   onTheme(listener: (theme: PageTheme) => void): () => void
@@ -39,7 +42,7 @@ function theme(value: unknown): value is PageTheme {
 function hostMessage(value: unknown): value is PluginPageHostMessage {
   if (!record(value) || typeof value.antumiPluginPage !== 'string') return false
   switch (value.kind) {
-    case 'init': return theme(value.theme) && (value.locale === 'zh-CN' || value.locale === 'en') && Object.hasOwn(value, 'state')
+    case 'init': return theme(value.theme) && (value.locale === 'zh-CN' || value.locale === 'en') && (value.language === undefined || typeof value.language === 'string' && value.language.length > 0 && value.language.length <= 64) && Object.hasOwn(value, 'state')
     case 'theme': return theme(value.theme)
     case 'visibility': return typeof value.visible === 'boolean'
     case 'subscribed': return names(value.granted) && names(value.refused) && (value.unsupported === undefined || typeof value.unsupported === 'boolean')
@@ -95,7 +98,7 @@ export function connect(): Promise<PageHost> {
   const token = location.hash.slice(1)
   const send = (message: PluginPageFrameMessage) => parent.postMessage(message, '*')
   return new Promise((resolve, reject) => {
-    let current: { theme: PageTheme; locale: 'zh-CN' | 'en'; state: unknown } | undefined
+    let current: { theme: PageTheme; locale: string; state: unknown } | undefined
     const listeners = new Set<(theme: PageTheme) => void>()
     const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>()
     const timer = setTimeout(() => {
@@ -190,7 +193,7 @@ export function connect(): Promise<PageHost> {
       const message = event.data
       if (message.kind === 'init' && !current) {
         applyTheme(message.theme)
-        current = { theme: message.theme, locale: message.locale, state: message.state }
+        current = { theme: message.theme, locale: message.language ?? message.locale, state: message.state }
         clearTimeout(timer)
         window.addEventListener('keydown', keydown, true)
         resolve(host)

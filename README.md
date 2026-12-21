@@ -40,8 +40,9 @@
   <a href="#支持的-agent" title="Qoder CN（国内版）"><img src="docs/assets/agents/qodercn.svg" alt="Qoder CN（国内版）" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#支持的-agent" title="Kiro CLI"><img src="docs/assets/agents/kiro.svg" alt="Kiro CLI" width="32" height="32" /></a>&nbsp;&nbsp;
   <a href="#支持的-agent" title="豆包"><img src="packages/desktop/src/renderer/src/assets/doubao.png" alt="豆包" width="32" height="32" /></a>&nbsp;&nbsp;
-  <a href="#支持的-agent" title="小浣熊"><img src="packages/desktop/src/renderer/src/assets/raccoon.png" alt="小浣熊" width="32" height="32" /></a>
-  <a href="#支持的-agent" title="OpenClaw"><img src="docs/assets/agents/openclaw.svg" alt="OpenClaw" width="32" height="32" /></a>
+  <a href="#支持的-agent" title="小浣熊"><img src="packages/desktop/src/renderer/src/assets/raccoon.png" alt="小浣熊" width="32" height="32" /></a>&nbsp;&nbsp;
+  <a href="#支持的-agent" title="OpenClaw"><img src="docs/assets/agents/openclaw.svg" alt="OpenClaw" width="32" height="32" /></a>&nbsp;&nbsp;
+  <a href="#支持的-agent" title="PenguinHarness"><img src="docs/assets/agents/penguin.svg" alt="PenguinHarness" width="32" height="32" /></a>
 </p>
 
 <img src="docs/assets/showcase.png" alt="Antumi 桌面端，同一个会话在手机上接着做，同事在 Slack、飞书、钉钉群里 @ 智能体" />
@@ -211,7 +212,7 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 
 ## 支持的 Agent
 
-二十三种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊、OpenClaw。装了哪个用哪个，都能当智能体的底座，彼此能相互移交，也都能被 `@` 委派。
+二十四种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊、OpenClaw、PenguinHarness。装了哪个用哪个，都能当智能体的底座，彼此能相互移交，也都能被 `@` 委派。
 
 <details>
 <summary><b>各 Agent 的权限模式和支持的功能</b></summary>
@@ -241,6 +242,7 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 | **豆包** | 始终询问 · 有风险时询问 · 全部放行 | — | — | — | — |
 | **小浣熊** | 默认 · 不限文件 · 完全访问 | — | — | — | — |
 | [**OpenClaw**](docs/OPENCLAW.md) | Gateway 默认 | — | — | — | — |
+| [**PenguinHarness**](docs/PENGUIN.md) | 默认 | — | — | — | — |
 
 - 「只读委派」为 — 的，只能以可改代码的方式被委派。
 - 你自己聊的会话里，「全部放行」不会默认选中。定时和预约这类无人值守运行一律「全部放行」：什么都不问，能一口气做完。

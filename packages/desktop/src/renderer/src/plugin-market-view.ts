@@ -1,5 +1,5 @@
 import { isPinnedPluginEntry, type PluginDisplayIcon, type PluginInfo, type PluginMarketEntry } from '@antumi/protocol'
-import { getLocale, t } from './i18n'
+import { contentText, getLanguage, t } from './i18n'
 
 // Kinds as the index spells them (the manifest's contributes keys). One this version does not know
 // is left out of the list rather than shown as a raw key.
@@ -50,16 +50,15 @@ const entryAuthor = (entry: PluginMarketEntry): string => isPinnedPluginEntry(en
 // Sorted by name and nothing else: the market does not rank. A query matches name, description
 // (in the interface language) and author; installedOnly keeps what is installed.
 export function marketRows(entries: readonly PluginMarketEntry[], installedIds: ReadonlySet<string>, query = '', installedOnly = false): MarketRow[] {
-  const en = getLocale() === 'en'
   const needle = query.trim().toLocaleLowerCase()
   return entries
     .map((entry): MarketRow => ({
-      id: entry.id, name: entry.name, author: entryAuthor(entry), description: en ? entry.descriptionEn : entry.description,
+      id: entry.id, name: entry.name, author: entryAuthor(entry), description: contentText({ zh: entry.description, en: entry.descriptionEn }),
       kinds: isPinnedPluginEntry(entry) ? contributesLabels(entry.contributes) : [], code: isPinnedPluginEntry(entry) ? entry.code : null, status: marketStatus(entry), installed: installedIds.has(entry.id), icon: isPinnedPluginEntry(entry) ? entry.icon ?? null : null, entry
     }))
     .filter((row) => !installedOnly || row.installed)
     .filter((row) => !needle || [row.name, row.description, row.author].some((text) => text.toLocaleLowerCase().includes(needle)))
-    .sort((a, b) => a.name.localeCompare(b.name, getLocale()) || a.id.localeCompare(b.id))
+    .sort((a, b) => a.name.localeCompare(b.name, getLanguage()) || a.id.localeCompare(b.id))
 }
 
 // An installed plugin's mark: scanned when it runs the market's scanned release, else unscanned,
@@ -72,5 +71,5 @@ export function installedStatus(plugin: Pick<PluginInfo, 'scanned' | 'dev'>): Ma
 
 export function flagReason(plugin: Pick<PluginInfo, 'flagged'>): string | null {
   if (!plugin.flagged) return null
-  return getLocale() === 'en' ? plugin.flagged.reasonEn : plugin.flagged.reason
+  return contentText({ zh: plugin.flagged.reason, en: plugin.flagged.reasonEn })
 }

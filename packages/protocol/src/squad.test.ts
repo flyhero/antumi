@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentDescriptor } from './agents'
-import { MAX_SQUAD_MEMBERS, Squad, SquadFields, agentSupportsSquadPlanning, agentSupportsReadOnly, checkSquadStart, squadMemberMode, squadMemberOwnMode, squadModes, squadReadOnlyIssues, squadTeamMode, squadTeamModes } from './squad'
+import { Squad, SquadFields, agentSupportsSquadPlanning, agentSupportsReadOnly, checkSquadStart, squadMemberMode, squadMemberOwnMode, squadModes, squadReadOnlyIssues, squadTeamMode, squadTeamModes } from './squad'
 import type { AgentKind } from './agent'
 import { AgentProfile } from './agent-profile'
 import type { ChatPermissionMode } from './chat'
@@ -25,14 +25,13 @@ describe('squad contracts', () => {
     expect(params.safeParse({ ...pick, effort: undefined }).success).toBe(false)
   })
 
-  it('holds up to eight members, the lead included', () => {
+  it('holds any number of members from two, the lead included', () => {
     const roster = (count: number) => [
       { id: id(1), name: 'Lead', agent: 'claude' as const, capability: 'readOnly' as const },
       ...Array.from({ length: count - 1 }, (_, index) => ({ id: id(index + 2), name: `Dev ${index + 1}`, agent: 'codex' as const, capability: 'develop' as const }))
     ]
-    expect(MAX_SQUAD_MEMBERS).toBe(8)
-    expect(SquadFields.safeParse({ ...fields(), members: roster(8) }).success).toBe(true)
-    expect(SquadFields.safeParse({ ...fields(), members: roster(9) }).success).toBe(false)
+    expect(SquadFields.safeParse({ ...fields(), members: roster(2) }).success).toBe(true)
+    expect(SquadFields.safeParse({ ...fields(), members: roster(30) }).success).toBe(true)
     expect(SquadFields.safeParse({ ...fields(), members: roster(1) }).success).toBe(false)
   })
   it('supports repeated agent kinds with distinct roles and rejects invalid rosters', () => {

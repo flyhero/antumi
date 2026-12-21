@@ -2,13 +2,14 @@ import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
-import { CheckIcon, ChevronDownIcon, PencilIcon, RefreshIcon, TrashIcon } from './icons'
+import { CheckIcon, ChevronDownIcon, PencilIcon, RefreshIcon, SearchIcon, TrashIcon } from './icons'
+import { labelValue } from '../text-punctuation'
 
 // `icon`: a mark before the label, in the menu and on the button, as an agent's. `section`: the
 // heading it is listed under, as an agent's group; options of one section come together. `leading`,
 // `outlined` and the row actions let one row stand apart: a mark of its own, a dashed box, a pencil
 // or a bin beside it.
-export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode; section?: string; leading?: ReactNode; outlined?: boolean; edit?: { label: string; onSelect: () => void }; delete?: { label: string; onSelect: () => void } }
+export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode; section?: string; leading?: ReactNode; outlined?: boolean; level?: string; edit?: { label: string; onSelect: () => void }; delete?: { label: string; onSelect: () => void } }
 export type PickerSize = 'large' | 'field'
 
 type SearchablePickerOption = Pick<PickerOption, 'value' | 'label' | 'description' | 'suffix'>
@@ -82,12 +83,16 @@ export function modelMeta(model: Pick<ChatModel, 'contextWindow' | 'costRate'>):
 // A choice in the composer's toolbar: its value as a small button as wide as its words, and a menu
 // above it. A native select is as wide as its longest option, which left most values far from their
 // arrow.
-export function PickerShell({ id, label, spoken, tone, disabled, title, align, placement = 'above', size, iconOnly = false, lead, menuWidth, value, onClose, children }: {
+export function PickerShell({ id, kind, label, spoken, tone, flash = false, disabled, title, align, placement = 'above', size, iconOnly = false, lead, trail, menuWidth, value, onClose, children }: {
   id?: string
+  // What the picker sets, for a style of its own: 'route' names several things and takes more room.
+  kind?: string
   label: string
   // The button's name for a screen reader, which cannot see the value's colour or suffix.
   spoken: string
   tone?: string
+  // A faster tier is on: switching it on plays the light once, as a fast tone does.
+  flash?: boolean
   disabled: boolean
   title?: string
   align: 'start' | 'end'
@@ -100,6 +105,8 @@ export function PickerShell({ id, label, spoken, tone, disabled, title, align, p
   iconOnly?: boolean
   // A mark for what the picker sets, before its value: a bolt for speed, a brain for the model.
   lead?: ReactNode
+  // A mark after the value, kept out of its ellipsis: the bolt of a faster tier.
+  trail?: ReactNode
   // A field's menu is as wide as the field, or this when it needs more room, as one with columns.
   menuWidth?: number
   value: ReactNode
@@ -110,19 +117,20 @@ export function PickerShell({ id, label, spoken, tone, disabled, title, align, p
   const [at, setAt] = useState<MenuPoint | null>(null)
   // Switching to fast plays the light once; a picker that mounts already fast stays still. Set on
   // the element rather than in state, so it costs no render and no extra hook.
-  const lastTone = useRef(tone)
+  const lit = tone === 'fast' || flash
+  const lastLit = useRef(lit)
   useEffect(() => {
-    const switchedOn = tone === 'fast' && lastTone.current !== 'fast'
-    lastTone.current = tone
+    const switchedOn = lit && !lastLit.current
+    lastLit.current = lit
     const element = button.current
     if (!switchedOn || !element) return
     element.dataset.flash = ''
-    const done = setTimeout(() => { delete element.dataset.flash }, 1200)
+    const done = setTimeout(() => { delete element.dataset.flash }, 1400)
     return () => {
       clearTimeout(done)
       delete element.dataset.flash
     }
-  }, [tone])
+  }, [lit])
   const dismiss = useCallback(() => {
     setAt(null)
     onClose?.()
@@ -143,6 +151,7 @@ export function PickerShell({ id, label, spoken, tone, disabled, title, align, p
         ref={button}
         type="button"
         className={iconOnly ? 'tool-button' : 'chat-picker'}
+        data-kind={kind}
         data-tone={tone}
         data-size={size}
         data-tooltip={iconOnly && !at ? spoken : undefined}
@@ -153,7 +162,7 @@ export function PickerShell({ id, label, spoken, tone, disabled, title, align, p
         disabled={disabled}
         onClick={() => (at ? dismiss() : open())}
       >
-        {iconOnly ? value : <>{lead && <span className="chat-picker-icon chat-picker-lead-icon" aria-hidden="true">{lead}</span>}<span className="chat-picker-value">{value}</span><ChevronDownIcon /></>}
+        {iconOnly ? value : <>{lead && <span className="chat-picker-icon chat-picker-lead-icon" aria-hidden="true">{lead}</span>}<span className="chat-picker-value">{value}</span>{trail && <span className="chat-picker-trail" aria-hidden="true">{trail}</span>}<ChevronDownIcon /></>}
       </button>
       {at && (
         <ContextMenu at={at} align={align} above={placement === 'above'} trigger={button.current} width={size === 'field' ? Math.max(button.current?.getBoundingClientRect().width ?? 0, menuWidth ?? 0) : undefined} label={label} onClose={dismiss}>
@@ -239,7 +248,7 @@ export function ChatPicker({ id, label, value, placeholder, options, onChange, d
   const icon = buttonIcon ?? picked?.icon
   const shown = iconOnly ? picked?.icon : buttonIcon ? <span className="chat-picker-button-icon-value"><span aria-hidden="true">{buttonIcon}</span><span>{current}</span></span> : icon ? <><span className="chat-picker-icon" aria-hidden="true">{icon}</span>{current}</> : current
   return (
-    <PickerShell id={id} label={label} spoken={`${label}：${current}`} tone={tone} disabled={disabled} title={title} align={align} placement={placement} size={size} iconOnly={iconOnly} lead={lead} value={shown}>
+    <PickerShell id={id} label={label} spoken={labelValue(label, current)} tone={tone} disabled={disabled} title={title} align={align} placement={placement} size={size} iconOnly={iconOnly} lead={lead} value={shown}>
       {(close) => (
         <>
           {!search && <div className="chat-picker-heading">{label}</div>}
@@ -270,10 +279,17 @@ function ModelHeading({ onRefresh, refreshing = false, refreshFailed = false }: 
   refreshFailed?: boolean
 }) {
   if (!onRefresh) return <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>
-  const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : refreshFailed ? 'AgentModelPicker.refreshFailed' : 'AgentModelPicker.refreshModels')
   return (
     <div className="chat-picker-heading-row">
       <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>
+      <ModelRefresh onRefresh={onRefresh} refreshing={refreshing} refreshFailed={refreshFailed} />
+    </div>
+  )
+}
+
+function ModelRefresh({ onRefresh, refreshing, refreshFailed }: { onRefresh: () => void; refreshing: boolean; refreshFailed: boolean }) {
+  const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : refreshFailed ? 'AgentModelPicker.refreshFailed' : 'AgentModelPicker.refreshModels')
+  return (
       <button
         type="button"
         className="tool-button chat-picker-refresh"
@@ -286,6 +302,39 @@ function ModelHeading({ onRefresh, refreshing = false, refreshFailed = false }: 
       >
         <RefreshIcon />
       </button>
+  )
+}
+
+// A long model list opens on a search: a glass and a bare field, the list's refresh at its end.
+function ModelSearchHeader({ query, onQuery, onEnter, onRefresh, refreshing, refreshFailed }: {
+  query: string
+  onQuery: (next: string) => void
+  onEnter: () => void
+  onRefresh?: () => void
+  refreshing: boolean
+  refreshFailed: boolean
+}) {
+  const composing = useRef(false)
+  const label = t('ChatPicker.searchModels')
+  return (
+    <div className="chat-picker-header model-search">
+      <SearchIcon />
+      <input
+        className="model-search-input"
+        data-menu-search=""
+        aria-label={label}
+        placeholder={`${label}…`}
+        value={query}
+        onChange={(event) => onQuery(event.target.value)}
+        onCompositionStart={() => { composing.current = true }}
+        onCompositionEnd={() => { composing.current = false }}
+        onKeyDown={(event) => {
+          if (!shouldSubmitPickerSearch({ key: event.key, isComposing: composing.current || event.nativeEvent.isComposing, keyCode: event.nativeEvent.keyCode })) return
+          event.preventDefault()
+          onEnter()
+        }}
+      />
+      {onRefresh && <ModelRefresh onRefresh={onRefresh} refreshing={refreshing} refreshFailed={refreshFailed} />}
     </div>
   )
 }
@@ -390,16 +439,16 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, foote
   return (
     <>
       {searchable && (
-        <PickerSearchHeader
-          heading={t('AgentModelPicker.model')}
-          header={heading}
-          label={t('ChatPicker.searchModels')}
+        <ModelSearchHeader
           query={query}
           onQuery={onQuery}
           onEnter={() => {
             const first = firstMatchingOption(shown, query)
             if (first) onPickModel(first)
           }}
+          onRefresh={onRefresh}
+          refreshing={refreshing}
+          refreshFailed={refreshFailed}
         />
       )}
       <div ref={scrollRef} className="chat-picker-scroll" data-menu-scroll="">

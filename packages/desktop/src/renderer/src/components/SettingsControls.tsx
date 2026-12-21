@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { useId, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { RotateLeftIcon } from './icons'
 
 export function SettingsRow({
@@ -42,15 +42,38 @@ export function Segmented<T extends string>({
   value,
   options,
   onChange,
-  disabled = false
+  disabled = false,
+  slide = false
 }: {
   labelId: string
   value: T
   options: readonly { value: T; label: string }[]
   onChange: (value: T) => void
   disabled?: boolean
+  // The selected mark glides to the new choice instead of jumping.
+  slide?: boolean
 }) {
   const selected = options.findIndex((option) => option.value === value)
+  const group = useRef<HTMLDivElement>(null)
+  const [thumb, setThumb] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  // The first place is taken without gliding there; the choices may wrap, so it is measured, and again on resize.
+  const [placed, setPlaced] = useState(false)
+  useLayoutEffect(() => {
+    const element = group.current
+    if (!slide || !element) return
+    const measure = () => {
+      const button = element.querySelectorAll<HTMLButtonElement>('button[role="radio"]')[selected]
+      setThumb(button ? { left: button.offsetLeft, top: button.offsetTop, width: button.offsetWidth, height: button.offsetHeight } : null)
+    }
+    measure()
+    const frame = requestAnimationFrame(() => setPlaced(true))
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [slide, selected, options.length])
 
   function moveSelection(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (disabled) return
@@ -75,7 +98,8 @@ export function Segmented<T extends string>({
   }
 
   return (
-    <div className="segmented" role="radiogroup" aria-labelledby={labelId} aria-disabled={disabled || undefined}>
+    <div ref={group} className="segmented" data-slide={slide || undefined} data-placed={placed || undefined} role="radiogroup" aria-labelledby={labelId} aria-disabled={disabled || undefined}>
+      {slide && thumb && <span className="segmented-thumb" aria-hidden="true" style={thumb} />}
       {options.map((option, index) => (
         <button
           key={option.value}

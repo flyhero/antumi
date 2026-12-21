@@ -9,7 +9,7 @@ import { ConversationService, type ConversationEvent } from './conversation-serv
 import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
 import { READ_ONLY_PLAN_DENIAL } from './unattended-answer'
-import { AgentCall, providerEndpoint } from '@antumi/protocol'
+import { AgentCall, BACKGROUND_ASSISTANT_PREFIX, providerEndpoint } from '@antumi/protocol'
 import { ChatSettingsStore } from './chat-settings'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
@@ -371,6 +371,15 @@ describe('ConversationService', () => {
     const chat = await codexOpens(service.create('codex', [], undefined, { profile }))
     expect(skills).toHaveBeenCalledWith('codex', [{ repo: 'notes-repo', skill: 'notes' }])
     expect(daemon.written(chat.sessionId!)).toContainEqual({ id: 'antumi-skill-roots', method: 'skills/extraRoots/set', params: { extraRoots: [path.join(bundle, '.agents', 'skills')] } })
+  })
+
+  it('tells the chat which skills were left out of its start, and still gives the rest', async () => {
+    const bundle = path.join(root, 'bundle')
+    service.setSkillsProvider(async () => ({ dir: bundle, skipped: [{ repo: 'r', skill: 'huge', reason: 'skills-too-large' }] }))
+    const chat = await codexOpens(service.create('codex', []))
+    expect(daemon.written(chat.sessionId!)).toContainEqual(expect.objectContaining({ method: 'skills/extraRoots/set' }))
+    const notices = service.chatPage(chat.id).items.flatMap((item) => (item.kind === 'notice' ? [item.text] : []))
+    expect(notices).toContainEqual(expect.stringContaining('技能 huge 超过 32 MiB'))
   })
 
   it('reads an environment’s commands once for a while, and none from an agent that would open a session to list them', async () => {
@@ -1242,6 +1251,30 @@ describe('ConversationService', () => {
       expect(last).toMatchObject({ before: null })
       expect(last.resume).toBeUndefined()
     })
+  })
+
+  it('backfills a stage snapshot on first read and skips replay afterwards', () => {
+    vi.stubGlobal('__ANTUMI_BUILD_ID__', 'build-1')
+    const id = randomUUID()
+    store.create('claude', root, [root], id)
+    const stage = store.startStage(id, 'claude', null, 0)
+    ChatLog.of(path.join(root, 'sessions'), id, stage.id).append([
+      { dir: 'item', at: 1, item: { id: 'a1', stageId: stage.id, revision: 0, at: 1, kind: 'assistant', text: 'first', streaming: false } }
+    ])
+    store.endStage(stage.id, 0)
+
+    const first = service.chatPage(id)
+    expect(first.items.some((item) => item.kind === 'assistant' && item.text === 'first')).toBe(true)
+
+    // A restarted core opens it from the snapshot the first read left.
+    service = serve()
+    const reads = vi.spyOn(ChatLog.prototype, 'read')
+    try {
+      expect(service.chatPage(id).items).toEqual(first.items)
+      expect(reads).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('checks new refs without rebuilding old instructions or replaying evicted stages again', async () => {
@@ -3183,7 +3216,7 @@ describe('ConversationService', () => {
   })
 
   it('shows a Claude chat\'s suggested next message while it is idle, as long as the settings want one', async () => {
-    service.setPromptSuggestions(true)
+    service.setPromptSuggestions({ claude: true, codex: false })
     const echo = daemon.reply
     daemon.reply = (sessionId, text) => {
       echo(sessionId, text)
@@ -3196,7 +3229,11 @@ describe('ConversationService', () => {
     await settle()
     expect(service.get(created.id).chat).toEqual({ turn: 'idle', suggestion: 'run the tests' })
 
-    service.setPromptSuggestions(false)
+    // Another agent's switch is not this one's.
+    service.setPromptSuggestions({ claude: true, codex: true })
+    expect(service.get(created.id).chat).toEqual({ turn: 'idle', suggestion: 'run the tests' })
+
+    service.setPromptSuggestions({ claude: false, codex: true })
     expect(service.get(created.id).chat).toEqual({ turn: 'idle' })
     expect(daemon.writes.map((write) => write.frame)).toContainEqual(expect.objectContaining({ request: { subtype: 'set_prompt_suggestions_paused', paused: true } }))
   })
@@ -4730,6 +4767,73 @@ describe('ConversationService', () => {
     await service.handoff(created.id, 'claude', '', true, undefined, { model: 'haiku' })
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'haiku']))
     expect(service.get(created.id).chatOptions).toMatchObject({ model: 'haiku' })
+  })
+
+  it('hands off at the speed tier and on the account picked, refusing ones the agent lacks before stopping anything', async () => {
+    const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+    codex.catalog = vi.fn().mockResolvedValue({ models: [{ id: 'gpt-6.2-sol', label: 'Sol', description: null, efforts: ['low'], isDefault: true, serviceTiers: tiers }] })
+    const launch = vi.fn(async () => null)
+    service.setAccounts({ launch, activeOf: () => 'default', exists: (agent, id) => agent === 'codex' && id === 'work' })
+    try {
+      const created = await service.create('claude', [])
+      await expect(service.handoff(created.id, 'codex', '', true, undefined, { serviceTier: 'ultra' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.handoff(created.id, 'codex', '', true, undefined, { account: 'nobody' })).rejects.toMatchObject({ reason: 'account-unknown' })
+      expect(service.get(created.id)).toMatchObject({ agent: 'claude', sessionId: created.sessionId })
+      const session = `pipe-${daemon.spawns.length + 1}`
+      // A start at a tier waits for the models, to check the tier is still offered.
+      const opened = service.handoff(created.id, 'codex', '', true, undefined, { serviceTier: 'priority', account: 'work' })
+      const asked = (method: string) => daemon.written(session).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
+      while (!asked('initialize')) await settle()
+      daemon.emit(session, { id: 'antumi-init', result: {} })
+      while (!asked('thread/start')) await settle()
+      daemon.emit(session, { id: 'antumi-thread', result: { thread: { id: 'thread-1' }, model: 'gpt-6.2-sol', serviceTier: 'priority' } })
+      daemon.emit(session, { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers: tiers }] } })
+      await opened
+      expect(daemon.written(session).find((frame) => JSON.stringify(frame).includes('thread/start'))).toMatchObject({ params: { serviceTier: 'priority' } })
+      expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'priority', account: 'work' })
+      expect(launch).toHaveBeenLastCalledWith('codex', 'work')
+      // Back and over again with null: its default speed and its active account.
+      await service.handoff(created.id, 'claude', '', true)
+      await codexOpens(service.handoff(created.id, 'codex', '', true, undefined, { serviceTier: null, account: null }), 'thread-2')
+      expect(service.get(created.id).chatOptions).not.toHaveProperty('serviceTier')
+      expect(service.get(created.id).chatOptions?.account ?? null).toBeNull()
+      expect(launch).toHaveBeenLastCalledWith('codex', undefined)
+    } finally { delete codex.catalog }
+  })
+
+  it('reports the account and speed tier kept for the other agents, and a handoff leaving them out keeps them', async () => {
+    const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+    codex.catalog = vi.fn().mockResolvedValue({ models: [{ id: 'gpt-6.2-sol', label: 'Sol', description: null, efforts: ['low'], isDefault: true, serviceTiers: tiers }] })
+    const launch = vi.fn(async () => null)
+    const held = new Set(['work'])
+    service.setAccounts({ launch, activeOf: () => 'default', exists: (agent, id) => agent === 'codex' && held.has(id) })
+    const opens = async <T>(starting: Promise<T>): Promise<T> => {
+      const session = `pipe-${daemon.spawns.length + 1}`
+      const asked = (method: string) => daemon.written(session).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
+      while (!asked('initialize')) await settle()
+      daemon.emit(session, { id: 'antumi-init', result: {} })
+      while (!asked('thread/start') && !asked('thread/resume')) await settle()
+      daemon.emit(session, { id: 'antumi-thread', result: { thread: { id: 'thread-1' }, model: 'gpt-6.2-sol', serviceTier: 'priority' } })
+      daemon.emit(session, { id: 'antumi-models', result: { data: [{ id: 'gpt-6.2-sol', serviceTiers: tiers }] } })
+      return starting
+    }
+    try {
+      const created = await service.create('claude', [])
+      expect(service.get(created.id).agentChoices).toEqual({})
+      await opens(service.handoff(created.id, 'codex', '', true, undefined, { serviceTier: 'priority', account: 'work' }))
+      // Its own agent's are in chatOptions, not here.
+      expect(service.get(created.id).agentChoices).toEqual({})
+      await service.handoff(created.id, 'claude', '', true)
+      expect(service.get(created.id).agentChoices).toEqual({ codex: { account: 'work', serviceTier: 'priority' } })
+      await opens(service.handoff(created.id, 'codex', '', true))
+      expect(service.get(created.id).chatOptions).toMatchObject({ serviceTier: 'priority', account: 'work' })
+      expect(launch).toHaveBeenLastCalledWith('codex', 'work')
+      expect(daemon.written(`pipe-${daemon.spawns.length}`).find((frame) => JSON.stringify(frame).match(/thread\/(start|resume)/))).toMatchObject({ params: { serviceTier: 'priority' } })
+      await service.handoff(created.id, 'claude', '', true)
+      // An account the agent no longer has is not reported, as it would not be used.
+      held.delete('work')
+      expect(service.get(created.id).agentChoices).toEqual({ codex: { serviceTier: 'priority' } })
+    } finally { delete codex.catalog }
   })
 
   it('hands off in the permission mode picked, refusing one the agent lacks before stopping anything', async () => {
@@ -6368,6 +6472,147 @@ describe('ConversationService', () => {
         expect(store.pendingLaunch(chat.id)).toBeNull()
         expect(cleanup).toHaveBeenCalledWith(expect.objectContaining({ conversationId: chat.id, stageId: stage.id }), 'credentials')
       })
+    })
+  })
+
+  describe('OpenCode background replies', () => {
+    beforeEach(() => {
+      vi.spyOn(opencode.launch!, 'prepare').mockResolvedValue({})
+      vi.spyOn(opencode.launch!, 'ready').mockResolvedValue()
+      const request = daemon.request
+      const configOptions = [{ id: 'mode', name: 'Mode', category: 'mode', currentValue: 'build', options: [{ value: 'build', name: 'Build' }] }]
+      vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+        const result = await request(method, params)
+        const write = method === 'write' ? daemon.writes.at(-1) : undefined
+        if (!write?.frame || typeof write.frame !== 'object' || !('id' in write.frame)) return result
+        const id = write.frame.id
+        if (id === 'opencode-init') daemon.emit(write.sessionId, { id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } })
+        if (id === 'opencode-session') daemon.emit(write.sessionId, { id, result: { sessionId: 'ses', configOptions } })
+        return result
+      })
+    })
+    const chunk = (sessionId: string, messageId: string, text: string, sessionUpdate = 'agent_message_chunk') => daemon.emit(sessionId, {
+      method: 'session/update', params: { sessionId: 'ses', update: { sessionUpdate, messageId, content: { type: 'text', text } } }
+    })
+
+    it('updates a long reply across flushes and a restart without moving it or completing pending users', async () => {
+      const events: ConversationEvent[] = []
+      service = serve(event => events.push(event))
+      const chat = await service.create('opencode', [])
+      const session = chat.sessionId!
+      await service.send(chat.id, 'research')
+      daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      events.length = 0
+      const part = '研究报告'.repeat(350)
+      chunk(session, 'msg_1', part)
+      const first = store.messages(chat.id)[1]!
+      expect(first).toMatchObject({ text: part, role: 'assistant', complete: false })
+      expect(first.eventKey.startsWith(BACKGROUND_ASSISTANT_PREFIX)).toBe(true)
+      chunk(session, 'msg_1', part)
+      chunk(session, 'msg_1', part)
+      expect(events.filter(event => event.type === 'changed')).toHaveLength(1)
+      expect(events.filter(event => event.type === 'chatDelta')).toHaveLength(2)
+      service = serve(event => events.push(event))
+      await service.reconcile((await daemon.request('list', {})).sessions)
+      chunk(session, 'msg_1', part + '末尾关键词')
+      const text = part.repeat(4) + '末尾关键词'
+      expect(store.messages(chat.id)).toMatchObject([{ role: 'user', complete: false }, { ...first, text }])
+      expect(service.chatPage(chat.id).items.find(item => item.id === first.eventKey)).toMatchObject({ text, streaming: false })
+      expect(service.search('末尾关键词')[0]?.message).toEqual({ stageId: first.stageId, ref: first.eventKey, role: 'assistant' })
+      chunk(session, 'msg_2', 'second')
+      expect(store.messages(chat.id)).toMatchObject([{ complete: false }, { ...first, text, complete: true }, { text: 'second', complete: false }])
+      daemon.exit(session, 0)
+      expect(store.messages(chat.id).map(m => m.complete)).toEqual([false, true, true])
+    })
+
+    it('leaves a message queued before the fork point off the fork', async () => {
+      service = serve()
+      const chat = await service.create('opencode', [])
+      const session = chat.sessionId!
+      await service.send(chat.id, 'first')
+      await service.send(chat.id, 'second', [], true)
+      chunk(session, 'msg_1', 'one')
+      daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      await settle()
+      chunk(session, 'msg_2', 'two')
+      daemon.emit(session, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
+      await settle()
+      const second = service.chatPage(chat.id).items.find(item => item.kind === 'user' && item.text === 'second')!
+      const fork = await service.fork(chat.id, second.stageId, second.id)
+      const queued = (items: ChatItem[]) => items.flatMap(item => item.kind === 'state' ? item.queue.map(entry => entry.text) : [])
+      expect(queued(service.chatPage(fork.id).items)).toEqual([])
+      expect(queued(serve().chatPage(fork.id).items)).toEqual([])
+      const copied = service.stages(fork.id)[0]!.id
+      expect(service.chatPage(fork.id).items.flatMap(item => item.kind === 'user' && item.stageId === copied ? [item.text] : [])).toEqual(['first'])
+    })
+
+    it('keeps a queued message that was edited off the queue of its old stage', async () => {
+      service = serve()
+      const chat = await service.create('opencode', [])
+      const session = chat.sessionId!
+      await service.send(chat.id, 'first')
+      await service.send(chat.id, 'second', [], true)
+      chunk(session, 'msg_1', 'one')
+      daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      await settle()
+      chunk(session, 'msg_2', 'two')
+      daemon.emit(session, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
+      await settle()
+      const second = service.chatPage(chat.id).items.find(item => item.kind === 'user' && item.text === 'second')!
+      const outside = opencode.session.rewind!.outside!
+      vi.spyOn(outside, 'find').mockResolvedValue('msg_2')
+      vi.spyOn(outside, 'rewind').mockResolvedValue({ canRewind: true, files: [], insertions: 0, deletions: 0, error: null })
+      await service.rewind(chat.id, second.stageId, second.id, 'edited')
+      const queued = (items: ChatItem[]) => items.flatMap(item => item.kind === 'state' && item.stageId === second.stageId ? item.queue.map(entry => entry.text) : [])
+      expect(queued(service.chatPage(chat.id).items)).toEqual([])
+      expect(queued(serve().chatPage(chat.id).items)).toEqual([])
+    })
+
+    it('keeps only the background text at the cut in the chat and search after a fork and rewind', async () => {
+      const events: ConversationEvent[] = []
+      service = serve(event => events.push(event))
+      const chat = await service.create('opencode', [])
+      const session = chat.sessionId!
+      await service.send(chat.id, 'first')
+      daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      chunk(session, 'm:reasoning:0', 'thinking', 'agent_thought_chunk')
+      chunk(session, 'empty', ' ')
+      chunk(session, 'msg_1', 'kept result')
+      const kept = store.messages(chat.id)[1]!
+      await settle()
+      await service.send(chat.id, 'second')
+      await settle()
+      chunk(session, 'msg_1', ' late suffix')
+      chunk(session, 'empty', 'late only')
+      chunk(session, 'm', 'first body')
+      chunk(session, 'm', ' after send')
+      expect(store.messages(chat.id).at(-1)).toMatchObject({ text: 'first body after send', complete: true })
+      daemon.emit(session, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
+      chunk(session, 'msg_3', 'discarded result')
+      const second = service.chatPage(chat.id).items.find(item => item.kind === 'user' && item.text === 'second')!
+      const fork = await service.fork(chat.id, second.stageId, second.id)
+      const replies = (items: ChatItem[]) => items.filter(item => item.kind === 'assistant').map(item => item.text)
+      expect(store.messages(fork.id).filter(m => m.role === 'assistant').map(m => m.text)).toEqual(['kept result'])
+      expect(replies(service.chatPage(fork.id).items)).toEqual(['kept result'])
+      expect(service.search('late suffix').map(hit => hit.conversationId)).toEqual([chat.id])
+      expect(service.search('late only').map(hit => hit.conversationId)).toEqual([chat.id])
+      expect(service.search('discarded result').map(hit => hit.conversationId)).toEqual([chat.id])
+      const outside = opencode.session.rewind!.outside!
+      const find = vi.spyOn(outside, 'find').mockResolvedValue('msg_2')
+      vi.spyOn(outside, 'rewind').mockResolvedValue({ canRewind: true, files: [], insertions: 0, deletions: 0, error: null })
+      await service.rewind(chat.id, second.stageId, second.id, 'edited')
+      expect(find).toHaveBeenCalledWith(expect.anything(), { text: 'second', after: 'msg_1', reply: 'msg_3' })
+      expect(store.messages(chat.id).map(m => m.text)).toEqual(['first', 'kept result', 'edited'])
+      expect(store.messages(chat.id)[1]).toEqual({ ...kept, complete: true })
+      const replaced = events.find(event => event.type === 'importedItems' && event.replaceStage === second.stageId)
+      expect(replaced?.type === 'importedItems' && replies(replaced.items)).toEqual(['kept result'])
+      expect(replies(service.chatPage(chat.id).items)).toEqual(['kept result'])
+      expect(replies(serve().chatPage(chat.id).items)).toEqual(['kept result'])
+      expect(service.search('late suffix')).toEqual([])
+      expect(service.search('late only')).toEqual([])
+      expect(service.search('first body')).toEqual([])
+      expect(service.search('discarded result')).toEqual([])
+      expect(service.search('kept result').map(hit => hit.conversationId).sort()).toEqual([chat.id, fork.id].sort())
     })
   })
 

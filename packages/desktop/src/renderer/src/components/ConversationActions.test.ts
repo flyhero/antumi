@@ -8,6 +8,7 @@ import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-draft
 import { useInitialMessages } from '../initial-messages'
 import { resetDismissedPetFailures, useDismissedPetFailures } from '../pet-dismissed-failures'
 import { useConfirmDialog } from '../confirm-dialog'
+import { t } from '../i18n'
 import { archiveConversation, continueConversation, ConversationContextMenu, deleteConversation, copyConversationId, newConversationFrom, sendToNewConversation } from './ConversationActions'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationView } from './ConversationView'
@@ -46,6 +47,11 @@ function localProfile(change: 'missing' | 'archived' | 'channels' | 'agent-chang
   } }
 }
 
+// What the composer's agent button names: the agent, then its account or provider.
+function route(html: string): string {
+  return new RegExp(`aria-label="${t('ModelRoutePicker.agentLabel')}：([^"]*)"`).exec(html)?.[1] ?? ''
+}
+
 function connect(features = ['conversation-configuration', 'chat-options']) {
   const sent: Array<{ id: number; method: string; params: unknown }> = []
   const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
@@ -78,7 +84,7 @@ describe('new conversation from current settings', () => {
     expect(html).toContain('代码审查</h2>')
     expect(html).toContain('class="agent-avatar"')
     expect(html).not.toContain('role="radiogroup"')
-    expect(html).toContain('aria-label="账号：work"')
+    expect(route(html)).toMatch(/^Codex · work\b/)
     const permission = html.match(/<button[^>]*aria-label="权限模式：[^"]*"[^>]*>/)?.[0]
     expect(permission).toBeDefined()
     if (capability === 'readOnly') {
@@ -97,10 +103,9 @@ describe('new conversation from current settings', () => {
     } }))
     await opening
     const html = renderToStaticMarkup(createElement(ConversationDraft))
-    expect(html).not.toContain('aria-label="账号：work"')
-    if (change === 'removed-account') expect(html).toContain('aria-label="账号：当前账号"')
-    else expect(html).not.toContain('aria-label="账号：')
-    if (change === 'profile-provider') expect(html).toMatch(/<button[^>]*aria-label="服务商：[^"]*"[^>]*disabled=""/)
+    expect(route(html)).toMatch(/^Codex\b/)
+    expect(route(html)).not.toContain('work')
+    if (change === 'profile-provider') expect(route(html)).toContain(t('ProviderPicker.unavailable'))
   })
 
   it.each(['missing', 'archived', 'channels', 'agent-changed'] as const)('opens an ordinary draft when its local profile is %s', async (change) => {
@@ -112,9 +117,8 @@ describe('new conversation from current settings', () => {
     await opening
     expect(useCore.getState()).toMatchObject({ draftProfileId: null, conversationDraftFrom: { configuration: reused }, conversationDraftProjects: { paths: configuration.projectPaths } })
     const html = renderToStaticMarkup(createElement(ConversationDraft))
-    expect(html).toContain('role="radiogroup"')
+    expect(route(html)).toMatch(/^Codex · work\b/)
     expect(html).toContain('aria-label="权限模式：规划"')
-    expect(html).toContain('aria-label="账号：work"')
   })
 
   it('uses distinct component and composer keys for reused configurations sharing a profile', async () => {
@@ -140,7 +144,7 @@ describe('new conversation from current settings', () => {
     expect(composerDraft(previous.key)).toEqual(EMPTY_DRAFT)
     expect(composerDraft(current.key)).toEqual(EMPTY_DRAFT)
     const html = renderToStaticMarkup(createElement(ConversationDraft))
-    expect(html).toContain('aria-label="账号：personal"')
+    expect(route(html)).toMatch(/^Codex · personal\b/)
     expect(html).toContain('aria-label="权限模式：自动"')
     expect(html).not.toContain('old composer')
   })
@@ -163,7 +167,8 @@ describe('new conversation from current settings', () => {
     const html = renderToStaticMarkup(createElement(ConversationDraft))
     expect(html).toContain('aria-label="权限模式：规划"')
     expect(html).toContain('Original')
-    expect(html).toContain('开始新的会话')
+    // The greeting changes with the time of day.
+    expect(html).toMatch(/class="chat-draft-title">[^<]*想做点什么/)
     expect(html).not.toContain('ordinary draft')
     expect(html).not.toContain('source input')
   })
@@ -468,6 +473,7 @@ describe('delete a conversation', () => {
     await vi.waitFor(() => expect(sent[1]).toMatchObject({ method: 'worktrees.list', params: { conversationIds: [source.id, 'm1', 'm2'] } }))
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: [] }))
     await vi.waitFor(() => expect(useConfirmDialog.getState().asking).not.toBeNull())
+    expect(useConfirmDialog.getState().asking).toMatchObject({ danger: true, focusConfirm: true })
     expect(useConfirmDialog.getState().asking?.message).toBe('删除这条会话及其聊天记录？项目目录或 Antumi 托管目录都会保留，不会改动其中的文件。\n\n'
       + '它委派出去的 2 个会话也会一起删除。\n其中 1 个还在运行，会被停止。\n还在运行的 1 个后台终端会被停止。\n派出的 2 个任务或团队工作会留在看板上继续运行。')
     useConfirmDialog.getState().asking?.answer(false)

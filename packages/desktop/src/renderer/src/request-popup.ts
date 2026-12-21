@@ -1,7 +1,7 @@
 import { t } from './i18n'
 import { isHelper } from '@antumi/protocol'
 import { PLAN_TOOLS, type Conversation, type ConversationRequest } from '@antumi/protocol'
-import { actionableItems, named, squadMemberName, waiting, working, type ActionableTarget, type Snapshot } from './attention'
+import { actionableItems, holdsSquadResult, named, squadMemberName, waiting, working, type ActionableTarget, type Snapshot } from './attention'
 import type { AgentKind } from '@antumi/protocol'
 
 // One conversation on the card of waiting requests, under its task's name when it has one.
@@ -21,9 +21,10 @@ const blocking = (conversation: Conversation): boolean => waiting(conversation) 
 export function popupQueue(s: Pick<Snapshot, 'tasks' | 'conversations' | 'squadRuns'>, closed: ReadonlySet<string>): PopupEntry[] {
   return actionableItems(s).flatMap((item) => {
     const { conversationId, request } = item
-    if (item.primaryReason !== 'awaiting' || !conversationId || !request || request.async) return []
+    if (item.primaryReason !== 'awaiting' || !conversationId || !request) return []
     if (closed.has(popupKey(conversationId, request))) return []
     const conversation = s.conversations[conversationId]
+    if (request.async && !conversation?.squadRunId) return []
     const isSquadMember = item.target.kind === 'task' && Boolean(conversation?.squadRunId) && s.tasks[item.target.id]?.conversationId !== conversationId
     const target: ActionableTarget = isSquadMember ? { kind: 'conversation', id: conversationId } : item.target
     return [{ conversationId, title: item.title, target, request }]
@@ -43,6 +44,7 @@ export function islandActivity(s: Pick<Snapshot, 'tasks' | 'conversations' | 'sq
     .flatMap((conversation) => {
       if (isHelper(conversation) || conversation.archivedAt != null || waiting(conversation)) return []
       const run = conversation.squadRunId ? s.squadRuns?.[conversation.squadRunId] : undefined
+      if (run && holdsSquadResult(run, conversation)) return []
       const taskId = conversation.taskId ?? run?.taskId
       const read = settled.has(conversation.id) || closed(taskId ? s.tasks[taskId] : undefined)
       const state: ActivityEntry['state'] | null = working(conversation) ? 'running' : unseen.has(conversation.id) && !read ? 'replied' : null

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
+import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -137,6 +137,8 @@ function SquadList() {
 
 // The most members drawn under the leader; the rest are counted, the card stays one size.
 const ORG_SEATS = 4
+// Seats a chart row held when a team had at most eight; more wrap under one bar instead of squeezing.
+const CHART_ROW_SEATS = 7
 
 function OrgSeat({ member, lead }: { member: SquadMember; lead?: boolean }) {
   return (
@@ -170,7 +172,7 @@ function SquadCard({ squad }: { squad: Squad }) {
           {leader && shownOthers.length > 0 && <span className="squad-org-stem" aria-hidden="true" />}
           <span className="squad-org-row">
             {shownOthers.map((member) => <OrgSeat key={member.id} member={member} />)}
-            {others.length > shownOthers.length && <span className="squad-org-seat" title={others.slice(shownOthers.length).map((member) => member.name).join('、')}><span className="squad-org-face squad-org-more">+{others.length - shownOthers.length}</span></span>}
+            {others.length > shownOthers.length && <span className="squad-org-seat" title={others.slice(shownOthers.length).map((member) => member.name).join(t('labels.listSeparator'))}><span className="squad-org-face squad-org-more">+{others.length - shownOthers.length}</span></span>}
           </span>
         </span>
         <span className="squad-card-foot"><span>{rosterText(squad)}</span></span>
@@ -212,11 +214,11 @@ function SquadOverview({ squad }: { squad: Squad }) {
       {readOnlyIssue && <p className="modal-error" role="alert">{squadReadOnlyIssueText(readOnlyIssue)}</p>}
       <section className="squad-block" aria-label={t('Squads.teamMembers')}>
         <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
-        <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis')}</p>
+        <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.whoRunsAtOnce')}</p>
         <div className="squad-org squad-chart">
           {leader && seat(leader, true)}
           {leader && others.length > 0 && <span className="squad-org-stem" aria-hidden="true" />}
-          <div className="squad-org-row">{others.map((member) => seat(member))}</div>
+          <div className="squad-org-row" data-wrap={others.length > CHART_ROW_SEATS || undefined}>{others.map((member) => seat(member))}</div>
         </div>
       </section>
       <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>
@@ -453,23 +455,20 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
       </fieldset>
       <section className="squad-block" aria-label={t('Squads.teamMembers')}>
         <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
-        <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis')}</p>
+        <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.whoRunsAtOnce')}</p>
         <div className="squad-org squad-chart">
           {leader && <ChartSeat member={leader} lead selected={opened === leader.id} flagged={seatIssues.some((issue) => issue.memberId === leader.id)} onSelect={() => setOpened(opened === leader.id ? null : leader.id)} />}
           <span className="squad-org-stem" aria-hidden="true" />
-          <div className="squad-org-row">
+          <div className="squad-org-row" data-wrap={others.length + 1 > CHART_ROW_SEATS || undefined}>
             {others.map((member) => <ChartSeat key={member.id} member={member} selected={opened === member.id} flagged={seatIssues.some((issue) => issue.memberId === member.id)} onSelect={() => setOpened(opened === member.id ? null : member.id)} />)}
-            {members.length < MAX_SQUAD_MEMBERS && (
-              <span className="squad-org-slot">
-                <button type="button" className="squad-org-seat squad-chart-add" disabled={busy} onClick={add}>
-                  <span className="squad-org-face"><PlusIcon /></span>
-                  <span className="squad-org-name">{t('Squads.addMember')}</span>
-                </button>
-              </span>
-            )}
+            <span className="squad-org-slot">
+              <button type="button" className="squad-org-seat squad-chart-add" disabled={busy} onClick={add}>
+                <span className="squad-org-face"><PlusIcon /></span>
+                <span className="squad-org-name">{t('Squads.addMember')}</span>
+              </button>
+            </span>
           </div>
         </div>
-        {members.length >= MAX_SQUAD_MEMBERS && <p className="muted squad-block-hint">{t('Squads.upToMembersIncludingTheLeader', { MAX_MEMBERS: MAX_SQUAD_MEMBERS })}</p>}
         {(() => { const picked = members.find((member) => member.id === opened); return picked ? editor(picked) : <p className="muted squad-block-hint squad-seat-empty">{t('Squads.pickSeatToEdit')}</p> })()}
       </section>
       <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>

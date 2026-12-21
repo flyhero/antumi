@@ -10,7 +10,7 @@ import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { ConversationChat } from './ConversationChat'
 import { dismissConversationFailure, resetDismissedPetFailures } from '../pet-dismissed-failures'
-import { readOnlySurface } from './chat-surface'
+import { conversationSurface, readOnlySurface } from './chat-surface'
 import { ManagedComposer } from './ManagedComposer'
 
 vi.hoisted(() => {
@@ -41,6 +41,17 @@ beforeEach(() => {
   useInitialMessages.setState({}, true)
   useChatDeliveries.setState({}, true)
   resetDismissedPetFailures()
+})
+
+it('offers copy without a turn time or fork on a background reply', () => {
+  const reply: ChatItem = { kind: 'assistant', id: 'background:assistant:1', stageId: 'first', at: 2, revision: 1, text: '后台结果', streaming: false }
+  useChat.setState({ [conversation.id]: { items: [reply], before: null } }, true)
+  const surface = conversationSurface(conversation, null, () => {})
+  const html = renderToStaticMarkup(createElement(ConversationChat, { conversation, surface }))
+  expect(html).toContain('后台结果')
+  expect(html).toContain('class="copy-button"')
+  expect(html).not.toContain('fork-button')
+  expect(html).not.toContain('chat-message-time')
 })
 
 describe('a conversation locked down for a chat platform', () => {
@@ -109,6 +120,22 @@ it('offers edit-to-input among a message\'s icons in both free and task chat', (
 describe('outgoing messages', () => {
   const ref = '22222222-2222-4222-8222-222222222222'
   const outgoing = { ref, text: '立即发送的内容', images: [], stageId: 'pending', at: 2 }
+
+  it('shows the skeleton instead of an old failure until the first page arrives', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: [], close() {}, closed: Promise.resolve() }
+    useCore.setState({ rpc })
+    useChat.setState({}, true)
+    useChatDeliveries.setState({ [conversation.id]: [{ ...outgoing, phase: 'failed', error: '网络断开' }] })
+    const loading = render()
+    expect(loading).toContain('chat-skeleton')
+    expect(loading).not.toContain(outgoing.text)
+    expect(loading).not.toContain('发送失败')
+    useChat.setState({ [conversation.id]: { items: [], before: null } })
+    const loaded = render()
+    expect(loaded).not.toContain('chat-skeleton')
+    expect(loaded).toContain(outgoing.text)
+    expect(loaded).toContain('重试')
+  })
 
   it('shows the local bubble with sending status before any server message', () => {
     keepChatDelivery(conversation.id, outgoing)
@@ -227,6 +254,34 @@ describe('investigation prompt reference', () => {
   })
 })
 
+describe('long turn errors', () => {
+  const reply: ChatItem = { kind: 'assistant', id: 'a:error', stageId: 'first', revision: 0, at: 3, text: '已尝试修改。', streaming: false }
+  const edit: ChatItem = {
+    kind: 'tool', id: 't:error', stageId: 'first', revision: 0, at: 2, name: 'Edit', title: 'src/a.ts',
+    input: null, status: 'done', output: 'ok', diffs: [{ path: '/repo/src/a.ts', change: 'update', patch: '@@ -1 +1 @@\n-old\n+new' }]
+  }
+  const summary = 'ZCode Built-in skipped (not-due)'
+  const finalLine = 'ZCode Built-in unchanged (release-url-unchanged)'
+
+  it.each([
+    { name: 'a standalone outcome', preceding: [], marker: 'class="chat-turn"', variant: 'full' as const, separator: ' ' },
+    { name: 'a file changes card', preceding: [edit, reply], marker: 'chat-turn-summary-static', variant: 'full' as const, separator: '\n' },
+    { name: 'a compact reply', preceding: [reply], marker: 'class="chat-turn"', variant: 'compact' as const, separator: '\n' }
+  ])('offers error details beside $name without adding the log to the conversation', ({ preceding, marker, variant, separator }) => {
+    const turn: ChatItem = {
+      kind: 'turn', id: 'turn:error', stageId: 'first', revision: 0, at: 4, state: 'failed', durationMs: 20_000,
+      error: `${`${summary}${separator}`.repeat(40)}${finalLine}`
+    }
+    useChat.setState({ [conversation.id]: { items: [message('u:error', '修改文件'), ...preceding, turn], before: null } }, true)
+    const html = renderToStaticMarkup(createElement(ConversationChat, { conversation, variant }))
+    expect(html).toContain(marker)
+    expect(html).toContain('失败 · 20 秒</span><button type="button" class="link-button problem-detail-link" aria-haspopup="dialog">详细错误</button>')
+    expect(html).not.toContain(summary)
+    expect(html).not.toContain(finalLine)
+    expect(html).not.toContain('problem-detail-dialog')
+  })
+})
+
 describe('turn performance metrics (TTFB & TPS)', () => {
   it('renders TTFB and TPS inline for a single-request reply, its request list only for a narrow chat', () => {
     const items: ChatItem[] = [
@@ -265,7 +320,10 @@ describe('turn performance metrics (TTFB & TPS)', () => {
     expect(html).toContain('data-collapsible="true"')
 
     useChat.setState({ [conversation.id]: { items: [...done.slice(0, 2), turn('failed')], before: null } }, true)
-    expect(render()).toContain('失败')
+    const failed = render()
+    expect(failed).toContain('失败')
+    expect(failed).toContain('出错了')
+    expect(failed).not.toContain('problem-detail-link')
   })
 
   it('renders multi-request trigger in turn changes rollup and omits metrics in compact helper variant', () => {

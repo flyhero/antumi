@@ -9,7 +9,7 @@ import type { PluginData } from './plugin-data'
 import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameAccess, sameMarketAccess } from './plugin-market'
 import { githubPluginPackages, readManifest, readPluginPackage, stagePinnedPlugin, stagePlugin } from './plugin-package'
 import { inspection, type Installed } from './plugin-record'
-import { ACCESS_WIDENED, PACKAGE_CHANGED, type PluginLifecycle, type PluginRegistry } from './plugin-registry'
+import { ACCESS_WIDENED, legacyManifest, MANIFEST_CHANGED, PACKAGE_CHANGED, type PluginLifecycle, type PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
 import snapshot from './plugins-market-snapshot.json' with { type: 'json' }
 import { Rejection } from './rejection'
@@ -73,6 +73,12 @@ export class PluginInstaller {
 
   // The versions the market flags, as the listing shows them.
   flagged() { return this.index.current().flagged }
+
+  canVerify(record: Installed): boolean {
+    const { entries, flagged } = this.index.current()
+    const entry = marketEntryFor(record.manifest.id, record.origin, entries)
+    return !!entry && entry.version === record.manifest.version && !flagFor(entry.id, entry.version, flagged)
+  }
 
   // Once loaded: the sweep runs later, in turn with installs.
   scheduleSweep(): void {
@@ -305,13 +311,12 @@ export class PluginInstaller {
       const record = this.registry.record(id)
       // Turning one off is always allowed; running the author's files again needs the switch.
       if (record.dev && enabled) this.requireDevMode()
-      const candidate = enabled ? await this.registry.prepare(this.registry.directoryOf(record)) : undefined
+      const candidate = enabled ? await this.registry.prepare(this.registry.directoryOf(record), false, record.dev ? undefined : record.manifest) : undefined
       if (record.dev) {
         if (candidate && candidate.manifest.id !== id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${id} 不一致`)
         await this.registry.activate({ ...record, enabled, manifest: candidate?.manifest ?? record.manifest }, candidate)
         return this.listing.info(id)
       }
-      if (candidate && !isDeepStrictEqual(candidate.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变，请安装新的版本')
       await this.registry.activate({ ...record, enabled }, candidate)
       return this.listing.info(id)
     })
@@ -326,7 +331,8 @@ export class PluginInstaller {
       const kept = await readManifest(path.join(this.root, id, version), this.antumiVersion)
       this.checkApproved(kept, null, approval)
       this.checkWidening(record, kept, { acceptAccess, approval, kept: true })
-      const candidate = await this.registry.prepare(path.join(this.root, id, version))
+      if (version === record.manifest.version && !isDeepStrictEqual(record.manifest, kept)) throw new Error(MANIFEST_CHANGED)
+      const candidate = await this.registry.prepare(path.join(this.root, id, version), false, kept)
       if (candidate.manifest.id !== id || candidate.manifest.version !== version) throw new Error('版本目录与 manifest 不匹配')
       await this.registry.activate({ ...record, manifest: candidate.manifest }, record.enabled ? candidate : undefined, candidate)
       return this.listing.info(id)
@@ -390,7 +396,17 @@ export class PluginInstaller {
       if (current?.versions.includes(manifest.version)) {
         if (expectedId && current.manifest.version === manifest.version) {
           // Files installed some other way count as scanned only when they are the very same.
-          const verified = pinned && await sameFiles(staging, path.join(this.root, manifest.id, manifest.version)) ? withVerified(current, pinned) : current.verified
+          const directory = this.registry.directoryOf(current)
+          const matches = pinned && await sameFiles(staging, directory)
+          if (!isDeepStrictEqual(current.manifest, manifest)) {
+            if (!pinned || !matches || !legacyManifest(current.manifest, manifest)) throw new Error(MANIFEST_CHANGED)
+            this.checkWidening(current, manifest, consent)
+            const restored = { ...current, manifest, origin, verified: withVerified(current, pinned) }
+            const candidate = current.enabled ? await this.registry.prepare(directory, false, manifest) : undefined
+            await this.registry.activate(restored, candidate)
+            return this.listing.info(manifest.id)
+          }
+          const verified = pinned && matches ? withVerified(current, pinned) : current.verified
           if (!isDeepStrictEqual(current.origin, origin) || !isDeepStrictEqual(current.verified, verified)) {
             await this.registry.commit(this.registry.plugins.map((record) => record.manifest.id === manifest.id ? { ...record, origin, ...(verified ? { verified } : {}) } : record))
             this.registry.publish([])

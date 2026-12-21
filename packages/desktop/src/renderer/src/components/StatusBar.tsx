@@ -1,6 +1,6 @@
 import { localized, t, tr, useLocale } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePluginPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWorktreesSupported, type ConnectionState } from '../core-store'
+import { openConversationDraft, openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePluginPanel, togglePortsPanel, toggleTerminalPanel, useAwakeSupported, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWorktreesSupported, useProductHelpEnabled, type ConnectionState } from '../core-store'
 import { ALL_TABS, useBrowserTabs } from '../browser-state'
 import { formatBytes, worktreeRows, worktreeSummary } from '../worktree-groups'
 import { useWorktrees } from '../worktree-store'
@@ -19,6 +19,8 @@ import { useFolderChanges } from './ConversationInspector'
 import { openRuns } from '../schedules'
 import { Popover } from './Popover'
 import { UpdatesButton } from './UpdatesButton'
+import { supportsProductHelp } from '../chat-commands'
+import { useInstalledAgents } from '../installed-agents'
 import { openSetup } from '../setup-controller'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { useOccludesBrowser } from '../browser-occlusion'
@@ -28,6 +30,7 @@ import { SponsorDialog } from './SponsorDialog'
 import type { SshStartupProgress } from '../../../shared/backend-location'
 import { watchSshStartup } from '../desktop-bridge'
 import { SshConnectionStatus } from './SshConnectionStatus'
+import { joinClauses } from '../text-punctuation'
 
 type ConnectionIssue = Exclude<ConnectionState, 'connected'>
 
@@ -90,6 +93,8 @@ function SettingsButton() {
 }
 
 function HelpButton() {
+  const helpSupported = useProductHelpEnabled()
+  const helpAgent = useInstalledAgents().find(supportsProductHelp)
   const trigger = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState<MenuPoint | null>(null)
   const select = (action: () => void) => { setAt(null); action() }
@@ -112,6 +117,9 @@ function HelpButton() {
         <HelpIcon />
       </button>
       {at && <ContextMenu at={at} above trigger={trigger.current} label={t('StatusBar.help')} onClose={() => setAt(null)}>
+        {helpSupported && helpAgent && <MenuItem icon={<ChatIcon />} label={t('ProductHelp.ask')} onSelect={() => select(() => {
+          openConversationDraft([], null, null, null, { text: '', projects: [], agent: helpAgent, model: null, productHelp: true })
+        })} />}
         <MenuItem icon={<BookIcon />} label={t('GuideView.guide')} onSelect={() => select(openGuide)} />
         <MenuItem icon={<PulseIcon />} label={t('SetupGuide.title')} onSelect={() => select(openSetup)} />
         <MenuItem icon={<BoltIcon />} label={t('KeyboardShortcuts.title')} onSelect={() => select(() => setSettingsOpen(true, 'keyboard-shortcuts'))} />
@@ -323,9 +331,9 @@ function PluginPanelButtons({ side }: { side?: TooltipSide }) {
   const supported = useCore((s) => s.rpc?.features.includes(PLUGIN_VIEWS_FEATURE) ?? false)
   const plugins = useCore((s) => s.plugins)
   const order = useCore((s) => s.utilityPanelOrder)
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   if (!supported) return null
-  return <>{pluginViewEntries(plugins, 'panel', locale).map((entry) => {
+  return <>{pluginViewEntries(plugins, 'panel', language).map((entry) => {
     const open = order.includes(pluginPanelKind(entry.plugin, entry.view.id))
     const owner = pluginOwnerName(plugins, entry.plugin)
     return <button
@@ -371,12 +379,13 @@ function AwakeButton() {
   if (!supported || !status) return null
   const reasons = [
     status.workingAgents > 0 && t('StatusBar.agentsWorking', { value1: status.workingAgents }),
-    (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns })
-  ].filter(Boolean).join('，')
+    (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns ?? 0 })
+  ].filter(Boolean)
+  const reasonsText = joinClauses(reasons.filter((reason) => typeof reason === 'string'))
   // Lit while there is work the computer should stay up for, even with keeping awake off; the dot
   // says whether it actually is.
   const busy = status.active || status.workingAgents + (status.scheduledRuns ?? 0) > 0
-  const detail = status.problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasons ? ` · ${reasons}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
+  const detail = status.problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasonsText ? ` · ${reasonsText}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
   return (
     <span className="menu-anchor statusbar-awake-anchor">
       <button

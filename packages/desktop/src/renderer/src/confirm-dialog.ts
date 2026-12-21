@@ -10,6 +10,8 @@ export type ConfirmRequest = {
   cancel?: string | false
   // Losing something the user cannot get back.
   danger?: boolean
+  // Focus the action so Enter confirms. Off by default for destructive actions.
+  focusConfirm?: boolean
   // Things more to do along with it, each ticked or not to begin with; askConfirmWithOptions reads them back.
   options?: readonly ConfirmOption[]
   // Structured detail under the message, for what plain text cannot lay out (a plugin's access list).
@@ -45,6 +47,7 @@ function ask(request: ConfirmRequest): Promise<{ confirmed: boolean; ticked: boo
   return new Promise((resolve) => {
     const asking: Asking = {
       ...request,
+      focusConfirm: request.focusConfirm ?? !request.danger,
       answer: (confirmed, ticked) => {
         if (useConfirmDialog.getState().asking === asking) useConfirmDialog.setState({ asking: null })
         resolve({ confirmed, ticked: (request.options ?? []).map((option, index) => ticked?.[index] ?? option.checked) })

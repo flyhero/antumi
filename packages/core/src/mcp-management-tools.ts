@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  AgentProfileFields, ChatCommandFields, MANAGEMENT_EDIT_TOOLS, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, MAX_SQUAD_MEMBERS, MIN_SQUAD_MEMBERS, RequestedTarget, RoutineHandoff, RoutineSchedule, RoutineTarget, SquadFields, SquadMember, rpcMethods,
+  AgentProfileFields, ChatCommandFields, MANAGEMENT_EDIT_TOOLS, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, MIN_SQUAD_MEMBERS, RequestedTarget, RoutineHandoff, RoutineSchedule, RoutineTarget, SquadFields, SquadMember, rpcMethods,
   type Conversation, type RpcConnection, type RpcMethod, type RpcParams, type Squad
 } from '@antumi/protocol'
 import { mcpInputSchema } from './mcp-schema'
@@ -103,7 +103,7 @@ function keepMemberModes(current: Squad, given: Record<string, unknown>): Record
   }
   return { ...given, members: given.members.map(withMode) }
 }
-const SquadCreateInput = z.object({ ...SquadFields.shape, members: z.array(SquadMemberInput).min(MIN_SQUAD_MEMBERS).max(MAX_SQUAD_MEMBERS) }).strict()
+const SquadCreateInput = z.object({ ...SquadFields.shape, members: z.array(SquadMemberInput).min(MIN_SQUAD_MEMBERS) }).strict()
 const SquadUpdateInput = SquadCreateInput.partial().extend(EditId.shape).strict()
 // Desktop/core-internal conversation target fields (rich references, limit resume, plan approval) stay off MCP.
 const [ScheduleTaskTarget, ScheduleConversationTarget] = RequestedTarget.options
@@ -142,7 +142,7 @@ const tools = [
     '列出已保存的团队配置，包含 ID、归档状态、队长、成员和职责；不包含团队运行记录。只读。',
     'squads.list', rpcMethods['squads.list'].params),
   tool(MANAGEMENT_TOOLS.squadCreate, 'squads',
-    `创建团队配置，不启动任务。提供 ${MIN_SQUAD_MEMBERS}–${MAX_SQUAD_MEMBERS} 名成员（各自唯一 UUID id），leaderId 指向其中一名成员作为队长；可用 profileId 引用已保存智能体（先查配置获取 ID）。成功返回团队和 ID。`,
+    `创建团队配置，不启动任务。提供至少 ${MIN_SQUAD_MEMBERS} 名成员（各自唯一 UUID id），leaderId 指向其中一名成员作为队长；可用 profileId 引用已保存智能体（先查配置获取 ID）。成功返回团队和 ID。`,
     'squads.create', rpcMethods['squads.create'].params.strict(), SquadCreateInput),
   editTool(MANAGEMENT_TOOLS.squadUpdate, 'squads',
     '修改团队配置。id 必填，仅传待改字段，其余保持原值；members 整体替换（传完整列表，leaderId 须指向其中一名成员）。先查团队获取 ID 和成员；不影响运行中的团队任务。',

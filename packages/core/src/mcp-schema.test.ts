@@ -71,7 +71,7 @@ async function fullToolList(previewDirectory: string) {
     tasks: taskCallToolsOverCore(withCore, conversationId, CORE_FEATURES),
     teams: teamToolsOverCore(withCore, conversationId, CORE_FEATURES),
     askCaller: askCallerToolOverCore(withCore, conversationId),
-    squad: squadToolsOverCore(withCore, conversationId, squadRun),
+    squad: squadToolsOverCore(withCore, conversationId, squadRun, CORE_FEATURES),
     management: await managementToolsOverCore(withCore, conversationId),
     stepProgress: stepProgressTools(),
     todo: todoToolsOverCore(withCore, conversationId),
@@ -168,7 +168,7 @@ describe('mcpInputSchema', () => {
       ...await managementToolsOverCore(withCore, conversationId),
       ...sourceToolsOverCore(withCore, conversationId, { tasks: true, audience: 'issue' }),
       ...sourceToolsOverCore(withCore, conversationId, { tasks: false, audience: 'chat' }),
-      ...squadToolsOverCore(withCore, conversationId, squadRun),
+      ...squadToolsOverCore(withCore, conversationId, squadRun, CORE_FEATURES),
       ...pullRequestToolsOverCore(withCore, conversationId),
       ...workToolsOverCore(withCore, conversationId)
     ]
@@ -197,7 +197,7 @@ describe('the tools an agent is handed', () => {
     const schema = (name: string) => JSON.stringify(tools.find((tool) => tool.name === name))
     expect(schema(MANAGEMENT_TOOLS.routineCreate)).toContain('"pattern":"^([01]\\\\d|2[0-3]):[0-5]\\\\d$"')
     expect(schema(MANAGEMENT_TOOLS.routineCreate)).toContain('"minute":{"type":"integer","minimum":0,"maximum":59}')
-    expect(schema(MANAGEMENT_TOOLS.squadCreate)).toContain('"minItems":2,"maxItems":8')
+    expect(schema(MANAGEMENT_TOOLS.squadCreate)).toContain('"members":{"minItems":2,"type":"array"')
   })
 
   it('name the conversation\'s preview directory in the tool, and on a call without a file', async () => {

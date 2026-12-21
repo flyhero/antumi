@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { PLUGIN_ACCESS_SCOPES, accessAdded, type PluginAccess, type PluginInfo } from '@antumi/protocol'
-import { setLocale } from './i18n'
+import { setLanguage, setLocale } from './i18n'
 import { pluginDescription, pluginName } from './plugin-name'
 import { accessSummary, accessView, contributionRows, scopeText } from './plugin-access-view'
 
@@ -111,6 +111,17 @@ describe('plugin name', () => {
     setLocale('en')
     expect(pluginName(plugin)).toBe('Review notify')
     expect(pluginDescription(plugin)).toBe('Notify on review')
+  })
+
+  it('reads a third language in that interface, field by field, then English', async () => {
+    const plugin = named({ name: '评审通知', description: '任务进入评审后通知', translations: { en: { name: 'Review notify', description: 'Notify on review' }, 'pt-BR': { name: 'Aviso de revisão' } } })
+    await setLanguage('pt-BR')
+    expect(pluginName(plugin)).toBe('Aviso de revisão')
+    expect(pluginDescription(plugin)).toBe('Notify on review')
+    expect(pluginName(named({ name: '评审通知', translations: { en: { name: 'Review notify' } } }))).toBe('Review notify')
+    expect(pluginName(named({ name: '评审通知', translations: { ja: { name: 'レビュー通知' } } }))).toBe('评审通知')
+    setLocale('zh-CN')
+    expect(pluginName(plugin)).toBe('评审通知')
   })
 
   it('falls back to the sources, the pages and then the id', () => {

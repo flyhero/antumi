@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { ChatCommand } from './chat'
 
+export const PRODUCT_HELP_SKILL = 'antumi-help'
+
 // The command a message names, when it starts with one: `/name rest`.
 export function commandOf(text: string): { name: string; args: string } | null {
   const match = /^\/([^\s/][^\s]*)(?:\s+([\s\S]*))?$/.exec(text.trim())

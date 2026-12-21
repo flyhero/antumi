@@ -189,6 +189,18 @@ const SkillEntry = z.looseObject({
 })
 // The requests that start a turn: a message, and the commands Antumi offers.
 const TURN_METHODS: ReadonlySet<string> = new Set(['turn/start', 'thread/compact/start', 'review/start'])
+// Antumi's own requests that have Codex predict the user's next message on a throwaway fork of the
+// thread: `antumi-predict-fork:<turn>` opens it, `antumi-predict-turn:<turn>` asks it. Nothing of
+// them is a turn of the chat, so none is kept in the log or counted as one.
+const PREDICT_PREFIX = 'antumi-predict-'
+const PREDICT_FORK = `${PREDICT_PREFIX}fork:`
+const PREDICT_TURN = `${PREDICT_PREFIX}turn:`
+const PREDICTION_PROMPT = 'Predict the message the user is most likely to send next, judging from this conversation. Reply with only that message as the user would type it, in the language they have been using, in at most 12 words. Do not call any tool. If nothing is clearly likely, reply with NONE.'
+// A prediction as a suggestion: one short line, or nothing when the model declined to guess.
+function predictedMessage(text: string): string | null {
+  const line = text.trim().replace(/\s*\n\s*/g, ' ').replace(/^["“'‘「]+|["”'’」]+$/g, '').trim()
+  return line === '' || /^none\.?$/i.test(line) ? null : line.slice(0, 200)
+}
 // The text of a turn/start or turn/steer's input, its text parts joined.
 function inputText(params: unknown): string {
   const input = z.looseObject({ input: z.array(z.looseObject({ type: z.string(), text: z.string().optional() })).catch([]) }).safeParse(params)
@@ -525,6 +537,16 @@ export class CodexAppServer implements ChatDriver {
   // them instead (withKeptImages).
   private readonly keptImages = new Map<string, ChatImage[]>()
   private readonly unanswered = new Map<string, string | number>()
+  // What Codex predicts the user will type next, from a turn's end until the next message.
+  private suggested: string | null = null
+  private suggestionsOff: boolean
+  // The last turn that completed, and the one a prediction was last asked for: none is asked twice.
+  private completedTurn: string | null = null
+  private predictedTurn: string | null = null
+  // The prediction under way: the turn it is for, its fork once opened, and what the fork has said.
+  private prediction: { turn: string; fork: string | null; asked: boolean; text: string | null } | null = null
+  // Every fork opened, whose events are no part of the chat.
+  private readonly forks = new Set<string>()
   // Requests to edit a reference project, declined without asking (ChatStageOptions.references).
   private readonly refused = new Map<string, string | number>()
   // The MCP tool call each server is running, to tie Codex's asking about it to its card.
@@ -580,6 +602,7 @@ export class CodexAppServer implements ChatDriver {
 
   constructor(stageId: string, private readonly options: ChatStageOptions) {
     this.items = new ChatItems(stageId)
+    this.suggestionsOff = options.promptSuggestions !== true
     this.antumi = new AntumiRequests(this.items)
     this.state = new StageState(this.items)
     // A stage that only plans runs every turn in plan mode, whatever was remembered.
@@ -674,7 +697,44 @@ export class CodexAppServer implements ChatDriver {
     if (this.threadId && !this.listingTerminals && this.unlistedBackground().length > 0) {
       frames.push({ id: `antumi-terminals-${this.terminalLists + 1}`, method: 'thread/backgroundTerminals/list', params: { threadId: this.threadId } })
     }
+    frames.push(...this.predictionFrames())
     return frames
+  }
+
+  // Codex predicts nothing by itself (its thread/prediction/request is not implemented), so once a
+  // turn has completed the thread is forked in prediction mode, which shares the parent's history
+  // and prompt cache, and the fork is asked. It may only read: it answers, and is left to unload.
+  private predictionFrames(): unknown[] {
+    const turn = this.completedTurn
+    if (this.suggestionsOff || this.options.lockdown || this.turn || !this.threadId || !turn || this.pending.size > 0) return []
+    if (!this.prediction) {
+      if (this.predictedTurn === turn) return []
+      return [{ id: `${PREDICT_FORK}${turn}`, method: 'thread/fork', params: { threadId: this.threadId, ephemeral: true, excludeTurns: true, experimentalPredictionMode: true } }]
+    }
+    const { fork, asked } = this.prediction
+    if (!fork || asked || this.prediction.turn !== turn) return []
+    // A model that lists its efforts is asked for the least; one that does not is left its own.
+    const efforts = this.catalog.find((entry) => entry.id === this.model)?.supportedReasoningEfforts?.map((each) => each.reasoningEffort) ?? []
+    return [{
+      id: `${PREDICT_TURN}${turn}`,
+      method: 'turn/start',
+      params: { threadId: fork, input: [{ type: 'text', text: PREDICTION_PROMPT }], approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly' }, ...(efforts.includes('low') ? { effort: 'low' } : {}) }
+    }]
+  }
+
+  suggestion(): string | null {
+    return this.suggested
+  }
+
+  // The setting is the machine's: off, the suggestion shown goes and none is asked for; on, the next
+  // turn's end asks again, whether or not the stage started with it.
+  pauseSuggestions(paused: boolean): unknown[] {
+    this.suggestionsOff = paused
+    if (paused) {
+      this.suggested = null
+      this.prediction = null
+    }
+    return []
   }
 
   // Background commands not yet tied to a process, and not yet looked up.
@@ -896,6 +956,8 @@ export class CodexAppServer implements ChatDriver {
     const parsed = Frame.safeParse(frame)
     if (!parsed.success) return null
     const { id, method } = parsed.data
+    if (typeof id === 'string' && id.startsWith(PREDICT_PREFIX)) return null
+    if (this.forkOf(parsed.data.params)) return null
     if (method === undefined) return this.loggedResponse(parsed.data)
     // Server requests are kept whole; of the notifications, only those that change what the chat shows.
     if (id !== undefined) return frame
@@ -1152,6 +1214,7 @@ export class CodexAppServer implements ChatDriver {
   }
 
   private response(frame: Frame, at: number): void {
+    if (typeof frame.id === 'string' && frame.id.startsWith(PREDICT_PREFIX)) return this.predictionAnswered(frame.id, frame.result, frame.error !== undefined)
     const method = this.requests.get(String(frame.id))
     const error = frame.error ? (frame.error.message ?? `error ${frame.error.code ?? ''}`.trim()) : null
     if (method === 'initialize') {
@@ -1222,6 +1285,51 @@ export class CodexAppServer implements ChatDriver {
     }
   }
 
+  private forkOf(params: unknown): string | null {
+    const thread = ThreadRef.safeParse(params)
+    return thread.success && this.forks.has(thread.data.threadId) ? thread.data.threadId : null
+  }
+
+  private predictionSent(id: string): void {
+    if (id.startsWith(PREDICT_FORK)) {
+      const turn = id.slice(PREDICT_FORK.length)
+      this.requests.set(id, 'antumi/predict-fork')
+      this.predictedTurn = turn
+      this.prediction = { turn, fork: null, asked: false, text: null }
+    } else if (id.startsWith(PREDICT_TURN)) {
+      this.requests.set(id, 'antumi/predict-turn')
+      if (this.prediction?.turn === id.slice(PREDICT_TURN.length)) this.prediction.asked = true
+    }
+  }
+
+  // The fork's own answer to opening it, or to the question put to it; an error ends the attempt,
+  // and the turn is not tried again.
+  private predictionAnswered(id: string, result: unknown, failed: boolean): void {
+    if (!id.startsWith(PREDICT_FORK)) {
+      if (failed && this.prediction?.turn === id.slice(PREDICT_TURN.length)) this.prediction = null
+      return
+    }
+    const opened = ThreadOpened.safeParse(result)
+    if (opened.success) this.forks.add(opened.data.thread.id)
+    if (this.prediction?.turn !== id.slice(PREDICT_FORK.length)) return
+    if (failed || !opened.success) this.prediction = null
+    else this.prediction.fork = opened.data.thread.id
+  }
+
+  // All of a fork's events are dropped but its answer and its end.
+  private forkNotification(fork: string, method: string, params: unknown): void {
+    const prediction = this.prediction?.fork === fork ? this.prediction : null
+    if (!prediction) return
+    if (method === 'item/completed') {
+      const item = ItemEvent.safeParse(params).data?.item
+      if (item?.type === 'agentMessage' && item.text) prediction.text = item.text
+    } else if (method === 'turn/completed') {
+      const turn = TurnEvent.safeParse(params).data?.turn
+      this.prediction = null
+      if (turn?.status === 'completed' && !this.turn && this.completedTurn === prediction.turn && prediction.text) this.suggested = predictedMessage(prediction.text)
+    }
+  }
+
   // A subagent's thread streams on the connection Antumi opened: its calls and replies are not this
   // chat's. Whether a request it made was resolved still is, as the request shows here.
   private childThread(method: string, params: unknown): string | null {
@@ -1248,6 +1356,8 @@ export class CodexAppServer implements ChatDriver {
   }
 
   private notification(method: string, params: unknown, at: number): void {
+    const fork = this.forkOf(params)
+    if (fork) return this.forkNotification(fork, method, params)
     const child = this.childThread(method, params)
     if (child) return this.childNotification(child, method, params, at)
     switch (method) {
@@ -1276,6 +1386,7 @@ export class CodexAppServer implements ChatDriver {
         // A late completion must not settle the next locally recorded prompt, even before its id arrives.
         this.endedTurns.add(turn.data.turn.id)
         const { status, error, durationMs } = turn.data.turn
+        if (status === 'completed') this.completedTurn = turn.data.turn.id
         const state: ChatTurnState = status === 'interrupted' ? 'interrupted' : status === 'failed' ? 'failed' : 'completed'
         const message = state === 'failed' ? (error?.message ?? null) : null
         // Codex says nothing of when the limit lifts; core's usage reading does.
@@ -1690,6 +1801,11 @@ export class CodexAppServer implements ChatDriver {
 
   private serverRequest(method: string, rawId: string | number, params: unknown, at: number): void {
     const requestId = String(rawId)
+    // A fork that asks for anything is told no: it is only to answer.
+    if (this.forkOf(params)) {
+      this.unanswered.set(requestId, rawId)
+      return
+    }
     const inTurn = Boolean(this.turn) && !this.childThread(method, params)
     if (method === 'item/commandExecution/requestApproval') {
       if (inTurn) this.contaminateRequestWithTool()
@@ -1808,6 +1924,8 @@ export class CodexAppServer implements ChatDriver {
   }
 
   private sent(frame: Frame, at: number, ref: string | undefined, images: readonly ChatImage[], strict = false, out?: Extract<ChatRecord, { dir: 'out' }>): void {
+    const predicting = typeof frame.id === 'string' && frame.id.startsWith(PREDICT_PREFIX)
+    if (predicting) return this.predictionSent(String(frame.id))
     // A card reply already closed its own question. Only a regular message passes over the rest.
     if ((frame.method === 'turn/start' || frame.method === 'turn/steer') && !ref?.startsWith(QUESTION_REPLY_PREFIX)) {
       for (const requestId of [...this.asks.keys()]) this.closeAsk(requestId, null, at)
@@ -1864,6 +1982,10 @@ export class CodexAppServer implements ChatDriver {
 
   private startTurn(frame: Frame, at: number, ref: string | undefined, images: readonly ChatImage[]): void {
     this.turns++
+    // A message makes the prediction, and any still being made, stale.
+    this.suggested = null
+    this.completedTurn = null
+    this.prediction = null
     this.turnUsage = null
     this.meteredRequests = []
     this.meteredReports.clear()

@@ -1,3 +1,4 @@
+import { holdsSquadResult } from '../attention'
 import { t, tr } from '../i18n'
 import { useContext, useState, type ReactNode } from 'react'
 import { focusPaneInput, setSchedulesOpen, useCore } from '../core-store'
@@ -70,6 +71,10 @@ function RequestTabLabel({ item }: { item: RequestItem }) {
 export function PendingRequests({ conversation, pending, tools, modes, escapeToSkip = true, autoFocus = true }: { conversation: Conversation; pending: readonly RequestItem[]; tools: ReadonlyMap<string, ToolItem>; modes: readonly string[]; escapeToSkip?: boolean; autoFocus?: boolean }) {
   const [activeKey, setActiveKey] = useState<string | null>(null)
   const shown = pending.find((item) => itemKey(item) === activeKey) ?? pending[0]
+  const resultHeld = useCore((state) => {
+    const run = conversation.squadRunId && state.squadRuns[conversation.squadRunId]
+    return !!run && holdsSquadResult(run, conversation)
+  })
   if (!shown) return null
   const at = pending.indexOf(shown)
   return (
@@ -92,7 +97,7 @@ export function PendingRequests({ conversation, pending, tools, modes, escapeToS
         </div>
       )}
       {shown.kind === 'question'
-        ? <ChatQuestionCard key={itemKey(shown)} conversationId={conversation.id} item={shown} escapeToSkip={escapeToSkip} autoFocus={autoFocus} />
+        ? <ChatQuestionCard resultHeld={resultHeld} key={itemKey(shown)} conversationId={conversation.id} item={shown} escapeToSkip={escapeToSkip} autoFocus={autoFocus} />
         : isPlanApproval(shown)
           ? <ChatPlanCard key={itemKey(shown)} conversationId={conversation.id} item={shown} modes={modes} />
           : <ChatApprovalCard singleApproval={Boolean(conversation.helperOf)} key={itemKey(shown)} conversationId={conversation.id} item={shown} tool={shown.toolItemId ? tools.get(shown.toolItemId) : undefined} autoFocus={autoFocus} conversation={conversation} />}
@@ -192,7 +197,7 @@ export function ChatDock({ conversation, state, pending, tools, finishedCalls, o
       {!archived && <DelegationDeliveryWaiting conversation={conversation} />}
       {!archived && others}
       {waiting && answerable.length > 0 && <PendingRequests conversation={conversation} pending={answerable} tools={tools} modes={(state?.permissionModes ?? []).filter((mode) => !isHelper(conversation) || helperAllowsMode(mode))} />}
-      {archived && <ArchivedBar what={t('BrowserPanel.conversation')} onRestore={() => archiveConversation(conversation.id, false)} />}
+      {archived && <ArchivedBar kind="conversation" onRestore={() => archiveConversation(conversation.id, false)} />}
       {/* The composer stays mounted while a request or the archive takes its place, so a draft is not lost. */}
       {!delegated && (
         <div className="chat-dock-composer" hidden={composerHidden}>

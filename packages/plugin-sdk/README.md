@@ -80,7 +80,7 @@ runPlugin({
 })
 ```
 
-- **处理函数的参数**：每个处理函数收到 `PluginCallFields`：`signal`（调用的取消信号，事件、定时和命令最长 55 秒）、`host`、`settings`、`secrets`（密钥，只在后台能看到）、`locale` 和 `dataDir`（插件自己的文件目录）。页面方法的 `context` 在此之上多一个 `browser`。
+- **处理函数的参数**：每个处理函数收到 `PluginCallFields`：`signal`（调用的取消信号，事件、定时和命令最长 55 秒）、`host`、`settings`、`secrets`（密钥，只在后台能看到）、`locale`（界面语言，BCP 47 标签）和 `dataDir`（插件自己的文件目录）。页面方法的 `context` 在此之上多一个 `browser`。
 - **宿主**：`host.call(方法, 参数)` 的方法名、参数和结果都有类型，来自协议的方法表（`PluginHostMethod`、`PluginHostParams`、`PluginHostResult`）；`host.storage` 是键值存储的简写。每个方法要求的范围要写在 manifest 的 `access.antumi` 里。被拒绝或失败时抛出 `PluginHostError`，`code` 是 `access-denied`、`unknown-method`、`invalid-params`、`rate-limited`、`storage-full`、`not-found`、`failed`，或 SDK 在旧 Antumi 上给的 `unsupported`。一次调用里同时最多 4 个未完成的宿主请求，SDK 把多发的排队；整次调用最多 64 个。处理函数返回前所有宿主请求必须已经完成。
 - **事件**：`events` 的键是 manifest 里订阅的事件名，`event.data` 有对应事件的类型（`PluginEventOf<'task.statusChanged'>` 等，也导出 `PluginEventName`、`PluginEventData`）。一批事件里每个都会交给处理函数，第一个失败作为整次调用的失败。
 - **定时**：`schedules` 的键是 manifest 里每个定时的 `id`。
@@ -89,6 +89,24 @@ runPlugin({
 - **`PluginError`**：给用户看的错误。`new PluginError('webhook 返回了 404，请检查地址')`，可选第二个参数是 `SourceFailure` 的代码（默认 `request-failed`）。它是 `SourceError` 的子类，来源方法里和各种处理函数里都照 `SourceError` 的方式把消息原样送到用户面前，`SourceError` 继续可用。消息会被用户看到，所以绝不能包含密钥或第三方的原始响应；处理函数里捕获底层错误后，抛一个自己写的 `PluginError` 比直接抛出去更稳妥。
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
+
+## 0.15.1：市场扫描不再因 SDK 报告
+
+打包进插件的 SDK 不再让市场扫描（`market/scan.mjs`）报 `network/dynamic-host`：MCP 服务地址改为按解析后的协议校验，不再含 `"https://"` 字面量。`runPlugin` 读 `process.env` 引起的 `env/whole-object` 由扫描器处理（规则集 8 起不检查后台入口，Antumi 只把 manifest 声明的变量交给它）。用 0.15.1 重新打包即可，接口没有变化。
+
+## 0.15.0：任意界面语言和 `pickText`
+
+处理函数和页面拿到的 `locale` 现在是界面语言的 BCP 47 标签（`zh-CN`、`en`、`pt-BR`…），不再只有 `zh-CN` 和 `en`，类型是 `string`。挑自己的文字用 `pickText`，不要写 `locale === 'en' ? … : …`，那样其他语言的用户看到的是中文：
+
+```ts
+import { pickText } from '@antumi/plugin-sdk'   // 页面里从 '@antumi/plugin-sdk/page' 导入
+
+pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincronizado' }, locale)
+```
+
+它依次找界面语言本身、它的基础语言（`pt-BR` 找 `pt`）、`en`，所以 `en` 必须给。manifest 里的 `translations` 也可以写 `en` 以外的语言（请总是带上 `en`），见 Antumi 插件文档的「翻译」一节。
+
+兼容：Antumi 在调用上下文和页面的 `init` 里同时给 `locale`（`zh-CN` 或 `en`）和 `language`（界面语言），SDK 把 `language ?? locale` 作为 `locale` 交给插件，所以插件只看一个值。旧版 Antumi 不给 `language`，`locale` 就是 `zh-CN` 或 `en`。旧版 SDK 只读 `locale`：用它打包的插件在任何界面语言下照常工作，收到的是 `zh-CN` 或 `en`；用这一版重新打包，插件代码就能显示其他语言。
 
 ## 0.14.0：原版 logo 图标
 
@@ -148,7 +166,7 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.14.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.15.1.tgz
 pnpm verify:plugin-sdk
 ```
 
@@ -246,7 +264,7 @@ void start()
 `connect(): Promise<PageHost>` waits up to 10 seconds for the host. `PageHost` exposes:
 
 - `call<T = unknown>(method: string, params?: unknown): Promise<T>`: calls this page's backend, rejecting with the host's error message or after 60 seconds.
-- Readonly `theme: PageTheme`, `locale: 'zh-CN' | 'en'`, and `state: unknown`: current theme, language and last saved state (`null` initially). `PageTheme` is `{ scheme: 'light' | 'dark'; variables: Record<string, string> }`.
+- Readonly `theme: PageTheme`, `locale: string`, and `state: unknown`: current theme, interface language as a BCP 47 tag (`zh-CN`, `en`, `pt-BR`; choose text for it with `pickText`, also exported from `@antumi/plugin-sdk/page`) and last saved state (`null` initially). `PageTheme` is `{ scheme: 'light' | 'dark'; variables: Record<string, string> }`.
 - `setState(value: unknown): void`: replaces the saved JSON state, up to 32 KiB.
 - `onTheme(listener: (theme: PageTheme) => void): () => void`: subscribes to changes and returns an unsubscribe function. The bridge applies CSS variables, `color-scheme` and `data-scheme` to the document before notifying listeners.
 - `open(url: string): void`: opens an http/https URL in the app's browser.

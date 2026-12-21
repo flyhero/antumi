@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MODEL_PROVIDER_PRESETS, ModelProviderInput, connectRpc } from '@antumi/protocol'
+import { MODEL_PROVIDER_PRESETS, ModelProviderInput, connectRpc, type ProviderPlanUsage } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -12,7 +12,7 @@ import { CredentialStore } from './credential-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { ProjectRegistry } from './project-registry'
 import { QuotaAlerts } from './quota-alerts'
-import { ModelProviderStore } from './model-providers'
+import { ModelProviderStore, modelProvidersFor } from './model-providers'
 import { createRpcHandlers } from './rpc-handlers'
 import { startRpcServer, type RpcHandlers } from './rpc-server'
 import { SourceService } from './source-service'
@@ -79,6 +79,38 @@ describe('ModelProviderStore', () => {
     store.setPlanUsage(saved.id, first?.identity ?? '', reading)
     expect(store.get(saved.id)?.planUsage).toBeUndefined()
     expect(store.planUsageTargets()[0]?.identity).not.toBe(first?.identity)
+  })
+
+  it('keeps DeepSeek selectable on phones without sending its balance or refresh errors', async () => {
+    const deepSeek = await store.save(preset({ name: 'DeepSeek', preset: 'deepseek', agents: ['claude'] }))
+    const miniMax = await store.save(preset({ name: 'MiniMax', preset: 'minimax-cn', agents: ['claude'] }))
+    const [balanceTarget, planTarget] = store.planUsageTargets()
+    const codingPlan: ProviderPlanUsage = {
+      status: 'ok', plan: 'Plus', error: null, updatedAt: 1,
+      windows: [{ kind: 'session', model: null, usedPercent: 35, windowMinutes: 300, resetsAt: null }]
+    }
+    store.setPlanUsage(miniMax.id, planTarget?.identity ?? '', codingPlan)
+    const balance: ProviderPlanUsage = {
+      status: 'ok', windows: [], plan: null, error: null, updatedAt: 1,
+      wallet: { balance: '¥38.56', hasCredits: true, unlimited: false }
+    }
+    const phone = { mobile: { deviceId: 'phone', access: 'view' as const } }
+    const readings: ProviderPlanUsage[] = [
+      { status: 'error', windows: [], plan: null, error: 'auth-expired', updatedAt: 0 },
+      balance,
+      { ...balance, status: 'error', error: 'request-failed' }
+    ]
+
+    for (const reading of readings) {
+      store.setPlanUsage(deepSeek.id, balanceTarget?.identity ?? '', reading)
+      const providers = store.list()
+      const [onPhone, planOnPhone] = modelProvidersFor(phone, providers)
+      expect(onPhone).toMatchObject({ id: deepSeek.id, preset: 'deepseek', hasKey: true })
+      expect(onPhone?.planUsage).toBeUndefined()
+      expect(planOnPhone?.planUsage).toEqual(codingPlan)
+      expect(modelProvidersFor({}, providers)[0]?.planUsage).toEqual(reading)
+      expect(store.get(deepSeek.id)?.planUsage).toEqual(reading)
+    }
   })
 
   it('polls once per enabled provider, preserves old-client edits and ignores a reply after disabling', async () => {

@@ -13,6 +13,7 @@ import { pickFolder } from '../desktop-bridge'
 import { t, tr } from '../i18n'
 import { SettingsGroup } from './SettingsControls'
 import { ArrowUpIcon, DownloadIcon } from './icons'
+import { labelValue } from '../text-punctuation'
 
 const CATEGORIES: readonly ConfigTransferCategory[] = ['agents', 'squads', 'discussionPresets', 'chatCommands', 'modelProviders', 'mcpServers']
 const CATEGORY_LABEL = {
@@ -312,10 +313,10 @@ export function ConfigTransferSettings() {
             {result.notes.map((note, index) => <p key={`${note.code}-${index}`} className="settings-note warning">{note.message}</p>)}
             {result.skipped.map((item) => (
               <p key={`skip:${item.category}:${item.sourceId}`} className="settings-note">
-                {t(CATEGORY_LABEL[item.category])} · {item.name ?? item.sourceId}：{skipReasonLabel(item.reason)}
+                {labelValue(`${t(CATEGORY_LABEL[item.category])} · ${item.name ?? item.sourceId}`, skipReasonLabel(item.reason))}
               </p>
             ))}
-            {result.failed.map((item) => <p key={`fail:${item.category}:${item.sourceId}`} className="settings-note warning">{t(CATEGORY_LABEL[item.category])} · {item.name ?? item.sourceId}：{item.error}</p>)}
+            {result.failed.map((item) => <p key={`fail:${item.category}:${item.sourceId}`} className="settings-note warning">{labelValue(`${t(CATEGORY_LABEL[item.category])} · ${item.name ?? item.sourceId}`, item.error)}</p>)}
             <div className="settings-inline-actions">
               <button type="button" className="button ghost" onClick={() => setResult(null)}>{t('ConfigTransfer.close')}</button>
             </div>

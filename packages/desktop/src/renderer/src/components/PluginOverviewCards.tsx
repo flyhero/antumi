@@ -10,9 +10,9 @@ import './plugin-view.css'
 export function PluginOverviewCards() {
   const supported = useCore((s) => s.rpc?.features.includes(PLUGIN_VIEWS_FEATURE) ?? false)
   const plugins = useCore((s) => s.plugins)
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   if (!supported) return null
-  const entries = pluginViewEntries(plugins, 'overview', locale)
+  const entries = pluginViewEntries(plugins, 'overview', language)
   if (entries.length === 0) return null
   return <div className="dashboard-grid plugin-overview-cards">{entries.map((entry) => {
     const heading = `plugin-card-${entry.plugin}-${entry.view.id}`

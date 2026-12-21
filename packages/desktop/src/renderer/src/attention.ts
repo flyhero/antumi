@@ -65,6 +65,31 @@ export function squadMemberName(run: SquadRun, conversation: Conversation): stri
   return member?.name || conversation.profile?.name || conversation.title
 }
 
+// A question asked in passing can still hold up delivery once the member's turn ends.
+export function holdsSquadResult(run: SquadRun, member: Conversation | undefined): boolean {
+  return run.state === 'running' && !!member && asking(member) && member.chat?.request?.kind === 'question'
+    && run.works.some(work => work.conversationId === member.id && work.state === 'awaiting' && !work.delivered)
+}
+
+// The run and the chat arrive independently. Only alert when the second change completes the pair.
+export function newSquadQuestions(prev: Snapshot, next: Snapshot): Notice[] {
+  const notices: Notice[] = []
+  for (const member of Object.values(next.conversations)) {
+    const runId = member.squadRunId
+    if (!runId || !asking(member) || archived(member)) continue
+    const run = next.squadRuns?.[runId]
+    const previous = prev.squadRuns?.[runId]
+    const before = prev.conversations[member.id]
+    if (!run || !previous || !before || (run === previous && member === before)) continue
+    if (next.tasks[run.taskId]?.status !== 'running' || !holdsSquadResult(run, member)) continue
+    const request = member.chat?.request
+    const was = before.chat?.request
+    if (holdsSquadResult(previous, before) && request?.requestId === was?.requestId && (request?.open ?? 0) <= (was?.open ?? 0)) continue
+    notices.push({ title: run.squad.name, body: t('SquadWorkPanel.resultHeld'), target: { kind: 'conversation', id: member.id } })
+  }
+  return notices
+}
+
 function squadLeaderName(runs: Snapshot['squadRuns'], taskId: string, conversationId: string | null): string | null {
   if (!conversationId || !runs) return null
   const run = Object.values(runs).find((each) => each.taskId === taskId && each.leaderConversationId === conversationId)
@@ -122,7 +147,7 @@ export function actionableItems(s: Pick<Snapshot, 'tasks' | 'conversations' | 's
       const run = s.squadRuns?.[conversation.squadRunId]
       const task = run ? s.tasks[run.taskId] : undefined
       if (!run || !task || task.status === 'done' || task.status === 'abandoned' || !waitingOrAsking(conversation)) continue
-      const reasons = conversation.delegation?.open && !waitingOrAsking(conversation) ? [] : chatReasons(conversation)
+      const reasons: ActionableReason[] = task.status === 'running' && holdsSquadResult(run, conversation) ? ['awaiting'] : chatReasons(conversation)
       const primaryReason = reasons[0]
       if (primaryReason) items.push({ target: { kind: 'task', id: task.id }, title: `${task.title} · ${squadMemberName(run, conversation)}`, agent: conversation.agent,
         projectPaths: task.repos.map((repo) => repo.path), conversationId: conversation.id, primaryReason, reasons, request: requestOf(conversation, reasons), updatedAt: conversation.updatedAt })
@@ -198,7 +223,7 @@ export function named(conversation: Conversation, tasks: Snapshot['tasks'], runs
 // Team delivery follows the task entering review. The request card can replace waiting notices,
 // and the island can replace notices for ordinary turn completions.
 export function noticesBetween(prev: Snapshot, next: Snapshot, tellWaiting = true, tellFinished = true): Notice[] {
-  const notices: Notice[] = []
+  const notices = tellWaiting ? newSquadQuestions(prev, next) : []
   const runs = Object.values(next.squadRuns ?? {})
   if (prev.conversations !== next.conversations) {
     for (const conversation of Object.values(next.conversations)) {

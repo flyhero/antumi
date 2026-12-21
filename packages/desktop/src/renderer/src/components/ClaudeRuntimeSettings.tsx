@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { CLAUDE_AUTO_COMPACT_MAX, CLAUDE_AUTO_COMPACT_MIN, type ChatSettings } from '@antumi/protocol'
 import { setChatSettings, useCore } from '../core-store'
 import { t } from '../i18n'
+import { PromptSuggestionsRow } from './PromptSuggestionsSetting'
 import { SettingsRow, Toggle } from './SettingsControls'
 
 function WindowInput({ tokens }: { tokens: number | null }) {
@@ -33,15 +34,16 @@ function WindowInput({ tokens }: { tokens: number | null }) {
   )
 }
 
-// Claude Code's own part of its runtime settings dialog; an older core offers neither field.
-export function claudeRuntimeShown(settings: ChatSettings): boolean {
-  return settings.claudeAutoCompactWindow !== undefined || settings.userBrowser !== undefined
+// Claude Code's own part of its runtime settings dialog: the next-message switch is there on any core.
+export function claudeRuntimeShown(_settings: ChatSettings): boolean {
+  return true
 }
 
 export function ClaudeRuntimeFields() {
   const tokens = useCore((state) => state.chatSettings?.claudeAutoCompactWindow)
   const userBrowser = useCore((state) => state.chatSettings?.userBrowser)
   return <>
+    <PromptSuggestionsRow agent="claude" startsLater />
     {tokens !== undefined && <WindowInput key={tokens} tokens={tokens} />}
     {userBrowser !== undefined && (
       <SettingsRow

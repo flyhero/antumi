@@ -1,6 +1,11 @@
 import { appendFileSync } from 'node:fs'
 import net from 'node:net'
 
+// Detached like the real backends, so nothing ends it with the test: the test kills it by the pid it
+// records, and it ends itself in any case once no test could still be using it.
+appendFileSync(process.env.STUB_PIDS, `${process.pid}\n`)
+setTimeout(() => process.exit(0), 120_000)
+
 // Recorded before the socket is bound so a reader of the log knows the process ran.
 appendFileSync(process.env.STUB_SPAWN_LOG, 'daemon\n')
 

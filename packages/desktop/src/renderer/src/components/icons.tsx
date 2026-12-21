@@ -360,7 +360,17 @@ function OpenClawMark() {
   )
 }
 
-const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark, openclaw: OpenClawMark } satisfies Record<AgentKind, () => ReactElement>
+// PenguinHarness' own mark (penguin.ooo favicon): a penguin in one colour, eyes, beak and belly
+// cut out.
+function PenguinMark() {
+  return (
+    <svg className="agent-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path fillRule="evenodd" d="M12 1.8c-4.4 0-7.6 3.4-7.6 8.1 0 1.9.5 3.6 1.4 5-1 1.4-1.5 3-1.5 4.7 0 2.6 3.1 4.1 7.7 4.1s7.7-1.5 7.7-4.1c0-1.7-.5-3.3-1.5-4.7.9-1.4 1.4-3.1 1.4-5C19.6 5.2 16.4 1.8 12 1.8ZM9.3 7.05a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 0 0 0-2.3ZM14.7 7.05a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 0 0 0-2.3ZM12 9.1l1.5 1.4-1.5 1.5-1.5-1.5L12 9.1ZM12 12.6c-2.7 0-4.6 2.4-4.6 5.1 0 2.4 1.9 3.7 4.6 3.7s4.6-1.3 4.6-3.7c0-2.7-1.9-5.1-4.6-5.1Z" />
+    </svg>
+  )
+}
+
+const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark, hermes: HermesMark, workbuddy: WorkBuddyMark, mcode: MiniMaxMark, qoder: QoderMark, qodercn: QoderMark, kiro: KiroMark, doubao: DoubaoMark, raccoon: RaccoonMark, openclaw: OpenClawMark, penguin: PenguinMark } satisfies Record<AgentKind, () => ReactElement>
 
 export function AgentIcon({ agent }: { agent: AgentKind | null }) {
   if (agent === null) return <NoAgentMark />
@@ -1489,6 +1499,26 @@ export function ShieldCheckIcon() {
       <path d="m9.5 12.4 1.4286 1.6L14.5 10" />
     </svg>
   )
+}
+
+// The permission modes' shields, one outline with a different mark inside: the strictness reads
+// from the mark, not from a colour.
+const SHIELD = "M21 11.9914c0-.568 0-1.0918 0-1.5747 0-3.19763 0-4.79642-.3775-5.33429-.3775-.53787-1.8808-1.05245-4.8874-2.08162l-.5728-.19607C13.595 2.26824 12.8114 2 12 2s-1.595.26824-3.16228.80472l-.57281.19607C5.25832 4.02996 3.75503 4.54454 3.37752 5.08241 3 5.62028 3 7.21907 3 10.4167v1.5747c0 5.638 4.23896 8.3741 6.89856 9.5359C10.62 21.8424 10.9807 22 12 22s1.38-.1576 2.1014-.4727C16.761 20.3655 21 17.6294 21 11.9914Z"
+
+export function ShieldIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /></svg>
+}
+
+export function ShieldPlusIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /><path d="M12 9.2v5.6M9.2 12h5.6" /></svg>
+}
+
+export function ShieldEllipsisIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" strokeWidth="2.2" /></svg>
+}
+
+export function ShieldOffIcon() {
+  return <svg {...solarStroked}><path d={SHIELD} /><path d="m5 4.5 14 15" /></svg>
 }
 
 // Solar Linear Bolt: a speed tier.

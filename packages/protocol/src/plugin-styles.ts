@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { translationsOf } from './localization'
 
 // Looks a plugin ships as data (docs/PLUGIN-SYSTEM-PLAN.md, 贡献点一览): Markdown themes in the
 // format the desktop already imports, and interface palettes. Core serves the files (plugins.styleFiles)
@@ -75,7 +76,7 @@ export const PluginPaletteFile = z.object({
   version: z.literal(1),
   id: PluginPaletteId,
   name: z.string().trim().min(1).max(64),
-  translations: z.object({ en: z.object({ name: z.string().min(1).max(64).optional() }) }).optional(),
+  translations: translationsOf(z.object({ name: z.string().min(1).max(64).optional() })).optional(),
   light: PaletteSide,
   dark: PaletteSide
 })

@@ -14,6 +14,8 @@ import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { gemini } from './agents/gemini/gemini-adapter'
+import { antigravity } from './agents/antigravity/antigravity-adapter'
+import { stopTurn } from './turn-stop'
 import { STEER_TIMING } from './chat-host'
 import { ProjectConfigStore } from './project-config'
 import { ProjectRegistry } from './project-registry'
@@ -68,6 +70,7 @@ describe('squad execution', () => {
     store = new SquadStore(path.join(root, 'antumi.db'))
     const events = { deferSubmit, squad: () => {}, run: (run: SquadRun) => changed.push(run), workFailed: (notice: typeof failures[number]) => failures.push(notice) }
     squads = new SquadService(store, service, chats, events)
+    squads.setWorkspaces({ root: path.join(root, 'worktrees'), setup: null })
     service.setSquads(squads); chats.setSquadGuard((conversation) => squads.guardMember(conversation))
     chats.setSquadLeader((conversation) => squads.leads(conversation))
     chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 6 } }, () => squads.tick())
@@ -682,6 +685,116 @@ describe('squad execution', () => {
     expect(squads.runs(taskId)).toEqual([])
   })
 
+  it.each(['interrupt', 'stop'] as const)('can %s a leader still signing in, before its run is saved', async (action) => {
+    await squads.update(squad.id, withAgent(squad.leaderId, 'antigravity'))
+    vi.spyOn(chats, 'validateStartOptions').mockResolvedValue(undefined)
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const before = service.get(taskId)
+    const starting = squads.start(taskId).catch((error: unknown) => error)
+    await waitFor(() => Boolean(chatsStore.byTask(taskId)?.sessionId))
+    const leader = chatsStore.byTask(taskId)!.id
+    const sessionId = chats.get(leader).sessionId!
+    const written = (method: string) => vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    await written('initialize')
+    daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+    await written('authenticate')
+    const draft = squads.roster(leader)!
+    expect(draft).toMatchObject({ state: 'running', leaderConversationId: leader })
+    expect(squads.runs(taskId)).toEqual([])
+
+    // What the composer's stop and the conversation's stop each do (conversations.interrupt / conversations.stop).
+    if (action === 'interrupt') await stopTurn({ conversations: chats, squads }, leader)
+    else {
+      await expect(squads.control(draft.id, 'stop')).resolves.toMatchObject({ id: draft.id, state: 'paused' })
+      await chats.stop(leader)
+    }
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.killed).toEqual([{ sessionId, force: false }])
+    expect(daemon.written(sessionId)).not.toContainEqual(expect.objectContaining({ method: 'session/prompt' }))
+    expect(squads.runs(taskId)).toEqual([])
+    expect(squads.roster(leader)).toBeNull()
+    expect(service.isLaunching(taskId)).toBe(false)
+    expect(service.get(taskId)).toMatchObject({ status: 'pending', squadId: before.squadId, agent: before.agent })
+    expect(chats.get(leader)).toMatchObject({ sessionId: null, starting: false })
+    await expect(service.cancel(taskId, undefined)).resolves.toMatchObject({ status: 'abandoned' })
+  })
+
+  it('cancels a task whose leader is still signing in, in one go', async () => {
+    await squads.update(squad.id, withAgent(squad.leaderId, 'antigravity'))
+    vi.spyOn(chats, 'validateStartOptions').mockResolvedValue(undefined)
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const starting = squads.start(taskId).catch((error: unknown) => error)
+    await waitFor(() => Boolean(chatsStore.byTask(taskId)?.sessionId))
+    const leader = chatsStore.byTask(taskId)!.id
+    const sessionId = chats.get(leader).sessionId!
+    const written = (method: string) => vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    await written('initialize')
+    daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+    await written('authenticate')
+    expect(service.isLaunching(taskId)).toBe(true)
+
+    await expect(service.cancel(taskId, undefined)).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.killed).toEqual([{ sessionId, force: false }])
+    expect(daemon.written(sessionId)).not.toContainEqual(expect.objectContaining({ method: 'session/prompt' }))
+    expect(squads.runs(taskId)).toEqual([])
+    expect(squads.roster(leader)).toBeNull()
+    expect(service.isLaunching(taskId)).toBe(false)
+    expect(chats.get(leader)).toMatchObject({ sessionId: null, starting: false })
+  })
+
+  it('cancels a task whose leader is stopped before its agent has spawned', async () => {
+    let entered = false
+    let release = () => {}
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    chats.setGitGuard(async () => { if (chatsStore.byTask(taskId)?.workspaceReadOnly && !entered) { entered = true; await hold } })
+    const starting = squads.start(taskId).catch((error: unknown) => error)
+    await waitFor(() => entered)
+    const cancelling = service.cancel(taskId, undefined)
+    await waitFor(() => squads.roster(chatsStore.byTask(taskId)!.id)?.state === 'paused')
+    release()
+    await expect(cancelling).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.spawns).toHaveLength(0)
+    expect(squads.runs(taskId)).toEqual([])
+  })
+
+  it('calls off a leader stopped before its agent has spawned', async () => {
+    let entered = false
+    let release = () => {}
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    chats.setGitGuard(async () => { if (chatsStore.byTask(taskId)?.workspaceReadOnly && !entered) { entered = true; await hold } })
+    const starting = squads.start(taskId).catch((error: unknown) => error)
+    await waitFor(() => entered)
+    const leader = chatsStore.byTask(taskId)!.id
+    const stopping = stopTurn({ conversations: chats, squads }, leader)
+    await waitFor(() => squads.roster(leader)?.state === 'paused')
+    release()
+    await stopping
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.spawns).toHaveLength(0)
+    expect(squads.runs(taskId)).toEqual([])
+    expect(service.get(taskId)).toMatchObject({ status: 'pending' })
+    expect(chats.get(leader)).toMatchObject({ sessionId: null, starting: false })
+    await expect(start()).resolves.toMatchObject({ state: 'running' })
+  })
+
+  it('cancels a task whose leader is still on its way to planning, before its chat starts', async () => {
+    let entered = false
+    let release = () => {}
+    const hold = new Promise<void>((resolve) => { release = resolve })
+    service.setGitGuard(async () => { if (!entered) { entered = true; await hold } })
+    const starting = squads.start(taskId, false, {}, squad.id, undefined, true).catch((error: unknown) => error)
+    await waitFor(() => entered)
+    const cancelling = service.cancel(taskId, undefined)
+    release()
+    await expect(cancelling).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.spawns).toHaveLength(0)
+  })
+
   it('validates the leader and read-only members against the run\'s mode when starting', async () => {
     const validated: Array<{ agent: string; permissionMode?: string }> = []
     const original = chats.validateStartOptions.bind(chats)
@@ -1095,6 +1208,71 @@ describe('squad execution', () => {
     expect(service.get(taskId).status).toBe('running')
   })
 
+  it.each([
+    { member: 2, capability: 'readOnly' },
+    { member: 3, capability: 'develop' }
+  ] as const)('keeps the leader reachable while member $member waits for $capability work', async ({ member, capability }) => {
+    await start()
+    await dispatch(id(2))
+    await dispatch(id(member), capability)
+    await releaseLeader()
+    const first = workSession(current().works[0]!)
+    await service.resumeChat(taskId)
+    await squads.reconcile()
+    await Promise.all([squads.reconcile(), chats.send(leaderId(), 'Any progress?', [], false, false, 'progress', undefined, true)])
+    const session = chats.get(leaderId()).sessionId!
+    expect(JSON.stringify(userFrames(session))).toContain('Any progress?')
+    expect(workSession(current().works[0]!)).toBe(first)
+    expect(current().works[1]?.state).toBe('queued')
+
+    complete(session, 'Still working')
+    complete(first)
+    await waitFor(() => current().works[0]?.delivered === true)
+    await releaseLeader()
+    await squads.reconcile()
+    expect(current().works[1]?.state).toBe('running')
+    expect(userFrames(workSession(current().works[1]!))).toHaveLength(1)
+  })
+
+  it('keeps the leader available for consecutive messages while queued work is blocked', async () => {
+    await start()
+    const first = await dispatch(id(2))
+    const second = await dispatch(id(2))
+    const findWork = (workId: string) => current().works.find((work) => work.id === workId)!
+    await releaseLeader()
+    expect(findWork(first.id).state).toBe('running')
+    expect(findWork(second.id).state).toBe('queued')
+
+    await service.resumeChat(taskId)
+    const spawnsWithLeader = daemon.spawns.length
+    await chats.send(leaderId(), 'Please keep the API stable')
+    const leaderSession = chats.get(leaderId()).sessionId!
+    complete(leaderSession, 'noted')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+    await squads.reconcile()
+    expect(chats.get(leaderId()).sessionId).toBe(leaderSession)
+    expect(daemon.killed.some((entry) => entry.sessionId === leaderSession)).toBe(false)
+
+    await chats.send(leaderId(), 'One more change')
+    expect(chats.get(leaderId()).chat?.turn).toBe('running')
+    expect(userFrames(leaderSession)).toHaveLength(2)
+    complete(leaderSession, 'done')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+    await squads.reconcile()
+    expect(findWork(first.id).state).toBe('running')
+    expect(findWork(second.id)).toMatchObject({ state: 'queued', conversationId: null })
+    expect(daemon.spawns).toHaveLength(spawnsWithLeader)
+
+    complete(workSession(findWork(first.id)), 'first done')
+    await waitFor(() => findWork(first.id).delivered === true)
+    const spawnsBeforeSecond = daemon.spawns.length
+    await releaseLeader()
+    await squads.reconcile()
+    expect(findWork(second.id).state).toBe('running')
+    expect(daemon.spawns).toHaveLength(spawnsBeforeSecond + 1)
+    expect(userFrames(workSession(findWork(second.id)))).toHaveLength(1)
+  })
+
   it('serializes developers, runs analysis in parallel and reports each result once', async () => {
     await start()
     const first = await dispatch(id(2)); const second = await dispatch(id(3)); const review = await dispatch(id(4), 'readOnly')
@@ -1115,6 +1293,202 @@ describe('squad execution', () => {
     expect(chats.get(runningFirst.conversationId!).sessionId).toBeNull()
     await squads.reconcile()
     expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('成员工作结果'))).toHaveLength(1)
+  })
+
+  const isolated = (scope?: string[]) => squads.dispatch(leaderId(), id(2), 'Build on your branch', 'develop', undefined, scope, 'worktree')
+  function initProject() {
+    const repo = service.get(taskId).repos[0]!.path
+    execFileSync('git', ['init', '-q', '-b', 'main', repo])
+    commit(repo, 'initial')
+  }
+  function commit(dir: string, message: string) {
+    execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', message])
+  }
+
+  it('runs independent and exclusive shared developers together from the task HEAD and reports the member branch', async () => {
+    initProject()
+    await start()
+    const taskDir = service.get(taskId).repos[0]!.worktreePath!
+    commit(taskDir, 'only on the task branch')
+    const head = execFileSync('git', ['-C', taskDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    await isolated()
+    await dispatch(id(3))
+    await releaseLeader()
+    await waitFor(() => current().works.every((work) => work.state === 'running'))
+    const work = current().works[0]!
+    const tree = work.worktree!
+    expect(tree.base).toBe(head)
+    expect(tree.dir).not.toBe(taskDir)
+    expect(chats.get(work.conversationId!).workspacePath).toBe(tree.dir)
+    expect(() => squads.confirmWorktreeClosed(work.id)).toThrow()
+    commit(tree.dir, 'member implementation')
+    complete(workSession(work))
+    await waitFor(() => current().works[0]!.delivered)
+    expect(current().works[0]!.result).toContain(tree.branch)
+    expect(current().works[0]!.result).toContain('member implementation')
+    expect(current().works[0]!.worktree?.outcome?.commits).toBe(1)
+    expect(squads.confirmWorktreeClosed(work.id)).toBe(true)
+    expect(execFileSync('git', ['-C', taskDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()).toBe(head)
+  })
+
+  it('runs the trusted setup in the independent checkout while another developer works', async () => {
+    const { trust } = withProjectSetup()
+    await trust()
+    const repo = service.get(taskId).repos[0]!.path
+    const configs = new ProjectConfigStore(path.join(root, 'project-trust.json'))
+    let finishSetup = (_notes: string[]) => {}
+    const pending = new Promise<string[]>((resolve) => { finishSetup = resolve })
+    const setUp = vi.fn(() => pending)
+    squads.setWorkspaces({ root: path.join(root, 'worktrees'), setup: { requireTrusted: (paths) => configs.requireTrusted(paths), setUp } })
+    await start()
+    await isolated()
+    await dispatch(id(3))
+    await releaseLeader()
+    const [member, shared] = current().works
+    expect(member?.worktree?.stage).toBe('setup')
+    expect(shared?.state).toBe('running')
+    expect(setUp).toHaveBeenCalledWith(member?.conversationId, [{ topLevel: repo, dir: member?.worktree?.dir }], expect.any(Array), expect.any(AbortSignal))
+    finishSetup(['setup feedback'])
+    await waitFor(() => current().works[0]!.state === 'running')
+    expect(JSON.stringify(userFrames(workSession(current().works[0]!)))).toContain('setup feedback')
+  })
+
+  it('refuses non-Git, scoped and read-only worktree dispatch', async () => {
+    await start()
+    await expect(isolated()).rejects.toThrow('改用 scope')
+    await expect(isolated(['src'])).rejects.toThrow('不能带 scope')
+    await expect(squads.dispatch(leaderId(), id(4), 'review', 'readOnly', undefined, undefined, 'worktree')).rejects.toThrow('只有开发工作')
+  })
+
+  it('refuses a member branch when the task checkout has an untracked file', async () => {
+    initProject()
+    await start()
+    writeFileSync(path.join(service.get(taskId).repos[0]!.worktreePath!, 'new file'), 'pending')
+    await expect(isolated()).rejects.toThrow('先派一项提交工作或改用 scope')
+    expect(current().works).toHaveLength(0)
+  })
+
+  it('reports only the failed shared developer’s scoped status, including staged and untracked files', async () => {
+    initProject()
+    await start()
+    await squads.dispatch(leaderId(), id(2), 'Build the API', 'develop', undefined, ['api'])
+    await squads.dispatch(leaderId(), id(3), 'Build the UI', 'develop', undefined, ['ui'])
+    await releaseLeader()
+    await waitFor(() => current().works.every((work) => work.state === 'running'))
+    const dir = service.get(taskId).repos[0]!.worktreePath!
+    mkdirSync(path.join(dir, 'api'))
+    mkdirSync(path.join(dir, 'ui'))
+    writeFileSync(path.join(dir, 'api', 'pending file'), 'new')
+    writeFileSync(path.join(dir, 'api', 'staged'), 'staged')
+    execFileSync('git', ['-C', dir, 'add', 'api/staged'])
+    writeFileSync(path.join(dir, 'ui', 'unrelated'), 'other member')
+    complete(workSession(current().works[0]!), 'could not finish', true)
+    await waitFor(() => current().works[0]!.delivered)
+    expect(current().works[0]!.changedFiles?.sort()).toEqual(['api/pending file', 'api/staged'])
+    const message = chats.messages(leaderId()).at(-1)!.text
+    expect(message).toContain('api/pending file')
+    expect(message).not.toContain('ui/unrelated')
+  })
+
+  it('caps the exclusive shared checkout status on cancellation and keeps the files', async () => {
+    initProject()
+    await start()
+    await dispatch(id(2))
+    await releaseLeader()
+    const dir = service.get(taskId).repos[0]!.worktreePath!
+    for (let n = 0; n < 201; n++) writeFileSync(path.join(dir, String(n)), 'pending')
+    await squads.cancel(taskId)
+    const work = current().works[0]!
+    expect(work.state).toBe('cancelled')
+    expect(work.changedFiles).toHaveLength(200)
+    expect(work.changedFilesTruncated).toBe(true)
+    expect(work.result).toContain('工作区里未提交的改动')
+    expect(work.result).toContain('已截断')
+    expect(readFileSync(path.join(dir, '200'), 'utf8')).toBe('pending')
+  })
+
+  it('returns commits and leftover files from the failed member checkout', async () => {
+    initProject()
+    await start()
+    await isolated()
+    await releaseLeader()
+    const member = current().works[0]!
+    const dir = member.worktree!.dir
+    commit(dir, 'partial implementation')
+    writeFileSync(path.join(dir, 'unfinished'), 'pending')
+    complete(workSession(member), 'could not finish', true)
+    await waitFor(() => current().works[0]!.delivered)
+    const work = current().works[0]!
+    expect(work.changedFiles).toEqual(['unfinished'])
+    expect(work.result).toContain(member.worktree!.branch)
+    expect(work.result).toContain('partial implementation')
+  })
+
+  it('reads edit-tool paths from a non-Git member chat and filters reads and out-of-scope edits', async () => {
+    await start()
+    await squads.dispatch(leaderId(), id(2), 'Build the API', 'develop', undefined, ['api'])
+    await releaseLeader()
+    const session = workSession(current().works[0]!)
+    const content = [
+      { type: 'tool_use', id: 'write', name: 'Write', input: { file_path: 'api/new.ts', content: 'hello' } },
+      { type: 'tool_use', id: 'read', name: 'Read', input: { file_path: 'api/readonly.ts' } },
+      { type: 'tool_use', id: 'other', name: 'Write', input: { file_path: 'ui/other.ts', content: 'other' } }
+    ]
+    daemon.emit(session, { type: 'assistant', uuid: 'edits', message: { id: 'm-edits', content }, parent_tool_use_id: null })
+    daemon.emit(session, { type: 'user', message: { role: 'user', content: content.map((tool) => ({ type: 'tool_result', tool_use_id: tool.id, content: 'ok' })) }, parent_tool_use_id: null })
+    expect(chats.chatPage(current().works[0]!.conversationId!).items).toContainEqual(expect.objectContaining({ kind: 'tool', name: 'Write', status: 'done' }))
+    complete(session, 'could not finish', true)
+    await waitFor(() => current().works[0]!.delivered)
+    expect(current().works[0]!.changedFiles).toEqual([path.join('api', 'new.ts')])
+    expect(current().works[0]!.result).toContain('非 Git 项目')
+  })
+
+  it('runs developers on directories that do not overlap at once, telling each who else is editing where', async () => {
+    await start()
+    const api = await squads.dispatch(leaderId(), id(2), 'Build the API', 'develop', undefined, ['src/api'])
+    const web = await squads.dispatch(leaderId(), id(3), 'Build the page', 'develop', undefined, ['src/web'])
+    expect(api.scope).toEqual([path.join(service.get(taskId).repos[0]!.path, 'src', 'api')])
+    await releaseLeader()
+    await waitFor(() => current().works.filter((work) => work.state === 'running').length === 2)
+    const brief = JSON.stringify(userFrames(workSession(current().works.find((work) => work.id === web.id)!)))
+    expect(brief).toContain('你只能修改这些目录里的文件：src/web')
+    expect(brief).toContain('正同时在这个工作区改文件的成员：Build（src/api）')
+  })
+
+  it('queues a developer whose directories overlap one at work, or that claims none', async () => {
+    await start()
+    const api = await squads.dispatch(leaderId(), id(2), 'Build the API', 'develop', undefined, ['src/api'])
+    const wide = await squads.dispatch(leaderId(), id(3), 'Tidy all of src', 'develop', undefined, ['src'])
+    await releaseLeader()
+    await waitFor(() => current().works.find((work) => work.id === api.id)?.state === 'running')
+    expect(current().works.find((work) => work.id === wide.id)?.state).toBe('queued')
+    complete(workSession(current().works.find((work) => work.id === api.id)!))
+    await waitFor(() => current().works.find((work) => work.id === api.id)?.delivered === true)
+    await releaseLeader()
+    await waitFor(() => current().works.find((work) => work.id === wide.id)?.state === 'running')
+    const whole = await squads.dispatch(leaderId(), id(2), 'Commit the work', 'develop')
+    expect(whole.scope).toBeNull()
+    await expect(squads.dispatch(leaderId(), id(4), 'Review', 'readOnly', undefined, ['src'])).rejects.toMatchObject({ reason: 'invalid-params' })
+    await expect(squads.dispatch(leaderId(), id(2), 'Outside', 'develop', undefined, ['../elsewhere'])).rejects.toMatchObject({ reason: 'invalid-params' })
+  })
+
+  it('lets only the leader steer its running work without dispatching another turn', async () => {
+    await start()
+    const work = await dispatch(id(2))
+    const steer = (workId = work.id) => squads.steer(leaderId(), workId, 'Keep the API')
+    await expect(steer()).rejects.toMatchObject({ reason: 'chat-no-steer' })
+    await releaseLeader()
+    const running = current().works[0]!
+    const member = running.conversationId!
+    await expect(squads.steer(member, work.id, 'wrong caller')).rejects.toMatchObject({ reason: 'squad-not-leader' })
+    await expect(steer(id(99))).rejects.toMatchObject({ reason: 'squad-managed' })
+    await steer()
+    expect(chats.chatPage(member).items.filter((item) => item.kind === 'user' && item.steer)).toMatchObject([{ text: '队长补充：Keep the API' }])
+    complete(workSession(running))
+    await waitFor(() => current().works[0]?.state === 'completed')
+    await expect(steer()).rejects.toMatchObject({ reason: 'squad-managed' })
+    expect(chats.chatPage(member).items.filter((item) => item.kind === 'turn')).toHaveLength(1)
+    expect(current().works).toHaveLength(1)
   })
 
   it('takes the user\'s message into a member\'s running turn, and nothing else from them', async () => {

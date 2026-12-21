@@ -75,6 +75,14 @@ describe('status bar usage visibility', () => {
     expect(render()).toBe('')
   })
 
+  it('shows a zero balance for Raccoon without a subscription or quota windows', () => {
+    useCore.setState({ usage: { raccoon: { ...reading('raccoon'), windows: [], wallet: { balance: '0', hasCredits: false, unlimited: false } } } })
+    const html = render()
+    expect(html).toContain('小浣熊')
+    expect(html).toContain('>0<')
+    expect(html).not.toContain('usage-meter')
+  })
+
   it('keeps a failed read with nothing read yet, so its warning still shows', () => {
     useCore.setState({ usage: { claude: { ...reading('claude', 'error'), error: 'auth-expired' } } })
     expect(render()).toContain('usage-stale')
@@ -88,6 +96,21 @@ describe('status bar usage visibility', () => {
     usePreferences.setState({ hiddenUsageProviders: ['minimax-cn-1'] })
     expect(render()).not.toContain('MiniMax 套餐')
     usePreferences.setState({ hiddenUsageProviders: [], showUsage: false })
+    expect(render()).toBe('')
+  })
+
+  it('shows a provider balance without a percentage, including zero and stale amounts', () => {
+    const wallet = { balance: '$0.00', toppedUp: '$0.00', granted: '$0.00', hasCredits: false, unlimited: false }
+    const usage = plan({ windows: [], plan: null, wallet })
+    const deepseek = { ...provider(usage), id: 'ds', name: 'DeepSeek', preset: 'deepseek' } as const
+    useCore.setState({ modelProviders: [deepseek] })
+    usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
+    expect(render()).toContain('$0.00')
+    expect(render()).not.toContain('usage-meter')
+    useCore.setState({ modelProviders: [{ ...deepseek, planUsage: { ...usage, status: 'error', error: 'request-failed' } }] })
+    expect(render()).toContain('usage-stale')
+    expect(render()).toContain('$0.00')
+    usePreferences.setState({ hiddenUsageProviders: ['ds'] })
     expect(render()).toBe('')
   })
 

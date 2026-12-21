@@ -1,4 +1,4 @@
-import { ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, LanguagePreference, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
+import { ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { BACKDROPS, BACKDROP_MODES, BACKDROP_SCOPES, BACKDROP_FITS } from './backdrops'
@@ -12,6 +12,7 @@ import { VoicePreferences } from './voice/voice-preferences'
 import { COLLAPSED_NAVIGATION_WIDTH, DEFAULT_CONVERSATION_LIST_WIDTH, DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from './sidebar-width'
 import { SetupProgress } from './setup-progress'
 import { ShortcutSettings } from '../../shared/keyboard-shortcuts'
+import { LanguagePreference } from '../../shared/ui-languages'
 
 export const MAX_PROJECT_NAME = 100
 export const MIN_FILE_TREE_WIDTH = 120

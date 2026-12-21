@@ -308,12 +308,16 @@ export async function archiveConversations(ids: readonly string[]): Promise<numb
 export async function deleteConversation(conversation: Conversation): Promise<boolean> {
   const { note, delegates } = await deleteImpact([conversation.id])
   const worktrees = await worktreesToOffer([conversation.id], delegates)
+  const request = {
+    message: (worktrees.length > 0 ? t('ConversationActions.deleteThisConversationWithItsWorktree') : t('ConversationActions.deleteThisConversationAndItsChatHistoryProject')) + note,
+    confirm: t('ChatCommandSettings.delete'), danger: true, focusConfirm: true
+  }
   let clean = false
   if (worktrees.length > 0) {
-    const answer = await askConfirmWithOption({ message: t('ConversationActions.deleteThisConversationWithItsWorktree') + note, confirm: t('ChatCommandSettings.delete'), danger: true, option: { label: cleanWorktreesLabel(worktrees.length), checked: true } })
+    const answer = await askConfirmWithOption({ ...request, option: { label: cleanWorktreesLabel(worktrees.length), checked: true } })
     if (!answer) return false
     clean = answer.option
-  } else if (!await askConfirm({ message: t('ConversationActions.deleteThisConversationAndItsChatHistoryProject') + note, confirm: t('ChatCommandSettings.delete'), danger: true })) {
+  } else if (!await askConfirm(request)) {
     return false
   }
   const deleted = (await perform((rpc) => rpc.call('conversations.delete', { id: conversation.id }))) !== null

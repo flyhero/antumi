@@ -263,7 +263,8 @@ describe('environment check', () => {
         { tool: 'kiro', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'doubao', status: 'missing', version: null, path: null, signedIn: null },
         { tool: 'raccoon', status: 'missing', version: null, path: null, signedIn: null },
-        { tool: 'openclaw', status: 'missing', version: null, path: null, signedIn: null }
+        { tool: 'openclaw', status: 'missing', version: null, path: null, signedIn: null },
+        { tool: 'penguin', status: 'missing', version: null, path: null, signedIn: null }
       ],
       detectedAgents: [{ id: 'claude', name: 'Claude Code', locations: [{ source: 'cli', path: path.join(bin, 'claude') }] }],
       // Antumi downloads Antigravity's server itself, so offers it with no application found.
@@ -273,13 +274,27 @@ describe('environment check', () => {
     })
   })
 
+  it('offers winget only when present on the Windows core', async () => {
+    const service = new EnvironmentService({ pathEnv: bin, platform: 'win32', signedIn: {} })
+    expect((await service.check()).checks[0]?.gitInstaller).toBeUndefined()
+    writeFileSync(path.join(bin, 'winget.exe'), '')
+    expect((await service.check(true)).checks[0]?.gitInstaller).toEqual({ manager: 'winget', sudo: false })
+  })
+
+  it.skipIf(process.platform === 'win32')('detects a Linux installer without executing it', async () => {
+    fakeTool('sudo', '')
+    fakeTool('apt-get', '')
+    const service = new EnvironmentService({ pathEnv: bin, platform: 'linux', signedIn: {} })
+    expect((await service.check()).checks[0]?.gitInstaller).toEqual({ manager: 'apt-get', sudo: process.getuid?.() !== 0 })
+  })
+
   it.skipIf(process.platform === 'win32')('counts the macOS stand-in for git as missing, without running it', async () => {
     // Running the stand-in would offer the developer tools in a system dialog.
     const file = path.join(bin, 'git')
     writeFileSync(file, `#!/bin/sh\ntouch "${path.join(root, 'ran')}"\necho "git version 9.9.9"\n`)
     chmodSync(file, 0o755)
     const stub = new EnvironmentService({ pathEnv: bin, platform: 'darwin', applicationDirs: [root], signedIn: {}, macGitStub: async (found) => found === file })
-    expect((await stub.check()).checks[0]).toEqual({ tool: 'git', status: 'missing', version: null, path: null, signedIn: null })
+    expect((await stub.check()).checks[0]).toEqual({ tool: 'git', gitInstaller: { manager: 'xcode-select', sudo: false }, status: 'missing', version: null, path: null, signedIn: null })
     expect(existsSync(path.join(root, 'ran'))).toBe(false)
     const real = new EnvironmentService({ pathEnv: bin, platform: 'darwin', applicationDirs: [root], signedIn: {}, macGitStub: async () => false })
     expect((await real.check()).checks[0]).toMatchObject({ tool: 'git', status: 'ok', version: '9.9.9' })

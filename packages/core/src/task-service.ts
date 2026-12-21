@@ -79,7 +79,7 @@ export type BranchNamer = (agent: AgentKind, title: string, modelProvider: strin
 const SLUG_WAIT_MS = 10_000
 
 // What a task needs of its chat.
-export type TaskConversations = Pick<ConversationService, 'startForTask' | 'send' | 'markUnattended' | 'savePlan' | 'stopForTask' | 'deleteForTask' | 'get' | 'runUsage' | 'capacityAvailable' | 'validateStartOptions' | 'pickedProvider' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'dropProfile' | 'prepareInvestigationHandoff' | 'publishTaskConversation' | 'sourceDeliveryReceipt' | 'takeDeferredOpening' | 'sentRef'>>
+export type TaskConversations = Pick<ConversationService, 'startForTask' | 'send' | 'markUnattended' | 'savePlan' | 'stopForTask' | 'deleteForTask' | 'get' | 'runUsage' | 'capacityAvailable' | 'validateStartOptions' | 'pickedProvider' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'dropProfile' | 'prepareInvestigationHandoff' | 'publishTaskConversation' | 'sourceDeliveryReceipt' | 'takeDeferredOpening' | 'sentRef' | 'cancelStart' | 'requireAccount'>>
 
 export type TaskProfiles = { saved(id: string): AgentProfile | null; heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> }
 const PROFILE_UNFIT: Record<TaskProfileBlocker, string> = {
@@ -92,6 +92,7 @@ const PROFILE_UNFIT: Record<TaskProfileBlocker, string> = {
 
 export type TaskSquads = {
   preparing(id: string): boolean
+  callOff(id: string): Promise<void>
   agent(id: string, claimed?: Squad): AgentKind
   start(id: string, allowBypass?: boolean, options?: TaskLaunchOptions): Promise<Task>
   resume(id: string): Promise<Task>
@@ -229,6 +230,7 @@ export class TaskService {
   ) {
     const chats = this.requireChats()
     const target = { id: task.id, title: task.title, agent }
+    launch = { ...launch, beforeStart: this.refuseCalledOff(task.id, launch.beforeStart) }
     if (!initial) return { conversation: await chats.startForTask(target, launch), handoff: undefined }
     if (!chats.prepareInvestigationHandoff) throw new Rejection('chat-unavailable')
     this.checkSourceInitial(this.get(task.id), initial, unattended)
@@ -301,6 +303,8 @@ export class TaskService {
   setStatusJournal(journal: (before: Task, status: TaskStatus) => TaskWriteLink | null): void { this.statusJournal = journal }
 
   private readonly launching = new Set<string>()
+  // Each start under way (launchChat), called off when its task is cancelled; ended once it has.
+  private readonly launches = new Map<string, { abort: AbortController; ended: Promise<void> }>()
   private gitGuard: ((dirs: readonly string[]) => Promise<void>) | null = null
   setGitGuard(guard: (dirs: readonly string[]) => Promise<void>): void { this.gitGuard = guard }
   private setup: Pick<WorktreeSetup, 'requireTrusted' | 'setUp' | 'check'> | null = null
@@ -745,12 +749,35 @@ export class TaskService {
     if (blocker) {
       throw new Rejection(blocker)
     }
+    await this.callOffStart(task.id)
     if (this.isLaunching(task.id)) throw new Rejection('run-in-progress')
     await this.squads?.cancel(task.id)
     await this.chats?.stopForTask(task.id)
     // A planning checkout only ever served a start, which will not come.
     await this.removePlanning(task.id)
     return this.changed(this.save(task.id, { status: 'abandoned', abandonReason: reason || null, awaitingInput: false }))
+  }
+
+  // A start still on its way is called off for a cancel and waited for: its agent, spawned or not,
+  // does not come up, and the start ends as a failed one does, for the cancel to go on from.
+  private async callOffStart(id: string): Promise<void> {
+    // Called off first: a squad's start waited on below may not have reached its chat yet, and only
+    // this refuses its agent there.
+    const launch = this.launches.get(id)
+    launch?.abort.abort()
+    await this.squads?.callOff(id)
+    if (!launch) return
+    this.abortSetup(id)
+    const chat = this.get(id).conversationId
+    if (chat) await this.chats?.cancelStart?.(chat)
+    await launch.ended
+  }
+  // Every chat a launch starts goes through this, so a cancel refuses whichever start it caught.
+  private refuseCalledOff(id: string, then?: () => void): () => void {
+    return () => {
+      if (this.launches.get(id)?.abort.signal.aborted) throw new Rejection('chat-start-cancelled', '智能体启动已取消')
+      then?.()
+    }
   }
 
   // A cancelled task comes back where its work stands: under review with a worktree, else pending.
@@ -871,7 +898,7 @@ export class TaskService {
       const setupWorktrees = workspace.entries.filter((entry) => entry.created && entry.topLevel).map((entry) => entry.dir)
       const setupAbort = new AbortController()
       const setupEntry = { key: hooks?.setupKey ?? null, controller: setupAbort }
-      const canLaunch = () => !setupAbort.signal.aborted && hooks?.shouldSendInitial?.() !== false
+      const canLaunch = () => !setupAbort.signal.aborted && hooks?.shouldSendInitial?.() !== false && !this.launches.get(task.id)?.abort.signal.aborted
       const shouldDeliver = () => canLaunch() && this.get(task.id).status === 'running'
       let failures: string[] = []
       const prepareAdoptedWorkspace = async (id: string) => {
@@ -901,6 +928,8 @@ export class TaskService {
         cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false, session: coordinator && resume ? 'resume' : 'new', readable: images.readable,
         allowBypass: waits ? false : going === 'bypass' || bypassable || allowBypass, ...launch,
         permissionMode: chatMode, workspaceReadOnly: Boolean(coordinator), readOnlyByInstruction: Boolean(coordinator), profile: as,
+        // A squad stopped, or a task cancelled, while its agent is still on the way spawns none.
+        beforeStart: () => { if (!canLaunch()) throw new Rejection('chat-start-cancelled', '智能体启动已取消') },
         // A leader going on from its planning reads its brief first, in a handoff if it moved.
         deferOpening: Boolean(coordinator && (resume || initial)),
         ...(coordinator && resume ? { opening: { text: leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator), imageIds } } : {})
@@ -1004,7 +1033,8 @@ export class TaskService {
     // A task still being planned only plans, whoever takes it over.
     if (task.status === 'pending' && choice.permissionMode && choice.permissionMode !== 'plan') throw new Rejection('chat-option-invalid', 'a task being planned may only plan')
     const provider = choice.modelProvider === undefined ? this.providerOf(task, {}) : chats.pickedProvider(agent, choice.modelProvider)
-    await chats.validateStartOptions(agent, choice, provider)
+    if (choice.account) chats.requireAccount?.(agent, choice.account, provider ?? null)
+    await chats.validateStartOptions(agent, choice, provider, choice.account ?? undefined)
     return this.goOnChatting(task, dependencies, agent, allowBypass, note, choice)
   }
 
@@ -1025,7 +1055,7 @@ export class TaskService {
         const workspace = await prepareRefineWorkspace(task, dependencies, await this.taskRoot(task), { refresh: false })
         await chats.startForTask({ id: task.id, title: task.title, agent }, {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'resume',
-          readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice
+          readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice, beforeStart: this.refuseCalledOff(task.id)
         })
         return kept()
       }
@@ -1033,7 +1063,8 @@ export class TaskService {
       const workspace = await prepareWorkspace(await this.withSlug(task), dependencies, await this.taskRoot(task), Date.now(), this.workspaceStarts(task.id))
       this.store.update(task.id, { repos: workspace.repos })
       const conversation = await chats.startForTask({ id: task.id, title: task.title, agent }, {
-        cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false, session: 'resume', readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice
+        cwd: workspace.cwd, extraDirs: workspace.extraDirs, referenceDirs: workspace.referenceDirs, planOnly: false, session: 'resume', readable: images.readable, allowBypass, handoffNote, handoffProvider, byUser, ...choice,
+        beforeStart: this.refuseCalledOff(task.id)
       })
       // A worktree the user removed comes back without what setup put there; a failure shows in its tab.
       await this.setUp(conversation.id, workspace, setups)
@@ -1160,9 +1191,9 @@ export class TaskService {
     }
   }
 
-  async squadContext(id: string): Promise<{ text: string; readable: string[] }> {
+  async squadContext(id: string, memberTree?: { dir: string; branch: string }): Promise<{ text: string; readable: string[] }> {
     const task = this.get(id)
-    const entries = task.repos.map((repo) => ({ name: path.basename(repo.path), source: repo.path, dir: repo.worktreePath ?? repo.path, branch: repo.branch, base: null, startRef: repo.startRef, start: repo.start, topLevel: null, created: false, reference: Boolean(repo.reference) }))
+    const entries = task.repos.map((repo) => ({ name: path.basename(repo.path), source: repo.path, dir: (!repo.reference && memberTree?.dir) || repo.worktreePath || repo.path, branch: (!repo.reference && memberTree?.branch) || repo.branch, base: null, startRef: repo.startRef, start: repo.start, topLevel: null, created: false, reference: Boolean(repo.reference) }))
     const cwd = entries[0]?.dir
     if (!cwd) throw new Rejection('missing-repo')
     const images = await this.images(task)
@@ -1327,11 +1358,15 @@ export class TaskService {
       throw new Rejection('run-in-progress')
     }
     this.launching.add(task.id)
+    let end = () => {}
+    this.launches.set(task.id, { abort: new AbortController(), ended: new Promise<void>((resolve) => { end = resolve }) })
     try {
       await this.gitGuard?.(task.repos.flatMap((repo) => [repo.path, ...(repo.worktreePath ? [repo.worktreePath] : [])]))
       return await run()
     } finally {
       this.launching.delete(task.id)
+      this.launches.delete(task.id)
+      end()
     }
   }
 

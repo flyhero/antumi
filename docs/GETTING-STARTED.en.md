@@ -1,16 +1,174 @@
 # Antumi user guide
 
-Look up configuration and features here when you need them. On first use, the pet checks whether an agent is installed and usable, then asks whether to configure task sources. To check again, open **Help → Check your setup** at the bottom left.
+This guide is for people meeting Antumi for the first time, and for the AI that answers questions about how to use it. It is text only, with no screenshots: each screen is described by where it is, what is on it, and what clicking does.
 
-## Agent installation and sign-in
+When reading it:
 
-Open [**Settings → External agents**](antumi:settings/agents) to check installation, enabled state and readiness. Agents can use their own account or a compatible model provider; the setup check shows what your agent needs.
+- Words in bold or quotes are names the interface really shows. An arrow such as `Settings → Model providers` is a menu path. On Windows and Linux, ⌘ in a shortcut means Ctrl.
+- A link of the form `antumi:settings/...` opens that page of Settings when clicked in the app; elsewhere, read it as a plain path.
+- The interface changes often. When the guide does not cover something, or does not match what the user sees, ask for the version under `Settings → Updates`, say which detail you could not confirm, and do not guess.
 
-![Settings → External agents: agents installed and signed in show Ready](assets/guide/agents-ready.en.png)
+## Find a chapter by question
 
-- To use the agent's own account: run the sign-in command on that row in a terminal, then click **Scan again**.
-- Listed under **Available to install**: click **Install in terminal**, or run the install command yourself, then click **Scan again**.
-- To use a model provider: configure a compatible provider as described below. If it is already configured in the agent itself, follow the setup check's confirmation prompt.
+| The user wants to / has this problem | Read |
+| --- | --- |
+| What Antumi is, how it differs from running Claude Code directly | What Antumi is, Core concepts |
+| Where something is, what each part of the screen does | Where things are |
+| Download and install, the OS blocks the first launch | Install and first launch |
+| An agent shows “Sign in to an account” or “Available to install” | Install and first launch → Agent installation and sign-in |
+| No official account; want a coding plan, a relay API, CC Switch | Model providers |
+| A second account, switching when quota runs out | Multiple accounts |
+| Hand over a first task | Your first task in three minutes |
+| How a task flows, how to review it, how to open a PR | The task lifecycle |
+| Build an agent that works on its own | Agents |
+| Delegation, teams, group chats | Several agents together |
+| Permission modes, is unattended work safe | Permissions and safety |
+| Pull tasks from GitHub, Jira, Linear, ZenTao | Task sources |
+| Phone, WeChat, away from the Wi‑Fi | On your phone |
+| Let colleagues ask on Slack, Feishu or DingTalk | Let colleagues ask on Slack, Feishu or DingTalk |
+| Scheduling, routines, split view, helper, handoff, export | Features |
+| Where data is stored, is anything uploaded | Where your data is |
+| Shortcuts | Keyboard shortcuts |
+| A specific question or error | FAQ, Troubleshooting checklist |
+
+## What Antumi is
+
+Antumi is a task-first multi-agent manager, with desktop apps for macOS, Windows and Linux and phone apps for Android and HarmonyOS. It ships no model. It manages the command-line agents already installed on your computer (Claude Code, Codex, Cursor, OpenCode and others) and lets them take work, do it and hand it back like colleagues.
+
+In one line: turn your agents into agents that stay on call for you. Give Claude Code or Codex a name, tell it its job, memory and permissions, and it can take bugs, do tasks, patrol on a schedule and answer colleagues' questions in a group chat, collecting what needs your sign-off in one place.
+
+What it solves:
+
+- **A terminal agent answers when asked.** An Antumi agent has a name, a job and a memory, so it knows what to do and how far to go when nobody is watching.
+- **Running several agents is no longer a dozen terminal tabs.** Each task gets its own Git worktree and branch, so they never overwrite each other; the board shows every state at a glance; everything waiting on you gathers in the Overview.
+- **No extra account to buy.** Antumi uses each agent CLI's own sign-in and subscription, and has no account of its own.
+- **Manage from away from the computer.** The phone app, personal WeChat, and mentioning an agent in a Feishu, DingTalk or Slack group all hand work to the agent on your computer.
+- **Running out of quota does not stop work.** With another account, it switches and the conversation carries on; without one, it waits for the quota to reset, or you can hand the work to another agent.
+
+How work flows: tasks and bugs (from the Inbox), colleagues' questions in group chats, what you ask in a home conversation or from the phone or WeChat, and routines that fall due all arrive at an agent; the agent, with its own instructions, memory and permissions, hands it to an agent CLI you already installed, using that CLI's own sign-in; progress is written back to the original item, answers appear under the message in the group, and what needs your approval or review collects in the Overview with a notification.
+
+### Supported agents
+
+Twenty-four: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp, Hermes Agent, WorkBuddy, MiniMax Code, Qoder (Global), Qoder CN, Kiro CLI, Doubao, SenseTime Raccoon, OpenClaw and PenguinHarness. Use whichever you have installed; Claude Code is not required. Any of them can be the base of an agent, hand work to another, and be delegated to with `@`. The table of permission modes and feature support per agent is in the project README under “Supported agents”.
+
+### How it differs from opening a Claude Code conversation
+
+It is the same CLI underneath. An agent adds a fixed identity: its instructions, model, skills, MCP servers, permissions and memory are kept together and applied on every start; it has a home conversation you can open any time and can take tasks, run on a schedule and join chat platforms. For a quick one-off question, a plain conversation is enough.
+
+| Situation | Agent CLI alone | With Antumi |
+| --- | --- | --- |
+| Several things at once | Many terminals, you remember which does what | Board plus Overview, one worktree per task |
+| Keeping changes apart | Create branches or worktrees by hand | Created for you, and cleaned up in one click |
+| Reviewing | `git diff` yourself | The inspector shows the whole branch diff, runs checks, opens a PR |
+| When nobody is watching | Wait | Routines, scheduled sends, automation of incoming items, answering in group chats |
+| Out of quota | Switch accounts and start over | Switches accounts and carries on |
+| Away from the computer | SSH back in | Handle it from the phone, WeChat or a group chat |
+
+## Core concepts
+
+| Concept | In one line | Where to see it |
+| --- | --- | --- |
+| Agent (external agent) | The underlying command-line tool, such as Claude Code, Codex or Cursor. Antumi drives it and does not replace it | Settings → External agents |
+| Agent profile (also called a bot) | A “position” on top of an agent: a name, instructions, model, skills, memory and permissions | **Agents** in the sidebar |
+| Home conversation | An agent's fixed chat entry; changes to its instructions and permissions apply from the next message | Agent card → **Home conversation** |
+| Conversation (shown as “Chats”) | An ordinary chat with an agent, with no branch; good for questions, exploring and discussing a plan | **Chats** in the sidebar |
+| Task | A piece of work to deliver: its own worktree and branch, moving on the board Pending → Running → Awaiting review → Completed | **Tasks** in the sidebar |
+| Worktree | A Git working tree. One per task; the agent edits in it and never touches your main checkout | The branch tag in the task header |
+| Inspector | The panel to the right of a chat, listing what changed from the branch start to now: commits, file diffs, plan, PR, to-dos | The button at the top right of a task |
+| Project | A Git repository folder. Tasks and conversations belong to a project | Chosen when you create a task or conversation |
+| Inbox | Tasks or bugs synced from GitHub, Jira, Linear or ZenTao; pick one and **Import task** | **Inbox** in the sidebar |
+| Overview | The home page: what waits on you, to-dos, what is running, what is next, what is unread | **Overview** in the sidebar |
+| Delegation | Type `@` in the input box to hand a self-contained piece of work to another agent; the result returns to the main conversation | `@` in the input box |
+| Team | A lead (read-only) splits the work, developers implement, reviewers check, in a shared workspace or each in its own worktree | Agents → Teams |
+| Group chat | 2 to 5 agents discuss a topic without changing code, and a moderator sums up | The group chat section of the sidebar |
+| Routine / schedule | A routine repeats daily, on weekdays, weekly or by Cron. A schedule holds a message or task until quota resets or a set time | **Routines** in the sidebar, the clock button in the input box |
+| Permission mode | How far an agent may go: ask each time, accept edits, plan, read-only, allow everything and so on, your choice | The bottom right of the input box |
+
+## Where things are
+
+### Overview: look here first each day
+
+The home page. A row of five counts across the top: Waiting on me, To-dos, Running, Up next, Unread (the To-dos count is absent when the to-do feature is off). Below is **Needs me**, listing conversations waiting for your reply and conversations or tasks that exited abnormally, each with a **Respond** button that opens it directly. Questions and approvals from delegated members and team members also collect here.
+
+### The sidebar
+
+Entries from top to bottom:
+
+| Entry | Use |
+| --- | --- |
+| Overview | The home page, collecting what waits on you |
+| Inbox | Items synced from external task sources; **Import task** turns one into a board task. Appears once a task source plugin is installed |
+| Routines | The page for routines and scheduled sends |
+| Plugin entries, such as Reading | Between Routines and Agents; not everyone has them |
+| Agents | Three tabs: My agents, Teams, Group chat configs |
+| Tasks | The board; the + beside it creates a task |
+| Chats | The list of every chat: search, group and sort, new; pinned group chats and agents' home conversations are on top |
+
+### The status bar at the bottom
+
+- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Check your setup**, **Ask AI about Antumi**), and “N updates available”.
+- Middle: the current account's quota, for example the 5-hour and weekly windows, so you see how long it can still run; accounts can be switched here.
+- Right: entries for the Files, Git, Browser, Terminal and Ports panels (Files, Terminal and Browser can each be dragged into their own window); the coffee cup is **Keep computer awake**; “N schedules” opens the list to view, reschedule or cancel.
+
+### The input box in a chat
+
+- Bottom left: “+” to add content; click the agent's name to hand off to another agent (an agent profile's or a group chat member's conversation has no handoff); next to it are the model, provider and reasoning effort.
+- Bottom right: permission mode, context usage percentage, the clock (schedule message) and send. When context is nearly full the title below changes colour.
+- Type `/` for chat commands and `@` to cite files, projects or earlier conversations, or to delegate to an agent.
+- Enter sends and Shift+Enter breaks a line; while the agent is answering, sending queues the message, and ⌘Enter inserts it immediately.
+
+### A task page and the inspector
+
+A task page is a chat plus the inspector on the right. The inspector lists everything that changed from the branch start to now, in tabs: Changes (commits, added and removed lines per file, click to see the diff), Branches, PR, Plan, To-dos and Helper. The Plan and PR tabs appear once they have content; a team task or one with delegations also has Team and Delegation tabs. The task header has the branch tag and buttons such as **Create PR** and **Submit for review**.
+
+### The task board
+
+**Tasks** in the sidebar opens the board with four columns: Pending, Running, Awaiting review, Completed; the **Cancelled** toggle at the top shows cancelled tasks. At the top you can search by title, source key or task ID, filter by project and agent (shown only when there is more than one to choose), sort by recent activity, creation time or title, and switch the view between board, list, table and swimlanes. On the board, press N to write a task straight into the first column.
+
+## Install and first launch
+
+### Download and install
+
+Installers are on the [latest release page on GitHub](https://github.com/flyhero/antumi/releases/latest) and bring their own runtime, so Node is not needed.
+
+| System | Download the file ending in | First launch |
+| --- | --- | --- |
+| macOS · Apple Silicon | `macos-arm64.dmg` | Drag it into Applications, then remove the quarantine attribute (below) |
+| macOS · Intel | `macos-x64.dmg` | Same |
+| Windows · x64 | `windows-x64.exe` | SmartScreen stops it once: click “More info → Run anyway” |
+| Linux · x64 | `linux-amd64.deb` or `linux-x86_64.AppImage` | deb: `sudo apt install ./filename`; AppImage: make it executable and run it |
+| Android | `android-arm64-v8a.apk` | From the phone app releases; once installed, pair it with the computer (see “On your phone”) |
+| HarmonyOS | `harmony-unsigned.hap` | Unsigned: turn on developer mode and sign it with your own Huawei account (see “On your phone”) |
+
+macOS builds carry only an ad-hoc signature. After installing, run this once in a terminal:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Antumi.app
+```
+
+If you would rather not type a command, double-click the app once to be stopped, then click “Open Anyway” under System Settings → Privacy & Security.
+
+- **macOS notifications:** do not run Antumi from inside the dmg, or system notifications cannot be sent. Choose Allow the first time one is sent; if you missed it, open System Settings → Notifications → Antumi, turn on Allow Notifications, and choose Banners or Alerts.
+- **Linux:** on Ubuntu 22.04 or later, an AppImage needs `sudo apt install libfuse2` first. On Ubuntu 23.10 or later, if it fails with a sandbox error, use the deb, or add `--no-sandbox`.
+- **Android:** if a very old 32-bit phone cannot install `arm64-v8a`, use the `armeabi-v7a` file.
+
+To update, click “N updates available” at the bottom left of the status bar; the app updates itself.
+
+### Agent installation and sign-in
+
+Antumi ships no model; it drives the agent CLIs you already have. Before the first launch, install at least one in a terminal and sign in. On first launch, the desktop pet checks whether each agent is installed and usable, then asks whether to configure task sources. To check again, open **Help → Check your setup** at the bottom left.
+
+Open [**Settings → External agents**](antumi:settings/agents). Each agent is a row with its name and a status label, and a switch on the right that hides agents you do not want in Antumi. What the labels mean:
+
+| Status label | Meaning | What to do |
+| --- | --- | --- |
+| Ready · Signed-in account | Installed and signed in | Nothing |
+| Ready · Local provider configuration | Installed, and used through a provider or API key the agent configures itself | Nothing |
+| Sign in to an account | Installed but not signed in | Run the sign-in command shown on the row in a terminal (such as `opencode auth login`), then click **Scan again** |
+| Installed; native provider setup is not yet confirmed | Installed, with sign-in done through a provider or API key | Follow the prompt to sign in on a terminal, or configure one under Settings → Model providers |
+| Available to install | Not found on this computer | Click **Install in terminal**, or copy the install command and run it yourself, then click **Scan again** |
+
+An agent can use its own account or a compatible model provider; the setup check shows what yours needs. If an agent is not detected, first confirm its command runs directly in a terminal; if its path changed after an update, upgrade Antumi and scan again. ZCode's desktop app is detected when installed in the default place; Antigravity is downloaded from this page. The page also lists agent CLIs Antumi knows but has not connected yet.
 
 ### Without Git
 
@@ -25,45 +183,200 @@ Without Git, Antumi keeps no copy of a file from before it was changed: to be ab
 
 ### Projects and agents live in WSL (Windows)
 
-If you work inside WSL and your agents are installed only in the distro, run Antumi's backend there too: open **Settings → Workspace → Runtime location** (there only in the installed app on Windows), choose that distro under Switch location, and Antumi restarts. From then on, choosing a project shows the distro's folders, and Antumi uses the git and agents inside it.
+If you work inside WSL and your agents are installed only in the distro, run Antumi's backend there too: open [**Settings → Runtime location**](antumi:settings/backend-location) (under the Workspace group of the settings sidebar; the WSL choice is there only in the installed app on Windows), choose that distro under Switch location, and Antumi restarts. From then on, choosing a project shows the distro's folders, and Antumi uses the git and agents inside it.
 
 - The distro must be WSL 2 and x64, with Node 24 or later as the default version of its login shell. When something is missing, the settings page says what and how to fix it, and this machine's backend is used for the time being.
 - Each place has its own tasks, conversations and settings, separate from the other's; switching back brings the earlier ones back.
 - Not yet available with the backend in WSL: phones connecting directly over the local network, and keeping the computer awake.
+- The same Runtime location page (on every system) can also put the backend on a Linux server reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
 
 ## Model providers
 
-**Skip this when the agent uses its own account.** Add one for a coding plan such as Volcengine Ark, Zhipu GLM or Kimi, or to let OpenCode, Pi or DeepSeek Harness answer.
+You need this chapter only if you have no official account, or want to manage a coding plan or API on its own in Antumi.
 
-![Settings → Model providers → Add provider: pick a plan, paste the API key](assets/guide/provider.en.png)
+**An existing account or provider setup can be used as it is.** When there is only the local configuration, the desktop input box uses it automatically and hides the provider drop-down. Once you add a provider for the current agent, **Provider → Local configuration** in the input box keeps using the agent's existing account or provider, including a relay API that CC Switch set up for Claude Code or Codex. Settings → External agents tells “Ready · Signed-in account” from “Ready · Local provider configuration”; an older backend still shows the general ready state. After switching in CC Switch, newly started agent processes read the new configuration; running ones need a restart.
 
-In [**Settings → Model providers**](antumi:settings/model-providers), click **Add provider**: pick a plan, paste the API key, tick the agents that use it, and click **Save and test**. A ✓ on every line means it works. Cursor cannot use a provider.
+**Add a provider.** In [**Settings → Model providers**](antumi:settings/model-providers), click **Add provider**. In the form pick a plan (Volcengine Ark, Zhipu GLM, Kimi, MiniMax, Alibaba Cloud Bailian, DeepSeek and others, or Custom), paste the API key, tick the agents that use it, and click **Save and test**. A ✓ on every line of the result means it works. Cursor cannot use a provider. Pick the provider in the **Provider** control of the input box when starting a conversation; it bills the provider's plan, not the agent's quota. The provider cannot be changed once the conversation has started (the model can); to change it, start a new conversation or use handoff to change agents.
 
-Pick it in the **Provider** control of the input box when starting a conversation. It bills the provider's plan, not the agent's quota, and cannot be changed once the conversation has started.
+**Import from CC Switch.** In **Settings → Model providers**, click **Import from CC Switch**, read the list, tick what you need, and click **Import selected providers**. It handles API providers of Claude Code and Codex, including disabled ones. It reads `.cc-switch/cc-switch.db` under the home directory of the user on the machine running the backend (the old `config.json` also works; enter the real directory if you moved the data). The preview shows no key; after import the key lives in Antumi's credentials file; one with the same name, endpoint and key is skipped, no provider is overwritten, and CC Switch is not changed.
 
-**A local proxy (CLIProxyAPI and the like)**: pick **CLIProxyAPI**; its addresses are filled in for the default port 8317. Use one of the keys under `access.api-keys` in its config, then click **Fetch models from the endpoints**. For another proxy pick **Custom**: Claude Code needs the Anthropic endpoint, Codex the Responses endpoint, and OpenCode takes any. Where the endpoint does not say how large a model is, enter its real limits in the **Context** and **Max output** columns of the model table; tick **Images** for a model that reads them.
+Import is a one-time copy; afterwards you pick providers in Antumi on their own, and later changes in CC Switch are not synced. An entry with no saved model name is looked up through `/models` at import; a failure only affects that entry, and the result page says so; add the model in CC Switch and retry. Import calls no model and runs no connection test, and “Titles, translations and commit messages” stays off by default. Official subscriptions, OAuth-managed entries and ones not yet compatible are marked with a reason and can still be used through Local configuration.
 
-Using Claude, Gemini or other subscription accounts through a proxy may break their terms and get them banned, more so when left running unattended or with several conversations at once. CLIProxyAPI keeps Antumi's own small requests, such as titles and translations, off it by default (**Titles, translations and commit messages**); if the proxy tells clients apart by their headers, set them under **Extra request headers**.
+**A local proxy (CLIProxyAPI and the like).** Pick **CLIProxyAPI**; its addresses are filled in for the default port 8317. Use one of the keys under `access.api-keys` in its config, then click **Fetch models from the endpoints**. For another proxy pick **Custom**: Claude Code needs the Anthropic endpoint, Codex the Responses endpoint, and OpenCode takes any. Where the endpoint does not say how large a model is, enter its real limits in the **Context** and **Max output** columns of the model table; tick **Images** for a model that reads them.
+
+**A risk to know.** Using Claude, Gemini or other subscription accounts through a proxy may break their terms and get them banned, more so when left running unattended or with several conversations at once. CLIProxyAPI keeps Antumi's own small requests, such as titles and translations, off it by default (**Titles, translations and commit messages**); if the proxy tells clients apart by their headers, set them under **Extra request headers**.
 
 ## Multiple accounts
 
-**Optional,** for Claude Code, Codex, Antigravity and CodeBuddy.
+In [**Settings → Accounts**](antumi:settings/accounts), find the agent you want (the page shows only the agents that can add accounts on this installation, such as Claude Code, Codex, Antigravity and CodeBuddy). At the top of the page is one global switch, **Move to the next account when one runs out**. Below it, each agent has a group listing its accounts with their quota, and a button such as **Add Claude Code account**.
 
-![Settings → Accounts: switching when an account runs out, and adding one](assets/guide/accounts.en.png)
+1. Click a button such as **Add Claude Code account**, then **Add and sign in**.
+2. Sign in following the prompts in the terminal that appears below the list (Antigravity and some others use **Sign in in the browser**, authorizing your Google account in the browser with progress shown in the terminal; some agents can also **Add with an API key**).
+3. When signed in, click **Make active** on the account you want to use.
 
-In [**Settings → Accounts**](antumi:settings/accounts), click **Add Claude Code account** (or Codex or Antigravity), then **Add and sign in**, finish in the terminal below and click **Make active**. When an account runs out, the conversation moves on to the next one by default.
+**Move to the next account when one runs out** is on by default: a conversation that hits a quota limit carries on at once on an account that still has quota, and when every account is used up it waits for the earliest reset. The status bar switches accounts, and each conversation can pick its own. Quota is shown separately for each account; a turn is not automatically retried when the server reports a limit as ordinary reply text.
 
-Antigravity authorizes your Google account in the browser, with progress in the terminal. Quota is shown separately for each account; a turn is not automatically retried when the server reports a limit as ordinary reply text.
+## Your first task in three minutes
+
+You need at least one ready agent and a Git project folder (a task edits code in that project's worktree).
+
+### Step 1: create an agent (optional; you can use an agent CLI directly)
+
+Click **Agents** in the sidebar, then **New agent**. At the top of the dialog you can describe the agent you want and click **Draft it for me** to have the selected AI tool draft it. There are 9 templates: Code explorer, Code reviewer, Root cause analyst, Test specialist, Technical planner (development), Researcher, Document polisher (writing), Weekly report, PR summary (everyday). You can also **Start from scratch**, **Import Markdown**, or right-click a conversation that went well and choose **Save as agent**. Choose the base agent, model and instructions and save. Then click the pin button at the bottom of its card, **Pin under Agents**, and it appears at the top of the chat list.
+
+### Step 2: hand over a small task
+
+Click + next to **Tasks** in the sidebar (or press ⌘N). The new-task form asks for:
+
+1. A task title; details can be left empty (Markdown is supported), the title alone is enough;
+2. Project: a Git folder;
+3. Assignee: the agent you just made, an agent such as Claude Code or Codex, or a team; with an agent you can also pick a provider;
+4. Click **Create task** (⌘Enter), then **Start execution** on the board.
+
+**Start execution** first opens a **Start task** dialog where you choose the model and the **Mode**. The mode defaults to Plan and the button then reads **Start planning**; once you confirm, Antumi creates the isolated worktree and branch and starts the agent in plan mode: it reads the code first, asks you what it is unsure of, then proposes a plan. After you read it in the **Plan** tab of the inspector and approve it, it begins to change code.
+
+### Step 3: go do something else
+
+When it finishes or gets stuck waiting for you, a system notification arrives; everything waiting on you is in the Overview. You can also open the task's chat at any time and give more instructions.
+
+### Step 4: review
+
+When the agent thinks it is done, it asks you to **Submit for review** (you can click it too). In the inspector, read the diff of the whole branch, run the project's checks, even have it open the page in the built-in browser. If you are happy, click **Accept**; to change something, say so in the chat; to start over, click **Redo**. You can also click **Create PR** to push the branch to GitHub, GitLab or CNB.
+
+Routines, scheduled sends, automation of incoming items and answering in group chats all run only while the computer is awake; the coffee cup in the status bar keeps it awake.
+
+## The task lifecycle
+
+A task is Antumi's main line. Every task has its own branch and worktree, and one set of state rules. The full path of a task: create (Pending) → start execution (Running: plan first, approve the plan, then change code) → submit for review (Awaiting review) → accept (Completed), or keep going (back to Running), or redo (back to Pending, to start again) → optionally create a PR and merge.
+
+### Starting: plan → approve → execute
+
+- **Start execution** (when all dependencies are done): click **Start execution** to open the **Start task** dialog and choose the model and the **Mode** (default Plan, with the button reading **Start planning**). On confirming, Antumi creates the worktree and branch, the task moves to Running, and the agent starts in plan mode: it reads the code, asks you what it is unsure of, then produces a plan. The plan shows in the inspector's **Plan** tab; when approving, choose **Implement plan, ask before each action** or **Implement plan, accept edits automatically** (some agents also offer an automatic mode and allow-everything), and only then does it change code. To save a confirmation, choose accepting edits automatically.
+- **Start planning** (when a dependency is not done): the agent plans read-only and creates no branch. You can **Save plan**, and once the dependencies are done click **Start execution**; it takes the saved plan into a new worktree and checks it before it begins.
+- **Run automatically once dependencies are done**: turn on **Auto-run** under the task's dependencies; when all of them reach Completed it starts by itself. Unattended runs use the allow-everything permission.
+
+### Submit for review
+
+An agent exiting does not move a task to Awaiting review (an agent idle for 30 minutes is ended, and the next message continues the same conversation with its context intact). When you think it is done, click **Submit for review**; the inspector opens on the changes.
+
+### Reading the result in the inspector
+
+- **Changes:** commits and the added and removed lines of each file (including what is not committed yet); click one to read its diff, side by side when there is room. You can comment on lines.
+- **Branches:** manage the worktree's branch, browse commit history and compare branches.
+- **PR / Plan / To-dos:** create and follow a PR (a GitHub pull request, a GitLab MR, or on CNB), read the approved plan, and see what the agent noted for you to do. The PR and Plan tabs appear once they have content.
+
+### After review, choose one of three
+
+| Choice | Effect |
+| --- | --- |
+| Accept | The task moves to Completed; only now can tasks that depend on it run |
+| Keep going | Send a message in the chat saying what to change: the task returns to Running and the agent continues the earlier conversation (a deleted worktree is rebuilt first) |
+| Redo | Start over on this same task: the agent stops, this attempt's changes (including uncommitted ones) are saved on a branch, the task returns to Pending and its plan is cleared, and the chat history stays. You can answer “Why redo?” (optional); on the next start the agent knows the reason and the branch left behind, and uses them as reference without copying them |
+
+A completed task can also be continued or redone. “Keep going” has no button of its own; sending a message in the chat is it.
+
+### Creating a PR and auto-accept
+
+A task that has run has **Create PR** in its header, opening the branch as a pull request on GitHub (an MR if origin is on GitLab, the matching merge request on CNB). A small model drafts the title and description from the commits, the diff and the repository's template; failing checks or review comments can be ticked and **handed back** to the agent to fix. With **Accept tasks once their PR merges** (under **Settings → Chats → General**, off by default), a task moves to Completed automatically once the PR of each of its projects has merged.
+
+### Cleaning up a worktree
+
+A worktree may hold the only copy of an agent's work, so Antumi removes one only when you clean it, or when it is sure nothing is in it: no changes, no commit that no branch contains, and no ignored files that would need rebuilding. Removal is without force and the branch is kept. The worktree cleanup page shows each worktree's state, and a cleanup can also delete the branches already merged.
+
+### Running several tasks at once
+
+You can; that is what the board is for. Actual concurrency is bounded by agent quota and by **Maximum concurrent Agents** under **Settings → Run & permissions → Run** (default 20, from 1 to 50; a session waiting on you counts too, and lowering it does not stop running conversations). In addition, delegations, team calls and tasks a single conversation has open at once add up to at most 10.
+
+## Agents
+
+An agent profile is a “position” on top of an agent CLI: its instructions, model, skills, MCP servers, permissions and memory are kept together and applied on every start.
+
+### How to create one
+
+**Agents** in the sidebar → **My agents** → **New agent**. At the top of the dialog you can describe the agent you want and click **Draft it for me** to have the selected AI tool draft it. There are 9 templates: Code explorer, Code reviewer, Root cause analyst, Test specialist, Technical planner (development); Researcher, Document polisher (writing); Weekly report, PR summary (everyday). You can also **Start from scratch**, import Markdown (GitHub, Gitee and GitLab links, several files at once, and whole folders are supported), or right-click a conversation that went well and choose **Save as agent**.
+
+### What the editor asks for
+
+- **Who this agent is for:** **For me** (it appears in your conversations and delegations) and **On a chat platform** (it answers colleagues only on platforms such as Feishu, DingTalk and Slack, and does not appear among your own conversations). Both can be ticked together.
+- **Sections on the left:** Configuration, Home conversation, Work, Routines, Chat platforms, Memory.
+- **In Configuration:** a name, the instructions (say what it answers, how far it goes and how long its answers run), and **Can it change files?**; under **Who does the work**, the AI tool and model, **Ask me before acting?** (which is the permission mode) and **How it works** (does the work too, or coordinates only); under **With other agents**, whom it may call; under **Rules and abilities**, its skills and MCP servers. Set to not change files, it only analyses; with **Coordinates only**, it only hands out work and does none itself.
+
+A saved change applies to new conversations; tasks already running do not change.
+
+Agents you no longer use can be archived: after **Archive** in the card's “⋯” menu, it shows only under the **Archived** tab, no longer appears among those in use or in delegations, and cannot be used for new conversations or delegations. To remove one for good, choose **Delete permanently** in the card's “⋯” menu (archived and in-use cards both have it). It is refused, with the reason, while the agent has a running conversation, a delegation or an unfinished task, or while a team, routine, item automation, group chat config or chat platform connection still refers to it. Deleting removes its configuration and memory too; records already in conversations and tasks stay.
+
+### What every agent has
+
+| Ability | What it is |
+| --- | --- |
+| Home conversation | The fixed way to reach it. Pinned to the **Agents** section at the top of the chat list, click and chat; WeChat remote can connect straight to it too |
+| Work | Board tasks, routines and item automation can all be given to it, carried out with its instructions, memory and permissions. Its tasks, delegations and routine runs are listed under **Work** on the agent's page |
+| Routines | Run daily, on weekdays, weekly or by Cron expression, each time in a new conversation or all in the home conversation. Turn on **Patrol on a schedule** and by default it takes a read-only look every weekday at 10:00 and notes what awaits review, what is waiting on you and what failed as to-dos |
+| Chat platforms | Connect to Feishu, Lark, DingTalk, WeCom or Slack so colleagues can mention it. Read-only answers by default; set a connection to **Open** and what colleagues ask it simply does, leaving steps that need confirmation to you |
+| Memory | The chat shows what it “remembered”; under **Memory** you can view, edit and clear it, or let it tidy entries for you to confirm. It does not read or write the CLI's own memory files |
+| Permissions | Not a section of its own: set under **Ask me before acting?** in Configuration, from ask each time to allow everything, per agent |
+
+Each agent also has a small character avatar that moves when it works, waits for you or fails, and agents can be grouped to keep them tidy.
+
+## Several agents together
+
+There are three ways to cooperate, each with its own use:
+
+| | Delegation | Team | Group chat |
+| --- | --- | --- | --- |
+| Good for | Handing out a self-contained piece: a review, tests, a root cause | One job to split up | Talking a plan through before anyone works |
+| How to start | Type `@` in the input box and pick a ready agent or a saved agent profile | Assign a task to a team (**Assign to team** when starting a task, or pick a team as the assignee) | New group chat with 2 to 5 agents |
+| Changes code? | Read-only analysis, or development in its own worktree, several at once | Developers change code; the lead splits and reviewers check | None of them; discussion only |
+| Where the result goes | Back to the main conversation | All in one workspace or each in its own worktree, awaiting your review | The moderator sums up; you can create a task from the conclusions |
+
+### Delegation: hand it off with an @
+
+Type `@` in the input box, pick an agent and say clearly what to do. Once sent it works in a conversation of its own, the main conversation's card reads “Working”, and the result returns to the main conversation by itself. When a member is unsure it asks the main conversation first, and only if that cannot answer does it ask you; permission requests are never answered on your behalf and always reach you. When the main conversation is a “coordinates only” agent, code work is sent as board tasks, and members finish on their own branches and hand them back to it for review.
+
+### Teams: lead, developers, reviewers
+
+**Agents → Teams → New team** pre-fills members as lead, developer and reviewer, each with its own agent and model. A team has at least 2 members and no upper limit, one of them the lead; running members are bounded by the agent concurrency limit and the rest queue. The lead is read-only and reads the code, makes the plan, assigns the work and summarizes; developers implement; reviewers check read-only.
+
+Team development can divide the work by folder, or let members change the same files at once in separate workspaces, each committing for the lead to merge. When a member fails or is stopped, the team panel shows the file changes it left behind; when a member needs your answer before it can hand back a result, the team panel and the pending dialog tell you.
+
+### Group chat: discuss first, then act
+
+A new group chat takes 2 to 5 members and a topic. There are four ways to discuss: **Round table** (everyone speaks each round and answers the others the next, and the moderator sums up at the end), **Draft and review** (an author drafts, reviewers review independently and revise, until it passes), **Split research** (the moderator splits the question, each member researches a part, and the moderator compiles a report), and **Free mode** (no rounds and no moderator: without an @, every member answers in random order and may pass; with an @, only that member answers; mention one member if you want a summary). Pinned group chats stay in the sidebar under Agents, with an avatar made of the members' avatars; when the discussion ends you can **Create task from conclusions**.
+
+## Permissions and safety
+
+### Common permission modes
+
+Mode names differ a little between agents. Switch them at the bottom right of the input box:
+
+| Agent | Common permission modes |
+| --- | --- |
+| Claude Code | Ask each time · Accept edits · Plan · Auto judgment |
+| Codex | Ask each time · Auto · Plan · Read-only |
+| Cursor | Agent · Plan · Ask |
+| OpenCode / CodeArts | Build · Auto · Plan · Read-only |
+| Pi / DeepSeek Harness / omp | Default · Auto · Plan · Read-only |
+| Gemini CLI | Default · Auto Edit · Plan |
+| Kimi Code | Default · Plan · Auto |
+
+The modes and supported features of the other agents (CodeBuddy, Kiro, Qoder, TRAE CLI, ZCode, Hermes and so on) are in the README's agent table.
+
+### A few rules
+
+- In a conversation you chat in yourself, “allow everything” is never selected by default; you must choose it.
+- Unattended runs (routines, scheduled sends, automatic execution once dependencies are done) always use allow-everything: they ask nothing and can finish in one go, so think through the limits of what you hand them.
+- Only you can answer what needs your confirmation: requests from delegated members, team members and background sub-agents all gather in the Overview under “Waiting on me”, and nobody clicks approve for you.
+- A chat platform connection is locked read-only by default: it reads only files of the projects you chose that `.gitignore` does not ignore, and touches nothing else on this computer; only when you set a connection to **Open** does it act with the agent's own permissions.
+- Working style **Coordinates only**: the agent hands out work and does none itself, held to it by its instructions.
+- Under [**Settings → Run & permissions → Permissions**](antumi:settings/permissions) you control whether agents may read your records in Antumi, and the permission used for scheduled runs.
 
 ## Task sources
 
 **Optional,** to import tasks from GitHub, Jira, Linear or ZenTao.
 
-![Settings → Plugins → Plugin market](assets/guide/plugins.en.png)
-
-1. In [**Settings → Plugins**](antumi:settings/plugins), click **Install plugin**.
-2. Open **Settings → Task sources** and expand the source, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
-3. In **Inbox** in the sidebar, click **Sync now**, then **Import task** on an issue.
+1. In [**Settings → Plugins**](antumi:settings/plugins), click **Install plugin** and install the source from the plugin market. The market marks whether each plugin has been scanned, and lists what it will access before you install.
+2. Open **Settings → Task sources**, expand the source, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
+3. In **Inbox** in the sidebar, click **Sync now**, then **Import task** on an issue. The inbox can be filtered by type.
 
 | Source | What you need |
 |---|---|
@@ -74,18 +387,45 @@ Antigravity authorizes your Google account in the browser, with progress in the 
 
 For a platform not in the plugin market, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [plugin development guide](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md).
 
+Going further, “item automation” can hand each new item to an agent you pick to analyze first; whether it gives only a conclusion or creates a task to fix it, and whether it writes the result back to the original item, is yours to decide; see [item automation](https://github.com/flyhero/antumi/blob/main/docs/SOURCE-AUTO-INVESTIGATION.md) (Chinese). A task source's token is kept in a file with mode 600, given only to its own source, and never returned to the interface or handed to an agent.
+
 ## On your phone
 
-**Optional,** Android only for now. Away from the computer, read conversations, answer requests and send messages to keep agents going. Agents still run on the computer; a phone disconnecting does not stop them.
+**Optional,** with Android and native HarmonyOS apps. Away from the computer, read conversations, answer requests, send messages and files, and create and start tasks to keep agents going. Agents still run on the computer; a phone disconnecting does not stop them. There is no iOS app released yet.
 
 1. Download `Antumi-…-android-arm64-v8a.apk` from [GitHub Releases](https://github.com/flyhero/antumi/releases) and install it; nearly every phone takes this one. If a very old 32-bit phone will not install it, get `Antumi-…-android-armeabi-v7a.apk` instead. The first time, allow installing apps from unknown sources; if the phone warns you, check the source and continue.
-2. In [**Settings → Phone**](antumi:settings/mobile), turn on **Allow phones to connect** and click **Add a phone**.
+
+   On a HarmonyOS (HarmonyOS NEXT) phone, download `Antumi-…-harmony-unsigned.hap`. It is unsigned: with developer mode on, sign it with your own Huawei developer account (real-name verification required) and install it. See “HarmonyOS phones: sign and install” below.
+2. In [**Settings → Phone**](antumi:settings/mobile), turn on **Allow phones to connect** and click **Add a phone**; a QR code appears on the computer.
 3. On the phone, tap **Add a computer** and scan the code on the computer. If you cannot scan it, click **Copy pairing link** on the computer, send the link to your phone, and tap it or paste it into the app.
 4. Check that the phone and the computer show the same 6-digit code, then choose on the computer:
    - **View only**: read conversations and tasks;
    - **View and operate**: send messages and images, answer requests, start conversations and widen permissions. This hands the phone control of your conversations.
 
-The phone and the computer need to be on the same Wi‑Fi, with the computer on and awake (click the coffee cup in the status bar to turn on **Keep awake**). If you lose the phone, click **Revoke** in the device list under **Settings → Phone**; in the phone app's **Settings** you can also ask for fingerprint or face when it opens.
+**Settings → Phone → How phones connect** is a row of tabs: Antumi bridge, Local network, Tailscale, WireGuard and WeChat remote, matching the sections below. The phone and the computer need to be on the same Wi‑Fi, with the computer on and awake (click the coffee cup in the status bar to turn on **Keep awake**). The default port is 7820; let it through the firewall. If you lose the phone, click **Revoke** in the device list under **Settings → Phone**; in the phone app's **Settings** you can also ask for fingerprint or face when it opens. The phone and the computer encrypt end to end.
+
+### HarmonyOS phones: sign and install
+
+A HarmonyOS phone installs only packages that were signed. The HAP in Releases is unsigned, so sign it with your own Huawei account and install it on your own phone; each phone is signed once.
+
+You need:
+
+- A Huawei developer account, registered by phone number at [Huawei Developers](https://developer.huawei.com/consumer/cn/); real-name verification is recommended (the signature lasts longer);
+- A computer and a cable that carries data.
+
+1. Download `Antumi-…-harmony-unsigned.hap` from the [HarmonyOS releases](https://github.com/flyhero/antumi/releases?q=tag:harmony-v0&expanded=true).
+2. On the phone, open **Settings → About phone** and tap the version number several times to turn on developer mode; then under **Settings → System → Developer options** turn on **USB debugging**. Connect the cable to the computer and tap Allow when the phone asks about debugging.
+3. Sign and install, either of two ways:
+   - **A third-party debugging helper** ([auto-installer](https://github.com/likuai2010/auto-installer), free): sign in with the Huawei account, connect the phone, pick the downloaded HAP, and it signs and installs it. Easiest, but it is not open source and you sign in to your Huawei account inside it, so judge whether you trust it.
+   - **DevEco Studio** (Huawei's official tool, free): DevEco cannot sign a downloaded HAP; this route builds from source and does not use the HAP from step 1. Install DevEco Studio from Huawei Developers, download the Antumi source, and open `packages/harmony` in DevEco (choose Cancel if it offers to upgrade or migrate the project; install the API 26 Toolchains if it says they are missing). Under **File → Project Structure → Project → Signing Configs**, tick **Support HarmonyOS** and **Automatically generate signature** and sign in with the Huawei account: it issues a debug certificate and registers the connected phone. Then click Run (▶) and it builds, signs and installs on the phone.
+4. When Antumi appears on the phone's home screen, pair it with steps 2 to 4 above.
+
+What to know afterwards:
+
+- **The signature expires:** about 14 days for an account without real-name verification, longer with it. When it lapses the app will not open; sign and install again with the same account, and the pairing and settings are kept.
+- **Updating:** download the new HAP and sign and install it with the same account; one signed with another account must be uninstalled first.
+- **No notices:** an app installed this way gets no notices while closed. For push you must register the app in your own AppGallery Connect and build it yourself; see “HarmonyOS native app” in the [phone app docs](https://github.com/flyhero/antumi/blob/main/docs/MOBILE.md) (Chinese).
+- Developer mode has to stay on.
 
 ### Away from home: Tailscale
 
@@ -102,20 +442,20 @@ If it cannot connect, check that Tailscale and Antumi are both running on the co
 
 With a Linux server that has a public IP, you can install an Antumi bridge on it: the computer stays connected to it, and the phone reaches the computer through it when you are out. Nothing else to install on the phone; it runs over plain TCP and leaves the phone's VPN free. Everything stays encrypted end to end, so the bridge only passes on data it cannot read.
 
-1. Under **How phones connect** in **Settings → Phone**, click **Set up** next to “Your own server (Antumi bridge)”, then **Copy install script**.
+1. In **Settings → Phone → How phones connect**, open the **Antumi bridge** tab and, in step 1, click **Copy install script**.
 2. Paste it into a root shell on the server (Debian, Ubuntu, CentOS, Alibaba Cloud Linux and the like). It uses the server's Node.js if it is 14 or later and installs one if there is none; the bridge then starts at boot. Allow TCP 7830 in your cloud provider's firewall or security group.
-3. Back in Settings, enter the server's public IP or host name in step 2 and save. Step 3 says “Connected to the bridge” once it works.
+3. Back in Settings, step 2 is **Enter an invitation or bridge address**: enter the server's public IP or host name (as `address#invitation` in one piece when you have an invitation) and save. Step 3, **Connection status**, says “Connected to the bridge” once it works.
 4. Phones paired from now on use the bridge from their QR code; one paired before picks it up the next time it connects at home.
 
 On a 3 Mbps cloud server, a 2 MB picture takes about 5 to 7 seconds through the bridge.
 
-No server? Add the author on WeChat, `Wang_hero2014` (mention Antumi), to use the author's bridge: once you have its address, skip the install in steps 1 and 2 and enter it in step 3. It is shared by everyone who uses it, has limited bandwidth, and may not always be up.
+No server? Add the author on WeChat, `Wang_hero2014` (mention Antumi), to use the author's bridge: once you have an invitation, skip the install in step 1 and paste the whole `address#invitation` into step 2. It is shared by everyone who uses it, has limited bandwidth, and may not always be up.
 
 ### Away from home: your own server (WireGuard)
 
 With a Linux server that has a public IP (a cloud server will do; 3 Mbps is plenty), [WireGuard](https://www.wireguard.com) can relay between the phone and the computer. The phone and the computer already encrypt end to end, so the server only passes on data it cannot read. Nothing to install on the computer and no admin rights: Antumi runs [wireproxy](https://github.com/windtf/wireproxy) itself, downloading it from GitHub the first time (about 4 MB). The same on macOS, Windows and Linux.
 
-1. Under **How phones connect** in **Settings → Phone**, click **Set up** next to “Your own server (WireGuard)”, enter the server's public IP or host name (UDP port 51820 by default); if the cloud server has a bandwidth limit, enter it in Mbps (say 3) and replies reach the phone several times faster. Click **Create**.
+1. In **Settings → Phone → How phones connect**, open the **WireGuard** tab, click **Set up** on the “Your own server (WireGuard)” row, enter the server's public IP or host name (UDP port 51820 by default); if the cloud server has a bandwidth limit, enter it in Mbps (say 3) and replies reach the phone several times faster. Click **Create**.
 2. Click **Copy server script** and paste it into a root shell on the server (Debian, Ubuntu, CentOS, Alibaba Cloud Linux and the like). It installs WireGuard and starts it at boot. Then allow that UDP port in your cloud provider's firewall or security group.
 3. Back in Settings, step 2 says “Connected to the server” once this computer's side works.
 4. On the phone, scan the left code to install WireGuard (without Google Play, choose “Download APK File”). In WireGuard, tap **+** → **Scan from QR code** and scan the code shown by **Show the code**, then turn the tunnel on. Only 10.77.0.x goes through the server, so it can stay on without touching the phone's other traffic.
@@ -127,9 +467,19 @@ If it cannot connect, read step 2 in Settings, and run `wg show wg-antumi` on th
 ### Notices while the app is closed: ntfy
 
 1. Install the [ntfy](https://ntfy.sh) app on the phone and subscribe to a topic only you know, such as `antumi-` followed by random characters.
-2. On the computer, enter `https://ntfy.sh/your-topic` in **Settings → Phone → Push address** and save.
+2. On the computer, enter `https://ntfy.sh/your-topic` in **Push address** on the **Settings → Notifications → Webhook** page and save. (The **Push address** row under **Settings → Phone → Push** has a button that goes straight there; an older backend takes the address right under **Settings → Phone → Push**.)
 
 When a conversation waits for you, finishes a turn or its agent exits unexpectedly, ntfy shows a one-line notice, never the conversation's title or content. ntfy.sh is a public server, so pick a topic that is hard to guess, or use your own ntfy server.
+
+### Personal WeChat remote
+
+Message an agent from personal WeChat and it goes straight to the agent's home conversation; its replies and the results of its routines come back to WeChat.
+
+1. On the desktop, under **Settings → Phone → How phones connect**, open the **WeChat remote** tab, scan the code with personal WeChat and enter the verification code as prompted.
+2. Choose an agent or an ordinary conversation and confirm the authorization. Each core supports one WeChat account, up to 12 authorized agents and conversations in all, and WeChat works with one of them at a time. The computer must stay on.
+3. In the private chat with the WeChat bot, send `/status` to begin. Other commands: `/sessions` lists what is authorized, `/use <number>` switches, `/resume` resumes a stopped conversation, `/stop` interrupts the running turn, `/help` shows usage.
+
+When an approval or a single-choice question is needed, WeChat sends commands such as `/approve <code>`, `/deny <code>` and `/answer <code> <option number>`; a code lasts 5 minutes, and anything more involved is handled on the desktop. See “Personal WeChat remote” in the [phone app docs](https://github.com/flyhero/antumi/blob/main/docs/MOBILE.md) (Chinese) for the full details.
 
 ## Let colleagues ask on Slack, Feishu or DingTalk
 
@@ -150,6 +500,7 @@ Worth knowing:
 - Questions asked while the computer is off or asleep are not received, and the platform does not send them again.
 - When someone else asks in the same thread, it does not remember what the first person asked: each has a context of their own.
 - Who asked what, which files it read and what it answered are all under **Questions** in the same place.
+- It answers read-only by default; set a connection to **Open** and what colleagues ask it simply does, leaving steps that need confirmation to you. For the trust model see [chat platform connections](https://github.com/flyhero/antumi/blob/main/docs/CHANNELS.md) (Chinese).
 
 ### On Feishu
 
@@ -173,19 +524,29 @@ The steps are the same; click **Add 钉钉**. What differs:
 
 ## Features
 
-Look up these features when the relevant situation comes up.
+### Ask AI about Antumi
+
+In a desktop conversation whose agent supports Antumi skill bundles, type `/help` with an optional question, such as `/help How do I add another account?`. **Help → Ask AI about Antumi** opens a new conversation for your question. Answers use the selected agent account or model provider, count toward its usage, and become part of the conversation. Turn off **Antumi help skill** in [**Settings → Skills**](antumi:settings/skills) to remove it from future agent starts; the change applies the next time an agent starts.
+
+When an agent does not support Antumi skill bundles, or the tool is unavailable for the moment, open **Help → User guide** (this document).
+
+### Pick a skill inside the text
+
+In a TRAE or Codex conversation, leave a space after your words, then type `/` or `$` to pick a skill. For example, type “use /sim to check this” and choose `$simplify` from the menu: what is sent is “use $simplify to check this”.
 
 ### Handoff
 
-![The agent menu at the bottom left of the input box](assets/guide/handoff.en.png)
-
-Out of quota, or want another agent to carry on? Click the agent's name at the bottom left of the input box, pick another, add a note and click **Hand off**. The new agent gets the chat history and keeps working in the same folder.
+Out of quota, or want another agent to carry on? Click the agent's name at the bottom left of the input box, pick another from the menu, add a note and click **Hand off**. The new agent gets the chat history and keeps working in the same folder.
 
 ### Change a team member's model
 
 In the task's **Team** panel, click **Change model** under the lead or another member. If they are working or waiting for your answer, wait for the assignment to end. You can also click **Stop team**, which interrupts active and queued work for the whole team.
 
 The lead uses the new model for the next message or member result. Other members use it on their next assignment or when you click **Retry**. For a paused team, click **Resume team**. The change applies only to this run. The branch, working folder, roles, permissions and team defaults stay the same.
+
+### Export a task's chat
+
+Only tasks can be exported; an ordinary conversation has no export yet. On the desktop, open the task's details or chat and click **More actions → Export chat as Markdown** at the top right. The file lists, in order, the user messages, agent replies and plan text recorded in each stage of the chat, and marks turns that did not finish. Images are noted by count. When viewing a team member's chat, what is exported is that member's chat.
 
 ### Add a project to a conversation
 
@@ -195,28 +556,34 @@ If you started chatting without a project, wait until the current turn ends, the
 
 To build on an earlier discussion, type `@` in the composer, select **Conversations**, and find one by title, project, or agent. Select it and describe what to do. The current agent can read the referenced history as needed and keeps working in its current folder. Click a referenced title in a sent message to open the original conversation.
 
-The Conversations category requires **Let Agents read your Antumi records** in [Settings → Permissions](antumi:settings/permissions). Enabling provides the reading tools from the agent's next start; disabling blocks reads immediately. Handoff changes the agent working on the current conversation; a conversation reference adds source material.
+The Conversations category requires **Let Agents read your Antumi records** in [Settings → Run & permissions → Permissions](antumi:settings/permissions). Enabling provides the reading tools from the agent's next start; disabling blocks reads immediately. Handoff changes the agent working on the current conversation; a conversation reference adds source material.
 
 ### Scheduling: send when quota resets, or at a set time
 
-![The Schedule message popover opened from the clock button](assets/guide/schedule.en.png)
+Scheduling holds a message to send later:
 
 1. Write your message in the input box.
-2. Click the **clock** button at the bottom right of the input box.
+2. Click the **clock** button at the bottom right of the input box; the **Schedule message** popover opens.
 3. Choose **When quota resets** or **At a specific time**.
-4. Confirm.
+4. Click **Schedule**.
 
 | You can also schedule | Where |
 |---|---|
 | A task | The clock button on the task's toolbar |
 | Approving a plan | **Schedule approval** on the plan card |
-| View, reschedule or cancel | "N schedules" in the status bar, or **Up next** in the Overview |
+| View, reschedule or cancel | “N schedules” in the status bar, or **Up next** in the Overview |
 
 When it is due, the agent runs unattended in the mode shown in the popover; **Change in settings** picks another. Nothing runs while the computer sleeps; turn on **Keep computer awake** from the coffee cup in the status bar.
 
-### Split view: two conversations side by side
+Schedules of the same agent run one after another in list order, and a waiting one says which it is queued behind. When less than 60% of the quota is used and it did not just reset in the last half hour, it stops waiting and one starts each minute. If you carry on chatting in the conversation a schedule started in, the later schedules do not wait for you to finish.
 
-![Open in right split pane in a conversation's right-click menu](assets/guide/split.en.png)
+After a plan approval is scheduled, the plan card folds away and only that schedule stays above the input box; to deal with it now, click **Handle now** beside it and the plan card comes back. If you handle the plan elsewhere before it is due, the schedule cancels itself and does not make the agent start work on the plan a second time.
+
+### Routines
+
+**Routines** in the sidebar → **New routine**: run daily, on weekdays, weekly or by Cron expression, handed to an agent, or choose **Manual only** and click **Run once now**. Five failed runs in a row pause it automatically, and the count starts again after you resume. It does not run while the computer sleeps, and on waking it makes up only the most recent missed run. A routine can **Hand off after each run**, giving the result to an agent or a team you name.
+
+### Split view: two conversations side by side
 
 | To | Do this |
 |---|---|
@@ -229,29 +596,166 @@ Each side has its own input, progress and approvals.
 
 ### Helper and translation
 
-![The right-click menu on selected text](assets/guide/helper.en.png)
-
 Select part of a reply and right-click:
 
 - **Ask helper**: opens on the right with a light model and its own context, to explain or dig in without touching the main conversation.
 - **Translate**: translates just the selection. When a reply is in another language, a **Translate** button under it translates the whole reply.
 
-![Translate in Settings](assets/guide/translate.en.png)
+The language to translate into, auto-translate and the model used are set under [**Settings → Chats**](antumi:settings/conversation).
 
-| Setting | Where |
-|---|---|
-| Language to translate into, auto-translate, model used for translation | [**Settings → Conversations**](antumi:settings/conversation) |
+You can open the helper without a selection too: right-click in the chat → **Open helper**, or press ⌘I (Ctrl+I on Windows and Linux; change it in [**Settings → Keyboard shortcuts**](antumi:settings/keyboard-shortcuts)), and press it again to put it away. The **Helper** tab in the inspector opens it as well.
 
-You can open the helper without a selection too: right-click in the chat → **Open helper**, or press ⌘I (Ctrl+I on Windows and Linux; change it in [**Settings → Shortcuts**](antumi:settings/keyboard-shortcuts)), and press it again to put it away. The **Helper** tab in the inspector opens it as well.
-
-Before your first message to the helper, you can tick **Include main conversation** under its input: the helper reads the main conversation's recent messages before answering. The main conversation is not affected, but this uses more quota. Leave it unticked and the helper sees only what you send it, as before.
+Before your first message to the helper, you can tick **Include main conversation** under its input: the helper reads the main conversation's recent messages before answering. The main conversation is not affected, but this uses more quota. Leave it unticked and the helper sees only what you send it.
 
 ### Also worth knowing
 
 | Feature | How |
 |---|---|
-| To-dos | Agents note what you need to do later; tick them off in the inspector's **To-dos** tab |
-| Conversation groups | **Group and sort** on the sidebar's **Conversations**: by project, agent or run status |
+| To-dos | Agents note what you need to do later; tick them off in the inspector's **To-dos** tab; the Overview gathers every conversation's |
+| Chat groups | **Group and sort** on the sidebar's **Chats**: by project, agent or run status |
 | Keeps running | Agents run in a background process; closing the window does not stop them |
+| Chat commands | Save instructions you use often as commands; pin up to 3 above the input box and send with one click |
+| Files, terminal, browser | Edit files, watch dev servers and check pages in the workbench; agents can also open a page and read the console themselves |
+| Import sessions | The **Import sessions** entry at the top right of [Settings → Chats](antumi:settings/conversation): bring a half-finished CLI session from the terminal into Antumi and carry on |
+| Usage | [Settings → Usage quota](antumi:settings/usage): usage over a period, and an estimate of when quota runs out |
+| Skills and MCP | [Settings → Skills](antumi:settings/skills) manages the skills library; Settings → MCP connects your own MCP servers |
+
+## Where your data is
+
+- **All on your computer.** Tasks, conversations and settings are kept in `~/.antumi/`. The backend listens on `127.0.0.1` only, and connecting to it takes a token from this machine; only after you turn on phone access is a separate port opened for paired phones. Antumi itself uploads nothing; your code and conversations go to the model provider behind the agent you chose, exactly as when you use it directly in a terminal.
+- **Secrets are kept apart.** A task source's token lives in a file with mode 600, is given only to its own source, and is never returned to the interface or handed to an agent.
+- **Phone and computer encrypt end to end.** When relayed through your own server, the server only passes on ciphertext it cannot read.
+- **Agents in groups are read-only by default.** They read only files of the projects you chose that `.gitignore` does not ignore.
+- **Your CLI's configuration is left alone.** Multiple accounts and providers work by injecting environment variables each time an agent starts, without changing the agent's own configuration; the terminal works as before.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| N (on the board) | Write a task |
+| ⌘N | New task in full |
+| ⌘K | Search chats, tasks, agents and files |
+| ⌘B | Hide or show the sidebar |
+| ⌘, | Open Settings |
+| ⌘E / ⌘L | Open the Files / Browser panel |
+| ⌘J (macOS) or Ctrl+` | Open the Terminal panel |
+| ⌘G | Open the Git panel |
+| ⌘1 / ⌘2 | Move split-view focus |
+| ⌘\ | Put away or bring back the split |
+| ⌘I | Open or put away the helper |
+| Enter / Shift+Enter | Send / new line |
+| ⌘Enter | Insert a message right away while the agent works |
+| ⌘Shift+Enter | Send to a new conversation with the same setup |
+| Esc | Interrupt the current turn |
+| ⌘Shift+M | Voice input |
+| ⌘F | Find in a chat or file |
+| ⌘S | Save the file being edited |
+
+All shortcuts can be viewed and changed in [Settings → Keyboard shortcuts](antumi:settings/keyboard-shortcuts); on Windows and Linux, read ⌘ as Ctrl.
+
+## FAQ
+
+### Getting started and concepts
+
+**How is an agent different from opening a Claude Code conversation?** It is the same CLI underneath. An agent adds a fixed identity: its instructions, model, skills, MCP servers, permissions and memory are kept together and applied on every start; it has a home conversation you can open any time and can take tasks, run on a schedule and join chat platforms. For a quick one-off question, a plain conversation is enough.
+
+**Do I need to buy an API or register an account?** No. Antumi uses each agent CLI's own sign-in and subscription, and has no account of its own. To use a coding plan or a custom endpoint, add it under Settings → Model providers.
+
+**Which agents are supported? Must I install Claude Code?** No. See “Supported agents”. Use whichever you have installed.
+
+**What is the difference between a conversation and a task, and when do I use which?** A conversation is an ordinary chat you can start any time, with no branch, good for questions, exploring and discussing a plan. A task is a piece of work to deliver, with its own worktree and branch, going through plan → approve → execute → review. If it will change code and you want to read the diff before merging, make a task.
+
+**Must a project be a Git repository?** A task must (it needs a worktree and a branch). A conversation does not need a project; if you started without one, wait until the turn ends and choose **Add project…** above the input box. What works with no Git at all is under “Without Git”.
+
+**Does it change my CLI's configuration? Can I still use the terminal?** You can, as before. Multiple accounts and providers work by injecting environment variables each time an agent starts, without changing the agent's own configuration. A half-finished terminal session can be brought into Antumi through the **Import sessions** entry at the top right of Settings → Chats.
+
+**Does closing the window stop the agents?** No; agents run in a background process. A sleeping computer does, though: routines, scheduled sends, item automation and answering in group chats all need the computer awake; turn on **Keep awake** from the coffee cup in the status bar.
+
+**Are my code and conversations uploaded?** Antumi itself uploads nothing. Tasks, conversations and settings are kept in `~/.antumi/` on your computer, and the backend listens on `127.0.0.1` only; your code and conversations go to the model provider behind the agent you chose.
+
+### Installation and environment
+
+**macOS says the app is “damaged” or will not open.** The app carries only an ad-hoc signature. After installing it in Applications, run `xattr -dr com.apple.quarantine /Applications/Antumi.app` once in a terminal; or double-click it once to be stopped, then click “Open Anyway” in System Settings → Privacy & Security.
+
+**No system notifications?** Do not run Antumi from inside the dmg. Choose Allow the first time one is sent; if you missed it, open System Settings → Notifications → Antumi, turn on Allow Notifications and choose Banners or Alerts.
+
+**An agent shows “Sign in to an account” or is not detected in Settings?** First run the sign-in command it shows in a terminal, then click **Scan again**. If it is not detected, confirm the command runs directly in a terminal; if the path changed after an update, upgrade Antumi to the latest version and scan again.
+
+**My projects and agents are all in WSL.** See “Projects and agents live in WSL (Windows)”.
+
+**The AppImage will not open on Linux?** On Ubuntu 22.04 or later, run `sudo apt install libfuse2` first; on Ubuntu 23.10 or later, if it fails with a sandbox error, use the deb, or add `--no-sandbox`.
+
+**How do I run it from source?** You need Node ≥ 22.14 and pnpm 12: `git clone`, `pnpm install`, then `ANTUMI_HOME=~/.antumi-demo pnpm dev`. Point `ANTUMI_HOME` at a test folder so your real data is not touched.
+
+### Tasks and conversations
+
+**Why does a task not change code right away, and ask me to approve a plan first?** By design: after **Start execution** the agent first reads the code in plan mode, asks questions and produces a plan, and changes code only after you approve it. To save a confirmation, choose **accept edits automatically** when approving. Unattended runs (routines, scheduled sends, automatic execution) always use allow-everything.
+
+**The agent seems done, but the task is still Running?** An agent exiting does not move the task to Awaiting review; you (or it) must click **Submit for review**. An agent idle for 30 minutes is ended, and the next message continues the same conversation with its context intact.
+
+**What if I am not happy at review?** Choose one of three: keep going (say in the chat what to change, and the task returns to Running), redo (the task returns to Pending, this attempt's changes are saved on a branch, and you can leave a reason), or accept it and change it yourself. A Completed task can also be continued.
+
+**Do worktrees take a lot of disk? Are they deleted automatically?** A worktree may hold the only copy of an agent's work, so one is removed only when you clean it, or when it is sure nothing is in it, and always without force and with its branch kept.
+
+**Can I run several tasks at once? Is there a limit?** Yes. Actual concurrency is bounded by agent quota and by the concurrency limit under Settings → Run & permissions → Run; delegations, team calls and tasks one conversation has open at once add up to at most 10.
+
+**Can a task's or conversation's chat be exported?** A task's can: **More actions → Export chat as Markdown** at the top right of the task details or chat. An ordinary conversation has no export yet; use an `@` reference to bring it into a new chat.
+
+### Agents, routines and chat platforms
+
+**What is an agent's “Memory”? Does it read the CLI's own memory?** Memory is a set of entries in Antumi that belong to this agent: the chat shows what it “remembered”, and the **Memory** page lets you view, edit and clear them, or let it tidy them for you to confirm. It does not read or write the CLI's own memory files.
+
+**A routine did not run, or shows as paused?** Check three things: whether the computer slept (it does not run asleep); whether five failures in a row paused it (the count restarts after you resume); and whether its agent is ready and its permission mode suitable. Try **Run once now** first to see what error it reports.
+
+**How many members can a group chat or team have?** A group chat takes 2 to 5 agents or agent profiles; a team has at least 2 members and no upper limit.
+
+**A colleague mentions the bot in Feishu and nothing happens?** Check one by one: the agent's connection reads “Connected”; the Feishu console subscribes to the Message received event (by persistent connection) and a version is published; the bot is in the group; the asker and the group are on the allow list (someone not yet allowed gets a reply containing their ID); and your computer is awake.
+
+**How do I delete an agent?** Choose **Delete permanently** in the card's “⋯” menu (archived and in-use cards both have it); see the Agents chapter. To only put it away for now, **Archive** it.
+
+### Quota, models and providers
+
+**What if I run out of quota?** With another account it switches automatically and the conversation carries on (Settings → Accounts, on by default); without one, use the clock in the input box to schedule the message for when quota resets, or hand off to another agent. The status bar shows each account's 5-hour and weekly quota.
+
+**Can I use a third-party coding plan or a relay API?** Yes. Under Settings → Model providers, connect Volcengine Ark, Zhipu GLM, Kimi, MiniMax, Alibaba Cloud Bailian, DeepSeek and others, or a custom endpoint; an existing CC Switch setup can be imported as it is. Note that Cursor cannot use a provider, and using an official subscription account through a proxy may break its terms and get it banned.
+
+**Can I change the model or provider in the middle of a conversation?** The model can be changed in the input box; the provider cannot once the conversation has started. To change it, start a new conversation or use handoff to change agents.
+
+**What if the context is nearly full?** Next to the input box is the context usage percentage, and the title below changes colour when it is nearly full. Start a new conversation, or hand the work to another agent; Claude Code's own compaction keeps working as usual.
+
+### Phone and remote
+
+**The phone cannot connect to the computer?** Check in order: Antumi is running on the computer and it has not gone to sleep (the coffee cup in the status bar keeps it awake); **Allow phones to connect** is on under Settings → Phone; the phone and the computer are on the same Wi‑Fi; the firewall lets the port through (7820 by default); Android runs one VPN at a time, so another VPN turns Tailscale off.
+
+**How do I use it when not on the same Wi‑Fi?** One of four: Tailscale, an Antumi bridge on your own server, WireGuard, or the author's shared bridge via WeChat. Everything is encrypted end to end, and a relay only passes on data it cannot read. See the “Away from home” sections.
+
+**Is there an iOS app? Can the phone app create tasks?** The released apps are Android and HarmonyOS; an iOS app has not been released yet, so watch the Releases page. The phone can read conversations, answer requests, send messages and files, and create and start tasks; on Android it can also handle work delegated from the Agents page. The agents always run on the computer.
+
+**I lost my phone.** Click **Revoke** in the device list under Settings → Phone on the computer; in the phone app's settings you can also ask for fingerprint or face when it opens.
+
+### Other
+
+**Where do I report a problem or ask for a feature?** Open an issue in the GitHub repository `flyhero/antumi` (include the agent to connect, steps to reproduce and a screenshot); you can also join the WeChat group to talk about usage, give feedback and follow updates; **Settings → Support & feedback** in the app leads there too.
+
+## Troubleshooting checklist
+
+| Symptom | Look at first | What to do |
+| --- | --- | --- |
+| An agent is not ready | Settings → External agents | Sign in or install following the prompt in a terminal and click **Scan again**; or run **Help → Check your setup** |
+| Nothing happens after sending a message | The status bar's account quota; the status at the top right of the conversation | When quota is used up it offers to switch accounts or schedule; when an agent exits abnormally, the Overview shows it as exited abnormally, and **Respond** restarts it |
+| A task is stuck on Running | The task's chat | See whether the agent is waiting for plan approval or a permission confirmation; if it is done, click **Submit for review** |
+| Many items under “Needs me” in the Overview | Overview → Needs me | Take each with **Respond**, approving or answering; questions from delegated members gather here too |
+| Routines or schedules did not run | Whether the computer slept; the Routines page status | Turn on **Keep awake**; a paused rule restarts its count after you resume it |
+| The phone cannot connect | Settings → Phone | See the FAQ “The phone cannot connect to the computer?” |
+| No system notifications | System settings → Notifications | See the FAQ “No system notifications?” |
+| The bot does not answer in the group | Agents → Chat platforms | See the FAQ about a colleague mentioning the bot; the **Questions** record shows what was received |
+| Want to run the first-run setup again | Help → Check your setup | Confirm each item as prompted |
+
+## Further reading
+
+- Project home and downloads: GitHub `flyhero/antumi` (installers for every system are under Releases).
+- Repository docs: the README (feature overview and the agent table), `docs/ARCHITECTURE.md` (architecture), `docs/CHANNELS.md` (chat platform connections and the trust model), `docs/MOBILE.md` (phone app and WeChat remote), `docs/PLUGINS.md` (writing plugins) and `docs/REMOTE.md` (remote servers); most of these are in Chinese.
+- The online tutorial in Chinese (Feishu; it may be older than the installed version): <https://pcngf3c2fved.feishu.cn/wiki/K5P7wvMOnixyb0kdpoMcgZU3n3e>
+- Community: the WeChat group (scan the code in the README) and GitHub issues.
 
 You can open this guide any time from **Help → User guide** at the bottom left.

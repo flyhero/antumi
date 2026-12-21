@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { connect } from './page-bridge'
+import { connect, pickText } from './page-bridge'
 
 function frame() {
   const messages: unknown[] = []
@@ -64,6 +64,17 @@ describe('page bridge', () => {
     unsubscribe()
     f.send({ kind: 'theme', theme: { scheme: 'dark', variables: {} } })
     expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives the page the interface language, only beside a Chinese or English locale, and picks its text for it', async () => {
+    const f = frame()
+    const promise = connect()
+    f.send({ kind: 'init', theme: { scheme: 'light', variables: {} }, locale: 'ja', state: null })
+    f.send({ kind: 'init', theme: { scheme: 'light', variables: {} }, locale: 'en', language: 'pt-BR', state: null })
+    const host = await promise
+    expect(host.locale).toBe('pt-BR')
+    expect(pickText({ 'zh-CN': '同步', en: 'Sync', 'pt-BR': 'Sincronizar' }, host.locale)).toBe('Sincronizar')
+    expect(pickText({ 'zh-CN': '同步', en: 'Sync' }, host.locale)).toBe('Sync')
   })
 
   it('reports a page the app hides as hidden, through the standard property and event', async () => {

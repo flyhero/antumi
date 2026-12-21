@@ -367,6 +367,8 @@ describe('plugin SDK host channel', () => {
     expect(await hostHarness(handlers).run('command', { id: 'run', args: { taskId: 't' }, context: callContext })).toEqual({ type: 'result', id: 'call', result: { notice: '{"taskId":"t"} t' } })
     expect(seen).toEqual([[{ n: 1 }, 'en'], [{ n: 2 }, 'en'], [{ loud: true }, '/data/test.source/files']])
     expect(await hostHarness({ ...handlers, commands: { run: () => undefined } }).run('command', { id: 'run', context: callContext })).toMatchObject({ result: {} })
+    await hostHarness(handlers).run('event', { events: [event(3)], context: { ...callContext, locale: 'en', language: 'pt-BR' } })
+    expect(seen.at(-1)).toEqual([{ n: 3 }, 'pt-BR'])
   })
 
   it('shows a PluginError message as written from a command, an event and a source method', async () => {

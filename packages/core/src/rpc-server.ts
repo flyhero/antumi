@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer, WebSocket } from 'ws'
-import { ZodError } from 'zod'
+import type { ZodError } from 'zod'
 import {
   agentDescriptor,
   type AgentKind,
@@ -102,6 +102,12 @@ function tokenMatches(url: string | undefined, token: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+// The request's own params failed their schema. A ZodError a handler throws is about data core
+// holds, not what the client sent, so it is logged as an internal error rather than echoed back.
+class InvalidParams {
+  constructor(readonly error: ZodError) {}
+}
+
 function errorFrame(id: number | null, code: number, message: string, reason?: string, payload?: unknown): string {
   const data = reason ? { reason, ...(payload !== undefined ? { payload } : {}) } : undefined
   return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message, data } })
@@ -118,7 +124,9 @@ export function startRpcServer(options: {
   const connections = new Set<Connection>()
 
   function dispatch<M extends RpcMethod>(method: M, raw: unknown, connection: Connection) {
-    return handlers[method](rpcSchemas[method].params.parse(raw ?? {}), connection)
+    const params = rpcSchemas[method].params.safeParse(raw ?? {})
+    if (!params.success) throw new InvalidParams(params.error)
+    return handlers[method](params.data, connection)
   }
 
   async function handleFrame(text: string, connection: Connection): Promise<string> {
@@ -154,8 +162,8 @@ export function startRpcServer(options: {
       }
       return frame
     } catch (error) {
-      if (error instanceof ZodError) {
-        return errorFrame(id, RPC_ERROR.invalidParams, error.message, 'invalid-params')
+      if (error instanceof InvalidParams) {
+        return errorFrame(id, RPC_ERROR.invalidParams, error.error.message, 'invalid-params')
       }
       if (error instanceof Rejection) {
         return errorFrame(id, RPC_ERROR.rejected, error.message, error.reason, error.payload)

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ModelProviderId } from './model-provider-id'
-import { AgentProfile, DelegationMode } from './agent-profile'
+import { AgentProfile, AgentCallWorkspace, AgentCallWorktree, DelegationMode } from './agent-profile'
 import { AgentKind } from './agent'
 import { agentMode, heldMode } from './agent-permissions'
 import { agentDescriptor } from './agents'
@@ -8,7 +8,7 @@ import { ChatPermissionMode, COMMON_PERMISSION_MODES } from './chat'
 import { handedOutMode } from './delegation-policy'
 import { agentBypassMode, defaultStartMode, restorePermissionMode, leastAskingMode } from './unattended-permission'
 
-export const SQUAD_TOOL_NAMES = { roster: 'antumi_squad_roster', dispatch: 'antumi_squad_dispatch', finish: 'antumi_squad_finish' } as const
+export const SQUAD_TOOL_NAMES = { roster: 'antumi_squad_roster', dispatch: 'antumi_squad_dispatch', steer: 'antumi_squad_steer', finish: 'antumi_squad_finish' } as const
 
 export const SquadMember = z.object({
   profileId: z.string().uuid().nullable().optional(),
@@ -29,16 +29,15 @@ export const SquadMember = z.object({
 })
 export type SquadMember = z.infer<typeof SquadMember>
 
-// A team is its lead and at least one other; the most it holds, the lead included (#278 raised it
-// from 5). A client older than the core it reads squads from refuses a team above its own limit.
+// A team is its lead and at least one other, with no upper limit: running members are held to the
+// process limits instead. A client from before (limit 8) refuses a larger team it reads from core.
 export const MIN_SQUAD_MEMBERS = 2
-export const MAX_SQUAD_MEMBERS = 8
 
 export const SquadFields = z.object({
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).default(''),
   instructions: z.string().trim().max(10000).default(''),
-  members: z.array(SquadMember).min(MIN_SQUAD_MEMBERS).max(MAX_SQUAD_MEMBERS),
+  members: z.array(SquadMember).min(MIN_SQUAD_MEMBERS),
   leaderId: z.string().uuid()
 }).superRefine((squad, ctx) => {
   // The leader may edit and a team need not have a developer: the user holds each to its part
@@ -86,6 +85,13 @@ export const SquadWork = z.object({
   error: z.string().nullable(),
   delivered: z.boolean(),
   retryOf: z.string().uuid().nullable().optional(),
+  // Where a develop work may edit, as the leader claimed it (feature squad-parallel-develop): works
+  // whose claims do not overlap run at once; none (or absent, from before) holds the whole worktree.
+  workspace: AgentCallWorkspace.optional(),
+  worktree: AgentCallWorktree.optional(),
+  changedFiles: z.array(z.string()).optional(),
+  changedFilesTruncated: z.boolean().optional(),
+  scope: z.array(z.string()).nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })

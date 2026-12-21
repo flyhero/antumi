@@ -2,10 +2,10 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { AgentProfile, Conversation, ModelProvider, Task, RpcRequest, createRpcClient, type ChatImage, type RpcConnection } from '@antumi/protocol'
+import { AgentAccounts, AgentProfile, Conversation, ModelProvider, Task, RpcRequest, createRpcClient, type ChatImage, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
-import { chooseHandoffModel, chooseHandoffProvider, proposeHandoff, useHandoffs } from '../chat-handoff'
-import { useComposerHandoff, type ComposerHandoff } from './ChatHandoff'
+import { chooseHandoffAccount, chooseHandoffModel, chooseHandoffProvider, proposeHandoff, useHandoffs } from '../chat-handoff'
+import { handoffKept, handoffModelChoice, handoffTier, pickedTier, useComposerHandoff, type ComposerHandoff } from './ChatHandoff'
 
 vi.mock('zustand', async (load) => {
   const zustand = await load<typeof import('zustand')>()
@@ -84,16 +84,20 @@ it('blocks image handoffs on older cores while still allowing a text-only handof
   expect(readHandoff(conversation, []).blocker).toBeNull()
 })
 
-it('keeps the inherited provider explicit until the user chooses another route', () => {
+it('sends the route the agent taking over would run on until the user chooses another', () => {
   const gateway = ModelProvider.parse({ id: 'gateway', name: 'Gateway', preset: 'custom', anthropic: { baseUrl: 'https://gateway.example.com', auth: 'auth_token', env: {} }, openai: null, models: [{ id: 'gw', label: null, contextWindow: null, maxOutput: null, efforts: [] }], defaultModel: 'gw', smallModel: 'gw', agents: ['claude'], hasKey: true, revision: 1, createdAt: 0, updatedAt: 0 })
   const relay = ModelProvider.parse({ id: 'relay', name: 'Relay', preset: 'custom', anthropic: null, openai: { responsesUrl: 'https://relay.example.com/v1', chatUrl: null }, models: [{ id: 'model', label: null, contextWindow: null, maxOutput: null, efforts: [] }], defaultModel: 'model', smallModel: 'model', agents: ['codex'], hasKey: true, revision: 1, createdAt: 0, updatedAt: 0 })
   const conversation = Conversation.parse({ id: '22222222-2222-4222-8222-222222222222', title: 'Review', titleLocked: false, agent: 'codex', modelProvider: 'relay', workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false, sessionId: null, createdAt: 1, updatedAt: 1 })
   const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['handoff-provider'], close() {}, closed: new Promise(() => {}) }
   useCore.setState({ rpc, modelProviders: [gateway, relay] })
   proposeHandoff(conversation.id, 'claude')
-  expect(readHandoff(conversation, []).target?.options).toMatchObject({ modelProvider: 'relay' })
+  // The conversation's provider does not serve Claude, which goes on its own account as core routes
+  // it, the conversation keeping its provider for Codex.
+  expect(readHandoff(conversation, []).target?.options).not.toHaveProperty('modelProvider')
+  expect(readHandoff(conversation, []).target?.route.provider).toBe('')
   chooseHandoffProvider(conversation.id, 'gateway')
   expect(readHandoff(conversation, []).target?.options).toMatchObject({ modelProvider: 'gateway' })
+  expect(readHandoff(conversation, []).target?.route.provider).toBe('gateway')
   // A model picked afterwards keeps the provider.
   chooseHandoffModel(conversation.id, { model: 'gw' })
   expect(useHandoffs.getState()[conversation.id]).toMatchObject({ modelProvider: 'gateway', model: 'gw' })
@@ -103,4 +107,86 @@ it('keeps the inherited provider explicit until the user chooses another route',
   // An older core is sent no provider at all.
   useCore.setState({ rpc: { ...rpc, features: [] } })
   expect(readHandoff(conversation, []).target?.options).not.toHaveProperty('modelProvider')
+})
+
+const chat = Conversation.parse({ id: '22222222-2222-4222-8222-222222222222', title: 'Review', titleLocked: false, agent: 'claude', workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false, sessionId: null, createdAt: 1, updatedAt: 1 })
+
+it('lists the agent at work first in the route menu, and none for a team member', () => {
+  const handoff = readHandoff(chat, [])
+  expect(handoff.agents.map((each) => each.value)).toEqual(['claude', ...handoff.targets])
+  expect(handoff.targets).toContain('codex')
+  const member = readHandoff(Conversation.parse({ ...chat, squadRunId: '33333333-3333-4333-8333-333333333333' }), [])
+  expect(member).toMatchObject({ targets: [], agents: [] })
+})
+
+it('sends the speed and own account picked for the agent taking over only where core takes them', () => {
+  const account = (id: string) => ({ id, agent: 'codex', label: null, email: `${id}@example.com`, plan: null, signedIn: true, createdAt: 0 })
+  const accounts = AgentAccounts.parse({ accounts: [account('default'), account('work')], active: { codex: 'default' }, autoSwitch: false })
+  const features = ['handoff-model', 'chat-service-tier', 'conversation-accounts']
+  const rpc: RpcConnection = { ...createRpcClient(() => {}), features: [...features, 'handoff-route'], close() {}, closed: new Promise(() => {}) }
+  useCore.setState({ rpc, accounts })
+  proposeHandoff(chat.id, 'codex')
+  const target = readHandoff(chat, []).target
+  expect(target?.route.accounts.map((each) => each.value)).toEqual(['', 'default', 'work'])
+  // Nothing picked is the default speed and the active account, as the menu shows them.
+  expect(target?.options).toMatchObject({ serviceTier: null, account: null })
+  target?.route.onAccount('work')
+  expect(useHandoffs.getState()[chat.id]).toEqual({ agent: 'codex', account: 'work' })
+  expect(readHandoff(chat, []).target?.options).toMatchObject({ account: 'work' })
+  useCore.setState({ rpc: { ...rpc, features } })
+  const older = readHandoff(chat, []).target
+  expect(older?.route.accounts).toEqual([])
+  expect(older?.options).not.toHaveProperty('serviceTier')
+  expect(older?.options).not.toHaveProperty('account')
+})
+
+it('shows the account core keeps for the agent taking over and leaves it to core until another is picked', () => {
+  const account = (id: string) => ({ id, agent: 'codex', label: null, email: `${id}@example.com`, plan: null, signedIn: true, createdAt: 0 })
+  const accounts = AgentAccounts.parse({ accounts: [account('default'), account('work')], active: { codex: 'default' }, autoSwitch: false })
+  const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['handoff-model', 'chat-service-tier', 'conversation-accounts', 'handoff-route'], close() {}, closed: new Promise(() => {}) }
+  useCore.setState({ rpc, accounts })
+  const keeping = Conversation.parse({ ...chat, agentChoices: { codex: { account: 'work', serviceTier: 'priority' } } })
+  proposeHandoff(chat.id, 'codex')
+  const target = readHandoff(keeping, []).target
+  expect(target?.route.account).toBe('work')
+  expect(target?.options).not.toHaveProperty('account')
+  target?.route.onAccount('')
+  expect(readHandoff(keeping, []).target?.options).toMatchObject({ account: null })
+})
+
+it('sends only what differs from what core keeps for the agent, and the default to an older core', () => {
+  const same = (value: string | null) => value
+  // Kept: shown, and left to core.
+  expect(handoffKept(undefined, 'priority', true, same)).toEqual({ shown: 'priority' })
+  expect(handoffKept(undefined, undefined, true, same)).toEqual({ shown: null })
+  // Kept but no longer taken, by the model or the accounts: shown and sent as the default.
+  expect(handoffKept(undefined, 'priority', true, () => null)).toEqual({ shown: null, send: null })
+  // Picked, the default too: sent.
+  expect(handoffKept('default', 'priority', true, same)).toEqual({ shown: 'default', send: 'default' })
+  expect(handoffKept(null, 'priority', true, same)).toEqual({ shown: null, send: null })
+  // An older core reports nothing kept: the default, sent so the agent starts as shown.
+  expect(handoffKept(undefined, undefined, false, same)).toEqual({ shown: null, send: null })
+})
+
+it('keeps the account through a model pick and drops the model with another account', () => {
+  proposeHandoff(chat.id, 'codex')
+  chooseHandoffAccount(chat.id, 'work')
+  chooseHandoffModel(chat.id, { model: 'gpt-6', effort: 'high', serviceTier: 'priority' })
+  expect(useHandoffs.getState()[chat.id]).toEqual({ agent: 'codex', account: 'work', model: 'gpt-6', effort: 'high', serviceTier: 'priority' })
+  chooseHandoffAccount(chat.id, null)
+  expect(useHandoffs.getState()[chat.id]).toEqual({ agent: 'codex', account: null })
+})
+
+it('drops an effort or speed the next model does not take, as a new conversation does', () => {
+  const tiers = [{ id: 'priority', name: 'Fast', description: '' }]
+  const fast = { id: 'fast', efforts: ['high'], serviceTiers: tiers }
+  const plain = { id: 'plain', efforts: ['low'] }
+  expect(handoffModelChoice(fast, { effort: 'high' }, 'priority')).toEqual({ model: 'fast', effort: 'high', serviceTier: 'priority' })
+  expect(handoffModelChoice(plain, { effort: 'high' }, 'priority')).toEqual({ model: 'plain', serviceTier: null })
+  expect(handoffTier(fast, 'priority')).toBe('priority')
+  expect(handoffTier({ serviceTiers: [] }, 'priority')).toBeNull()
+  // Off on its own account is its own speed again; on a provider, Standard is a pick of its own.
+  expect(pickedTier('default', false)).toBeUndefined()
+  expect(pickedTier('default', true)).toBe('default')
+  expect(pickedTier('inherit', true)).toBeUndefined()
 })

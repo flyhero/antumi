@@ -901,6 +901,51 @@ describe('plugin installation and activation', () => {
   }
   const leftovers = async () => (await readdir(path.join(root, 'plugins'))).filter((name) => name !== 'active.json' && name !== '.market.json')
 
+  it('recovers an older manifest only from matching scanned files and after access approval', async () => {
+    const release = await marketRelease('1.5.1')
+    serveMarket([release.entry], [release])
+    await plugins.market()
+    await plugins.installMarket('antumi.github')
+    await config.save({ provider: 'github', instance: 'default', enabled: false, settings: { query: 'mine' } })
+    await install('1.0.0')
+    const old = JSON.parse(await readFile(pointerFile(), 'utf8'))
+    delete old.plugins[0].manifest.access
+    delete old.plugins[0].verified
+    delete old.plugins[0].handshakeVersion
+    await writeFile(pointerFile(), JSON.stringify(old))
+    const call = vi.spyOn(PluginProcess.prototype, 'call')
+    await restart()
+    await plugins.recommended()
+    expect(plugins.list()[0]).toMatchObject({ manifestRecovery: 'verify', enabled: true })
+    expect(sources.list().map(source => source.provider)).toEqual(['demo'])
+    await expect(plugins.setEnabled('antumi.github', true)).rejects.toThrow('安装记录')
+    await expect(plugins.update('antumi.github')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(call).not.toHaveBeenCalled()
+    const approval = { id: release.entry.id, version: release.entry.version, added: release.entry.access }
+    const installed = path.join(root, 'plugins/antumi.github/1.5.1')
+    await writeFile(path.join(installed, 'extra'), 'not in the archive')
+    await expect(plugins.update('antumi.github', true, approval)).rejects.toThrow('发生改变')
+    await rm(path.join(installed, 'extra'))
+    expect(await plugins.update('antumi.github', true, approval)).toMatchObject({ problem: null, access: release.entry.access })
+    expect(sources.list().map(source => source.provider)).toEqual(['github', 'demo'])
+    await restart()
+    expect(plugins.list()[0]?.problem).toBeNull()
+    expect(sources.list()[0]?.instances[0]?.settings.query).toBe('mine')
+  })
+
+  it('keeps an unverified change to an installed manifest from starting the plugin', async () => {
+    await install('1.0.0')
+    const file = path.join(root, 'plugins/demo.source/1.0.0/manifest.json')
+    const manifest = JSON.parse(await readFile(file, 'utf8'))
+    await writeFile(file, JSON.stringify({ ...manifest, env: ['DEMO_TOKEN'] }))
+    const call = vi.spyOn(PluginProcess.prototype, 'call')
+    await restart()
+    expect(plugins.list()[0]?.manifestRecovery).toBe('reinstall')
+    await expect(plugins.setEnabled('demo.source', true)).rejects.toThrow('发生改变')
+    expect(call).not.toHaveBeenCalled()
+    expect(sources.list()).toEqual([])
+  })
+
   it('installs a market plugin by its hash and remembers the scanned version', async () => {
     const one = await marketRelease('1.0.0')
     const fetch = serveMarket([one.entry], [one])

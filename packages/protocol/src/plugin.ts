@@ -3,7 +3,7 @@ import { SourceCommentOptions, SourceCommentPage, SourceCommentState } from './s
 import { MAX_WRITEBACK_COMMENT, SourceCommentResult, SourceStatusResult, SourceTransitions, SourceUser } from './source-writeback'
 import { MAX_ATTACHMENT_BYTES, MAX_TASK_IMAGES } from './attachments'
 import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourceProblem } from './source'
-import { TextTranslations } from './localization'
+import { TextTranslations, translationsOf } from './localization'
 import { WritebackRuleHints, WritebackType } from './source-writeback-rules'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from './plugin-browser'
 import { PluginAccess, PluginAccessAdded } from './plugin-access'
@@ -75,7 +75,7 @@ export type PluginPage = z.infer<typeof PluginPage>
 const distinct = (values: string[]) => new Set(values).size === values.length
 // A directory or file inside the package, as packagePath reads it.
 const PackagePath = z.string().min(1).max(240)
-export const PluginTextTranslations = z.object({ en: z.object({ name: z.string().min(1).max(64).optional(), description: z.string().max(500).optional() }) })
+export const PluginTextTranslations = translationsOf(z.object({ name: z.string().min(1).max(64).optional(), description: z.string().max(500).optional() }))
 export type PluginTextTranslations = z.infer<typeof PluginTextTranslations>
 // Contributions that run no plugin code: Antumi takes them in as its own records, owned by the plugin.
 export const PluginSkill = z.object({ path: PackagePath })
@@ -87,10 +87,12 @@ export const PluginChatCommand = z.union([
   PluginChatCommandFields.extend({ prompt: ChatCommandFields.shape.prompt })
 ])
 export type PluginChatCommand = z.infer<typeof PluginChatCommand>
-// Strict, so a server names exactly one of a script in the package or a remote address.
+// Strict, so a server names exactly one of a script in the package or a remote address. The scheme is
+// checked on the parsed URL: a bare "https://" literal reads as an assembled host to the market scan,
+// and this schema is bundled into every plugin through the SDK.
 export const PluginMcpServer = z.union([
   z.strictObject({ name: McpServerName, main: PackagePath }),
-  z.strictObject({ name: McpServerName, url: z.string().max(2048).url().refine((value) => value.startsWith('https://')) })
+  z.strictObject({ name: McpServerName, url: z.string().max(2048).url().refine((value) => new URL(value).protocol === 'https:') })
 ])
 export type PluginMcpServer = z.infer<typeof PluginMcpServer>
 export const PluginPet = z.object({ path: PackagePath })
@@ -231,6 +233,7 @@ export const PluginInfo = z.object({
   sources: z.array(PluginSource), pages: z.array(PluginPage).default([]), versions: z.array(PluginVersion),
   origin: z.union([PluginInstallSource, z.object({ kind: z.literal('bundled') })]),
   problem: z.string().nullable(),
+  manifestRecovery: z.enum(['verify', 'reinstall']).optional(),
   update: PluginUpdate.optional(),
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   // A bad one from a newer core costs the icon, never the plugin's row.

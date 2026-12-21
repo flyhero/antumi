@@ -1,7 +1,7 @@
 import { taskPlanActions } from './task-plan-actions'
 import { useSourceUpdateSummary } from '../source-updates'
 import { useAgentCallsSupported } from '../agent-calls'
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useHelperSupported } from '../helper-conversations'
 import { useEffect, useMemo, useState } from 'react'
 import { checkChatResume, shortTaskId, type AgentKind, type Squad, type Task } from '@antumi/protocol'
@@ -28,6 +28,8 @@ import { TaskToolbar } from './TaskActions'
 import { Spinner } from './Spinner'
 import { useTaskHandoff } from './TaskHandoff'
 import { useTodosShown } from '../conversation-todos'
+import { PullRequestChip } from './PullRequestChip'
+import { livePullRequests, usePullRequests } from '../pull-requests'
 import { WorkingSummary } from './WorkingSummary'
 import { squadStatusLabel, useTaskActivity } from '../work-activity'
 import { conversationFailureKeys, dismissPetFailures } from '../pet-dismissed-failures'
@@ -98,6 +100,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
   const tasks = useCore((s) => s.tasks)
   const runs = useSquadRuns(taskId)
   const activity = useTaskActivity(task)
+  const pullRequests = livePullRequests(usePullRequests(taskId))
   const memberChatId = useCore((state) => state.taskMemberConversationId)
   const setMemberChatId = (id: string | null) => useCore.setState({ taskMemberConversationId: id })
   const memberConversation = useCore((state) => memberChatId ? state.conversations[memberChatId] : undefined)
@@ -134,7 +137,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
   const squad = useCore((s) => (task?.squadId ? s.squads[task.squadId] ?? null : null))
   const surface = useMemo(
     () => (task ? taskSurface(task, tasks, conversation?.planOnly ?? false, bypassable, handoffNow ? (agent?: AgentKind) => openHandoff(agent) : null, squad) : null),
-    [task, tasks, conversation?.planOnly, bypassable, handoffNow, openHandoff, squad, getLocale()]
+    [task, tasks, conversation?.planOnly, bypassable, handoffNow, openHandoff, squad, getLanguage()]
   )
   if (!task || !surface) {
     return null
@@ -164,6 +167,7 @@ export function TaskChat({ taskId }: { taskId: string }) {
           <TaskAlerts task={task} />
           <span className="muted mono">{shortTaskId(task.id)}</span>
           <SourceLink source={task.source} />
+          {pullRequests.map(link => <PullRequestChip key={link.repoPath} link={link} />)}
           <PluginBadges kind="task" id={task.id} />
           {conversation?.planOnly && <span className="task-tag task-tag-refining">{task.squadId ? t('TaskChat.leaderIsPlanning') : t('TaskChat.readOnlyPlanning')}</span>}
         </div>

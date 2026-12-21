@@ -90,7 +90,7 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
   return <><TaskCalls conversationId={conversation.id} /><TeamCalls conversationId={conversation.id} /><section aria-label={t('AgentProfiles.calls')}>
     <header className="delegation-panel-header">
       <h3>{t('AgentProfiles.history')}</h3>
-      <span className="muted">{visible.length}{working > 0 && ` · ${t('AgentProfiles.running')} ${working}`}</span>
+      <span className="muted">{visible.length}{working > 0 && ` · ${t('AgentProfiles.callState.running')} ${working}`}</span>
       {(hideable.length > hiddenCount || hiddenCount > 0) && <div className="delegation-history-actions">
         {hideable.length > hiddenCount && <button type="button" className="link-button" onClick={hideEnded}>{t('AgentProfiles.hideFinishedCalls')}</button>}
         {hiddenCount > 0 && <button type="button" className="link-button" onClick={() => updateHidden(new Set())}>{t('AgentProfiles.restoreHiddenCalls', { count: hiddenCount })}</button>}
@@ -133,7 +133,7 @@ function AgentCallRecord({ call, conversation, expanded, deliveryPending, focuse
   const scope = expanded ? scopeDirs(call, conversation.projectPaths) : null
   const preview = instruction.split('\n').find((line) => line.trim())?.trim()
   const branch = call.worktree?.branch
-  const status = t(`AgentProfiles.${call.state}`)
+  const status = t(`AgentProfiles.callState.${call.state}`)
 
   return <article className="delegation-record agent-call-record">
     <button type="button" className="agent-call-summary" aria-expanded={expanded} onClick={onToggle}>

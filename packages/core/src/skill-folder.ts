@@ -6,7 +6,7 @@ import { buffer } from 'node:stream/consumers'
 import { GIT_MISSING_DETAIL, writeGit } from './git-repository'
 import { gitMissing } from './git-workspaces'
 import { Rejection } from './rejection'
-import { MAX_BUNDLE_BYTES, safeSkillSegments } from './skill-bundle'
+import { MAX_SKILL_BYTES, safeSkillSegments } from './skill-bundle'
 
 const RESOURCES = ['scripts', 'references', 'assets']
 const MAX_ENTRIES = 2048
@@ -44,7 +44,7 @@ async function readSnapshot(folder: string): Promise<Buffer> {
   // A fixed identity and date make the same files produce the same pin. The preview ref
   // never moves HEAD. Import bytes directly so Git cannot apply host-configured filters.
   const parts: Buffer[] = [Buffer.from('commit refs/antumi/preview\ncommitter Antumi <skills@antumi.local> 1 +0000\ndata 5\nSkill\n')]
-  let left = MAX_BUNDLE_BYTES / 2 // Each file goes into both bundle layouts.
+  let left = MAX_SKILL_BYTES
   let entries = 0
   const add = async (rel: string) => {
     const source = path.join(folder, rel)

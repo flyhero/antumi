@@ -100,7 +100,7 @@ describe('importing a skill folder', () => {
     mkdirSync(folder)
     writeFileSync(path.join(folder, 'SKILL.md'), '---\nname: notes\n---\n')
     await expect(library.importFolder(folder)).rejects.toMatchObject({ reason: 'skills-none-found', message: expect.stringContaining('缺少 description') })
-    truncateSync(path.join(folder, 'SKILL.md'), 16 * 1024 * 1024 + 1)
+    truncateSync(path.join(folder, 'SKILL.md'), 32 * 1024 * 1024 + 1)
     await expect(library.importFolder(folder)).rejects.toMatchObject({ reason: 'skills-too-large' })
     expect(library.list()).toEqual([])
     expect(readdirSync(path.join(home, 'repos'))).toEqual([])

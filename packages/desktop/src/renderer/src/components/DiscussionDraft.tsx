@@ -1,5 +1,5 @@
 import { useDiscussionAttachments } from './DiscussionAttachments'
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_TEXT, MIN_DISCUSSION_MEMBERS, type AgentKind, type Discussion, type DiscussionFormat, type DiscussionPreset } from '@antumi/protocol'
 import { closeConversationDraft, openDiscussionPresets, selectDiscussion, useCore, useDiscussionFormatsSupported, useDiscussionFreeSupported, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionPresetsSupported, useDiscussionProfilesSupported, useDiscussionRequirementsSupported, type DraftCarry } from '../core-store'
@@ -325,7 +325,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
         </div>
       </header>
       <div className="terminal-body">
-        <div className="chat-view" data-width={width} {...typeface}>
+        <div className="chat-view chat-draft-view" data-width={width} {...typeface}>
           <div className="chat-list chat-draft">
             <DraftModeSwitch mode="group" carry={toSingle} disabled={busy} />
             <div className="chat-draft-start discussion-draft-start">
@@ -398,27 +398,6 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               <section className="discussion-draft-section">
                 <h3 className="discussion-draft-section-label">{t('discussionFlow.label')}</h3>
                 <DiscussionFlowStrip steps={flowSteps(format, members.length, chair, rounds)} members={joining} names={names} />
-                <div className="discussion-draft-pills">
-                  <DiscussionRoundsPicker compact format={format} value={rounds} placement="below" disabled={busy} onChange={setRoundsPicked} />
-                  <button type="button" className="chat-picker" aria-pressed={anonymous} data-tooltip={t('DiscussionDraft.useMemberABWithoutRevealingAgentOr')} disabled={busy} onClick={() => setAnonymous(!anonymous)}>
-                    {t(anonymous ? 'DiscussionDraft.anonymousOn' : 'DiscussionDraft.anonymousOff')}
-                  </button>
-                  {requirementsSupported && (
-                    <span className="menu-anchor">
-                      <button type="button" className="chat-picker" aria-haspopup="dialog" aria-expanded={requirementsOpen} disabled={busy} onClick={() => setRequirementsOpen(!requirementsOpen)}>
-                        <span className="chat-picker-value">{t('DiscussionDraft.requirementsPill', { state: requirements.trim() === DEFAULT_DISCUSSION_REQUIREMENTS ? t('DiscussionDraft.requirementsDefault') : requirements.trim() ? t('DiscussionDraft.requirementsCustom') : t('DiscussionDraft.requirementsNone') })}</span>
-                        <ChevronDownIcon />
-                      </button>
-                      {requirementsOpen && (
-                        <Popover label={t('DiscussionRequirements.discussionRequirementsOptional')} onClose={closeRequirements}>
-                          <div className="discussion-draft-requirements-panel">
-                            <DiscussionRequirements value={requirements} onChange={setRequirements} disabled={busy} roundtable={format === 'roundtable'} onPreset={pickPreset} />
-                          </div>
-                        </Popover>
-                      )}
-                    </span>
-                  )}
-                </div>
               </section>
               {imagesLeft > 0 && <p className="chat-draft-hint muted">{t('DiscussionDraft.imagesStayBehind', { count: imagesLeft })}</p>}
             </div>
@@ -426,6 +405,25 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
           <div className="chat-dock">
             <div className="chat-dock-header chat-draft-projects">
               <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />
+              <DiscussionRoundsPicker compact format={format} value={rounds} placement="above" disabled={busy} onChange={setRoundsPicked} />
+              <button type="button" className="chat-picker" aria-pressed={anonymous} data-tooltip={t('DiscussionDraft.useMemberABWithoutRevealingAgentOr')} disabled={busy} onClick={() => setAnonymous(!anonymous)}>
+                {t(anonymous ? 'DiscussionDraft.anonymousOn' : 'DiscussionDraft.anonymousOff')}
+              </button>
+              {requirementsSupported && (
+                <span className="menu-anchor">
+                  <button type="button" className="chat-picker" aria-haspopup="dialog" aria-expanded={requirementsOpen} disabled={busy} onClick={() => setRequirementsOpen(!requirementsOpen)}>
+                    <span className="chat-picker-value">{t('DiscussionDraft.requirementsPill', { state: requirements.trim() === DEFAULT_DISCUSSION_REQUIREMENTS ? t('DiscussionDraft.requirementsDefault') : requirements.trim() ? t('DiscussionDraft.requirementsCustom') : t('DiscussionDraft.requirementsNone') })}</span>
+                    <ChevronDownIcon />
+                  </button>
+                  {requirementsOpen && (
+                    <Popover label={t('DiscussionRequirements.discussionRequirementsOptional')} onClose={closeRequirements}>
+                      <div className="discussion-draft-requirements-panel">
+                        <DiscussionRequirements value={requirements} onChange={setRequirements} disabled={busy} roundtable={format === 'roundtable'} onPreset={pickPreset} />
+                      </div>
+                    </Popover>
+                  )}
+                </span>
+              )}
             </div>
             <div className="chat-input-card" data-working={busy || undefined} {...attachments.handlers}>
               {attachments.preview}
@@ -453,7 +451,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               {topicTooLong && (
                 <div className="discussion-draft-topic-error">
                   <span id="discussion-draft-topic-limit" role="status">
-                    {t(attachments.enabled ? 'DiscussionDraft.topicTooLongWithAttachments' : 'DiscussionDraft.topicTooLong', { max: MAX_DISCUSSION_TEXT.toLocaleString(getLocale()) })}
+                    {t(attachments.enabled ? 'DiscussionDraft.topicTooLongWithAttachments' : 'DiscussionDraft.topicTooLong', { max: MAX_DISCUSSION_TEXT.toLocaleString(getLanguage()) })}
                   </span>
                   {attachments.enabled && (
                     <button type="button" className="link-button" disabled={busy || voice.active || attachments.waiting} onClick={attachTopic}>
@@ -464,8 +462,8 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               )}
               <div className="chat-options">
                 {attachments.picker}
-                <span className="discussion-draft-readonly" data-tooltip={t('DiscussionDraft.membersReadOnlyHint')} data-tooltip-side="top">{t('DiscussionDraft.membersReadOnly')}</span>
                 <span className="chat-dock-spacer" />
+                <span className="discussion-draft-readonly" data-tooltip={t('DiscussionDraft.membersReadOnlyHint')} data-tooltip-side="top-end">{t('DiscussionDraft.membersReadOnly')}</span>
                 <VoiceInputButton voice={voice} />
                 <button type="button" className="button primary discussion-draft-start" data-tooltip={startLabel} data-tooltip-side="top-end" disabled={!canStart} onClick={() => void start()}>
                   {busy ? t('DiscussionDraft.starting') : reviewing ? t('DiscussionDraft.startReview') : researching ? t('DiscussionDraft.startResearch') : free ? t('DiscussionDraft.startFreeChat') : t('DiscussionDraft.startDiscussion')}
@@ -474,6 +472,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               </div>
             </div>
           </div>
+          <div className="chat-draft-tail" aria-hidden="true" />
         </div>
       </div>
     </section>

@@ -1,18 +1,25 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { getLocale, localized, t } from '../i18n'
-import { agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
-import { perform, setConversationAccount, showError, useCore } from '../core-store'
+import { accountsSupported, agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, ChatPermissionMode, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type Conversation } from '@antumi/protocol'
+import { perform, setConversationAccount, setSettingsOpen, showError, useCore } from '../core-store'
 import { agentDefaultModelChoice, useAgentCatalogState } from '../agent-models'
-import { providerFor } from '../model-provider-choice'
+import { providerFor, servingProviders } from '../model-provider-choice'
 import { beginPermissionSwitch, endPermissionSwitch, usePermissionSwitching } from '../permission-switching'
-import { ProviderPicker } from './ProviderPicker'
+import { cancelHandoff, chooseHandoffMode, proposeHandoff } from '../chat-handoff'
+import type { ComposerHandoff } from './ChatHandoff'
+import { providerOptions } from './ProviderPicker'
 import { askConfirm } from '../confirm-dialog'
-import { AccountPicker } from './AccountPicker'
-import { ChatModelPicker, ChatPicker, modelMeta, type PickerOption } from './ChatPicker'
+import { accountPickerOptions } from './AccountPicker'
+import { ChatPicker, modelMeta, type PickerOption } from './ChatPicker'
 import { ContextUsage } from './ContextUsage'
-import { BrainIcon, ShieldCheckIcon, SpeedIcon } from './icons'
+import { ModelRoutePicker } from './ModelRoutePicker'
+import { RouteBadge, routeText } from './RouteBadge'
+import { agentLabel } from '../labels'
+import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon } from './icons'
 
 export type StateItem = Extract<ChatItem, { kind: 'state' }>
+// The fixed provider's row in the route's column; never sent, as nothing there can be picked.
+const FIXED_ROUTE = '\u0000fixed'
 // note: which mode the agent the draft goes to is set to, shown beside the picker.
 export type RepairPermission = { value: string | null; options: readonly PickerOption[]; note?: string; disabled: boolean; onChange: (value: string) => void }
 
@@ -48,11 +55,25 @@ export function globalPermissionModeDescription(mode: ChatPermissionMode): strin
   }
 }
 
+// A shield per mode, the mark inside saying how much it asks; a mode an agent names for itself has none.
+export function modeIcon(mode: string | null): ReactNode {
+  switch (mode) {
+    case 'ask': return <ShieldIcon />
+    case 'acceptEdits': return <ShieldPlusIcon />
+    case 'auto': return <ShieldCheckIcon />
+    case 'plan': return <ShieldEllipsisIcon />
+    case 'readOnly': return <LockIcon />
+    case 'bypass': case 'fullAccess': case 'danger-full-access': return <ShieldOffIcon />
+    default: return undefined
+  }
+}
+
 // The modes as the picker lists them; one the agent offers but cannot be picked now stays greyed.
 export function modeOptions(agent: AgentKind, modes: readonly string[], offered: readonly string[] = modes): PickerOption[] {
   return modes.map((mode) => ({
     value: mode,
     label: modeLabel(agent, mode),
+    icon: modeIcon(mode),
     description: agentModeText(agent, mode, getLocale())?.description ?? null,
     disabled: !offered.includes(mode)
   }))
@@ -133,13 +154,19 @@ export function squadMemberModeSwitchable(conversation: Pick<Conversation, 'squa
   return Boolean(conversation.squadRunId) && !conversation.parentConversationId && !hasReadOnlyFence(conversation)
 }
 
-// The composer's toolbar, inside its box after the ＋: how freely the agent may act on the left; on
-// the right, the model and effort it runs beside how full its context is. A click switches each;
-// the model and effort change between turns, the mode at any time. With no agent running, the
+// The composer's toolbar, inside its box after the ＋: where the agent runs on the left (its mark,
+// opening the whole route with provider or account, then the model, the effort and the speed as
+// controls of their own); on the right, how freely it may act beside how full its context is. The route changes between
+// turns, the mode at any time. With no agent running, the
 // choices are for the next start, from what the last stage offered: as chosen since, or as that
 // stage left them. Imported histories get their choices from the agent until first resumed.
 // permissionOnly: just the mode, for a team member at work, whose composer is the steer box.
-export function ChatOptionsBar({ conversation, state, compact = false, repairPermission, permissionOnly = false }: { conversation: Conversation; state: StateItem | null; compact?: boolean; repairPermission?: RepairPermission; permissionOnly?: boolean }) {
+// handoff: the other agents the chat can go to, listed in the route's row of agents. Picking one
+// turns the same menu to its route (the menu stays open), and its mode stands on the right; picking
+// the agent at work calls it off. Mid-turn the agent at work keeps its route but the row stays open,
+// as a handoff stops it. handoffDisabled: a handoff or start under way holds the whole menu.
+// optionsSupported: off, an older core takes no options, and the route shows for the handoff alone.
+export function ChatOptionsBar({ conversation, state, compact = false, repairPermission, permissionOnly = false, handoff, handoffDisabled = false, optionsSupported = true }: { conversation: Conversation; state: StateItem | null; compact?: boolean; repairPermission?: RepairPermission; permissionOnly?: boolean; handoff?: ComposerHandoff; handoffDisabled?: boolean; optionsSupported?: boolean }) {
   const { id, agent, chatOptions: next } = conversation
   // One of an agent that only reads, told so rather than fenced, is the user's to switch.
   const managed = Boolean(conversation.squadRunId || conversation.parentConversationId) || (conversation.readOnlyByInstruction ? readOnlyManaged(conversation) : Boolean(conversation.workspaceReadOnly))
@@ -156,6 +183,8 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const [switchingProvider, setSwitchingProvider] = useState(false)
   const providers = useCore((s) => s.modelProviders)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
+  const accountsOn = useCore((s) => s.rpc?.features.includes('conversation-accounts') ?? false)
+  const accounts = useCore((s) => s.accounts)
   const activeProvider = providerFor(providers, conversation.modelProvider, agent)
   const activeBackend = useAgentBackend(agent, Boolean(activeProvider))
   // A stage that lists levels only for the model it ran leaves a stopped chat's other models to the catalog, as core checks them.
@@ -163,7 +192,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   // A stage's list is its provider's models when it started; on a provider the next turn takes the
   // ones saved now, models added or removed since included.
   const onProviderCatalog = Boolean(activeProvider) && providerModelsCurrent
-  const { catalog, refreshing: refreshingCatalog, refreshFailed: refreshCatalogFailed, refresh: refreshCatalog } = useAgentCatalogState(agent, fromCatalog || onProviderCatalog, activeProvider, conversation.modelProvider, next?.account ?? undefined)
+  const { catalog, refreshing: refreshingCatalog, refreshFailed: refreshCatalogFailed, refresh: refreshCatalog } = useAgentCatalogState(agent, optionsSupported && (fromCatalog || onProviderCatalog), activeProvider, conversation.modelProvider, next?.account ?? undefined)
   const stageModels = state?.models ?? []
   const availableModels = conversation.providerChangePending
     ? catalog?.models ?? []
@@ -171,7 +200,8 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       : onProviderCatalog && catalog?.models.length ? catalog.models.map((each) => stageModels.find((staged) => staged.id === each.id) ?? each)
         : stageModels
   // An older core takes options only from a running agent.
-  if (!running && !next && !repairPermission) return null
+  // An older core takes options only from a running agent; where its provider is fixed, it still says so.
+  if (!running && !next && !repairPermission && !handoff) return compact ? null : <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} tooltipSide="top" />
   // Work the agent left in the background runs on between turns, which take a new model as well.
   const idle = !running || conversation.chat?.turn === 'idle' || Boolean(conversation.chat?.betweenTurns)
   const set = (option: ChatOption, value: string) => {
@@ -210,8 +240,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const models = model || !effectiveModelId
     ? availableModels
     : [{ id: effectiveModelId, label: effectiveModelId, description: null, efforts: effort ? [effort] : [], isDefault: false }, ...availableModels]
-  const tierModel = model ?? (effectiveModelId ? undefined : availableModels.find((each) => each.isDefault))
-  const tiers = serviceTierOptions(tiersSupported, agent, Boolean(activeProvider), tierModel)
+  const tiersFor = (each: Pick<ChatModel, 'serviceTiers'>) => serviceTierOptions(tiersSupported, agent, Boolean(activeProvider), each)
   const serviceTier = running ? state?.serviceTier
     : next?.serviceTier ?? (activeProvider || (next?.model && next.model !== state?.model) ? null : state?.serviceTier)
   const later = running ? null : t('ChatOptionsBar.appliesWhenYouSendTheNextMessage')
@@ -233,73 +262,120 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const permissionLabel = t(repairPermission ? 'SourceTaskDraft.executionPermission' : 'ChatHandoff.permissionMode')
   const permissionDescription = permission.value ? modeDescription(agent, permission.value) : null
   const permissionHint = repairPermission ? t('SourceTaskDraft.executionPermissionHint') : modeManaged ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : switchingPermission ? t('ChatOptionsBar.switchingPermission') : memberMode ? t('ChatOptionsBar.squadMemberModeThisRun') : later ?? permissionDescription ?? undefined
-  return (
-    <>
-      {(repairPermission || modes.length > 0) && (
-        <ChatPicker
-          {...permission}
-          buttonIcon={<ShieldCheckIcon />}
-          label={permissionLabel}
-          placeholder={permissionLabel}
-          tone={modeTone(permission.value)}
-          title={permissionHint}
-        />
-      )}
-      {repairPermission?.note && <span className="chat-repair-note">{repairPermission.note}</span>}
-      {switchingPermission && (
-        <span className="chat-suggestion-hint" role="status">{t('ChatOptionsBar.switchingPermission')}</span>
-      )}
-      {!permissionOnly && <>
-      {providerSwitchable && <ProviderPicker agent={agent} value={conversation.modelProvider ?? null} hideWhenLocalOnly remember={false}
-        disabled={switchingProvider || switchingPermission || !idle || Boolean(conversation.starting)}
-        onChange={(modelProvider) => { void (async () => {
+  const fixedHint = t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration')
+  // The agent's own accounts list under its own entry, which then shows even with no provider to pick.
+  const accountChoice = accountsOn && accounts && accountsSupported(agent) && !conversation.modelProvider && !isHelper(conversation)
+    ? accountPickerOptions(accounts, agent, next?.account ?? null) : null
+  const served = providerSwitchable ? servingProviders(providers, agent) : []
+  // A provider set by a role, team or group chat shows in its column, locked, with what it means.
+  const fixedRoute = providerSwitchable ? null : routeText(conversation)
+  const routeProviders = fixedRoute
+    ? [...providerOptions(agent, [], null), { value: FIXED_ROUTE, label: fixedRoute.short, description: fixedRoute.title }]
+    : (providerSwitchable && (served.length > 0 || conversation.modelProvider)) || accountChoice
+      ? providerOptions(agent, served, conversation.modelProvider ?? null) : []
+  const routeLocked = managed || switchingProvider || switchingPermission || !idle
+  const ownLocked = !optionsSupported || routeLocked || (models.length === 0 && routeProviders.length === 0)
+  const defaultModelId = effectiveModelId ?? availableModels.find((each) => each.isDefault)?.id ?? null
+  // The agent taking over, once picked: the same menu shows its route instead.
+  const target = handoff?.target ?? null
+  const own = {
+    providers: routeProviders,
+    provider: fixedRoute ? FIXED_ROUTE : conversation.modelProvider ?? '',
+    onProvider: (value: string) => {
+        const modelProvider = value || null
+        if (!providerSwitchable || modelProvider === (conversation.modelProvider ?? null)) return
+        void (async () => {
           if (!await askConfirm({ message: t('ProviderPicker.switchConfirm'), confirm: t('ProviderPicker.switch') })) return
           setSwitchingProvider(true)
           try { await perform((rpc) => rpc.call('conversations.setModelProvider', { id, modelProvider })) }
           finally { setSwitchingProvider(false) }
-        })() }} />}
-      {!conversation.modelProvider && !isHelper(conversation) && (
-        <AccountPicker
-          agent={agent}
-          value={next?.account ?? null}
-          disabled={managed || switchingProvider || switchingPermission || !idle}
-          title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : idle ? (running ? t('AccountPicker.restarts') : undefined) : t('AccountPicker.afterTurn')}
-          onChange={(account) => void setConversationAccount(id, account)}
-        />
-      )}
-      <span className="chat-dock-spacer" />
-      {models.length > 0 && (
-        <ChatModelPicker
-          lead={<BrainIcon />}
-          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map(effortOption) }))}
-          model={modelId}
-          resolvedModel={effectiveModelId}
-          effort={effort}
-          disabled={managed || switchingProvider || switchingPermission || !idle}
-          title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? (idle ? undefined : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
-          onRefresh={!managed && !switchingProvider && !switchingPermission && idle ? refreshCatalog : undefined}
-          refreshing={refreshingCatalog}
-          refreshFailed={refreshCatalogFailed}
-          onModel={(value) => set('model', value)}
-          onEffort={(value) => set('effort', value)}
-        />
-      )}
-      {tiers && (
-        <ChatPicker
-          lead={<SpeedIcon />}
-          label={t('AgentProfiles.speed')}
-          placeholder={t(serviceTier ? 'AgentProfiles.speed' : 'AgentProfiles.defaultSpeed')}
-          value={serviceTier ?? (activeProvider ? 'inherit' : '')}
-          tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
-          options={tiers}
-          align="end"
-          disabled={managed || switchingProvider || switchingPermission || !idle}
-          title={managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : later ?? (idle ? undefined : t('ChatOptionsBar.changeSpeedAfterThisTurn'))}
-          onChange={(value) => set('serviceTier', value)}
-        />
-      )}
-      {!compact && state?.context && <ContextUsage context={state.context} />}
+        })()
+    },
+    accounts: accountChoice?.options ?? [],
+    account: accountChoice?.picked ?? '',
+    onAccount: (account: string) => void setConversationAccount(id, account || null),
+    onManage: providerSwitchable ? () => setSettingsOpen(true, 'model-providers') : undefined,
+    placeholder: refreshingCatalog ? t('AgentModelPicker.loadingModels') : t('ChatPicker.defaultModel'),
+    models: models.map((each) => {
+      const tiers = tiersFor(each)
+      return { value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map(effortOption), ...(tiers ? { tiers } : {}) }
+    }),
+    model: modelId,
+    resolvedModel: defaultModelId,
+    effort,
+    tier: serviceTier ?? (activeProvider ? 'inherit' : null),
+    onModel: (value: string) => set('model', value),
+    onEffort: (value: string) => set('effort', value),
+    onTier: (value: string) => set('serviceTier', value),
+    onRefresh: !routeLocked && optionsSupported ? refreshCatalog : undefined,
+    refreshing: refreshingCatalog,
+    refreshFailed: refreshCatalogFailed
+  }
+  const route = (
+    <ModelRoutePicker
+      agents={handoff?.agents.length ? handoff.agents : [{ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }]}
+      agent={target?.agent ?? agent}
+      onAgent={handoff && ((value) => {
+        const picked = handoff.targets.find((each) => each === value)
+        if (picked) proposeHandoff(id, picked)
+        else cancelHandoff(id)
+      })}
+      {...(target ? target.route : own)}
+      providerFixed={!target && Boolean(fixedRoute)}
+      providersLocked={!target && Boolean(conversation.starting)}
+      // The agent at work restarts on another provider, so the menu goes first; one taking over
+      // only starts with it.
+      closeOnProvider={!target}
+      tone={target ? 'handoff' : conversation.route?.reason === 'unavailable' ? 'warning' : undefined}
+      split
+      disabled={handoff ? handoffDisabled : ownLocked}
+      routeLocked={Boolean(handoff && !target && ownLocked)}
+      title={target ? undefined : fixedRoute && !managed ? fixedRoute.title : managed ? fixedHint : later ?? (idle ? (accountChoice && running ? t('AccountPicker.restarts') : undefined) : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
+      placement="above"
+    />
+  )
+  return (
+    <>
+      {!permissionOnly && <>
+        {route}
+        <span className="chat-dock-spacer" />
       </>}
+      {target ? <HandoffModePicker conversationId={id} target={target} /> : optionsSupported && (repairPermission || modes.length > 0) && (
+        <ChatPicker
+          {...permission}
+          buttonIcon={modeIcon(permission.value) ?? <ShieldCheckIcon />}
+          label={permissionLabel}
+          placeholder={permissionLabel}
+          tone={modeTone(permission.value)}
+          title={permissionHint}
+          align="end"
+        />
+      )}
+      {!target && repairPermission?.note && <span className="chat-repair-note">{repairPermission.note}</span>}
+      {switchingPermission && (
+        <span className="chat-suggestion-hint" role="status">{t('ChatOptionsBar.switchingPermission')}</span>
+      )}
+      {!permissionOnly && !compact && !target && optionsSupported && state?.context && <ContextUsage context={state.context} />}
     </>
+  )
+}
+
+// The permission mode the agent taking over starts in, where core takes it.
+function HandoffModePicker({ conversationId, target }: { conversationId: string; target: NonNullable<ComposerHandoff['target']> }) {
+  if (!target.mode) return null
+  return (
+    <ChatPicker
+      buttonIcon={modeIcon(target.mode) ?? <ShieldCheckIcon />}
+      label={t('ChatHandoff.permissionMode')}
+      value={target.mode}
+      placeholder={t('ChatHandoff.permissionMode')}
+      options={modeOptions(target.agent, target.modes)}
+      tone={modeTone(target.mode)}
+      align="end"
+      onChange={(value) => {
+        const picked = ChatPermissionMode.safeParse(value)
+        if (picked.success) chooseHandoffMode(conversationId, picked.data)
+      }}
+    />
   )
 }

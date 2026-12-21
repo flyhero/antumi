@@ -1,4 +1,4 @@
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { AGENT_KINDS, TASK_STATUSES, type AgentKind } from '@antumi/protocol'
 import { useCore } from '../core-store'
@@ -26,7 +26,7 @@ const SOURCE_OPTIONS = localized(() => [
   { value: 'all', label: t('UsageAnalytics.all') }, { value: 'antumi', label: 'Antumi' }, { value: 'external', label: t('UsageAnalytics.external') }
 ] as const)
 const RANGE_OPTIONS = localized(() => DASHBOARD_RANGES.map((range) => ({ value: String(range), label: t('DashboardPanel.days', { range }) })))
-const reportTime = (at: number) => new Intl.DateTimeFormat(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false }).format(at)
+const reportTime = (at: number) => new Intl.DateTimeFormat(getLanguage(), { hour: '2-digit', minute: '2-digit', hour12: false }).format(at)
 
 // What the tasks are now: the range does not apply, a task has no history of its statuses.
 function TaskStatuses() {

@@ -83,6 +83,20 @@ export async function findOnPath(name: string, pathEnv: string, platform: NodeJS
   return null
 }
 
+async function gitInstaller(pathEnv: string, platform: NodeJS.Platform): Promise<EnvironmentCheck['gitInstaller']> {
+  if (platform === 'darwin') return { manager: 'xcode-select', sudo: false }
+  if (platform === 'win32') {
+    if (await findOnPath('winget', pathEnv, platform)) return { manager: 'winget', sudo: false }
+    return
+  }
+  if (platform !== 'linux') return
+  const sudo = process.getuid?.() !== 0
+  if (sudo && !await findOnPath('sudo', pathEnv, platform)) return
+  for (const manager of ['apt-get', 'dnf', 'pacman', 'apk', 'zypper', 'yum']) {
+    if (await findOnPath(manager, pathEnv, platform)) return { manager, sudo }
+  }
+}
+
 // "git version 2.39.3", "2.1.263 (Claude Code)", "codex-cli 0.156.1": the first dotted triple.
 export function parseVersion(output: string): string | null {
   return /\d+\.\d+\.\d+/.exec(output)?.[0] ?? null
@@ -255,9 +269,9 @@ export class EnvironmentService {
       return { tool, ...detected, ...login }
     }
     const path = await findOnPath(tool, pathEnv, platform)
-    if (!path) return { tool, status: 'missing', version: null, path: null, signedIn: null }
-    if (tool === 'git' && platform === 'darwin' && await (this.options.macGitStub ?? isMacGitStub)(path)) {
-      return { tool, status: 'missing', version: null, path: null, signedIn: null }
+    if (!path || (tool === 'git' && platform === 'darwin' && await (this.options.macGitStub ?? isMacGitStub)(path))) {
+      const installer = tool === 'git' && await gitInstaller(pathEnv, platform)
+      return { tool, status: 'missing', version: null, path: null, signedIn: null, ...(installer && { gitInstaller: installer }) }
     }
     const version = await this.version(path)
     const auth = authentication?.[tool]

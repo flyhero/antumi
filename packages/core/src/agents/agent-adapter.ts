@@ -96,6 +96,8 @@ export type AccountSupport = {
   credits?: {
     origin(edition: string | null | undefined): string | null
   }
+  // Whether a failed turn's error says the service refused the account's sign-in, which core then renews or ends (accessRefused).
+  loginRefused?(error: string): boolean
   // For an agent whose descriptor has accountBrowserSignIn: the sign-in in the browser of each of those editions (browser-sign-in.ts).
   browserSignIn?: BrowserSignInFlow
   // The timezone defines which day the service counts as today. retryAfter: how long the daily claim waits after this failure,

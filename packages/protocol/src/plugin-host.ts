@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { UiLocale } from './localization'
+import { InterfaceLanguage, UiLocale } from './localization'
 import { PluginAccessScope } from './plugin-access'
 import { PluginSettingValue } from './plugin-settings'
 import { pluginDataMethods } from './plugin-host-records'
@@ -7,10 +7,13 @@ import { pluginViewHostMethods } from './plugin-views'
 
 // What every call of a plugin's backend carries (page, event, schedule, command, view): its settings with
 // defaults applied, the secrets the user set, the interface language and its own files directory.
+// locale stays zh-CN or en (Chinese for a Chinese interface, else English), all an older SDK
+// accepts; language is the interface language itself (pt-BR), which an older SDK strips unread.
 export const PluginCallContext = z.object({
   settings: z.record(z.string(), PluginSettingValue),
   secrets: z.record(z.string(), z.string()),
   locale: UiLocale,
+  language: InterfaceLanguage.optional(),
   dataDir: z.string().min(1).max(4096)
 })
 export type PluginCallContext = z.infer<typeof PluginCallContext>

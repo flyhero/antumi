@@ -1,7 +1,7 @@
 import type { AgentProfile, AutoInvestigationInfo, AutoInvestigationRun, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
-import { getLocale, t } from './i18n'
+import { getLanguage, t } from './i18n'
 import { accountsSupported, activeAccount, agentDescriptor, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
@@ -1014,7 +1014,7 @@ export function useSplitPanes(): SplitPanes | null {
   const saved = usePreferences((p) => p.splitPanes)
   const current = useCore((s) => (s.section === 'conversations' ? s.selectedConversationId : null))
   const exists = useCore((s) => saved.every((id) => s.conversations[id]))
-  const panes = useMemo(() => splitPanesOf(saved), [saved, getLocale()])
+  const panes = useMemo(() => splitPanesOf(saved), [saved, getLanguage()])
   return exists ? shownPanes(panes, current) : null
 }
 
@@ -1142,8 +1142,8 @@ export type DraftIssue = { provider: string; instance: string; key: string; titl
 
 // `projects`: what the page starts with, as from a project's group; without, it starts with none.
 // `issue`: the inbox issue the conversation is opened to look into.
-export function openConversationDraft(projects?: readonly string[], issue: DraftIssue | null = null, from: CoreState['conversationDraftFrom'] = null, profileId: string | null = null): void {
-  useCore.setState((s) => ({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftMode: 'single', conversationDraftCarry: null, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, discussionDraftPreset: null, draftProfileId: reusableAgentProfile(s.agentProfiles, profileId ?? from?.configuration.profileId, from?.configuration.agent)?.id ?? null }))
+export function openConversationDraft(projects?: readonly string[], issue: DraftIssue | null = null, from: CoreState['conversationDraftFrom'] = null, profileId: string | null = null, carry: DraftCarry | null = null): void {
+  useCore.setState((s) => ({ selectedConversationId: null, section: 'conversations', settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: true, conversationDraftMode: 'single', conversationDraftCarry: carry, conversationDraftProjects: projects ? { paths: [...projects] } : null, conversationDraftIssue: issue, conversationDraftFrom: from, discussionDraftFrom: null, discussionDraftPreset: null, draftProfileId: reusableAgentProfile(s.agentProfiles, profileId ?? from?.configuration.profileId, from?.configuration.agent)?.id ?? null }))
 }
 
 export function reusableAgentProfile(profiles: Readonly<Record<string, AgentProfile>>, profileId: string | null | undefined, agent?: AgentKind): AgentProfile | null {
@@ -1163,7 +1163,7 @@ export function conversationDraftKey(draftProfileId: string | null, from: CoreSt
 
 export type DraftMode = 'single' | 'group'
 // format: the group chat format the page is to start set to, where one is asked for.
-export type DraftCarry = { text: string; projects: readonly string[]; agent: AgentKind | null; modelProvider?: string | null; model: string | null; format?: DiscussionFormat }
+export type DraftCarry = { text: string; projects: readonly string[]; agent: AgentKind | null; modelProvider?: string | null; model: string | null; format?: DiscussionFormat; productHelp?: true }
 
 // The new page switching between one agent and a group chat, taking along what was written.
 export function switchDraftMode(mode: DraftMode, carry: DraftCarry): void {
@@ -1529,7 +1529,7 @@ export function useActionableItems(): ActionableItem[] {
   const mode = useCore((s) => s.attentionSummaryMode)
   const schedules = useCore((s) => s.schedules)
   const squadRuns = useCore((state) => state.squadRuns)
-  return useMemo(() => actionableItems({ tasks, conversations, schedules, squadRuns }, mode === 'complete'), [tasks, conversations, schedules, squadRuns, mode, getLocale()])
+  return useMemo(() => actionableItems({ tasks, conversations, schedules, squadRuns }, mode === 'complete'), [tasks, conversations, schedules, squadRuns, mode, getLanguage()])
 }
 
 export function setOverviewView(view: OverviewPane): void {
@@ -1558,7 +1558,7 @@ export function useOverview(): Overview {
     return () => clearInterval(timer)
   }, [])
   return useMemo(() => overview({ tasks, conversations, unseen, routines, schedules, squadRuns, now,
-    includeTaskSummaries: mode === 'complete' }), [tasks, conversations, unseen, routines, schedules, squadRuns, now, mode, getLocale()])
+    includeTaskSummaries: mode === 'complete' }), [tasks, conversations, unseen, routines, schedules, squadRuns, now, mode, getLanguage()])
 }
 
 // Open a team member in its task, a group member in the group, and a delegated agent in its caller.
@@ -2098,6 +2098,10 @@ export async function setChatSettings(patch: Partial<ChatSettings>): Promise<boo
     receiveChatSettings(rpc, settings)
     return settings
   }))
+}
+
+export function useProductHelpEnabled(): boolean {
+  return useCore((s) => Boolean(s.rpc?.features.includes('product-help-skill') && s.chatSettings?.productHelpEnabled !== false))
 }
 
 export function useEnvironmentSupported(): boolean {

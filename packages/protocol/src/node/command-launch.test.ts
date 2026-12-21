@@ -38,6 +38,21 @@ const PI_STANDALONE_SHIM = [
   '"%node%" "%~dp0pi-launcher.js" %*', ...PI_TAIL
 ].join('\r\n')
 
+// What PenguinHarness writes at every server start for its CLI (data/bin/penguin.cmd): its
+// Electron binary runs as Node on its CLI script, with the data root pinned in PENGUIN_HOME.
+const PENGUIN_SHIM = [
+  '@echo off',
+  'rem penguin CLI shim, rewritten by the PenguinHarness server at every start.',
+  "rem Runs the CLI of the harness that serves this data root, on that server's own runtime,",
+  'rem against this data root unless the caller set PENGUIN_HOME (or passes --root / --server).',
+  'setlocal',
+  'if not defined PENGUIN_HOME set "PENGUIN_HOME=C:\\Users\\me\\.penguin\\data"',
+  'set "ELECTRON_RUN_AS_NODE=1"',
+  '"D:\\apps\\penguinharness\\PenguinHarness.exe" "D:\\apps\\penguinharness\\resources\\app\\dist\\penguin.js" %*',
+  'exit /b %errorlevel%',
+  ''
+].join('\r\n')
+
 // A Windows machine in memory: a file is its path, with contents.
 function windows(files: Record<string, string>): LaunchHost {
   const has = (file: string) => Object.keys(files).some((each) => each.toLowerCase() === file.toLowerCase())
@@ -57,6 +72,19 @@ describe('parseWindowsShim', () => {
   it('reads a Volta shim', () => {
     expect(parseWindowsShim('@echo off\r\nvolta run %~n0 %*\r\n')).toEqual({ kind: 'volta' })
     expect(parseWindowsShim('@echo off\r\nvolta run %~n0 %* & calc\r\n')).toBeNull()
+  })
+
+  it("reads PenguinHarness' own penguin.cmd shim", () => {
+    expect(parseWindowsShim(PENGUIN_SHIM)).toEqual({
+      kind: 'penguin',
+      executable: 'D:\\apps\\penguinharness\\PenguinHarness.exe',
+      script: 'D:\\apps\\penguinharness\\resources\\app\\dist\\penguin.js',
+      home: 'C:\\Users\\me\\.penguin\\data'
+    })
+    // Anything else on a line refuses it: a command appended, a relative path, or a variable in a path.
+    expect(parseWindowsShim(PENGUIN_SHIM.replace('PenguinHarness.exe"', 'PenguinHarness.exe" & calc'))).toBeNull()
+    expect(parseWindowsShim(PENGUIN_SHIM.replace('D:\\apps\\penguinharness\\PenguinHarness.exe', 'PenguinHarness.exe'))).toBeNull()
+    expect(parseWindowsShim(PENGUIN_SHIM.replace('D:\\apps\\penguinharness\\resources\\app\\dist\\penguin.js', '%APPDATA%\\penguin.js'))).toBeNull()
   })
 
   it('reads a shim that runs an exe directly', () => {
@@ -154,6 +182,24 @@ describe('planLaunch on Windows', () => {
     expect(planLaunch('pi', [], 'C:\\', piEnv, windows({ ...files, 'C:\\Users\\me\\.pi\\agent\\bin\\pi.cmd': PI_STANDALONE_SHIM })).file).toBe('C:\\Program Files\\nodejs\\node.exe')
     // No launcher script beside it.
     expect(() => planLaunch('pi', [], 'C:\\', piEnv, windows({ 'C:\\Users\\me\\.pi\\agent\\bin\\pi.cmd': PI_SHIM, 'C:\\Program Files\\nodejs\\node.exe': '' }))).toThrow('command-needs-shell')
+  })
+
+  it("runs PenguinHarness' CLI through its Electron binary as Node, keeping PENGUIN_HOME", () => {
+    const host = windows({
+      'C:\\Users\\me\\.penguin\\data\\bin\\penguin.cmd': PENGUIN_SHIM,
+      'D:\\apps\\penguinharness\\PenguinHarness.exe': '',
+      'D:\\apps\\penguinharness\\resources\\app\\dist\\penguin.js': ''
+    })
+    const pathEnv = { Path: 'C:\\Users\\me\\.penguin\\data\\bin', PATHEXT: '.COM;.EXE;.BAT;.CMD' }
+    expect(planLaunch('penguin', ['agent', 'api', 'status', '--json'], 'C:\\work', pathEnv, host)).toEqual({
+      file: 'D:\\apps\\penguinharness\\PenguinHarness.exe',
+      args: ['D:\\apps\\penguinharness\\resources\\app\\dist\\penguin.js', 'agent', 'api', 'status', '--json'],
+      env: { ...pathEnv, ELECTRON_RUN_AS_NODE: '1', PENGUIN_HOME: 'C:\\Users\\me\\.penguin\\data' }
+    })
+    // A PENGUIN_HOME the caller set itself is kept, as the shim's own "if not defined" does.
+    expect(planLaunch('penguin', [], 'C:\\work', { ...pathEnv, PENGUIN_HOME: 'D:\\other' }, host).env.PENGUIN_HOME).toBe('D:\\other')
+    // The binary or its CLI script missing: refused rather than handed to cmd.
+    expect(() => planLaunch('penguin', [], 'C:\\work', pathEnv, windows({ 'C:\\Users\\me\\.penguin\\data\\bin\\penguin.cmd': PENGUIN_SHIM, 'D:\\apps\\penguinharness\\PenguinHarness.exe': '' }))).toThrow('command-needs-shell')
   })
 
   it('runs a Volta shim through volta.exe, by the name it was found under', () => {

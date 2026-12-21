@@ -1,12 +1,36 @@
 import { t } from './i18n'
-import { CHAT_COMMAND_ARGUMENTS, commandMatches, commandOf, type ChatCommand, type SavedChatCommand } from '@antumi/protocol'
+import { CHAT_COMMAND_ARGUMENTS, PRODUCT_HELP_SKILL, agentDescriptor, type AgentKind, commandMatches, commandOf, type ChatCommand, type SavedChatCommand } from '@antumi/protocol'
 import { isInside } from './terminal-commands'
 
-// A command the composer offers: the user's own, which it expands into the input, or the agent's,
-// which goes to the agent as typed.
+// The composer offers Antumi's built-in command alongside saved and agent commands.
 export type CommandEntry =
+  | { source: 'builtin'; name: string; description: string; argumentHint: string }
   | { source: 'antumi'; name: string; description: string; argumentHint: string | null; command: SavedChatCommand }
   | (ChatCommand & { source: 'agent'; kind: 'command' | 'skill' })
+
+export function supportsProductHelp(agent: AgentKind): boolean {
+  return agentDescriptor(agent).capabilities.skills
+}
+
+export function withProductHelp(entries: CommandEntry[], supported: boolean): CommandEntry[] {
+  if (!supported) return entries
+  const taken = (name: string) => entries.some((entry) => entry.name.toLowerCase() === name)
+  const name = taken('help') ? PRODUCT_HELP_SKILL : 'help'
+  if (taken(name)) return entries
+  return [{ source: 'builtin', name, description: t('ProductHelp.command'), argumentHint: t('ProductHelp.question') }, ...entries]
+}
+
+export function productHelpPrompt(question: string): string {
+  const text = question.trim()
+  const instruction = t('ProductHelp.instruction', { skill: PRODUCT_HELP_SKILL })
+  return `${instruction}\n\n${text || t('ProductHelp.introduction')}`
+}
+
+export function typedProductHelp(text: string, entries: readonly CommandEntry[]): string | null {
+  const input = commandOf(text)
+  return input && entries.some((entry) => entry.source === 'builtin' && entry.name === input.name.toLowerCase())
+    ? productHelpPrompt(input.args) : null
+}
 
 export function antumiEntries(commands: readonly SavedChatCommand[], projectPaths: readonly string[]): CommandEntry[] {
   return commands
@@ -44,6 +68,7 @@ export function isAgentCommand(text: string, entries: readonly CommandEntry[]): 
 // Drafts only complete names; skills always wait for the user's task before being sent.
 export function commandSelection(entry: CommandEntry, complete: boolean, prefix: '/' | '$' = '/'): { text: string; send: boolean } {
   // One that runs a plugin command is run as typed, as a lone agent command is sent; Tab leaves room for words.
+  if (entry.source === 'builtin') return { text: `/${entry.name} `, send: false }
   if (entry.source === 'antumi' && entry.command.run && !complete) return { text: `/${entry.name}`, send: true }
   if (complete || (entry.source === 'antumi' && entry.argumentHint) || (entry.source === 'agent' && entry.kind === 'skill')) {
     return { text: `${prefix}${entry.name} `, send: false }

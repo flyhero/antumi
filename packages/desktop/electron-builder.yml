@@ -16,6 +16,8 @@ extraResources:
   - from: out/backend
     to: backend
     filter: ['*.mjs']
+  - from: out/backend/builtin-skills
+    to: backend/builtin-skills
   - from: out/backend/plugins
     to: backend/plugins
   - from: out/backend/node_modules/node-pty

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { translationsOf } from './localization'
 
 // A source of `@` references in the composer (docs/PLUGIN-SYSTEM-PLAN.md, 界面 → 位置): the user
 // searches it as they type and picks an item, whose text the client then attaches as it attaches
@@ -7,7 +8,7 @@ export const PluginMentionSourceId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
 export const PluginMentionSource = z.object({
   id: PluginMentionSourceId,
   label: z.string().min(1).max(64),
-  translations: z.object({ en: z.object({ label: z.string().min(1).max(64).optional() }) }).optional()
+  translations: translationsOf(z.object({ label: z.string().min(1).max(64).optional() })).optional()
 })
 export type PluginMentionSource = z.infer<typeof PluginMentionSource>
 export const MAX_PLUGIN_MENTION_SOURCES = 4

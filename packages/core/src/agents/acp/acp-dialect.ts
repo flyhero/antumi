@@ -35,6 +35,8 @@ export interface AcpDialect {
   readonly inlineSkillHint?: string
   // Prefer resume when advertised, avoiding the full replay of session/load.
   readonly preferResume?: boolean
+  // The agent can resume speaking on its own after it has answered session/prompt.
+  readonly backgroundUpdates?: boolean
   // Extra _meta sent on session/load and session/resume (e.g. Kiro V3's strict existing-session check).
   readonly loadMeta?: Record<string, unknown>
   // On session/load, the model catalog arrives in a follow-up config_option_update rather than the
@@ -150,6 +152,9 @@ export interface AcpDialect {
   // The Task call an update belongs to, for an agent that runs its subagents inside the parent's
   // own session and marks their words and calls; null for the parent's own.
   subagentOf?(update: unknown): string | null
+  // Forwarded on the parent's session. A malformed child marker (null) still belongs off the parent.
+  childSession?(update: unknown): { id: string; parentId: string; depth: number; title: string } | null | undefined
+  taskSessionId?(rawOutput: unknown): string | undefined
   // Requests of its own: a question asked in passing, a plan to approve (accepted, it runs on in
   // the mode named), and requests Antumi just acknowledges.
   readonly requests?: { question?: string; plan?: { method: string; approvalTool?: string; runMode: ChatPermissionMode; runModeLabel: string; prompt: string }; acknowledged?: readonly string[] }

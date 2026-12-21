@@ -1,9 +1,7 @@
 import { SourceUpdatesPanel, SourceCommentBadge } from './SourceUpdatesPanel'
-import { PullRequestChip } from './PullRequestChip'
-import { livePullRequests, usePullRequests } from '../pull-requests'
-import { getLocale, localized, t, tr } from '../i18n'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { checkMoveConversationProject, conversationProject, ConversationSort, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
+import { getLanguage, localized, t, tr } from '../i18n'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { checkMoveConversationProject, conversationProject, ConversationSort, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type SquadRun, type Task } from '@antumi/protocol'
 import { openBeside, perform, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
 import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemMatches, itemOrigin, itemShown, itemSourceKey, itemTitle, shownFamilies, sortItems, taskItem, type ItemGroup, type ListItem } from '../conversation-list-items'
 import { familySummary, foldedChildren, listCandidate, originSource, pinnedAgentFamilies, pinnedAgentRows, relationLabel, visibleItems, type OriginTarget } from '../conversation-list-lineage'
@@ -33,7 +31,7 @@ import { pinnedAgents } from '../pinned-agents'
 import { agentHome, useAgentHomeSupported } from '../agent-home'
 import { ConversationGroupActivity } from './ConversationGroupActivity'
 import { ConversationPeek, DiscussionPeek, useConversationPeek } from './ConversationPeek'
-import { conversationActivity, latestSquadRun, squadStatusLabel } from '../work-activity'
+import { conversationActivity, teamStatus, type TeamStatus } from '../work-activity'
 import { ContextMenu, MenuCheckboxItem, MenuItem, menuPoint, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { AgentIcon, ArchiveIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon, TrashIcon } from './icons'
 import { ProfileAvatar } from './AgentAvatar'
@@ -99,7 +97,7 @@ function FamilyFold({ place }: { place: RowPlace }) {
 
 // The list's age, short, with the moment itself on hover.
 function Age({ at, now }: { at: number; now: number }) {
-  return <span className="conversation-age" title={new Date(at).toLocaleString(getLocale())}>{shortTimeAgo(at, now)}</span>
+  return <span className="conversation-age" title={new Date(at).toLocaleString(getLanguage())}>{shortTimeAgo(at, now)}</span>
 }
 
 const SEARCH_DELAY_MS = 200
@@ -145,7 +143,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 export function metaProjects(paths: readonly string[], underProject: boolean): string | null {
   if (!underProject) return projectNames(paths)
   const others = paths.slice(1)
-  return others.length > 0 ? `+${others.map(projectName).join('、')}` : null
+  return others.length > 0 ? `+${others.map(projectName).join(t('labels.listSeparator'))}` : null
 }
 
 // A saved agent's name stays beside the topic, including when a source mark leads the row.
@@ -192,21 +190,14 @@ function ConversationMeta({ conversation, heading = 'none', origin = null }: { c
   )
 }
 
-// Only a running team task has a status of its own to show: the rest skip scanning the runs,
-// which every store change would repeat for each row.
-function useSquadStatus(task: Task) {
-  return useCore((s) => task.squadId && task.status === 'running' ? squadStatusLabel(task, latestSquadRun(task.id, s.squadRuns)) : null)
-}
-
 // A task's row carries the board's icon, as the sidebar's 任务 entry has it, in the same status ring
 // as a conversation's mark; the task's own status is the pill in the meta line.
-function TaskMark({ task, conversation }: { task: Task; conversation: Conversation }) {
-  const team = useSquadStatus(task)
+function TaskMark({ task, conversation, team }: { task: Task; conversation: Conversation; team?: TeamStatus }) {
   const unseen = useCore((s) => Boolean(s.unseen[conversation.id]))
-  const glyph = conversationGlyph(conversation, unseen)
+  const glyph = team ? team.glyph === 'idle' && unseen ? 'unseen' : team.glyph : conversationGlyph(conversation, unseen)
   const state = conversationState(conversation)
   const label = glyph === 'unseen' ? t('ConversationStatus.newActivity') : state.label
-  const status = (detail: string) => team && glyph === 'idle' ? team : `${team ?? STATUS_LABEL[task.status]} · ${detail}`
+  const status = (detail: string) => team ? team.label : `${STATUS_LABEL[task.status]} · ${detail}`
   return (
     <span className="agent-status-mark task-mark" data-glyph={glyph} role="img" aria-label={`${t('sidebar.tasks')} · ${status(label)}`} title={status(state.detail ?? label)}>
       <BoardIcon />
@@ -216,24 +207,24 @@ function TaskMark({ task, conversation }: { task: Task; conversation: Conversati
 }
 
 // As a conversation's, with the task's status between the projects and how its chat stands.
-function TaskMeta({ task, conversation, heading = 'none', origin = null }: { task: Task; conversation: Conversation; heading?: GroupBy; origin?: string | null }) {
+function TaskMeta({ task, conversation, team, heading = 'none', origin = null }: { task: Task; conversation: Conversation; team?: TeamStatus; heading?: GroupBy; origin?: string | null }) {
   const agent = agentLabel(conversation.agent)
-  const team = useSquadStatus(task)
   const activity = conversationActivity(conversation, conversation.agent)
   const state = activity?.detail ?? conversationState(conversation).label
-  const showActivity = !team || Boolean(activity)
   const projects = metaProjects(task.repos.map((repo) => repo.path), heading === 'project')
-  const pullRequest = livePullRequests(usePullRequests(task.id))[0]
   return (
     <>
       <OriginLabel label={origin} />
       {heading !== 'agent' && (conversation.profile
         ? <span className="conversation-agent" role="img" aria-label={conversation.profile.name} title={conversation.profile.name}><ProfileAvatar profile={conversation.profile} /></span>
         : <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>)}
-      {projects !== null && <>{projects}{' · '}</>}
-      <span className="status-pill conversation-task-status" data-status={task.status}>{team ?? STATUS_LABEL[task.status]}</span>{(showActivity || pullRequest) && ' · '}
-      {pullRequest && <><PullRequestChip link={pullRequest} />{showActivity && ' · '}</>}
-      {showActivity && <span className="conversation-live" data-state={activity?.state}>{state}</span>}
+      {team ? <>
+        <span className="conversation-live conversation-task-status" data-state={team.glyph} data-status={task.status}>{team.label}</span>
+        {projects !== null && <> · {projects}</>}
+      </> : <>
+        {projects !== null && <>{projects}{' · '}</>}
+        <span className="status-pill conversation-task-status" data-status={task.status}>{STATUS_LABEL[task.status]}</span> · <span className="conversation-live" data-state={activity?.state}>{state}</span>
+      </>}
     </>
   )
 }
@@ -283,7 +274,7 @@ export function ProjectContextMenu({ path, at, conversations, onRename, onClose 
       <MenuSubmenu
         label={t('ProjectColor.label')}
         icon={swatch(activeColor)}
-        value={chosen ? t(`ProjectColor.${chosen}`) : t('ProjectColor.default')}
+        value={chosen ? t(`ProjectColor.color.${chosen}`) : t('ProjectColor.default')}
         open={colorOpen}
         onOpen={() => setColorOpen(true)}
         onClose={() => setColorOpen(false)}
@@ -300,7 +291,7 @@ export function ProjectContextMenu({ path, at, conversations, onRename, onClose 
         {PROJECT_COLORS.map((color) => (
           <MenuRadioItem
             key={color}
-            label={t(`ProjectColor.${color}`)}
+            label={t(`ProjectColor.color.${color}`)}
             icon={swatch(color)}
             checked={chosen === color}
             onSelect={() => {
@@ -476,6 +467,15 @@ export function ConversationList() {
   const now = useMinute()
   const conversations = useCore((s) => s.conversations)
   const discussions = useCore((s) => s.discussions)
+  const runs = useCore((s) => s.squadRuns)
+  const latestRuns = useMemo(() => {
+    const latest = new Map<string, SquadRun>()
+    for (const run of Object.values(runs)) {
+      const previous = latest.get(run.taskId)
+      if (!previous || previous.createdAt < run.createdAt) latest.set(run.taskId, run)
+    }
+    return latest
+  }, [runs])
   const tasks = useCore((s) => s.tasks)
   const selected = useCore((s) => s.selectedConversationId)
   const selectedDiscussion = useCore((s) => s.selectedDiscussionId)
@@ -508,7 +508,7 @@ export function ConversationList() {
     ...(discussionsSupported ? Object.values(discussions).map(discussionItem) : []),
     ...(tasksListed ? Object.values(tasks).flatMap((task) => {
       const conversation = task.conversationId ? conversations[task.conversationId] : undefined
-      return conversation ? [taskItem(task, conversation)] : []
+      return conversation ? [taskItem(task, conversation, teamStatus(task, latestRuns.get(task.id), conversations))] : []
     }) : [])
   ].filter((item) => itemShown(item, kinds))
   const byId = new Map(free.map((item) => [item.id, item]))
@@ -775,17 +775,17 @@ export function ConversationList() {
 
   // A task's row opens the task on its chat, where the task's own header and toolbar are; it is not
   // dragged into a split, as its chat cannot stand beside a conversation.
-  const taskRow = (task: Task, conversation: Conversation, heading: GroupBy, place: RowPlace) => {
+  const taskRow = ({ task, conversation, team }: Extract<ListItem, { kind: 'task' }>, heading: GroupBy, place: RowPlace) => {
     const hit = searching ? hits?.get(conversation.id) : undefined
     const snippet = hit?.snippet
     const origin = originText(place)
     return renamingId === task.id
         ? <div className="task-row conversation-row" data-renaming>
-          <TaskMark task={task} conversation={conversation} />
+          <TaskMark team={team} task={task} conversation={conversation} />
           <span className="conversation-row-title">
             <TitleEditor title={task.title} label={t('NewTaskDialog.taskTitle')} onSave={(title) => saveTaskText(task.id, 'title', title)} onDone={() => setRenamingId(null)} />
           </span>
-          <span className="task-row-meta"><TaskMeta task={task} conversation={conversation} heading={heading} origin={origin} /></span>
+          <span className="task-row-meta"><TaskMeta team={team} task={task} conversation={conversation} heading={heading} origin={origin} /></span>
         </div>
         : <button
           type="button"
@@ -801,7 +801,7 @@ export function ConversationList() {
           }}
           onContextMenu={openMenu(task.id)}
         >
-          <TaskMark task={task} conversation={conversation} />
+          <TaskMark team={team} task={task} conversation={conversation} />
           <span className="conversation-row-title">
             <span className="task-row-title">{task.title}</span><SourceCommentBadge target={{ kind: 'task', id: task.id }} />
             <PluginBadges kind="task" id={task.id} />
@@ -811,7 +811,7 @@ export function ConversationList() {
             <span className="conversation-trailing-top"><Age at={Math.max(task.updatedAt, conversation.updatedAt)} now={now} /><FamilyFold place={place} /></span>
             {conversation.context && <ContextUsage context={conversation.context} showTokens shape="meter" />}
           </span>
-          <span className="task-row-meta"><TaskMeta task={task} conversation={conversation} heading={heading} origin={origin} /></span>
+          <span className="task-row-meta"><TaskMeta team={team} task={task} conversation={conversation} heading={heading} origin={origin} /></span>
           {snippet && <span className="conversation-snippet"><Highlighted text={snippet} query={needle} /></span>}
         </button>
   }
@@ -821,7 +821,7 @@ export function ConversationList() {
   const row = (item: ListItem, heading: GroupBy, place: RowPlace) => {
     const body = item.kind === 'conversation' ? conversationRow(item.conversation, heading, place)
       : item.kind === 'discussion' ? discussionRow(item.discussion, heading, place)
-      : taskRow(item.task, item.conversation, heading, place)
+      : taskRow(item, heading, place)
     const family = place.family
     const label = t('ConversationList.familyToggle', { value1: itemTitle(item) })
     return <li key={item.id} className={family ? 'conversation-family' : place.child ? 'conversation-family-child' : undefined}

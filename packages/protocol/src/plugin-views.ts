@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { translationsOf } from './localization'
 import { PluginCommandId, PluginCommandParams } from './plugin-commands'
 import { pluginWriteResult } from './plugin-host-records'
 import { PluginSettingField, PluginSettingKey, PluginSettingValue } from './plugin-settings'
@@ -17,7 +18,7 @@ export const PluginViewDeclaration = z.object({
   id: PluginViewId,
   slot: z.enum(PLUGIN_VIEW_SLOTS),
   title: DeclaredTitle,
-  translations: z.object({ en: z.object({ title: DeclaredTitle.optional() }) }).optional(),
+  translations: translationsOf(z.object({ title: DeclaredTitle.optional() })).optional(),
   render: z.enum(PLUGIN_VIEW_RENDERS),
   // A frame's HTML, in a directory of its own inside the package (as a page's entry).
   entry: z.string().min(1).max(240).optional()

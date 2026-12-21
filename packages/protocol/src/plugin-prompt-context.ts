@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { translationsOf } from './localization'
 import { promptPatternProblem, PROMPT_PATTERN_MAX_LENGTH } from './plugin-prompt-match'
 
 // A plugin adding a short piece of context to a message the user sends (docs/PLUGIN-SYSTEM-PLAN.md,
@@ -18,7 +19,7 @@ export const PluginPromptContextMatch = z.object({
 })
 export const PluginPromptContextDeclaration = z.object({
   label: z.string().min(1).max(64),
-  translations: z.object({ en: z.object({ label: z.string().min(1).max(64).optional() }) }).optional(),
+  translations: translationsOf(z.object({ label: z.string().min(1).max(64).optional() })).optional(),
   match: PluginPromptContextMatch
 })
 export type PluginPromptContextDeclaration = z.infer<typeof PluginPromptContextDeclaration>

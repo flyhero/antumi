@@ -65,7 +65,7 @@ export async function layOutDelegationWorktree(conversationId: string, source: s
   const topLevel = await gitTopLevel(source)
   if (!topLevel) throw new Rejection('worktree-not-git', `not a git repo: ${source}`)
   const head = await committedHead(source)
-  const [made] = await prepareConversationWorktrees(conversationId, [source], worktreesRoot)
+  const [made] = await prepareConversationWorktrees(conversationId, [source], worktreesRoot, head)
   if (!made) throw new Rejection('worktree-failed', 'no worktree was laid out')
   const dir = await realpath(made.dir)
   // A worktree found rather than made (a start tried again) started from where its branch and
@@ -90,6 +90,13 @@ export async function readWorktreeOutcome(dir: string, base: string): Promise<Ag
   return outcome
 }
 
+// The newest commits a leader may merge, pinned to the tip the outcome described.
+export async function worktreeCommitSummary(dir: string, base: string, outcome: AgentCallWorktreeOutcome): Promise<string> {
+  if (!outcome.head || !outcome.commits) return ''
+  const lines = await git(dir, ['log', '-10', '--format=%h %s', `${base}..${outcome.head}`]).catch(() => '')
+  return lines ? `最近的提交：\n${lines.slice(0, 3000)}` : `HEAD ${outcome.head}`
+}
+
 // The outcome as the caller is told of it, after the member's own result.
 export function describeWorktreeOutcome(branch: string, outcome: AgentCallWorktreeOutcome): string {
   const parts = [`分支 \`${branch}\``]
@@ -107,7 +114,7 @@ export function describeWorktreeOutcome(branch: string, outcome: AgentCallWorktr
 }
 
 export const worktreeMemberNote = (layout: Pick<DelegationLayout, 'dir' | 'branch' | 'base'>, setupFailures: readonly string[]): string =>
-  [`你在独立的 worktree 里工作：目录 \`${layout.dir}\`，分支 \`${layout.branch}\`，起点 ${layout.base.slice(0, 8)}。结束前把所有改动提交到这个分支（git add -A && git commit），不要 push、不要合并到别的分支、不要切换分支。结果里写明提交列表和还没提交的文件；主会话会合并你的分支并重新验证。`,
+  [`你在独立的 worktree 里工作：目录 \`${layout.dir}\`，分支 \`${layout.branch}\`，起点 ${layout.base.slice(0, 8)}。结束前把所有改动提交到这个分支（git add -A && git commit），不要合并、rebase、push 或切换分支。结果里写明提交列表和还没提交的文件；主会话会合并你的分支并重新验证。`,
     ...(setupFailures.length ? [`项目的 setup 没有全部成功，先处理：\n${setupFailures.join('\n')}`] : [])].join('\n\n')
 
 export const inWorktreesRoot = (dir: string, root: string): boolean => {

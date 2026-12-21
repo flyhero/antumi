@@ -58,6 +58,7 @@ import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControl
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { ArrowDownIcon, ArrowUpIcon, DocumentIcon, PencilIcon, RulesIcon, SearchIcon } from './icons'
 import './coding-rules.css'
+import { parenthesized } from '../text-punctuation'
 
 type ImportedNotice = {
   source: string
@@ -778,7 +779,7 @@ function RulePreviewSection({
             )}
 
             <details className="coding-rules-disclosure" open>
-              <summary>{t('CodingRules.nativeTitle')}（{allNative.length}）</summary>
+              <summary>{t('CodingRules.nativeTitle')}{parenthesized(String(allNative.length))}</summary>
               <div className="coding-rules-native-header">
                 <p className="coding-rules-field-hint" style={{ margin: 0 }}>{t('CodingRules.nativeHint')}</p>
                 {allNative.length > 0 && (

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useSyncExternalStore } from 'react'
 import type { PluginViewTarget } from '@antumi/protocol'
 import { useCore } from './core-store'
-import { getLocale, useLocale } from './i18n'
+import { getLanguage, getLocale, useLocale } from './i18n'
 import { changesView, onPluginViewChanged } from './plugin-view-events'
 import { viewGate } from './plugin-view-gate'
 import { initialViewFetch, reduceViewFetch, type ViewFetch } from './plugin-view-state'
@@ -18,11 +18,11 @@ const windowShown = () => document.visibilityState === 'visible'
 // (a window in the background is hidden too: a change then waits for it to be shown).
 export function usePluginView(plugin: string, view: string, target: PluginViewTarget | null, wanted: boolean): { state: ViewFetch; refetch: () => void } {
   const rpc = useCore((s) => s.rpc)
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   const windowVisible = useSyncExternalStore(subscribeVisibility, windowShown)
   const [state, dispatch] = useReducer(reduceViewFetch, initialViewFetch)
   const visible = wanted && windowVisible && rpc !== null
-  const key = viewKey(plugin, view, target) + locale
+  const key = viewKey(plugin, view, target) + language
   const shown = useRef({ plugin, view, target })
   shown.current = { plugin, view, target }
   useEffect(() => { dispatch({ type: 'surface', key: wanted ? key : null, visible }) }, [key, visible, wanted])
@@ -31,7 +31,7 @@ export function usePluginView(plugin: string, view: string, target: PluginViewTa
   useEffect(() => {
     if (!seq || !rpc) return
     let current = true
-    viewGate.run(plugin, () => rpc.call('plugins.view', { id: plugin, view, ...(target ? { target } : {}), locale: getLocale() }), () => !current).then(
+    viewGate.run(plugin, () => rpc.call('plugins.view', { id: plugin, view, ...(target ? { target } : {}), locale: getLocale(), language: getLanguage() }), () => !current).then(
       (answer) => { if (current && answer) dispatch({ type: 'loaded', seq, view: answer.view }) },
       (failure: unknown) => { if (current) dispatch({ type: 'failed', seq, message: failure instanceof Error ? failure.message : String(failure) }) }
     )

@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkillRepo } from '@antumi/protocol'
+import { ChatSettingsStore } from './chat-settings'
+import { productHelpSkill } from './product-help-skill'
 import { parseSkillFrontmatter } from './skill-manifest'
 import { SkillsLibrary, skillRepoId } from './skills-library'
 
@@ -50,6 +52,43 @@ describe('SkillsLibrary', () => {
   })
 
   afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  it('loads the built-in help and both release guides in each agent layout', async () => {
+    const withHelp = new SkillsLibrary(root, () => {}, { builtIn: () => productHelpSkill(true) })
+    const bundle = await withHelp.bundleForAgent('codex')
+    expect(bundle?.skills).toContainEqual({ repo: 'antumi-built-in', skill: 'antumi-help' })
+    for (const layout of ['skills', '.agents/skills']) {
+      const directory = path.join(bundle!.dir, layout, 'antumi-help')
+      expect(readFileSync(path.join(directory, 'SKILL.md'), 'utf8')).toContain('name: antumi-help')
+      for (const name of ['GETTING-STARTED.md', 'GETTING-STARTED.en.md']) {
+        expect(readFileSync(path.join(directory, 'references', name), 'utf8')).toBe(readFileSync(new URL(`../../../docs/${name}`, import.meta.url), 'utf8'))
+      }
+    }
+    expect(await withHelp.bundleFor([])).toEqual(bundle)
+    expect(await withHelp.bundleForAgent('gemini')).toBeNull()
+  })
+
+  it('keeps the built-in help off across restarts while continuing to bundle the user’s skills', async () => {
+    const settingsFile = path.join(root, 'chat-settings.json')
+    const settings = new ChatSettingsStore(settingsFile, () => {})
+    expect((await settings.load()).productHelpEnabled).toBe(true)
+    const withHelp = new SkillsLibrary(root, () => {}, {
+      allowFileUrls: true,
+      builtIn: () => productHelpSkill(settings.current().productHelpEnabled)
+    })
+    const repo = await withHelp.install(url())
+    const selected = [{ repo: repo.id, skill: 'notes' }]
+    expect((await withHelp.bundleFor(selected))?.skills.map((skill) => skill.skill)).toEqual(['notes', 'antumi-help'])
+
+    await settings.update({ productHelpEnabled: false })
+    expect((await withHelp.bundleFor(selected))?.skills).toEqual(selected)
+    expect(await withHelp.bundleFor([])).toBeNull()
+
+    const reopened = new ChatSettingsStore(settingsFile, () => {})
+    expect((await reopened.load()).productHelpEnabled).toBe(false)
+    await settings.update({ productHelpEnabled: true })
+    expect((await withHelp.bundleFor(selected))?.skills.map((skill) => skill.skill)).toEqual(['notes', 'antumi-help'])
+  })
 
   it('installs a repository pinned at its head, reads its skills, and keeps that across a reload', async () => {
     const first = git(upstream, 'rev-parse', 'HEAD')
@@ -390,13 +429,27 @@ describe('SkillsLibrary', () => {
     expect(await library.readme(repo.id)).toBeNull()
   })
 
-  it('rejects bundles over the shared size limit without leaving a partial cache', async () => {
+  it('leaves out a skill over the size limit and still gives the rest', async () => {
     const asset = path.join(upstream, 'skills', 'notes', 'asset.bin')
     writeFileSync(asset, '')
-    truncateSync(asset, 16 * 1024 * 1024 + 1)
-    commit('oversized bundle')
+    truncateSync(asset, 32 * 1024 * 1024 + 1)
+    skill('canvas')
+    commit('oversized skill')
     const repo = await library.install(url())
-    await expect(library.bundleFor([{ repo: repo.id, skill: 'notes' }])).rejects.toMatchObject({ reason: 'skills-too-large' })
+    const bundle = await library.bundleFor([{ repo: repo.id, skill: 'notes' }, { repo: repo.id, skill: 'canvas' }])
+    expect(bundle).toMatchObject({ skills: [{ repo: repo.id, skill: 'canvas' }], skipped: [{ repo: repo.id, skill: 'notes', reason: 'skills-too-large' }] })
+    expect(existsSync(path.join(bundle!.dir, 'skills', 'notes'))).toBe(false)
+  })
+
+  it('takes a skill between half and all of the size limit, written once', async () => {
+    const asset = path.join(upstream, 'skills', 'notes', 'asset.bin')
+    writeFileSync(asset, '')
+    truncateSync(asset, 20 * 1024 * 1024)
+    commit('large skill')
+    const repo = await library.install(url())
+    const bundle = await library.bundleFor([{ repo: repo.id, skill: 'notes' }])
+    expect(bundle).toMatchObject({ skills: [{ repo: repo.id, skill: 'notes' }], skipped: [] })
+    expect(statSync(path.join(bundle!.dir, '.agents', 'skills', 'notes', 'asset.bin')).nlink).toBe(2)
   })
 
   it('ignores symlinked SKILL.md blobs in git commits consistently with bundle copying', async () => {

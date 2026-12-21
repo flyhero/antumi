@@ -1,5 +1,5 @@
 import type { PluginInfo } from '@antumi/protocol'
-import { getLocale, t } from './i18n'
+import { getLanguage, t } from './i18n'
 import { pluginDescription, pluginName } from './plugin-name'
 
 // Searching only helps once the list is longer than a glance.
@@ -12,7 +12,7 @@ export function installedRows(plugins: readonly PluginInfo[], query = ''): Plugi
   const needle = query.trim().toLocaleLowerCase()
   return plugins
     .filter((plugin) => !needle || [pluginName(plugin), pluginDescription(plugin) ?? '', plugin.id, pluginOrigin(plugin).text].some((text) => text.toLocaleLowerCase().includes(needle)))
-    .sort((a, b) => pluginName(a).localeCompare(pluginName(b), getLocale()) || a.id.localeCompare(b.id))
+    .sort((a, b) => pluginName(a).localeCompare(pluginName(b), getLanguage()) || a.id.localeCompare(b.id))
 }
 
 export const updatesAvailable = (plugins: readonly PluginInfo[]): number => plugins.filter((plugin) => plugin.update?.availability === 'available').length

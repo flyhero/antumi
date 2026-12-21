@@ -9,6 +9,8 @@ export type AgentModeText = { label: string; description: string }
 // the agent's rules here rather than re-encoding them, and a new agent is one more descriptor.
 export type AgentDescriptor = {
   label: string
+  // Where a card has room for a few letters only; the full label stays in its tooltip.
+  shortLabel?: string
   // Required in system.hello reads before sending this agent to a client with a closed enum.
   clientRead?: string
   translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites' | 'accountCheckin'>> }

@@ -5,7 +5,7 @@ import type { ChatItem } from '@antumi/protocol'
 import { catalogOf } from '../../chat-catalog'
 import type { ChatStageOptions } from '../../chat-driver'
 import { AcpDriver } from '../acp/acp-driver'
-import { workbuddyDialect, workbuddyPromptError, workbuddyUsageLimit, creditRate } from './workbuddy-dialect'
+import { workbuddyDialect, workbuddyLoginRefused, workbuddyPromptError, workbuddyUsageLimit, creditRate } from './workbuddy-dialect'
 
 const Frame = z.looseObject({ id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional() })
 const Record = z.object({ dir: z.enum(['in', 'out']), at: z.number(), frame: Frame })
@@ -182,6 +182,20 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
     // No code, or not one of the service's (an HTTP status, a word), leaves the words as they were.
     for (const data of [undefined, {}, { code: 429 }, { code: 'ECONNRESET' }, { code: 1.5e3 + 0.5 }]) {
       expect(workbuddyPromptError('detail', { message: 'Internal error', data }), JSON.stringify(data)).toBe('Internal error：detail')
+    }
+  })
+
+  it('says a refused sign-in in Antumi’s words, not the CLI’s', () => {
+    const cli = '401 Authentication required. Please use /login command to sign in to your account (auth-type:custom-token,token-type:Bearer,token-length:1651) Note: Environment variable CODEBUDDY_AUTH_TOKEN is set.'
+    const said = workbuddyPromptError(cli, { message: 'Authentication required' })
+    expect(said).toContain('设置 → 账号')
+    expect(said).not.toContain('/login')
+    expect(workbuddyLoginRefused(said)).toBe(true)
+    expect(workbuddyLoginRefused(cli)).toBe(true)
+    // Another 401, a 403, or authentication words with no status are not a sign-in ended.
+    for (const words of ['403 Authentication required', '401 Unauthorized: provider key rejected', 'Authentication required', 'Quota exceeded: Credits exhausted']) {
+      expect(workbuddyLoginRefused(words), words).toBe(false)
+      expect(workbuddyPromptError(words, { message: 'Internal error' }), words).toBe(`Internal error：${words}`)
     }
   })
 })

@@ -1,5 +1,5 @@
 import { UsageSettings } from './UsageSettings'
-import { getLocale, localized, t, tr, useLocale } from '../i18n'
+import { getLanguage, localized, t, tr, useLocale } from '../i18n'
 import type { BrowserSite, BrowserStatus, WireUsage } from '@antumi/protocol'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { providerOptions } from './ProviderPicker'
@@ -29,6 +29,8 @@ import { agentLabel, agoText } from '../labels'
 import { appVersion, canManageLoginItem, canNotify, canShowIsland, canShowRequestPopup, getLoginItem, setLoginItem } from '../desktop-bridge'
 import { updateCloseBehavior, useCloseBehavior, useCloseBehaviorSupported } from '../close-behavior'
 import type { CloseBehavior } from '../../../shared/close-behavior'
+import { nativeLanguageName, OFFERED_LANGUAGES } from '../../../shared/ui-languages'
+import { languageOptions } from '../language'
 import { formatBytes } from '../wire-entries'
 import {
   AgentIcon,
@@ -68,13 +70,14 @@ import { ArchivedConversationSettings } from './ArchivedConversationSettings'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { AgentAccountSettings } from './AgentAccountSettings'
 import { AgentProxySettings } from './AgentProxySettings'
-import { CopyButton } from './CopyButton'
-import { checkStatusText, GIT_INSTALL_HINT } from '../environment-text'
+import { GitInstallHint } from './GitInstallHint'
+import { checkStatusText } from '../environment-text'
 import { settingsSectionOf, sourceSearchTerms, SOURCES_SECTION } from '../source-settings-route'
 import { matches, matchesTerms, matchesTitle, searchPanel, sectionPanels } from '../settings-search'
 import { SourceSettingsList } from './SourceSettingsList'
 import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
+import { WebhookSettings } from './WebhookSettings'
 import { MobileSettings, useMobileSupported } from './MobileSettings'
 import { StorageSettings, useAttachmentSweepSupported } from './StorageSettings'
 import { BackendLocationSettings } from './BackendLocationSettings'
@@ -171,7 +174,7 @@ function GeneralSettings() {
       <SettingsGroup>
         <SettingsRow label={t('language.interfaceLanguage')} description={t('language.description')}
           control={(labelId) => <Segmented labelId={labelId} value={language} onChange={(value) => setPreference('language', value)}
-            options={[{ value: 'system', label: t('SettingsPage.system') }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }]} />} />
+            options={languageOptions(OFFERED_LANGUAGES)} />} />
         {canManageLoginItem() && <StartupSettings />}
         {closeBehavior && <WindowTraySettings />}
         <SettingsRow label={t('SettingsPage.pauseBackgroundAnimations')} description={t('SettingsPage.pauseBackgroundAnimationsDescription')}
@@ -446,7 +449,7 @@ function PermissionSettings() {
       {chatSettings?.unattendedMode && !allowed && (
         <SettingsRow
           label={t('SettingsPage.scheduledRunPermissions')}
-          description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis', { value1: careful.length ? t('SettingsPage.carefulModes', { value1: new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(careful) }) : '' })}
+          description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis', { value1: careful.length ? t('SettingsPage.carefulModes', { value1: new Intl.ListFormat(getLanguage(), { type: 'conjunction' }).format(careful) }) : '' })}
           control={(labelId) => (
             <Segmented
               labelId={labelId}
@@ -542,7 +545,7 @@ function AntumiToolSettings() {
           label={t('AntumiToolSettings.management')}
           description={withCount(managementCount, managing.length === 0
             ? t('AntumiToolSettings.managementAllOff')
-            : t('AntumiToolSettings.managementOn', { value1: managing.map((group) => TOOL_GROUP_TEXT[group]().label).join('、') }))}
+            : t('AntumiToolSettings.managementOn', { value1: managing.map((group) => TOOL_GROUP_TEXT[group]().label).join(t('labels.listSeparator')) }))}
           control={() => (
             <button type="button" className="button ghost" aria-expanded={managementOpen} onClick={() => setManagementOpen(!managementOpen)}>
               {t(managementOpen ? 'ChatPlan.collapse' : 'SettingsPage.adjust')}
@@ -597,15 +600,6 @@ function ConversationGeneralSettings() {
   const installed = useInstalledAgents()
   return (
     <>
-      {chatSettings && (
-        <SettingsRow
-          label={t('SettingsPage.suggestNextStepsAfterEachTurn')}
-          description={t('SettingsPage.predictYourNextMessageInGrayAfterEach')}
-          control={(labelId) => (
-            <Toggle labelId={labelId} checked={chatSettings.promptSuggestions} onChange={(next) => void setChatSettings({ promptSuggestions: next })} />
-          )}
-        />
-      )}
       <TitleNamingSettings />
       <AutoArchiveSettings />
       <WorktreeRootSettings />
@@ -765,8 +759,7 @@ function GitRow() {
           <span className="environment-pill" data-level={missing ? 'danger' : 'ok'}>{checkStatusText(git)}</span>
           {missing && (
             <span className="environment-fix">
-              <code>{GIT_INSTALL_HINT()}</code>
-              <CopyButton text={GIT_INSTALL_HINT()} label={t('InstalledAgentsSettings.copyCommand')} />
+              <GitInstallHint />
             </span>
           )}
         </span>
@@ -839,19 +832,26 @@ const DANMAKU_SEARCH_TERMS = localized(() => [
 
 function NotificationSettings({ selectedId, onSelect }: { selectedId: string; onSelect: (id: string) => void }) {
   const id = useId()
-  if (!canNotify() && !canShowRequestPopup()) return <DanmakuSettings />
+  const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
+  const native = canNotify() || canShowRequestPopup()
+  if (!native && !webhooks) return <DanmakuSettings />
 
   const tabs = [
-    { id: 'notifications', label: t('SettingsPage.notificationGeneral'), panel: <SettingsGroup><NativeNotificationRows /></SettingsGroup> },
-    { id: 'danmaku', label: t('Danmaku.title'), panel: <DanmakuSettings /> }
+    ...(native ? [{ id: 'notifications', label: t('SettingsPage.notificationGeneral'), panel: <SettingsGroup><NativeNotificationRows /></SettingsGroup> }] : []),
+    { id: 'danmaku', label: t('Danmaku.title'), panel: <DanmakuSettings /> },
+    ...(webhooks ? [{ id: 'webhooks', label: t('Webhook.tab'), panel: <WebhookSettings /> }] : [])
   ]
   const onTabsKey = (event: KeyboardEvent<HTMLDivElement>) => {
     let next: number
     switch (event.key) {
       case 'ArrowLeft':
-      case 'ArrowRight': next = selectedId === 'danmaku' ? 0 : 1; break
+      case 'ArrowRight': {
+        const index = tabs.findIndex((tab) => tab.id === selectedId)
+        next = (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+        break
+      }
       case 'Home': next = 0; break
-      case 'End': next = 1; break
+      case 'End': next = tabs.length - 1; break
       default: return
     }
     const tab = tabs[next]
@@ -936,7 +936,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
     group: t('AgentProfiles.title'),
     title: t('SettingsPage.localAgents'),
     description: t('SettingsPage.installationSignInAndDefaultsForAgentExecution'),
-    keywords: ['agent', '本机 Agent', 'Local Agents', '编程智能体', 'coding agents', t('ConversationList.agent'), t('SettingsPage.local'), t('InstalledAgentsSettings.installed'), t('AgentPicker.notInstalled'), t('SettingsPage.install'), t('SettingsPage.signIn'), t('SettingsPage.version'), t('SettingsPage.scan'), t('SettingsPage.environment'), t('SettingsPage.check'), 'path', t('SettingsPage.notFound'), t('RoutinesSection.enable'), t('SettingsPage.disable'), t('ClaudeAutoCompactSettings.window'), 'auto-compaction', 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), ...AGENT_KINDS],
+    keywords: ['agent', '本机 Agent', 'Local Agents', '编程智能体', 'coding agents', t('ConversationList.agent'), t('SettingsPage.local'), t('InstalledAgentsSettings.installed'), t('AgentPicker.notInstalled'), t('SettingsPage.install'), t('SettingsPage.signIn'), t('SettingsPage.version'), t('SettingsPage.scan'), t('SettingsPage.environment'), t('SettingsPage.check'), 'path', t('SettingsPage.notFound'), t('RoutinesSection.enable'), t('SettingsPage.disable'), t('ClaudeAutoCompactSettings.window'), 'auto-compaction', 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.promptSuggestions'), t('SettingsPage.showPredictions'), ...AGENT_KINDS],
     Icon: RobotIcon,
     Body: AgentSettings,
     grouped: true
@@ -977,7 +977,7 @@ function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boo
     title: t('SettingsPage.general'),
     description: t('SettingsPage.generalDescription'),
     keywords: [
-      'language', 'locale', 'English', '简体中文', '语言', t('language.interfaceLanguage'),
+      'language', 'locale', ...OFFERED_LANGUAGES.map(nativeLanguageName), '语言', t('language.interfaceLanguage'),
       'performance', 'battery', '性能', '省电', t('SettingsPage.pauseBackgroundAnimations'), t('SettingsPage.pauseBackgroundAnimationsDescription'),
       ...(loginItem ? [
         'startup', 'launch', 'login', 'boot', 'autostart', 'auto start', '启动', '开机', '登录', '自动启动',
@@ -1041,7 +1041,7 @@ const CONVERSATION_SECTION: Section = localized(() => ({
   title: t('sidebar.conversations'),
   description: t('SettingsPage.conversationDescription'),
   keywords: [
-    t('SettingsPage.chat'), t('BrowserPanel.conversation'), t('SettingsPage.suggestNextStepsAfterEachTurn'),
+    t('SettingsPage.chat'), t('BrowserPanel.conversation'),
     t('ConversationList.title'), t('SettingsPage.naming'),
     t('ConversationActions.rename'), t('SettingsPage.firstTurn'), t('SettingsPage.everyTurn'),
     t('ConversationActions.archive'), t('SettingsPage.autoArchive'), t('SettingsPage.inactive'),
@@ -1263,13 +1263,14 @@ function sourcesSection(sources: readonly SourceDescriptor[]): Section[] {
 
 export function SettingsPage() {
   useOccludesBrowser()
-  const locale = useLocale((state) => state.locale)
+  const language = useLocale((state) => state.language)
   const sidebarWidth = usePreferences((p) => p.sidebarWidth)
   const content = useRef<HTMLElement>(null)
   const sources = useCore((s) => s.sources)
   const plugins = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
   const browser = useBrowserSupported()
   const phones = useMobileSupported()
+  const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
   const storage = useAttachmentSweepSupported()
   const knowledge = useKnowledgeBaseSupported()
   const skills = useSkillsSupported()
@@ -1347,18 +1348,20 @@ export function SettingsPage() {
         return [section]
       })
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
-  }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, locale])
+  }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'
-  if (requestedId === 'danmaku') activeId = 'notifications'
+  if (requestedId === 'danmaku' || requestedId === 'webhooks') activeId = 'notifications'
   if (requestedId === 'startup' || requestedId === 'window-tray' || requestedId === 'storage') activeId = 'general'
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [requestedId])
   const needle = query.trim().toLowerCase()
   const danmakuMatches = needle !== '' && matchesTerms(DANMAKU_SEARCH_TERMS, needle)
+  const webhookMatches = webhooks && needle !== '' && matchesTerms([t('Webhook.tab'), t('MobileSettings.pushUrl'), 'ntfy',
+    t('Webhook.platform.dingtalk'), t('Webhook.platform.feishu'), t('Webhook.platform.wecom'), 'Slack', 'Lark'], needle)
   const visible = needle ? sections.filter((section) => matches(section, needle)
-    || searchPanel(section, needle) || (section.id === 'notifications' && danmakuMatches)) : sections
+    || searchPanel(section, needle) || (section.id === 'notifications' && (danmakuMatches || webhookMatches))) : sections
   const exact = needle ? visible.find((section) => [section, ...sectionPanels(section)]
     .some((item) => matchesTitle(item.title, needle))) : undefined
   const active = exact ?? visible.find((section) => section.id === activeId
@@ -1368,10 +1371,11 @@ export function SettingsPage() {
     ?? sectionPanels(active).find((item) => item.id === activeId)
     ?? active.tabs?.[0]
     ?? active)
-  const danmakuSelected = active?.id === 'notifications' && (
+  const webhookSelected = webhooks && active?.id === 'notifications' && (needle ? webhookMatches : requestedId === 'webhooks')
+  const danmakuSelected = !webhookSelected && active?.id === 'notifications' && (
     (!canNotify() && !canShowRequestPopup()) || (needle ? danmakuMatches : requestedId === 'danmaku')
   )
-  const selectedId = danmakuSelected ? 'danmaku' : panel?.id
+  const selectedId = webhookSelected ? 'webhooks' : danmakuSelected ? 'danmaku' : panel?.id
   // A row opened by a link or a search scrolls itself into view.
   const rowSelected = active?.rows?.some((row) => row.id === selectedId) ?? false
   useEffect(() => { if (!rowSelected) content.current?.scrollTo({ top: 0 }) }, [selectedId])
@@ -1414,7 +1418,7 @@ export function SettingsPage() {
                     type="button"
                     className="settings-nav-item"
                     aria-current={section.id === active?.id ? 'page' : undefined}
-                    onClick={() => select(section.id === 'notifications' && danmakuMatches ? 'danmaku' : searchPanel(section, needle)?.id ?? section.id)}
+                    onClick={() => select(section.id === 'notifications' && webhookMatches ? 'webhooks' : section.id === 'notifications' && danmakuMatches ? 'danmaku' : searchPanel(section, needle)?.id ?? section.id)}
                   >
                     <section.Icon />
                     {section.title}

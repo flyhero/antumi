@@ -22,10 +22,10 @@ function useFollowed(): PluginViewTarget | null {
 
 // A plugin's view in the dock beside a task or conversation: declared, or the plugin's own frame.
 export function PluginViewPanel({ kind }: { kind: PluginPanelKind }) {
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   const plugins = useCore((s) => s.plugins)
   // Worked out here, not in the selector: it makes a new object each time, which the store would take for a change.
-  const entry = useMemo(() => findPanelEntry(plugins, kind, locale), [plugins, kind, locale])
+  const entry = useMemo(() => findPanelEntry(plugins, kind, language), [plugins, kind, language])
   const name = entry ? pluginOwnerName(plugins, entry.plugin) : ''
   const maximized = useCore((s) => s.pluginPanelMaximized === kind)
   const target = useFollowed()

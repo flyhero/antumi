@@ -1,5 +1,5 @@
 import type { PluginSettingField } from '@antumi/protocol'
-import { getLocale } from '../i18n'
+import { getLanguage } from '../i18n'
 import { localizedField } from '../plugin-settings-form'
 import { Toggle } from './SettingsControls'
 
@@ -14,7 +14,7 @@ export function PluginFieldRow({ field, value, error, disabled, idPrefix, onChan
   idPrefix: string
   onChange: (value: string | boolean) => void
 }) {
-  const own = localizedField(field, getLocale())
+  const own = localizedField(field, getLanguage())
   const id = `${idPrefix}-${field.key}`
   const described = `${id}-hint`
   const common = { id, 'aria-invalid': error ? true : undefined, 'aria-describedby': described, disabled }

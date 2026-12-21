@@ -2,7 +2,7 @@ import { agentDefaultModelChoice, useProviderCatalog } from '../agent-models'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { agentDescriptor, agentMode, AgentKind, checkRoutineProfile, HOURLY_EVERY, MAX_CRON_LENGTH, nextOccurrence, routineProfileRun, routineReads, RoutineAgent, type CronPreview, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineHandoff, type RoutineSchedule } from '@antumi/protocol'
 import type { RoutineTemplate } from '../routine-templates'
@@ -19,7 +19,7 @@ import { modeLabel } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { HandoffTargetPicker, handoffIsTeam, handoffValueOf, HANDOFF_START_OPTIONS, PROFILE, SQUAD } from './HandoffTargetPicker'
 import { ProjectPicker } from './ProjectPicker'
-import { SettingsLink } from './SchedulePicker'
+import { useSettingsLink } from './SchedulePicker'
 import { Segmented } from './SettingsControls'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { useAgentHomeSupported } from '../agent-home'
@@ -69,6 +69,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   const error = useCore((s) => s.error)
   const connected = useCore((s) => s.connection === 'connected')
   const mode = useCore((s) => s.chatSettings?.unattendedMode ?? 'acceptEdits')
+  const settingsLink = useSettingsLink()
   const rpc = useCore((s) => s.rpc)
   const optionsSupported = useChatOptionsSupported()
   const providersSupported = rpc?.features.includes('provider-selection-v2') ?? false
@@ -170,7 +171,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   const next = kind === 'cron' ? null : nextOccurrence(schedule, Date.now())
   const cronPreview = previewResult?.result
   const cronTimes = cronPreview?.times.length
-    ? new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: cronPreview.timeZone })
+    ? new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short', timeZone: cronPreview.timeZone })
     : null
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const agentDefault = agent !== 'auto' ? agentDefaultModelChoice(agent, modelProvider, agentDefaultModels, catalog) : undefined
@@ -456,7 +457,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
 
         {profile && routineReads(profile, { readOnly: reads }) && <p className="muted routine-editor-mode">{t('RoutineEditor.runsReading')}</p>}
         {run?.kind === 'waits' && profile ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsWaiting', { name: profile.name, mode: modeLabel(profile.agent, run.mode) })}</p>
-          : <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })}</p>}
+          : <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], ...settingsLink })}</p>}
 
         {error && <p className="modal-error" role="alert">{error}<SupportActions error={error} /></p>}
 

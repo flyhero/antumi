@@ -1,3 +1,6 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { PluginInstalledRow } from './components/PluginInstalledRow'
 import { describe, expect, it, vi } from 'vitest'
 import { RpcError, type PluginApproval, type PluginInfo, type PluginWidenedRefusal } from '@antumi/protocol'
 import { inspectionApproval, updateApproval, withApproval } from './plugin-approval'
@@ -7,6 +10,21 @@ const info = (patch: Partial<PluginInfo> = {}): PluginInfo => ({ id: 'demo.plugi
 const widened = (payload?: PluginWidenedRefusal) => new RpcError('needs more', -32000, 'plugin-access-widened', payload)
 
 describe('plugin approvals', () => {
+  it('offers recovery only when verifiable and clears the warning after approval', () => {
+    const render = (plugin: PluginInfo) => renderToStaticMarkup(createElement(PluginInstalledRow, {
+      plugin, pets: [], busy: false, updating: false, status: null, marketOn: true, accessOn: true,
+      devMode: false, updatable: true, run: async () => {}
+    }))
+    const problem = 'manifest'
+    const before = render(info({ problem, manifestRecovery: 'verify' }))
+    expect(before).toContain('核验并恢复')
+    expect(before).not.toContain('未提供访问清单')
+    expect(render(info({ problem, manifestRecovery: 'reinstall' }))).toContain('请从可信来源重新安装')
+    const after = render(info({ access: { ...none, network: ['https://api.github.com'] } }))
+    expect(after).toContain('https://api.github.com')
+    expect(after).not.toMatch(/核验并恢复|启动失败/)
+  })
+
   it('names what an inspection showed, the hash and the whole list included', () => {
     expect(inspectionApproval({ id: 'demo.plugin', version: '1.1.0', code: false, sources: [], pages: [], contributions: [], sha256: 'a'.repeat(64) }))
       .toEqual({ id: 'demo.plugin', version: '1.1.0', access: null, code: false, sha256: 'a'.repeat(64) })

@@ -17,6 +17,8 @@ import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 const DEFAULTS = {
   agentProxy: DEFAULT_AGENT_PROXY_SETTINGS,
   promptSuggestions: true,
+  productHelpEnabled: true,
+  promptSuggestionsByAgent: { claude: true, codex: true },
   titleNaming: 'first',
   titleModels: {},
   unattendedMode: 'bypass',
@@ -39,6 +41,7 @@ const DEFAULTS = {
   worktreeCleanDays: DEFAULT_WORKTREE_CLEAN_DAYS,
   worktreeRoot: null,
   resetAnnouncements: true,
+  raccoonLoginPoints: false,
   disabledAgents: [],
   allowAgentFast: false,
   pullRequestAutoAccept: false,
@@ -54,6 +57,8 @@ const Earlier = z.object({ unattendedMode: z.unknown().optional(), unattendedWid
 const Saved = z.object({
   agentProxy: AgentProxySettings.refine((settings) => validateAgentProxySettings(settings).ok).catch(DEFAULTS.agentProxy),
   promptSuggestions: z.boolean().catch(DEFAULTS.promptSuggestions),
+  productHelpEnabled: z.boolean().catch(DEFAULTS.productHelpEnabled),
+  promptSuggestionsByAgent: ChatSettings.shape.promptSuggestionsByAgent.catch(undefined),
   titleNaming: TitleNaming.catch(DEFAULTS.titleNaming),
   titleModels: ChatSettings.shape.titleModels.unwrap().catch(DEFAULTS.titleModels),
   unattendedMode: UnattendedMode.catch(DEFAULTS.unattendedMode),
@@ -87,6 +92,7 @@ const Saved = z.object({
   worktreeCleanDays: ChatSettings.shape.worktreeCleanDays.unwrap().catch(DEFAULTS.worktreeCleanDays),
   worktreeRoot: z.string().refine((root) => path.isAbsolute(root)).nullable().catch(DEFAULTS.worktreeRoot),
   resetAnnouncements: z.boolean().catch(DEFAULTS.resetAnnouncements),
+  raccoonLoginPoints: z.boolean().catch(DEFAULTS.raccoonLoginPoints),
   disabledAgents: ChatSettings.shape.disabledAgents.unwrap().catch(DEFAULTS.disabledAgents),
   allowAgentFast: z.boolean().catch(DEFAULTS.allowAgentFast),
   pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
@@ -131,12 +137,16 @@ export class ChatSettingsStore {
     const parsed = Saved.parse(saved ?? {})
     this.preservedDefaultModels = extractUnknownDefaultModels(saved)
     const isolatedHistoryByAgent = parsed.isolatedHistoryByAgent ?? (parsed.isolatedHistory ? { codex: true } : {})
+    // From before it was per agent, the one switch was every agent's that predicts.
+    const promptSuggestionsByAgent = parsed.promptSuggestionsByAgent ?? { claude: parsed.promptSuggestions, codex: parsed.promptSuggestions }
     this.settings = {
       ...parsed,
       agentDefaultModels: compactDefaultModels(parsed.agentDefaultModels),
       agentConcurrency: changedLimits(parsed.agentConcurrency),
       isolatedHistory: isolatedHistoryByAgent.codex ?? false,
-      isolatedHistoryByAgent
+      isolatedHistoryByAgent,
+      promptSuggestions: promptSuggestionsByAgent.claude ?? DEFAULTS.promptSuggestions,
+      promptSuggestionsByAgent
     }
     // A run nobody watches is allowed everything, whatever the file says. A home that kept such
     // runs careful, by choice or by the default from before a new install allowed everything (one
@@ -180,9 +190,17 @@ export class ChatSettingsStore {
       ...(patch.isolatedHistory !== undefined ? { codex: patch.isolatedHistory } : {}),
       ...patch.isolatedHistoryByAgent
     }
+    // A client from before asks for Claude Code's alone, the one agent it knew of.
+    const promptSuggestionsByAgent = {
+      ...this.settings.promptSuggestionsByAgent,
+      ...(patch.promptSuggestions !== undefined ? { claude: patch.promptSuggestions } : {}),
+      ...patch.promptSuggestionsByAgent
+    }
     const next: Required<ChatSettings> = {
       agentProxy: patch.agentProxy === undefined ? this.settings.agentProxy : AgentProxySettings.parse(patch.agentProxy),
-      promptSuggestions: patch.promptSuggestions ?? this.settings.promptSuggestions,
+      promptSuggestions: promptSuggestionsByAgent.claude ?? DEFAULTS.promptSuggestions,
+      promptSuggestionsByAgent,
+      productHelpEnabled: patch.productHelpEnabled ?? this.settings.productHelpEnabled,
       titleNaming: patch.titleNaming ?? this.settings.titleNaming,
       titleModels: patch.titleModels ?? this.settings.titleModels,
       // A client from before may still ask for the careful mode; it is answered with this one.
@@ -206,6 +224,7 @@ export class ChatSettingsStore {
       worktreeCleanDays: patch.worktreeCleanDays === undefined ? this.settings.worktreeCleanDays : patch.worktreeCleanDays,
       worktreeRoot,
       resetAnnouncements: patch.resetAnnouncements ?? this.settings.resetAnnouncements,
+      raccoonLoginPoints: patch.raccoonLoginPoints ?? this.settings.raccoonLoginPoints,
       disabledAgents: patch.disabledAgents ?? this.settings.disabledAgents,
       allowAgentFast: patch.allowAgentFast ?? this.settings.allowAgentFast,
       pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,

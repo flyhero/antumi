@@ -13,6 +13,8 @@ interface HostView {
 }
 export interface SlotWindow {
   isDestroyed(): boolean
+  isVisible(): boolean
+  isMinimized(): boolean
   contentView: {
     children: readonly HostView[]
     addChildView(view: HostView): void
@@ -155,6 +157,13 @@ export class WindowSlot {
 
   shownTabId(): string | null {
     return this.shown?.tabId ?? null
+  }
+
+  // The tab on the user's screen now: none while its window is hidden, minimised or under a dialog.
+  visibleTabId(): string | null {
+    const { host } = this
+    if (!host || host.isDestroyed() || !host.isVisible() || host.isMinimized() || this.occluded) return null
+    return this.shownTabId()
   }
 
   // The page's focus stays with the window that shows it. Shortcuts that drive the app go to the

@@ -1,4 +1,5 @@
 import { localized, t, tr } from '../i18n'
+import { holdsSquadResult } from '../attention'
 import { askConfirm } from '../confirm-dialog'
 import { useState } from 'react'
 import { ChatPermissionMode, restorePermissionMode, squadModes, squadReaderMode, type SquadRun, type SquadWork } from '@antumi/protocol'
@@ -102,7 +103,7 @@ function MemberRow({ progress, modelRunId, now, onConversation }: { progress: Me
   )
 }
 
-function WorkRow({ run, work, live, now, onConversation }: { run: SquadRun; work: SquadWork; live: boolean; now: number; onConversation(id: string): void }) {
+function WorkRow({ run, work, live, now, held, onConversation }: { run: SquadRun; held: boolean; work: SquadWork; live: boolean; now: number; onConversation(id: string): void }) {
   const [open, setOpen] = useState(false)
   const member = run.squad.members.find((each) => each.id === work.memberId)
   const retried = run.works.some((each) => each.retryOf === work.id)
@@ -128,6 +129,11 @@ function WorkRow({ run, work, live, now, onConversation }: { run: SquadRun; work
         </span>
         {(conversationId || retry) && <span className="squad-work-actions">{actions}</span>}
       </div>
+      {held && conversationId && (
+        <div className="squad-work-detail">
+          <button type="button" className="button ghost" onClick={() => onConversation(conversationId)}>{t('SquadWorkPanel.resultHeld')}</button>
+        </div>
+      )}
       {open && (
         <div className="squad-work-detail">
           <h4>{t('ChatSubagents.instructions')}</h4>
@@ -205,7 +211,10 @@ function RunSection({ run, current, now, onConversation }: { run: SquadRun; curr
         <div className="squad-works">
           <h3 className="squad-works-heading"><span>{t('SquadWorkPanel.work')}</span><span className="muted">{[open.length && t('SquadWorkPanel.inProgress', { value1: open.length }), ended.length && t('SquadWorkPanel.ended_1873', { value1: ended.length })].filter(Boolean).join(' · ')}</span></h3>
           <ul>
-            {[...open, ...shown].map((work) => <WorkRow key={work.id} run={run} work={work} live={live} now={now} onConversation={onConversation} />)}
+            {[...open, ...shown].map((work) => {
+              const held = current && work.state === 'awaiting' && !!work.conversationId && holdsSquadResult(run, conversations[work.conversationId])
+              return <WorkRow key={work.id} run={run} work={work} live={live} held={held} now={now} onConversation={onConversation} />
+            })}
           </ul>
           {ended.length > RECENT_ENDED && <button type="button" className="squad-works-more" onClick={() => setShowAll(!showAll)}>{showAll ? t('ChatPlan.collapse') : t('SquadWorkPanel.earlierEntries', { value1: ended.length - RECENT_ENDED })}</button>}
         </div>

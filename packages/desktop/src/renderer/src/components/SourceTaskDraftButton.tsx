@@ -72,6 +72,7 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
   const profiles = useCore((s) => squadId ? s.agentProfiles : null)
   const profileId = configured ? configured.profileId : draft?.task.profileId
   const given = useCore((s) => profileId ? s.agentProfiles[profileId] : undefined)
+  const unattended = useCore((s) => squadId ? s.chatSettings?.unattendedMode : undefined)
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   if (!showStart || !source || !tasks) return started && configured ? { configured } : null
 
@@ -112,7 +113,13 @@ export function useSourceRepair(id: string, source: TaskSource | null, started: 
     try { await perform((rpc) => rpc.call('sources.startRepair', { id, draftId, ...(canChoose && mode ? { permissionMode: mode } : {}) })) }
     finally { setStartRequest((current) => current === request ? null : current) }
   }
-  return { source, draft, linked, permission, starting, cannotStart, start, squad }
+  // Adopting the automatic mode changes only this draft. The start button confirms it.
+  const teamPermission = squadId && permission && mode ? {
+    current: squadModeLabel(mode),
+    automatic: unattended && unattended !== mode ? squadModeLabel(unattended) : null,
+    adopt: unattended && unattended !== mode && available.includes(unattended) ? () => permission.onChange(unattended) : null
+  } : null
+  return { source, draft, linked, permission, starting, cannotStart, start, squad, teamPermission }
 }
 
 type SourceRepair = NonNullable<ReturnType<typeof useSourceRepair>>
@@ -127,9 +134,15 @@ export function SourceTaskDraftButton({ id, repair }: { id: string; repair: Sour
       <button type="button" className="link-button" onClick={() => selectTask(task.id, 'detail')}>{t('SourceFix.openTask')}</button>
     </div>
   }
-  const { source, draft, linked, starting, cannotStart, start } = repair
+  const { source, draft, linked, starting, cannotStart, start, teamPermission } = repair
   return <div className="chat-entry source-repair-entry">
     {starting ? <span role="status" className="muted">{t('SourceTaskDraft.starting')}</span> : <>
+      {teamPermission && <div className="source-repair-permission muted">
+        {teamPermission.automatic
+          ? t('SourceTaskDraft.teamModeDifference', { current: teamPermission.current, automatic: teamPermission.automatic })
+          : t('SourceTaskDraft.teamMode', { current: teamPermission.current })}
+        {teamPermission.adopt && <button type="button" className="link-button" disabled={repair.permission?.disabled} onClick={teamPermission.adopt}>{t('SourceTaskDraft.useAutomaticMode')}</button>}
+      </div>}
       <button type="button" className="button primary" disabled={cannotStart} onClick={() => void start()}>{t('SourceTaskDraft.start')}</button>
       {draft && <button type="button" className="button ghost" aria-controls={planId} aria-expanded={planOpen} onClick={() => setPlanOpen(!planOpen)}>{t('SourceTaskDraft.plan')}</button>}
       {linked && <button type="button" className="button ghost" onClick={() => selectTask(linked.id, 'detail')}>{t('SourceFix.openTask')}</button>}

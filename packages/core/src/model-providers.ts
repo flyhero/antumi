@@ -12,6 +12,7 @@ import type { QuotaAlerts } from './quota-alerts'
 import { readNewApiQuota } from './new-api-quota'
 import type { PlanUsageTarget } from './plan-usage'
 import { Rejection } from './rejection'
+import type { Connection } from './rpc-server'
 
 // A provider as the file keeps it. A preset's endpoints aren't kept: they come from the preset
 // table at each use, so a release that fixes one fixes every provider made from it. Nor are its
@@ -46,6 +47,14 @@ const SavedFile = z.object({ version: z.literal(1), providers: z.array(Saved) })
 const CREDENTIALS = 'model-provider'
 
 export type ResolvedModelProvider = { provider: ModelProvider; apiKey: string }
+
+export function modelProvidersFor(connection: Pick<Connection, 'mobile'>, providers: ModelProvider[]): ModelProvider[] {
+  if (!connection.mobile) return providers
+  // Phone quota cards handle plan windows. DeepSeek reports a desktop wallet.
+  return providers.map((provider) => provider.preset === 'deepseek' && provider.planUsage
+    ? { ...provider, planUsage: undefined }
+    : provider)
+}
 
 const URL_PROBLEM: Record<'invalid' | 'credentials' | 'query', string> = {
   invalid: '地址要用有效的 http:// 或 https:// URL',

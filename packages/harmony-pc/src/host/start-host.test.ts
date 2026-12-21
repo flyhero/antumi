@@ -48,6 +48,9 @@ describe('startHost', () => {
   afterEach(async () => {
     await Promise.all(hosts.map((host) => host.close().catch(() => {})))
     hosts = []
+    for (const pid of spawnLog(path.join(home, 'stub.pids')).split('\n').filter(Boolean)) {
+      try { process.kill(Number(pid)) } catch { /* already gone */ }
+    }
     rmSync(home, { recursive: true, force: true })
     rmSync(webRoot, { recursive: true, force: true })
   })
@@ -64,7 +67,8 @@ describe('startHost', () => {
         STUB_PROTOCOL_VERSION: '1',
         STUB_CORE_FILE: paths.coreEndpoint,
         STUB_DAEMON_SOCKET: paths.daemonSocket,
-        STUB_SPAWN_LOG: logPath
+        STUB_SPAWN_LOG: logPath,
+        STUB_PIDS: path.join(home, 'stub.pids')
       }
     }
   }

@@ -1,5 +1,5 @@
 import { taskPlanActions } from './task-plan-actions'
-import { getLocale, useLocale, t } from '../i18n'
+import { getLanguage, t, useLocale } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { create } from 'zustand'
 import type { AgentKind, ChatItem, Conversation, Squad, Task } from '@antumi/protocol'
@@ -85,7 +85,7 @@ export function popupSurface(entry: PopupEntry, conversation: Conversation | und
 // one side and what waits on the other, and opens under the pointer: on the card when something
 // waits, else on the agents at work.
 export function RequestPopup() {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const wanted = useWanted()
   const island = useGeometry((s) => s.island)
   const notch = useGeometry((s) => s.notch)
@@ -101,9 +101,9 @@ export function RequestPopup() {
   const squadRuns = useCore((s) => s.squadRuns)
   const error = useCore((s) => s.error)
   const fontSize = usePreferences((s) => s.chatFontSize)
-  const queue = useMemo(() => popupQueue({ tasks, conversations, squadRuns }, closed), [tasks, conversations, squadRuns, closed, getLocale()])
+  const queue = useMemo(() => popupQueue({ tasks, conversations, squadRuns }, closed), [tasks, conversations, squadRuns, closed, getLanguage()])
   const unseen = useUnseen()
-  const activity = useMemo(() => (always ? islandActivity({ tasks, conversations, squadRuns }, unseen) : []), [always, tasks, conversations, squadRuns, unseen, getLocale()])
+  const activity = useMemo(() => (always ? islandActivity({ tasks, conversations, squadRuns }, unseen) : []), [always, tasks, conversations, squadRuns, unseen, getLanguage()])
   const at = Math.max(0, queue.findIndex((each) => each.conversationId === picked))
   // Keep the selected request mounted when folded so its unfinished answer survives Escape.
   const entry = queue[at]
@@ -111,16 +111,16 @@ export function RequestPopup() {
   const items = useWatchedChat(entry?.conversationId ?? null)
   const pending = useMemo(
     () => items.filter((item): item is RequestItem => (item.kind === 'approval' || item.kind === 'question') && item.resolution === null),
-    [items, getLocale()]
+    [items, getLanguage()]
   )
-  const tools = useMemo(() => new Map(items.flatMap((item) => (item.kind === 'tool' ? [[item.id, item] as const] : []))), [items, getLocale()])
-  const state = useMemo(() => items.findLast((item): item is StateItem => item.kind === 'state') ?? null, [items, getLocale()])
+  const tools = useMemo(() => new Map(items.flatMap((item) => (item.kind === 'tool' ? [[item.id, item] as const] : []))), [items, getLanguage()])
+  const state = useMemo(() => items.findLast((item): item is StateItem => item.kind === 'state') ?? null, [items, getLanguage()])
   const roots = useMemo(
     () => (conversation ? (conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath]) : []),
-    [conversation, getLocale()]
+    [conversation, getLanguage()]
   )
-  const shorten = useMemo(() => pathShortener(roots), [roots, getLocale()])
-  const surface = useMemo(() => (entry ? popupSurface(entry, conversation, tasks, squads) : null), [entry, conversation, tasks, squads, getLocale()])
+  const shorten = useMemo(() => pathShortener(roots), [roots, getLanguage()])
+  const surface = useMemo(() => (entry ? popupSurface(entry, conversation, tasks, squads) : null), [entry, conversation, tasks, squads, getLanguage()])
 
   useEffect(() => (error ? scheduleErrorToastDismiss(dismissError).cancel : undefined), [error])
 

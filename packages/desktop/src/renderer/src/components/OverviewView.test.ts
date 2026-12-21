@@ -625,14 +625,14 @@ describe('overview page', () => {
     render()
     expect(node('button', (props) => props.children === 'Agent 可接着做').disabled).toBe(true)
     expect(node('button', (props) => props.children === '归我').disabled).toBe(true)
-    const archiveButtonInFlight = node('button', (props) => Array.isArray(props.children) && props.children.join('') === '不看已归档会话的 1 项')
+    const archiveButtonInFlight = node('button', (props) => props.children === '不看已归档会话的 1 项')
     expect(archiveButtonInFlight.disabled).toBe(true)
     // Attempting to click disabled filters during the in-flight RPC does not change them.
     click('Agent 可接着做')
     click('不看已归档会话的 1 项')
     render()
     expect(node('button', (props) => props.children === '归我')['aria-checked']).toBe(true)
-    expect(node('button', (props) => Array.isArray(props.children) && props.children.join('') === '不看已归档会话的 1 项')['aria-expanded']).toBe(true)
+    expect(node('button', (props) => props.children === '不看已归档会话的 1 项')['aria-expanded']).toBe(true)
 
     // Delayed RPC fails; filters re-enable and retry button stays enabled with all 3 failed items still visible.
     rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, error: { code: -32000, message: 'temporary failure' } }))
@@ -640,7 +640,7 @@ describe('overview page', () => {
       const failedMarkup = render()
       expect(failedMarkup).toContain('已完成 0 项，仍有 3 项未完成，可重试')
       expect(node('button', (props) => props.children === 'Agent 可接着做').disabled).toBe(false)
-      expect(node('button', (props) => Array.isArray(props.children) && props.children.join('') === '不看已归档会话的 1 项').disabled).toBe(false)
+      expect(node('button', (props) => props.children === '不看已归档会话的 1 项').disabled).toBe(false)
       expect(node('button', (props) => props.children === '标记完成 (3)').disabled).toBe(false)
     })
 

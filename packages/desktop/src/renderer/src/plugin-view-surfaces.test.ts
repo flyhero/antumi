@@ -15,6 +15,7 @@ describe('the views plugins offer', () => {
     expect(pluginViewEntries(plugins, 'overview', 'en')).toMatchObject([{ plugin: 'a.one', title: '概览' }])
     expect(pluginViewEntries(null, 'panel', 'en')).toEqual([])
     expect(viewTitle(card, 'en')).toBe('概览')
+    expect(viewTitle({ ...panel, translations: { en: { title: 'Status' }, 'pt-BR': { title: 'Situação' } } }, 'pt-BR')).toBe('Situação')
   })
 
   it('finds a panel by its kind', () => {

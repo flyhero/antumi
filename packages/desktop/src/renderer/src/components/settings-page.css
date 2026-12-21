@@ -608,3 +608,13 @@
   .proxy-advanced-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
+.settings-row:has(.webhook-actions) { flex-wrap: wrap; }
+.settings-row:has(.webhook-actions) .settings-row-text { flex: 1 1 28ch; overflow-wrap: anywhere; }
+.webhook-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.webhook-warning { color: var(--warning-text); }
+.webhook-dialog .modal-body { max-height: calc(100dvh - 32px); padding: 24px; gap: 16px; }
+.webhook-fields { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; padding: 4px; }
+.webhook-fields > * { flex-shrink: 0; }
+.webhook-kinds { display: grid; gap: 8px; padding: 0; margin: 0; border: none; }
+.webhook-kinds legend { padding: 0 0 8px; }
+.webhook-fields input[type="checkbox"] { accent-color: var(--accent); }

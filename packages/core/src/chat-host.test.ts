@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import type { UsageReport } from './usage-source'
 import { ChatHost, STEER_TIMING, type ChatSink, type ChatStage } from './chat-host'
 import { AttachmentStore } from './attachment-store'
 import { ChatLog } from './chat-log'
+import { ChatStageSnapshot } from './chat-stage-snapshot'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { pngBytes } from './image-fixtures'
 import { WireLog } from './wire-log'
@@ -95,6 +96,42 @@ describe('ChatHost', () => {
     const texts = (stage: ChatStage) => host.items(stage).filter((item) => item.kind === 'assistant' || item.kind === 'reasoning')
     expect(texts(STAGE)).toMatchObject([{ kind: 'reasoning', text: 'thinking', streaming: true }, { kind: 'assistant', text: 'partial', streaming: true }])
     expect(texts({ ...STAGE, ended: true })).toMatchObject([{ kind: 'reasoning', text: 'thinking', streaming: false }, { kind: 'assistant', text: 'partial', streaming: false }])
+  })
+
+  it('sends a queued prompt immediately after a background approval and closes unfinished tools on exit', async () => {
+    const stage = { ...STAGE, agent: 'opencode' as const }
+    const host = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    const { sessionId } = await daemon.request('spawnPipe', { command: 'opencode', args: [], cwd: stage.options.cwd, env: {} })
+    daemon.deliver = event => {
+      if (event.event === 'data') host.handleData(event.sessionId, event.offset, event.data)
+      if (event.event === 'exit') host.handleExit(event.sessionId, event.exitCode)
+    }
+    await host.open(stage, sessionId, 0, false)
+    daemon.emit(sessionId, { id: 'opencode-init', result: { protocolVersion: 1 } })
+    daemon.emit(sessionId, { id: 'opencode-session', result: { sessionId: 'ses' } })
+    await host.send(stage.conversationId, 'start')
+    daemon.emit(sessionId, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+    const toolCall = { toolCallId: 'shell', name: 'shell', kind: 'execute', title: 'ls' }
+    daemon.emit(sessionId, { method: 'session/update', params: { sessionId: 'ses', update: { sessionUpdate: 'tool_call', ...toolCall } } })
+    const ask = { method: 'session/request_permission', params: { sessionId: 'ses', toolCall, options: [{ optionId: 'once', kind: 'allow_once', name: 'allow' }] } }
+    daemon.emit(sessionId, { ...ask, id: 7 })
+    expect(host.activity(stage.conversationId)).toBe('awaiting')
+    await host.send(stage.conversationId, 'queued', [], true)
+    expect(daemon.written(sessionId).at(-1)).toMatchObject({ id: 'opencode-prompt-1' })
+    await host.respond(stage.conversationId, host.request(stage.conversationId)!.requestId, { decision: 'allow' })
+    expect(daemon.written(sessionId).slice(-2)).toMatchObject([
+      { id: 7, result: { outcome: { outcome: 'selected', optionId: 'once' } } },
+      { id: 'opencode-prompt-2', params: { prompt: [{ text: 'queued' }] } }
+    ])
+    daemon.emit(sessionId, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
+    daemon.emit(sessionId, { ...ask, id: 8 })
+    const tool = (host: ChatHost, stage: ChatStage) => host.items(stage).find(item => item.kind === 'tool')
+    expect(tool(host, stage)).toMatchObject({ background: true, status: 'running' })
+    const restored = new ChatHost(daemon, root, attachments, recordingSink().sink)
+    expect(tool(restored, { ...stage, ended: true })).toMatchObject({ status: 'interrupted' })
+    daemon.exit(sessionId, 0)
+    expect(tool(host, stage)).toMatchObject({ status: 'interrupted' })
+    expect(host.items(stage).filter(item => item.kind === 'approval')).toMatchObject([{ resolution: 'allowed' }, { resolution: 'cancelled' }])
   })
 
   it('initializes the agent, then carries a message and its reply', async () => {
@@ -216,6 +253,82 @@ describe('ChatHost', () => {
     await restarted.respond(STAGE.conversationId, 'req-1', { decision: 'allow' })
     expect(daemon.written(sessionId).at(-1)).toMatchObject({ type: 'control_response', response: { request_id: 'req-1' } })
     expect(restarted.items(STAGE).find((item) => item.kind === 'approval')).toMatchObject({ resolution: 'allowed' })
+  })
+
+  describe('in a build', () => {
+    beforeEach(() => { vi.stubGlobal('__ANTUMI_BUILD_ID__', 'build-1') })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    it('opens an ended stage from its snapshot without replaying the log', async () => {
+      const { host, sessionId } = await started()
+      await host.send(STAGE.conversationId, 'hello')
+      await flushMicrotasks()
+      host.handleExit(sessionId, 0)
+      const ended = { ...STAGE, ended: true }
+      const before = host.items(ended)
+
+      const restarted = new ChatHost(daemon, root, attachments, recordingSink().sink)
+      const replays = vi.spyOn(ChatLog.prototype, 'read')
+      const snapshots = vi.spyOn(ChatStageSnapshot.prototype, 'read')
+      expect(restarted.items(ended)).toEqual(before)
+      expect(restarted.items(ended)).toEqual(before)
+      expect(restarted.endedWithUnfinishedTurn(ended)).toBe(false)
+      expect(restarted.mayHaveMessage(STAGE.stageId, 'not-sent')).toBe(false)
+      expect(replays).not.toHaveBeenCalled()
+      // Read from disk once, then kept in memory.
+      expect(snapshots).toHaveBeenCalledTimes(1)
+    })
+
+    it('replays a stage whose snapshot another build wrote, and writes it again', async () => {
+      const { host, sessionId } = await started()
+      await host.send(STAGE.conversationId, 'hello')
+      await flushMicrotasks()
+      host.handleExit(sessionId, 0)
+      const ended = { ...STAGE, ended: true }
+      const before = host.items(ended)
+      const log = ChatLog.of(root, STAGE.conversationId, STAGE.stageId).file
+      const older = ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId, 'build-0')
+      older?.write(log, { items: [], messageIds: new Set(), unfinishedTurn: true })
+
+      const restarted = new ChatHost(daemon, root, attachments, recordingSink().sink)
+      const replays = vi.spyOn(ChatLog.prototype, 'read')
+      expect(restarted.items(ended)).toEqual(before)
+      expect(replays).toHaveBeenCalledTimes(1)
+      expect(older?.read(log)).toBeNull()
+      expect(ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId)?.read(log)?.items).toHaveLength(before.length)
+    })
+
+    it('keeps no snapshot of a log it could not read', async () => {
+      const { host, sessionId } = await started()
+      await host.send(STAGE.conversationId, 'hello')
+      await flushMicrotasks()
+      host.handleExit(sessionId, 0)
+      const ended = { ...STAGE, ended: true }
+      const before = host.items(ended)
+      const snapshot = ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId)
+      rmSync(snapshot?.file ?? '')
+
+      // A failed read (out of file handles, say) gives no records.
+      const failed = vi.spyOn(ChatLog.prototype, 'read').mockReturnValueOnce({ records: [], end: 0 })
+      expect(new ChatHost(daemon, root, attachments, recordingSink().sink).items(ended)).toEqual([])
+      expect(failed).toHaveBeenCalledTimes(1)
+      expect(snapshot?.read(ChatLog.of(root, STAGE.conversationId, STAGE.stageId).file)).toBeNull()
+
+      expect(new ChatHost(daemon, root, attachments, recordingSink().sink).items(ended)).toEqual(before)
+    })
+  })
+
+  it('keeps no snapshot when core runs from source', async () => {
+    const { host, sessionId } = await started()
+    await host.send(STAGE.conversationId, 'hello')
+    await flushMicrotasks()
+    host.handleExit(sessionId, 0)
+    const ended = { ...STAGE, ended: true }
+    expect(new ChatHost(daemon, root, attachments, recordingSink().sink).items(ended)).toEqual(host.items(ended))
+    expect(readdirSync(path.join(root, STAGE.conversationId, 'stages')).filter((name) => !name.endsWith('.jsonl'))).toEqual([])
   })
 
   it('tells of a stage it picks up after a restart even when it is idle as it was', async () => {

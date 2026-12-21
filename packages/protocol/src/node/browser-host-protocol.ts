@@ -91,9 +91,8 @@ export const BrowserHostEvent = z.discriminatedUnion('event', [
   // A top-level navigation to a host outside local development ones; held until host.resolve.
   z.object({ event: z.literal('hostCheck'), checkId: z.string(), tabId: BrowserTabId, conversationId: z.string().nullable(), host: z.string(), url: z.string() }),
   // The user clicked or typed in a tab's page themselves, so they have it for a while: a core that
-  // does not know the event drops it. A popup window the user can see opened counts even while an
-  // agent's own action is in flight.
-  z.object({ event: z.literal('userInput'), tabId: BrowserTabId, popup: z.boolean().optional() })
+  // does not know the event drops it.
+  z.object({ event: z.literal('userInput'), tabId: BrowserTabId })
 ])
 export type BrowserHostEvent = z.infer<typeof BrowserHostEvent>
 

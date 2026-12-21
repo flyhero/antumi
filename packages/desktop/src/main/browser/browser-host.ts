@@ -219,9 +219,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       left?.delete(entry)
       if (left && !left.size) popupsOfTab.delete(tab.id)
     })
-    // Count the popup as the user's even when an agent's action is still in flight: its first
-    // navigation must not wait on a confirmation card the user cannot see from the popup.
-    server?.emit({ event: 'userInput', tabId: tab.id, popup: true })
+    // Core drops this while an agent's action is in flight: where an agent's popup goes is still
+    // the site gate's to ask about.
+    server?.emit({ event: 'userInput', tabId: tab.id })
     return popup
   }
 
@@ -234,7 +234,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const http = /^https?:\/\//i.test(url)
     const acting = agentActing.has(tab.id)
     const byUser = userInputs.opensForUser(tab.id, acting, Date.now())
-    if (opensAsWindow(details, { byUser, agentActing: acting, shown: slot.shownTabId() === tab.id })) {
+    if (opensAsWindow(details, { byUser, agentActing: acting, shown: slot.visibleTabId() === tab.id })) {
       if (!http && url !== 'about:blank') return { action: 'deny' }
       if ((popupsOfTab.get(tab.id)?.size ?? 0) >= POPUPS_PER_TAB) return { action: 'deny' }
       return { action: 'allow', createWindow: (options) => openPopup(tab, opener, details.features, options).webContents }

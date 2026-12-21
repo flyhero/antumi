@@ -164,16 +164,6 @@ describe('BrowserService', () => {
     expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
   })
 
-  it('counts a popup the user can see opened as driving even during an agent action', async () => {
-    const opened = await service.open(CONV_A, 'http://localhost:5173/')
-    service['acting'].add(opened.tab.id)
-    host.emit({ event: 'userInput', tabId: opened.tab.id })
-    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
-    host.emit({ event: 'userInput', tabId: opened.tab.id, popup: true })
-    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(true)
-    service['acting'].delete(opened.tab.id)
-  })
-
   it('shows the tab the user\'s click opened, and not again for their next input', async () => {
     const panel = fakeConnection()
     service.watch(panel, CONV_A)

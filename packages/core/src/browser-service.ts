@@ -216,7 +216,7 @@ export class BrowserService {
         return
       case 'userInput': {
         const tab = this.tabs.get(event.tabId)
-        if (tab && (!this.acting.has(event.tabId) || event.popup === true)) {
+        if (tab && !this.acting.has(event.tabId)) {
           this.markDriving(event.tabId)
           // A tab the user's own click opened is theirs to look at, so the app shows it.
           if (this.freshTabs.delete(event.tabId)) this.emit({ type: 'showTab', tabId: event.tabId, conversationId: tab.conversationId })

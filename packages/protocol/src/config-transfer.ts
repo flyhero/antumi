@@ -54,8 +54,10 @@ export const ConfigTransferChatCommand = z.object({ sourceId: z.string().uuid(),
 export type ConfigTransferChatCommand = z.infer<typeof ConfigTransferChatCommand>
 
 // A provider as its settings read, with its addresses and model labels. Never its key, and its
-// custom request headers travel by name only: the values are treated as credentials. A quota
-// reader's program travels, but never its local authorization: the receiving computer confirms it.
+// custom request headers travel by name only: the values are treated as credentials. Exports leave
+// a quota reader's local command and arguments out; a compatibly older or hand-made file may still
+// carry them, and import accepts that only as an unapproved local program for this computer to
+// confirm, never with its authorization.
 export const ConfigTransferModelProviderFields = ModelProvider.omit({
   id: true, hasKey: true, revision: true, createdAt: true, updatedAt: true, planUsage: true, newApiQuota: true, headers: true, quotaReaderAuthorized: true
 }).extend({

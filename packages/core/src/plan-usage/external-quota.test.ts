@@ -2,8 +2,9 @@ import { createServer } from 'node:http'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelProvider } from '@antumi/protocol'
+import { cleanEnv, LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER } from '@antumi/protocol/node'
 import { UsageFetchError } from '../usage-source'
 import {
   EXTERNAL_QUOTA_OUTPUT_LIMIT, EXTERNAL_QUOTA_TIMEOUT_MS, externalPlanUsageReader, parseExternalQuotaOutput,
@@ -32,6 +33,7 @@ function provider(changes: Partial<ModelProvider> = {}): ModelProvider {
   }
 }
 
+beforeEach(() => { vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER) })
 afterEach(() => {
   vi.unstubAllEnvs()
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -49,8 +51,8 @@ describe('external quota output', () => {
     })).toEqual({
       plan: 'Pro',
       windows: [
-        { kind: 'session', model: null, usedPercent: 25.5, windowMinutes: 300, resetsAt: 1_800_000_000_000 },
-        { kind: 'weekly', model: 'model-a', usedPercent: 40, windowMinutes: 10_080, resetsAt: null }
+        { kind: 'session', model: null, usedPercent: 25.5, windowMinutes: 300, resetsAt: 1_800_000_000_000, labelFromMinutes: true },
+        { kind: 'weekly', model: 'model-a', usedPercent: 40, windowMinutes: 10_080, resetsAt: null, labelFromMinutes: true }
       ],
       wallet: { balance: '$12.34', hasCredits: true, unlimited: false, toppedUp: '$10.00', granted: '$2.34' }
     })
@@ -59,7 +61,10 @@ describe('external quota output', () => {
   })
 
   it('refuses anything outside the contract without echoing it', () => {
-    for (const raw of [[], {}, { windows: [] }, { windows: [{ kind: 'session', usedPercent: 101, windowMinutes: 300 }] }]) {
+    for (const raw of [
+      [], {}, { windows: [] }, { windows: [{ kind: 'session', usedPercent: 101, windowMinutes: 300 }] },
+      { windows: [{ kind: 'session', usedPercent: 20, windowMinutes: 300, resetsAt: 1_800_000_000 }] }
+    ]) {
       try {
         parseExternalQuotaOutput(raw)
         throw new Error('expected a refusal')
@@ -85,18 +90,48 @@ describe('running an external quota program', () => {
     expect(existsSync(marker)).toBe(false)
   })
 
-  it('gives the program only a minimal environment without core secrets', async () => {
+  it('gives the program only a minimal environment without core secrets or credentialed proxies', async () => {
     vi.stubEnv('ANTUMI_TEST_PROVIDER_KEY', 'sk-secret-never-pass')
     vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'token-secret-never-pass')
-    vi.stubEnv('HTTP_PROXY', 'http://127.0.0.1:7890')
+    vi.stubEnv('HTTP_PROXY', 'http://user:proxy-secret-never-pass@127.0.0.1:7890')
+    vi.stubEnv('HTTPS_PROXY', 'http://127.0.0.1:7891')
+    vi.stubEnv('ALL_PROXY', 'socks5://127.0.0.1:1080')
+    vi.stubEnv('NO_PROXY', '127.0.0.1,localhost')
+    vi.stubEnv('NODE_EXTRA_CA_CERTS', '/tmp/synthetic-ca.pem')
     const file = script('process.stdout.write(JSON.stringify(process.env))')
     const result = await runExternalQuotaProgram(process.execPath, [file])
     if (!result.ok) throw new Error('expected a reading')
     const env = JSON.parse(result.stdout) as Record<string, string>
     expect(env.ANTUMI_TEST_PROVIDER_KEY).toBeUndefined()
     expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
-    expect(env.HTTP_PROXY).toBe('http://127.0.0.1:7890')
+    expect(env.HTTP_PROXY).toBeUndefined()
+    expect(JSON.stringify(env)).not.toContain('proxy-secret-never-pass')
+    expect(env.HTTPS_PROXY).toBe('http://127.0.0.1:7891')
+    expect(env.ALL_PROXY).toBe('socks5://127.0.0.1:1080')
+    expect(env.NO_PROXY).toBe('127.0.0.1,localhost')
+    expect(env.NODE_EXTRA_CA_CERTS).toBe('/tmp/synthetic-ca.pem')
     expect(Object.keys(env).some((key) => key.toUpperCase() === 'PATH')).toBe(true)
+    // The shared cleanEnv used by other child processes is unchanged.
+    expect(cleanEnv({ HTTP_PROXY: 'http://user:proxy-secret-never-pass@127.0.0.1:7890' }).HTTP_PROXY).toBe('http://user:proxy-secret-never-pass@127.0.0.1:7890')
+  })
+
+  it('refuses to run or resolve an authorized external reader outside a local desktop launch', async () => {
+    const marker = path.join(tempDir(), 'ran')
+    const file = script(`require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran'); process.stdout.write(JSON.stringify({ windows: [{ kind: 'session', usedPercent: 1, windowMinutes: 300 }] }))`)
+    const configured = provider({ quotaReader: { enabled: true, command: process.execPath, args: [file] } })
+    for (const env of [
+      { [LOCAL_DESKTOP_ENV]: '' },
+      { [LOCAL_DESKTOP_ENV]: LOCAL_DESKTOP_MARKER, WSL_DISTRO_NAME: 'Ubuntu' },
+      { [LOCAL_DESKTOP_ENV]: LOCAL_DESKTOP_MARKER, SSH_CONNECTION: '127.0.0.1 1 127.0.0.1 2' }
+    ]) {
+      for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+      expect(externalPlanUsageReader(configured)).toBeNull()
+      await expect(readExternalQuota(configured, '')).rejects.toMatchObject({ code: 'request-failed', message: '外部额度读取程序未启用或未授权' })
+      vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
+      vi.stubEnv('WSL_DISTRO_NAME', '')
+      vi.stubEnv('SSH_CONNECTION', '')
+    }
+    expect(existsSync(marker)).toBe(false)
   })
 
   it('stops a program that exceeds its time limit', async () => {
@@ -140,7 +175,7 @@ describe('reading through the external reader', () => {
     expect(externalPlanUsageReader(configured)).toBe(readExternalQuota)
     expect(await readExternalQuota(configured, 'sk-model-key-never-pass')).toEqual({
       plan: 'Synthetic',
-      windows: [{ kind: 'session', model: null, usedPercent: 20, windowMinutes: 300, resetsAt: 1_800_000_000_000 }],
+      windows: [{ kind: 'session', model: null, usedPercent: 20, windowMinutes: 300, resetsAt: 1_800_000_000_000, labelFromMinutes: true }],
       wallet: { balance: '10.00 USD', hasCredits: true, unlimited: false }
     })
     for (const blocked of [
@@ -171,7 +206,7 @@ describe('reading through the external reader', () => {
     const cli = script('process.stdout.write(JSON.stringify({ plan: "CLI", windows: [{ kind: "monthly", usedPercent: 10, windowMinutes: 43200, resetsAt: null }] }))')
     const cliProvider = provider({ quotaReader: { enabled: true, command: process.execPath, args: [cli, '--profile', 'synthetic'] } })
     expect(await readExternalQuota(cliProvider, '')).toEqual({
-      plan: 'CLI', windows: [{ kind: 'monthly', model: null, usedPercent: 10, windowMinutes: 43_200, resetsAt: null }]
+      plan: 'CLI', windows: [{ kind: 'monthly', model: null, usedPercent: 10, windowMinutes: 43_200, resetsAt: null, labelFromMinutes: true }]
     })
 
     let requests = 0
@@ -223,8 +258,8 @@ describe('reading through the external reader', () => {
       expect(await readExternalQuota(converted, '')).toEqual({
         plan: 'Loopback Plan',
         windows: [
-          { kind: 'session', model: null, usedPercent: 35, windowMinutes: 300, resetsAt: resetAt },
-          { kind: 'weekly', model: null, usedPercent: 60, windowMinutes: 10_080, resetsAt: null }
+          { kind: 'session', model: null, usedPercent: 35, windowMinutes: 300, resetsAt: resetAt, labelFromMinutes: true },
+          { kind: 'weekly', model: null, usedPercent: 60, windowMinutes: 10_080, resetsAt: null, labelFromMinutes: true }
         ],
         wallet: { balance: '$7.50', hasCredits: true, unlimited: false }
       })

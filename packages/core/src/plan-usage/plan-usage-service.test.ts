@@ -101,6 +101,57 @@ describe('PlanUsageService', () => {
     expect(service.get('p')).toBeUndefined()
   })
 
+  it('coalesces reads per provider identity and starts a fresh read at once when configuration changes', async () => {
+    const { calls, reader } = pendingReader()
+    const list = { targets: [target('p', 'one')] }
+    const changes: Array<[string, string, ProviderPlanUsage | undefined]> = []
+    let now = 1000
+    service = new PlanUsageService({ 'minimax-cn': reader }, () => list.targets, (id, identity, usage) => { changes.push([id, identity, usage]) }, () => now)
+
+    service.start()
+    expect(calls).toHaveLength(1)
+    void service.refresh()
+    service.sync()
+    expect(calls).toHaveLength(1)
+
+    // A changed identity starts immediately even while the old read is still in flight.
+    list.targets = [target('p', 'two')]
+    service.sync()
+    expect(calls).toHaveLength(2)
+    void service.refresh()
+    expect(calls).toHaveLength(2)
+
+    // The late answer for the old identity writes nothing.
+    calls[0]?.resolve({ windows: [window(90)], plan: 'old' })
+    await flush()
+    expect(service.get('p')).toBeUndefined()
+    expect(changes).toEqual([])
+
+    calls[1]?.resolve({ windows: [window(5)], plan: 'new' })
+    await flush()
+    expect(service.get('p')).toMatchObject({ status: 'ok', plan: 'new', windows: [window(5)] })
+    expect(changes).toEqual([['p', 'two', expect.objectContaining({ plan: 'new' })]])
+
+    // Even within the refresh throttle, a configuration change starts its read at once.
+    now += 1000
+    list.targets = [target('p', 'one')]
+    const readOne = service.refresh()
+    expect(calls).toHaveLength(3)
+    list.targets = [target('p', 'three')]
+    const readThree = service.refresh()
+    expect(calls).toHaveLength(4)
+    // Refreshing the same identity while it is in flight coalesces.
+    void service.refresh()
+    expect(calls).toHaveLength(4)
+    calls[2]?.resolve({ windows: [window(80)], plan: 'old' })
+    await flush()
+    expect(service.get('p')).toBeUndefined()
+    calls[3]?.resolve({ windows: [window(1)], plan: 'final' })
+    await flush()
+    expect(service.get('p')).toMatchObject({ plan: 'final', windows: [window(1)] })
+    await Promise.all([readOne, readThree])
+  })
+
   it('reads an authorized external reader for a custom provider without a model key', async () => {
     const external = vi.fn<PlanUsageReader>(async () => ({ windows: [window(30)], plan: 'External', wallet: { balance: '5.00', hasCredits: true, unlimited: false } }))
     const custom = {

@@ -73,6 +73,20 @@ try {
     }
   }
   writeFileSync(statePath, JSON.stringify(initial))
+  // An existing provider imported without a model key: the desktop form must configure, authorize
+  // and revoke its reader without asking for a key first.
+  writeFileSync(path.join(home, 'model-providers.json'), JSON.stringify({
+    version: 1,
+    providers: [{
+      id: 'custom-keyless', name: 'Keyless Imported', preset: 'custom',
+      anthropic: { baseUrl: 'http://127.0.0.1:1/anthropic', auth: 'auth_token', env: {} },
+      openai: null, gemini: null,
+      models: [{ id: 'synthetic-model', label: null, contextWindow: null, maxOutput: null, efforts: [] }],
+      defaultModel: 'synthetic-model', smallModel: 'synthetic-model',
+      agents: ['claude'], headers: {}, smallJobs: 'provider',
+      keyRef: null, revision: 1, createdAt: 1, updatedAt: 1
+    }]
+  }))
   writeFileSync(readerScript, `
     import { appendFileSync, readFileSync } from 'node:fs'
     const [statePath, logPath] = process.argv.slice(-2)
@@ -94,6 +108,9 @@ try {
     stdio: ['ignore', logFd, logFd],
     env: {
       ...process.env,
+      // The same local desktop launch marker packages and `pnpm dev` set on a local core;
+      // remote backends never get it.
+      ANTUMI_DESKTOP_LOCAL: '1',
       ANTUMI_HOME: home,
       HOME: home,
       USERPROFILE: home,
@@ -155,9 +172,10 @@ try {
 
   // 1. Add a custom provider through the real settings form, with a local quota program configured
   // but not yet authorized.
-  await page.getByRole('button', { name: '添加自定义服务商' }).click()
+  await page.getByRole('button', { name: '添加服务商', exact: true }).click()
   const form = page.locator('form.provider-settings-form')
   await form.waitFor()
+  await form.getByRole('radio', { name: /自定义/ }).click()
   const quotaSection = form.locator('section.provider-form-section', { has: page.getByRole('heading', { name: '外部额度读取' }) })
   await form.getByLabel('名称', { exact: true }).fill('Synthetic Relay')
   await form.locator('input[aria-label="API Key"]').fill('sk-model-secret-key')
@@ -207,8 +225,8 @@ try {
   await segment.waitFor()
   assert.equal(await segment.getAttribute('data-stale'), null)
   const barText = await segment.innerText()
-  assert.match(barText, /5h 20%/)
-  assert.match(barText, /本周 50%/)
+  assert.match(barText, /5 小时 20%/)
+  assert.match(barText, /7 天 50%/)
   assert.match(barText, /12\.50 USD/)
   await segment.click()
   const dialog = page.getByRole('dialog', { name: 'Synthetic Relay 用量额度' })
@@ -294,6 +312,47 @@ try {
   await sleep(300)
   assert.equal(runs().length, runsBeforeRevoke)
   console.log('revoking removed the status bar reading and did not run the reader again')
+  await form.getByRole('button', { name: '取消', exact: true }).click()
+  await form.waitFor({ state: 'detached' })
+
+  // 8. An existing keyless provider configures, authorizes and revokes its reader from the normal
+  // settings form without filling in a model key.
+  writeFileSync(statePath, JSON.stringify(initial))
+  const keylessArgs = [readerScript, '--profile', 'keyless-ui', statePath, logPath]
+  const runsBeforeKeyless = runs().length
+  await page.getByRole('button', { name: '编辑 Keyless Imported' }).click()
+  await form.waitFor()
+  const keylessQuota = form.locator('section.provider-form-section', { has: page.getByRole('heading', { name: '外部额度读取' }) })
+  await keylessQuota.getByRole('checkbox', { name: '读取外部额度' }).check()
+  await keylessQuota.locator('input.mono').fill(process.execPath)
+  await keylessQuota.locator('textarea').fill(keylessArgs.join('\n'))
+  await page.waitForFunction(() => {
+    const button = document.querySelector('form.provider-settings-form button[type="submit"]')
+    return button instanceof HTMLButtonElement && !button.disabled
+  })
+  await form.getByRole('button', { name: '保存并测试' }).click()
+  await form.waitFor({ state: 'detached' })
+  const keylessSaved = await waitProvider('Keyless Imported', (entry) => entry.quotaReader?.command === process.execPath, 'saved keyless reader')
+  assert.equal(keylessSaved.hasKey, false)
+  assert.equal(keylessSaved.quotaReaderAuthorized, false)
+  assert.equal(keylessSaved.planUsage, undefined)
+  await sleep(300)
+  assert.equal(runs().length, runsBeforeKeyless, 'saving a keyless reader never runs it')
+  await page.getByRole('button', { name: '编辑 Keyless Imported' }).click()
+  await form.waitFor()
+  await form.getByText('尚未授权，本机不会运行这个程序。').waitFor()
+  await form.getByRole('button', { name: '授权并允许运行' }).click()
+  await form.getByText('已在本机授权，会定时读取；可在底栏或「用量额度」手动刷新。').waitFor()
+  const keylessReading = await waitProvider('Keyless Imported', (entry) => entry.planUsage?.status === 'ok', 'keyless reading')
+  assert.equal(keylessReading.planUsage.wallet.balance, '12.50 USD')
+  assert.equal(runs().length, runsBeforeKeyless + 1)
+  await form.getByRole('button', { name: '撤销授权' }).click()
+  await form.getByText('尚未授权，本机不会运行这个程序。').waitFor()
+  const keylessRevoked = await waitProvider('Keyless Imported', (entry) => entry.quotaReaderAuthorized === false && entry.planUsage === undefined, 'revoked keyless provider')
+  assert.equal(keylessRevoked.planUsage, undefined)
+  await form.getByRole('button', { name: '取消', exact: true }).click()
+  await form.waitFor({ state: 'detached' })
+  console.log('keyless provider saved, authorized and revoked its reader from settings without a model key')
 
   assert.deepEqual(pageErrors, [])
   console.log(`OK: desktop settings -> local authorization -> status bar -> manual refresh -> failure stale value (${((Date.now() - coreStartedAt) / 1000).toFixed(1)}s)`)

@@ -62,7 +62,7 @@ describe('config transfer protocol', () => {
     for (const method of ['config.export', 'config.previewImport', 'config.import']) expect(Object.keys(MOBILE_METHODS)).not.toContain(method)
   })
 
-  it('carries a provider\'s quota reader program without its local authorization', () => {
+  it('still accepts a legacy file carrying a quota reader program, without its local authorization', () => {
     const parsed = ConfigTransferBundle.parse({
       ...empty,
       modelProviders: [{

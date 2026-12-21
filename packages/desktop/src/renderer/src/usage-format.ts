@@ -40,6 +40,10 @@ export function formatClock(at: number, now: number): string {
 }
 
 export function windowLabel(window: UsageWindow): string {
+  if (window.labelFromMinutes) {
+    const period = formatDuration(window.windowMinutes * 60_000)
+    return window.model ? `${window.model} ${period}` : period
+  }
   if (window.kind === 'session') {
     return '5h'
   }

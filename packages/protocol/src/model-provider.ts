@@ -134,9 +134,12 @@ export const EXTERNAL_QUOTA_COMMAND_MAX = 2048
 export const EXTERNAL_QUOTA_ARGS_MAX = 32
 export const EXTERNAL_QUOTA_ARG_MAX = 1024
 const noNul = (text: string) => !text.includes('\0')
+// One line in the form is one argv entry: empty entries and embedded newlines cannot be entered
+// there, so the protocol refuses them instead of letting a stored list round-trip lossily.
+const argvArgument = z.string().min(1).max(EXTERNAL_QUOTA_ARG_MAX).refine((text) => !/[\r\n\0]/.test(text))
 export const ExternalQuotaProgram = z.object({
   command: z.string().trim().min(1).max(EXTERNAL_QUOTA_COMMAND_MAX).refine(noNul),
-  args: z.array(z.string().max(EXTERNAL_QUOTA_ARG_MAX).refine(noNul)).max(EXTERNAL_QUOTA_ARGS_MAX).default([])
+  args: z.array(argvArgument).max(EXTERNAL_QUOTA_ARGS_MAX).default([])
 })
 export type ExternalQuotaProgram = z.infer<typeof ExternalQuotaProgram>
 export const ExternalQuotaReader = ExternalQuotaProgram.extend({

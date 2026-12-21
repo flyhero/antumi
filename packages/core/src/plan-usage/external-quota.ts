@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { homedir } from 'node:os'
 import { ExternalQuotaOutput, type ModelProvider, type ProviderPlanUsage, type UsageWindow } from '@antumi/protocol'
-import { cleanEnv } from '@antumi/protocol/node'
+import { cleanEnv, localDesktopLaunch } from '@antumi/protocol/node'
 import { UsageFetchError } from '../usage-source'
 import type { PlanUsageReader } from './plan-usage-reader'
 
@@ -15,9 +15,36 @@ export type ExternalQuotaProcessResult =
 
 export type ExternalQuotaRunOptions = { timeoutMs?: number; outputLimit?: number }
 
+const PROXY_ENV = /^(?:HTTP|HTTPS|ALL)_PROXY$/i
+
+// Whether a proxy setting carries credentials in its authority, including a URL new URL() refuses.
+function proxyHasCredentials(value: string): boolean {
+  const trimmed = value.trim()
+  const explicit = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+  try {
+    const url = new URL(explicit ? trimmed : `http://${trimmed}`)
+    if (url.username !== '' || url.password !== '') return true
+  } catch {
+    // Fall back to checking the authority for userinfo.
+  }
+  const authority = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split('/')[0] ?? ''
+  return authority.includes('@')
+}
+
+// The minimal environment for an external quota program, without proxy variables that might carry
+// credentials: the program can read its own local proxy credentials instead. General proxy and CA
+// variables stay as cleanEnv provides them.
+function externalQuotaEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const kept = cleanEnv(env)
+  for (const key of Object.keys(kept)) {
+    if (PROXY_ENV.test(key) && proxyHasCredentials(kept[key] ?? '')) delete kept[key]
+  }
+  return kept
+}
+
 // Runs the program directly with its argv: no shell, bounded time and output, and only the minimal
-// environment a program needs to run (PATH, home, locale, temp, proxy, CA), never the provider key
-// or anything else core holds. Failures carry no program output.
+// environment a program needs to run (PATH, home, locale, temp, proxy and CA without proxy
+// credentials), never the provider key or anything else core holds. Failures carry no program output.
 export function runExternalQuotaProgram(command: string, args: readonly string[], options: ExternalQuotaRunOptions = {}): Promise<ExternalQuotaProcessResult> {
   const timeoutMs = options.timeoutMs ?? EXTERNAL_QUOTA_TIMEOUT_MS
   const outputLimit = options.outputLimit ?? EXTERNAL_QUOTA_OUTPUT_LIMIT
@@ -27,7 +54,7 @@ export function runExternalQuotaProgram(command: string, args: readonly string[]
       child = spawn(command, [...args], {
         shell: false,
         cwd: homedir(),
-        env: cleanEnv(process.env),
+        env: externalQuotaEnv(process.env),
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
         detached: process.platform !== 'win32'
@@ -116,7 +143,8 @@ export function parseExternalQuotaOutput(raw: unknown): Pick<ProviderPlanUsage, 
     model: window.model,
     usedPercent: window.usedPercent,
     windowMinutes: window.windowMinutes,
-    resetsAt: window.resetsAt
+    resetsAt: window.resetsAt,
+    labelFromMinutes: true
   }))
   const plan = output.plan?.trim() || null
   const wallet = output.wallet === null || output.wallet === undefined
@@ -133,7 +161,7 @@ export function parseExternalQuotaOutput(raw: unknown): Pick<ProviderPlanUsage, 
 
 export const readExternalQuota: PlanUsageReader = async (provider) => {
   const reader = provider.quotaReader
-  if (provider.preset !== 'custom' || !reader || !reader.enabled || provider.quotaReaderAuthorized !== true) {
+  if (!localDesktopLaunch() || provider.preset !== 'custom' || !reader || !reader.enabled || provider.quotaReaderAuthorized !== true) {
     throw new UsageFetchError('request-failed', '外部额度读取程序未启用或未授权')
   }
   const result = await runExternalQuotaProgram(reader.command, reader.args)
@@ -147,10 +175,10 @@ export const readExternalQuota: PlanUsageReader = async (provider) => {
   return parseExternalQuotaOutput(raw)
 }
 
-// The reader for a custom provider that has an enabled, authorized external program; no model key
-// is needed.
+// The reader for a custom provider that has an enabled, authorized external program on this
+// computer's own desktop backend; no model key is needed.
 export function externalPlanUsageReader(provider: ModelProvider): PlanUsageReader | null {
-  return provider.preset === 'custom' && provider.quotaReader?.enabled === true && provider.quotaReaderAuthorized === true
+  return localDesktopLaunch() && provider.preset === 'custom' && provider.quotaReader?.enabled === true && provider.quotaReaderAuthorized === true
     ? readExternalQuota
     : null
 }

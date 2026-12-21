@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MODEL_PROVIDER_PRESETS, ModelProviderInput, connectRpc, type ProviderPlanUsage } from '@antumi/protocol'
+import { LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER } from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -43,10 +44,14 @@ describe('ModelProviderStore', () => {
     credentials = new CredentialStore(path.join(dir, 'credentials.json'))
     await credentials.load()
     seq = 0
+    vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
     store = new ModelProviderStore(file, credentials, () => {}, (kind) => `${kind}-${++seq}`)
     await store.load()
   })
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    rmSync(dir, { recursive: true, force: true })
+  })
 
   it('keeps the key out of its file, and a preset\'s endpoints in the preset table', async () => {
     const saved = await store.save(preset())
@@ -153,14 +158,68 @@ describe('ModelProviderStore', () => {
     expect(store.planUsageTargets().some((entry) => entry.provider.id === saved.id)).toBe(false)
   })
 
-  it('keeps the external quota program and its local authorization off phones', async () => {
+  it('keeps the external quota program, its authorization and reading off phones while preserving old New API visibility', async () => {
     const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: [] }
-    const saved = await store.save(custom({ quotaReader }))
+    const saved = await store.save(custom({ quotaReader, newApiThreshold: 50_000 }))
+    const newApiQuota = { status: 'ok' as const, key: 120, balance: 500 }
     const authorized = await store.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args)
-    const [onPhone] = modelProvidersFor({ mobile: { deviceId: 'phone', access: 'view' } }, [authorized])
-    expect(onPhone?.quotaReader).toBeUndefined()
-    expect(onPhone?.quotaReaderAuthorized).toBeUndefined()
-    expect(modelProvidersFor({}, [authorized])[0]).toEqual(authorized)
+    const target = store.planUsageTargets().find((entry) => entry.provider.id === saved.id)
+    if (!target) throw new Error('expected a plan target')
+    const phone = { mobile: { deviceId: 'phone', access: 'view' as const } }
+    const readings: ProviderPlanUsage[] = [
+      { status: 'ok', windows: [], plan: null, error: null, updatedAt: 1, wallet: { balance: '12.50 USD', hasCredits: true, unlimited: false } },
+      { status: 'ok', windows: [{ kind: 'session', model: null, usedPercent: 35, windowMinutes: 300, resetsAt: null }], plan: 'Plus', error: null, updatedAt: 1 },
+      { status: 'error', windows: [{ kind: 'session', model: null, usedPercent: 35, windowMinutes: 300, resetsAt: null }], plan: 'Plus', error: 'request-failed', updatedAt: 1 }
+    ]
+    for (const reading of readings) {
+      store.setPlanUsage(saved.id, target.identity, reading)
+      const providers = store.list().map((provider) => provider.id === saved.id ? { ...provider, newApiQuota } : provider)
+      const [onPhone] = modelProvidersFor(phone, providers)
+      expect(onPhone).toMatchObject({ id: saved.id, preset: 'custom', hasKey: true, newApiThreshold: 50_000, newApiQuota })
+      expect(onPhone?.quotaReader).toBeUndefined()
+      expect(onPhone?.quotaReaderAuthorized).toBeUndefined()
+      expect(onPhone?.planUsage).toBeUndefined()
+      expect(modelProvidersFor({}, providers)[0]).toEqual({ ...authorized, planUsage: reading, newApiQuota })
+    }
+  })
+
+  it('treats local reader authorization as invalid on a backend that is not the local desktop', async () => {
+    const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'a b'] }
+    const saved = await store.save(custom({ quotaReader }))
+    await store.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args)
+    expect(store.get(saved.id)?.quotaReaderAuthorized).toBe(true)
+
+    vi.stubEnv(LOCAL_DESKTOP_ENV, '')
+    const remote = new ModelProviderStore(file, credentials)
+    await remote.load()
+    expect(remote.get(saved.id)?.quotaReaderAuthorized).toBe(false)
+    expect(remote.planUsageTargets().find((entry) => entry.provider.id === saved.id)?.provider.quotaReaderAuthorized).toBe(false)
+    await expect(remote.authorizeQuotaReader(saved.id, quotaReader.command, quotaReader.args))
+      .rejects.toMatchObject({ reason: 'model-provider-local-only' })
+    await expect(remote.revokeQuotaReader(saved.id)).rejects.toMatchObject({ reason: 'model-provider-local-only' })
+    // Saving does not grant trust on this backend either.
+    expect((await remote.save(custom({ id: saved.id, apiKey: null, name: 'Remote' }))).quotaReaderAuthorized).toBe(false)
+  })
+
+  it('lets an existing keyless provider save reader changes without a model key while keeping key checks', async () => {
+    const quotaReader = { enabled: true, command: '/usr/local/bin/quota-reader', args: ['--profile', 'a b'] }
+    const keyless = await store.save(custom({ name: 'Keyless', apiKey: null }), { allowMissingKey: true })
+    expect(keyless.hasKey).toBe(false)
+    // A normal save (not allowMissingKey) updates the reader on the existing keyless instance.
+    const configured = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: null, quotaReader }))
+    expect(configured).toMatchObject({ hasKey: false, quotaReader, quotaReaderAuthorized: false })
+    await store.authorizeQuotaReader(keyless.id, quotaReader.command, quotaReader.args)
+    const changed = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: null, quotaReader: { ...quotaReader, args: ['--profile', 'b'] } }))
+    expect(changed).toMatchObject({ hasKey: false, quotaReader: { ...quotaReader, args: ['--profile', 'b'] }, quotaReaderAuthorized: false })
+    const disabled = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: null, quotaReader: { ...quotaReader, args: ['--profile', 'b'], enabled: false } }))
+    expect(disabled).toMatchObject({ hasKey: false, quotaReaderAuthorized: false })
+    const cleared = await store.save(custom({ id: keyless.id, name: 'Keyless', apiKey: null, quotaReader: null }))
+    expect(cleared.hasKey).toBe(false)
+    expect(cleared.quotaReader).toBeUndefined()
+    // A save without the reader field on a keyless provider, or a new keyless provider, keeps the
+    // original key validation.
+    await expect(store.save(custom({ id: keyless.id, name: 'Renamed', apiKey: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+    await expect(store.save(custom({ apiKey: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
   })
 
   it('keeps DeepSeek selectable on phones without sending its balance or refresh errors', async () => {

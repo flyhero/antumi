@@ -359,7 +359,8 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
   const hasEndpoint = Boolean(endpoints.anthropic || endpoints.openai || endpoints.gemini)
   const moved = draft.id !== null && addressesOf(draft, canGemini) !== addressesOf(initial, canGemini)
   const { headers: typedHeaders, bad: badHeaders } = parseProviderHeaders(draft.headers)
-  const keyReady = Boolean(draft.apiKey.trim() || (draft.hasKey && !moved))
+  const keylessReaderUpdate = draft.id !== null && !draft.hasKey && draft.preset === 'custom' && canExternalQuota
+  const keyReady = Boolean(draft.apiKey.trim() || keylessReaderUpdate || (draft.hasKey && !moved))
   const validThreshold = draft.quotaThreshold === null || (draft.quotaThreshold.trim() !== '' && Number.isFinite(Number(draft.quotaThreshold)) && Number(draft.quotaThreshold) >= 0)
   const quotaReaderPresent = draft.quotaReaderCommand.trim() !== ''
   const quotaReaderIssue = quotaReaderProblems(draft.quotaReaderCommand, draft.quotaReaderArgs)
@@ -740,8 +741,8 @@ function agentsShort(agents: readonly AgentKind[]): string {
   return agents.length <= 2 ? agents.map(agentLabel).join(t('labels.listSeparator')) : t('ModelProviderSettings.agentCount', { count: agents.length })
 }
 
-function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProbe, onRefreshQuota, onEdit }: {
-  provider: ModelProvider; probe: ModelProviderProbe | 'running' | undefined; canRefreshQuota: boolean; refreshingQuota: boolean
+function ProviderRow({ provider, probe, canRefreshQuota, canExternalQuota, refreshingQuota, onProbe, onRefreshQuota, onEdit }: {
+  provider: ModelProvider; probe: ModelProviderProbe | 'running' | undefined; canRefreshQuota: boolean; canExternalQuota: boolean; refreshingQuota: boolean
   onProbe: () => void; onRefreshQuota: () => void; onEdit: () => void
 }) {
   const bodyId = useId()
@@ -795,7 +796,7 @@ function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProb
       <div id={bodyId} className="agent-item-body" hidden={!open}>
         {probe && <ProbeResult probe={probe} />}
         <p className="settings-row-description">{t('ModelProviderSettings.summary', { value1: agents, value2: provider.defaultModel })}</p>
-        {provider.quotaReader && (
+        {canExternalQuota && provider.quotaReader && (
           <p className="settings-row-description">
             {provider.quotaReader.enabled
               ? t(provider.quotaReaderAuthorized ? 'ModelProviderSettings.quotaReaderSummaryAuthorized' : 'ModelProviderSettings.quotaReaderSummaryUnauthorized', { value1: provider.quotaReader.command })
@@ -853,6 +854,7 @@ export function ModelProviderSettings() {
   const [importing, setImporting] = useState(false)
   const canImport = useCore((s) => s.rpc?.features.includes('cc-switch-import') ?? false)
   const canRefreshQuota = useCore((s) => s.rpc?.features.includes('new-api-quota-refresh') ?? false)
+  const canExternalQuota = useCore((s) => s.rpc?.features.includes('external-quota-reader') ?? false)
   const refreshingQuotas = useCore((s) => s.refreshingProviderQuotas)
   const accountsSupported = useAccountsSupported()
   const probes = useProviderProbes((state) => state.probes)
@@ -915,6 +917,7 @@ export function ModelProviderSettings() {
               provider={provider}
               probe={probes[provider.id]?.revision === provider.revision ? probes[provider.id]?.result : undefined}
               canRefreshQuota={canRefreshProviderQuota(provider, canRefreshQuota)}
+              canExternalQuota={canExternalQuota}
               refreshingQuota={refreshingQuotas.includes(provider.id)}
               onProbe={() => void probeProvider(provider.id)}
               onRefreshQuota={() => void refreshModelProviderQuota(provider.id)}

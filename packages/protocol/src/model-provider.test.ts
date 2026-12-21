@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { MODEL_PROVIDER_PRESETS } from './model-provider-presets'
 import { CORE_FEATURES, rpcSchemas } from './rpc'
 import { AnthropicEndpoint, EXTERNAL_QUOTA_ARG_MAX, EXTERNAL_QUOTA_ARGS_MAX, EXTERNAL_QUOTA_COMMAND_MAX, ExternalQuotaProgram, ExternalQuotaReader, GeminiEndpoint, MODEL_PROVIDER_PRESET_IDS, ModelProvider, ModelProviderInput, OpenAiEndpoint, ProviderModel, ProviderUrl, providerEndpoint, providerRouteKey, providerUrlProblem, providerWireFor } from './model-provider'
-import { ExternalQuotaOutput } from './usage'
+import { EXTERNAL_QUOTA_RESETS_AT_MAX, EXTERNAL_QUOTA_RESETS_AT_MIN, ExternalQuotaOutput } from './usage'
 
 const provider = (changes: Partial<ModelProvider> = {}): ModelProvider => ({
   id: 'p1', name: 'P', preset: 'custom',
@@ -138,6 +138,8 @@ describe('external quota reader contract', () => {
       plan: 'Pro', windows: [session, weekly],
       wallet: { balance: '$12.34', hasCredits: true, unlimited: false, toppedUp: '$10.00', granted: '$2.34' }
     })
+    expect(ExternalQuotaOutput.parse({ windows: [{ ...session, resetsAt: EXTERNAL_QUOTA_RESETS_AT_MIN }] }).windows[0]?.resetsAt).toBe(EXTERNAL_QUOTA_RESETS_AT_MIN)
+    expect(ExternalQuotaOutput.parse({ windows: [{ ...session, resetsAt: EXTERNAL_QUOTA_RESETS_AT_MAX }] }).windows[0]?.resetsAt).toBe(EXTERNAL_QUOTA_RESETS_AT_MAX)
     expect(ExternalQuotaOutput.parse({ windows: [{ kind: 'daily', usedPercent: 100, windowMinutes: 1440 }] }).windows)
       .toEqual([{ kind: 'daily', model: null, usedPercent: 100, windowMinutes: 1440, resetsAt: null }])
     expect(ExternalQuotaOutput.parse({ wallet: { balance: null, hasCredits: false, unlimited: true } }))
@@ -160,6 +162,9 @@ describe('external quota reader contract', () => {
     ['fractional window', { windows: [{ ...session, windowMinutes: 1.5 }] }],
     ['negative reset time', { windows: [{ ...session, resetsAt: -1 }] }],
     ['fractional reset time', { windows: [{ ...session, resetsAt: 1.5 }] }],
+    ['a seconds timestamp as reset time', { windows: [{ ...session, resetsAt: 1_800_000_000 }] }],
+    ['a reset time before 2000 in milliseconds', { windows: [{ ...session, resetsAt: EXTERNAL_QUOTA_RESETS_AT_MIN - 1 }] }],
+    ['a reset time past year 9999', { windows: [{ ...session, resetsAt: EXTERNAL_QUOTA_RESETS_AT_MAX + 1 }] }],
     ['unknown window kind', { windows: [{ ...session, kind: 'hourly' }] }],
     ['empty model name', { windows: [{ ...session, model: ' ' }] }],
     ['oversized plan', { plan: 'p'.repeat(121), windows: [session] }],
@@ -176,7 +181,8 @@ describe('external quota reader contract', () => {
     for (const raw of [
       { command: '' }, { command: '   ' }, { command: 'q\0x' }, { command: 'q'.repeat(EXTERNAL_QUOTA_COMMAND_MAX + 1) },
       { command: 'q', args: Array.from({ length: EXTERNAL_QUOTA_ARGS_MAX + 1 }, () => 'a') },
-      { command: 'q', args: ['a'.repeat(EXTERNAL_QUOTA_ARG_MAX + 1)] }, { command: 'q', args: ['a\0b'] }
+      { command: 'q', args: ['a'.repeat(EXTERNAL_QUOTA_ARG_MAX + 1)] }, { command: 'q', args: ['a\0b'] },
+      { command: 'q', args: [''] }, { command: 'q', args: ['a\nb'] }, { command: 'q', args: ['a\rb'] }
     ]) {
       expect(ExternalQuotaReader.safeParse(raw).success, JSON.stringify(raw)).toBe(false)
     }

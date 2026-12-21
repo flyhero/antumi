@@ -7,12 +7,15 @@ describe('external quota reader arguments', () => {
     expect(parseQuotaReaderArgs('--profile\r\nname with spaces\n"quoted"\r\n\n')).toEqual(['--profile', 'name with spaces', '"quoted"'])
     expect(parseQuotaReaderArgs('')).toEqual([])
     expect(parseQuotaReaderArgs('a\n\nb')).toEqual(['a', 'b'])
-    expect(formatQuotaReaderArgs(['--profile', 'name with spaces', ''])).toBe('--profile\nname with spaces\n')
+    expect(formatQuotaReaderArgs(['--profile', 'name with spaces'])).toBe('--profile\nname with spaces')
   })
 
-  it('round-trips the form text core stores', () => {
+  it('round-trips the form text core stores and refuses arguments a line cannot represent', () => {
     const args = ['--profile', 'a b', '$HOME; echo not-run', 'tab\tand space']
     expect(parseQuotaReaderArgs(formatQuotaReaderArgs(args))).toEqual(args)
+    for (const unsupported of [[''], ['a\nb'], ['a\rb'], ['a\0b']]) {
+      expect(() => formatQuotaReaderArgs(unsupported)).toThrow('quota-reader-args-not-representable')
+    }
   })
 
   it('reports a missing or oversized program and argument list', () => {

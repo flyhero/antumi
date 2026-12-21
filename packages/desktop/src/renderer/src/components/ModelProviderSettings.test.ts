@@ -482,6 +482,30 @@ describe('ModelProviderSettings external quota reader', () => {
     expect(invalid).toMatch(/<button type="submit" class="button primary" disabled="">保存并测试<\/button>/)
   })
 
+  it('lets an existing keyless provider save, clear and disable its reader without filling in a key', () => {
+    connect(features)
+    const keyless = withReader({ hasKey: false })
+    const initial = draftOf(keyless)
+    const html = form(initial)
+    expect(html).toMatch(/<button type="submit" class="button primary">保存并测试<\/button>/)
+    expect(inputOf(initial, true, true, true, true, true)).toMatchObject({ id: keyless.id, apiKey: null, quotaReader: reader })
+    const disabled = { ...initial, quotaReaderEnabled: false }
+    expect(inputOf(disabled, true, true, true, true, true).quotaReader).toEqual({ ...reader, enabled: false })
+    expect(form(disabled)).toContain('已停用，不会运行读取程序')
+    expect(form(disabled)).toMatch(/<button type="submit" class="button primary">保存并测试<\/button>/)
+    const cleared = { ...initial, quotaReaderCommand: '', quotaReaderEnabled: false }
+    expect(inputOf(cleared, true, true, true, true, true).quotaReader).toBeNull()
+    expect(form(cleared)).toMatch(/<button type="submit" class="button primary">保存并测试<\/button>/)
+    // A new provider still needs its model Key.
+    const fresh = { ...draftOfPreset('custom'), name: 'Fresh', quotaReaderEnabled: true, quotaReaderCommand: '/usr/bin/q' }
+    fresh.rows[0]!.id = 'm'
+    fresh.agents = ['claude']
+    fresh.anthropicUrl = 'https://relay.example.com/anthropic'
+    fresh.defaultModel = 'm'
+    fresh.smallModel = 'm'
+    expect(form(fresh)).toMatch(/<button type="submit" class="button primary" disabled="">保存并测试<\/button>/)
+  })
+
   it('hides the section on older cores and on presets', () => {
     connect(features.filter((feature) => feature !== 'external-quota-reader'))
     expect(form(draftOf(withReader()))).not.toContain('外部额度读取')

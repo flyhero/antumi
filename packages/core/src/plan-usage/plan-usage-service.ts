@@ -13,11 +13,15 @@ export type PlanUsageTarget = { provider: ModelProvider; apiKey: string | null; 
 // token: the newest read's, taken before it first waits; a read writes only while it is still the
 // slot's, so one started before an edit or a removal writes nothing.
 type Slot = { identity: string; token: object; usage: ProviderPlanUsage | undefined }
+// One provider instance and identity read at a time: a second request for the same identity joins
+// it; a changed identity starts its own read at once and invalidates the older token.
+type Reading = { identity: string; token: object; promise: Promise<void> }
 
 // Each provider's plan usage: a preset with a registered reader and a saved key, or a custom
-// provider whose external reader is enabled and authorized.
+// provider whose external reader is enabled and authorized on this computer.
 export class PlanUsageService {
   private readonly slots = new Map<string, Slot>()
+  private readonly readings = new Map<string, Reading>()
   private readonly reads = new Set<Promise<void>>()
   private inFlight: Promise<void> | null = null
   private lastRefresh = Number.NEGATIVE_INFINITY
@@ -56,24 +60,35 @@ export class PlanUsageService {
     return this.slots.get(id)?.usage
   }
 
-  // Every provider's plan, unless the last refresh was under MIN_REFRESH_MS ago.
+  // Every provider's plan, unless the last refresh was under MIN_REFRESH_MS ago. A provider whose
+  // identity changed is read at once; the same identity joins a read already in flight.
   refresh(): Promise<void> {
     if (!this.running) return Promise.resolve()
-    if (this.inFlight) return this.inFlight
-    if (this.now() - this.lastRefresh < MIN_REFRESH_MS) return Promise.resolve()
-    this.lastRefresh = this.now()
-    this.inFlight = Promise.all(this.readable().map((target) => this.read(target)))
-      .then(() => {})
-      .finally(() => { this.inFlight = null })
-    return this.inFlight
+    const now = this.now()
+    const within = now - this.lastRefresh < MIN_REFRESH_MS
+    const targets = this.readable()
+    const work = targets.flatMap((target) => {
+      const pending = this.pendingFor(target)
+      if (pending) return [pending]
+      // A new or changed identity has no slot yet and is read at once; an unchanged one waits for
+      // the refresh throttle to pass.
+      if (within && this.slots.get(target.provider.id)?.identity === target.identity) return []
+      return [this.ensureRead(target)]
+    })
+    if (!within) this.lastRefresh = now
+    if (work.length === 0) return Promise.resolve()
+    const batch = Promise.all(work).then(() => {})
+    const tracked = batch.finally(() => { if (this.inFlight === tracked) this.inFlight = null })
+    this.inFlight = tracked
+    return tracked
   }
 
-  // The provider list changed: one saved with a new key, preset or address is read at once, and
-  // one removed is dropped.
+  // The provider list changed: one saved with a new key, preset, address or reader is read at once,
+  // and one removed or disabled is dropped.
   sync(): void {
     if (!this.running) return
     for (const target of this.readable()) {
-      if (this.slots.get(target.provider.id)?.identity !== target.identity) void this.track(this.read(target))
+      if (this.slots.get(target.provider.id)?.identity !== target.identity) void this.ensureRead(target)
     }
   }
 
@@ -89,6 +104,34 @@ export class PlanUsageService {
     return targets
   }
 
+  private pendingFor(target: PlanUsageTarget): Promise<void> | null {
+    const id = target.provider.id
+    const reading = this.readings.get(id)
+    const slot = this.slots.get(id)
+    return reading !== undefined && reading.identity === target.identity && slot?.identity === target.identity && slot.token === reading.token
+      ? reading.promise
+      : null
+  }
+
+  private ensureRead(target: PlanUsageTarget): Promise<void> {
+    const pending = this.pendingFor(target)
+    if (pending) return pending
+    const reader = this.readerFor(target)
+    if (!reader) return Promise.resolve()
+    const id = target.provider.id
+    const token = {}
+    const before = this.slots.get(id)
+    this.slots.set(id, { identity: target.identity, token, usage: before?.identity === target.identity ? before.usage : undefined })
+    const entry: Reading = { identity: target.identity, token, promise: Promise.resolve() }
+    const promise = this.runRead(target, reader, token).finally(() => {
+      if (this.readings.get(id) === entry) this.readings.delete(id)
+    })
+    entry.promise = promise
+    this.readings.set(id, entry)
+    this.track(promise)
+    return promise
+  }
+
   private track(work: Promise<void>): Promise<void> {
     this.reads.add(work)
     const done = () => { this.reads.delete(work) }
@@ -96,13 +139,8 @@ export class PlanUsageService {
     return work
   }
 
-  private async read(target: PlanUsageTarget): Promise<void> {
+  private async runRead(target: PlanUsageTarget, reader: PlanUsageReader, token: object): Promise<void> {
     const id = target.provider.id
-    const reader = this.readerFor(target)
-    if (!reader) return
-    const token = {}
-    const before = this.slots.get(id)
-    this.slots.set(id, { identity: target.identity, token, usage: before?.identity === target.identity ? before.usage : undefined })
     let reading: Awaited<ReturnType<PlanUsageReader>> | UsageFetchError
     try {
       reading = await reader(target.provider, target.apiKey ?? '')

@@ -2,7 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { connectRpc, type ModelProviderInput } from '@antumi/protocol'
+import { connectRpc, PROTOCOL_VERSION, rpcSchemas, type ModelProviderInput } from '@antumi/protocol'
+import { LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER } from '@antumi/protocol/node'
 import { AttachmentStore } from '../attachment-store'
 import { ConversationService } from '../conversation-service'
 import { ConversationStore } from '../conversation-store'
@@ -71,6 +72,7 @@ describe('external quota over RPC', () => {
     }
     writeFileSync(statePath, JSON.stringify({ output: reading }))
     vi.stubEnv('ANTUMI_TEST_SECRET', 'must-not-reach-the-reader')
+    vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
 
     const credentials = new CredentialStore(path.join(dir, 'credentials.json'))
     await credentials.load()
@@ -119,8 +121,8 @@ describe('external quota over RPC', () => {
       await vi.waitFor(() => expect(providers.get(saved.id)?.planUsage).toMatchObject({
         status: 'ok', plan: 'Synthetic Plan', updatedAt: clock.now,
         windows: [
-          { kind: 'session', model: null, usedPercent: 20, windowMinutes: 300, resetsAt: resetAt },
-          { kind: 'weekly', model: null, usedPercent: 50, windowMinutes: 10_080, resetsAt: null }
+          { kind: 'session', model: null, usedPercent: 20, windowMinutes: 300, resetsAt: resetAt, labelFromMinutes: true },
+          { kind: 'weekly', model: null, usedPercent: 50, windowMinutes: 10_080, resetsAt: null, labelFromMinutes: true }
         ],
         wallet: { balance: '12.50 USD', hasCredits: true, unlimited: false, toppedUp: '10.00 USD', granted: '2.50 USD' }
       }))
@@ -149,8 +151,8 @@ describe('external quota over RPC', () => {
       expect(failed).toEqual({
         status: 'error', error: 'request-failed', plan: 'Synthetic Plan', updatedAt: lastSuccessAt,
         windows: [
-          { kind: 'session', model: null, usedPercent: 55, windowMinutes: 300, resetsAt: resetAt },
-          { kind: 'weekly', model: null, usedPercent: 50, windowMinutes: 10_080, resetsAt: null }
+          { kind: 'session', model: null, usedPercent: 55, windowMinutes: 300, resetsAt: resetAt, labelFromMinutes: true },
+          { kind: 'weekly', model: null, usedPercent: 50, windowMinutes: 10_080, resetsAt: null, labelFromMinutes: true }
         ],
         wallet: { balance: '7.25 USD', hasCredits: true, unlimited: false, toppedUp: '10.00 USD', granted: '2.50 USD' }
       })
@@ -190,6 +192,25 @@ describe('external quota over RPC', () => {
       await new Promise((resolve) => setTimeout(resolve, 500))
       expect(providers.get(saved.id)?.planUsage).toBeUndefined()
 
+      // An existing keyless provider is readable and can be configured, changed, disabled, cleared,
+      // authorized and revoked from normal save/authorize RPCs without filling in a model key.
+      const keylessRpc = await providers.save(custom({ name: 'Imported Keyless', apiKey: null }), { allowMissingKey: true })
+      const keylessReader = { enabled: true, command: process.execPath, args: [readerScript, '--profile', 'rpc-keyless', statePath, logPath] }
+      const keylessSaved = await client.call('modelProviders.save', custom({ id: keylessRpc.id, name: 'Imported Keyless', apiKey: null, quotaReader: keylessReader }))
+      expect(keylessSaved).toMatchObject({ hasKey: false, quotaReader: keylessReader, quotaReaderAuthorized: false })
+      await client.call('modelProviders.authorizeQuotaReader', { id: keylessRpc.id, command: keylessReader.command, args: keylessReader.args })
+      expect(providers.get(keylessRpc.id)?.quotaReaderAuthorized).toBe(true)
+      expect((await client.call('modelProviders.revokeQuotaReader', { id: keylessRpc.id })).quotaReaderAuthorized).toBe(false)
+      await client.call('modelProviders.authorizeQuotaReader', { id: keylessRpc.id, command: keylessReader.command, args: keylessReader.args })
+      const keylessChanged = { ...keylessReader, args: [readerScript, '--profile', 'rpc-keyless-2', statePath, logPath] }
+      expect((await client.call('modelProviders.save', custom({ id: keylessRpc.id, name: 'Imported Keyless', apiKey: null, quotaReader: keylessChanged }))).quotaReaderAuthorized).toBe(false)
+      const keylessDisabled = await client.call('modelProviders.save', custom({ id: keylessRpc.id, name: 'Imported Keyless', apiKey: null, quotaReader: { ...keylessChanged, enabled: false } }))
+      expect(keylessDisabled).toMatchObject({ hasKey: false, quotaReaderAuthorized: false })
+      const keylessCleared = await client.call('modelProviders.save', custom({ id: keylessRpc.id, name: 'Imported Keyless', apiKey: null, quotaReader: null }))
+      expect(keylessCleared.hasKey).toBe(false)
+      expect(keylessCleared.quotaReader).toBeUndefined()
+      await expect(client.call('modelProviders.save', custom({ name: 'New Keyless', apiKey: null }))).rejects.toMatchObject({ reason: 'model-provider-key-missing' })
+
       // Phones and channel tools cannot grant or revoke local trust even if they reach the handler.
       const params = { id: saved.id, command: quotaReader.command, args: quotaReader.args }
       for (const connection of [
@@ -199,6 +220,29 @@ describe('external quota over RPC', () => {
         expect(() => handlers['modelProviders.authorizeQuotaReader'](params, connection)).toThrow(expect.objectContaining({ reason: 'model-provider-local-only' }))
         expect(() => handlers['modelProviders.revokeQuotaReader']({ id: saved.id }, connection)).toThrow(expect.objectContaining({ reason: 'model-provider-local-only' }))
       }
+
+      // Restarting the same authorized configuration on a backend without the local launch marker
+      // neither advertises the feature nor authorizes or runs the reader.
+      await client.call('modelProviders.authorizeQuotaReader', { id: saved.id, command: process.execPath, args: changedArgs })
+      await vi.waitFor(() => expect(runs().some((run) => run.args.includes('changed'))).toBe(true))
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      const runsBeforeRemote = runs().length
+      vi.stubEnv(LOCAL_DESKTOP_ENV, '')
+      const hello = await handlers['system.hello'](rpcSchemas['system.hello'].params.parse({ protocolVersion: PROTOCOL_VERSION }), local({}))
+      expect(hello.features).not.toContain('external-quota-reader')
+      expect(() => handlers['modelProviders.authorizeQuotaReader'](params, local({}))).toThrow(expect.objectContaining({ reason: 'model-provider-local-only' }))
+      const remoteProviders = new ModelProviderStore(path.join(dir, 'model-providers.json'), credentials)
+      await remoteProviders.load()
+      expect(remoteProviders.get(saved.id)?.quotaReaderAuthorized).toBe(false)
+      const remotePlan = new PlanUsageService(PLAN_USAGE_READERS, () => remoteProviders.planUsageTargets(), (id, identity, value) => remoteProviders.setPlanUsage(id, identity, value), () => clock.now, externalPlanUsageReader)
+      remotePlan.start()
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      expect(runs()).toHaveLength(runsBeforeRemote)
+      expect(remotePlan.get(saved.id)).toBeUndefined()
+      await remotePlan.stop()
+      vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
+      const localHello = await handlers['system.hello'](rpcSchemas['system.hello'].params.parse({ protocolVersion: PROTOCOL_VERSION }), local({}))
+      expect(localHello.features).toContain('external-quota-reader')
     } finally {
       client.close()
       await client.closed

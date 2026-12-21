@@ -4,7 +4,7 @@ import {
   NewApiThreshold, ExternalQuotaReader as ExternalQuotaReaderSchema, type NewApiQuota, AgentKind, AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESETS, ModelProviderId, ModelProviderPreset, OpenAiEndpoint, ProviderHeaders, ProviderModel, ProviderSmallJobs, agentDescriptor, providerUrlProblem, providerWireFor, sameModels,
   type ExternalQuotaReader, type ModelProvider, type ModelProviderInput, type ModelProviderModels, type ModelProviderModelsQuery, type ModelProviderProbe, type ProviderPlanUsage
 } from '@antumi/protocol'
-import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
+import { readJsonIfExists, writePrivateJson, localDesktopLaunch } from '@antumi/protocol/node'
 import type { CredentialStore } from './credential-store'
 import { fetchProviderModels } from './model-provider-models'
 import { probeModelProvider } from './model-provider-probe'
@@ -54,12 +54,14 @@ export type ResolvedModelProvider = { provider: ModelProvider; apiKey: string }
 
 export function modelProvidersFor(connection: Pick<Connection, 'mobile'>, providers: ModelProvider[]): ModelProvider[] {
   if (!connection.mobile) return providers
-  // Phone quota cards handle plan windows. DeepSeek reports a desktop wallet. A phone never configures
-  // or authorizes a local quota reader either.
+  // Phones keep their existing view: plan windows and errors for presets, DeepSeek's wallet stays
+  // off, and a custom provider keeps only its old New API fields (an external quota reading is
+  // desktop-only, whatever state it is in). A phone never receives or authorizes a local reader.
   return providers.map((provider) => {
-    const { quotaReader: _reader, quotaReaderAuthorized: _authorized, ...rest } = provider
-    const shown: ModelProvider = provider.quotaReader === undefined && provider.quotaReaderAuthorized === undefined ? provider : rest
-    return provider.preset === 'deepseek' && provider.planUsage ? { ...shown, planUsage: undefined } : shown
+    const { quotaReader: _reader, quotaReaderAuthorized: _authorized, planUsage, ...rest } = provider
+    const showPlan = provider.preset !== 'custom' && !(provider.preset === 'deepseek' && planUsage !== undefined)
+    if (provider.quotaReader === undefined && provider.quotaReaderAuthorized === undefined && showPlan === (planUsage !== undefined)) return provider
+    return { ...rest, ...(showPlan && planUsage !== undefined ? { planUsage } : {}) }
   })
 }
 
@@ -231,8 +233,12 @@ export class ModelProviderStore {
       const previous = input.id === null ? null : this.require(input.id)
       const endpoints = endpointsOf(input)
       checkEndpoints(endpoints)
-      if (input.apiKey === null && previous && !options.allowMissingKey) this.keptKey(previous.id, endpoints)
-      const keyKept = input.apiKey === null && previous !== null && this.keyOf(previous) !== null && addresses(this.shown(previous)) === addresses(endpoints)
+      const keyedPrevious = previous !== null && previous.keyRef !== null
+      // Editing the external quota reader on an existing keyless custom provider needs no model key;
+      // everything else keeps the original key rules.
+      const keylessReaderUpdate = previous !== null && previous.keyRef === null && previous.preset === 'custom' && input.preset === 'custom' && input.quotaReader !== undefined
+      if (input.apiKey === null && previous && !options.allowMissingKey && !keylessReaderUpdate) this.keptKey(previous.id, endpoints)
+      const keyKept = input.apiKey === null && keyedPrevious && addresses(this.shown(previous)) === addresses(endpoints)
       const ids = input.models.map((model) => model.id)
       if (new Set(ids).size !== ids.length) throw new Rejection('model-provider-model-missing', '模型列表里有重复的名字')
       for (const model of [input.defaultModel, input.smallModel]) {
@@ -242,7 +248,7 @@ export class ModelProviderStore {
       for (const agent of agents) {
         if (!providerWireFor(endpoints, agent)) throw new Rejection('model-provider-agent-unsupported', `${agentDescriptor(agent).label} 用不了这个服务商的接口`)
       }
-      if (input.apiKey === null && !keyKept && !options.allowMissingKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
+      if (input.apiKey === null && !keyKept && !keylessReaderUpdate && !options.allowMissingKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
       const now = Date.now()
       const id = previous?.id ?? (options.id ? ModelProviderId.parse(options.id) : this.newId(input.preset))
       const revision = (previous?.revision ?? 0) + 1
@@ -258,9 +264,11 @@ export class ModelProviderStore {
         : null
       const readerKey = quotaReaderKey(quotaReader)
       const previousKey = previous ? quotaReaderKey(normalizeQuotaReader(previous.quotaReader)) : null
-      // Trust survives an edit that leaves the enabled program and its arguments alone, never an
-      // import; disabling, changing the program or clearing it asks for a fresh local approval.
-      const quotaReaderApproval = !options.fromImport && readerKey !== null && previousKey === readerKey
+      // Trust survives an edit that leaves the enabled program and its arguments alone. An import
+      // that carries a reader never keeps or gains trust; one that leaves the field out keeps the
+      // local reader (and an existing trust for that same program) as this computer had it.
+      const readerFromImport = options.fromImport === true && input.quotaReader !== undefined
+      const quotaReaderApproval = !readerFromImport && readerKey !== null && previousKey === readerKey
         ? previous?.quotaReaderApproval
         : undefined
       const saved: Saved = {
@@ -292,6 +300,7 @@ export class ModelProviderStore {
   // Only an explicit local action calls this; saving and importing never do.
   authorizeQuotaReader(id: string, command: string, args: readonly string[]): Promise<ModelProvider> {
     return this.serially(async () => {
+      if (!localDesktopLaunch()) throw new Rejection('model-provider-local-only', '外部额度读取程序只能在这台电脑上授权')
       const saved = this.require(id)
       const reader = saved.preset === 'custom' ? normalizeQuotaReader(saved.quotaReader) : null
       if (!reader) throw new Rejection('model-provider-quota-reader-missing', '这个服务商还没有配置外部额度读取程序')
@@ -309,6 +318,7 @@ export class ModelProviderStore {
 
   revokeQuotaReader(id: string): Promise<ModelProvider> {
     return this.serially(async () => {
+      if (!localDesktopLaunch()) throw new Rejection('model-provider-local-only', '外部额度读取程序只能在这台电脑上授权')
       const saved = this.require(id)
       if (saved.quotaReaderApproval === undefined) return this.shown(saved)
       const next: Saved = { ...saved }
@@ -344,7 +354,7 @@ export class ModelProviderStore {
     const preset = saved.preset === 'custom' ? null : MODEL_PROVIDER_PRESETS[saved.preset]
     const threshold = monitoredThreshold(saved)
     const quotaReader = saved.preset === 'custom' ? normalizeQuotaReader(savedReader) : null
-    const authorized = quotaReader !== null && quotaReaderApproval === quotaReaderKey(quotaReader)
+    const authorized = localDesktopLaunch() && quotaReader !== null && quotaReaderApproval === quotaReaderKey(quotaReader)
     const models = saved.models ?? (preset ? [...preset.models] : [])
     const ids = models.map((model) => model.id)
     // A model chosen from the preset's list that a release retired gives way to the preset's own.
@@ -429,7 +439,7 @@ function endpointsOf(input: Pick<ModelProviderInput, 'preset' | 'anthropic' | 'o
 // program, whether it is enabled and whether it is authorized all count.
 function planIdentity(saved: Saved): string {
   const quotaReader = saved.preset === 'custom' ? normalizeQuotaReader(saved.quotaReader) : null
-  const authorized = quotaReader !== null && saved.quotaReaderApproval === quotaReaderKey(quotaReader)
+  const authorized = localDesktopLaunch() && quotaReader !== null && saved.quotaReaderApproval === quotaReaderKey(quotaReader)
   return JSON.stringify([saved.preset, saved.keyRef, saved.anthropic?.baseUrl ?? null, saved.headers ?? {}, quotaReader, authorized])
 }
 

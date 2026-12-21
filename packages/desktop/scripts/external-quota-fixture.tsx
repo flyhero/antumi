@@ -19,7 +19,7 @@ function Fixture() {
     <div style={{ padding: 16 }}>
       <div data-testid="connection" data-state={connection}>{connection}</div>
       <div data-testid="providers" data-json={JSON.stringify(providers.map((provider) => ({
-        id: provider.id, name: provider.name, quotaReader: provider.quotaReader,
+        id: provider.id, name: provider.name, hasKey: provider.hasKey, quotaReader: provider.quotaReader,
         quotaReaderAuthorized: provider.quotaReaderAuthorized, planUsage: provider.planUsage
       })))} />
       <div data-testid="features" data-features={features.join(',')} />

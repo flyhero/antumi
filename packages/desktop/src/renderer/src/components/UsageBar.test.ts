@@ -126,7 +126,7 @@ describe('status bar usage visibility', () => {
   it('shows an external quota reader\'s windows and balance and marks failed reads stale', () => {
     usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
     const wallet = { balance: '12.50 USD', toppedUp: '10.00 USD', granted: '2.50 USD', hasCredits: true, unlimited: false }
-    const reading = plan({ plan: 'Synthetic Plan', windows: [{ ...session, kind: 'session', usedPercent: 40 }], wallet })
+    const reading = plan({ plan: 'Synthetic Plan', windows: [{ ...session, kind: 'session', usedPercent: 40, labelFromMinutes: true }], wallet })
     const external = {
       ...provider(reading),
       id: 'external-1', name: 'Synthetic Relay', preset: 'custom' as const,
@@ -135,6 +135,7 @@ describe('status bar usage visibility', () => {
     useCore.setState({ modelProviders: [external] })
     const ok = render()
     expect(ok).toContain('Synthetic Relay')
+    expect(ok).toContain('5 小时')
     expect(ok).toContain('40%')
     expect(ok).toContain('12.50 USD')
     expect(ok).not.toContain('usage-stale')

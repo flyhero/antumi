@@ -17,6 +17,9 @@ export const UsageWindow = z.object({
   usedPercent: z.number().min(0).max(100),
   windowMinutes: z.number().int().positive(),
   resetsAt: z.number().nullable(),
+  // External quota programs choose their own window lengths, so their windows are named by
+  // windowMinutes (and model) rather than by the fixed kind label presets keep.
+  labelFromMinutes: z.boolean().optional(),
   recentRate: z.object({ percentPerHour: z.number().nonnegative(), measuredAt: z.number() }).optional()
 })
 export type UsageWindow = z.infer<typeof UsageWindow>
@@ -132,6 +135,11 @@ export const ProviderPlanUsage = z.object({
 })
 export type ProviderPlanUsage = z.infer<typeof ProviderPlanUsage>
 
+// A valid Unix-millisecond reset range (2000-01-01 through the end of year 9999). A seconds
+// timestamp such as 1800000000 falls below it instead of being shown as "resetting soon".
+export const EXTERNAL_QUOTA_RESETS_AT_MIN = Date.UTC(2000, 0, 1)
+export const EXTERNAL_QUOTA_RESETS_AT_MAX = 8_640_000_000_000_000
+
 // What a custom provider's external quota reader prints as JSON on stdout: plan windows and/or a
 // wallet. Times are Unix milliseconds and window lengths minutes, as in UsageWindow.
 export const ExternalQuotaWindow = z.object({
@@ -139,7 +147,7 @@ export const ExternalQuotaWindow = z.object({
   model: z.string().trim().min(1).max(200).nullable().default(null),
   usedPercent: z.number().finite().min(0).max(100),
   windowMinutes: z.number().int().positive(),
-  resetsAt: z.number().int().nonnegative().nullable().default(null)
+  resetsAt: z.number().int().min(EXTERNAL_QUOTA_RESETS_AT_MIN).max(EXTERNAL_QUOTA_RESETS_AT_MAX).nullable().default(null)
 })
 export type ExternalQuotaWindow = z.infer<typeof ExternalQuotaWindow>
 

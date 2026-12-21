@@ -239,6 +239,7 @@ export class ConfigTransferService {
     const modelProviders = wanted.has('modelProviders') ? this.deps.providers.list().map((provider): ConfigTransferModelProvider => {
       const headers = Object.keys(provider.headers ?? {})
       if (headers.length) notes.push({ code: 'credential-missing', message: `服务商的 ${headers.length} 项请求头只带走名称，值留在本机，导入后请重新填写。` })
+      if (provider.quotaReader) notes.push({ code: 'secret-excluded', message: `服务商「${provider.name}」的外部额度读取程序参数留在本机，不写入导出文件。` })
       return {
         sourceId: provider.id,
         name: provider.name,
@@ -252,7 +253,6 @@ export class ConfigTransferService {
         agents: provider.agents,
         headers,
         smallJobs: provider.smallJobs,
-        quotaReader: provider.quotaReader,
         newApiThreshold: provider.newApiThreshold
       }
     }) : []
@@ -416,7 +416,13 @@ export class ConfigTransferService {
         providerTargets.set(provider.sourceId, saved.id)
         if (match.action === 'conflict') kept('modelProviders', provider.sourceId, provider.name, match)
         result.imported.push({ category: 'modelProviders', sourceId: provider.sourceId, targetId: saved.id, action: previous ? 'updated' : 'created' })
-        if (saved.quotaReader) note('needs-completion', '外部额度读取程序不会自动执行，请在本机确认后授权。')
+        if (saved.quotaReader && (provider.quotaReader !== undefined || saved.quotaReaderAuthorized !== true)) {
+          note('needs-completion', provider.quotaReader !== undefined
+            ? '外部额度读取程序不会自动执行，请在本机确认后授权。'
+            : '外部额度读取程序沿用这台电脑上的配置，但还没有在本机授权。')
+        } else if (saved.quotaReader && previous?.quotaReader) {
+          note('credential-preserved', '外部额度读取程序沿用这台电脑上已保存的配置和授权。')
+        }
         if (!saved.hasKey) note('credential-missing', '服务商需要在这台电脑上重新填写 API Key。')
         else if (previous && !sameAddress) note('credential-missing', '服务商的地址变了，需要重新填写 API Key。')
         else if (previous) note('credential-preserved', '服务商沿用这台电脑上已保存的 API Key。')
@@ -748,6 +754,7 @@ export class ConfigTransferService {
       const missing = missingHeaderCount(provider.headers, sameAddress ? target?.headers : undefined)
       if (missing) notes.push({ code: 'credential-missing', message: `有 ${missing} 项请求头只带名称，值要在这台电脑上填写。` })
       if (provider.quotaReader) notes.push({ code: 'needs-completion', message: '外部额度读取程序不会自动执行，导入后需要在这台电脑上确认授权。' })
+      else if (target?.quotaReader) notes.push({ code: 'credential-preserved', message: '外部额度读取程序沿用这台电脑上已保存的配置。' })
       if (target?.hasKey && sameAddress) notes.push({ code: 'credential-preserved', message: '沿用这台电脑上已保存的 API Key。' })
       else if (target && !sameAddress) notes.push({ code: 'credential-missing', message: '服务商的地址变了，导入后要在这台电脑上重新填写 API Key。' })
       else notes.push({ code: 'credential-missing', message: 'API Key 不会随配置文件过来，导入后要在这台电脑上填写。' })
@@ -959,7 +966,9 @@ function providerInput(provider: ConfigTransferModelProvider, id: string | null,
     // Left out keeps this home's headers; cleared where the address changed. Names travel only.
     headers: previous ? undefined : {},
     smallJobs: provider.smallJobs,
-    quotaReader: provider.quotaReader ?? null,
+    // Omitted keeps this computer's local reader (and approval); a file carrying one replaces it,
+    // unapproved.
+    ...(provider.quotaReader === undefined ? {} : { quotaReader: provider.quotaReader }),
     newApiThreshold: provider.newApiThreshold
   }
 }

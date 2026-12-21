@@ -9,6 +9,16 @@ describe('windowLabel', () => {
     expect([window('session'), window('weekly'), window('weekly', 'Opus'), window('monthly'), window('monthly', 'API')].map(windowLabel)).toEqual(['5h', '本周', 'Opus 本周', '本月', 'API 本月'])
     expect([window('daily'), window('daily', 'Gemini Pro')].map(windowLabel)).toEqual(['今天', 'Gemini Pro 今天'])
   })
+
+  it('names external windows by their actual minutes and model without changing preset labels', () => {
+    const external = (kind: UsageWindow['kind'], windowMinutes: number, model: string | null = null): UsageWindow =>
+      ({ kind, model, usedPercent: 9, windowMinutes, resetsAt: null, labelFromMinutes: true })
+    expect(windowLabel(external('session', 300))).toBe('5 小时')
+    expect(windowLabel(external('session', 90, 'model-a'))).toBe('model-a 1 小时 30 分')
+    expect(windowLabel(external('weekly', 10_080))).toBe('7 天')
+    expect(windowLabel(external('weekly', 10_080, 'model-a'))).toBe('model-a 7 天')
+    expect(windowLabel(window('session'))).toBe('5h')
+  })
 })
 
 describe('spendNote', () => {

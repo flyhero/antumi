@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER } from '@antumi/protocol/node'
 import {
   AgentProfileFields,
   ConfigTransferBundle,
@@ -144,6 +145,7 @@ async function seedSource(h: Harness): Promise<{ content: string; provider: Mode
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const h of harnesses) { h.close(); rmSync(h.dir, { recursive: true, force: true }) }
   harnesses = []
 })
@@ -332,42 +334,88 @@ describe('portable config transfer', () => {
     ]))
   })
 
-  it('carries an external quota reader on import without granting or keeping local trust', async () => {
-    const quotaReader = { enabled: true, command: '/usr/bin/synthetic-quota', args: ['--profile', 'a b'] }
-    const source = harness()
-    const created = await source.providers.save({
-      id: null, name: 'Loopback Relays', preset: 'custom', apiKey: API_KEY, agents: ['claude'],
-      anthropic: { baseUrl: 'https://relay.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
+  it('keeps local quota reader programs, arguments and trust out of exports and import-safe on merge', async () => {
+    vi.stubEnv(LOCAL_DESKTOP_ENV, LOCAL_DESKTOP_MARKER)
+    const secret = 'synthetic-reader-secret-654'
+    const quotaReader = { enabled: true, command: '/usr/bin/synthetic-quota', args: ['--profile', 'a b', `--token=${secret}`] }
+    const providerInput = {
+      id: null, name: 'Loopback Relays', preset: 'custom' as const, apiKey: API_KEY, agents: ['claude' as const],
+      anthropic: { baseUrl: 'https://relay.example.com/anthropic', auth: 'api_key' as const, env: {} }, openai: null,
       models, defaultModel: 'model-one', smallModel: 'model-one', quotaReader
-    })
+    }
+    const source = harness()
+    const created = await source.providers.save(providerInput)
     await source.providers.authorizeQuotaReader(created.id, quotaReader.command, quotaReader.args)
     expect(source.providers.get(created.id)?.quotaReaderAuthorized).toBe(true)
     const exported = source.service.export(['modelProviders'])
-    expect(exported.modelProviders[0]?.quotaReader).toEqual(quotaReader)
-    expect('quotaReaderAuthorized' in (exported.modelProviders[0] ?? {})).toBe(false)
+    const exportedJson = JSON.stringify(exported)
+    expect(exported.modelProviders[0]?.quotaReader).toBeUndefined()
+    expect(exportedJson).not.toContain(secret)
+    expect(exportedJson).not.toContain('/usr/bin/synthetic-quota')
+    expect(exportedJson).not.toContain('quotaReaderAuthorized')
+    expect(exported.notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'secret-excluded', message: expect.stringContaining('外部额度读取程序') })
+    ]))
 
+    // Importing a file that omits the reader keeps this computer's local program and approval.
     const target = harness()
-    const content = JSON.stringify(exported)
-    const preview = target.service.preview(content)
-    expect(preview.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
-      expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('外部额度读取程序') })
+    const local = await target.providers.save({ ...providerInput, name: 'Local Relay' })
+    await target.providers.authorizeQuotaReader(local.id, quotaReader.command, quotaReader.args)
+    const localTarget = target.providers.planUsageTargets().find((entry) => entry.provider.id === local.id)
+    if (!localTarget) throw new Error('expected a local plan target')
+    const reading: ModelProvider['planUsage'] = {
+      status: 'ok', windows: [{ kind: 'session', model: null, usedPercent: 20, windowMinutes: 300, resetsAt: null, labelFromMinutes: true }],
+      plan: 'Local', error: null, updatedAt: 1
+    }
+    target.providers.setPlanUsage(local.id, localTarget.identity, reading)
+    const localEntry = { ...exported.modelProviders[0]!, sourceId: local.id, name: 'Local Relay' }
+    const omitted = target.service.preview(JSON.stringify({ ...exported, modelProviders: [localEntry] }))
+    expect(omitted.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'credential-preserved', message: expect.stringContaining('外部额度读取程序') })
     ]))
-    const result = await target.service.import({ token: preview.token })
-    expect(result.failed).toEqual([])
-    expect(result.notes).toEqual(expect.arrayContaining([
-      expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('外部额度读取程序') })
-    ]))
-    const imported = target.providers.list()[0]
-    if (!imported) throw new Error('expected an imported provider')
-    expect(imported.quotaReader).toEqual(quotaReader)
-    expect(imported.quotaReaderAuthorized).toBe(false)
-    expect(imported.planUsage).toBeUndefined()
+    const omittedResult = await target.service.import({ token: omitted.token })
+    expect(omittedResult.failed).toEqual([])
+    expect(target.providers.get(local.id)).toMatchObject({ name: 'Local Relay', quotaReader, quotaReaderAuthorized: true, planUsage: reading })
 
-    // A provider already trusted here is asked for a fresh local approval after any import.
-    await target.providers.authorizeQuotaReader(imported.id, quotaReader.command, quotaReader.args)
-    const again = target.service.preview(content)
-    await target.service.import({ token: again.token })
-    expect(target.providers.get(imported.id)?.quotaReaderAuthorized).toBe(false)
+    // A file carrying a reader creates an unapproved program on this computer, never trusting it
+    // or running it; importing the same program again also requires a fresh approval.
+    const crafted = ConfigTransferBundle.parse({
+      ...exported,
+      modelProviders: [{ ...exported.modelProviders[0]!, quotaReader, quotaReaderAuthorized: true, quotaReaderApproval: 'spoofed' }]
+    })
+    expect('quotaReaderAuthorized' in (crafted.modelProviders[0] ?? {})).toBe(false)
+    const craftedContent = JSON.stringify(crafted)
+    const freshTarget = harness()
+    const freshPreview = freshTarget.service.preview(craftedContent)
+    expect(JSON.stringify(freshPreview)).not.toContain(secret)
+    expect(freshPreview.items.find((item) => item.category === 'modelProviders')?.notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('外部额度读取程序') })
+    ]))
+    const freshResult = await freshTarget.service.import({ token: freshPreview.token })
+    expect(JSON.stringify(freshResult)).not.toContain(secret)
+    expect(freshResult.failed).toEqual([])
+    expect(freshResult.notes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'needs-completion', message: expect.stringContaining('外部额度读取程序') })
+    ]))
+    const imported = freshTarget.providers.get(created.id)
+    expect(imported?.quotaReader).toEqual(quotaReader)
+    expect(imported?.quotaReaderAuthorized).toBe(false)
+    expect(imported?.planUsage).toBeUndefined()
+
+    const sameReader = ConfigTransferBundle.parse({ ...exported, modelProviders: [{ ...localEntry, quotaReader }] })
+    const samePreview = target.service.preview(JSON.stringify(sameReader))
+    await target.service.import({ token: samePreview.token })
+    expect(target.providers.get(local.id)?.quotaReaderAuthorized).toBe(false)
+    expect(target.providers.get(local.id)?.planUsage).toBeUndefined()
+
+    // Changing the reader's execution identity on import never carries the old approval across.
+    await target.providers.authorizeQuotaReader(local.id, quotaReader.command, quotaReader.args)
+    const changedReader = { ...quotaReader, args: ['--profile', 'other', `--token=${secret}`] }
+    const changedFile = ConfigTransferBundle.parse({ ...exported, modelProviders: [{ ...localEntry, quotaReader: changedReader }] })
+    const changedPreview = target.service.preview(JSON.stringify(changedFile))
+    await target.service.import({ token: changedPreview.token })
+    expect(target.providers.get(local.id)).toMatchObject({ quotaReader: changedReader, quotaReaderAuthorized: false })
+    expect(target.providers.get(local.id)?.planUsage).toBeUndefined()
   })
 
   it('asks for an upgrade when a newer app wrote a value this one does not know', () => {

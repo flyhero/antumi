@@ -539,6 +539,7 @@
     "developmentSquads": "Teams",
     "search": "Search teams",
     "noSearchMatches": "No teams match “{query}”.",
+    "dragToReorder": "Drag onto another seat to reorder, or press ↑/↓",
     "inUse": "In use · {value1}",
     "archived": "Archived · {value1}",
     "noArchivedSquads": "No archived teams.",
@@ -601,7 +602,9 @@
     "singleAgent": "Single Agent",
     "developmentSquadMembers": "Team · {value1} {value1, plural, one {member} other {members}}{value2}",
     "archived": " · Archived",
-    "taskAssignee": "Task assignee"
+    "taskAssignee": "Task assignee",
+    "search": "Search agents and teams",
+    "noMatches": "No matching agents or teams"
   },
   "TaskLaunchDialog": {
     "runsAsAgent": "Runs as “{name}” is set up now: its instructions, tools and model provider, and its model unless you pick one.",
@@ -3927,7 +3930,9 @@
     "reasoningEffort": ", reasoning effort: {effortLabel}",
     "reasoningEffort_373": "Reasoning effort",
     "searchModels": "Search models",
-    "noMatchingModels": "No matching models"
+    "noMatchingModels": "No matching models",
+    "searchAgents": "Search agents",
+    "noMatchingAgents": "No matching agents"
   },
   "ChatPlan": {
     "scheduleApproval": "Schedule approval",

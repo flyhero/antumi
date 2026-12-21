@@ -539,6 +539,7 @@
     "developmentSquads": "团队",
     "search": "搜索团队",
     "noSearchMatches": "没有匹配「{query}」的团队。",
+    "dragToReorder": "拖到另一个座位上调整顺序，或按 ↑/↓",
     "inUse": "使用中 · {value1}",
     "archived": "已归档 · {value1}",
     "noArchivedSquads": "没有归档的团队。",
@@ -601,7 +602,9 @@
     "singleAgent": "单 Agent",
     "developmentSquadMembers": "团队 · {value1} 名成员{value2}",
     "archived": " · 已归档",
-    "taskAssignee": "任务执行者"
+    "taskAssignee": "任务执行者",
+    "search": "搜索智能体或团队",
+    "noMatches": "没有匹配的智能体或团队"
   },
   "TaskLaunchDialog": {
     "runsAsAgent": "按「{name}」现在的配置执行：工作指令、工具和模型服务都是它的，没另选模型时也用它的模型。",
@@ -3927,7 +3930,9 @@
     "reasoningEffort": "，推理强度：{effortLabel}",
     "reasoningEffort_373": "推理强度",
     "searchModels": "搜索模型",
-    "noMatchingModels": "没有匹配的模型"
+    "noMatchingModels": "没有匹配的模型",
+    "searchAgents": "搜索智能体",
+    "noMatchingAgents": "没有匹配的智能体"
   },
   "ChatPlan": {
     "scheduleApproval": "预约批准",

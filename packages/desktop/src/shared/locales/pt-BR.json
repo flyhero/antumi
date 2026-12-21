@@ -539,6 +539,7 @@
     "developmentSquads": "Equipes",
     "search": "Equipes de pesquisa",
     "noSearchMatches": "Nenhuma equipe corresponde a “{query}”.",
+    "dragToReorder": "Arraste para outro assento para reordenar, ou pressione ↑/↓",
     "inUse": "Em uso · {value1}",
     "archived": "Arquivado · {value1}",
     "noArchivedSquads": "Nenhuma equipe arquivada.",
@@ -601,7 +602,9 @@
     "singleAgent": "Agent único",
     "developmentSquadMembers": "Equipe · {value1} {value1, plural, one {membro} other {membros}}{value2}",
     "archived": " · Arquivado",
-    "taskAssignee": "Responsável pela tarefa"
+    "taskAssignee": "Responsável pela tarefa",
+    "search": "Pesquisar agentes e equipes",
+    "noMatches": "Nenhum agente ou equipe correspondente"
   },
   "TaskLaunchDialog": {
     "runsAsAgent": "É executado como “{name}” configurado agora: suas instruções, ferramentas e provedor de modelo, e seu modelo, a menos que você escolha um.",
@@ -3927,7 +3930,9 @@
     "reasoningEffort": ", esforço de raciocínio: {effortLabel}",
     "reasoningEffort_373": "Esforço de raciocínio",
     "searchModels": "Pesquisar modelos",
-    "noMatchingModels": "Nenhum modelo correspondente"
+    "noMatchingModels": "Nenhum modelo correspondente",
+    "searchAgents": "Pesquisar agentes",
+    "noMatchingAgents": "Nenhum agente correspondente"
   },
   "ChatPlan": {
     "scheduleApproval": "Aprovação do cronograma",

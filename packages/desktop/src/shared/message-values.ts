@@ -526,6 +526,7 @@ export interface MessageValues {
   "Squads.developmentSquads": NoValues
   "Squads.search": NoValues
   "Squads.noSearchMatches": { query: unknown }
+  "Squads.dragToReorder": NoValues
   "Squads.inUse": { value1: unknown }
   "Squads.archived": { value1: unknown }
   "Squads.noArchivedSquads": NoValues
@@ -587,6 +588,8 @@ export interface MessageValues {
   "TaskExecutorPicker.developmentSquadMembers": { value1: number | string; value2: unknown }
   "TaskExecutorPicker.archived": NoValues
   "TaskExecutorPicker.taskAssignee": NoValues
+  "TaskExecutorPicker.search": NoValues
+  "TaskExecutorPicker.noMatches": NoValues
   "TaskLaunchDialog.runsAsAgent": { name: unknown }
   "TaskLaunchDialog.startTask": NoValues
   "TaskLaunchDialog.mode": NoValues
@@ -3665,6 +3668,8 @@ export interface MessageValues {
   "ChatPicker.reasoningEffort_373": NoValues
   "ChatPicker.searchModels": NoValues
   "ChatPicker.noMatchingModels": NoValues
+  "ChatPicker.searchAgents": NoValues
+  "ChatPicker.noMatchingAgents": NoValues
   "ChatPlan.scheduleApproval": NoValues
   "ChatPlan.scheduleApprovalOfThisPlan": NoValues
   "ChatPlan.approveAndStartWhenDueWithoutWaitingFor": NoValues

@@ -260,6 +260,7 @@ export function NewTaskDialog() {
               value={executorValue({ agent, squadId, profileId })}
               placeholder={squadId ? t('NewTaskDialog.developmentSquad') : t('AgentPicker.chooseAgent')}
               options={executorOptions(installed, squads, squadId, recommended, profiles, profileId)}
+              search={{ label: t('TaskExecutorPicker.search'), empty: t('TaskExecutorPicker.noMatches') }}
               size="large"
               placement="below"
               onChange={(value) => {

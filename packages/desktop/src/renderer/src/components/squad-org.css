@@ -46,6 +46,10 @@ button.squad-chart-seat:hover:not(:disabled), .squad-chart-add:hover:not(:disabl
 .squad-chart-add .squad-org-face { border-radius: 50%; background: var(--fill-2); }
 .squad-chart-add .squad-org-face svg { width: 16px; height: 16px; }
 .squad-chart-seat .squad-tag { font-size: 12px; }
+/* A dragged seat fades; the hovered one marks the side the drag would land on, as agent rows do. */
+.squad-org-slot[data-dragging] { opacity: 0.45; }
+.squad-chart .squad-org-slot[data-drop-target='before'] { box-shadow: inset 2px 0 0 var(--focus); }
+.squad-chart .squad-org-slot[data-drop-target='after'] { box-shadow: inset -2px 0 0 var(--focus); }
 .squad-seat-empty { margin: 4px 0 0; text-align: center; }
 .squad-seat-detail { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; padding: 12px 16px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .squad-seat-detail-head { display: flex; align-items: center; gap: 10px; min-width: 0; }

@@ -13,30 +13,47 @@ export class McpHttpSession {
   private session: string | null = null
   private version: string | null = null
 
+  private lastStatus: number | null = null
+
   constructor(
     private readonly url: string,
-    private readonly headers: Record<string, string>,
-    private readonly fetchImpl: typeof fetch = fetch
+    // The headers of every request; a function where they change, as a renewed sign-in's token does.
+    private readonly headers: Record<string, string> | (() => Record<string, string>),
+    private readonly fetchImpl: typeof fetch = fetch,
+    // A sign-in that has run out is renewed here; true sends the refused message again, once, with what it gave.
+    private readonly renew?: () => Promise<boolean>
   ) {}
+
+  // The status of the last answer the server refused, if it refused one.
+  refused(): number | null {
+    return this.lastStatus
+  }
 
   // Sends one message, handing each message the server answers with to `received`; resolves once
   // the server has said all it will for it. A request the server fails is answered with an error
   // here, so whoever sent it is not left waiting.
   async send(message: Message, received: (message: Message) => void, signal?: AbortSignal): Promise<void> {
     let response: Response
+    const post = () => this.fetchImpl(this.url, {
+      method: 'POST',
+      headers: this.requestHeaders({ 'content-type': 'application/json', accept: 'application/json, text/event-stream' }),
+      body: JSON.stringify(message),
+      ...(signal ? { signal } : {})
+    })
     try {
-      response = await this.fetchImpl(this.url, {
-        method: 'POST',
-        headers: this.requestHeaders({ 'content-type': 'application/json', accept: 'application/json, text/event-stream' }),
-        body: JSON.stringify(message),
-        ...(signal ? { signal } : {})
-      })
+      response = await post()
+      if (response.status === 401 && this.renew) {
+        // A renewal that fails is the refusal's to say.
+        const renewed = await this.renew().catch(() => false)
+        if (renewed) { await response.body?.cancel().catch(() => {}); response = await post() }
+      }
     } catch (error) {
       if (isRequest(message)) received(failure(message, `连不上 ${this.url}：${reason(error)}`))
       throw error
     }
     const session = response.headers.get(SESSION_HEADER)
     if (session) this.session = session
+    this.lastStatus = response.ok ? null : response.status
     if (!response.ok) {
       const text = (await response.text().catch(() => '')).slice(0, 500)
       const error = new Error(`HTTP ${response.status}${text ? `：${text}` : ''}`)
@@ -76,7 +93,7 @@ export class McpHttpSession {
 
   private requestHeaders(base: Record<string, string>): Record<string, string> {
     return {
-      ...this.headers,
+      ...(typeof this.headers === 'function' ? this.headers() : this.headers),
       ...base,
       ...(this.session ? { [SESSION_HEADER]: this.session } : {}),
       ...(this.version ? { [VERSION_HEADER]: this.version } : {})

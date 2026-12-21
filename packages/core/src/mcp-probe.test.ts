@@ -48,7 +48,7 @@ describe('probing an MCP server', () => {
     await new Promise<void>((resolve) => http?.listen(0, '127.0.0.1', resolve))
     const address = http.address()
     const url = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}/mcp`
-    expect(await probeMcpServer({ name: 'web', transport: { type: 'http', url, headers: { authorization: 'Bearer t' } } })).toMatchObject({ ok: true, tools: [{ name: 'fetch' }] })
-    expect(await probeMcpServer({ name: 'web', transport: { type: 'http', url, headers: {} } })).toMatchObject({ ok: false, error: '初始化失败：HTTP 401：no token' })
+    expect(await probeMcpServer({ name: 'web', transport: { type: 'http', url, headers: { authorization: 'Bearer t' }, auth: null } })).toMatchObject({ ok: true, tools: [{ name: 'fetch' }] })
+    expect(await probeMcpServer({ name: 'web', transport: { type: 'http', url, headers: {}, auth: null } })).toMatchObject({ ok: false, error: '初始化失败：HTTP 401：no token' })
   })
 })

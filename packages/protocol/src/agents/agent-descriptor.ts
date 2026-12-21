@@ -102,6 +102,10 @@ export type AgentDescriptor = {
     // too late is refused or runs at once, where whoever waits on the turn can see it. Unset: it
     // takes none into a turn, or may run one later with nothing said, after the work was handed back.
     managedSteer?: boolean
+    // Starts a turn of its own when work it left running in the background ends (Claude Code does,
+    // unless the user stopped that work): a conversation another one manages waits for that turn
+    // before its result is read. Unset: nothing comes after its turn, so its end is the work's.
+    backgroundWake?: true
     // Streaming metrics a turn can report for its model requests. Unset: the protocol exposes none.
     turnMetrics?: { ttfb?: boolean; tps?: boolean }
     // The memory its CLI keeps by itself still comes along when it runs as a saved agent: it has no
@@ -131,7 +135,7 @@ export type AgentDescriptor = {
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.
   mcpStepChecklist?: true
-  // Has plugin marketplaces of its own, browsed and installed from in Settings → Accounts.
+  // Has plugin marketplaces of its own, browsed and installed from its tab in Settings → Skills.
   accountPlugins?: true
   // Its file tools reach only the primary project: it gets at the others, a task's reference
   // projects among them, through commands alone. Clients say so where it is given several.

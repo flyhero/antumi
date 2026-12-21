@@ -906,7 +906,12 @@
     "memoryOff": "Desligado",
     "memoryCount": "{count} {count, plural, one {entrada} other {entradas}}",
     "memoryCountWaiting": "{count} mantido · {waiting} para revisar",
-    "memorySaveHint": "As alterações nas entradas entram em vigor imediatamente; “Memórias salvas aplicam-se imediatamente” é salva com o agente."
+    "memorySaveHint": "As alterações nas entradas entram em vigor imediatamente; “Memórias salvas aplicam-se imediatamente” é salva com o agente.",
+    "selectAllTargets": "Selecionar tudo",
+    "selectNoTargets": "Limpar",
+    "selectGroup": "Selecionar grupo",
+    "clearGroup": "Limpar grupo",
+    "targetLimit": "No máximo {count} podem ser chamados; os demais ficam sem seleção."
   },
   "AgentRoutines": {
     "hint": "Feito e editado na página de rotinas.",
@@ -1133,7 +1138,11 @@
     "audienceChannelsDetail": "O canal executa apenas projetos selecionados e nunca usa habilidades locais, servidores MCP ou delegação. O uso local também pode ser ativado.",
     "audienceLocked": "Remova os canais conectados abaixo antes de desativar a entrada na plataforma de chat.",
     "channelsRunHint": "Em uma plataforma de chat é sempre somente leitura, sem linha de comando e sem configurações, habilidades ou servidores MCP próprios do agente externo.",
-    "discussions": "Configurações de bate-papo em grupo"
+    "discussions": "Configurações de bate-papo em grupo",
+    "deleteSelected": "Excluir",
+    "deleteSelectedQuestion": "Excluir permanentemente {count, plural, one {# agente} other {# agentes}}?",
+    "deleteSelectedDescription": "As configurações e as memórias serão excluídas permanentemente e os nomes estarão disponíveis novamente. Bate-papos, histórico de tarefas e arquivos de trabalho serão mantidos. Arquive-os se puder precisar deles de volta.",
+    "deleteSelectedBlocked": "{count, plural, one {# agente não foi excluído} other {# agentes não foram excluídos}} porque ainda há trabalho ou configurações que {count, plural, one {o usam} other {os usam}}:"
   },
   "SchedulePicker": {
     "schedule": "Agendar",
@@ -2175,7 +2184,15 @@
     "import_1237": "Importar {value1}",
     "agentConfigurationsStayUntouchedAndTheirExistingServers": "As configurações do Agent permanecem intactas e seus servidores existentes continuam carregando. As alterações serão aplicadas na próxima inicialização. Servidores MCP podem acessar dados e a rede; adicione apenas os confiáveis. As chamadas que exigem aprovação aparecem no chat.",
     "importFromClaudeCodexCursor": "Importar de Claude / Codex / Cursor",
-    "addServer": "Adicionar servidor"
+    "addServer": "Adicionar servidor",
+    "signIn": "Fazer login",
+    "signOut": "Sair",
+    "signedIn": "Conectado",
+    "signInRequired": "Este servidor pede que você faça login antes de conectar.",
+    "signInDone": "Login concluído. Antumi renova o token sozinho.",
+    "clientId": "ID do cliente",
+    "clientIdOptional": "Opcional",
+    "clientIdHint": "Necessário apenas quando o serviço de login não registra clientes por conta própria: informe o ID de cliente que ele lhe deu. Caso contrário, deixe em branco."
   },
   "SettingsPage": {
     "quotaAuthExpired": "O login expirou. Faça login novamente; as leituras existentes podem estar desatualizadas.",
@@ -3828,6 +3845,10 @@
     "stopTheCurrentAndHandOffTo": "Pare a corrente {value1} e passe para {value2}?",
     "permissionMode": "Modo de permissão",
     "thisCoreCannotHandOffImagesYet": "Este núcleo ainda não pode entregar imagens. Atualize o núcleo primeiro.",
+    "memberWorking": "O membro está trabalhando. Pare-o primeiro e depois entregue o trabalho.",
+    "memberImages": "O trabalho de um membro da equipe é entregue sem imagens. Remova-as primeiro.",
+    "memberQueued": "Este trabalho está na fila. Entregue-o depois que começar.",
+    "memberDone": "Este trabalho já foi concluído; não há o que entregar.",
     "keepsProvider": "Mantém {value1}",
     "ownAccountInstead": "Sua própria conta: {value1} não serve"
   },
@@ -6717,8 +6738,7 @@
   },
   "WorkbuddyPlugins": {
     "title": "WorkBuddy plug-ins",
-    "intro": "Habilidades próprias e ferramentas especializadas de WorkBuddy, de seus dois mercados de plugins. Instalado em local próprio de WorkBuddy que todas as contas de WorkBuddy compartilham, exceto CodeBuddy. Um novo bate-papo WorkBuddy os pega.",
-    "warning": "Plugins são códigos de terceiros executados em chats WorkBuddy. Instale apenas plugins de autores em que você confia.",
+    "intro": "Habilidades e ferramentas especializadas do WorkBuddy, compartilhadas por todas as contas. Novas conversas as usam.",
     "load": "Navegue pelos mercados",
     "loading": "Baixando os mercados…",
     "search": "Plug-ins de pesquisa",
@@ -6729,6 +6749,9 @@
     "unknownAuthor": "Autor não informado",
     "none": "Nenhum plug-in corresponde",
     "failed": "Não foi possível ler os mercados; tente novamente mais tarde",
+    "manage": "Gerenciar plugins",
+    "signIn": "Entrar",
+    "signInHint": "Você não entrou no WorkBuddy; entre para usá-los nas conversas.",
     "confirm": "Instalar {value1}? É um código de terceiros de {value2} que os bate-papos de WorkBuddy são executados.",
     "confirmUnknownAuthor": "Instalar {value1}? É um código de terceiros que os bate-papos WorkBuddy executam; seu autor não é fornecido."
   },

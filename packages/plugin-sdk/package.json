@@ -1,6 +1,6 @@
 {
   "name": "@antumi/plugin-sdk",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Build standalone Antumi plugins with sources and pages",
   "type": "module",
   "license": "MIT",

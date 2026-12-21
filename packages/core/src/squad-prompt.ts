@@ -1,8 +1,9 @@
-import { SQUAD_TOOL_NAMES, type Squad, type SquadMember, type SquadWork, type Task } from '@antumi/protocol'
+import { agentDescriptor, SQUAD_TOOL_NAMES, type Squad, type SquadMember, type SquadWork, type Task } from '@antumi/protocol'
 import { worktreeMemberNote } from './delegation-worktree'
 import path from 'node:path'
 import type { PlanBrief } from './agent-prompt'
 import { within } from './delegation-scope'
+import { backgroundWorkNote } from './background-work'
 
 const rosterLines = (squad: Squad) => squad.members.map((member) => `${member.id} · ${member.name} · ${member.agent} · ${member.id === squad.leaderId ? '队长' : member.capability} · ${member.role}`)
 
@@ -54,12 +55,14 @@ export function squadMemberPrompt(task: Task, member: SquadMember, work: SquadWo
   const base = task.repos.find((repo) => !repo.reference)
   return [
     `你是团队成员「${member.name}」。职责：${member.role || member.name}。`,
+    // Taken over from another agent, which stopped part-way: the work goes on, not over.
+    work.handoff ? `这项工作原先由 ${agentDescriptor(work.handoff.from).label} 在做，没做完就停下了，现在由你接手。先读移交文件，弄清已经做了什么、工作区现在是什么状态，再接着做下去；已经做好的不要推倒重来。` : '',
     `这次工作能力：${work.capability === 'develop' ? '开发，可以按用户设定的权限修改代码和运行验证' : '只读，只分析和审查，不能修改文件或运行会写入文件的命令'}。`,
     '只完成队长分配的工作，不自行启动其他开发 Agent，不做超出工作指令的改动。',
     work.capability === 'develop' && work.scope ? squadScopeNote(work.scope, base && (base.worktreePath ?? base.path), neighbours) : '',
     work.worktree ? worktreeMemberNote(work.worktree, work.worktree.setupFailures) : '',
     '先阅读附加项目的 AGENTS.md、CLAUDE.md 等指令，在对应目录执行 Git、构建和测试。',
-    '先拿到验证结果再结束回合。回合结束后系统会收尾成员会话，仍在运行的后台命令会随会话停止。',
+    `先拿到验证结果再结束回合。${backgroundWorkNote(member.agent)}`,
     '完成后在最终回复中说明改动、验证结果和阻碍，系统会交给队长。需要权限或信息时使用正常的审批与提问机制。',
     `工作指令：\n${work.instruction}`, `任务上下文：\n${context}`
   ].filter(Boolean).join('\n\n')

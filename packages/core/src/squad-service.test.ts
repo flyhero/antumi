@@ -21,6 +21,7 @@ import { ProjectConfigStore } from './project-config'
 import { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { SquadService } from './squad-service'
+import { BACKGROUND_WAIT_MS } from './background-work'
 import { SquadStore } from './squad-store'
 import { TaskService } from './task-service'
 import { TaskStore } from './task-store'
@@ -1655,6 +1656,169 @@ describe('squad execution', () => {
     expect(retry.works[0]?.id).not.toBe(retry.works[1]?.id)
   })
 
+  describe('handing a member’s work to another agent', () => {
+    async function failedBuild() {
+      await start(); const work = await dispatch(id(2)); await releaseLeader()
+      const member = current().works[0]!.conversationId!
+      complete(workSession(current().works[0]!), 'Half of it done, then: Limit reached', true)
+      await waitFor(() => current().works[0]?.delivered === true)
+      return { work, member }
+    }
+
+    it('goes on in the same conversation and checkout on the new agent, from a handoff, and tells the leader', async () => {
+      const { work, member } = await failedBuild()
+      const checkout = chats.get(member).workspacePath
+      const leaderSession = chats.get(leaderId()).sessionId!
+      complete(leaderSession, 'waiting')
+      await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+      const handed = await squads.handoffMember(member, 'codex', {}, 'Claude ran out of credits')
+      const next = handed.works[1]!
+      expect(handed.works[0]).toMatchObject({ id: work.id, state: 'cancelled', delivered: false })
+      expect(next).toMatchObject({ retryOf: work.id, conversationId: member, state: 'queued', capability: 'develop', instruction: work.instruction, handoff: { from: 'claude', note: 'Claude ran out of credits' } })
+      expect(handed.squad.members[1]).toMatchObject({ agent: 'codex', model: null, effort: null })
+      expect(handed.memberModes?.[id(2)]).toBeDefined()
+      expect(squads.list()[0]!.members[1]?.agent).toBe('claude')
+      // The leader hears of it first, as a batch of results.
+      await waitFor(() => JSON.stringify(userFrames(chats.get(leaderId()).sessionId!)).includes('handedOff'))
+      const told = JSON.stringify(userFrames(chats.get(leaderId()).sessionId!))
+      expect(told).toContain('用户已把成员「Build」的这项工作移交给 Codex 继续，结果稍后交回')
+      expect(told).toContain('重新派了出去')
+      expect(current().works[0]?.delivered).toBe(true)
+      complete(chats.get(leaderId()).sessionId!, 'noted')
+      const memberSession = 'pipe-' + (daemon.spawns.length + 1)
+      await openCodex(memberSession)
+      await waitFor(() => Boolean(frameSent(memberSession, 'turn/start')))
+      expect(daemon.written(memberSession).filter((frame) => Reflect.get(Object(frame), 'method') === 'turn/start')).toHaveLength(1)
+      const prompt = JSON.stringify(frameSent(memberSession, 'turn/start'))
+      expect(prompt).toContain('移交文件')
+      expect(prompt).toContain('现在由你接手')
+      expect(prompt).toContain('Do this part and report validation')
+      const handoff = readFileSync(/移交文件 (\S+?)，/.exec(JSON.parse(prompt).params.input[0].text)![1]!, 'utf8')
+      expect(handoff).toContain('Claude ran out of credits')
+      expect(handoff).toContain('Half of it done')
+      expect(handoff).toContain('claude → codex')
+      expect(chats.get(member)).toMatchObject({ agent: 'codex', workspacePath: checkout, squadRunId: handed.id })
+      const turn = codexTurn(memberSession, 'member-turn')
+      turn.finish('completed')
+      await waitFor(() => current().works[1]?.state === 'completed')
+      expect(current().works[1]?.result).toBe('implemented')
+      expect(current().works[0]?.state).toBe('cancelled')
+    })
+
+    it('refuses a member at work, a work already retried and the same agent, and never touches the saved team', async () => {
+      await start(); await dispatch(id(2)); await releaseLeader()
+      const member = current().works[0]!.conversationId!
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'chat-busy', message: expect.stringContaining('先停止它再移交') })
+      complete(workSession(current().works[0]!), 'Limit reached', true)
+      await waitFor(() => current().works[0]?.state === 'failed')
+      await expect(squads.handoffMember(member, 'claude')).rejects.toMatchObject({ reason: 'conversation-same-agent' })
+      await expect(squads.handoffMember(member, 'codex', { permissionMode: 'bypass' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await squads.retry(current().id, current().works[0]!.id)
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-work-not-retryable' })
+      await expect(squads.handoffMember(leaderId(), 'codex')).rejects.toMatchObject({ reason: 'squad-managed' })
+      expect(current().squad.members[1]?.agent).toBe('claude')
+    })
+
+    it('refuses a finished or stopped run', async () => {
+      const { member } = await failedBuild()
+      const run = current()
+      store.saveRun({ ...run, summary: 'Done' })
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-finishing' })
+      store.saveRun({ ...run, state: 'review' })
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-work-not-retryable', message: expect.stringContaining('已经结束') })
+    })
+
+    describe('a member that is a saved agent', () => {
+      const servers = { claude: ['docs', 'search'], codex: ['docs'] } as Record<string, string[] | undefined>
+      async function savedBuild(mode: 'ask' | 'acceptEdits' = 'acceptEdits') {
+        const saved = AgentProfile.parse({ id: id(5), name: 'Careful builder', agent: 'claude', capability: 'develop', instructions: 'Always add a regression test.', skills: [{ repo: 'local', skill: 'review' }], mcpServers: ['docs', 'search'], permissions: { mode }, createdAt: 0, updatedAt: 0, archivedAt: null })
+        squads.setProfiles(() => saved)
+        chats.setUserMcpProvider((agent, _readOnly, selected) => (servers[agent] ?? []).filter((name) => selected == null || selected.includes(name)).map((name) => ({ name, type: 'http' as const, url: `http://127.0.0.1:9/${name}` })))
+        const template = await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, profileId: saved.id } : member) })
+        const built = await failedBuild()
+        return { ...built, saved, template }
+      }
+
+      it('goes on as the same saved agent on the new one, leaving out what it cannot take, and the next run is on its own again', async () => {
+        const { member, saved, template } = await savedBuild()
+        expect(chats.get(member).profile).toEqual(saved)
+        complete(chats.get(leaderId()).sessionId!, 'waiting')
+        await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+        const handed = await squads.handoffMember(member, 'codex', {}, 'Claude is rate-limited')
+        expect(handed.works[1]?.handoff).toEqual({ from: 'claude', note: 'Claude is rate-limited', skippedMcpServers: ['search'] })
+        expect(handed.squad.members[1]).toMatchObject({ agent: 'codex', model: null, effort: null, modelProvider: null, profileId: saved.id,
+          profile: { ...saved, agent: 'codex', model: null, effort: null, modelProvider: null } })
+        expect(handed.memberModes?.[id(2)]).toBe('acceptEdits')
+        // The saved agent and the saved team are as they were; only this run's copy moved.
+        expect(squads.list()).toEqual([template])
+        expect(chats.get(member).profile).toEqual({ ...saved, agent: 'codex', model: null, effort: null, modelProvider: null })
+        await waitFor(() => JSON.stringify(userFrames(chats.get(leaderId()).sessionId!)).includes('handedOff'))
+        expect(JSON.stringify(userFrames(chats.get(leaderId()).sessionId!))).toContain('智能体「Careful builder」的 MCP 服务 search 在 Codex 上用不了')
+        complete(chats.get(leaderId()).sessionId!, 'noted')
+        const memberSession = 'pipe-' + (daemon.spawns.length + 1)
+        await openCodex(memberSession)
+        await waitFor(() => Boolean(frameSent(memberSession, 'turn/start')))
+        expect(chats.get(member)).toMatchObject({ agent: 'codex', profile: { id: saved.id, agent: 'codex', instructions: saved.instructions, skills: saved.skills, mcpServers: saved.mcpServers, permissions: saved.permissions } })
+        const launched = JSON.stringify([daemon.spawns.at(-1), daemon.written(memberSession)])
+        expect(launched).toContain('Always add a regression test.')
+        expect(launched).toContain('127.0.0.1:9/docs')
+        expect(launched).not.toContain('127.0.0.1:9/search')
+        expect(chats.chatPage(member).items).toContainEqual(expect.objectContaining({ kind: 'notice', level: 'warning', text: expect.stringContaining('MCP 服务 search') }))
+        codexTurn(memberSession, 'member-turn').finish('completed')
+        await waitFor(() => current().works[1]?.state === 'completed')
+
+        // Later work in the run, after a restart, starts on the new agent as the same saved agent.
+        await restartSquads()
+        squads.setProfiles(() => saved)
+        expect(current().squad.members[1]?.agent).toBe('codex')
+        const later = await squads.dispatch(leaderId(), id(2), 'One more part', 'develop')
+        const laterSession = 'pipe-' + (daemon.spawns.length + 1)
+        complete(chats.get(leaderId()).sessionId!, 'delegated')
+        await openCodex(laterSession)
+        await waitFor(() => current().works.find((work) => work.id === later.id)?.state === 'running')
+        expect(JSON.stringify(daemon.spawns.at(-1))).toContain('127.0.0.1:9/docs')
+        const laterConversation = chats.get(current().works.find((work) => work.id === later.id)!.conversationId!)
+        expect(laterConversation).toMatchObject({ agent: 'codex', profile: { id: saved.id, agent: 'codex', instructions: saved.instructions }, chatOptions: { permissionMode: 'acceptEdits' } })
+        codexTurn(laterSession, 'later-turn').finish('completed')
+        await waitFor(() => current().works.find((work) => work.id === later.id)?.state === 'completed')
+
+        // The next run takes the saved agent as it is saved.
+        expect(squads.resolved(squad.id).members[1]).toMatchObject({ agent: 'claude', profile: saved })
+      })
+
+      it('carries skills only to an agent that takes them', () => {
+        chats.setUserMcpProvider((agent, _readOnly, selected) => (servers[agent] ?? []).filter((name) => selected == null || selected.includes(name)).map((name) => ({ name, type: 'http' as const, url: `http://127.0.0.1:9/${name}` })))
+        const saved = AgentProfile.parse({ id: id(5), name: 'Careful builder', agent: 'claude', capability: 'develop', skills: [{ repo: 'local', skill: 'review' }], mcpServers: ['docs', 'search'], createdAt: 0, updatedAt: 0, archivedAt: null })
+        expect(chats.profileCarryOver(saved, 'codex')).toEqual({ skippedSkills: [], skippedMcpServers: ['search'] })
+        expect(chats.profileCarryOver(saved, 'gemini')).toEqual({ skippedSkills: ['review'], skippedMcpServers: ['docs', 'search'] })
+        // Left to the agent's own (no names), nothing is the saved agent's to lose.
+        expect(chats.profileCarryOver({ ...saved, skills: null, mcpServers: null }, 'gemini')).toEqual({ skippedSkills: [], skippedMcpServers: [] })
+      })
+
+      it('holds the mode to what the saved agent is set to, and refuses an agent with nothing that narrow', async () => {
+        const { member, saved } = await savedBuild('ask')
+        await squads.control(current().id, 'stop')
+        await expect(squads.handoffMember(member, 'codex', { permissionMode: 'acceptEdits' })).rejects.toMatchObject({ reason: 'chat-option-invalid', message: expect.stringContaining('比它设定的宽') })
+        // Trae has no mode that asks.
+        await expect(squads.handoffMember(member, 'trae')).rejects.toMatchObject({ reason: 'chat-option-invalid', message: expect.stringContaining(`${agentDescriptor('trae').label} 没有`) })
+        expect(current().squad.members[1]).toMatchObject({ agent: 'claude', profile: saved })
+        expect(chats.get(member)).toMatchObject({ agent: 'claude', profile: saved })
+        const handed = await squads.handoffMember(member, 'codex')
+        expect(handed.memberModes?.[id(2)]).toBe('ask')
+        expect(chats.get(member).chatOptions?.permissionMode).toBe('ask')
+      })
+    })
+
+    it('takes the mode the user picks for the rest of the run, else settles one for the new agent', async () => {
+      const { member } = await failedBuild()
+      await squads.control(current().id, 'stop')
+      const picked = await squads.handoffMember(member, 'codex', { permissionMode: 'ask' })
+      expect(picked.memberModes?.[id(2)]).toBe('ask')
+      expect(picked.manualMemberIds).toContain(id(2))
+      expect(chats.get(member).chatOptions?.permissionMode).toBe('ask')
+    })
+  })
+
   it('tells the leader to dispatch new work without retryOf', async () => {
     await start()
     await expect(squads.dispatch(leaderId(), id(2), 'Do this part', 'develop', '00000000-0000-0000-0000-000000000000')).rejects.toMatchObject({ reason: 'squad-work-not-retryable' })
@@ -1998,10 +2162,58 @@ describe('squad execution', () => {
     background(memberSession, 'member-preview', 'pnpm dev')
     complete(memberSession, 'Preview verified')
     expect(chats.get(memberId).chat?.turn).toBe('running')
+    // Its agent would wake when the command ends: the work waits for that, until the cap runs out.
+    await squads.reconcile()
+    expect(current().works[0]).toMatchObject({ state: 'running', delivered: false })
+    expect(chats.get(memberId).sessionId).toBe(memberSession)
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + BACKGROUND_WAIT_MS)
+    await squads.reconcile()
+    vi.restoreAllMocks()
     await waitFor(() => current().works[0]?.delivered === true)
     expect(chats.chatPage(memberId).items).toContainEqual(expect.objectContaining({ id: 't:member-preview', status: 'interrupted', background: true }))
-    expect(current().works[0]).toMatchObject({ state: 'completed', result: expect.stringContaining('已停止后台工作：pnpm dev') })
-    expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('已停止后台工作：pnpm dev') && message.text.includes('Preview verified'))).toHaveLength(1)
+    expect(current().works[0]).toMatchObject({ state: 'completed', result: expect.stringContaining('等后台工作超过 30 分钟，已停止成员会话和后台工作：pnpm dev') })
+    expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('pnpm dev') && message.text.includes('Preview verified'))).toHaveLength(1)
+  })
+
+  it('reads a member\'s result from the turn its background work wakes, not the one that started it', async () => {
+    await start()
+    await dispatch(id(2))
+    await releaseLeader()
+    await waitFor(() => current().works[0]?.state === 'running')
+    const memberId = current().works[0]!.conversationId!
+    const memberSession = workSession(current().works[0]!)
+    background(memberSession, 'member-build', 'sleep 60 && touch done.txt')
+    complete(memberSession, 'Waiting on the background build')
+    await squads.reconcile()
+    expect(current().works[0]).toMatchObject({ state: 'running', delivered: false })
+    // The command reports just before the turn it wakes begins: still nothing to read in between.
+    daemon.emit(memberSession, { type: 'system', subtype: 'task_notification', task_id: 'task-member-build', tool_use_id: 'member-build', status: 'completed', summary: 'done' })
+    await squads.reconcile()
+    expect(current().works[0]).toMatchObject({ state: 'running', delivered: false })
+    expect(chats.get(memberId).sessionId).toBe(memberSession)
+    daemon.emit(memberSession, { type: 'system', subtype: 'init', session_id: memberSession })
+    complete(memberSession, 'done.txt exists, build passed')
+    await waitFor(() => current().works[0]?.delivered === true)
+    expect(current().works[0]).toMatchObject({ state: 'completed', result: 'done.txt exists, build passed' })
+    expect(chats.get(memberId).sessionId).toBeNull()
+  })
+
+  it('stops a member waiting on its background work at once when the team is stopped', async () => {
+    await start()
+    await dispatch(id(2))
+    await releaseLeader()
+    await waitFor(() => current().works[0]?.state === 'running')
+    const memberId = current().works[0]!.conversationId!
+    const memberSession = workSession(current().works[0]!)
+    background(memberSession, 'member-build', 'pnpm test')
+    complete(memberSession, 'Tests running in the background')
+    await squads.reconcile()
+    expect(current().works[0]?.state).toBe('running')
+    await squads.cancel(taskId)
+    expect(current().works[0]?.state).toBe('cancelled')
+    expect(chats.get(memberId).sessionId).toBeNull()
+    expect(daemon.killed.some((entry) => entry.sessionId === memberSession)).toBe(true)
   })
 
   it('delivers to a leader with a background command and can submit after its next turn', async () => {

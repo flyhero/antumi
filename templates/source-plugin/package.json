@@ -14,7 +14,7 @@
     "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@antumi/plugin-sdk": "^0.15.0"
+    "@antumi/plugin-sdk": "^0.15.1"
   },
   "devDependencies": {
     "@types/node": "26.6.2",

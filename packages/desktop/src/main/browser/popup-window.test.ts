@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { opensAsPopup, popupBounds, popupWindowOptions } from './popup-window'
+import { opensAsPopup, opensAsWindow, popupBounds, popupWindowOptions } from './popup-window'
 
 const workArea = { x: 0, y: 0, width: 1440, height: 900 }
 
@@ -9,6 +9,14 @@ describe('what a page opens', () => {
     expect(opensAsPopup({ disposition: 'foreground-tab', features: 'width=500,height=600' })).toBe(true)
     expect(opensAsPopup({ disposition: 'foreground-tab', features: '' })).toBe(false)
     expect(opensAsPopup({ disposition: 'background-tab', features: '' })).toBe(false)
+  })
+  it('opens a window for the user\'s click or an agent acting in the tab on show, and a tab otherwise', () => {
+    const popup = { disposition: 'foreground-tab' as const, features: 'width=500,height=600' }
+    expect(opensAsWindow(popup, { byUser: true, agentActing: false, shown: true })).toBe(true)
+    expect(opensAsWindow(popup, { byUser: false, agentActing: true, shown: true })).toBe(true)
+    expect(opensAsWindow(popup, { byUser: false, agentActing: true, shown: false })).toBe(false)
+    expect(opensAsWindow(popup, { byUser: false, agentActing: false, shown: true })).toBe(false)
+    expect(opensAsWindow({ disposition: 'foreground-tab', features: '' }, { byUser: true, agentActing: true, shown: true })).toBe(false)
   })
 })
 

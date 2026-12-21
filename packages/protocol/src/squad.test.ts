@@ -8,6 +8,7 @@ import { startModes } from './unattended-permission'
 import { Task } from './task'
 import { checkScheduleTask } from './schedule'
 import { rpcSchemas } from './rpc'
+import { MOBILE_METHODS } from './mobile-access'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const fields = () => ({ name: 'Delivery', leaderId: id(1), members: [
@@ -23,6 +24,16 @@ describe('squad contracts', () => {
     expect(params.parse({ ...pick, model: null })).toEqual({ ...pick, model: null })
     expect(params.safeParse({ ...pick, model: ' ' }).success).toBe(false)
     expect(params.safeParse({ ...pick, effort: undefined }).success).toBe(false)
+  })
+
+  it('hands a member’s work to another agent with an optional route, kept off phones', () => {
+    const params = rpcSchemas['squads.handoffMember'].params
+    expect(params.parse({ id: id(4), agent: 'cursor' })).toEqual({ id: id(4), agent: 'cursor' })
+    const route = { id: id(4), agent: 'codex', note: '额度用完了', model: 'gpt', effort: null, permissionMode: 'acceptEdits', modelProvider: null }
+    expect(params.parse(route)).toEqual(route)
+    expect(params.safeParse({ id: id(4), agent: 'nobody' }).success).toBe(false)
+    expect(params.safeParse({ id: id(4) }).success).toBe(false)
+    expect(Object.keys(MOBILE_METHODS)).not.toContain('squads.handoffMember')
   })
 
   it('holds any number of members from two, the lead included', () => {

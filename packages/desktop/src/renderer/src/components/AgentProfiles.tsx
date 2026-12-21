@@ -211,6 +211,36 @@ function ProfilesView() {
     setBusy(false)
     stopSelecting()
   }
+  // Each is checked as one is; those something still uses are named and left, the rest go on one question.
+  const deleteChosen = async () => {
+    const items = picked.flatMap((id) => profiles[id] ?? [])
+    if (items.length === 0) return
+    setBusy(true)
+    try {
+      const blocked: AgentProfileDeletionBlocker[] = []
+      const clear: AgentProfile[] = []
+      let failed = false
+      await runLimited(items, 3, async (item) => {
+        const blockers = await perform((rpc) => rpc.call('agentProfiles.deleteCheck', { id: item.id }))
+        if (!blockers) { failed = true; return }
+        if (blockers.length > 0) blocked.push({ kind: blockers[0]!.kind, name: item.name }); else clear.push(item)
+      })
+      if (failed) return
+      if (clear.length > 0 && !await askConfirm({ title: t('AgentProfiles.deleteSelectedQuestion', { count: clear.length }), message: t('AgentProfiles.deleteSelectedDescription'), confirm: t('AgentProfiles.delete'), danger: true })) return
+      await runLimited(clear, 3, async (item) => {
+        const remaining = await perform((rpc) => rpc.call('agentProfiles.delete', { id: item.id }))
+        if (remaining?.length) blocked.push({ kind: remaining[0]!.kind, name: item.name })
+      })
+      if (blocked.length > 0) await askConfirm({
+        title: t('AgentProfiles.deleteBlocked'),
+        message: [t('AgentProfiles.deleteSelectedBlocked', { count: blocked.length }), '', ...blocked.map(({ kind, name }) => `• ${t(`AgentProfiles.deleteBlocker.${kind}`)} · ${name}`)].join('\n'),
+        confirm: t('AgentProfiles.deleteBlockedClose'), cancel: false
+      })
+      stopSelecting()
+    } finally {
+      setBusy(false)
+    }
+  }
   const archive = async (item: AgentProfile) => {
     // Core pauses the routines that run it; restoring it leaves them paused, for the user to start.
     const running = item.archivedAt === null ? routines.filter((routine) => routine.enabled && routine.target.kind === 'profile' && routine.target.profileId === item.id).length : 0
@@ -258,6 +288,7 @@ function ProfilesView() {
           <button type="button" className="button ghost" disabled={shown.length === 0} onClick={() => setChosen(picked.length === shown.length ? [] : shown.map((item) => item.id))}>{t('AgentGroups.selectAll')}</button>
           <button type="button" className="button" aria-haspopup="menu" disabled={picked.length === 0} onClick={(event) => { const trigger = event.currentTarget; setMoving({ at: menuBelow(trigger), trigger, ids: picked, batch: true }) }}><FolderIcon />{t('AgentGroups.moveTo')}<ChevronDownIcon /></button>
           {tab === 'active' && <button type="button" className="button" disabled={picked.length === 0 || busy} onClick={() => void archiveChosen()}><ArchiveIcon />{t('AgentProfiles.archive')}</button>}
+          {canDelete && (tab === 'archived' || canDeleteActive) && <button type="button" className="button danger" disabled={picked.length === 0 || busy} onClick={() => void deleteChosen()}><TrashIcon />{t('AgentProfiles.deleteSelected')}</button>}
           <button type="button" className="button primary" onClick={stopSelecting}>{t('AgentGroups.done')}</button>
         </div>
         : shown.length > 0 && <button type="button" className="button ghost agent-select-button" onClick={() => setSelecting(true)}>{t('AgentGroups.select')}</button>} />}

@@ -88,6 +88,28 @@ describe('SkillsSettingsSection', () => {
     } finally { vi.stubGlobal('window', previous) }
   })
 
+  const workbuddy = { tool: 'workbuddy', status: 'ok', version: null, path: '/bin/codebuddy', signedIn: null } as const
+  const withPlugins = () => useCore.setState({ rpc: { features: ['workbuddy-plugins'] } as never, environment: { checkedAt: 1, searchPath: [], checks: [workbuddy] } })
+
+  it('offers WorkBuddy’s plugins as a tab once its command line is here, with no account needed', () => {
+    expect(renderToStaticMarkup(createElement(SkillsSettingsSection))).not.toContain('WorkBuddy 插件')
+    withPlugins()
+    const html = renderToStaticMarkup(createElement(SkillsSettingsSection))
+    expect(html.match(/role="radiogroup"/g)).toHaveLength(1)
+    expect(html).toContain('WorkBuddy 插件')
+    expect(html).not.toContain('浏览插件市场')
+  })
+
+  it('opens on WorkBuddy’s plugins when asked from the accounts page, and points to a sign-in while there is none', () => {
+    withPlugins()
+    useCore.setState({ settingsSection: 'workbuddy-plugins' })
+    const render = () => renderToStaticMarkup(createElement(SkillsSettingsSection))
+    expect(render()).toContain('浏览插件市场')
+    expect(render()).toContain('去登录')
+    useCore.setState({ accounts: { accounts: [{ id: 'default', agent: 'workbuddy', label: null, email: null, plan: null, signedIn: true, createdAt: 0 }], active: {}, autoSwitch: true } })
+    expect(render()).not.toContain('去登录')
+  })
+
   it('shows activation when supported without introducing a second navigation level', () => {
     useCore.setState({ rpc: { features: ['skills-search', 'skills-activation'] } as never, skillRepos: [{ ...repo('https://github.com/team/skills'), skills: [{ name: 'review', description: 'Reviews code.', dir: 'skills/review', problem: null }], activation: { mode: 'selected', skills: ['review'], agents: null } }] })
     const html = renderToStaticMarkup(createElement(SkillsSettingsSection))

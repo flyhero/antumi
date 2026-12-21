@@ -27,6 +27,7 @@
 | 手机、微信、不在同一个 Wi‑Fi | 在手机上使用 |
 | 让同事在 Slack、飞书、钉钉里提问 | 让同事在 Slack、飞书或钉钉上提问 |
 | 预约、定时、分屏、小助手、移交、导出对话 | 常用功能 |
+| 某个设置不知道在哪；不让会话出现在原来的客户端；改语言、关窗口行为、开机启动、代理、自动归档 | 设置速查 |
 | 数据存在哪、会不会上传 | 数据在哪、安全吗 |
 | 快捷键 | 快捷键 |
 | 某个具体问题或报错 | 常见问题、排错清单 |
@@ -368,7 +369,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 - 要你确认的事只有你能答：委派出去的成员、团队成员、后台子 Agent 的确认请求，最后都汇总到「总览」的「等你处理」，不会有人替你点头。
 - 聊天平台的接入默认锁死只读：只能读你选的项目里没被 `.gitignore` 忽略的文件，不碰这台电脑上别的东西；只有你把某个接入设成「放开」，它才按智能体自己的权限做事。
 - 工作方式「只协调」：智能体只派活不动手，靠工作指令约束。
-- [**设置 → 运行与权限 → 权限**](antumi:settings/permissions) 里可以控制 Agent 能不能读你在 Antumi 里的会话记录，以及预约运行用的权限。
+- [**设置 → 运行与权限 → 权限**](antumi:settings/permissions) 里设新会话默认用哪种权限模式，以及预约运行用的权限；Agent 能不能读你在 Antumi 里的会话记录，在 [**内置工具**](antumi:settings/antumi-tools) 页签的「读取 Antumi 记录」里开关。
 
 ## 任务来源
 
@@ -556,7 +557,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 需要参考之前讨论的方案时，在输入框输入 `@`，切到 **会话**，按标题、项目或 Agent 查找并选择，再写下要做的事。当前 Agent 会按需读取被引用的历史记录，继续在当前目录工作；发送后的会话标题可点击打开原对话。
 
-会话分类需要在 [设置 → 运行与权限 → 权限](antumi:settings/permissions) 中开启 **让 Agent 读你在 Antumi 里的记录**；开启后从 Agent 下次启动起提供读取工具，关闭后立即停止读取。移交用于换 Agent 接手当前工作，跨会话引用用于补充参考资料。
+会话分类需要在 [设置 → 运行与权限 → 内置工具](antumi:settings/antumi-tools) 中开启 **读取 Antumi 记录**；开启后从 Agent 下次启动起提供读取工具，关闭后立即停止读取。移交用于换 Agent 接手当前工作，跨会话引用用于补充参考资料。
 
 ### 预约：额度恢复后或到点再发
 
@@ -619,6 +620,80 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 | 导入会话 | [设置 → 会话](antumi:settings/conversation) 页右上的「导入会话」入口：把终端里聊到一半的 CLI 会话导进 Antumi 接着聊 |
 | 用量 | [设置 → 用量额度](antumi:settings/usage)：统计一段时间内的用量，并估计额度什么时候用完 |
 | 技能与 MCP | [设置 → 技能](antumi:settings/skills) 管理技能库，设置 → MCP 接你自己的 MCP 服务器 |
+
+## 设置速查
+
+左下角齿轮或 ⌘, 打开设置。左侧栏分「界面」「智能体」「工作区」「集成」「扩展」「其他」六组，顶部有搜索框：直接搜「隔离」「代理」「开机」「归档」这类词，会跳到对应的页。个别页只在后端支持时才出现，找不到就先看 [设置 → 更新](antumi:settings/about) 里的版本号。
+
+### 不让会话出现在原来的客户端：隔离会话
+
+默认情况下，Antumi 开的会话由 Agent 写进它自己的历史目录，所以 Agent 原来的桌面客户端或命令行的会话列表里也能看到它们。不想让它们混在一起，就开 [**设置 → 会话 → 隔离会话**](antumi:settings/conversation-isolation)：
+
+- 每个 Agent 一个开关，默认关闭。开启后，这个 Agent 的**新会话**只出现在 Antumi，历史存在 `~/.antumi/agent-homes/<Agent>/` 下。
+- 已有的会话不动，继续用它们各自原来的历史目录；关掉开关也不会把会话搬回去。
+- 页面只列出支持的 Agent，如 Codex、Kimi、DeepSeek Harness、OpenCode、Pi、omp、Gemini、Hermes、MiniMax Code、Kiro、CodeBuddy、WorkBuddy、Qoder，以你看到的为准。Claude Code 目前不在其中。
+- Gemini、Hermes 用 OAuth 登录的，以及 OpenCode 数据库里保存的登录，在隔离目录里要单独登录一次；OpenCode 用 Antumi 里配好的服务商不受影响。
+
+### 界面
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 换浅色 / 深色主题，改配色、聊天和终端的字体字号、聊天宽度、Markdown 主题，设自定义背景 | [设置 → 外观](antumi:settings/appearance) |
+| 改界面语言；让后台暂停循环动画省资源 | [设置 → 通用](antumi:settings/general) |
+| 登录系统时自动启动 Antumi；点关闭按钮时是最小化到托盘、直接退出还是每次问 | 设置 → 通用（「启动」「窗口与托盘」，部分系统没有） |
+| 看附件和图片占了多少磁盘，清理没人用的，开关自动清理 | 设置 → 通用 →「存储」 |
+| 系统通知、屏幕顶部的灵动岛（关闭 / 需要我时弹出 / 始终）、弹幕 | [设置 → 通知](antumi:settings/notifications) |
+| 把「等你确认」「本轮结束」「工作失败」发到钉钉、飞书、Lark、企业微信、Slack 群 | 设置 → 通知 → Webhook，最多添加 5 个，每个可选只说有事、带标题或带摘要 |
+| 桌面宠物：换宠物、大小、透明度、勿扰、状态面板、权限气泡；也能导入 Antumi 或 Codex 格式的宠物 | [设置 → 宠物](antumi:settings/pet) |
+| 状态栏里显示不显示额度、显示哪些 Agent 的、百分比按「已用」还是「剩余」算 | [设置 → 用量额度](antumi:settings/usage) |
+| 改快捷键 | [设置 → 快捷键](antumi:settings/keyboard-shortcuts) |
+
+### 智能体
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 看 Agent 装没装、登录没、重新检测；停用不想用的 Agent | [设置 → 外部智能体](antumi:settings/agents) |
+| 让 Agent 走代理（Clash 等）：跟随系统、手动填地址或不用代理，还能按 Agent 单独定，并测试连通 | 设置 → 外部智能体 →「代理」 |
+| Claude Code 的自动压缩窗口、让它用你的 Chrome；Claude Code 的「提示词建议」和 Codex 的「显示预测消息」（回答后用灰字预测你的下一条消息） | 设置 → 外部智能体，点对应 Agent 那一行的齿轮 |
+| 加账号、额度用完自动换号 | [设置 → 账号](antumi:settings/accounts) |
+| 用第三方编程套餐、中转 API，导入 CC Switch | [设置 → 服务商](antumi:settings/model-providers) |
+| 限制同时运行的 Agent 数量；Agent 工作时保持电脑唤醒 | [设置 → 运行与权限 → 运行](antumi:settings/run) |
+| 新建会话默认用哪种权限模式；预约、定时运行用什么权限 | [设置 → 运行与权限 → 权限](antumi:settings/permissions) |
+| 决定 Agent 能用哪些 Antumi 自带的工具：终端、Pull Request、内置浏览器、待办、读取 Antumi 记录，以及管理智能体、团队、预约、技能等 | [设置 → 运行与权限 → 内置工具](antumi:settings/antumi-tools)。关掉的工具不再占 Agent 的上下文，从 Agent 下次启动起生效 |
+
+### 工作区
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 管理最近用过的项目、改项目名和图标样式；设置新建 worktree 时要复制的文件（如 `.env`）、新建后跑的 setup 命令、提交验收前跑的 check 命令 | [设置 → 项目](antumi:settings/projects)，点项目行上的「项目配置」 |
+| 给所有 Agent 写一份共用的编码规则，全局的或只对某个项目生效 | 设置 → 项目 →「编码规则」 |
+| 会话标题由 AI 总结（首轮或每轮更新）；自动归档很久没动的会话；worktree 放在哪个目录；自动清理用不上的 worktree；任务的 PR 合并后自动设为已完成；翻译；轻量任务用哪个模型 | [设置 → 会话 → 常规](antumi:settings/conversation) |
+| 查看已归档的会话，批量永久删除 | 设置 → 会话 →「已归档」 |
+| 把常用的指令存成聊天命令 | 设置 → 会话 →「聊天命令」 |
+| 把终端里聊到一半的会话导进来 | 设置 → 会话页右上「导入会话」 |
+| 在聊天里用麦克风口述：选本地离线模型或 OpenAI 兼容接口、按住说话还是点按切换、麦克风设备 | [设置 → 语音输入](antumi:settings/voice) |
+| Windows 上让后端跑在 WSL 里，或放到一台 Linux 服务器上 | [设置 → 运行位置](antumi:settings/backend-location) |
+
+### 集成与扩展
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 装、更新、卸载插件，包括任务来源插件 | [设置 → 插件](antumi:settings/plugins) |
+| 配 GitHub、Jira、Linear、禅道的站点、筛选条件和登录，同步到收件箱 | 设置 → 任务来源 |
+| 让 Agent 读你的 Markdown 文件夹或 Obsidian 库，并在你要求时记笔记；可以设成只读 | [设置 → 知识库](antumi:settings/knowledge) |
+| Agent 打开网页时是否自动显示浏览器；哪些网站始终允许 Agent 访问 | [设置 → 浏览器](antumi:settings/browser) |
+| 手机配对、在外面连电脑、个人微信、手机推送 | [设置 → 手机](antumi:settings/mobile) |
+| 装、更新、停用技能 | [设置 → 技能](antumi:settings/skills) |
+| 给 Agent 接 MCP 服务器，选哪些 Agent 能用 | 设置 → MCP |
+| 换电脑：把智能体、团队、群聊配置、聊天命令、服务商和 MCP 导出成文件，在另一台电脑上预览后导入 | 设置 → 配置迁移 |
+
+### 其他
+
+| 想做什么 | 去哪里 |
+| --- | --- |
+| 看版本、检查更新、选自动更新或抢先版；看 Git 和后端连接状态 | [设置 → 更新](antumi:settings/about) |
+| 反馈问题、加交流群、分享或赞助 Antumi | 设置 → 支持与反馈 |
+| 排查 Agent 的怪问题：记录 Antumi 和 Agent 之间的原始数据 | 设置 → 调试（默认关，记录会越积越大，查完关掉） |
 
 ## 数据在哪、安全吗
 
@@ -685,6 +760,10 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 **Linux 上 AppImage 打不开？** Ubuntu 22.04 及以上要先 `sudo apt install libfuse2`；Ubuntu 23.10 及以上若报 sandbox 错误，改用 deb，或加 `--no-sandbox`。
 
+**Agent 连不上网，要走代理怎么办？** [设置 → 外部智能体](antumi:settings/agents) 的「代理」页签：选「跟随系统」或手动填地址，点「测试代理」确认通；也可以给某个 Agent 单独设成使用或不使用代理。新启动的 Agent 进程立即生效，已在运行的会话要重启或新开。
+
+**点关闭按钮想直接退出，或不想开机自动启动？** 在 [设置 → 通用](antumi:settings/general) 里改「点击关闭按钮时」和「登录时启动 Antumi」。界面语言、后台暂停动画也在这一页。
+
 **怎么从源码运行？** 需要 Node ≥ 22.14 和 pnpm 12：`git clone` 后 `pnpm install`，再用 `ANTUMI_HOME=~/.antumi-demo pnpm dev`。把 `ANTUMI_HOME` 指到一个测试目录，避免碰到自己的真实数据。
 
 ### 任务与会话
@@ -698,6 +777,8 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 **worktree 会占很多磁盘吗？会自动删吗？** worktree 里可能是 Agent 工作的唯一副本，所以只在你手动清理、或确认里面没有任何东西时才会删，并且不带 force、保留分支。
 
 **能同时跑多个任务吗？有上限吗？** 可以。实际并发受 Agent 额度和「设置 → 运行与权限 → 运行」里的并发限制约束；一个会话同时在外的委派、团队调用和派出的任务合计最多 10 个。
+
+**怎么不让 Antumi 里的会话出现在 Agent 原来的客户端里？** 到 [设置 → 会话 → 隔离会话](antumi:settings/conversation-isolation) 给这个 Agent 打开开关，之后新开的会话只留在 Antumi；已有的会话不动。Claude Code 暂不支持，详见「设置速查」。
 
 **任务或会话的对话能导出吗？** 任务的对话能：任务详情或聊天页右上角 **更多操作 → 导出对话为 Markdown**。普通会话目前没有导出入口，可以用 `@` 引用把它带进新对话。
 

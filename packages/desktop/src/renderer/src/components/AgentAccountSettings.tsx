@@ -1,7 +1,7 @@
 import { getLocale, t } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { AGENT_KINDS, DEFAULT_ACCOUNT, accountAuthState, accountUsage, accountsSupported, activeAccount, agentDescriptor, isAgentKind, type AccountCredits, type AccountKey, type AgentAccount, type AgentKind, type WorkbuddyPlugin } from '@antumi/protocol'
-import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCheckinEnabled, setAccountCredits, setAccountKey, clearAccountCredits, installWorkbuddyPlugin, uninstallWorkbuddyPlugin, useWorkbuddyPluginsSupported, workbuddyPlugins, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInEditions, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountOwnCheckinSupported, useAccountKeysSupported, useCore } from '../core-store'
+import { AGENT_KINDS, DEFAULT_ACCOUNT, accountAuthState, accountUsage, accountsSupported, activeAccount, agentDescriptor, isAgentKind, type AccountCredits, type AccountKey, type AgentAccount, type AgentKind } from '@antumi/protocol'
+import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCheckinEnabled, setAccountCredits, setAccountKey, clearAccountCredits, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInEditions, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountOwnCheckinSupported, useAccountKeysSupported, useCore } from '../core-store'
 import { accountName, accountsOf } from '../agent-accounts'
 import { filesHere } from '../desktop-bridge'
 import { agentLabel } from '../labels'
@@ -13,6 +13,7 @@ import { FIRST_LOOK_MS, SEARCH_MS, START as POLL_START, WATCH_MS, afterLook, typ
 import { ContextMenu, type MenuPoint } from './ContextMenu'
 import { AgentIcon, MoreIcon, PersonIcon } from './icons'
 import { SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
+import { WORKBUDDY_PLUGINS_TAB } from './WorkbuddyPlugins'
 
 function UsageSummary({ account }: { account: AgentAccount }) {
   const usage = useCore((s) => accountUsage(s.accountUsage, account.agent, account.id))
@@ -447,79 +448,6 @@ function TerminalAccount({ agent }: { agent: AgentKind }) {
 }
 
 // Each agent's accounts, the one its next process starts on, and whether a usage limit moves it on.
-// WorkBuddy's plugins: the two marketplaces' listing (downloaded when asked, not on every visit), searchable, each with who made it,
-// installed or removed one at a time. Installing asks first: a plugin is third-party code the agent runs.
-function WorkbuddyPluginsPanel() {
-  const supported = useWorkbuddyPluginsSupported()
-  const [plugins, setPlugins] = useState<WorkbuddyPlugin[] | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const [query, setQuery] = useState('')
-  const [installedOnly, setInstalledOnly] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
-  // The plugin whose install waits on the user's yes: it is third-party code.
-  const [confirming, setConfirming] = useState<string | null>(null)
-  if (!supported) return null
-  const load = async () => {
-    setLoading(true)
-    setFailed(false)
-    try {
-      const found = await workbuddyPlugins()
-      if (found) setPlugins(found)
-      else setFailed(true)
-    } finally {
-      setLoading(false)
-    }
-  }
-  const change = async (plugin: WorkbuddyPlugin) => {
-    if (busy) return
-    setConfirming(null)
-    setBusy(plugin.id)
-    try {
-      const done = plugin.installed ? await uninstallWorkbuddyPlugin(plugin.id) : await installWorkbuddyPlugin(plugin.id)
-      if (done) setPlugins((current) => current?.map((each) => (each.id === plugin.id ? { ...each, installed: !plugin.installed } : each)) ?? current)
-    } finally {
-      setBusy(null)
-    }
-  }
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const shown = (plugins ?? []).filter((plugin) => (!installedOnly || plugin.installed) && words.every((word) => `${plugin.name} ${plugin.description} ${plugin.author ?? ''} ${plugin.category ?? ''}`.toLowerCase().includes(word)))
-  return (
-    <section className="account-agent-group workbuddy-plugins" aria-label={t('WorkbuddyPlugins.title')}>
-      <header className="account-agent-heading"><h3>{t('WorkbuddyPlugins.title')}</h3></header>
-      <div className="settings-card">
-        <p className="settings-row-description">{t('WorkbuddyPlugins.intro')}</p>
-        <p className="settings-quota-note" role="note">{t('WorkbuddyPlugins.warning')}</p>
-        {plugins === null
-          ? <div className="chat-command-actions"><button type="button" className="button" disabled={loading} onClick={() => void load()}>{loading ? t('WorkbuddyPlugins.loading') : t('WorkbuddyPlugins.load')}</button>{failed && <span className="settings-quota-note">{t('WorkbuddyPlugins.failed')}</span>}</div>
-          : <>
-            <div className="chat-command-actions">
-              <input className="input" type="search" aria-label={t('WorkbuddyPlugins.search')} placeholder={t('WorkbuddyPlugins.search')} value={query} onChange={(event) => setQuery(event.target.value)} />
-              <label className="settings-inline-check"><input type="checkbox" checked={installedOnly} onChange={(event) => setInstalledOnly(event.target.checked)} />{t('WorkbuddyPlugins.installedOnly')}</label>
-            </div>
-            {shown.length === 0 ? <p className="settings-quota-note">{t('WorkbuddyPlugins.none')}</p> : <ul className="workbuddy-plugin-list">
-              {shown.map((plugin) => <li key={plugin.id}>
-                <div className="settings-row">
-                <div className="settings-row-text">
-                  <span className="settings-row-label">{plugin.name}{plugin.version ? <span className="agent-row-pill">{plugin.version}</span> : null}{plugin.installed ? <span className="environment-pill" data-level="ok">{t('InstalledAgentsSettings.installed')}</span> : null}</span>
-                  <p className="settings-row-description">{plugin.description}</p>
-                  <p className="settings-quota-note">{plugin.author ? t('WorkbuddyPlugins.by', { value1: plugin.author }) : t('WorkbuddyPlugins.unknownAuthor')} · {plugin.marketplace}</p>
-                </div>
-                <button type="button" className={plugin.installed ? 'button ghost' : 'button'} disabled={busy !== null} onClick={() => plugin.installed ? void change(plugin) : setConfirming(plugin.id)}>{plugin.installed ? t('WorkbuddyPlugins.uninstall') : t('WorkbuddyPlugins.install')}</button>
-                </div>
-                {confirming === plugin.id && !plugin.installed && <div className="account-remove-confirm">
-                  <p>{plugin.author ? t('WorkbuddyPlugins.confirm', { value1: plugin.name, value2: plugin.author }) : t('WorkbuddyPlugins.confirmUnknownAuthor', { value1: plugin.name })}</p>
-                  <button type="button" className="button" disabled={busy !== null} onClick={() => void change(plugin)}>{t('WorkbuddyPlugins.install')}</button>
-                  <button type="button" className="button ghost" disabled={busy !== null} onClick={() => setConfirming(null)}>{t('ChatCommandSettings.cancel')}</button>
-                </div>}
-              </li>)}
-            </ul>}
-          </>}
-      </div>
-    </section>
-  )
-}
-
 export function AgentAccountSettings() {
   const connected = useCore((s) => s.connection === 'connected')
   const accounts = useCore((s) => s.accounts)
@@ -551,7 +479,10 @@ export function AgentAccountSettings() {
         return <section key={agent} className="account-agent-group" aria-label={agentLabel(agent)}>
           <header className="account-agent-heading">
             <h3><AgentIcon agent={agent} />{agentLabel(agent)}<span>{t('SettingsPage.accountCount', { count: own.length })}</span></h3>
-            <AddAccount agent={agent} />
+            <div className="chat-command-actions account-add">
+              {agentDescriptor(agent).accountPlugins && <button type="button" className="button ghost" onClick={() => setSettingsOpen(true, WORKBUDDY_PLUGINS_TAB)}>{t('WorkbuddyPlugins.manage')}</button>}
+              <AddAccount agent={agent} />
+            </div>
           </header>
           <div className="settings-card">
             <CheckinEnable agent={agent} enabled={checkinEnabled} />
@@ -561,7 +492,6 @@ export function AgentAccountSettings() {
         </section>
       })}
       {nativeAccounts.map(({ agent, signedIn }) => <NativeAccount key={agent} agent={agent} signedIn={signedIn} />)}
-      {agents.some((agent) => agentDescriptor(agent).accountPlugins) && <WorkbuddyPluginsPanel />}
       {agents.length > 0 && <details className="settings-disclosure"><summary>{t('SettingsPage.accountSwitchingHelp')}</summary><p>{t('AgentAccounts.intro')}</p></details>}
     </div>
   )

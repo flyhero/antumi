@@ -63,6 +63,7 @@ import { VoiceSettings } from './VoiceSettings'
 import { DefaultPermissionModeSettings } from './DefaultPermissionModeSettings'
 import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
 import { SkillsSettingsSection } from './SkillsSettingsSection'
+import { WORKBUDDY_PLUGINS_TAB } from './WorkbuddyPlugins'
 import { McpSettingsSection } from './McpSettingsSection'
 import { ConfigTransferSettings } from './ConfigTransferSettings'
 import { SessionImportSettings } from './SessionImportSettings'
@@ -1101,7 +1102,7 @@ const SKILLS_SECTION: Section = localized(() => ({
   group: t('SettingsPage.extensions'),
   title: t('SettingsPage.skills'),
   description: t('SettingsPage.installAgentSkillsSkillMdFromGitRepositories'),
-  keywords: [t('SettingsPage.skills'), 'skill', 'skills', t('SettingsPage.plugins'), 'plugin', 'obsidian', 'markdown', t('SettingsPage.install'), t('SettingsPage.update'), t('SettingsPage.rollback'), t('SettingsPage.repository'), 'git', ...AGENT_KINDS],
+  keywords: [t('SettingsPage.skills'), 'skill', 'skills', t('SettingsPage.plugins'), 'plugin', 'obsidian', 'markdown', t('SettingsPage.install'), t('SettingsPage.update'), t('SettingsPage.rollback'), t('SettingsPage.repository'), 'git', ...AGENT_KINDS, t('WorkbuddyPlugins.title'), 'workbuddy'],
   Icon: BoltIcon,
   Body: SkillsSettingsSection,
   grouped: true
@@ -1353,6 +1354,7 @@ export function SettingsPage() {
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'
   if (requestedId === 'danmaku' || requestedId === 'webhooks') activeId = 'notifications'
+  if (requestedId === WORKBUDDY_PLUGINS_TAB) activeId = 'skills'
   if (requestedId === 'startup' || requestedId === 'window-tray' || requestedId === 'storage') activeId = 'general'
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [requestedId])
@@ -1387,6 +1389,10 @@ export function SettingsPage() {
   const action = active?.action
   const actionOpen = action !== undefined && action.id === selectedId
   const body = panel && selectedId ? <panel.Body key={panel.id} selectedId={selectedId} onSelect={select} /> : null
+  const [footerVersion, setFooterVersion] = useState(packageJson.version)
+  useEffect(() => {
+    void appVersion().then((running) => { if (running) setFooterVersion(running) })
+  }, [])
 
   return (
     <div className="settings">
@@ -1428,7 +1434,7 @@ export function SettingsPage() {
             </div>
           ))}
         </nav>
-        <footer className="settings-nav-footer"><span>Antumi</span><span>v{packageJson.version}</span></footer>
+        <footer className="settings-nav-footer"><span>Antumi</span><span>v{footerVersion}</span></footer>
       </aside>
 
       <main className="settings-content" ref={content}>

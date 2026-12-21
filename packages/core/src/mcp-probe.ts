@@ -29,7 +29,9 @@ export async function probeMcpServer(server: ResolvedMcpServer, now: () => numbe
     const tools = await Promise.race([listTools(connection.exchange, connection.notify), timer])
     return { ok: true, tools, error: null, stderr: connection.stderr(), at: now() }
   } catch (error) {
-    return { ok: false, tools: [], error: error instanceof Error ? error.message : String(error), stderr: connection.stderr(), at: now() }
+    const message = error instanceof Error ? error.message : String(error)
+    // A remote server that refuses for want of a sign-in says so, for the settings page to offer one.
+    return { ok: false, tools: [], error: message, stderr: connection.stderr(), at: now(), ...(connection.refused() === 401 ? { signInRequired: true } : {}) }
   } finally {
     await connection.close()
   }
@@ -67,7 +69,7 @@ function failed(reply: Message | null, step: string): void {
   }
 }
 
-type Connection = { exchange: Exchange; notify: (message: Message) => Promise<void>; stderr: () => string | null; close: () => Promise<void> }
+type Connection = { exchange: Exchange; notify: (message: Message) => Promise<void>; stderr: () => string | null; refused: () => number | null; close: () => Promise<void> }
 
 function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>): Connection {
   // Its own process group, so what npx started goes with it.
@@ -113,6 +115,7 @@ function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 
     },
     notify: write,
     stderr: () => stderr.trim() || null,
+    refused: () => null,
     close: async () => {
       if (child.exitCode !== null || child.signalCode !== null) return
       try {
@@ -126,7 +129,8 @@ function openCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 
 }
 
 function openHttp(transport: Extract<ResolvedMcpServer['transport'], { type: 'http' }>): Connection {
-  const session = new McpHttpSession(transport.url, transport.headers)
+  // The sign-in's token goes as the bearer token; a request header the user set is kept beside it.
+  const session = new McpHttpSession(transport.url, transport.auth ? { ...transport.headers, Authorization: `Bearer ${transport.auth.access}` } : transport.headers)
   return {
     exchange: async (message) => {
       let reply: Message | null = null
@@ -137,6 +141,7 @@ function openHttp(transport: Extract<ResolvedMcpServer['transport'], { type: 'ht
     },
     notify: (message) => session.send(message, () => {}),
     stderr: () => null,
+    refused: () => session.refused(),
     close: () => session.close()
   }
 }

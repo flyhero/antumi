@@ -906,7 +906,12 @@
     "memoryOff": "已关闭",
     "memoryCount": "{count} 条",
     "memoryCountWaiting": "{count} 条 · {waiting} 条待确认",
-    "memorySaveHint": "记忆条目的改动立即生效；「记下的直接生效」随配置保存。"
+    "memorySaveHint": "记忆条目的改动立即生效；「记下的直接生效」随配置保存。",
+    "selectAllTargets": "全选",
+    "selectNoTargets": "全不选",
+    "selectGroup": "全选本组",
+    "clearGroup": "取消本组",
+    "targetLimit": "最多可调用 {count} 个，其余没有选中。"
   },
   "AgentRoutines": {
     "hint": "在定时任务页里新建和修改。",
@@ -1133,7 +1138,11 @@
     "audienceChannelsDetail": "渠道运行只读指定项目，不使用本地技能、MCP 或委派能力。可同时开启本地使用。",
     "audienceLocked": "关闭聊天平台入口前，请先移除下面的接入。",
     "channelsRunHint": "在聊天平台上它始终只读，没有命令行，也不加载外部智能体自己的设置、技能和 MCP。",
-    "discussions": "群聊配置"
+    "discussions": "群聊配置",
+    "deleteSelected": "删除",
+    "deleteSelectedQuestion": "永久删除 {count} 个智能体？",
+    "deleteSelectedDescription": "它们的配置和记忆将永久删除，名称可以重新使用。聊天、任务记录和工作文件会保留。以后可能还要用的话，建议改为归档。",
+    "deleteSelectedBlocked": "有 {count} 个智能体没有删除，因为还有工作或设置在用它："
   },
   "SchedulePicker": {
     "schedule": "预约",
@@ -2175,7 +2184,15 @@
     "import_1237": "导入 {value1} 个",
     "agentConfigurationsStayUntouchedAndTheirExistingServers": "不改 Agent 自己的配置，它自己配的服务器照常加载；改动下次启动起生效。MCP 服务器能读写数据、能联网，只添加你信任的；需要确认的调用会在聊天里问你。",
     "importFromClaudeCodexCursor": "从 Claude / Codex / Cursor 导入",
-    "addServer": "添加服务器"
+    "addServer": "添加服务器",
+    "signIn": "登录",
+    "signOut": "退出登录",
+    "signedIn": "已登录",
+    "signInRequired": "这个服务器要求登录后才能连接。",
+    "signInDone": "登录成功，令牌由 Antumi 自动续期。",
+    "clientId": "客户端 ID",
+    "clientIdOptional": "可选",
+    "clientIdHint": "登录服务不支持自动登记时才需要填，填它给你的客户端 ID；其余情况留空。"
   },
   "SettingsPage": {
     "quotaAuthExpired": "登录已过期，请重新登录；已有读数可能已过时。",
@@ -3828,6 +3845,10 @@
     "stopTheCurrentAndHandOffTo": "停止当前的 {value1}，然后交给 {value2} 接着做？",
     "permissionMode": "权限模式",
     "thisCoreCannotHandOffImagesYet": "当前 core 还不支持带图片移交，请先升级 core",
+    "memberWorking": "成员正在工作，先停止它再移交",
+    "memberImages": "团队成员的工作移交时不能带图片，请先移除",
+    "memberQueued": "这项工作正在排队，等它开始后再移交",
+    "memberDone": "这项工作已经完成，不用移交",
     "keepsProvider": "沿用服务商「{value1}」",
     "ownAccountInstead": "用自己的账号：「{value1}」不服务它"
   },
@@ -6717,8 +6738,7 @@
   },
   "WorkbuddyPlugins": {
     "title": "WorkBuddy 插件",
-    "intro": "WorkBuddy 自己的技能和专家工具，来自它的两个插件市场。装在 WorkBuddy 专用的地方，所有 WorkBuddy 账号共用，不影响 CodeBuddy。新开的 WorkBuddy 对话才会用上。",
-    "warning": "插件是第三方代码，WorkBuddy 的对话会运行它。只装你信任的作者的插件。",
+    "intro": "WorkBuddy 的技能和专家工具，所有账号共用，新开的对话才生效。",
     "load": "浏览插件市场",
     "loading": "正在下载插件市场…",
     "search": "搜索插件",
@@ -6729,6 +6749,9 @@
     "unknownAuthor": "作者未写明",
     "none": "没有符合的插件",
     "failed": "读不到插件市场，稍后再试",
+    "manage": "管理插件",
+    "signIn": "去登录",
+    "signInHint": "未登录 WorkBuddy，登录后才能在对话里用上。",
     "confirm": "安装「{value1}」？它是{value2}写的第三方代码，WorkBuddy 的对话会运行它。",
     "confirmUnknownAuthor": "安装「{value1}」？它是第三方代码（作者未写明），WorkBuddy 的对话会运行它。"
   },

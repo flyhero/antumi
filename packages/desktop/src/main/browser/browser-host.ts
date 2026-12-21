@@ -11,7 +11,7 @@ import { HostGate } from './host-gate'
 import { startHostServer, type HostServer } from './host-server'
 import { startTabProxy } from './tab-cdp-proxy'
 import { TabRegistry, type Tab } from './tabs'
-import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, siteUserAgent, type SiteUserAgent } from './user-agent'
+import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, nextSiteUserAgent, siteUserAgent, type SiteUserAgent, type SiteUserAgents } from './user-agent'
 import { applyViewport, deviceOf } from './viewport'
 import type { WindowSlot } from './window-slot'
 import { bindBrowserShortcuts } from './browser-shortcuts'
@@ -20,7 +20,7 @@ import { BrowserCapture } from './browser-capture'
 import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
 import { UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
-import { opensAsPopup, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
+import { opensAsWindow, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
 
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
 const PARTITION = 'persist:antumi-browser'
@@ -37,8 +37,8 @@ const GOOGLE_REQUESTS = ['*://google.com/*', '*://*.google.com/*', '*://accounts
 // followSiteUserAgent; requests to Google say Chrome here, and every request from a tab on Google's
 // sign-in says Android, so a page never contradicts itself. Set up once a session: Electron keeps
 // one header listener per session.
-const sessionAgents = new WeakMap<Session, Record<SiteUserAgent, string>>()
-function siteUserAgents(target: Session): Record<SiteUserAgent, string> {
+const sessionAgents = new WeakMap<Session, SiteUserAgents>()
+function siteUserAgents(target: Session): SiteUserAgents {
   const known = sessionAgents.get(target)
   if (known) return known
   const own = target.getUserAgent()
@@ -59,7 +59,9 @@ function siteUserAgents(target: Session): Record<SiteUserAgent, string> {
 // it once the redirect is under way makes Chromium reload the page it came from.
 // heldAtSize: whether the tab is held at a phone's or a tablet's size, which already passes for
 // Android (applyViewport) and keeps doing so.
-function followSiteUserAgent(contents: WebContents, heldAtSize: () => boolean): void {
+// keepAndroid: a popup that has taken Android on Google's sign-in keeps it after leaving Google;
+// reloading that redirect to switch names back would drop the window.opener its login answers on.
+function followSiteUserAgent(contents: WebContents, heldAtSize: () => boolean, keepAndroid = false): void {
   const agents = siteUserAgents(contents.session)
   const become = (agent: string) => {
     const wasAndroid = contents.getUserAgent() === agents.android
@@ -72,11 +74,11 @@ function followSiteUserAgent(contents: WebContents, heldAtSize: () => boolean): 
   }
   contents.on('did-start-navigation', (details) => {
     if (!details.isMainFrame || details.isSameDocument) return
-    const agent = agents[siteUserAgent(details.url)]
+    const agent = nextSiteUserAgent(agents, contents.getUserAgent(), details.url, keepAndroid)
     if (contents.getUserAgent() !== agent) become(agent)
   })
   contents.on('will-redirect', (details) => {
-    const agent = agents[siteUserAgent(details.url)]
+    const agent = nextSiteUserAgent(agents, contents.getUserAgent(), details.url, keepAndroid)
     if (!details.isMainFrame || contents.getUserAgent() === agent) return
     details.preventDefault()
     setImmediate(() => {
@@ -177,9 +179,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     registry.remove(tab.id)
   }
 
-  // The window a user's click asked a page to open for it, on the session of the tab that opened
-  // it, and remembered so the site gate still asks about where it goes and it goes when the tab
-  // does. A page inside it treats its input as the tab's, and opens its own popups the same way.
+  // The window the user's click (or an agent's action in the tab the user is looking at) asked a
+  // page to open for it, on the session of the tab that opened it, and remembered so the site gate
+  // still asks about where it goes and it goes when the tab does. A page inside it treats its input
+  // as the tab's, and opens its own popups the same way.
   const openPopup = (tab: Tab, opener: WebContents, features: string, inherited: BrowserWindowConstructorOptions): BrowserWindow => {
     const parent = BrowserWindow.fromWebContents(opener)
     const anchor = parent && !parent.isDestroyed() ? parent.getBounds() : null
@@ -198,7 +201,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     })
     const contents = popup.webContents
     contents.setUserAgent(opener.getUserAgent())
-    followSiteUserAgent(contents, () => deviceOf(tab.viewport) !== 'desktop')
+    followSiteUserAgent(contents, () => deviceOf(tab.viewport) !== 'desktop', true)
     contents.setWindowOpenHandler((details) => opensFromPage(tab, contents, details))
     contents.on('input-event', (_event, input) => {
       if (userInputs.note(tab.id, input.type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })
@@ -216,19 +219,22 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       left?.delete(entry)
       if (left && !left.size) popupsOfTab.delete(tab.id)
     })
+    // Core drops this while an agent's action is in flight: where an agent's popup goes is still
+    // the site gate's to ask about.
     server?.emit({ event: 'userInput', tabId: tab.id })
     return popup
   }
 
-  // What a page of a tab opens: a window of its own only when the user's click just asked for a
-  // sign-in or payment popup, a tab of the same owner's for any other link, nothing else. The tab
-  // a popup belongs to decides both; an agent's click or a page opening one on its own never puts a
-  // window on the user's screen.
+  // What a page of a tab opens: a window of its own when the user's click just asked for a sign-in
+  // or payment popup, or an agent's action did in the tab the user is looking at; a tab of the
+  // same owner's for any other link, nothing else. An agent working in a tab off screen or a page
+  // opening one on its own never puts a window on the user's screen.
   const opensFromPage = (tab: Tab, opener: WebContents, details: HandlerDetails): WindowOpenHandlerResponse => {
     const { url } = details
     const http = /^https?:\/\//i.test(url)
-    const byUser = userInputs.opensForUser(tab.id, agentActing.has(tab.id), Date.now())
-    if (byUser && opensAsPopup(details)) {
+    const acting = agentActing.has(tab.id)
+    const byUser = userInputs.opensForUser(tab.id, acting, Date.now())
+    if (opensAsWindow(details, { byUser, agentActing: acting, shown: slot.visibleTabId() === tab.id })) {
       if (!http && url !== 'about:blank') return { action: 'deny' }
       if ((popupsOfTab.get(tab.id)?.size ?? 0) >= POPUPS_PER_TAB) return { action: 'deny' }
       return { action: 'allow', createWindow: (options) => openPopup(tab, opener, details.features, options).webContents }

@@ -1682,6 +1682,26 @@ export async function accountBrowserSignInState(agent: AgentKind, id: string): P
   }
 }
 
+// The page a remote MCP server's sign-in goes on at (the sign-in waits in core for the browser), or null when core could not begin it.
+export async function beginMcpSignIn(name: string): Promise<string | null> {
+  return (await perform((rpc) => rpc.call('mcpServers.signIn', { name })))?.url ?? null
+}
+
+// How a remote MCP server's sign-in stands; asked quietly, the next ask tries again.
+export async function mcpSignInState(name: string): Promise<{ state: 'none' | 'waiting' | 'done' | 'failed'; error: string | null } | null> {
+  const { rpc } = useCore.getState()
+  if (!rpc) return null
+  try {
+    return await rpc.call('mcpServers.signInState', { name })
+  } catch {
+    return null
+  }
+}
+
+export async function signOutMcpServer(name: string): Promise<boolean> {
+  return await perform((rpc) => rpc.call('mcpServers.signOut', { name })) !== null
+}
+
 // WorkBuddy's plugins from its two marketplaces (workbuddy.plugins), downloaded on the first ask; null when core cannot say.
 export async function workbuddyPlugins(): Promise<WorkbuddyPlugin[] | null> {
   return (await perform((rpc) => rpc.call('workbuddy.plugins', {})))?.plugins ?? null

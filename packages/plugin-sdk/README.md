@@ -90,6 +90,10 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.15.1：市场扫描不再因 SDK 报告
+
+打包进插件的 SDK 不再让市场扫描（`market/scan.mjs`）报 `network/dynamic-host`：MCP 服务地址改为按解析后的协议校验，不再含 `"https://"` 字面量。`runPlugin` 读 `process.env` 引起的 `env/whole-object` 由扫描器处理（规则集 8 起不检查后台入口，Antumi 只把 manifest 声明的变量交给它）。用 0.15.1 重新打包即可，接口没有变化。
+
 ## 0.15.0：任意界面语言和 `pickText`
 
 处理函数和页面拿到的 `locale` 现在是界面语言的 BCP 47 标签（`zh-CN`、`en`、`pt-BR`…），不再只有 `zh-CN` 和 `en`，类型是 `string`。挑自己的文字用 `pickText`，不要写 `locale === 'en' ? … : …`，那样其他语言的用户看到的是中文：
@@ -162,7 +166,7 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.15.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.15.1.tgz
 pnpm verify:plugin-sdk
 ```
 

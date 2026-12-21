@@ -20,7 +20,7 @@ import { BrowserCapture } from './browser-capture'
 import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
 import { UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
-import { opensAsPopup, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
+import { opensAsWindow, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
 
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
 const PARTITION = 'persist:antumi-browser'
@@ -177,9 +177,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     registry.remove(tab.id)
   }
 
-  // The window a user's click asked a page to open for it, on the session of the tab that opened
-  // it, and remembered so the site gate still asks about where it goes and it goes when the tab
-  // does. A page inside it treats its input as the tab's, and opens its own popups the same way.
+  // The window the user's click (or an agent's action in the tab the user is looking at) asked a
+  // page to open for it, on the session of the tab that opened it, and remembered so the site gate
+  // still asks about where it goes and it goes when the tab does. A page inside it treats its input
+  // as the tab's, and opens its own popups the same way.
   const openPopup = (tab: Tab, opener: WebContents, features: string, inherited: BrowserWindowConstructorOptions): BrowserWindow => {
     const parent = BrowserWindow.fromWebContents(opener)
     const anchor = parent && !parent.isDestroyed() ? parent.getBounds() : null
@@ -216,19 +217,22 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       left?.delete(entry)
       if (left && !left.size) popupsOfTab.delete(tab.id)
     })
-    server?.emit({ event: 'userInput', tabId: tab.id })
+    // Count the popup as the user's even when an agent's action is still in flight: its first
+    // navigation must not wait on a confirmation card the user cannot see from the popup.
+    server?.emit({ event: 'userInput', tabId: tab.id, popup: true })
     return popup
   }
 
-  // What a page of a tab opens: a window of its own only when the user's click just asked for a
-  // sign-in or payment popup, a tab of the same owner's for any other link, nothing else. The tab
-  // a popup belongs to decides both; an agent's click or a page opening one on its own never puts a
-  // window on the user's screen.
+  // What a page of a tab opens: a window of its own when the user's click just asked for a sign-in
+  // or payment popup, or an agent's action did in the tab the user is looking at; a tab of the
+  // same owner's for any other link, nothing else. An agent working in a tab off screen or a page
+  // opening one on its own never puts a window on the user's screen.
   const opensFromPage = (tab: Tab, opener: WebContents, details: HandlerDetails): WindowOpenHandlerResponse => {
     const { url } = details
     const http = /^https?:\/\//i.test(url)
-    const byUser = userInputs.opensForUser(tab.id, agentActing.has(tab.id), Date.now())
-    if (byUser && opensAsPopup(details)) {
+    const acting = agentActing.has(tab.id)
+    const byUser = userInputs.opensForUser(tab.id, acting, Date.now())
+    if (opensAsWindow(details, { byUser, agentActing: acting, shown: slot.shownTabId() === tab.id })) {
       if (!http && url !== 'about:blank') return { action: 'deny' }
       if ((popupsOfTab.get(tab.id)?.size ?? 0) >= POPUPS_PER_TAB) return { action: 'deny' }
       return { action: 'allow', createWindow: (options) => openPopup(tab, opener, details.features, options).webContents }

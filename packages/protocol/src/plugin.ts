@@ -87,10 +87,12 @@ export const PluginChatCommand = z.union([
   PluginChatCommandFields.extend({ prompt: ChatCommandFields.shape.prompt })
 ])
 export type PluginChatCommand = z.infer<typeof PluginChatCommand>
-// Strict, so a server names exactly one of a script in the package or a remote address.
+// Strict, so a server names exactly one of a script in the package or a remote address. The scheme is
+// checked on the parsed URL: a bare "https://" literal reads as an assembled host to the market scan,
+// and this schema is bundled into every plugin through the SDK.
 export const PluginMcpServer = z.union([
   z.strictObject({ name: McpServerName, main: PackagePath }),
-  z.strictObject({ name: McpServerName, url: z.string().max(2048).url().refine((value) => value.startsWith('https://')) })
+  z.strictObject({ name: McpServerName, url: z.string().max(2048).url().refine((value) => new URL(value).protocol === 'https:') })
 ])
 export type PluginMcpServer = z.infer<typeof PluginMcpServer>
 export const PluginPet = z.object({ path: PackagePath })

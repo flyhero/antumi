@@ -42,6 +42,8 @@ export function stderrLines(log: (line: string) => void, limit = LOGGED_LINES): 
   }
 }
 
+// The market scan relies on this: it lets a backend entry use process.env whole because only the
+// declared variables are in it. Every way of starting a backend must go through here.
 export function pluginEnvironment(names: readonly string[], env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = { PATH: env.PATH ?? '', ELECTRON_RUN_AS_NODE: '1' }
   for (const name of names) {

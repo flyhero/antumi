@@ -46,6 +46,17 @@ export function mobileRequestHeaders(headers: Record<string, string>, userAgent:
 
 export type SiteUserAgent = 'own' | 'chrome' | 'android'
 
+export type SiteUserAgents = Record<SiteUserAgent, string>
+
+// The name a navigation to a URL should take. A popup that already took Android on Google's
+// sign-in keeps it after leaving Google too: changing the user agent on a redirect is answered
+// with a browser-started reload, and a reload in a popup loses the window.opener its login flow
+// answers on. Ordinary tabs still follow each site's own name.
+export function nextSiteUserAgent(agents: SiteUserAgents, current: string, url: string, keepAndroid = false): string {
+  if (keepAndroid && current === agents.android) return agents.android
+  return agents[siteUserAgent(url)]
+}
+
 // What the built-in browser says it is on a site. Google's sign-in refuses a browser embedded in an
 // app and tells Electron from desktop Chrome however well it claims to be one, but lets Chrome on
 // Android through, so there it is a phone. The rest of Google gets desktop Chrome, its pages laid out
